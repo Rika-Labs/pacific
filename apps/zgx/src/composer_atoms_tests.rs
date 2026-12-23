@@ -441,7 +441,7 @@ fn composer_inline_chip_icon_well_and_drag_preview_position() {
 fn mention_launcher_luau_suite_passes() {
     let ui = ui_dir();
     let filters = [
-        "a file picked goes as its mention, a chat as Zeron's chat link",
+        "a file picked goes as its mention, a chat as Pacific's chat link",
         "what's attached, picked, goes as its mention by name",
         "round trip: an attachment picked in the draft goes as its mention",
     ];
@@ -522,7 +522,7 @@ fn lightbox_luau_suite_passes() {
         "zooming a picture:",
         "a click on the picture doesn't close it",
         "a picture smaller than the window shows at its own size",
-        "with motion reduced (Zeron's own setting), it opens and closes as a short crossfade",
+        "with motion reduced (Pacific's own setting), it opens and closes as a short crossfade",
         "with motion as it is, it grows out of the thumbnail",
         "a picture is never stretched or squeezed as it grows from its thumbnail",
         "zooming never leaves a frame without the picture",

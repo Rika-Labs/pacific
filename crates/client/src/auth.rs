@@ -412,7 +412,7 @@ mod tests {
         assert!(
             url.starts_with("https://api.workos.com/user_management/authorize?response_type=code")
         );
-        assert!(url.contains("redirect_uri=zeron%3A%2F%2Fcallback"));
+        assert!(url.contains("redirect_uri=pacific%3A%2F%2Fcallback"));
         assert!(url.contains("state=s%20t%261"));
         assert_eq!(
             parse_auth_callback("pacific://callback?code=abc&state=s%20t%261"),

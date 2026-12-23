@@ -23,6 +23,7 @@ SHOWN = [
     "apps/zgx/ui/tests/*.luau",
     "apps/zgx/ui/*_fixture.luau",
     "apps/zgx/src/appshots/*.rs",
+    "apps/zgx/src/composer_atoms_tests.rs",
     "apps/zgx/src/dictation.rs",
     "apps/zgx/src/engine_update.rs",
     "apps/zgx/src/files.rs",
