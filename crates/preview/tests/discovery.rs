@@ -303,6 +303,7 @@ c.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK'
 #[cfg(unix)]
 #[tokio::test]
 async fn backgrounded_scrubbed_terminal_and_out_of_tree_servers_stay_attributed() {
+    use std::os::unix::process::CommandExt;
     let _serial = SERIAL.lock().await;
     let chat = unique("chat");
     let terminal = unique("terminal");
@@ -352,12 +353,27 @@ async fn backgrounded_scrubbed_terminal_and_out_of_tree_servers_stay_attributed(
         }
     }
     let _daemon = Kill(daemon);
-    let _scrubbed = Child(
-        std::process::Command::new("sh")
-            .args(["-c", &format!("env -i {python} -c \"{HTTP_SERVER}\"; true")])
+    // Not under `sh`: macOS hides the variables of its own programs.
+    struct Group(std::process::Child);
+    impl Drop for Group {
+        fn drop(&mut self) {
+            unsafe { libc::killpg(self.0.id() as i32, libc::SIGKILL) };
+            let _ = self.0.wait();
+        }
+    }
+    let _scrubbed = Group(
+        std::process::Command::new(&python)
+            .args([
+                "-c",
+                "import subprocess, sys; subprocess.run(['/usr/bin/env', '-i', *sys.argv[1:]])",
+                &python,
+                "-c",
+                HTTP_SERVER,
+            ])
             .env(ORIGIN_ENV, chat_origin(&chat))
             .current_dir(&app)
             .stdout(std::process::Stdio::null())
+            .process_group(0)
             .spawn()
             .unwrap(),
     );
