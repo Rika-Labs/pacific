@@ -900,6 +900,7 @@ mod demo {
                 credits: 12_000.0,
             },
             has_customer: true,
+            unlimited: false,
         }
     }
 }

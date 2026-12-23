@@ -4,6 +4,20 @@
 /// The Cloud agent choice saved as this before it was `pacificMcpOnly`.
 pub const MCP_ONLY_FIELD: &str = "zeronMcpOnly";
 
+/// What a preview's channel is called on the wire. Cloud machines from before the rename take no
+/// other name, so it stays.
+pub const PREVIEW_CHANNEL: &str = "zeron-preview-v1";
+
+/// The usage report Claude gateways answer with, which are not ours to rename.
+pub fn is_usage_schema(name: &str) -> bool {
+    matches!(name, "pacific.claude-usage.v1" | "zeron.claude-usage.v1")
+}
+
+/// Whether a branch is one this app made for a worktree.
+pub fn is_own_branch(name: &str) -> bool {
+    name.starts_with("pacific/") || name.starts_with("zeron/")
+}
+
 /// Whether an MCP server in a transcript is this app's own.
 pub fn is_own_server(name: &str) -> bool {
     matches!(name, "pacific" | "zeron")

@@ -13,8 +13,6 @@ const MAX_CLAIM_BODY = 1024;
 const PAGE_PATH = /^\/(?:@|%40|c\/)/i;
 const PAGE_NAME = /^\/(?:@|%40|c\/)([^/]*)(?:\/(player|card\.png))?\/?$/i;
 
-const X_SITE = "@pacific";
-
 const PAGE_SOURCES = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'";
 export const PAGE_CSP = `${PAGE_SOURCES}; frame-ancestors 'self'`;
 export const PLAYER_CSP = `${PAGE_SOURCES}; frame-ancestors 'self' https://x.com https://*.x.com https://twitter.com https://*.twitter.com`;
@@ -23,7 +21,7 @@ const unavailable = (): Response => jsonError(503, "unavailable", "The user dire
 
 const cardPage = (card: PublicCard, kind: "page" | "player", site: string): Response => {
   const urls = urlsFor(card, site);
-  const html = kind === "player" ? renderPlayer(card, urls) : renderShare(card, urls, { site: X_SITE });
+  const html = kind === "player" ? renderPlayer(card, urls) : renderShare(card, urls, {});
   return new Response(html, {
     status: 200,
     headers: {

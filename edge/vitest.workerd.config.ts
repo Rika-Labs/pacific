@@ -100,6 +100,7 @@ export default defineConfig({
           STRIPE_PRICE_CREDITS: "price_credits",
           STRIPE_API_URL: "https://stripe.test",
           CLOUD_MAX_AWAKE: "2",
+          CLOUD_UNLIMITED: "someone-else, no-limits-user",
           ADMIN_TOKEN: "test-admin-token",
           WORKOS_WEBHOOK_SECRET: "workos_whsec_test",
           RUNNER_JWT_PRIVATE_KEY: JSON.stringify(runnerKeys.privateKey.export({ format: "jwk" })),

@@ -19,6 +19,10 @@ export const withTodaysHeaders = (request: Request): Request => {
 
 export const OLD_DEVICE_LINK_PREFIX = "zeron-device-link:v1:";
 export const OLD_PLUGIN_KEY_PREFIX = "zeron-plugin-key:v1:";
+/** What an engine of then signs, for what one signs today. */
+export const oldSigned = (message: string): string => message.replace(/^pacific-/, "zeron-");
+export const OLD_RUNNER_ISSUER = "zeron-edge";
+export const OLD_BLOB_PREFIX = "ZERON-BLOB-V1\n";
 export const OLD_MCP_ONLY_FIELD = "zeronMcpOnly";
 export const OLD_CALLER_DEVICE_HEADER = "x-zeron-caller-device";
 export const OLD_PREVIEW_OWNED = "zeronOwned";

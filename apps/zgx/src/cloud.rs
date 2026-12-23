@@ -391,6 +391,7 @@ fn billing_value(b: &Json) -> Value {
             ]),
         ),
         ("has_customer", Value::Bool(b["hasCustomer"].as_bool() == Some(true))),
+        ("unlimited", Value::Bool(b["unlimited"].as_bool() == Some(true))),
     ])
 }
 

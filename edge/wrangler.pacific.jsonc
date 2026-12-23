@@ -4,7 +4,7 @@
   // upstream's wrangler.jsonc never conflicts: after merging upstream, carry over any new
   // binding, migration, cron or var. Deploy with scripts/pacific/deploy.sh.
   //
-  // Left out: Stripe (billing reads as unavailable) and the pacific.rikalabs.sh routes.
+  // Left out: Stripe (billing reads as unavailable) and upstream's own routes.
   // NOTE: Durable Object storage belongs to the script name. Never rename the worker.
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "pacific-edge",
@@ -80,12 +80,12 @@
     // Boat's trial needs auto-stop (at most 7200); a busy session extends it.
     "CLOUD_TTL_SECONDS": "7200",
     "CLOUD_IDLE_MINUTES": "10",
-    // Upstream's hosted cap is 5 awake and 50 in all. These guard against runaways only.
-    "CLOUD_MAX_AWAKE": "50",
-    "CLOUD_MAX_SESSIONS": "1000",
+    // Everyone has upstream's limits: 5 awake, 50 in all, and no credits to start with, so
+    // nobody else runs machines on our Boat account. The secret CLOUD_UNLIMITED names the
+    // accounts that have none.
+    "CLOUD_MAX_AWAKE": "5",
     "CLOUD_MACHINE": "small",
-    // We pay Boat directly, so the built-in credits are set too high to run out.
-    "CLOUD_STARTING_CREDITS": "1000000000",
+    "CLOUD_STARTING_CREDITS": "0",
     "CLOUD_CREDIT_SECONDS": "30",
     "CLOUD_CREDIT_RATE_FROM": "2026-11-20",
     "CLOUD_EDGE_URL": "https://pacific.rikalabs.sh"

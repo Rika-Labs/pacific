@@ -1421,7 +1421,8 @@ impl Repos {
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default();
-        if current != expected_branch || expected_branch != format!("pacific/{folder}") {
+        if current != expected_branch || !(pacific_proto::upstream_names::is_own_branch(expected_branch)
+                && expected_branch.split_once('/').is_some_and(|(_, name)| name == folder)) {
             return Ok(current);
         }
         let preferred = worktree_branch_from_title(title);
@@ -1476,7 +1477,7 @@ impl Repos {
             }
         }
         let _ = self.git(&["worktree", "prune"], Some(repo_path)).await;
-        if branch.starts_with("pacific/") {
+        if pacific_proto::upstream_names::is_own_branch(&branch) {
             let _ = self.git(&["branch", "-D", &branch], Some(repo_path)).await;
         }
         Ok(())

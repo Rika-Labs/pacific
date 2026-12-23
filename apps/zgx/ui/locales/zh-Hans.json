@@ -2153,6 +2153,10 @@
         "buy": "以 {price} 购买"
       },
       "load_failed": "无法载入账单",
+      "unlimited": {
+        "title": "无限制",
+        "body": "你的账号不受额度限制，Cloud 对话的数量和同时运行数也没有上限。"
+      },
       "unavailable": {
         "title": "目前无法在此购买套餐和额度",
         "body": "你的额度仍会显示在此处。"

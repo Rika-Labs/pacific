@@ -2153,6 +2153,10 @@
         "buy": "Buy for {price}"
       },
       "load_failed": "Couldn't load billing",
+      "unlimited": {
+        "title": "Unlimited",
+        "body": "Your account has no limits on credits, or on how many Cloud chats you keep or run at once."
+      },
       "unavailable": {
         "title": "Plans and credits can't be bought here yet",
         "body": "Your credits still show here."

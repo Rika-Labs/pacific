@@ -4,6 +4,7 @@ import { fromBase64Url, utf8 } from "./encoding";
 import type { Env } from "./env";
 import { isPurged, purgedFailure, wipe } from "./purge";
 import { fail, ok, type VaultFailure } from "./result";
+import { oldSigned } from "./upstream-names";
 
 export const GRANT_WINDOW_MS = 120_000;
 const AUDIT_RETAIN_MS = 400 * 24 * 60 * 60_000;
@@ -268,12 +269,10 @@ export class VaultDevices extends DurableObject<Env> {
     let valid = false;
     try {
       const key = await this.verifyKey(device.public_key);
-      valid = await crypto.subtle.verify(
-        { name: "Ed25519" },
-        key,
-        signature,
-        utf8(grantMessage(userId, request.deviceId, subject, request.ts))
-      );
+      const message = grantMessage(userId, request.deviceId, subject, request.ts);
+      for (const signed of [message, oldSigned(message)]) {
+        valid ||= await crypto.subtle.verify({ name: "Ed25519" }, key, signature, utf8(signed));
+      }
     } catch {
       valid = false;
     }

@@ -2,6 +2,8 @@ import type { Verified } from "./auth";
 import type { Env } from "./env";
 import { json } from "./http";
 import { runnerChatGate } from "./runner-access";
+import { isUnlimited } from "./cloud/policy";
+import { OLD_BLOB_PREFIX } from "./upstream-names";
 
 export const MAX_ATTACHMENT_BYTES = 32 * 1024 * 1024;
 
@@ -14,7 +16,7 @@ export const attachmentKey = (userId: string, chatId: string, uploadId: string):
 export const DEFAULT_QUOTA_BYTES = 1024 * 1024 * 1024;
 export const DEFAULT_QUOTA_OBJECTS = 500;
 
-type QuotaEnv = Pick<Env, "ATTACHMENT_QUOTA_BYTES" | "ATTACHMENT_QUOTA_OBJECTS">;
+type QuotaEnv = Pick<Env, "ATTACHMENT_QUOTA_BYTES" | "ATTACHMENT_QUOTA_OBJECTS" | "CLOUD_UNLIMITED">;
 
 const positive = (value: string | undefined, fallback: number): number => {
   const n = Number(value);
@@ -71,7 +73,9 @@ export const handleAttachmentBlob = async (
       const sha256 = request.headers.get(SHA256_HEADER)?.toLowerCase();
       if (sha256 !== undefined && !SHA256_RE.test(sha256)) return json({ error: "bad_checksum" }, 400);
       const quota = quotaOf(env);
-      const used = await usageOf(env.BLOBS, auth.userId, key, quota.objects);
+      const used = isUnlimited(env, auth.userId)
+        ? { bytes: 0, objects: 0 }
+        : await usageOf(env.BLOBS, auth.userId, key, quota.objects);
       if (used.objects + 1 > quota.objects || used.bytes + length > quota.bytes) {
         return json(
           {
@@ -133,11 +137,10 @@ const frameRevisionedBlob = (rev: string, payload: ArrayBuffer): Uint8Array => {
 };
 
 const unwrapRevisionedBlob = (raw: Uint8Array): Uint8Array => {
-  const prefix = TEXT_ENCODER.encode(TOOL_BLOB_FRAME_PREFIX);
-  if (raw.byteLength < prefix.byteLength) return raw;
-  for (let i = 0; i < prefix.byteLength; i++) {
-    if (raw[i] !== prefix[i]) return raw;
-  }
+  const prefix = [TOOL_BLOB_FRAME_PREFIX, OLD_BLOB_PREFIX]
+    .map((name) => TEXT_ENCODER.encode(name))
+    .find((bytes) => bytes.every((byte, i) => raw[i] === byte));
+  if (!prefix) return raw;
   for (let i = prefix.byteLength; i + 1 < raw.byteLength; i++) {
     if (raw[i] === 0x0a && raw[i + 1] === 0x0a) {
       return raw.subarray(i + 2);

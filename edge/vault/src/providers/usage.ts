@@ -1,5 +1,6 @@
 import type { VaultProviderId } from "../api";
 import { readJsonObject, upstream, type FetchFn, type GrantMaterial } from "./types";
+import { USAGE_SCHEMAS } from "../upstream-names";
 
 export const CLAUDE_USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
 export const CODEX_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
@@ -114,7 +115,7 @@ const gatewayUsage = async (material: GrantMaterial, fetchFn: FetchFn): Promise<
       text += decoder.decode(value, { stream: true });
     }
     const body = JSON.parse(text + decoder.decode());
-    if (body?.schema !== "pacific.claude-usage.v1" || !Array.isArray(body.keys) || body.keys.length > 64) return NOT_JSON;
+    if (!USAGE_SCHEMAS.includes(body?.schema) || !Array.isArray(body.keys) || body.keys.length > 64) return NOT_JSON;
     // The account view consumes only this summary. Never relay arbitrary gateway response fields.
     const keys = body.keys.map((k: Record<string, unknown>) => {
       const month = k.month as { requests?: unknown } | undefined;

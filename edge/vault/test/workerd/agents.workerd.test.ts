@@ -373,6 +373,14 @@ describe("Hermes, Antigravity and Muse sign-ins", () => {
     expect(mismatched).toMatchObject({ ok: false, error: "bad_signature" });
     expect(refreshes).toBe(0);
 
+    // A machine from before the rename signs by the old name; its proof is as narrow.
+    const oldTs = nextTs();
+    const oldGrant = { provider: "grok" as const, deviceId: ctx.device.deviceId, ts: oldTs };
+    const oldSig = (subject: string) => ctx.device.sign(`zeron-vault-grant\n${ctx.userId}\n${ctx.device.deviceId}\n${subject}\n${oldTs}`);
+    expect(await vault().grant(ctx.caller, { ...oldGrant, sig: await oldSig("codex") })).toMatchObject({ ok: false, error: "bad_signature" });
+    expect(value(await vault().grant(ctx.caller, { ...oldGrant, sig: await oldSig("grok") })).accessToken).toEqual(expect.any(String));
+    expect(refreshes).toBe(0);
+
     const forced = value(await vault().grant(ctx.caller, await signedForceGrant()));
     expect(forced.accessToken).toBe("xai-forced-1");
     expect(refreshes).toBe(1);

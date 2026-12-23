@@ -166,6 +166,10 @@ function M.view(): Node
 	local function ready(): boolean
 		return status:get() ~= nil
 	end
+	local function unlimited(): boolean
+		local s = status:get()
+		return s ~= nil and s.unlimited == true
+	end
 	local function can_buy(): boolean
 		local s = status:get()
 		return s ~= nil and s.available and busy:get() == nil
@@ -513,7 +517,7 @@ function M.view(): Node
 		}),
 		ui.show(function(): boolean
 			local s = status:get()
-			return s ~= nil and not s.available
+			return s ~= nil and not s.available and not unlimited()
 		end, ds.Callout {
 			tone = "info",
 			title = ui.t("settings.billing.unavailable.title"),
@@ -539,7 +543,18 @@ function M.view(): Node
 			ds.SkeletonRow {},
 			ds.SkeletonRow {},
 		}),
-		ui.show(ready, ui.column {
+		ui.show(unlimited, ds.Settings.Section {
+			title = ui.t("settings.billing.credits.title"),
+			ds.Settings.Group {
+				ds.Settings.Row {
+					label = ui.t("settings.billing.unlimited.title"),
+					description = ui.t("settings.billing.unlimited.body"),
+				},
+			},
+		}),
+		ui.show(function(): boolean
+			return ready() and not unlimited()
+		end, ui.column {
 			w_full = true,
 			gap = "$space.6",
 			credits(),

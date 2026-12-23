@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { QUIESCE_ENGINE_COMMAND, RESTART_ENGINE_COMMAND, START_ENGINE_COMMAND, STOP_ENGINE_COMMAND } from "../../src/cloud/install-script";
 import { previewCatalog } from "../../src/preview-room";
+import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import { verifyRunnerJwt } from "../../src/runner-token";
 import { withTodaysHeaders } from "../../src/upstream-names";
 
 describe("Cloud machines made before the rename", () => {
@@ -27,6 +29,18 @@ describe("Cloud machines made before the rename", () => {
     expect([...heard.headers]).toEqual([["other", "1"], ["x-pacific-blob-rev", "4"]]);
     const plain = new Request("https://edge.test/");
     expect(withTodaysHeaders(plain)).toBe(plain);
+  });
+
+  it("are let in by the tokens they already hold", async () => {
+    const { privateKey, publicKey } = await generateKeyPair("ES256", { extractable: true });
+    const token = (issuer: string) =>
+      new SignJWT({ org_id: "org_1", dev: "cloud-1", kind: "runner" })
+        .setProtectedHeader({ alg: "ES256" }).setIssuer(issuer).setSubject("user_1").setExpirationTime("1h").sign(privateKey);
+    const jwk = JSON.stringify(await exportJWK(publicKey));
+    const runner = { userId: "user_1", orgId: "org_1", deviceId: "cloud-1" };
+    expect(await verifyRunnerJwt(jwk, await token("zeron-edge"))).toEqual(runner);
+    expect(await verifyRunnerJwt(jwk, await token("pacific-edge"))).toEqual(runner);
+    expect(await verifyRunnerJwt(jwk, await token("someone-else"))).toBeUndefined();
   });
 
   it("still publish their previews", () => {

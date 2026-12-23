@@ -128,6 +128,10 @@ export interface Env {
    * client hides it. Unset ⇒ nobody (everyone under AUTH_MODE=dev). A
    * secret, so it changes without a deploy. */
   CLOUD_ACCESS?: string;
+  /** WorkOS user ids, separated by commas or spaces, that no limit of ours holds
+   * back in any organization: credits, chats awake or in all, files waiting. A
+   * secret, so it changes without a deploy. */
+  CLOUD_UNLIMITED?: string;
   /** Named provider snapshot new session sandboxes start from (engine
    * pre-installed, no identity). Unset ⇒ a blank machine + install. */
   CLOUD_TEMPLATE?: string;

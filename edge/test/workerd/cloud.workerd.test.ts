@@ -361,6 +361,29 @@ describe("credits", () => {
     expect((await createSession(u, "chat-cap-51", spaceId)).status).toBe(429);
   });
 
+  it("holds an unlimited account back by nothing, in any organization, and leaves everyone else theirs", async () => {
+    for (const orgId of ["org1", "org2"]) {
+      const u = { userId: "no-limits-user", orgId };
+      const chat = `chat-free-${orgId}`;
+      const project = await enableCloud(u);
+      const { spaceId } = await readySession(u, `${chat}-0`, project);
+      await runInDurableObject(accountStub(u), (instance) => {
+        const account = instance as unknown as { sessions: Map<string, Record<string, unknown>>; grantCredits(n: number, why: string): unknown };
+        const one = account.sessions.get(`${chat}-0`)!;
+        for (let i = 1; i < 60; i++) account.sessions.set(`${chat}-${i}`, { ...one, chatId: `${chat}-${i}`, state: "sleeping" });
+        account.grantCredits(-5000, "spent");
+      });
+      expect((await createSession(u, `${chat}-60`, spaceId)).status).toBeLessThan(300);
+      expect(await status(u)).toMatchObject({ credits: 1_000_000_000, maxAwakeSessions: 1_000_000 });
+      const billing = await call("GET", `/cloud/${u.orgId}/billing`, userBearer(u));
+      expect(await billing.json()).toMatchObject({ unlimited: true, credits: { total: 1_000_000_000 } });
+    }
+    const other = newUser();
+    await enableCloud(other);
+    expect(await status(other)).toMatchObject({ credits: 1000, maxAwakeSessions: 2 });
+    expect(await (await call("GET", "/cloud/org1/billing", userBearer(other))).json()).not.toHaveProperty("unlimited");
+  });
+
   it("stops even a busy machine once credits run out", async () => {
     const u = newUser();
     const { sandboxId } = await readySession(u, "chat-busy-broke", await enableCloud(u));

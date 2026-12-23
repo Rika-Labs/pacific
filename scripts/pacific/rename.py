@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 LEFT = re.compile(
     r"^scripts/pacific/"
     r"|^crates/proto/src/upstream_names\.rs$"  # reads chats saved before the rename
-    r"|^edge/(src/upstream-names|test/unit/upstream-names\.test)\.ts$"  # and Cloud machines made then
+    r"|^edge/((?:vault/)?src/upstream-names|test/(?:unit|workerd)/upstream-names[.\w]*\.test|vault/test/workerd/agents\.workerd\.test)\.ts$"  # and Cloud machines made then
     r"|^edge/migrations/"  # already applied to the database
     r"|^\.github/FUNDING\.yml$"
     r"|^LICENSE|LICENSE\.txt$|^THIRD_PARTY_NOTICES\.md$"
@@ -34,6 +34,8 @@ KEEP = re.compile(
 )
 
 SWAPS = [
+    (r'const X_SITE = "@zeron";\n\n', ""),  # an account on X that isn't ours
+    (r"\{ site: X_SITE \}", "{}"),
     # Where code counted the old name's letters.
     (r'1, 6\) == "zeron:"', '1, 8) == "pacific:"'),
     (r"wrapped\.data, string\.sub\(event, 7\)", "wrapped.data, string.sub(event, 9)"),

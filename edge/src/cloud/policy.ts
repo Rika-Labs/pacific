@@ -36,6 +36,13 @@ export const tokenTimestampCheck = (
 
 export const HEARTBEAT_STALE_MS = 3 * 60_000;
 
+export const isUnlimited = (env: { readonly CLOUD_UNLIMITED?: string }, userId: string | undefined): boolean =>
+  userId !== undefined && (env.CLOUD_UNLIMITED ?? "").split(/[\s,]+/).includes(userId) && userId !== "";
+
+/** What clients are told in place of a limit there isn't: a number they can count with. */
+export const NO_LIMIT = 1_000_000;
+export const NO_LIMIT_CREDITS = 1_000_000_000;
+
 export const FAST_BEAT_MAX_MS = 20_000;
 export const FAST_STALE_MIN_MS = 45_000;
 

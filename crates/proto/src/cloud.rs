@@ -280,6 +280,9 @@ pub struct BillingStatus {
     pub pack: BillingPack,
     #[serde(default)]
     pub has_customer: bool,
+    /// No limit holds this account back: nothing to buy or count.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unlimited: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]

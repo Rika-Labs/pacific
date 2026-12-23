@@ -10,6 +10,7 @@ export type Status = {
 	plans: { Plan },
 	pack: { price_cents: number, credits: number },
 	has_customer: boolean,
+	unlimited: boolean?,
 }
 
 M.MAX_PACKS = 20

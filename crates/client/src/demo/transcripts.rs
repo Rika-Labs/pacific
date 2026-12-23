@@ -330,7 +330,7 @@ pub fn veil_alpha(elapsed_ms: f32, duration_ms: f32) -> f32 {
 }
 ```
 
-The row keeps one `RowVeil` while streaming and drops it on the live→complete flip, exactly like the desktop lifecycle. Details in [the veil design note](https://github.com/pacific-sh/rikalabs/pacific/blob/main/docs/design/transcript-veil.md#lifecycle)."#;
+The row keeps one `RowVeil` while streaming and drops it on the live→complete flip, exactly like the desktop lifecycle. Details in [the veil design note](https://github.com/acme/pacific/blob/main/docs/design/transcript-veil.md#lifecycle)."#;
 
 const CJK_REPLY: &str = r#"### Grapheme-safe fading
 
@@ -382,7 +382,7 @@ git push -u origin veil-fade
 gh pr create --base main --title "Stream pull request status on every client"
 ```
 
-PR **#90** is open: https://github.com/pacific-sh/rikalabs/pacific/pull/90"#;
+PR **#90** is open: https://github.com/acme/pacific/pull/90"#;
 
 fn veil(host: &str, now: i64) -> Vec<SessionMessageEntry> {
     let review = pacific_proto::invocation::Invocation::Skill {

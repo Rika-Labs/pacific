@@ -224,10 +224,12 @@ local plans: { billing.Plan } = {
 	{ id = "max", name = "Max", price_cents = 20000, monthly_credits = 450000 },
 }
 local extra = 0
+local unlimited = false
 local function billing_status(): billing.Status
 	return {
-		available = true,
-		plan = {
+		available = not unlimited,
+		unlimited = unlimited,
+		plan = if unlimited then nil else {
 			id = "base",
 			name = "Base",
 			price_cents = 2000,
@@ -429,6 +431,14 @@ ui.command {
 		cloud.load_repos()
 	end,
 }
+ui.command {
+	id = "cloud_stub.unlimited",
+	title = "An account without limits",
+	run = function()
+		unlimited = true
+	end,
+}
+
 ui.command {
 	id = "cloud_stub.purchase_lands",
 	title = "A purchase on Stripe's page lands",

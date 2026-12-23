@@ -76,7 +76,10 @@ import {
   type CloudState,
   type DiskLevel,
   type MachineSpec,
-  type WorkflowKind
+  type WorkflowKind,
+  isUnlimited,
+  NO_LIMIT,
+  NO_LIMIT_CREDITS
 } from "./policy";
 import {
   MAX_ACCOUNT_CATALOGS,
@@ -106,6 +109,7 @@ import {
   type SubscriptionState
 } from "./stripe";
 import { SandboxError, effectiveTtl, type SandboxFailure, type SandboxMachine, type SandboxUsage } from "./sandbox-provider";
+import { oldSigned } from "../upstream-names";
 
 export interface CloudCaller {
   readonly orgId: string;
@@ -162,6 +166,7 @@ export interface BillingView {
   readonly plans: readonly Plan[];
   readonly pack: CreditPack;
   readonly hasCustomer: boolean;
+  readonly unlimited?: boolean;
 }
 
 export interface CloudSessionView {
@@ -480,7 +485,21 @@ export class CloudAccount extends DurableObject<Env> {
     return parseIdleMs(this.env.CLOUD_IDLE_MINUTES);
   }
 
+  private unlimited(userId = this.acct.userId): boolean {
+    return isUnlimited(this.env, userId);
+  }
+
+  private isOut(now = Date.now()): boolean {
+    return !this.unlimited() && this.balance(now) <= 0;
+  }
+
+  /** The credits clients show, and hold sends back at none of. */
+  private shownCredits(now = Date.now()): number {
+    return this.unlimited() ? NO_LIMIT_CREDITS : Math.floor(this.balance(now) * 100) / 100;
+  }
+
   private maxAwake(): number {
+    if (this.unlimited()) return NO_LIMIT;
     return this.acct.maxAwake ?? parseMaxAwake(this.env.CLOUD_MAX_AWAKE);
   }
 
@@ -518,7 +537,7 @@ export class CloudAccount extends DurableObject<Env> {
       awakeSessions: this.awakeCount(),
       maxAwakeSessions: this.maxAwake(),
       available: true,
-      credits: Math.floor(this.balance() * 100) / 100,
+      credits: this.shownCredits(),
       machines: MACHINES,
       machine: this.defaultMachine(),
       reach: this.acct.reach ?? "devices"
@@ -969,7 +988,7 @@ export class CloudAccount extends DurableObject<Env> {
     if (baseBranch !== undefined && !isBranch(baseBranch)) return fail(400, "bad_request", "Malformed branch.");
     const existing = this.sessions.get(chatId);
     if (existing) return this.okSession(existing);
-    if (this.balance() <= 0) return this.outOfCredits();
+    if (this.isOut()) return this.outOfCredits();
     const live = [...this.sessions.values()].filter((x) => x.state !== "deleting").length;
     if (live >= this.maxSessions()) {
       return fail(429, "too_many_sessions", `You have ${live} Cloud chats. Delete some to start another.`);
@@ -1020,7 +1039,7 @@ export class CloudAccount extends DurableObject<Env> {
       return fail(503, "unavailable", "Couldn't start an isolated Cloud chat; try again.");
     }
     await this.claimDeviceRoom(s.deviceId, caller.userId);
-    if (this.balance() <= 0) {
+    if (this.isOut()) {
       if (this.sessions.get(chatId) === s) this.sessions.delete(chatId);
       this.byDevice.delete(s.deviceId);
       return this.outOfCredits();
@@ -1237,7 +1256,7 @@ export class CloudAccount extends DurableObject<Env> {
   }
 
   private async beginProvision(caller: CloudCaller, s: SessionRecord, edgeUrl: string): Promise<CloudResult<CloudSessionView>> {
-    if (this.balance() <= 0) return this.outOfCredits();
+    if (this.isOut()) return this.outOfCredits();
     const project = s.repo;
     const accountDeviceId = this.acct.deviceId;
     if (!project || !accountDeviceId) {
@@ -1286,7 +1305,7 @@ export class CloudAccount extends DurableObject<Env> {
     if (!params) {
       return this.failNow(s, "wake", 409, "no_sandbox", "This session has no machine to wake. Delete its machine and send again.");
     }
-    if (this.balance() <= 0) return this.outOfCredits();
+    if (this.isOut()) return this.outOfCredits();
     if (!(await this.makeRoomFor(s.chatId))) return this.tooManyAwake();
     s.state = "starting";
     s.awakeSince = Date.now();
@@ -1401,7 +1420,7 @@ export class CloudAccount extends DurableObject<Env> {
     edgeUrl: string,
     machine?: SandboxMachine
   ): Promise<CloudResult<CloudSessionView>> {
-    if (this.balance() <= 0) return this.outOfCredits();
+    if (this.isOut()) return this.outOfCredits();
     if (!(await this.makeRoomFor(s.chatId))) return this.tooManyAwake();
     if (s.state !== "data_expired") return this.okSession(s);
     const provider = this.providerOf(s);
@@ -1622,7 +1641,8 @@ export class CloudAccount extends DurableObject<Env> {
     const now = Date.now();
     const pre = tokenTimestampCheck(req.ts, s.lastTokenTs, now);
     if (pre !== "ok") return fail(401, pre, pre === "stale" ? "Timestamp outside ±120 s." : "Timestamp replayed.");
-    if (!(await verifyEd25519(key, runnerTokenMessage(req.orgId, req.userId, req.deviceId, req.ts), req.sig))) {
+    const message = runnerTokenMessage(req.orgId, req.userId, req.deviceId, req.ts);
+    if (!(await verifyEd25519(key, message, req.sig)) && !(await verifyEd25519(key, oldSigned(message), req.sig))) {
       return fail(401, "bad_signature", "Bad signature.");
     }
     if (this.sessionByDevice(req.deviceId) !== s || s.runnerKey !== key) {
@@ -1824,7 +1844,7 @@ export class CloudAccount extends DurableObject<Env> {
       if (working) s.idleCheckAt = Math.min(s.idleCheckAt, now + heartbeatStaleMs(s.beatEveryMs));
     }
     const ttlSeconds = provider ? effectiveTtl(provider.capabilities, parseTtlSeconds(this.env.CLOUD_TTL_SECONDS)) : null;
-    if (provider && s.sandboxId && this.balance() > 0 && shouldExtendTtl({ ttlSeconds, busy, lastExtendedAt: s.lastTtlExtendAt, now })) {
+    if (provider && s.sandboxId && !this.isOut() && shouldExtendTtl({ ttlSeconds, busy, lastExtendedAt: s.lastTtlExtendAt, now })) {
       s.lastTtlExtendAt = now;
       this.ledger("ttl_extend", s, { detail: String(ttlSeconds) });
       const sandboxId = s.sandboxId;
@@ -1916,7 +1936,7 @@ export class CloudAccount extends DurableObject<Env> {
       s.expiryCheckAt = due;
       return false;
     }
-    if (!s.runnerKey || this.blockedOnDisk(s) || this.balance(now) <= 0) {
+    if (!s.runnerKey || this.blockedOnDisk(s) || this.isOut(now)) {
       s.expiryCheckAt = now + EXPIRY_RETRY_MS;
       return false;
     }
@@ -2065,7 +2085,7 @@ export class CloudAccount extends DurableObject<Env> {
       this.acct.lastReconcileAt = now;
       if (full) this.acct.lastFullReconcileAt = now;
     }
-    if (this.balance(now) <= 0) {
+    if (this.isOut(now)) {
       for (const s of [...this.sessions.values()]) {
         if (s.state === "ready" && !s.pendingDelete) await this.beginSleep(s, "out of credits", true);
       }
@@ -2087,7 +2107,7 @@ export class CloudAccount extends DurableObject<Env> {
         to,
         days,
         credits: Math.round(days.reduce((sum, d) => sum + d.credits, 0) * 100) / 100,
-        balance: Math.floor(this.balance(now) * 100) / 100,
+        balance: this.shownCredits(now),
         available: true
       }
     };
@@ -2156,7 +2176,7 @@ export class CloudAccount extends DurableObject<Env> {
     const subscription = this.subscription();
     const plan = subscription && SUBSCRIBED.has(subscription.status) ? planById(subscription.plan) : undefined;
     const credits = this.acct.orgId ? this.breakdown(now) : { monthly: 0, monthlyTotal: 0, extra: 0 };
-    const total = Math.floor(this.balance(now) * 100) / 100;
+    const total = this.shownCredits(now);
     return {
       ok: true,
       value: {
@@ -2174,7 +2194,8 @@ export class CloudAccount extends DurableObject<Env> {
         credits: { ...credits, total },
         plans: PLANS,
         pack: CREDIT_PACK,
-        hasCustomer: this.customer() !== undefined
+        hasCustomer: this.customer() !== undefined,
+        ...(this.unlimited(caller.userId) ? { unlimited: true } : {})
       }
     };
   }
@@ -2259,6 +2280,7 @@ export class CloudAccount extends DurableObject<Env> {
   }
 
   private maxSessions(): number {
+    if (this.unlimited()) return NO_LIMIT;
     if (this.acct.maxSessions !== undefined) return this.acct.maxSessions;
     const n = Number(this.env.CLOUD_MAX_SESSIONS);
     return Number.isInteger(n) && n > 0 ? n : 50;
