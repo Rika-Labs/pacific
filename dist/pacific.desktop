@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Pacific
+GenericName=Coding Agent Controller
+Comment=Multi-device controller for coding agents
+Exec=pacific %u
+TryExec=pacific
+Icon=pacific
+Terminal=false
+StartupNotify=true
+Categories=Development;Utility;
+Keywords=agent;claude;codex;ai;coding;
+StartupWMClass=pacific
+MimeType=x-scheme-handler/pacific;

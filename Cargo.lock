@@ -4127,6 +4127,582 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacific"
+version = "0.3.39"
+dependencies = [
+ "anyhow",
+ "clap",
+ "embed-resource",
+ "libc",
+ "libmimalloc-sys",
+ "mimalloc",
+ "open",
+ "pacific-cli",
+ "pacific-engine",
+ "pacific-mcp",
+ "pacific-notify",
+ "pacific-proto",
+ "pacific-rpc",
+ "pacific-sync",
+ "pacific-update",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "pacific-audio"
+version = "0.3.39"
+dependencies = [
+ "base64 0.22.1",
+ "cpal 0.18.2",
+ "crossbeam-queue",
+ "pacific-proto",
+ "thiserror 2.0.20",
+ "webrtc-audio-processing",
+]
+
+[[package]]
+name = "pacific-cli"
+version = "0.3.39"
+dependencies = [
+ "anyhow",
+ "clap",
+ "libc",
+ "pacific-launch",
+ "pacific-update",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "pacific-client"
+version = "0.3.39"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "base64 0.22.1",
+ "chrono",
+ "futures",
+ "loro",
+ "pacific-doc",
+ "pacific-preview",
+ "pacific-proto",
+ "pacific-rpc",
+ "pacific-sync",
+ "pacific-term-link",
+ "pacific-visual",
+ "pacific-voice-session",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.20",
+ "tokio",
+ "tokio-tungstenite",
+ "tokio-util",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "pacific-doc"
+version = "0.3.39"
+dependencies = [
+ "chrono",
+ "loro",
+ "pacific-proto",
+ "serde",
+ "serde_json",
+ "sha2",
+ "similar",
+ "thiserror 2.0.20",
+ "tracing",
+]
+
+[[package]]
+name = "pacific-engine"
+version = "0.3.39"
+dependencies = [
+ "alacritty_terminal",
+ "anyhow",
+ "async-trait",
+ "base64 0.22.1",
+ "bytes",
+ "chrono",
+ "core-foundation 0.10.1",
+ "dunce",
+ "fff-search",
+ "flate2",
+ "futures",
+ "gethostname",
+ "http-body-util",
+ "hyper",
+ "ignore",
+ "image",
+ "libc",
+ "loro",
+ "notify 7.0.0",
+ "pacific-doc",
+ "pacific-harness",
+ "pacific-launch",
+ "pacific-mcp",
+ "pacific-notify",
+ "pacific-plugin-guard",
+ "pacific-preview",
+ "pacific-proto",
+ "pacific-rpc",
+ "pacific-sync",
+ "pacific-term-link",
+ "pacific-theme",
+ "pacific-update",
+ "pacific-visual",
+ "portable-pty",
+ "reqwest",
+ "ring",
+ "rusqlite",
+ "same-file",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sysinfo",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.20",
+ "tokio",
+ "tokio-tungstenite",
+ "tokio-util",
+ "toml 0.8.23",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+ "windows-sys 0.61.2",
+ "zgx-mlua",
+ "zip",
+]
+
+[[package]]
+name = "pacific-harness"
+version = "0.3.39"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "base64 0.22.1",
+ "bzip2",
+ "chrono",
+ "deser-hjson",
+ "filetime",
+ "flate2",
+ "futures",
+ "libc",
+ "pacific-doc",
+ "pacific-proto",
+ "pacific-voice-media",
+ "reqwest",
+ "rusqlite",
+ "semver",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "sha2",
+ "similar",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.20",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+ "windows-sys 0.61.2",
+ "zip",
+]
+
+[[package]]
+name = "pacific-launch"
+version = "0.3.39"
+dependencies = [
+ "libc",
+ "tempfile",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "pacific-markdown"
+version = "0.3.39"
+dependencies = [
+ "pulldown-cmark",
+]
+
+[[package]]
+name = "pacific-mcp"
+version = "0.3.39"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "base64 0.22.1",
+ "bytes",
+ "chrono",
+ "futures",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "libc",
+ "pacific-doc",
+ "pacific-proto",
+ "pacific-rpc",
+ "pacific-theme",
+ "pacific-visual",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "pacific-mobile"
+version = "0.3.39"
+dependencies = [
+ "async-trait",
+ "pacific-client",
+ "pacific-doc",
+ "pacific-markdown",
+ "pacific-orb",
+ "pacific-proto",
+ "pacific-syntax",
+ "pacific-term",
+ "pacific-text",
+ "pacific-veil",
+ "pacific-visual",
+ "pacific-visual-gpu",
+ "pacific-voice-session",
+ "serde",
+ "serde_json",
+ "similar",
+ "thiserror 2.0.20",
+ "tokio",
+ "tokio-util",
+ "uniffi",
+ "zatex",
+]
+
+[[package]]
+name = "pacific-mobile-bindgen"
+version = "0.3.39"
+dependencies = [
+ "uniffi",
+]
+
+[[package]]
+name = "pacific-notify"
+version = "0.3.39"
+dependencies = [
+ "objc",
+ "sha2",
+ "tracing",
+]
+
+[[package]]
+name = "pacific-orb"
+version = "0.3.39"
+
+[[package]]
+name = "pacific-plugin-guard"
+version = "0.3.39"
+dependencies = [
+ "libc",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "pacific-preview"
+version = "0.3.39"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "bytes",
+ "chrono",
+ "futures",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "libc",
+ "pacific-preview-label",
+ "pacific-proto",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+ "webrtc",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "pacific-preview-label"
+version = "0.3.39"
+
+[[package]]
+name = "pacific-proto"
+version = "0.3.39"
+dependencies = [
+ "chrono",
+ "pulldown-cmark",
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
+name = "pacific-rpc"
+version = "0.3.39"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "futures",
+ "getrandom 0.4.3",
+ "pacific-doc",
+ "pacific-proto",
+ "pacific-sync",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.20",
+ "tokio",
+ "tokio-tungstenite",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "pacific-sync"
+version = "0.3.39"
+dependencies = [
+ "base64 0.22.1",
+ "block2",
+ "chrono",
+ "futures",
+ "loro",
+ "loro-protocol",
+ "pacific-doc",
+ "pacific-proto",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.20",
+ "tokio",
+ "tokio-tungstenite",
+ "tokio-util",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "pacific-syntax"
+version = "0.3.39"
+dependencies = [
+ "thiserror 2.0.20",
+ "tree-sitter",
+ "tree-sitter-bash",
+ "tree-sitter-c",
+ "tree-sitter-c-sharp",
+ "tree-sitter-containerfile",
+ "tree-sitter-cpp",
+ "tree-sitter-css",
+ "tree-sitter-go",
+ "tree-sitter-highlight",
+ "tree-sitter-html",
+ "tree-sitter-java",
+ "tree-sitter-javascript",
+ "tree-sitter-json",
+ "tree-sitter-kotlin-ng",
+ "tree-sitter-lua",
+ "tree-sitter-luau",
+ "tree-sitter-make",
+ "tree-sitter-md",
+ "tree-sitter-nix",
+ "tree-sitter-php",
+ "tree-sitter-python",
+ "tree-sitter-ruby",
+ "tree-sitter-rust",
+ "tree-sitter-sequel",
+ "tree-sitter-swift",
+ "tree-sitter-toml-ng",
+ "tree-sitter-typescript",
+ "tree-sitter-yaml",
+]
+
+[[package]]
+name = "pacific-term"
+version = "0.3.39"
+dependencies = [
+ "alacritty_terminal",
+]
+
+[[package]]
+name = "pacific-term-link"
+version = "0.3.39"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "base64 0.22.1",
+ "futures",
+ "pacific-preview",
+ "pacific-proto",
+ "pacific-rpc",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "pacific-text"
+version = "0.3.39"
+dependencies = [
+ "core-foundation 0.10.1",
+ "core-graphics",
+ "core-text",
+ "criterion",
+ "hashbrown 0.15.5",
+ "icu_properties",
+ "icu_segmenter",
+ "rustc-hash 2.1.3",
+ "rustybuzz",
+ "unicode-bidi",
+ "unicode-segmentation",
+]
+
+[[package]]
+name = "pacific-theme"
+version = "0.3.39"
+dependencies = [
+ "anyhow",
+ "clap",
+ "json5",
+ "plist",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.20",
+]
+
+[[package]]
+name = "pacific-update"
+version = "0.3.39"
+dependencies = [
+ "anyhow",
+ "futures",
+ "libc",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "pacific-veil"
+version = "0.3.39"
+
+[[package]]
+name = "pacific-visual"
+version = "0.3.39"
+dependencies = [
+ "base64 0.22.1",
+ "gltf",
+ "image",
+ "naga",
+ "thiserror 2.0.20",
+ "zgx-mlua",
+]
+
+[[package]]
+name = "pacific-visual-gpu"
+version = "0.3.39"
+dependencies = [
+ "image",
+ "pacific-visual",
+ "pollster",
+ "tracing",
+ "wgpu",
+]
+
+[[package]]
+name = "pacific-voice"
+version = "0.3.39"
+dependencies = [
+ "anyhow",
+ "cpal 0.17.3",
+ "hound",
+ "reqwest",
+ "rubato",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sys-locale",
+ "tempfile",
+ "tokio",
+ "transcribe-cpp",
+]
+
+[[package]]
+name = "pacific-voice-media"
+version = "0.3.39"
+dependencies = [
+ "async-trait",
+ "pacific-proto",
+ "pacific-voice-session",
+ "semver",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
+name = "pacific-voice-session"
+version = "0.3.39"
+dependencies = [
+ "async-trait",
+ "futures",
+ "pacific-orb",
+ "pacific-proto",
+ "pacific-rpc",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
 name = "page_size"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8343,582 +8919,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "zeron"
-version = "0.3.39"
-dependencies = [
- "anyhow",
- "clap",
- "embed-resource",
- "libc",
- "libmimalloc-sys",
- "mimalloc",
- "open",
- "reqwest",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "windows-sys 0.61.2",
- "zeron-cli",
- "zeron-engine",
- "zeron-mcp",
- "zeron-notify",
- "zeron-proto",
- "zeron-rpc",
- "zeron-sync",
- "zeron-update",
-]
-
-[[package]]
-name = "zeron-audio"
-version = "0.3.39"
-dependencies = [
- "base64 0.22.1",
- "cpal 0.18.2",
- "crossbeam-queue",
- "thiserror 2.0.20",
- "webrtc-audio-processing",
- "zeron-proto",
-]
-
-[[package]]
-name = "zeron-cli"
-version = "0.3.39"
-dependencies = [
- "anyhow",
- "clap",
- "libc",
- "tempfile",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "windows-sys 0.61.2",
- "zeron-launch",
- "zeron-update",
-]
-
-[[package]]
-name = "zeron-client"
-version = "0.3.39"
-dependencies = [
- "anyhow",
- "async-trait",
- "base64 0.22.1",
- "chrono",
- "futures",
- "loro",
- "reqwest",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "thiserror 2.0.20",
- "tokio",
- "tokio-tungstenite",
- "tokio-util",
- "tracing",
- "uuid",
- "zeron-doc",
- "zeron-preview",
- "zeron-proto",
- "zeron-rpc",
- "zeron-sync",
- "zeron-term-link",
- "zeron-visual",
- "zeron-voice-session",
-]
-
-[[package]]
-name = "zeron-doc"
-version = "0.3.39"
-dependencies = [
- "chrono",
- "loro",
- "serde",
- "serde_json",
- "sha2",
- "similar",
- "thiserror 2.0.20",
- "tracing",
- "zeron-proto",
-]
-
-[[package]]
-name = "zeron-engine"
-version = "0.3.39"
-dependencies = [
- "alacritty_terminal",
- "anyhow",
- "async-trait",
- "base64 0.22.1",
- "bytes",
- "chrono",
- "core-foundation 0.10.1",
- "dunce",
- "fff-search",
- "flate2",
- "futures",
- "gethostname",
- "http-body-util",
- "hyper",
- "ignore",
- "image",
- "libc",
- "loro",
- "notify 7.0.0",
- "portable-pty",
- "reqwest",
- "ring",
- "rusqlite",
- "same-file",
- "semver",
- "serde",
- "serde_json",
- "sha2",
- "sysinfo",
- "tar",
- "tempfile",
- "thiserror 2.0.20",
- "tokio",
- "tokio-tungstenite",
- "tokio-util",
- "toml 0.8.23",
- "tracing",
- "tracing-subscriber",
- "uuid",
- "windows-sys 0.61.2",
- "zeron-doc",
- "zeron-harness",
- "zeron-launch",
- "zeron-mcp",
- "zeron-notify",
- "zeron-plugin-guard",
- "zeron-preview",
- "zeron-proto",
- "zeron-rpc",
- "zeron-sync",
- "zeron-term-link",
- "zeron-theme",
- "zeron-update",
- "zeron-visual",
- "zgx-mlua",
- "zip",
-]
-
-[[package]]
-name = "zeron-harness"
-version = "0.3.39"
-dependencies = [
- "anyhow",
- "async-trait",
- "base64 0.22.1",
- "bzip2",
- "chrono",
- "deser-hjson",
- "filetime",
- "flate2",
- "futures",
- "libc",
- "reqwest",
- "rusqlite",
- "semver",
- "serde",
- "serde_json",
- "serde_yaml_ng",
- "sha2",
- "similar",
- "tar",
- "tempfile",
- "thiserror 2.0.20",
- "tokio",
- "tokio-util",
- "tracing",
- "uuid",
- "windows-sys 0.61.2",
- "zeron-doc",
- "zeron-proto",
- "zeron-voice-media",
- "zip",
-]
-
-[[package]]
-name = "zeron-launch"
-version = "0.3.39"
-dependencies = [
- "libc",
- "tempfile",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "zeron-markdown"
-version = "0.3.39"
-dependencies = [
- "pulldown-cmark",
-]
-
-[[package]]
-name = "zeron-mcp"
-version = "0.3.39"
-dependencies = [
- "anyhow",
- "async-trait",
- "base64 0.22.1",
- "bytes",
- "chrono",
- "futures",
- "http-body-util",
- "hyper",
- "hyper-util",
- "libc",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tracing",
- "uuid",
- "zeron-doc",
- "zeron-proto",
- "zeron-rpc",
- "zeron-theme",
- "zeron-visual",
-]
-
-[[package]]
-name = "zeron-mobile"
-version = "0.3.39"
-dependencies = [
- "async-trait",
- "serde",
- "serde_json",
- "similar",
- "thiserror 2.0.20",
- "tokio",
- "tokio-util",
- "uniffi",
- "zatex",
- "zeron-client",
- "zeron-doc",
- "zeron-markdown",
- "zeron-orb",
- "zeron-proto",
- "zeron-syntax",
- "zeron-term",
- "zeron-text",
- "zeron-veil",
- "zeron-visual",
- "zeron-visual-gpu",
- "zeron-voice-session",
-]
-
-[[package]]
-name = "zeron-mobile-bindgen"
-version = "0.3.39"
-dependencies = [
- "uniffi",
-]
-
-[[package]]
-name = "zeron-notify"
-version = "0.3.39"
-dependencies = [
- "objc",
- "sha2",
- "tracing",
-]
-
-[[package]]
-name = "zeron-orb"
-version = "0.3.39"
-
-[[package]]
-name = "zeron-plugin-guard"
-version = "0.3.39"
-dependencies = [
- "libc",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "zeron-preview"
-version = "0.3.39"
-dependencies = [
- "anyhow",
- "async-trait",
- "bytes",
- "chrono",
- "futures",
- "http-body-util",
- "hyper",
- "hyper-util",
- "libc",
- "reqwest",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "tokio",
- "tokio-tungstenite",
- "tokio-util",
- "tracing",
- "tracing-subscriber",
- "uuid",
- "webrtc",
- "windows-sys 0.61.2",
- "zeron-preview-label",
- "zeron-proto",
-]
-
-[[package]]
-name = "zeron-preview-label"
-version = "0.3.39"
-
-[[package]]
-name = "zeron-proto"
-version = "0.3.39"
-dependencies = [
- "chrono",
- "pulldown-cmark",
- "serde",
- "serde_json",
- "uuid",
-]
-
-[[package]]
-name = "zeron-rpc"
-version = "0.3.39"
-dependencies = [
- "anyhow",
- "async-trait",
- "futures",
- "getrandom 0.4.3",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.20",
- "tokio",
- "tokio-tungstenite",
- "tracing",
- "uuid",
- "zeron-doc",
- "zeron-proto",
- "zeron-sync",
-]
-
-[[package]]
-name = "zeron-sync"
-version = "0.3.39"
-dependencies = [
- "base64 0.22.1",
- "block2",
- "chrono",
- "futures",
- "loro",
- "loro-protocol",
- "reqwest",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "thiserror 2.0.20",
- "tokio",
- "tokio-tungstenite",
- "tokio-util",
- "tracing",
- "uuid",
- "zeron-doc",
- "zeron-proto",
-]
-
-[[package]]
-name = "zeron-syntax"
-version = "0.3.39"
-dependencies = [
- "thiserror 2.0.20",
- "tree-sitter",
- "tree-sitter-bash",
- "tree-sitter-c",
- "tree-sitter-c-sharp",
- "tree-sitter-containerfile",
- "tree-sitter-cpp",
- "tree-sitter-css",
- "tree-sitter-go",
- "tree-sitter-highlight",
- "tree-sitter-html",
- "tree-sitter-java",
- "tree-sitter-javascript",
- "tree-sitter-json",
- "tree-sitter-kotlin-ng",
- "tree-sitter-lua",
- "tree-sitter-luau",
- "tree-sitter-make",
- "tree-sitter-md",
- "tree-sitter-nix",
- "tree-sitter-php",
- "tree-sitter-python",
- "tree-sitter-ruby",
- "tree-sitter-rust",
- "tree-sitter-sequel",
- "tree-sitter-swift",
- "tree-sitter-toml-ng",
- "tree-sitter-typescript",
- "tree-sitter-yaml",
-]
-
-[[package]]
-name = "zeron-term"
-version = "0.3.39"
-dependencies = [
- "alacritty_terminal",
-]
-
-[[package]]
-name = "zeron-term-link"
-version = "0.3.39"
-dependencies = [
- "anyhow",
- "async-trait",
- "base64 0.22.1",
- "futures",
- "serde_json",
- "tokio",
- "tracing",
- "uuid",
- "zeron-preview",
- "zeron-proto",
- "zeron-rpc",
-]
-
-[[package]]
-name = "zeron-text"
-version = "0.3.39"
-dependencies = [
- "core-foundation 0.10.1",
- "core-graphics",
- "core-text",
- "criterion",
- "hashbrown 0.15.5",
- "icu_properties",
- "icu_segmenter",
- "rustc-hash 2.1.3",
- "rustybuzz",
- "unicode-bidi",
- "unicode-segmentation",
-]
-
-[[package]]
-name = "zeron-theme"
-version = "0.3.39"
-dependencies = [
- "anyhow",
- "clap",
- "json5",
- "plist",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "thiserror 2.0.20",
-]
-
-[[package]]
-name = "zeron-update"
-version = "0.3.39"
-dependencies = [
- "anyhow",
- "futures",
- "libc",
- "reqwest",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "tokio",
- "tracing",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "zeron-veil"
-version = "0.3.39"
-
-[[package]]
-name = "zeron-visual"
-version = "0.3.39"
-dependencies = [
- "base64 0.22.1",
- "gltf",
- "image",
- "naga",
- "thiserror 2.0.20",
- "zgx-mlua",
-]
-
-[[package]]
-name = "zeron-visual-gpu"
-version = "0.3.39"
-dependencies = [
- "image",
- "pollster",
- "tracing",
- "wgpu",
- "zeron-visual",
-]
-
-[[package]]
-name = "zeron-voice"
-version = "0.3.39"
-dependencies = [
- "anyhow",
- "cpal 0.17.3",
- "hound",
- "reqwest",
- "rubato",
- "serde",
- "serde_json",
- "sha2",
- "sys-locale",
- "tempfile",
- "tokio",
- "transcribe-cpp",
-]
-
-[[package]]
-name = "zeron-voice-media"
-version = "0.3.39"
-dependencies = [
- "async-trait",
- "semver",
- "serde_json",
- "sha2",
- "tempfile",
- "tokio",
- "tokio-util",
- "zeron-proto",
- "zeron-voice-session",
-]
-
-[[package]]
-name = "zeron-voice-session"
-version = "0.3.39"
-dependencies = [
- "async-trait",
- "futures",
- "serde",
- "serde_json",
- "tokio",
- "tokio-util",
- "tracing",
- "zeron-orb",
- "zeron-proto",
- "zeron-rpc",
 ]
 
 [[package]]

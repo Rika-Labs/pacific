@@ -11,8 +11,8 @@ const adminEnv = {
   ...(env as unknown as Env),
   WORKOS_API_KEY: "sk_test",
   ADMIN_SESSION_SECRET: SESSION_SECRET,
-  ADMIN_ACCESS: "@zeron.sh",
-  ZERON_SUPERADMIN: "founder@zeron.sh"
+  ADMIN_ACCESS: "@pacific.rikalabs.sh",
+  PACIFIC_SUPERADMIN: "founder@pacific.rikalabs.sh"
 };
 const sessionHeaders = async (email: string) => {
   const userId = `user_${email.split("@")[0]}`;
@@ -28,8 +28,8 @@ const sessionHeaders = async (email: string) => {
     exp: Date.now() + 3_600_000
   };
   return {
-    cookie: `__Host-zeron_admin=${await signCookiePayload(`explicit:${SESSION_SECRET}`, session, "admin_session")}`,
-    "x-zeron-admin": "1",
+    cookie: `__Host-pacific_admin=${await signCookiePayload(`explicit:${SESSION_SECRET}`, session, "admin_session")}`,
+    "x-pacific-admin": "1",
     "content-type": "application/json"
   };
 };
@@ -125,15 +125,15 @@ const bucketKeys = async (prefix: string) => (await env.BLOBS.list({ prefix })).
 describe("admin account deletion", () => {
   beforeAll(async () => {
     await applyMigration(env.ERRORS_DB);
-    adminHeaders = await sessionHeaders("founder@zeron.sh");
+    adminHeaders = await sessionHeaders("founder@pacific.rikalabs.sh");
   });
 
-  it("is limited to ZERON_SUPERADMIN: maintainers and the operator token are refused", async () => {
+  it("is limited to PACIFIC_SUPERADMIN: maintainers and the operator token are refused", async () => {
     const userId = newId("user");
     const email = `${newId("doomed")}@example.net`;
     await workosControl("__users", { id: userId, email });
     for (const headers of [
-      await sessionHeaders("maintainer@zeron.sh"),
+      await sessionHeaders("maintainer@pacific.rikalabs.sh"),
       { authorization: "Bearer test-admin-token", "content-type": "application/json" }
     ]) {
       const lookup = await admin(`/api/users/lookup?q=${encodeURIComponent(email)}`, { headers });
@@ -144,7 +144,7 @@ describe("admin account deletion", () => {
     }
     expect((await workosState()).users.some((u) => u.id === userId)).toBe(true);
 
-    const me = await admin("/api/me", { headers: await sessionHeaders("maintainer@zeron.sh") });
+    const me = await admin("/api/me", { headers: await sessionHeaders("maintainer@pacific.rikalabs.sh") });
     expect(((await me.json()) as { user: { superadmin: boolean } }).user.superadmin).toBe(false);
     const founder = await admin("/api/me", { headers: adminHeaders });
     expect(((await founder.json()) as { user: { superadmin: boolean } }).user.superadmin).toBe(true);
@@ -268,7 +268,7 @@ describe("admin account deletion", () => {
       deletions: { id: string; status: string; source: string; requestedBy: string; report: Record<string, number> }[];
     };
     expect(deletions).toHaveLength(1);
-    expect(deletions[0]).toMatchObject({ id: deletionId, status: "done", source: "admin", requestedBy: "founder@zeron.sh" });
+    expect(deletions[0]).toMatchObject({ id: deletionId, status: "done", source: "admin", requestedBy: "founder@pacific.rikalabs.sh" });
     expect(deletions[0]!.report).toMatchObject({ chats: 3, chatsSkipped: 1, devices: 1, orgs: 2 });
     expect(JSON.stringify(deletions)).not.toContain(email);
 

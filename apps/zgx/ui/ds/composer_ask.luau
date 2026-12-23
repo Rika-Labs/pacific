@@ -65,13 +65,13 @@ end
 
 local function key(n: number): Node
 	return ui.div {
-		w = "$zeron.composer.option.key",
-		h = "$zeron.composer.option.key",
+		w = "$pacific.composer.option.key",
+		h = "$pacific.composer.option.key",
 		shrink = 0,
 		items = "center",
 		justify = "center",
-		rounded = "$zeron.composer.option.key_radius",
-		bg = "$zeron.secondary.bg",
+		rounded = "$pacific.composer.option.key_radius",
+		bg = "$pacific.secondary.bg",
 		ui.text {
 			tostring(n),
 			text_size = "$font.size.xs",
@@ -99,10 +99,10 @@ M.Question = ui.component(function(props: QuestionProps): Node
 				mx = ui.raw(-8, "the row's wash hangs a step past the text's edge"),
 				pl = "$space.2",
 				pr = "$space.2",
-				py = "$zeron.space.tight",
-				gap = "$zeron.space.snug",
+				py = "$pacific.space.tight",
+				gap = "$pacific.space.snug",
 				items = "center",
-				rounded = "$zeron.composer.option.radius",
+				rounded = "$pacific.composer.option.radius",
 				role = if q.multi then "checkbox" else "radio",
 				checked = on,
 				label = o.label,
@@ -112,7 +112,7 @@ M.Question = ui.component(function(props: QuestionProps): Node
 				border = 1,
 				border_over = true,
 				border_color = function()
-					return if on() then "$zeron.composer.option.ring" else "#00000000"
+					return if on() then "$pacific.composer.option.ring" else "#00000000"
 				end,
 				hover = { bg = "$hover" },
 				active = { bg = "$pressed" },
@@ -131,7 +131,7 @@ M.Question = ui.component(function(props: QuestionProps): Node
 					end
 					return false
 				end,
-				if i <= 9 then key(i) else ui.div { w = "$zeron.composer.option.key", shrink = 0 },
+				if i <= 9 then key(i) else ui.div { w = "$pacific.composer.option.key", shrink = 0 },
 				ui.column {
 					grow = 1,
 					min_w = 0,
@@ -181,7 +181,7 @@ M.Question = ui.component(function(props: QuestionProps): Node
 			else nil),
 		ui.column {
 			pb = "$space.2",
-			gap = "$zeron.space.hair",
+			gap = "$pacific.space.hair",
 			ui.text {
 				q.text,
 				literal = true,
@@ -195,7 +195,7 @@ M.Question = ui.component(function(props: QuestionProps): Node
 				then ui.text { locale.t("ds.composer_ask.multi"), text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.tertiary" }
 				else nil,
 		},
-		ui.column { w_full = true, gap = "$zeron.space.hair", role = if q.multi then "group" else "radiogroup", label = q.text, table.unpack(rows) },
+		ui.column { w_full = true, gap = "$pacific.space.hair", role = if q.multi then "group" else "radiogroup", label = q.text, table.unpack(rows) },
 	}
 end)
 
@@ -226,17 +226,17 @@ M.Approval = ui.component(function(props: ApprovalProps): Node
 					w_full = true,
 					px = "$space.3",
 					py = "$space.2",
-					rounded = "$zeron.composer.chip.radius",
-					bg = "$zeron.code.wash",
+					rounded = "$pacific.composer.chip.radius",
+					bg = "$pacific.code.wash",
 					border = 1,
-					border_color = "$zeron.prose.code.edge",
+					border_color = "$pacific.prose.code.edge",
 					SelectionMenu { w_full = true, ui.text {
 						a.command,
 						literal = true,
 						wrap = true,
 						font = "$font.mono",
-						text_size = "$zeron.prose.code.size",
-						line_height = "$zeron.prose.code.line",
+						text_size = "$pacific.prose.code.size",
+						line_height = "$pacific.prose.code.line",
 						color = "$text.primary",
 					} },
 				}

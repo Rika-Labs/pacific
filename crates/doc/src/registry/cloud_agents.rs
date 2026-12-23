@@ -6,7 +6,7 @@ pub const KIND_CLOUD_AGENTS: &str = "cloudAgents";
 pub enum CloudAgentChoice {
     NativeSubagents,
     CodeMode,
-    ZeronMcpOnly,
+    PacificMcpOnly,
 }
 
 impl CloudAgentChoice {
@@ -14,7 +14,7 @@ impl CloudAgentChoice {
         match self {
             Self::NativeSubagents => "nativeSubagents",
             Self::CodeMode => "codeMode",
-            Self::ZeronMcpOnly => "zeronMcpOnly",
+            Self::PacificMcpOnly => "pacificMcpOnly",
         }
     }
 }
@@ -23,16 +23,18 @@ impl CloudAgentChoice {
 pub struct CloudAgentChoices {
     pub native_subagents: Option<bool>,
     pub code_mode: Option<bool>,
-    pub zeron_mcp_only: Option<bool>,
+    pub pacific_mcp_only: Option<bool>,
 }
 
 impl CloudAgentChoices {
     fn of_row(row: &RegistryRow) -> Self {
-        let read = |choice: CloudAgentChoice| row.fields.get(choice.field()).and_then(Value::as_bool);
+        let read_as = |field: &str| row.fields.get(field).and_then(Value::as_bool);
+        let read = |choice: CloudAgentChoice| read_as(choice.field());
         Self {
             native_subagents: read(CloudAgentChoice::NativeSubagents),
             code_mode: read(CloudAgentChoice::CodeMode),
-            zeron_mcp_only: read(CloudAgentChoice::ZeronMcpOnly),
+            pacific_mcp_only: read(CloudAgentChoice::PacificMcpOnly)
+                .or_else(|| read_as(pacific_proto::upstream_names::MCP_ONLY_FIELD)),
         }
     }
 
@@ -40,7 +42,7 @@ impl CloudAgentChoices {
         match choice {
             CloudAgentChoice::NativeSubagents => self.native_subagents,
             CloudAgentChoice::CodeMode => self.code_mode,
-            CloudAgentChoice::ZeronMcpOnly => self.zeron_mcp_only,
+            CloudAgentChoice::PacificMcpOnly => self.pacific_mcp_only,
         }
     }
 }

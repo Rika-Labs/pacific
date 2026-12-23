@@ -371,8 +371,8 @@ mod tests {
 
     #[test]
     fn the_branch_its_latest_run_started_on_wins_over_the_one_it_was_made_on() {
-        let s = json!({ "cwd": "/w/atlas", "branch": "main", "source_branch": "zeron/readme-pr", "device": "mac" });
-        assert_eq!(watch_params(&s).unwrap()["branch"], json!("zeron/readme-pr"));
+        let s = json!({ "cwd": "/w/atlas", "branch": "main", "source_branch": "pacific/readme-pr", "device": "mac" });
+        assert_eq!(watch_params(&s).unwrap()["branch"], json!("pacific/readme-pr"));
         let s = json!({ "cwd": "/w/atlas", "branch": "main", "device": "mac" });
         assert_eq!(watch_params(&s).unwrap()["branch"], json!("main"));
     }
@@ -572,11 +572,11 @@ mod tests {
     #[test]
     fn only_a_pull_request_on_github_is_asked_about_and_only_when_allowed() {
         let ok = |_: &str| true;
-        let url = "https://github.com/zeronsh/zeron/pull/1264";
+        let url = "https://github.com/rika-labs/pacific/pull/1264";
         assert_eq!(call(&json!({ "op": "pr", "url": url }), ok).unwrap(), ("GetChangeRequest", json!({ "url": url })));
         assert_eq!(call(&json!({ "op": "diff", "url": url, "refresh": true }), ok).unwrap().1, json!({ "url": url, "refresh": true }));
         assert!(call(&json!({ "op": "pr", "url": url }), |_| false).unwrap_err().contains("wasn't allowed"));
-        for bad in ["https://evil.example/zeronsh/zeron/pull/1", "https://github.com/zeronsh/zeron/issues/1", "https://github.com/o/r/pull/1/../../x", "https://github.com/o/r/pull/"] {
+        for bad in ["https://evil.example/rika-labs/pacific/pull/1", "https://github.com/rika-labs/pacific/issues/1", "https://github.com/o/r/pull/1/../../x", "https://github.com/o/r/pull/"] {
             assert!(call(&json!({ "op": "pr", "url": bad }), ok).is_err(), "{bad}");
         }
         assert!(call(&json!({ "op": "merge", "url": url }), ok).is_err(), "only what's listed");
@@ -594,7 +594,7 @@ mod tests {
         assert!(call(&json!({ "op": "reply", "url": url, "body": " ", "thread": "T" }), ok).is_err());
         let (m, p) = call(&json!({ "op": "list", "repository": "zeronsh/zgx", "filter": "reviewing", "after": "Y3Vy", "cached": true }), ok).unwrap();
         assert_eq!((m, p), ("ListChangeRequestPage", json!({ "repository": "zeronsh/zgx", "filter": "reviewing", "after": "Y3Vy", "cached": true })));
-        for bad in ["zeronsh", "a/b/c", "../x", "a/ b", "a/.."] {
+        for bad in ["rika-labs", "a/b/c", "../x", "a/ b", "a/.."] {
             assert!(call(&json!({ "op": "list", "repository": bad }), ok).is_err(), "{bad}");
         }
         assert!(call(&json!({ "op": "list", "repository": "o/r" }), |_| false).is_err(), "github's to ask");

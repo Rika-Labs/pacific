@@ -225,7 +225,7 @@ pub fn stage(captured: Captured, dir: &std::path::Path) -> Result<Staged, Captur
 }
 
 pub(crate) fn appshot_dir() -> PathBuf {
-    std::env::temp_dir().join("zeron-zgx-appshots")
+    std::env::temp_dir().join("pacific-zgx-appshots")
 }
 
 pub fn xml_escape(value: &str) -> String {

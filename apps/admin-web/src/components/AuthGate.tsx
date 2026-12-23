@@ -1,6 +1,6 @@
 import { Show } from "solid-js";
 import { isStagingOrLocalHost } from "../format";
-import { ZeronMark } from "../icons";
+import { PacificMark } from "../icons";
 import type { AuthMeResponse } from "../types";
 
 interface AuthGateProps {
@@ -14,8 +14,8 @@ export function AuthGate(props: AuthGateProps) {
     <div class="auth-shell">
       <div class="auth-panel">
         <div class="auth-brand">
-          <ZeronMark height={14} class="auth-brand-mark" />
-          <span class="auth-brand-wordmark">Zeron</span>
+          <PacificMark height={14} class="auth-brand-mark" />
+          <span class="auth-brand-wordmark">Pacific</span>
           <Show
             when={envLabel}
             fallback={<span class="auth-brand-scope">Admin</span>}
@@ -28,7 +28,7 @@ export function AuthGate(props: AuthGateProps) {
           when={props.auth.reason === "forbidden"}
           fallback={
             <>
-              <h1 class="auth-title">Sign in to Zeron Admin</h1>
+              <h1 class="auth-title">Sign in to Pacific Admin</h1>
               <p class="auth-desc">
                 Authenticate with your WorkOS account. Access is verified on Cloudflare against
                 the <span class="mono">ADMIN_ACCESS</span> allowlist.

@@ -11,8 +11,8 @@ use super::package::{self, MAX_PACKAGE_BYTES, Words};
 use super::scan;
 use super::signing::{self, SigCheck};
 
-pub const FORMAT: &str = "zeron-plugin:v1";
-pub const EXTENSION: &str = "zeron-plugin";
+pub const FORMAT: &str = "pacific-plugin:v1";
+pub const EXTENSION: &str = "pacific-plugin";
 pub const SOURCE_FILE: &str = ".source.json";
 pub const INCOMING_DIR: &str = ".incoming";
 pub const UPDATES_DIR: &str = ".updates";
@@ -58,12 +58,12 @@ pub fn reason_of(error: &str) -> Option<&str> {
 }
 
 pub const WORDS: Words = Words {
-    not_a_package: "not_a_package: That isn't a Zeron plugin",
+    not_a_package: "not_a_package: That isn't a Pacific plugin",
     unsigned: "unsigned: It isn't signed, so there's no telling who made it",
     tampered: "tampered: Its files don't match its signature: it was changed after it was signed",
     bad_signature: "bad_signature: Its signature doesn't check out",
     too_big: "too_big: It's too big for a plugin",
-    bad_file: "bad_file: It has a file Zeron won't write ({rel})",
+    bad_file: "bad_file: It has a file Pacific won't write ({rel})",
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -193,7 +193,7 @@ pub fn pack_folder(dir: &Path) -> Result<Vec<u8>, String> {
     }
     let mut files = BTreeMap::new();
     for rel in inspected.files.keys() {
-        let path = zeron_plugin_guard::path::join(dir, rel)?;
+        let path = pacific_plugin_guard::path::join(dir, rel)?;
         let bytes = std::fs::read(path).map_err(|_| format!("Couldn't read {rel}"))?;
         files.insert(rel.clone(), bytes);
     }
@@ -318,7 +318,7 @@ pub fn install_in_pinned_with_identity(
         Ok(()) => {}
         Err(err)
             if err.kind() == std::io::ErrorKind::AlreadyExists
-                && zeron_update::is_real_dir(&incoming) => {}
+                && pacific_update::is_real_dir(&incoming) => {}
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             return Err(super::PLUGINS_ROOT_UNAVAILABLE_ERROR.to_string());
         }
@@ -337,15 +337,15 @@ pub fn install_in_pinned_with_identity(
             StageError::Failed(msg) => msg,
         })
         .and_then(|()| {
-            if !pinned_root.root_matches_path(plugins_dir) || !zeron_update::is_real_dir(&incoming) {
+            if !pinned_root.root_matches_path(plugins_dir) || !pacific_update::is_real_dir(&incoming) {
                 return Err(super::PLUGINS_ROOT_UNAVAILABLE_ERROR.to_string());
             }
             // What's about to be installed is what was verified.
             let check = scan::inspect(&staged, false);
             if check.sig != SigCheck::Valid(package.key.clone()) || check.hash != package.hash {
                 if !pinned_root.root_matches_path(plugins_dir)
-                    || !zeron_update::is_real_dir(&incoming)
-                    || !zeron_update::is_real_dir(&staged)
+                    || !pacific_update::is_real_dir(&incoming)
+                    || !pacific_update::is_real_dir(&staged)
                 {
                     return Err(super::PLUGINS_ROOT_UNAVAILABLE_ERROR.to_string());
                 }
@@ -362,7 +362,7 @@ pub fn install_in_pinned_with_identity(
                 std::fs::rename(&dir, &old).map_err(|err| {
                     if err.kind() == std::io::ErrorKind::NotFound
                         || !pinned_root.root_matches_path(plugins_dir)
-                        || !zeron_update::is_real_dir(&incoming)
+                        || !pacific_update::is_real_dir(&incoming)
                     {
                         super::PLUGINS_ROOT_UNAVAILABLE_ERROR.to_string()
                     } else {
@@ -376,7 +376,7 @@ pub fn install_in_pinned_with_identity(
                     return Err(
                         if err.kind() == std::io::ErrorKind::NotFound
                             || !pinned_root.root_matches_path(plugins_dir)
-                            || !zeron_update::is_real_dir(&incoming)
+                            || !pacific_update::is_real_dir(&incoming)
                         {
                             super::PLUGINS_ROOT_UNAVAILABLE_ERROR.to_string()
                         } else {
@@ -392,7 +392,7 @@ pub fn install_in_pinned_with_identity(
                 std::fs::rename(&staged, &dir).map_err(|err| {
                     if err.kind() == std::io::ErrorKind::NotFound
                         || !pinned_root.root_matches_path(plugins_dir)
-                        || !zeron_update::is_real_dir(&incoming)
+                        || !pacific_update::is_real_dir(&incoming)
                     {
                         super::PLUGINS_ROOT_UNAVAILABLE_ERROR.to_string()
                     } else {
@@ -406,7 +406,7 @@ pub fn install_in_pinned_with_identity(
         if pinned_root.root_matches_path(plugins_dir) {
             let _ = std::fs::remove_dir_all(&staged);
         }
-        if !pinned_root.root_matches_path(plugins_dir) || !zeron_update::is_real_dir(&incoming) {
+        if !pinned_root.root_matches_path(plugins_dir) || !pacific_update::is_real_dir(&incoming) {
             return Err(super::PLUGINS_ROOT_UNAVAILABLE_ERROR.to_string());
         }
     }
@@ -423,7 +423,7 @@ enum StageError {
 /// an already-created real `root` directory, never invoking `create_dir_all`
 /// (which could recreate a moved-aside `plugins/` ancestor).
 fn create_rel_dirs_nofollow(root: &Path, rel_parent: &Path) -> Result<(), StageError> {
-    if !zeron_update::is_real_dir(root) {
+    if !pacific_update::is_real_dir(root) {
         return Err(StageError::MissingParent);
     }
     let mut cur = root.to_path_buf();
@@ -436,7 +436,7 @@ fn create_rel_dirs_nofollow(root: &Path, rel_parent: &Path) -> Result<(), StageE
             Ok(()) => {}
             Err(err)
                 if err.kind() == std::io::ErrorKind::AlreadyExists
-                    && zeron_update::is_real_dir(&cur) => {}
+                    && pacific_update::is_real_dir(&cur) => {}
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 return Err(StageError::MissingParent);
             }
@@ -448,7 +448,7 @@ fn create_rel_dirs_nofollow(root: &Path, rel_parent: &Path) -> Result<(), StageE
 
 fn stage(staged: &Path, package: &Package, source: &Source) -> Result<(), StageError> {
     let write_io_error = |err: std::io::Error| {
-        if err.kind() == std::io::ErrorKind::NotFound && !zeron_update::is_real_dir(staged) {
+        if err.kind() == std::io::ErrorKind::NotFound && !pacific_update::is_real_dir(staged) {
             StageError::MissingParent
         } else {
             StageError::Failed("Couldn't write its files".to_string())
@@ -467,7 +467,7 @@ fn stage(staged: &Path, package: &Package, source: &Source) -> Result<(), StageE
     for (rel, bytes) in &package.files {
         // (Every path through the one join that keeps it inside, on every
         // system: `D:x.cmd` never leaves the staging folder.)
-        let path = zeron_plugin_guard::path::join(staged, rel).map_err(StageError::Failed)?;
+        let path = pacific_plugin_guard::path::join(staged, rel).map_err(StageError::Failed)?;
         if let Some(parent) = path.parent()
             && parent != staged
         {
@@ -573,7 +573,7 @@ fn http() -> reqwest::Client {
     reqwest::Client::builder()
         .timeout(HTTP_TIMEOUT)
         .https_only(!cfg!(test))
-        .user_agent("Zeron")
+        .user_agent("Pacific")
         .build()
         .unwrap_or_else(|_| reqwest::Client::new())
 }
@@ -650,7 +650,7 @@ pub async fn release_asset_of(repo: &str, tag: Option<&str>, extension: &str) ->
 fn rate_limited() -> String {
     failure(
         reason::RATE_LIMITED,
-        "GitHub is turning away requests from this device for now (too many in a short while). Try again later, or sign in with GitHub's own tool (`gh auth login`) so Zeron asks as you",
+        "GitHub is turning away requests from this device for now (too many in a short while). Try again later, or sign in with GitHub's own tool (`gh auth login`) so Pacific asks as you",
     )
 }
 
@@ -730,7 +730,7 @@ async fn git(args: &[&str], cwd: Option<&Path>) -> Result<String, String> {
         .map_err(|_| {
             failure(
                 reason::GIT_MISSING,
-                "git isn't available on this device: install git, or install the plugin from a .zeron-plugin file or a GitHub release instead",
+                "git isn't available on this device: install git, or install the plugin from a .pacific-plugin file or a GitHub release instead",
             )
         })?;
     if !output.status.success() {
@@ -749,7 +749,7 @@ pub async fn git_head(url: &str, git_ref: Option<&str>) -> Result<String, String
 }
 
 pub async fn from_git(url: &str, git_ref: Option<&str>, path: Option<&str>, scratch: &Path) -> Result<(Vec<u8>, String), String> {
-    if !zeron_update::is_real_dir(scratch) {
+    if !pacific_update::is_real_dir(scratch) {
         return Err("Couldn't make room for it".to_string());
     }
     let clone = scratch.join(format!("git-{}", crate::new_id()));
@@ -775,8 +775,8 @@ pub async fn from_git(url: &str, git_ref: Option<&str>, path: Option<&str>, scra
 
 fn plugin_folder(clone: &Path, path: Option<&str>) -> Result<PathBuf, String> {
     let missing = || match path {
-        Some(path) => failure(reason::NO_MANIFEST, format!("There's no zeron-plugin.json in {path}")),
-        None => failure(reason::NO_MANIFEST, "There's no zeron-plugin.json at the top of that repository"),
+        Some(path) => failure(reason::NO_MANIFEST, format!("There's no pacific-plugin.json in {path}")),
+        None => failure(reason::NO_MANIFEST, "There's no pacific-plugin.json at the top of that repository"),
     };
     let root = std::fs::canonicalize(clone).map_err(|_| "Couldn't read that repository".to_string())?;
     let folder = match path {
@@ -946,7 +946,7 @@ pub fn found(plugins_dir: &Path, id: &str, hash: &str) -> Option<Found> {
 /// indeterminate read failure (`None`, e.g. `plugins_dir` vanished/symlinked or
 /// an OS read error on `.updates/<id>.json`).
 pub fn found_checked(plugins_dir: &Path, id: &str, hash: &str) -> Option<Option<Found>> {
-    if !zeron_update::is_real_dir(plugins_dir) {
+    if !pacific_update::is_real_dir(plugins_dir) {
         return None;
     }
     let name = format!("{id}.json");
@@ -958,7 +958,7 @@ pub fn found_checked(plugins_dir: &Path, id: &str, hash: &str) -> Option<Option<
         super::snapshot::ReadInRealDir::FileMissing => Some(None),
         super::snapshot::ReadInRealDir::DirMissing => {
             // Normal when `.updates/` has not been created yet inside a real `plugins_dir`.
-            zeron_update::is_real_dir(plugins_dir).then_some(None)
+            pacific_update::is_real_dir(plugins_dir).then_some(None)
         }
         super::snapshot::ReadInRealDir::Error(_) => None,
     }
@@ -975,7 +975,7 @@ pub fn forget_found_in_pinned(pinned_root: &super::snapshot::PinnedRoot, id: &st
 }
 
 pub fn keep_found(plugins_dir: &Path, id: &str, found: &Found, package: Option<&Package>) -> Result<(), String> {
-    if !zeron_update::is_real_dir(plugins_dir) {
+    if !pacific_update::is_real_dir(plugins_dir) {
         return Err("Couldn't keep the update".to_string());
     }
     let dir = updates_dir(plugins_dir);
@@ -983,7 +983,7 @@ pub fn keep_found(plugins_dir: &Path, id: &str, found: &Found, package: Option<&
         Ok(()) => {}
         Err(err)
             if err.kind() == std::io::ErrorKind::AlreadyExists
-                && zeron_update::is_real_dir(&dir) => {}
+                && pacific_update::is_real_dir(&dir) => {}
         Err(_) => return Err("Couldn't keep the update".to_string()),
     }
     match package {
@@ -1060,7 +1060,7 @@ pub(crate) mod tests {
         let raw = signed_package(&key, "focus", "1.0.0", &["ui.add"], "return 1");
         let package = parse(raw.clone()).unwrap();
         assert_eq!((package.id(), package.key.as_str()), ("focus", key.public().as_str()));
-        let source = Source { kind: "file".into(), url: None, path: Some("/x.zeron-plugin".into()), git_ref: None, commit: None, version: "1.0.0".into(), installed_at: 1 };
+        let source = Source { kind: "file".into(), url: None, path: Some("/x.pacific-plugin".into()), git_ref: None, commit: None, version: "1.0.0".into(), installed_at: 1 };
         assert!(install(dir.path(), &package, &source, None).unwrap().is_none());
         let installed = scan::inspect(&dir.path().join("focus"), true);
         assert_eq!(installed.sig, SigCheck::Valid(key.public()));
@@ -1083,8 +1083,8 @@ pub(crate) mod tests {
         files.insert("init.luau".to_string(), b"return 1".to_vec());
         files.insert(MANIFEST_FILE.to_string(), b"{}".to_vec());
         let manifest = key.sign_manifest(&json!({ "id": "sneaky", "name": "S", "version": "1", "entry": "init.luau" }), &package::hashes(&files));
-        assert!(parse(package::pack(FORMAT, &manifest, &files).unwrap()).unwrap_err().starts_with("bad_file: It has a file Zeron won't write"));
-        assert!(parse(signed_package(&key, "zeron", "1", &[], "return 1")).is_err());
+        assert!(parse(package::pack(FORMAT, &manifest, &files).unwrap()).unwrap_err().starts_with("bad_file: It has a file Pacific won't write"));
+        assert!(parse(signed_package(&key, "pacific", "1", &[], "return 1")).is_err());
     }
 
     #[test]
@@ -1094,8 +1094,8 @@ pub(crate) mod tests {
         assert_eq!(origin("https://github.com/ada/focus", Some("v2"), None).unwrap(), git("https://github.com/ada/focus.git", Some("v2"), None));
         assert_eq!(origin("github.com/ada/focus", None, None).unwrap(), git("https://github.com/ada/focus.git", None, None));
         assert_eq!(
-            origin("example.com/x/focus.zeron-plugin", None, None).unwrap(),
-            Origin::Link("https://example.com/x/focus.zeron-plugin".into())
+            origin("example.com/x/focus.pacific-plugin", None, None).unwrap(),
+            Origin::Link("https://example.com/x/focus.pacific-plugin".into())
         );
         assert_eq!(
             origin("https://github.com/ada/tools/tree/main/plugins/focus", None, None).unwrap(),
@@ -1107,11 +1107,11 @@ pub(crate) mod tests {
             Origin::Release { repo: "ada/focus".into(), tag: Some("v1.2".into()) }
         );
         assert_eq!(
-            origin("https://example.com/focus.zeron-plugin", None, None).unwrap(),
-            Origin::Link("https://example.com/focus.zeron-plugin".into())
+            origin("https://example.com/focus.pacific-plugin", None, None).unwrap(),
+            Origin::Link("https://example.com/focus.pacific-plugin".into())
         );
         assert_eq!(origin("https://git.example.com/focus.git", None, None).unwrap(), git("https://git.example.com/focus.git", None, None));
-        for bad in ["http://example.com/x.zeron-plugin", "ssh://git@github.com/a/b", "ext::sh -c x", "", "/etc/passwd", "a b/c", "git@github.com:a/b"] {
+        for bad in ["http://example.com/x.pacific-plugin", "ssh://git@github.com/a/b", "ext::sh -c x", "", "/etc/passwd", "a b/c", "git@github.com:a/b"] {
             assert!(origin(bad, None, None).is_err(), "{bad}");
         }
         assert!(origin("ada/focus", Some("--upload-pack=x"), None).is_err());
@@ -1123,7 +1123,7 @@ pub(crate) mod tests {
         let (key, _) = SigningKey::generate().unwrap();
         let (eve, _) = SigningKey::generate().unwrap();
         let installed = parse(signed_package(&key, "focus", "1.0.0", &["ui.add"], "return 1")).unwrap();
-        let source = Source { kind: "link".into(), url: Some("https://e/x.zeron-plugin".into()), path: None, git_ref: None, commit: None, version: "1.0.0".into(), installed_at: 0 };
+        let source = Source { kind: "link".into(), url: Some("https://e/x.pacific-plugin".into()), path: None, git_ref: None, commit: None, version: "1.0.0".into(), installed_at: 0 };
         let perms = installed.manifest.permissions.clone();
         let record = crate::plugins::capability::record(&installed.manifest);
         let key_public = key.public();
@@ -1152,8 +1152,8 @@ pub(crate) mod tests {
         let inside = plugin_folder(clone.path(), Some("plugins/focus")).unwrap();
         assert!(inside.ends_with("plugins/focus"));
         assert!(plugin_folder(clone.path(), Some("plugins/out")).unwrap_err().contains("isn't inside"));
-        assert!(plugin_folder(clone.path(), Some("plugins/linked")).unwrap_err().contains("There's no zeron-plugin.json"));
-        assert!(plugin_folder(clone.path(), Some("plugins/none")).unwrap_err().contains("There's no zeron-plugin.json"));
+        assert!(plugin_folder(clone.path(), Some("plugins/linked")).unwrap_err().contains("There's no pacific-plugin.json"));
+        assert!(plugin_folder(clone.path(), Some("plugins/none")).unwrap_err().contains("There's no pacific-plugin.json"));
         assert!(plugin_folder(clone.path(), None).unwrap_err().contains("at the top"));
     }
 
@@ -1163,7 +1163,7 @@ pub(crate) mod tests {
         assert_eq!(reason_of(&not_newer("1", "2")), Some(reason::NOT_NEWER));
         assert_eq!(reason_of("Its files don't match: x"), None, "English with a colon isn't a reason");
         assert_eq!(reason_of(&origin("ftp://x", None, None).unwrap_err()), Some(reason::HTTPS_ONLY));
-        assert!(github_host("https://github.com/a/b/releases/download/v1/x.zeron-plugin"));
+        assert!(github_host("https://github.com/a/b/releases/download/v1/x.pacific-plugin"));
         assert!(github_host("https://objects.githubusercontent.com/x"));
         assert!(!github_host("https://github.com.evil.example/x") && !github_host("https://example.com/github.com"));
 
@@ -1179,7 +1179,7 @@ pub(crate) mod tests {
                     let _ = socket.write_all(reply.as_bytes()).await;
                 }
             });
-            format!("http://{at}/x.zeron-plugin")
+            format!("http://{at}/x.pacific-plugin")
         }
         let limited = download(&answering(429).await).await.unwrap_err();
         assert_eq!(reason_of(&limited), Some(reason::RATE_LIMITED), "{limited}");

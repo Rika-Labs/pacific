@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 pub(crate) enum HostStream {
-    Live(zeron_rpc::RpcSubscription),
+    Live(pacific_rpc::RpcSubscription),
     Local(tokio::sync::mpsc::Receiver<Value>),
 }
 

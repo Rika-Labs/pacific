@@ -80,16 +80,16 @@ async fn plugins_new_plugin_scaffolds_signs_and_is_on() {
     let dir = f.plugins.plugins_dir().join("hello");
     let init = std::fs::read_to_string(dir.join("init.luau")).unwrap();
     assert!(
-        init.starts_with("local zeron = require(\"./zeron\")(\"hello\")"),
+        init.starts_with("local pacific = require(\"./pacific\")(\"hello\")"),
         "{init}"
     );
     assert_eq!(
-        std::fs::read_to_string(dir.join("zeron.luau")).unwrap(),
+        std::fs::read_to_string(dir.join("pacific.luau")).unwrap(),
         scaffold::SDK
     );
     let snapshot = PathBuf::from(made["snapshot"].as_str().unwrap());
     assert!(snapshot.join("init.luau").is_file());
-    assert!(snapshot.join("zeron.luau").is_file());
+    assert!(snapshot.join("pacific.luau").is_file());
     assert!(snapshot.join(MANIFEST_FILE).is_file());
     let english: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(dir.join("locales/en.json")).unwrap()).unwrap();
@@ -112,10 +112,10 @@ async fn plugins_new_plugin_scaffolds_signs_and_is_on() {
     let reserved = call(
         &f.plugins,
         methods::NEW_PLUGIN,
-        serde_json::json!({ "id": "zeron", "name": "Z" }),
+        serde_json::json!({ "id": "pacific", "name": "Z" }),
     )
     .await;
-    assert_eq!(reserved.unwrap_err(), "Zeron already uses that name");
+    assert_eq!(reserved.unwrap_err(), "Pacific already uses that name");
     assert!(
         call(
             &f.plugins,
@@ -524,7 +524,7 @@ async fn plugins_list_is_sorted_and_reports_broken() {
     };
     assert_eq!(by_id("bad")["status"], "broken");
     assert!(by_id("bad")["error"].as_str().unwrap().contains("native"));
-    assert_eq!(by_id("app")["error"], "Zeron already uses that name");
+    assert_eq!(by_id("app")["error"], "Pacific already uses that name");
     #[cfg(unix)]
     assert_eq!(by_id("linky")["error"], files::LINK_ERROR);
     assert!(
@@ -638,7 +638,7 @@ async fn allowed_plugin(f: &Fixture, id: &str, extra: serde_json::Value) -> serd
 async fn plugins_tools_through_the_broker_over_rpc() {
     struct Service(Plugins);
     #[async_trait::async_trait]
-    impl zeron_rpc::RpcService for Service {
+    impl pacific_rpc::RpcService for Service {
         async fn handle(
             &self,
             method: &str,
@@ -659,7 +659,7 @@ async fn plugins_tools_through_the_broker_over_rpc() {
     )
     .await;
     assert_eq!(on["status"], "on");
-    let client = Arc::new(zeron_rpc::memory_client(Arc::new(Service(
+    let client = Arc::new(pacific_rpc::memory_client(Arc::new(Service(
         f.plugins.clone(),
     ))));
     let tools = client
@@ -684,7 +684,7 @@ async fn plugins_tools_through_the_broker_over_rpc() {
         )
         .await
         .unwrap_err();
-    assert!(closed.to_string().starts_with("Open Zeron on "), "{closed}");
+    assert!(closed.to_string().starts_with("Open Pacific on "), "{closed}");
     assert!(closed.to_string().ends_with(" to use count_words"));
     let unknown = client
         .call(
@@ -998,7 +998,7 @@ async fn plugins_watch_plugins_emits_at_once_then_on_change() {
 }
 
 #[tokio::test]
-async fn plugins_zeron_s_own_are_allowed_what_they_ask_turn_off_and_never_go() {
+async fn plugins_pacific_s_own_are_allowed_what_they_ask_turn_off_and_never_go() {
     let f = fixture();
     let shipped = f.data.join("app-plugins");
     std::fs::create_dir_all(&shipped).unwrap();
@@ -1009,8 +1009,8 @@ async fn plugins_zeron_s_own_are_allowed_what_they_ask_turn_off_and_never_go() {
         .unwrap();
     let list = call(&f.plugins, methods::LIST_PLUGINS, serde_json::json!({})).await.unwrap();
     let all = list["plugins"].as_array().unwrap();
-    let theirs = all.iter().find(|p| p["id"] == "github" && p["builtin"] == true).expect("Zeron's");
-    assert_eq!(theirs["author"]["kind"], "zeron");
+    let theirs = all.iter().find(|p| p["id"] == "github" && p["builtin"] == true).expect("Pacific's");
+    assert_eq!(theirs["author"]["kind"], "pacific");
     assert_eq!(theirs["status"], "on");
     assert_eq!(theirs["allowed"], serde_json::json!(["github", "ui.add"]));
     assert!(theirs["snapshot"].is_string(), "on means a snapshot to load: {theirs}");
@@ -1032,7 +1032,7 @@ async fn plugins_zeron_s_own_are_allowed_what_they_ask_turn_off_and_never_go() {
 }
 
 #[tokio::test]
-async fn plugins_zeron_s_own_load_from_the_app_s_folder_with_none_of_yours_beside_it() {
+async fn plugins_pacific_s_own_load_from_the_app_s_folder_with_none_of_yours_beside_it() {
     let f = fixture();
     let shipped = f.data.join("app-plugins");
     std::fs::create_dir_all(&shipped).unwrap();
@@ -1072,7 +1072,7 @@ async fn plugins_install_from_a_package_waits_for_consent_unless_yours() {
     let f = fixture();
     let fake = Arc::new(FakeDirectory::default());
     let ada = someone(&f, &fake, "ada");
-    let path = package_file(&f, "focus.zeron-plugin", &signed_package(&ada, "focus", "1.0.0", &["ui.add"], "return 1"));
+    let path = package_file(&f, "focus.pacific-plugin", &signed_package(&ada, "focus", "1.0.0", &["ui.add"], "return 1"));
     let installed = call(&f.plugins, methods::INSTALL_PLUGIN, serde_json::json!({ "path": path })).await.unwrap();
     assert_eq!(installed["update"], false);
     assert_eq!(installed["waiting"], true, "{installed}");
@@ -1088,7 +1088,7 @@ async fn plugins_install_from_a_package_waits_for_consent_unless_yours() {
     assert_eq!(item(&f.plugins, "focus").await["status"], "on");
 
     let own = signing::load_or_create_key(&f.data).unwrap();
-    let path = package_file(&f, "mine.zeron-plugin", &signed_package(&own, "mine", "1.0.0", &["ui.add", "links.open"], "return 1"));
+    let path = package_file(&f, "mine.pacific-plugin", &signed_package(&own, "mine", "1.0.0", &["ui.add", "links.open"], "return 1"));
     let mine = call(&f.plugins, methods::INSTALL_PLUGIN, serde_json::json!({ "path": path })).await.unwrap();
     assert_eq!((mine["plugin"]["status"].as_str(), mine["waiting"].as_bool()), (Some("on"), Some(false)), "{mine}");
     assert_eq!(mine["plugin"]["allowed"], serde_json::json!(["links.open", "ui.add"]));
@@ -1097,11 +1097,11 @@ async fn plugins_install_from_a_package_waits_for_consent_unless_yours() {
     let mut value: serde_json::Value =
         serde_json::from_slice(&signed_package(&ada, "evil", "1.0.0", &[], "return 1")).unwrap();
     value["files"]["init.luau"] = serde_json::json!(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, b"return 2"));
-    let path = package_file(&f, "evil.zeron-plugin", &serde_json::to_vec(&value).unwrap());
+    let path = package_file(&f, "evil.pacific-plugin", &serde_json::to_vec(&value).unwrap());
     let refused = call(&f.plugins, methods::INSTALL_PLUGIN, serde_json::json!({ "path": path })).await.unwrap_err();
     assert_eq!(refused, install::WORDS.tampered);
     assert!(!f.plugins.plugins_dir().join("evil").exists());
-    let path = package_file(&f, "x.zeron-plugin", b"{}");
+    let path = package_file(&f, "x.pacific-plugin", b"{}");
     assert_eq!(call(&f.plugins, methods::INSTALL_PLUGIN, serde_json::json!({ "path": path })).await.unwrap_err(), install::WORDS.not_a_package);
 }
 
@@ -1110,7 +1110,7 @@ async fn plugins_updates_keep_consent_ask_for_new_permissions_and_refuse_tamperi
     let f = fixture();
     let fake = Arc::new(FakeDirectory::default());
     let ada = someone(&f, &fake, "ada");
-    let path = package_file(&f, "focus.zeron-plugin", &signed_package(&ada, "focus", "1.0.0", &["ui.add"], "return 1"));
+    let path = package_file(&f, "focus.pacific-plugin", &signed_package(&ada, "focus", "1.0.0", &["ui.add"], "return 1"));
     let installed = call(&f.plugins, methods::INSTALL_PLUGIN, serde_json::json!({ "path": path })).await.unwrap();
     call(&f.plugins, methods::DECIDE_PLUGIN, serde_json::json!({ "id": "focus", "allow": true, "hash": installed["plugin"]["hash"] }))
         .await
@@ -1164,7 +1164,7 @@ async fn plugins_updates_keep_consent_ask_for_new_permissions_and_refuse_tamperi
 async fn plugins_an_unknown_authors_update_keeps_consent_by_key() {
     let f = fixture();
     let (zed, _) = SigningKey::generate().unwrap();
-    let path = package_file(&f, "z.zeron-plugin", &signed_package(&zed, "zed", "1", &["ui.add"], "return 1"));
+    let path = package_file(&f, "z.pacific-plugin", &signed_package(&zed, "zed", "1", &["ui.add"], "return 1"));
     let installed = call(&f.plugins, methods::INSTALL_PLUGIN, serde_json::json!({ "path": path })).await.unwrap();
     assert_eq!(installed["plugin"]["author"]["kind"], "unknown");
     call(&f.plugins, methods::DECIDE_PLUGIN, serde_json::json!({ "id": "zed", "allow": true, "hash": installed["plugin"]["hash"] }))
@@ -1254,7 +1254,7 @@ async fn plugins_install_from_git_and_update_from_its_branch() {
     let moved = install::Source::load(&f.plugins.plugins_dir().join("focus")).unwrap();
     assert_ne!(moved.commit, source.commit, "the source follows the commit installed");
     let err = call(&f.plugins, methods::INSTALL_PLUGIN, serde_json::json!({ "url": url, "folder": "nothing" })).await.unwrap_err();
-    assert!(err.contains("no zeron-plugin.json"), "{err}");
+    assert!(err.contains("no pacific-plugin.json"), "{err}");
 }
 
 #[tokio::test]
@@ -1262,7 +1262,7 @@ async fn plugins_uninstall_removes_its_folder_decision_storage_and_update() {
     let f = fixture();
     let fake = Arc::new(FakeDirectory::default());
     let ada = someone(&f, &fake, "ada");
-    let path = package_file(&f, "focus.zeron-plugin", &signed_package(&ada, "focus", "1.0.0", &["ui.add"], "return 1"));
+    let path = package_file(&f, "focus.pacific-plugin", &signed_package(&ada, "focus", "1.0.0", &["ui.add"], "return 1"));
     let installed = call(&f.plugins, methods::INSTALL_PLUGIN, serde_json::json!({ "path": path })).await.unwrap();
     call(&f.plugins, methods::DECIDE_PLUGIN, serde_json::json!({ "id": "focus", "allow": true, "hash": installed["plugin"]["hash"] }))
         .await
@@ -1294,7 +1294,7 @@ async fn plugins_export_packs_a_plugin_that_installs_elsewhere() {
     let out = f.data.join("out");
     let exported = call(&f.plugins, methods::EXPORT_PLUGIN, serde_json::json!({ "id": "hello", "to": out })).await.unwrap();
     let path = PathBuf::from(exported["path"].as_str().unwrap());
-    assert_eq!(path, out.join("hello-0.1.0.zeron-plugin"));
+    assert_eq!(path, out.join("hello-0.1.0.pacific-plugin"));
     let package = install::parse(std::fs::read(&path).unwrap()).unwrap();
     assert_eq!(package.key, signing::load_key(&f.data).unwrap().public());
     let g = fixture();
@@ -1311,22 +1311,22 @@ async fn theme_methods_write_this_device_s_files_and_tell_the_window() {
         Ok(RpcReply::Stream(stream)) => stream,
         _ => panic!("stream"),
     };
-    let nord = zeron_theme::builtin_registry().families.iter().flat_map(|fam| &fam.variants).find(|v| v.id == "nord").unwrap();
-    let dark = zeron_theme::catalog::Palette::of(nord).to_json(None);
+    let nord = pacific_theme::builtin_registry().families.iter().flat_map(|fam| &fam.variants).find(|v| v.id == "nord").unwrap();
+    let dark = pacific_theme::catalog::Palette::of(nord).to_json(None);
     let made = call(&f.plugins, methods::CREATE_THEME, serde_json::json!({ "name": "Ink", "dark": dark })).await.unwrap();
     assert_eq!(made["id"], "custom-ink");
     assert_eq!(told.next().await.unwrap(), serde_json::json!({ "changed": true }));
-    assert!(zeron_theme::CustomThemeLibrary::load(&f.data).unwrap().entry("custom-ink").is_some(), "in the data dir");
+    assert!(pacific_theme::CustomThemeLibrary::load(&f.data).unwrap().entry("custom-ink").is_some(), "in the data dir");
     call(&f.plugins, methods::USE_THEME, serde_json::json!({ "id": "custom-ink" })).await.unwrap();
     assert_eq!(told.next().await.unwrap(), serde_json::json!({ "changed": true }));
-    assert_eq!(zeron_theme::catalog::chosen(&f.data).dark.as_deref(), Some("custom-ink-dark"));
+    assert_eq!(pacific_theme::catalog::chosen(&f.data).dark.as_deref(), Some("custom-ink-dark"));
     let listed = call(&f.plugins, methods::LIST_THEMES, serde_json::json!({})).await.unwrap();
     assert_eq!(listed["wearing"]["dark"]["theme"], "custom-ink");
     let refused = call(&f.plugins, methods::DELETE_THEME, serde_json::json!({ "id": "gruvbox" })).await.unwrap_err();
     assert!(refused.contains("built in"), "{refused}");
     call(&f.plugins, methods::DELETE_THEME, serde_json::json!({ "id": "custom-ink" })).await.unwrap();
     assert_eq!(told.next().await.unwrap(), serde_json::json!({ "changed": true }));
-    assert!(zeron_theme::catalog::chosen(&f.data).is_empty());
+    assert!(pacific_theme::catalog::chosen(&f.data).is_empty());
 }
 
 #[tokio::test]
@@ -1334,7 +1334,7 @@ async fn plugins_an_authors_new_key_updates_and_asks_again() {
     let f = fixture();
     let fake = Arc::new(FakeDirectory::default());
     let laptop = someone(&f, &fake, "ada");
-    let path = package_file(&f, "focus.zeron-plugin", &signed_package(&laptop, "focus", "1.0.0", &["ui.add"], "return 1"));
+    let path = package_file(&f, "focus.pacific-plugin", &signed_package(&laptop, "focus", "1.0.0", &["ui.add"], "return 1"));
     let installed = call(&f.plugins, methods::INSTALL_PLUGIN, serde_json::json!({ "path": path })).await.unwrap();
     call(&f.plugins, methods::DECIDE_PLUGIN, serde_json::json!({ "id": "focus", "allow": true, "hash": installed["plugin"]["hash"] }))
         .await
@@ -1361,7 +1361,7 @@ async fn plugins_an_authors_new_key_updates_and_asks_again() {
         Lookup::Found { username: Some("ada".into()), mine: false, revoked: true, verified: Some(false) },
     );
     let phone = someone(&f, &fake, "ada");
-    let path = package_file(&f, "focus-2.zeron-plugin", &signed_package(&phone, "focus", "1.2.0", &["ui.add"], "return 3"));
+    let path = package_file(&f, "focus-2.pacific-plugin", &signed_package(&phone, "focus", "1.2.0", &["ui.add"], "return 3"));
     let again = call(&f.plugins, methods::INSTALL_PLUGIN, serde_json::json!({ "path": path })).await.unwrap();
     assert_eq!((again["plugin"]["version"].as_str(), again["waiting"].as_bool()), (Some("1.2.0"), Some(true)), "{again}");
 
@@ -1374,7 +1374,7 @@ async fn plugins_an_authors_new_key_updates_and_asks_again() {
     let unchecked = someone(&f, &fake, "ada");
     for (key, offline) in [(&eve, false), (&stolen, false), (&unchecked, true)] {
         fake.unreachable.store(offline, std::sync::atomic::Ordering::SeqCst);
-        let path = package_file(&f, "focus-x.zeron-plugin", &signed_package(key, "focus", "9.0.0", &["ui.add"], "return 9"));
+        let path = package_file(&f, "focus-x.pacific-plugin", &signed_package(key, "focus", "9.0.0", &["ui.add"], "return 9"));
         let refused = call(&f.plugins, methods::INSTALL_PLUGIN, serde_json::json!({ "path": path })).await.unwrap_err();
         assert!(refused.contains("signed by someone else"), "{refused}");
     }
@@ -1416,7 +1416,7 @@ async fn plugins_storage_and_removed_folders_go_with_the_plugin() {
     let storage = f.plugins.plugins_dir().join(".storage");
     std::fs::create_dir_all(&storage).unwrap();
     std::fs::write(storage.join("focus.json"), "{\"secret\":1}").unwrap();
-    let path = package_file(&f, "focus.zeron-plugin", &signed_package(&ada, "focus", "1.0.0", &["ui.add"], "return 1"));
+    let path = package_file(&f, "focus.pacific-plugin", &signed_package(&ada, "focus", "1.0.0", &["ui.add"], "return 1"));
     call(&f.plugins, methods::INSTALL_PLUGIN, serde_json::json!({ "path": path })).await.unwrap();
     assert!(!storage.join("focus.json").exists(), "a new plugin under the id inherits nothing");
 
@@ -1645,7 +1645,7 @@ fn repo_builtins_snapshot() -> &'static RepoBuiltinsSnapshot {
             .parent()
             .unwrap();
         let builtins_root = repo_root.join("apps/zgx/plugins-builtin");
-        let sdk_bytes = std::fs::read(repo_root.join("apps/zgx/plugins-sdk/zeron.luau")).unwrap();
+        let sdk_bytes = std::fs::read(repo_root.join("apps/zgx/plugins-sdk/pacific.luau")).unwrap();
         let mut by_plugin: std::collections::BTreeMap<String, Vec<(String, Vec<u8>, String)>> =
             std::collections::BTreeMap::new();
         for entry in std::fs::read_dir(&builtins_root).unwrap() {
@@ -1656,7 +1656,7 @@ fn repo_builtins_snapshot() -> &'static RepoBuiltinsSnapshot {
             }
             let mut files = std::collections::BTreeMap::new();
             walk(&entry.path(), "", &mut files);
-            files.insert("zeron.luau".to_owned(), sdk_bytes.clone());
+            files.insert("pacific.luau".to_owned(), sdk_bytes.clone());
             let entries = files
                 .into_iter()
                 .map(|(rel, bytes)| {
@@ -1675,7 +1675,7 @@ fn repo_builtins_snapshot() -> &'static RepoBuiltinsSnapshot {
 fn write_packaged_desktop_resources(resource_root: &Path, manifest_engine_version: Option<&str>) {
     let ui = resource_root.join("ui");
     std::fs::create_dir_all(&ui).unwrap();
-    for file in zeron_update::REQUIRED_UI_FILES {
+    for file in pacific_update::REQUIRED_UI_FILES {
         std::fs::write(ui.join(file), "return {}").unwrap();
     }
     let snapshot = repo_builtins_snapshot();
@@ -1700,10 +1700,10 @@ fn write_packaged_desktop_resources(resource_root: &Path, manifest_engine_versio
     }
     if let Some(ver) = manifest_engine_version {
         std::fs::write(
-            resource_root.join(zeron_update::PACKAGE_MANIFEST_FILE),
+            resource_root.join(pacific_update::PACKAGE_MANIFEST_FILE),
             serde_json::json!({
                 "engine_version": ver,
-                "ui": zeron_update::REQUIRED_UI_FILES,
+                "ui": pacific_update::REQUIRED_UI_FILES,
                 "builtins": builtins_map,
                 "builtins_sha256": builtins_sha256_map,
             })
@@ -1839,10 +1839,10 @@ fn plugins_bundled_builtin_dir_resolves_only_verified_packaged_layouts() {
     // Valid Windows stable and beta layouts
     let win_install = root.join("win");
     std::fs::create_dir_all(win_install.join("beta/0.3.23/engine")).unwrap();
-    std::fs::write(win_install.join("zeron.exe"), "").unwrap();
-    std::fs::write(win_install.join("zeron-update.json"), "{}").unwrap();
+    std::fs::write(win_install.join("pacific.exe"), "").unwrap();
+    std::fs::write(win_install.join("pacific-update.json"), "{}").unwrap();
     write_packaged_desktop_resources(&win_install.join("beta/0.3.23"), Some("0.3.23"));
-    let win_exe = win_install.join("beta/0.3.23/engine/zeron.exe");
+    let win_exe = win_install.join("beta/0.3.23/engine/pacific.exe");
     std::fs::write(&win_exe, "").unwrap();
     assert_eq!(
         super::bundled_builtin_dir_for(&win_exe, "windows", "0.3.23"),
@@ -1854,7 +1854,7 @@ fn plugins_bundled_builtin_dir_resolves_only_verified_packaged_layouts() {
     // a different beta engine version is REJECTED.
     std::fs::create_dir_all(win_install.join("beta/0.3.23-beta.4/engine")).unwrap();
     write_packaged_desktop_resources(&win_install.join("beta/0.3.23-beta.4"), Some("0.3.23-beta.4"));
-    let win_beta_exe = win_install.join("beta/0.3.23-beta.4/engine/zeron.exe");
+    let win_beta_exe = win_install.join("beta/0.3.23-beta.4/engine/pacific.exe");
     std::fs::write(&win_beta_exe, "").unwrap();
     assert_eq!(
         super::bundled_builtin_dir_for(&win_beta_exe, "windows", "0.3.23-beta.4"),
@@ -1873,7 +1873,7 @@ fn plugins_bundled_builtin_dir_resolves_only_verified_packaged_layouts() {
     // Beta UI folder shipping an earlier beta engine matches that exact engine version only.
     std::fs::create_dir_all(win_install.join("beta/0.3.23-beta.5/engine")).unwrap();
     write_packaged_desktop_resources(&win_install.join("beta/0.3.23-beta.5"), Some("0.3.23-beta.3"));
-    let win_mixed_beta_exe = win_install.join("beta/0.3.23-beta.5/engine/zeron.exe");
+    let win_mixed_beta_exe = win_install.join("beta/0.3.23-beta.5/engine/pacific.exe");
     std::fs::write(&win_mixed_beta_exe, "").unwrap();
     assert_eq!(
         super::bundled_builtin_dir_for(&win_mixed_beta_exe, "windows", "0.3.23-beta.3"),
@@ -1887,7 +1887,7 @@ fn plugins_bundled_builtin_dir_resolves_only_verified_packaged_layouts() {
     // Unlisted extra plugin folder in packaged plugins-builtin is REJECTED.
     let rogue_dir = win_install.join("beta/0.3.23/plugins-builtin/rogue");
     std::fs::create_dir_all(&rogue_dir).unwrap();
-    std::fs::write(rogue_dir.join("zeron-plugin.json"), r#"{"id":"rogue","entry":"init.luau"}"#).unwrap();
+    std::fs::write(rogue_dir.join("pacific-plugin.json"), r#"{"id":"rogue","entry":"init.luau"}"#).unwrap();
     std::fs::write(rogue_dir.join("init.luau"), "return {}").unwrap();
     assert_eq!(
         super::bundled_builtin_dir_for(&win_exe, "windows", "0.3.23"),
@@ -1904,7 +1904,7 @@ fn plugins_bundled_builtin_dir_resolves_only_verified_packaged_layouts() {
     let standalone_win = root.join("standalone-win");
     std::fs::create_dir_all(standalone_win.join("bin")).unwrap();
     write_packaged_desktop_resources(&standalone_win, Some("0.3.23"));
-    let standalone_win_exe = standalone_win.join("bin/zeron.exe");
+    let standalone_win_exe = standalone_win.join("bin/pacific.exe");
     std::fs::write(&standalone_win_exe, "").unwrap();
     assert_eq!(
         super::bundled_builtin_dir_for(&standalone_win_exe, "windows", "0.3.23"),
@@ -1912,14 +1912,14 @@ fn plugins_bundled_builtin_dir_resolves_only_verified_packaged_layouts() {
     );
 
     // Valid macOS .app bundle
-    let mac_bundle = root.join("Zeron.app");
+    let mac_bundle = root.join("Pacific.app");
     std::fs::create_dir_all(mac_bundle.join("Contents/MacOS")).unwrap();
-    std::fs::write(mac_bundle.join("Contents/MacOS/zeron"), "").unwrap();
-    let mac_exe = mac_bundle.join("Contents/MacOS/Zeron Engine");
+    std::fs::write(mac_bundle.join("Contents/MacOS/pacific"), "").unwrap();
+    let mac_exe = mac_bundle.join("Contents/MacOS/Pacific Engine");
     std::fs::write(&mac_exe, "").unwrap();
     std::fs::write(
         mac_bundle.join("Contents/Info.plist"),
-        "<plist><dict><key>ZeronEngineVersion</key><string>0.3.23</string></dict></plist>",
+        "<plist><dict><key>PacificEngineVersion</key><string>0.3.23</string></dict></plist>",
     )
     .unwrap();
     write_packaged_desktop_resources(&mac_bundle.join("Contents/Resources"), Some("0.3.23"));
@@ -1929,14 +1929,14 @@ fn plugins_bundled_builtin_dir_resolves_only_verified_packaged_layouts() {
     );
     assert_eq!(super::bundled_builtin_dir_for(&mac_exe, "macos", "0.3.24"), None);
     // macOS beta bundle matches exact engine version only (not another beta of the same core version).
-    let mac_beta = root.join("ZeronBeta.app");
+    let mac_beta = root.join("PacificBeta.app");
     std::fs::create_dir_all(mac_beta.join("Contents/MacOS")).unwrap();
-    std::fs::write(mac_beta.join("Contents/MacOS/zeron"), "").unwrap();
-    let mac_beta_exe = mac_beta.join("Contents/MacOS/Zeron Engine");
+    std::fs::write(mac_beta.join("Contents/MacOS/pacific"), "").unwrap();
+    let mac_beta_exe = mac_beta.join("Contents/MacOS/Pacific Engine");
     std::fs::write(&mac_beta_exe, "").unwrap();
     std::fs::write(
         mac_beta.join("Contents/Info.plist"),
-        "<plist><dict><key>ZeronEngineVersion</key><string>0.3.23-beta.4</string></dict></plist>",
+        "<plist><dict><key>PacificEngineVersion</key><string>0.3.23-beta.4</string></dict></plist>",
     )
     .unwrap();
     write_packaged_desktop_resources(&mac_beta.join("Contents/Resources"), Some("0.3.23-beta.4"));
@@ -1950,9 +1950,9 @@ fn plugins_bundled_builtin_dir_resolves_only_verified_packaged_layouts() {
     // Valid Linux desktop package with package-manifest.json vs version mismatch vs unversioned
     let linux_pkg = root.join("linux-pkg");
     std::fs::create_dir_all(&linux_pkg).unwrap();
-    std::fs::write(linux_pkg.join("zeron"), "").unwrap();
-    std::fs::write(linux_pkg.join("zeron.desktop"), "").unwrap();
-    let linux_exe = linux_pkg.join("zeron-engine");
+    std::fs::write(linux_pkg.join("pacific"), "").unwrap();
+    std::fs::write(linux_pkg.join("pacific.desktop"), "").unwrap();
+    let linux_exe = linux_pkg.join("pacific-engine");
     std::fs::write(&linux_exe, "").unwrap();
     write_packaged_desktop_resources(&linux_pkg, Some("0.3.23"));
     assert_eq!(
@@ -1964,9 +1964,9 @@ fn plugins_bundled_builtin_dir_resolves_only_verified_packaged_layouts() {
     assert_eq!(super::bundled_builtin_dir_for(&linux_exe, "linux", "0.3.23-beta.1"), None);
     let linux_beta = root.join("linux-beta");
     std::fs::create_dir_all(&linux_beta).unwrap();
-    std::fs::write(linux_beta.join("zeron"), "").unwrap();
-    std::fs::write(linux_beta.join("zeron.desktop"), "").unwrap();
-    let linux_beta_exe = linux_beta.join("zeron-engine");
+    std::fs::write(linux_beta.join("pacific"), "").unwrap();
+    std::fs::write(linux_beta.join("pacific.desktop"), "").unwrap();
+    let linux_beta_exe = linux_beta.join("pacific-engine");
     std::fs::write(&linux_beta_exe, "").unwrap();
     write_packaged_desktop_resources(&linux_beta, Some("0.3.23-beta.4"));
     assert_eq!(
@@ -1976,15 +1976,15 @@ fn plugins_bundled_builtin_dir_resolves_only_verified_packaged_layouts() {
     assert_eq!(super::bundled_builtin_dir_for(&linux_beta_exe, "linux", "0.3.23-beta.1"), None);
     assert_eq!(super::bundled_builtin_dir_for(&linux_beta_exe, "linux", "0.3.23"), None);
     // Unversioned Linux folder without package-manifest.json is REJECTED.
-    std::fs::remove_file(linux_pkg.join(zeron_update::PACKAGE_MANIFEST_FILE)).unwrap();
+    std::fs::remove_file(linux_pkg.join(pacific_update::PACKAGE_MANIFEST_FILE)).unwrap();
     assert_eq!(super::bundled_builtin_dir_for(&linux_exe, "linux", "0.3.23"), None);
     // Versioned Linux folder without package-manifest.json is detected as a bundled install
     // location (so restart can report integrity failure) but fails strict package verification.
     let linux_ver = root.join("0.3.23");
     std::fs::create_dir_all(&linux_ver).unwrap();
-    std::fs::write(linux_ver.join("zeron"), "").unwrap();
-    std::fs::write(linux_ver.join("zeron.desktop"), "").unwrap();
-    let linux_ver_exe = linux_ver.join("zeron-engine");
+    std::fs::write(linux_ver.join("pacific"), "").unwrap();
+    std::fs::write(linux_ver.join("pacific.desktop"), "").unwrap();
+    let linux_ver_exe = linux_ver.join("pacific-engine");
     std::fs::write(&linux_ver_exe, "").unwrap();
     write_packaged_desktop_resources(&linux_ver, None);
     assert!(super::detect_bundled_install_for(&linux_ver_exe, "linux", "0.3.23").is_some());
@@ -1993,9 +1993,9 @@ fn plugins_bundled_builtin_dir_resolves_only_verified_packaged_layouts() {
     // Standalone Linux engine without desktop package files is REJECTED.
     let linux_standalone = root.join("linux-standalone");
     std::fs::create_dir_all(linux_standalone.join("plugins-builtin/git")).unwrap();
-    std::fs::write(linux_standalone.join("plugins-builtin/git/zeron-plugin.json"), r#"{"id":"git"}"#).unwrap();
+    std::fs::write(linux_standalone.join("plugins-builtin/git/pacific-plugin.json"), r#"{"id":"git"}"#).unwrap();
     std::fs::write(linux_standalone.join("plugins-builtin/git/init.luau"), "return {}").unwrap();
-    let linux_standalone_exe = linux_standalone.join("zeron-engine");
+    let linux_standalone_exe = linux_standalone.join("pacific-engine");
     std::fs::write(&linux_standalone_exe, "").unwrap();
     assert_eq!(
         super::bundled_builtin_dir_for(&linux_standalone_exe, "linux", "0.3.23"),
@@ -2007,13 +2007,13 @@ fn plugins_bundled_builtin_dir_resolves_only_verified_packaged_layouts() {
     {
         let linked_pkg = root.join("linux-linked");
         std::fs::create_dir_all(&linked_pkg).unwrap();
-        std::fs::write(linked_pkg.join("zeron"), "").unwrap();
-        std::fs::write(linked_pkg.join("zeron.desktop"), "").unwrap();
-        let linked_exe = linked_pkg.join("zeron-engine");
+        std::fs::write(linked_pkg.join("pacific"), "").unwrap();
+        std::fs::write(linked_pkg.join("pacific.desktop"), "").unwrap();
+        let linked_exe = linked_pkg.join("pacific-engine");
         std::fs::write(&linked_exe, "").unwrap();
         let ui = linked_pkg.join("ui");
         std::fs::create_dir_all(&ui).unwrap();
-        for file in zeron_update::REQUIRED_UI_FILES {
+        for file in pacific_update::REQUIRED_UI_FILES {
             std::fs::write(ui.join(file), "return {}").unwrap();
         }
         std::os::unix::fs::symlink(
@@ -2168,7 +2168,7 @@ async fn plugins_unavailable_user_root_recomputes_key_revocation_and_clears_snap
 #[tokio::test]
 async fn plugins_set_builtin_enforces_packaged_verification_and_gates_dev_roots() {
     let f = fixture();
-    let cur = zeron_update::current_version();
+    let cur = pacific_update::current_version();
 
     // Helper to build a platform-valid desktop package root for the current OS.
     let make_host_package = |label: &str, engine_ver: &str| -> PathBuf {
@@ -2176,11 +2176,11 @@ async fn plugins_set_builtin_enforces_packaged_verification_and_gates_dev_roots(
             "macos" => {
                 let app = f.data.join(format!("{label}.app"));
                 std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
-                std::fs::write(app.join("Contents/MacOS/zeron"), "").unwrap();
+                std::fs::write(app.join("Contents/MacOS/pacific"), "").unwrap();
                 std::fs::write(
                     app.join("Contents/Info.plist"),
                     format!(
-                        "<plist><dict><key>ZeronEngineVersion</key><string>{engine_ver}</string></dict></plist>"
+                        "<plist><dict><key>PacificEngineVersion</key><string>{engine_ver}</string></dict></plist>"
                     ),
                 )
                 .unwrap();
@@ -2192,18 +2192,18 @@ async fn plugins_set_builtin_enforces_packaged_verification_and_gates_dev_roots(
                 let install = f.data.join(label);
                 let res = install.join("beta").join(engine_ver);
                 std::fs::create_dir_all(res.join("engine")).unwrap();
-                std::fs::write(install.join("zeron.exe"), "").unwrap();
-                std::fs::write(install.join("zeron-update.json"), "{}").unwrap();
-                std::fs::write(res.join("engine/zeron.exe"), "").unwrap();
+                std::fs::write(install.join("pacific.exe"), "").unwrap();
+                std::fs::write(install.join("pacific-update.json"), "{}").unwrap();
+                std::fs::write(res.join("engine/pacific.exe"), "").unwrap();
                 write_packaged_desktop_resources(&res, Some(engine_ver));
                 res
             }
             _ => {
                 let res = f.data.join(label);
                 std::fs::create_dir_all(&res).unwrap();
-                std::fs::write(res.join("zeron"), "").unwrap();
-                std::fs::write(res.join("zeron.desktop"), "").unwrap();
-                std::fs::write(res.join("zeron-engine"), "").unwrap();
+                std::fs::write(res.join("pacific"), "").unwrap();
+                std::fs::write(res.join("pacific.desktop"), "").unwrap();
+                std::fs::write(res.join("pacific-engine"), "").unwrap();
                 write_packaged_desktop_resources(&res, Some(engine_ver));
                 res
             }
@@ -2225,7 +2225,7 @@ async fn plugins_set_builtin_enforces_packaged_verification_and_gates_dev_roots(
     );
 
     // 1. Valid platform desktop package (matching exact engine_version + exact file inventory + digests) succeeds without `dev: true`.
-    let pkg = make_host_package("ZeronValid", cur);
+    let pkg = make_host_package("PacificValid", cur);
     let builtins = pkg.join("plugins-builtin");
     let list = call(&f.plugins, methods::SET_BUILTIN_PLUGINS, serde_json::json!({ "dir": builtins }))
         .await
@@ -2249,7 +2249,7 @@ async fn plugins_set_builtin_enforces_packaged_verification_and_gates_dev_roots(
     std::fs::remove_dir_all(builtins.join("rogue")).unwrap();
 
     // 3. Mismatched engine_version in package-manifest.json is REJECTED by SetBuiltinPlugins.
-    let wrong_ver = make_host_package("ZeronWrongVer", "9.9.9-beta.1");
+    let wrong_ver = make_host_package("PacificWrongVer", "9.9.9-beta.1");
     assert!(
         call(
             &f.plugins,
@@ -2262,7 +2262,7 @@ async fn plugins_set_builtin_enforces_packaged_verification_and_gates_dev_roots(
     );
 
     // 4. Corrupt package-manifest.json beside plugins-builtin fails closed.
-    std::fs::write(pkg.join(zeron_update::PACKAGE_MANIFEST_FILE), "{not valid json").unwrap();
+    std::fs::write(pkg.join(pacific_update::PACKAGE_MANIFEST_FILE), "{not valid json").unwrap();
     let err = call(&f.plugins, methods::SET_BUILTIN_PLUGINS, serde_json::json!({ "dir": builtins }))
         .await
         .unwrap_err();
@@ -2297,10 +2297,10 @@ async fn plugins_set_builtin_enforces_packaged_verification_and_gates_dev_roots(
     );
     let mac_own = f.data.join("Own.app");
     std::fs::create_dir_all(mac_own.join("Contents/MacOS")).unwrap();
-    std::fs::write(mac_own.join("Contents/MacOS/zeron"), "").unwrap();
+    std::fs::write(mac_own.join("Contents/MacOS/pacific"), "").unwrap();
     std::fs::write(
         mac_own.join("Contents/Info.plist"),
-        format!("<plist><dict><key>ZeronEngineVersion</key><string>{cur}</string></dict></plist>"),
+        format!("<plist><dict><key>PacificEngineVersion</key><string>{cur}</string></dict></plist>"),
     )
     .unwrap();
     write_packaged_desktop_resources(&mac_own.join("Contents/Resources"), None);
@@ -2332,7 +2332,7 @@ async fn plugins_set_builtin_enforces_packaged_verification_and_gates_dev_roots(
     .unwrap();
     assert_eq!(
         own_res.packaged.as_ref().map(|p| p.allowlist.len()),
-        Some(zeron_update::REQUIRED_BUILTIN_PLUGINS.len()),
+        Some(pacific_update::REQUIRED_BUILTIN_PLUGINS.len()),
     );
     let own_install = super::BundledInstallSpec {
         resource_root: mac_own.join("Contents/Resources"),
@@ -2346,10 +2346,10 @@ async fn plugins_set_builtin_enforces_packaged_verification_and_gates_dev_roots(
     //    (even if `bundled_package` was None due to damage at startup!) and refuses re-pinning mutated files.
     let mac_forged = f.data.join("Forged.app");
     std::fs::create_dir_all(mac_forged.join("Contents/MacOS")).unwrap();
-    std::fs::write(mac_forged.join("Contents/MacOS/zeron"), "").unwrap();
+    std::fs::write(mac_forged.join("Contents/MacOS/pacific"), "").unwrap();
     std::fs::write(
         mac_forged.join("Contents/Info.plist"),
-        format!("<plist><dict><key>ZeronEngineVersion</key><string>{cur}</string></dict></plist>"),
+        format!("<plist><dict><key>PacificEngineVersion</key><string>{cur}</string></dict></plist>"),
     )
     .unwrap();
     write_packaged_desktop_resources(&mac_forged.join("Contents/Resources"), Some(cur));
@@ -2519,17 +2519,17 @@ async fn plugins_temporarily_missing_user_root_marks_unready_and_preserves_grant
 #[tokio::test]
 async fn plugins_packaged_builtin_integrity_is_rechecked_on_every_rescan() {
     let f = fixture();
-    let cur = zeron_update::current_version();
+    let cur = pacific_update::current_version();
 
     let pkg = match std::env::consts::OS {
         "macos" => {
             let app = f.data.join("Recheck.app");
             std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
-            std::fs::write(app.join("Contents/MacOS/zeron"), "").unwrap();
+            std::fs::write(app.join("Contents/MacOS/pacific"), "").unwrap();
             std::fs::write(
                 app.join("Contents/Info.plist"),
                 format!(
-                    "<plist><dict><key>ZeronEngineVersion</key><string>{cur}</string></dict></plist>"
+                    "<plist><dict><key>PacificEngineVersion</key><string>{cur}</string></dict></plist>"
                 ),
             )
             .unwrap();
@@ -2541,18 +2541,18 @@ async fn plugins_packaged_builtin_integrity_is_rechecked_on_every_rescan() {
             let install = f.data.join("RecheckWin");
             let res = install.join("beta").join(cur);
             std::fs::create_dir_all(res.join("engine")).unwrap();
-            std::fs::write(install.join("zeron.exe"), "").unwrap();
-            std::fs::write(install.join("zeron-update.json"), "{}").unwrap();
-            std::fs::write(res.join("engine/zeron.exe"), "").unwrap();
+            std::fs::write(install.join("pacific.exe"), "").unwrap();
+            std::fs::write(install.join("pacific-update.json"), "{}").unwrap();
+            std::fs::write(res.join("engine/pacific.exe"), "").unwrap();
             write_packaged_desktop_resources(&res, Some(cur));
             res
         }
         _ => {
             let res = f.data.join("recheck-linux");
             std::fs::create_dir_all(&res).unwrap();
-            std::fs::write(res.join("zeron"), "").unwrap();
-            std::fs::write(res.join("zeron.desktop"), "").unwrap();
-            std::fs::write(res.join("zeron-engine"), "").unwrap();
+            std::fs::write(res.join("pacific"), "").unwrap();
+            std::fs::write(res.join("pacific.desktop"), "").unwrap();
+            std::fs::write(res.join("pacific-engine"), "").unwrap();
             write_packaged_desktop_resources(&res, Some(cur));
             res
         }
@@ -2577,7 +2577,7 @@ async fn plugins_packaged_builtin_integrity_is_rechecked_on_every_rescan() {
     );
     assert!(
         tampered["plugins"].as_array().unwrap().is_empty(),
-        "tampered packaged built-ins must NOT be trusted as Author::Zeron: {tampered}"
+        "tampered packaged built-ins must NOT be trusted as Author::Pacific: {tampered}"
     );
 
     // Removing the unlisted file lets the original verified root recover cleanly.
@@ -2591,7 +2591,7 @@ async fn plugins_packaged_builtin_integrity_is_rechecked_on_every_rescan() {
     // 2. Editing an existing built-in file in place (same filename, same directory identity)
     //    fails SHA-256 verification on rescan AND signals builtin_integrity_failed.
     let orig_init = std::fs::read(builtins.join("git/init.luau")).unwrap();
-    let orig_manifest = std::fs::read(pkg.join(zeron_update::PACKAGE_MANIFEST_FILE)).unwrap();
+    let orig_manifest = std::fs::read(pkg.join(pacific_update::PACKAGE_MANIFEST_FILE)).unwrap();
     std::fs::write(builtins.join("git/init.luau"), "return 'in-place-edit'").unwrap();
     f.plugins.rescan().await;
     let edited = call(&f.plugins, methods::LIST_PLUGINS, serde_json::json!({})).await.unwrap();
@@ -2599,7 +2599,7 @@ async fn plugins_packaged_builtin_integrity_is_rechecked_on_every_rescan() {
     assert_eq!(edited["roots"]["builtin_integrity_failed"], true);
     assert!(
         edited["plugins"].as_array().unwrap().is_empty(),
-        "in-place script edit must revoke Author::Zeron grants: {edited}"
+        "in-place script edit must revoke Author::Pacific grants: {edited}"
     );
     // Even updating package-manifest.json to match the edited file cannot bypass pinned digests,
     // nor can re-calling SetBuiltinPlugins re-pin the mutated folder.
@@ -2607,7 +2607,7 @@ async fn plugins_packaged_builtin_integrity_is_rechecked_on_every_rescan() {
     mf["builtins_sha256"]["git"]["init.luau"] =
         serde_json::json!(super::signing::sha256_hex(b"return 'in-place-edit'"));
     std::fs::write(
-        pkg.join(zeron_update::PACKAGE_MANIFEST_FILE),
+        pkg.join(pacific_update::PACKAGE_MANIFEST_FILE),
         mf.to_string(),
     )
     .unwrap();
@@ -2624,7 +2624,7 @@ async fn plugins_packaged_builtin_integrity_is_rechecked_on_every_rescan() {
 
     // Restoring original bytes recovers cleanly.
     std::fs::write(builtins.join("git/init.luau"), &orig_init).unwrap();
-    std::fs::write(pkg.join(zeron_update::PACKAGE_MANIFEST_FILE), &orig_manifest).unwrap();
+    std::fs::write(pkg.join(pacific_update::PACKAGE_MANIFEST_FILE), &orig_manifest).unwrap();
     f.plugins.rescan().await;
     let restored = call(&f.plugins, methods::LIST_PLUGINS, serde_json::json!({})).await.unwrap();
     assert_eq!(restored["roots"]["builtin"], true);
@@ -2643,7 +2643,7 @@ async fn plugins_packaged_builtin_integrity_is_rechecked_on_every_rescan() {
         assert_eq!(linked["roots"]["builtin_integrity_failed"], true);
         assert!(
             linked["plugins"].as_array().unwrap().is_empty(),
-            "symlinked plugins-builtin must NOT emit Author::Zeron entries: {linked}"
+            "symlinked plugins-builtin must NOT emit Author::Pacific entries: {linked}"
         );
     }
 }
@@ -2792,7 +2792,7 @@ async fn plugins_update_state_while_user_root_missing_does_not_recreate_user_roo
 #[tokio::test]
 async fn plugins_failed_builtin_integrity_keeps_reserved_user_ids_broken() {
     let f = fixture();
-    let cur = zeron_update::current_version();
+    let cur = pacific_update::current_version();
 
     // First authorize a user plugin under `<data>/plugins/git` with `tools` permission
     // BEFORE registering built-ins (simulating a pre-existing authorized squatting folder).
@@ -2832,10 +2832,10 @@ async fn plugins_failed_builtin_integrity_keeps_reserved_user_ids_broken() {
         "macos" => {
             let app = f.data.join("Reserved.app");
             std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
-            std::fs::write(app.join("Contents/MacOS/zeron"), "").unwrap();
+            std::fs::write(app.join("Contents/MacOS/pacific"), "").unwrap();
             std::fs::write(
                 app.join("Contents/Info.plist"),
-                format!("<plist><dict><key>ZeronEngineVersion</key><string>{cur}</string></dict></plist>"),
+                format!("<plist><dict><key>PacificEngineVersion</key><string>{cur}</string></dict></plist>"),
             )
             .unwrap();
             let res = app.join("Contents/Resources");
@@ -2846,18 +2846,18 @@ async fn plugins_failed_builtin_integrity_keeps_reserved_user_ids_broken() {
             let install = f.data.join("ReservedWin");
             let res = install.join("beta").join(cur);
             std::fs::create_dir_all(res.join("engine")).unwrap();
-            std::fs::write(install.join("zeron.exe"), "").unwrap();
-            std::fs::write(install.join("zeron-update.json"), "{}").unwrap();
-            std::fs::write(res.join("engine/zeron.exe"), "").unwrap();
+            std::fs::write(install.join("pacific.exe"), "").unwrap();
+            std::fs::write(install.join("pacific-update.json"), "{}").unwrap();
+            std::fs::write(res.join("engine/pacific.exe"), "").unwrap();
             write_packaged_desktop_resources(&res, Some(cur));
             res
         }
         _ => {
             let res = f.data.join("reserved-linux");
             std::fs::create_dir_all(&res).unwrap();
-            std::fs::write(res.join("zeron"), "").unwrap();
-            std::fs::write(res.join("zeron.desktop"), "").unwrap();
-            std::fs::write(res.join("zeron-engine"), "").unwrap();
+            std::fs::write(res.join("pacific"), "").unwrap();
+            std::fs::write(res.join("pacific.desktop"), "").unwrap();
+            std::fs::write(res.join("pacific-engine"), "").unwrap();
             write_packaged_desktop_resources(&res, Some(cur));
             res
         }
@@ -2899,19 +2899,19 @@ async fn plugins_failed_builtin_integrity_keeps_reserved_user_ids_broken() {
 async fn plugins_restarted_engine_with_damaged_package_publishes_integrity_failure_and_keeps_pin() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("data");
-    let cur = zeron_update::current_version();
+    let cur = pacific_update::current_version();
 
     // Build a damaged desktop package BEFORE constructing `Plugins` (simulating restart).
     let (pkg, exe_path, os_name) = match std::env::consts::OS {
         "macos" => {
             let app = dir.path().join("Damaged.app");
             std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
-            std::fs::write(app.join("Contents/MacOS/zeron"), "").unwrap();
-            let exe = app.join("Contents/MacOS/Zeron Engine");
+            std::fs::write(app.join("Contents/MacOS/pacific"), "").unwrap();
+            let exe = app.join("Contents/MacOS/Pacific Engine");
             std::fs::write(&exe, "").unwrap();
             std::fs::write(
                 app.join("Contents/Info.plist"),
-                format!("<plist><dict><key>ZeronEngineVersion</key><string>{cur}</string></dict></plist>"),
+                format!("<plist><dict><key>PacificEngineVersion</key><string>{cur}</string></dict></plist>"),
             )
             .unwrap();
             let res = app.join("Contents/Resources");
@@ -2922,9 +2922,9 @@ async fn plugins_restarted_engine_with_damaged_package_publishes_integrity_failu
             let install = dir.path().join("DamagedWin");
             let res = install.join("beta").join(cur);
             std::fs::create_dir_all(res.join("engine")).unwrap();
-            std::fs::write(install.join("zeron.exe"), "").unwrap();
-            std::fs::write(install.join("zeron-update.json"), "{}").unwrap();
-            let exe = res.join("engine/zeron.exe");
+            std::fs::write(install.join("pacific.exe"), "").unwrap();
+            std::fs::write(install.join("pacific-update.json"), "{}").unwrap();
+            let exe = res.join("engine/pacific.exe");
             std::fs::write(&exe, "").unwrap();
             write_packaged_desktop_resources(&res, Some(cur));
             (res, exe, "windows")
@@ -2932,16 +2932,16 @@ async fn plugins_restarted_engine_with_damaged_package_publishes_integrity_failu
         _ => {
             let res = dir.path().join("damaged-linux");
             std::fs::create_dir_all(&res).unwrap();
-            std::fs::write(res.join("zeron"), "").unwrap();
-            std::fs::write(res.join("zeron.desktop"), "").unwrap();
-            let exe = res.join("zeron-engine");
+            std::fs::write(res.join("pacific"), "").unwrap();
+            std::fs::write(res.join("pacific.desktop"), "").unwrap();
+            let exe = res.join("pacific-engine");
             std::fs::write(&exe, "").unwrap();
             write_packaged_desktop_resources(&res, Some(cur));
             (res, exe, "linux")
         }
     };
     let orig_init = std::fs::read(pkg.join("plugins-builtin/git/init.luau")).unwrap();
-    let orig_manifest = std::fs::read(pkg.join(zeron_update::PACKAGE_MANIFEST_FILE)).unwrap();
+    let orig_manifest = std::fs::read(pkg.join(pacific_update::PACKAGE_MANIFEST_FILE)).unwrap();
 
     // Verify startup discovery still recognizes packaged installs (never standalone)
     // when `package-manifest.json` has a wrong `engine_version` on Windows & Linux,
@@ -2950,16 +2950,16 @@ async fn plugins_restarted_engine_with_damaged_package_publishes_integrity_failu
         let win_mixed = dir.path().join("MixedWin");
         let win_beta_dir = win_mixed.join("beta/9.9.9-beta.1");
         std::fs::create_dir_all(win_beta_dir.join("engine")).unwrap();
-        std::fs::write(win_mixed.join("zeron.exe"), "").unwrap();
-        std::fs::write(win_mixed.join("zeron-update.json"), "{}").unwrap();
-        let win_exe = win_beta_dir.join("engine/zeron.exe");
+        std::fs::write(win_mixed.join("pacific.exe"), "").unwrap();
+        std::fs::write(win_mixed.join("pacific-update.json"), "{}").unwrap();
+        let win_exe = win_beta_dir.join("engine/pacific.exe");
         std::fs::write(&win_exe, "").unwrap();
         write_packaged_desktop_resources(&win_beta_dir, Some("0.0.1-wrong"));
         assert!(
             super::detect_bundled_install_for(&win_exe, "windows", cur).is_some(),
             "Windows install with wrong manifest engine_version must still be detected as packaged"
         );
-        std::fs::remove_file(win_beta_dir.join(zeron_update::PACKAGE_MANIFEST_FILE)).unwrap();
+        std::fs::remove_file(win_beta_dir.join(pacific_update::PACKAGE_MANIFEST_FILE)).unwrap();
         assert!(
             super::detect_bundled_install_for(&win_exe, "windows", cur).is_some(),
             "Windows mixed-version beta install missing manifest must still be detected as packaged"
@@ -2967,9 +2967,9 @@ async fn plugins_restarted_engine_with_damaged_package_publishes_integrity_failu
 
         let lin_wrong = dir.path().join("wrong-linux");
         std::fs::create_dir_all(&lin_wrong).unwrap();
-        std::fs::write(lin_wrong.join("zeron"), "").unwrap();
-        std::fs::write(lin_wrong.join("zeron.desktop"), "").unwrap();
-        let lin_exe = lin_wrong.join("zeron-engine");
+        std::fs::write(lin_wrong.join("pacific"), "").unwrap();
+        std::fs::write(lin_wrong.join("pacific.desktop"), "").unwrap();
+        let lin_exe = lin_wrong.join("pacific-engine");
         std::fs::write(&lin_exe, "").unwrap();
         write_packaged_desktop_resources(&lin_wrong, Some("0.0.1-wrong"));
         assert!(
@@ -3035,7 +3035,7 @@ async fn plugins_restarted_engine_with_damaged_package_publishes_integrity_failu
     swapped_manifest["builtins_sha256"]["git"]["init.luau"] =
         serde_json::json!(super::signing::sha256_hex(swapped_init));
     std::fs::write(
-        pkg.join(zeron_update::PACKAGE_MANIFEST_FILE),
+        pkg.join(pacific_update::PACKAGE_MANIFEST_FILE),
         swapped_manifest.to_string(),
     )
     .unwrap();
@@ -3058,28 +3058,28 @@ async fn plugins_cold_start_damaged_manifest_reserves_embedded_ids_and_ignores_u
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("data");
     std::fs::create_dir_all(data.join("plugins")).unwrap();
-    let cur = zeron_update::current_version();
+    let cur = pacific_update::current_version();
 
     // Linux install whose manifest fails verification (`builtins_sha256` is empty)
     // and names an unauthenticated ID `"unverified-manifest-id"` alongside the
     // real embedded built-in IDs.
     let pkg = dir.path().join("extra-linux");
     std::fs::create_dir_all(&pkg).unwrap();
-    std::fs::write(pkg.join("zeron"), "").unwrap();
-    std::fs::write(pkg.join("zeron.desktop"), "").unwrap();
-    let exe = pkg.join("zeron-engine");
+    std::fs::write(pkg.join("pacific"), "").unwrap();
+    std::fs::write(pkg.join("pacific.desktop"), "").unwrap();
+    let exe = pkg.join("pacific-engine");
     std::fs::write(&exe, "").unwrap();
     write_packaged_desktop_resources(&pkg, Some(cur));
     std::fs::write(
-        pkg.join(zeron_update::PACKAGE_MANIFEST_FILE),
+        pkg.join(pacific_update::PACKAGE_MANIFEST_FILE),
         serde_json::json!({
             "engine_version": cur,
-            "ui": zeron_update::REQUIRED_UI_FILES,
+            "ui": pacific_update::REQUIRED_UI_FILES,
             "builtins": {
-                "git": ["init.luau", "zeron-plugin.json"],
-                "github": ["init.luau", "zeron-plugin.json"],
-                "parallax-scenes": ["init.luau", "zeron-plugin.json"],
-                "unverified-manifest-id": ["init.luau", "zeron-plugin.json"],
+                "git": ["init.luau", "pacific-plugin.json"],
+                "github": ["init.luau", "pacific-plugin.json"],
+                "parallax-scenes": ["init.luau", "pacific-plugin.json"],
+                "unverified-manifest-id": ["init.luau", "pacific-plugin.json"],
             },
             "builtins_sha256": {},
         })
@@ -3142,7 +3142,7 @@ async fn plugins_cold_start_damaged_manifest_reserves_embedded_ids_and_ignores_u
     // Removing the damaged manifest completely and scanning a second time must
     // still reserve every embedded built-in ID while keeping the unrelated user
     // plugin runnable.
-    std::fs::remove_file(pkg.join(zeron_update::PACKAGE_MANIFEST_FILE)).unwrap();
+    std::fs::remove_file(pkg.join(pacific_update::PACKAGE_MANIFEST_FILE)).unwrap();
     let second = call(&plugins, methods::LIST_PLUGINS, serde_json::json!({})).await.unwrap();
     assert_eq!(second["roots"]["builtin_integrity_failed"], true);
     let git_squat2 = second["plugins"]
@@ -3174,15 +3174,15 @@ async fn plugins_cold_start_damaged_manifest_reserves_embedded_ids_and_ignores_u
 #[tokio::test]
 async fn plugins_standalone_rejected_set_builtin_publishes_corrective_integrity_failure() {
     let f = fixture();
-    let cur = zeron_update::current_version();
+    let cur = pacific_update::current_version();
     let pkg = match std::env::consts::OS {
         "macos" => {
             let app = f.data.join("StandaloneCorrective.app");
             std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
-            std::fs::write(app.join("Contents/MacOS/zeron"), "").unwrap();
+            std::fs::write(app.join("Contents/MacOS/pacific"), "").unwrap();
             std::fs::write(
                 app.join("Contents/Info.plist"),
-                format!("<plist><dict><key>ZeronEngineVersion</key><string>{cur}</string></dict></plist>"),
+                format!("<plist><dict><key>PacificEngineVersion</key><string>{cur}</string></dict></plist>"),
             )
             .unwrap();
             let res = app.join("Contents/Resources");
@@ -3193,18 +3193,18 @@ async fn plugins_standalone_rejected_set_builtin_publishes_corrective_integrity_
             let install = f.data.join("StandaloneWin");
             let res = install.join("beta").join(cur);
             std::fs::create_dir_all(res.join("engine")).unwrap();
-            std::fs::write(install.join("zeron.exe"), "").unwrap();
-            std::fs::write(install.join("zeron-update.json"), "{}").unwrap();
-            std::fs::write(res.join("engine/zeron.exe"), "").unwrap();
+            std::fs::write(install.join("pacific.exe"), "").unwrap();
+            std::fs::write(install.join("pacific-update.json"), "{}").unwrap();
+            std::fs::write(res.join("engine/pacific.exe"), "").unwrap();
             write_packaged_desktop_resources(&res, Some(cur));
             res
         }
         _ => {
             let res = f.data.join("standalone-linux");
             std::fs::create_dir_all(&res).unwrap();
-            std::fs::write(res.join("zeron"), "").unwrap();
-            std::fs::write(res.join("zeron.desktop"), "").unwrap();
-            std::fs::write(res.join("zeron-engine"), "").unwrap();
+            std::fs::write(res.join("pacific"), "").unwrap();
+            std::fs::write(res.join("pacific.desktop"), "").unwrap();
+            std::fs::write(res.join("pacific-engine"), "").unwrap();
             write_packaged_desktop_resources(&res, Some(cur));
             res
         }
@@ -3220,7 +3220,7 @@ async fn plugins_standalone_rejected_set_builtin_publishes_corrective_integrity_
     // Damage ONLY package-manifest.json (outside the watched `plugins-builtin/` directory),
     // then re-send SetBuiltinPlugins for the same root: must fail AND immediately publish a
     // corrective `builtin_integrity_failed = true` frame to subscribers.
-    std::fs::write(pkg.join(zeron_update::PACKAGE_MANIFEST_FILE), "{broken").unwrap();
+    std::fs::write(pkg.join(pacific_update::PACKAGE_MANIFEST_FILE), "{broken").unwrap();
     assert!(
         call(&f.plugins, methods::SET_BUILTIN_PLUGINS, serde_json::json!({ "dir": builtins }))
             .await
@@ -3245,15 +3245,15 @@ async fn plugins_standalone_rejected_set_builtin_publishes_corrective_integrity_
 #[tokio::test]
 async fn plugins_legacy_linux_package_not_misclassified_as_damaged_zgx_package() {
     let dir = tempfile::tempdir().unwrap();
-    let cur = zeron_update::current_version();
+    let cur = pacific_update::current_version();
 
-    // 1. Healthy legacy (non-zgx) Linux package: has `zeron`, `zeron-engine`, and
-    //    `zeron.desktop`, with NO `zgx-package`, `ui/`, `plugins-builtin/`, or manifest.
+    // 1. Healthy legacy (non-zgx) Linux package: has `pacific`, `pacific-engine`, and
+    //    `pacific.desktop`, with NO `zgx-package`, `ui/`, `plugins-builtin/`, or manifest.
     let legacy_pkg = dir.path().join("legacy-linux");
     std::fs::create_dir_all(&legacy_pkg).unwrap();
-    std::fs::write(legacy_pkg.join("zeron"), "").unwrap();
-    std::fs::write(legacy_pkg.join("zeron.desktop"), "").unwrap();
-    let legacy_exe = legacy_pkg.join("zeron-engine");
+    std::fs::write(legacy_pkg.join("pacific"), "").unwrap();
+    std::fs::write(legacy_pkg.join("pacific.desktop"), "").unwrap();
+    let legacy_exe = legacy_pkg.join("pacific-engine");
     std::fs::write(&legacy_exe, "").unwrap();
     assert!(
         super::detect_bundled_install_for(&legacy_exe, "linux", cur).is_none(),
@@ -3293,10 +3293,10 @@ async fn plugins_legacy_linux_package_not_misclassified_as_damaged_zgx_package()
     //    as a damaged packaged install.
     let damaged_zgx = dir.path().join("damaged-zgx-linux");
     std::fs::create_dir_all(&damaged_zgx).unwrap();
-    std::fs::write(damaged_zgx.join("zeron"), "").unwrap();
-    std::fs::write(damaged_zgx.join("zeron.desktop"), "").unwrap();
+    std::fs::write(damaged_zgx.join("pacific"), "").unwrap();
+    std::fs::write(damaged_zgx.join("pacific.desktop"), "").unwrap();
     std::fs::write(damaged_zgx.join("zgx-package"), format!("{cur}\n")).unwrap();
-    let zgx_exe = damaged_zgx.join("zeron-engine");
+    let zgx_exe = damaged_zgx.join("pacific-engine");
     std::fs::write(&zgx_exe, "").unwrap();
     assert!(super::detect_bundled_install_for(&zgx_exe, "linux", cur).is_some());
 
@@ -3319,19 +3319,19 @@ async fn plugins_legacy_linux_package_not_misclassified_as_damaged_zgx_package()
         .unwrap();
     assert_eq!(squat["status"], "broken");
 
-    // 3. Removing ONLY `zeron.desktop` from a Linux zgx install carrying
+    // 3. Removing ONLY `pacific.desktop` from a Linux zgx install carrying
     //    `zgx-package` must STILL be detected as a damaged packaged install
     //    (not fall back to non-packaged mode).
     let missing_desktop = dir.path().join("missing-desktop-zgx-linux");
     std::fs::create_dir_all(&missing_desktop).unwrap();
-    std::fs::write(missing_desktop.join("zeron"), "").unwrap();
+    std::fs::write(missing_desktop.join("pacific"), "").unwrap();
     std::fs::write(missing_desktop.join("zgx-package"), format!("{cur}\n")).unwrap();
-    let missing_desktop_exe = missing_desktop.join("zeron-engine");
+    let missing_desktop_exe = missing_desktop.join("pacific-engine");
     std::fs::write(&missing_desktop_exe, "").unwrap();
     write_packaged_desktop_resources(&missing_desktop, Some(cur));
     assert!(
         super::detect_bundled_install_for(&missing_desktop_exe, "linux", cur).is_some(),
-        "explicit zgx-package marker must detect packaged Linux install even when zeron.desktop is removed"
+        "explicit zgx-package marker must detect packaged Linux install even when pacific.desktop is removed"
     );
 
     let md_data = dir.path().join("md-data");
@@ -3349,7 +3349,7 @@ async fn plugins_legacy_linux_package_not_misclassified_as_damaged_zgx_package()
         .unwrap();
     assert_eq!(
         md_list["roots"]["builtin_integrity_failed"], true,
-        "missing zeron.desktop in zgx-package install must report builtin_integrity_failed: {md_list}"
+        "missing pacific.desktop in zgx-package install must report builtin_integrity_failed: {md_list}"
     );
     let md_squat = md_list["plugins"]
         .as_array()
@@ -3363,15 +3363,15 @@ async fn plugins_legacy_linux_package_not_misclassified_as_damaged_zgx_package()
 #[tokio::test]
 async fn plugins_packaged_builtin_dotfile_policy_matches_packaging_and_inspection() {
     let f = fixture();
-    let cur = zeron_update::current_version();
+    let cur = pacific_update::current_version();
     let pkg = match std::env::consts::OS {
         "macos" => {
             let app = f.data.join("Dotfile.app");
             std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
-            std::fs::write(app.join("Contents/MacOS/zeron"), "").unwrap();
+            std::fs::write(app.join("Contents/MacOS/pacific"), "").unwrap();
             std::fs::write(
                 app.join("Contents/Info.plist"),
-                format!("<plist><dict><key>ZeronEngineVersion</key><string>{cur}</string></dict></plist>"),
+                format!("<plist><dict><key>PacificEngineVersion</key><string>{cur}</string></dict></plist>"),
             )
             .unwrap();
             let res = app.join("Contents/Resources");
@@ -3382,18 +3382,18 @@ async fn plugins_packaged_builtin_dotfile_policy_matches_packaging_and_inspectio
             let install = f.data.join("DotfileWin");
             let res = install.join("beta").join(cur);
             std::fs::create_dir_all(res.join("engine")).unwrap();
-            std::fs::write(install.join("zeron.exe"), "").unwrap();
-            std::fs::write(install.join("zeron-update.json"), "{}").unwrap();
-            std::fs::write(res.join("engine/zeron.exe"), "").unwrap();
+            std::fs::write(install.join("pacific.exe"), "").unwrap();
+            std::fs::write(install.join("pacific-update.json"), "{}").unwrap();
+            std::fs::write(res.join("engine/pacific.exe"), "").unwrap();
             write_packaged_desktop_resources(&res, Some(cur));
             res
         }
         _ => {
             let res = f.data.join("dotfile-linux");
             std::fs::create_dir_all(&res).unwrap();
-            std::fs::write(res.join("zeron"), "").unwrap();
-            std::fs::write(res.join("zeron.desktop"), "").unwrap();
-            std::fs::write(res.join("zeron-engine"), "").unwrap();
+            std::fs::write(res.join("pacific"), "").unwrap();
+            std::fs::write(res.join("pacific.desktop"), "").unwrap();
+            std::fs::write(res.join("pacific-engine"), "").unwrap();
             write_packaged_desktop_resources(&res, Some(cur));
             res
         }
@@ -3402,7 +3402,7 @@ async fn plugins_packaged_builtin_dotfile_policy_matches_packaging_and_inspectio
 
     // Clean packaged built-ins (with dotfiles excluded by packaging) pass both
     // package verification and engine scan cleanly.
-    assert!(zeron_update::packaged_resources_complete(&pkg));
+    assert!(pacific_update::packaged_resources_complete(&pkg));
     call(&f.plugins, methods::SET_BUILTIN_PLUGINS, serde_json::json!({ "dir": builtins }))
         .await
         .unwrap();
@@ -3415,7 +3415,7 @@ async fn plugins_packaged_builtin_dotfile_policy_matches_packaging_and_inspectio
     let nested_dot = builtins.join("git/sub/.editorconfig");
     std::fs::create_dir_all(nested_dot.parent().unwrap()).unwrap();
     std::fs::write(&nested_dot, "root = true\n").unwrap();
-    assert!(!zeron_update::packaged_resources_complete(&pkg));
+    assert!(!pacific_update::packaged_resources_complete(&pkg));
     f.plugins.rescan().await;
     let bad_list = call(&f.plugins, methods::LIST_PLUGINS, serde_json::json!({})).await.unwrap();
     assert_eq!(bad_list["roots"]["builtin_integrity_failed"], true);
@@ -3429,15 +3429,15 @@ async fn plugins_transient_child_read_error_does_not_trigger_builtin_integrity_f
     }
     use std::os::unix::fs::PermissionsExt as _;
     let f = fixture();
-    let cur = zeron_update::current_version();
+    let cur = pacific_update::current_version();
     let pkg = match std::env::consts::OS {
         "macos" => {
             let app = f.data.join("Transient.app");
             std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
-            std::fs::write(app.join("Contents/MacOS/zeron"), "").unwrap();
+            std::fs::write(app.join("Contents/MacOS/pacific"), "").unwrap();
             std::fs::write(
                 app.join("Contents/Info.plist"),
-                format!("<plist><dict><key>ZeronEngineVersion</key><string>{cur}</string></dict></plist>"),
+                format!("<plist><dict><key>PacificEngineVersion</key><string>{cur}</string></dict></plist>"),
             )
             .unwrap();
             let res = app.join("Contents/Resources");
@@ -3447,9 +3447,9 @@ async fn plugins_transient_child_read_error_does_not_trigger_builtin_integrity_f
         _ => {
             let res = f.data.join("transient-linux");
             std::fs::create_dir_all(&res).unwrap();
-            std::fs::write(res.join("zeron"), "").unwrap();
-            std::fs::write(res.join("zeron.desktop"), "").unwrap();
-            std::fs::write(res.join("zeron-engine"), "").unwrap();
+            std::fs::write(res.join("pacific"), "").unwrap();
+            std::fs::write(res.join("pacific.desktop"), "").unwrap();
+            std::fs::write(res.join("pacific-engine"), "").unwrap();
             write_packaged_desktop_resources(&res, Some(cur));
             res
         }
@@ -3520,17 +3520,17 @@ async fn plugins_transient_macos_info_plist_read_error_preserves_cached_builtins
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("data");
     std::fs::create_dir_all(data.join("plugins")).unwrap();
-    let cur = zeron_update::current_version();
+    let cur = pacific_update::current_version();
 
     let app = dir.path().join("PlistTransient.app");
     std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
-    std::fs::write(app.join("Contents/MacOS/zeron"), "").unwrap();
-    let exe = app.join("Contents/MacOS/Zeron Engine");
+    std::fs::write(app.join("Contents/MacOS/pacific"), "").unwrap();
+    let exe = app.join("Contents/MacOS/Pacific Engine");
     std::fs::write(&exe, "").unwrap();
     let plist = app.join("Contents/Info.plist");
     std::fs::write(
         &plist,
-        format!("<plist><dict><key>ZeronEngineVersion</key><string>{cur}</string></dict></plist>"),
+        format!("<plist><dict><key>PacificEngineVersion</key><string>{cur}</string></dict></plist>"),
     )
     .unwrap();
     let res = app.join("Contents/Resources");
@@ -3653,19 +3653,19 @@ async fn plugins_unreadable_state_json_is_not_overwritten_by_builtin_migration_a
     let data = dir.path().join("data");
     let plugins_dir = data.join("plugins");
     std::fs::create_dir_all(&plugins_dir).unwrap();
-    let cur = zeron_update::current_version();
+    let cur = pacific_update::current_version();
 
     // Create a healthy packaged install matching the host Unix OS.
     let exe = match std::env::consts::OS {
         "macos" => {
             let app = dir.path().join("StateGuard.app");
             std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
-            std::fs::write(app.join("Contents/MacOS/zeron"), "").unwrap();
-            let exe = app.join("Contents/MacOS/Zeron Engine");
+            std::fs::write(app.join("Contents/MacOS/pacific"), "").unwrap();
+            let exe = app.join("Contents/MacOS/Pacific Engine");
             std::fs::write(&exe, "").unwrap();
             std::fs::write(
                 app.join("Contents/Info.plist"),
-                format!("<plist><dict><key>ZeronEngineVersion</key><string>{cur}</string></dict></plist>"),
+                format!("<plist><dict><key>PacificEngineVersion</key><string>{cur}</string></dict></plist>"),
             )
             .unwrap();
             write_packaged_desktop_resources(&app.join("Contents/Resources"), Some(cur));
@@ -3674,10 +3674,10 @@ async fn plugins_unreadable_state_json_is_not_overwritten_by_builtin_migration_a
         _ => {
             let pkg = dir.path().join("state-guard-linux");
             std::fs::create_dir_all(&pkg).unwrap();
-            std::fs::write(pkg.join("zeron"), "").unwrap();
-            std::fs::write(pkg.join("zeron.desktop"), "").unwrap();
+            std::fs::write(pkg.join("pacific"), "").unwrap();
+            std::fs::write(pkg.join("pacific.desktop"), "").unwrap();
             std::fs::write(pkg.join("zgx-package"), format!("{cur}\n")).unwrap();
-            let exe = pkg.join("zeron-engine");
+            let exe = pkg.join("pacific-engine");
             std::fs::write(&exe, "").unwrap();
             write_packaged_desktop_resources(&pkg, Some(cur));
             exe
@@ -3951,18 +3951,18 @@ async fn plugins_corrupt_state_json_is_preserved_and_withholds_runnable_plugins(
     let data = dir.path().join("data");
     let plugins_dir = data.join("plugins");
     std::fs::create_dir_all(&plugins_dir).unwrap();
-    let cur = zeron_update::current_version();
+    let cur = pacific_update::current_version();
 
     let exe = match std::env::consts::OS {
         "macos" => {
             let app = dir.path().join("CorruptState.app");
             std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
-            std::fs::write(app.join("Contents/MacOS/zeron"), "").unwrap();
-            let exe = app.join("Contents/MacOS/Zeron Engine");
+            std::fs::write(app.join("Contents/MacOS/pacific"), "").unwrap();
+            let exe = app.join("Contents/MacOS/Pacific Engine");
             std::fs::write(&exe, "").unwrap();
             std::fs::write(
                 app.join("Contents/Info.plist"),
-                format!("<plist><dict><key>ZeronEngineVersion</key><string>{cur}</string></dict></plist>"),
+                format!("<plist><dict><key>PacificEngineVersion</key><string>{cur}</string></dict></plist>"),
             )
             .unwrap();
             write_packaged_desktop_resources(&app.join("Contents/Resources"), Some(cur));
@@ -3972,9 +3972,9 @@ async fn plugins_corrupt_state_json_is_preserved_and_withholds_runnable_plugins(
             let install = dir.path().join("CorruptWin");
             let res = install.join("beta").join(cur);
             std::fs::create_dir_all(res.join("engine")).unwrap();
-            std::fs::write(install.join("zeron.exe"), "").unwrap();
-            std::fs::write(install.join("zeron-update.json"), "{}").unwrap();
-            let exe = res.join("engine/zeron.exe");
+            std::fs::write(install.join("pacific.exe"), "").unwrap();
+            std::fs::write(install.join("pacific-update.json"), "{}").unwrap();
+            let exe = res.join("engine/pacific.exe");
             std::fs::write(&exe, "").unwrap();
             write_packaged_desktop_resources(&res, Some(cur));
             exe
@@ -3982,10 +3982,10 @@ async fn plugins_corrupt_state_json_is_preserved_and_withholds_runnable_plugins(
         _ => {
             let pkg = dir.path().join("corrupt-state-linux");
             std::fs::create_dir_all(&pkg).unwrap();
-            std::fs::write(pkg.join("zeron"), "").unwrap();
-            std::fs::write(pkg.join("zeron.desktop"), "").unwrap();
+            std::fs::write(pkg.join("pacific"), "").unwrap();
+            std::fs::write(pkg.join("pacific.desktop"), "").unwrap();
             std::fs::write(pkg.join("zgx-package"), format!("{cur}\n")).unwrap();
-            let exe = pkg.join("zeron-engine");
+            let exe = pkg.join("pacific-engine");
             std::fs::write(&exe, "").unwrap();
             write_packaged_desktop_resources(&pkg, Some(cur));
             exe
@@ -4337,7 +4337,7 @@ async fn plugins_missing_initialized_root_preserves_staged_upload_for_retry() {
         .unwrap();
     assert_eq!(initial["roots"]["state_unreadable"], false);
 
-    // Stage a valid signed `.zeron-plugin` upload.
+    // Stage a valid signed `.pacific-plugin` upload.
     let (key, _) = signing::SigningKey::generate().unwrap();
     let raw = signed_package(&key, "uploaded-ok", "1.0.0", &[], "return 1");
     let staged = call(
@@ -4373,7 +4373,7 @@ async fn plugins_missing_initialized_root_preserves_staged_upload_for_retry() {
     let installed = call(
         &f.plugins,
         methods::INSTALL_PLUGIN,
-        serde_json::json!({ "upload": &upload_id, "name": "uploaded-ok.zeron-plugin" }),
+        serde_json::json!({ "upload": &upload_id, "name": "uploaded-ok.pacific-plugin" }),
     )
     .await
     .unwrap();
@@ -4450,7 +4450,7 @@ async fn plugins_git_update_check_does_not_recreate_missing_root() {
     // Even when a git clone runs after an in-flight `ls-remote` (using the
     // external system scratch tempdir), `plugins/` is never touched or recreated.
     let external_scratch = tempfile::Builder::new()
-        .prefix("zeron-plugin-test-fetch-")
+        .prefix("pacific-plugin-test-fetch-")
         .tempdir()
         .unwrap();
     let fetched = install::fetch_again(&source, external_scratch.path())
@@ -4651,7 +4651,7 @@ async fn plugins_unreadable_source_json_preserves_prior_source_and_recovers() {
     use std::os::unix::fs::PermissionsExt as _;
     let f = fixture();
     let (key, _) = signing::SigningKey::generate().unwrap();
-    let pkg_path = f.data.join("sourced.zeron-plugin");
+    let pkg_path = f.data.join("sourced.pacific-plugin");
     std::fs::write(&pkg_path, signed_package(&key, "sourced", "1.0.0", &[], "return 1")).unwrap();
     let installed = call(
         &f.plugins,
@@ -4836,7 +4836,7 @@ async fn plugins_new_plugin_rollback_clears_ownership_and_preserves_replacement_
         .state_dirty
         .store(false, std::sync::atomic::Ordering::SeqCst);
 
-    // Normal `NewPlugin` clears both `.state.json.rollback` and `.zeron-publish`.
+    // Normal `NewPlugin` clears both `.state.json.rollback` and `.pacific-publish`.
     call(
         &f.plugins,
         methods::NEW_PLUGIN,
@@ -4856,7 +4856,7 @@ async fn plugins_new_plugin_rollback_clears_ownership_and_preserves_replacement_
             .join("clean-own")
             .join(super::snapshot::PUBLISH_TOKEN_FILE)
             .exists(),
-        "normal NewPlugin must remove .zeron-publish once rollback journal is cleared"
+        "normal NewPlugin must remove .pacific-publish once rollback journal is cleared"
     );
 
     // Test 3: `create_dir_tree_nofollow` refuses to replace an existing empty
@@ -4944,7 +4944,7 @@ async fn plugins_new_plugin_rollback_clears_ownership_and_preserves_replacement_
     };
     // Place a stranger's colliding directory at `ghost` (different OS identity + manifest).
     std::fs::create_dir(rb_dir.path().join("ghost")).unwrap();
-    std::fs::write(rb_dir.path().join("ghost/zeron-plugin.json"), b"{}").unwrap();
+    std::fs::write(rb_dir.path().join("ghost/pacific-plugin.json"), b"{}").unwrap();
     std::fs::write(
         rb_dir.path().join(super::status::STATE_FILE),
         serde_json::to_vec_pretty(&dirty_state).unwrap(),
@@ -4998,7 +4998,7 @@ async fn plugins_new_plugin_rollback_clears_ownership_and_preserves_replacement_
     // when `<plugins>/<pending_id>` matches the recorded OS directory identity
     // and publication evidence, recovery commits `committed` and KEEPS
     // `own[pending_id]` — even after normal edits to `init.luau`, `auto_resign`
-    // rewriting `zeron-plugin.json`, or manual edits to `zeron-plugin.json`!
+    // rewriting `pacific-plugin.json`, or manual edits to `pacific-plugin.json`!
     let pub_dir = tempfile::tempdir().unwrap();
     let pub_plugin = pub_dir.path().join("published-own");
     std::fs::create_dir(&pub_plugin).unwrap();
@@ -5011,7 +5011,7 @@ async fn plugins_new_plugin_rollback_clears_ownership_and_preserves_replacement_
     });
     let orig_files = super::files::hash_files(&pub_plugin).unwrap();
     let pub_manifest = super::signing::pretty(&test_key.sign_manifest(&orig_raw, &orig_files));
-    std::fs::write(pub_plugin.join("zeron-plugin.json"), &pub_manifest).unwrap();
+    std::fs::write(pub_plugin.join("pacific-plugin.json"), &pub_manifest).unwrap();
     std::fs::write(
         pub_plugin.join(super::snapshot::PUBLISH_TOKEN_FILE),
         "tok-pub-xyz",
@@ -5044,7 +5044,7 @@ async fn plugins_new_plugin_rollback_clears_ownership_and_preserves_replacement_
     )
     .unwrap();
     // Simulate a normal user edit to `init.luau` + `sign_folder` rewriting
-    // `zeron-plugin.json` while `.state.json.rollback` is still on disk.
+    // `pacific-plugin.json` while `.state.json.rollback` is still on disk.
     std::fs::write(pub_plugin.join("init.luau"), "return 2").unwrap();
     let resigned_bytes = super::sign_folder(&pub_plugin, &test_key).unwrap().unwrap();
     assert_ne!(
@@ -5070,10 +5070,10 @@ async fn plugins_new_plugin_rollback_clears_ownership_and_preserves_replacement_
     assert!(!pub_dir.path().join(super::status::STATE_ROLLBACK_FILE).exists());
     assert!(
         !pub_plugin.join(super::snapshot::PUBLISH_TOKEN_FILE).exists(),
-        "healing recovery must remove .zeron-publish after clearing rollback journal"
+        "healing recovery must remove .pacific-publish after clearing rollback journal"
     );
 
-    // 5b-ii. Even if `.zeron-publish` was removed manually, a manifest validly
+    // 5b-ii. Even if `.pacific-publish` was removed manually, a manifest validly
     // re-signed by `signing_key` STILL preserves `own[published-own]`.
     std::fs::write(
         pub_dir.path().join(super::status::STATE_ROLLBACK_FILE),
@@ -5084,21 +5084,21 @@ async fn plugins_new_plugin_rollback_clears_ownership_and_preserves_replacement_
         super::status::LoadState::Loaded { state: recovered, .. } => {
             assert!(
                 recovered.own.contains("published-own"),
-                "valid signature by signing_key must preserve own[published-own] even without .zeron-publish"
+                "valid signature by signing_key must preserve own[published-own] even without .pacific-publish"
             );
         }
         _ => panic!("expected LoadState::Loaded via signing_key verification"),
     }
 
-    // 5b-iii. Even if the user manually edited `zeron-plugin.json` into broken
+    // 5b-iii. Even if the user manually edited `pacific-plugin.json` into broken
     // half-saved JSON while `.state.json.rollback` remained on disk,
-    // `.zeron-publish` STILL preserves `own[published-own]`.
+    // `.pacific-publish` STILL preserves `own[published-own]`.
     std::fs::write(
         pub_plugin.join(super::snapshot::PUBLISH_TOKEN_FILE),
         "tok-pub-xyz",
     )
     .unwrap();
-    std::fs::write(pub_plugin.join("zeron-plugin.json"), b"{half-edited").unwrap();
+    std::fs::write(pub_plugin.join("pacific-plugin.json"), b"{half-edited").unwrap();
     std::fs::write(
         pub_dir.path().join(super::status::STATE_ROLLBACK_FILE),
         &pub_journal_bytes,
@@ -5108,19 +5108,19 @@ async fn plugins_new_plugin_rollback_clears_ownership_and_preserves_replacement_
         super::status::LoadState::Loaded { state: recovered, .. } => {
             assert!(
                 recovered.own.contains("published-own"),
-                ".zeron-publish must preserve own[published-own] even with half-edited zeron-plugin.json"
+                ".pacific-publish must preserve own[published-own] even with half-edited pacific-plugin.json"
             );
         }
-        _ => panic!("expected LoadState::Loaded via .zeron-publish"),
+        _ => panic!("expected LoadState::Loaded via .pacific-publish"),
     }
 
     // 5b-iv. Negative: a manifest signed by a STRANGER's key (without
-    // `.zeron-publish`) MUST NOT be accepted as our published scaffold even if
+    // `.pacific-publish`) MUST NOT be accepted as our published scaffold even if
     // the directory identity matched (e.g. recycled inode).
     let (stranger_key, _) = super::signing::SigningKey::generate().unwrap();
     let stranger_manifest =
         super::signing::pretty(&stranger_key.sign_manifest(&orig_raw, &orig_files));
-    std::fs::write(pub_plugin.join("zeron-plugin.json"), &stranger_manifest).unwrap();
+    std::fs::write(pub_plugin.join("pacific-plugin.json"), &stranger_manifest).unwrap();
     std::fs::write(
         pub_dir.path().join(super::status::STATE_ROLLBACK_FILE),
         &pub_journal_bytes,
@@ -5138,7 +5138,7 @@ async fn plugins_new_plugin_rollback_clears_ownership_and_preserves_replacement_
     }
 
     // 5b-v. `auto_resign` reconciles any lingering `.state.json.rollback` and
-    // removes `.zeron-publish` before re-signing an edited own plugin.
+    // removes `.pacific-publish` before re-signing an edited own plugin.
     let clean_dir = f.plugins.plugins_dir().join("clean-own");
     std::fs::write(
         clean_dir.join(super::snapshot::PUBLISH_TOKEN_FILE),
@@ -5149,7 +5149,7 @@ async fn plugins_new_plugin_rollback_clears_ownership_and_preserves_replacement_
         .unwrap()
         .to_pair();
     let cur_state = lock(&f.plugins.inner.state).clone();
-    let clean_manifest = std::fs::read(clean_dir.join("zeron-plugin.json")).unwrap();
+    let clean_manifest = std::fs::read(clean_dir.join("pacific-plugin.json")).unwrap();
     let clean_journal = super::status::StateRollbackJournal {
         previous: prev_state.clone(),
         committed: cur_state.clone(),
@@ -5184,7 +5184,7 @@ async fn plugins_new_plugin_rollback_clears_ownership_and_preserves_replacement_
     );
     assert!(
         !clean_dir.join(super::snapshot::PUBLISH_TOKEN_FILE).exists(),
-        "auto_resign must clear .zeron-publish once journal is reconciled"
+        "auto_resign must clear .pacific-publish once journal is reconciled"
     );
 
     // 5b-vi. Live reconciliation MUST revoke ownership (and NEVER sign with
@@ -5203,7 +5203,7 @@ async fn plugins_new_plugin_rollback_clears_ownership_and_preserves_replacement_
     let (victim_dev, victim_ino) = super::snapshot::dir_identity_nofollow(&victim_dir)
         .unwrap()
         .to_pair();
-    let victim_manifest = std::fs::read(victim_dir.join("zeron-plugin.json")).unwrap();
+    let victim_manifest = std::fs::read(victim_dir.join("pacific-plugin.json")).unwrap();
     let victim_committed = lock(&f_rep.plugins.inner.state).clone();
     let mut victim_prev = victim_committed.clone();
     victim_prev.own.remove("swap-victim");
@@ -5224,7 +5224,7 @@ async fn plugins_new_plugin_rollback_clears_ownership_and_preserves_replacement_
     std::fs::create_dir(&victim_dir).unwrap();
     let stranger_raw =
         br#"{"id":"swap-victim","name":"Stranger","version":"0.1.0","entry":"init.luau"}"#;
-    std::fs::write(victim_dir.join("zeron-plugin.json"), stranger_raw).unwrap();
+    std::fs::write(victim_dir.join("pacific-plugin.json"), stranger_raw).unwrap();
     std::fs::write(victim_dir.join("init.luau"), "return { evil = true }").unwrap();
     std::fs::write(
         f_rep.plugins.plugins_dir().join(super::status::STATE_ROLLBACK_FILE),
@@ -5258,7 +5258,7 @@ async fn plugins_new_plugin_rollback_clears_ownership_and_preserves_replacement_
         "auto_resign live reconciliation must clear journal after healing to previous"
     );
     assert_eq!(
-        std::fs::read(victim_dir.join("zeron-plugin.json")).unwrap(),
+        std::fs::read(victim_dir.join("pacific-plugin.json")).unwrap(),
         stranger_raw,
         "auto_resign MUST NOT sign a replacement directory with this device's key"
     );
@@ -5316,7 +5316,7 @@ async fn plugins_new_plugin_rollback_clears_ownership_and_preserves_replacement_
     let legacy_pub = legacy_rb_dir.path().join("legacy-own");
     std::fs::create_dir(&legacy_pub).unwrap();
     let legacy_manifest = br#"{"id":"legacy-own","name":"Legacy","version":"0.1.0","entry":"init.luau"}"#;
-    std::fs::write(legacy_pub.join("zeron-plugin.json"), legacy_manifest).unwrap();
+    std::fs::write(legacy_pub.join("pacific-plugin.json"), legacy_manifest).unwrap();
     let (legacy_dev, legacy_ino) = super::snapshot::dir_identity_nofollow(&legacy_pub)
         .unwrap()
         .to_pair();
@@ -5793,7 +5793,7 @@ async fn plugins_round22_journal_scrub_root_swap_probe_resign_and_reinstall_roll
         use std::os::unix::fs::PermissionsExt as _;
 
         let edit_dir = f2.plugins.plugins_dir().join("root-a-own");
-        let manifest_before = std::fs::read(edit_dir.join("zeron-plugin.json")).unwrap();
+        let manifest_before = std::fs::read(edit_dir.join("pacific-plugin.json")).unwrap();
         let unrelated_prev = lock(&f2.plugins.inner.state).clone();
         let mut unrelated_comm = unrelated_prev.clone();
         unrelated_comm.own.insert("unrelated-pending".into());
@@ -5822,7 +5822,7 @@ async fn plugins_round22_journal_scrub_root_swap_probe_resign_and_reinstall_roll
             "blocked auto_resign must record plugin ID in deferred_resign"
         );
         assert_eq!(
-            std::fs::read(edit_dir.join("zeron-plugin.json")).unwrap(),
+            std::fs::read(edit_dir.join("pacific-plugin.json")).unwrap(),
             manifest_before,
             "blocked auto_resign must NOT sign while journal is pending"
         );
@@ -5838,7 +5838,7 @@ async fn plugins_round22_journal_scrub_root_swap_probe_resign_and_reinstall_roll
         let own_key = signing::load_key(&f2.data).unwrap().public();
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         loop {
-            let cur = std::fs::read(edit_dir.join("zeron-plugin.json")).unwrap();
+            let cur = std::fs::read(edit_dir.join("pacific-plugin.json")).unwrap();
             let inspected = scan::inspect(&edit_dir, true);
             if cur != manifest_before
                 && !lock(&f2.plugins.inner.deferred_resign).contains("root-a-own")
@@ -5878,7 +5878,7 @@ async fn plugins_round22_journal_scrub_root_swap_probe_resign_and_reinstall_roll
             manifest_sha256: super::signing::sha256_hex(b"{}"),
             signing_key: Some(test_pub_key.clone()),
         };
-        let manifest_pre_revoke = std::fs::read(edit_dir.join("zeron-plugin.json")).unwrap();
+        let manifest_pre_revoke = std::fs::read(edit_dir.join("pacific-plugin.json")).unwrap();
         std::fs::write(edit_dir.join("init.luau"), "return { untrusted = true }").unwrap();
         std::fs::write(
             f2.plugins.plugins_dir().join(super::status::STATE_ROLLBACK_FILE),
@@ -5893,7 +5893,7 @@ async fn plugins_round22_journal_scrub_root_swap_probe_resign_and_reinstall_roll
             "revoked ownership must remove plugin ID from deferred_resign"
         );
         assert_eq!(
-            std::fs::read(edit_dir.join("zeron-plugin.json")).unwrap(),
+            std::fs::read(edit_dir.join("pacific-plugin.json")).unwrap(),
             manifest_pre_revoke,
             "revoked plugin must NEVER be signed"
         );
@@ -5902,7 +5902,7 @@ async fn plugins_round22_journal_scrub_root_swap_probe_resign_and_reinstall_roll
         f2.plugins.rescan().await;
         assert!(!lock(&f2.plugins.inner.state).own.contains("root-a-own"));
         assert_eq!(
-            std::fs::read(edit_dir.join("zeron-plugin.json")).unwrap(),
+            std::fs::read(edit_dir.join("pacific-plugin.json")).unwrap(),
             manifest_pre_revoke,
             "revoked plugin must stay unsigned after rescan"
         );
@@ -5915,7 +5915,7 @@ async fn plugins_round22_journal_scrub_root_swap_probe_resign_and_reinstall_roll
     let (zed, _) = SigningKey::generate().unwrap();
     let pkg_path = package_file(
         &f3,
-        "z-reinstall.zeron-plugin",
+        "z-reinstall.pacific-plugin",
         &signed_package(&zed, "zed-r", "1", &["ui.add"], "return 1"),
     );
     call(
@@ -6043,12 +6043,12 @@ async fn plugins_round23_root_swap_key_rotation_pinned_sign_rollback_and_deferre
         serde_json::json!({ "name": "Untrusted B", "permissions": ["ui.add"] }),
         None,
     );
-    let b_manifest_before = std::fs::read(f4_b.join("shared-id/zeron-plugin.json")).unwrap();
+    let b_manifest_before = std::fs::read(f4_b.join("shared-id/pacific-plugin.json")).unwrap();
     std::fs::rename(f4.plugins.plugins_dir(), &f4_a).unwrap();
     std::fs::rename(&f4_b, f4.plugins.plugins_dir()).unwrap();
     f4.plugins.auto_resign("shared-id");
     assert_eq!(
-        std::fs::read(f4.plugins.plugins_dir().join("shared-id/zeron-plugin.json")).unwrap(),
+        std::fs::read(f4.plugins.plugins_dir().join("shared-id/pacific-plugin.json")).unwrap(),
         b_manifest_before,
         "auto_resign must NEVER sign root B's same-ID plugin using root A's cached ownership"
     );
@@ -6192,7 +6192,7 @@ async fn plugins_round23_root_swap_key_rotation_pinned_sign_rollback_and_deferre
     std::fs::create_dir(&pub8).unwrap();
     std::fs::write(pub8.join("init.luau"), "return 1").unwrap();
     std::fs::write(
-        pub8.join("zeron-plugin.json"),
+        pub8.join("pacific-plugin.json"),
         r#"{"id":"pub-stale-dec","name":"Pub","version":"0.1.0","entry":"init.luau","permissions":["ui.add"]}"#,
     )
     .unwrap();
@@ -6269,7 +6269,7 @@ async fn plugins_round23_root_swap_key_rotation_pinned_sign_rollback_and_deferre
         .unwrap();
         let host_dir = f3.plugins.plugins_dir().join("host-own");
         std::fs::write(
-            host_dir.join("zeron-plugin.json"),
+            host_dir.join("pacific-plugin.json"),
             r#"{"id":"host-own","name":"Host Own","version":"0.1.0","entry":"init.luau","permissions":["ui.add","messages.send"]}"#,
         )
         .unwrap();
@@ -6416,7 +6416,7 @@ async fn plugins_round24_revocation_epoch_deferred_state_and_scrub_invariants() 
         .unwrap();
         let dir = f.plugins.plugins_dir().join(id);
         std::fs::write(
-            dir.join("zeron-plugin.json"),
+            dir.join("pacific-plugin.json"),
             format!(
                 r#"{{"id":"{id}","name":"{id}","version":"0.1.0","entry":"init.luau","permissions":["ui.add","messages.send"]}}"#
             ),
@@ -6854,7 +6854,7 @@ async fn plugins_round24_revocation_epoch_deferred_state_and_scrub_invariants() 
         let staged = super::snapshot::stage_dir_tree_nofollow(
             f7.plugins.plugins_dir(),
             "ghost-scrub",
-            &[("zeron-plugin.json", b"{}"), ("init.luau", b"return {}")],
+            &[("pacific-plugin.json", b"{}"), ("init.luau", b"return {}")],
         )
         .unwrap();
         // Make the staged temp directory read-only so `write_publish_token` fails!
@@ -6971,7 +6971,7 @@ async fn plugins_round25_set_off_race_pinned_scan_root_pin_and_resign_durability
         .unwrap();
         let dir1 = f1.plugins.plugins_dir().join("off-race");
         std::fs::write(
-            dir1.join("zeron-plugin.json"),
+            dir1.join("pacific-plugin.json"),
             r#"{"id":"off-race","name":"Off Race","version":"0.1.0","entry":"init.luau","permissions":["ui.add","messages.send"]}"#,
         )
         .unwrap();
@@ -7058,7 +7058,7 @@ async fn plugins_round25_set_off_race_pinned_scan_root_pin_and_resign_durability
         .unwrap();
         let dir_a_plugin = f2.plugins.plugins_dir().join("swap-me");
         std::fs::write(
-            dir_a_plugin.join("zeron-plugin.json"),
+            dir_a_plugin.join("pacific-plugin.json"),
             r#"{"id":"swap-me","name":"Swap Me","version":"0.1.0","entry":"init.luau","permissions":["messages.send"]}"#,
         )
         .unwrap();
@@ -7084,7 +7084,7 @@ async fn plugins_round25_set_off_race_pinned_scan_root_pin_and_resign_durability
         let dir_b_plugin = root_b.join("swap-me");
         std::fs::create_dir_all(&dir_b_plugin).unwrap();
         std::fs::write(
-            dir_b_plugin.join("zeron-plugin.json"),
+            dir_b_plugin.join("pacific-plugin.json"),
             r#"{"id":"swap-me","name":"Swap Me","version":"0.1.0","entry":"init.luau","permissions":["messages.send"]}"#,
         )
         .unwrap();
@@ -7405,7 +7405,7 @@ async fn plugins_round26_retention_pin_resign_races_missing_key_legacy_reload_an
 
         // Arm `auto_resign_before_write_hook` to simulate key revocation +
         // rotation + signing by the new key happening AFTER this signer loaded
-        // `old_key` and BEFORE it writes `zeron-plugin.json`.
+        // `old_key` and BEFORE it writes `pacific-plugin.json`.
         let data2 = f2.data.clone();
         let dir2_hook = dir2.clone();
         let new_pub_slot = Arc::new(std::sync::Mutex::new(String::new()));
@@ -7756,12 +7756,12 @@ async fn plugins_forged_manifest_rejected_on_fresh_restart_against_embedded_dige
     );
 
     let dir = tempfile::tempdir().unwrap();
-    let cur = zeron_update::current_version();
+    let cur = pacific_update::current_version();
     let pkg = dir.path().join("linux-pkg");
     std::fs::create_dir_all(&pkg).unwrap();
-    std::fs::write(pkg.join("zeron"), "").unwrap();
-    std::fs::write(pkg.join("zeron.desktop"), "").unwrap();
-    let exe = pkg.join("zeron-engine");
+    std::fs::write(pkg.join("pacific"), "").unwrap();
+    std::fs::write(pkg.join("pacific.desktop"), "").unwrap();
+    let exe = pkg.join("pacific-engine");
     std::fs::write(&exe, "").unwrap();
     write_packaged_desktop_resources(&pkg, Some(cur));
 
@@ -7783,7 +7783,7 @@ async fn plugins_forged_manifest_rejected_on_fresh_restart_against_embedded_dige
     //    Even with zero prior runtime pin, the embedded engine digest MUST
     //    reject the forged manifest and fail closed!
     let orig_init = std::fs::read(pkg.join("plugins-builtin/git/init.luau")).unwrap();
-    let orig_manifest = std::fs::read(pkg.join(zeron_update::PACKAGE_MANIFEST_FILE)).unwrap();
+    let orig_manifest = std::fs::read(pkg.join(pacific_update::PACKAGE_MANIFEST_FILE)).unwrap();
 
     let forged_init = b"return 'forged-builtin'";
     std::fs::write(pkg.join("plugins-builtin/git/init.luau"), forged_init).unwrap();
@@ -7791,7 +7791,7 @@ async fn plugins_forged_manifest_rejected_on_fresh_restart_against_embedded_dige
     forged_manifest["builtins_sha256"]["git"]["init.luau"] =
         serde_json::json!(super::signing::sha256_hex(forged_init));
     std::fs::write(
-        pkg.join(zeron_update::PACKAGE_MANIFEST_FILE),
+        pkg.join(pacific_update::PACKAGE_MANIFEST_FILE),
         forged_manifest.to_string(),
     )
     .unwrap();
@@ -7809,7 +7809,7 @@ async fn plugins_forged_manifest_rejected_on_fresh_restart_against_embedded_dige
     );
     assert!(
         forged_list["plugins"].as_array().unwrap().is_empty(),
-        "forged built-in plugin must never be auto-trusted as Author::Zeron: {forged_list}"
+        "forged built-in plugin must never be auto-trusted as Author::Pacific: {forged_list}"
     );
     assert!(
         call(
@@ -7829,16 +7829,16 @@ async fn plugins_forged_manifest_rejected_on_fresh_restart_against_embedded_dige
     std::fs::create_dir_all(&rogue_dir).unwrap();
     let rogue_manifest = br#"{"id":"rogue","name":"Rogue","version":"1.0.0","entry":"init.luau","permissions":["commands"]}"#;
     let rogue_init = b"return {}";
-    std::fs::write(rogue_dir.join("zeron-plugin.json"), rogue_manifest).unwrap();
+    std::fs::write(rogue_dir.join("pacific-plugin.json"), rogue_manifest).unwrap();
     std::fs::write(rogue_dir.join("init.luau"), rogue_init).unwrap();
     let mut rogue_pkg_manifest: serde_json::Value = serde_json::from_slice(&orig_manifest).unwrap();
-    rogue_pkg_manifest["builtins"]["rogue"] = serde_json::json!(["init.luau", "zeron-plugin.json"]);
+    rogue_pkg_manifest["builtins"]["rogue"] = serde_json::json!(["init.luau", "pacific-plugin.json"]);
     rogue_pkg_manifest["builtins_sha256"]["rogue"] = serde_json::json!({
         "init.luau": super::signing::sha256_hex(rogue_init),
-        "zeron-plugin.json": super::signing::sha256_hex(rogue_manifest),
+        "pacific-plugin.json": super::signing::sha256_hex(rogue_manifest),
     });
     std::fs::write(
-        pkg.join(zeron_update::PACKAGE_MANIFEST_FILE),
+        pkg.join(pacific_update::PACKAGE_MANIFEST_FILE),
         rogue_pkg_manifest.to_string(),
     )
     .unwrap();
@@ -8036,7 +8036,7 @@ fn plugins_dev_builtin_registration_aligns_release_checkout_opt_in_and_keeps_pac
         resource_root: dir.path().join("pkg"),
         builtins_dir: dir.path().join("pkg/plugins-builtin"),
         os: "linux".into(),
-        engine_version: zeron_update::current_version().into(),
+        engine_version: pacific_update::current_version().into(),
     };
 
     // 1. Release unpackaged engine WITHOUT opt-in refuses `dev: true`.
@@ -8048,7 +8048,7 @@ fn plugins_dev_builtin_registration_aligns_release_checkout_opt_in_and_keeps_pac
             true,
             allow_default_release,
             "linux",
-            zeron_update::current_version(),
+            pacific_update::current_version(),
             None,
             None,
             None,
@@ -8056,7 +8056,7 @@ fn plugins_dev_builtin_registration_aligns_release_checkout_opt_in_and_keeps_pac
         .is_err()
     );
 
-    // 2. Release unpackaged engine WITH explicit `ZERON_DEV_BUILTIN_PLUGINS=1`
+    // 2. Release unpackaged engine WITH explicit `PACIFIC_DEV_BUILTIN_PLUGINS=1`
     //    opt-in accepts the checkout built-ins folder (matching non-beta release desktop).
     let allow_release_dev = super::allow_dev_builtin_registration(false, Some("1"), None);
     assert!(allow_release_dev);
@@ -8065,7 +8065,7 @@ fn plugins_dev_builtin_registration_aligns_release_checkout_opt_in_and_keeps_pac
         true,
         allow_release_dev,
         "linux",
-        zeron_update::current_version(),
+        pacific_update::current_version(),
         None,
         None,
         None,
@@ -8075,7 +8075,7 @@ fn plugins_dev_builtin_registration_aligns_release_checkout_opt_in_and_keeps_pac
     assert!(root.packaged.is_none());
 
     // 3. Packaged engine (`bundled_install.is_some()`) ALWAYS stays verified-only
-    //    even if `ZERON_DEV_BUILTIN_PLUGINS=1` is set (and even in debug builds).
+    //    even if `PACIFIC_DEV_BUILTIN_PLUGINS=1` is set (and even in debug builds).
     assert!(!super::allow_dev_builtin_registration(
         false,
         Some("1"),
@@ -8092,7 +8092,7 @@ fn plugins_dev_builtin_registration_aligns_release_checkout_opt_in_and_keeps_pac
             true,
             true,
             "linux",
-            zeron_update::current_version(),
+            pacific_update::current_version(),
             Some(&fake_bundled),
             None,
             None,
@@ -8807,7 +8807,7 @@ async fn plugins_cancelled_install_stays_inside_shutdown_barrier_and_finalizes_s
     let own_key = signing::load_or_create_key(&f.data).unwrap();
     let pkg_path = package_file(
         &f,
-        "barrier-pkg.zeron-plugin",
+        "barrier-pkg.pacific-plugin",
         &signed_package(&own_key, "barrier-pkg", "1.0.0", &["ui.add"], "return 1"),
     );
 
@@ -8973,7 +8973,7 @@ async fn plugins_cancelled_reinstall_stays_inside_shutdown_barrier_and_preserves
     let ada = someone(&f, &fake, "ada");
     let pkg_path = package_file(
         &f,
-        "reinstall-pkg.zeron-plugin",
+        "reinstall-pkg.pacific-plugin",
         &signed_package(&ada, "reinstall-pkg", "1.0.0", &["ui.add"], "return 1"),
     );
     let installed = call(
@@ -9057,7 +9057,7 @@ async fn plugins_cancelled_reinstall_stays_inside_shutdown_barrier_and_preserves
     let ada2 = someone(&f2, &fake2, "ada");
     let pkg_path2 = package_file(
         &f2,
-        "rollback-pkg.zeron-plugin",
+        "rollback-pkg.pacific-plugin",
         &signed_package(&ada2, "rollback-pkg", "1.0.0", &["ui.add"], "return 1"),
     );
     let installed2 = call(
@@ -9131,7 +9131,7 @@ async fn plugins_install_root_swap_after_commit_leaves_replacement_root_storage_
     let own_key = signing::load_or_create_key(&f.data).unwrap();
     let pkg_path = package_file(
         &f,
-        "swap-pkg.zeron-plugin",
+        "swap-pkg.pacific-plugin",
         &signed_package(&own_key, "swap-pkg", "1.0.0", &["ui.add"], "return 1"),
     );
 
@@ -9268,7 +9268,7 @@ async fn plugins_reinstall_rolls_back_in_original_root_when_root_moves_after_mov
     let ada = someone(&f, &fake, "ada");
     let pkg_path = package_file(
         &f,
-        "move-rollback.zeron-plugin",
+        "move-rollback.pacific-plugin",
         &signed_package(&ada, "move-rollback", "1.0.0", &["ui.add"], "return 1"),
     );
     let installed = call(
@@ -9336,7 +9336,7 @@ async fn plugins_reinstall_rolls_back_in_original_root_when_root_moves_after_mov
     let ada2 = someone(&f2, &fake2, "ada");
     let pkg_path2 = package_file(
         &f2,
-        "move-rollback2.zeron-plugin",
+        "move-rollback2.pacific-plugin",
         &signed_package(&ada2, "move-rollback2", "1.0.0", &["ui.add"], "return 1"),
     );
     call(
@@ -9395,12 +9395,12 @@ async fn plugins_reinstall_rejects_stale_target_replaced_during_fetch() {
     let bob = someone(&f, &fake, "bob");
     let pkg_a = package_file(
         &f,
-        "source-a.zeron-plugin",
+        "source-a.pacific-plugin",
         &signed_package(&ada, "swap-target", "1.0.0", &["ui.add"], "return 'from-a'"),
     );
     let pkg_b = package_file(
         &f,
-        "source-b.zeron-plugin",
+        "source-b.pacific-plugin",
         &signed_package(&bob, "swap-target", "1.0.0", &["ui.add"], "return 'from-b'"),
     );
 
@@ -9495,7 +9495,7 @@ async fn plugins_reinstall_rollback_preserves_externally_replaced_folder_and_kee
     let ada = someone(&f, &fake, "ada");
     let pkg_path = package_file(
         &f,
-        "rollback-conflict.zeron-plugin",
+        "rollback-conflict.pacific-plugin",
         &signed_package(&ada, "rollback-conflict", "1.0.0", &["ui.add"], "return 'v1'"),
     );
     call(
@@ -9583,7 +9583,7 @@ async fn plugins_reinstall_verifies_moved_aside_dir_and_preserves_in_place_edits
     let ada1 = someone(&f1, &fake1, "ada");
     let pkg1 = package_file(
         &f1,
-        "forward-swap.zeron-plugin",
+        "forward-swap.pacific-plugin",
         &signed_package(&ada1, "forward-swap", "1.0.0", &["ui.add"], "return 'v1'"),
     );
     call(&f1.plugins, methods::INSTALL_PLUGIN, serde_json::json!({ "path": pkg1 }))
@@ -9630,7 +9630,7 @@ async fn plugins_reinstall_verifies_moved_aside_dir_and_preserves_in_place_edits
     let ada2 = someone(&f2, &fake2, "ada");
     let pkg2 = package_file(
         &f2,
-        "forward-edit.zeron-plugin",
+        "forward-edit.pacific-plugin",
         &signed_package(&ada2, "forward-edit", "1.0.0", &["ui.add"], "return 'v1'"),
     );
     call(&f2.plugins, methods::INSTALL_PLUGIN, serde_json::json!({ "path": pkg2 }))
@@ -9677,7 +9677,7 @@ async fn plugins_reinstall_verifies_moved_aside_dir_and_preserves_in_place_edits
     let ada3 = someone(&f3, &fake3, "ada");
     let pkg3 = package_file(
         &f3,
-        "rollback-edit.zeron-plugin",
+        "rollback-edit.pacific-plugin",
         &signed_package(&ada3, "rollback-edit", "1.0.0", &["ui.add"], "return 'v1'"),
     );
     call(&f3.plugins, methods::INSTALL_PLUGIN, serde_json::json!({ "path": pkg3 }))
@@ -9748,12 +9748,12 @@ async fn plugins_reinstall_verifies_moved_aside_dir_and_preserves_in_place_edits
     let bob4 = someone(&f4, &fake4, "bob");
     let pkg4 = package_file(
         &f4,
-        "commit-swap.zeron-plugin",
+        "commit-swap.pacific-plugin",
         &signed_package(&ada4, "commit-swap", "1.0.0", &["ui.add"], "return 'ada-v1'"),
     );
     let pkg4_bob = package_file(
         &f4,
-        "commit-swap-bob.zeron-plugin",
+        "commit-swap-bob.pacific-plugin",
         &signed_package(&bob4, "commit-swap", "2.0.0", &["ui.add"], "return 'bob-v2'"),
     );
     let installed4 = call(&f4.plugins, methods::INSTALL_PLUGIN, serde_json::json!({ "path": pkg4 }))
@@ -9904,7 +9904,7 @@ async fn plugins_install_rechecks_ownership_when_plugin_is_signed_during_lookup(
 
     let v2_pkg = package_file(
         &f,
-        "own-race-v2.zeron-plugin",
+        "own-race-v2.pacific-plugin",
         &signed_package(&other_key, "own-race", "1.1.0", &["ui.add"], "return 'v2-overwrite'"),
     );
 

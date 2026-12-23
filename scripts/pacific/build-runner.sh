@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the Linux engine that Cloud machines run, in Docker, as
-# target/package/zeron-<version>-linux-x86_64.tar.gz.
+# target/package/pacific-<version>-linux-x86_64.tar.gz.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 IMAGE="pacific-linux-build:1"
@@ -23,16 +23,16 @@ docker run --rm --platform linux/amd64 \
   -w /src "$IMAGE" bash -euo pipefail -c '
     export CARGO_TARGET_DIR=/target LUAU_CXXFLAGS=-DNDEBUG
     git config --global --add safe.directory /src
-    cargo build --release --locked -p zeron
+    cargo build --release --locked -p pacific
     version="$(grep -m1 "^version" Cargo.toml | sed "s/.*\"\(.*\)\".*/\1/")"
-    name="zeron-$version-linux-x86_64"
+    name="pacific-$version-linux-x86_64"
     stage="$(mktemp -d)/$name"
     mkdir -p "$stage/licenses/fonts"
-    install -m 755 /target/release/zeron /target/release/zeron-engine "$stage/"
-    install -m 644 LICENSE THIRD_PARTY_NOTICES.md dist/zeron.desktop dist/zeron.png "$stage/"
+    install -m 755 /target/release/pacific /target/release/pacific-engine "$stage/"
+    install -m 644 LICENSE THIRD_PARTY_NOTICES.md dist/pacific.desktop dist/pacific.png "$stage/"
     cp assets/fonts/licenses/* "$stage/licenses/fonts/"
-    "$stage/zeron" --version
-    "$stage/zeron-engine" --version
+    "$stage/pacific" --version
+    "$stage/pacific-engine" --version
     tar -czf "target/package/$name.tar.gz" -C "$(dirname "$stage")" "$name"
   '
-ls -lh "$ROOT"/target/package/zeron-*-linux-x86_64.tar.gz
+ls -lh "$ROOT"/target/package/pacific-*-linux-x86_64.tar.gz

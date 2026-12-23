@@ -1,4 +1,4 @@
-use zeron_proto::{McpAuthKind, McpPreset, McpTransport};
+use pacific_proto::{McpAuthKind, McpPreset, McpTransport};
 
 pub fn default_presets() -> Vec<McpPreset> {
     vec![
@@ -156,7 +156,7 @@ mod tests {
         let mut ids = HashSet::new();
         for p in &presets {
             assert!(ids.insert(p.id.clone()), "duplicate preset id: {}", p.id);
-            assert_ne!(p.id, "zeron");
+            assert_ne!(p.id, "pacific");
             assert!(!p.name.trim().is_empty());
             assert!(!p.category.trim().is_empty());
             assert!(p.url.starts_with("https://"), "bad url for {}: {}", p.id, p.url);

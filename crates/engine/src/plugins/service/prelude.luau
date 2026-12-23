@@ -72,7 +72,7 @@ function Promise.await(self: any): any
 		local co = coroutine.running()
 		local step = co and tasks[co]
 		if not step then
-			error("await works in a task: a handler, a tool, a timer, or zeron.task(fn)", 2)
+			error("await works in a task: a handler, a tool, a timer, or pacific.task(fn)", 2)
 		end
 		table.insert(self.waiters, step)
 		coroutine.yield()
@@ -179,7 +179,7 @@ local function service(id: string): any
 		return made[id]
 	end
 	if id ~= host.plugin then
-		error(`this service is {host.plugin}'s: require("./zeron")("{host.plugin}")`, 2)
+		error(`this service is {host.plugin}'s: require("./pacific")("{host.plugin}")`, 2)
 	end
 	local M = {}
 	M.device = host.device
@@ -187,20 +187,20 @@ local function service(id: string): any
 	M.null = host.null
 
 	function M.serve(name: string, fn: (any, any) -> any, opts: { safe: boolean? }?)
-		assert(type(name) == "string" and name ~= "", "zeron.serve: a method's name")
-		assert(type(fn) == "function", "zeron.serve: a function to answer it")
-		assert(string.sub(name, 1, 1) ~= "@", "zeron.serve: names starting with @ are Zeron's")
+		assert(type(name) == "string" and name ~= "", "pacific.serve: a method's name")
+		assert(type(fn) == "function", "pacific.serve: a function to answer it")
+		assert(string.sub(name, 1, 1) ~= "@", "pacific.serve: names starting with @ are Pacific's")
 		served[name] = { fn = fn, safe = (opts and opts.safe) == true }
 	end
 
 	function M.tool(tool: { name: string, run: (any, any) -> any })
-		assert(type(tool) == "table" and type(tool.name) == "string", "zeron.tool { name, run }")
-		assert(type(tool.run) == "function", "zeron.tool { name, run }: run is a function")
+		assert(type(tool) == "table" and type(tool.name) == "string", "pacific.tool { name, run }")
+		assert(type(tool.run) == "function", "pacific.tool { name, run }: run is a function")
 		tools[tool.name] = tool.run
 	end
 
 	function M.every(seconds: number, fn: (any) -> ())
-		assert(type(seconds) == "number" and type(fn) == "function", "zeron.every(seconds, fn)")
+		assert(type(seconds) == "number" and type(fn) == "function", "pacific.every(seconds, fn)")
 		table.insert(timers, { seconds = math.max(30, seconds), fn = fn })
 	end
 
@@ -209,8 +209,8 @@ local function service(id: string): any
 	end
 
 	function M.watch(folders: { string }, fn: (any) -> (), opts: { quiet: number? }?): () -> ()
-		assert(type(folders) == "table" and #folders > 0, "zeron.watch(folders, fn)")
-		assert(type(fn) == "function", "zeron.watch(folders, fn)")
+		assert(type(folders) == "table" and #folders > 0, "pacific.watch(folders, fn)")
+		assert(type(fn) == "function", "pacific.watch(folders, fn)")
 		local id = host.watch(folders, opts and opts.quiet)
 		watches[id] = { folders = table.clone(folders), fn = fn }
 		return function()
@@ -244,8 +244,8 @@ local function service(id: string): any
 	end
 
 	function M.on(event: string, fn: (any, string) -> any, opts: { [string]: any }?)
-		assert(type(event) == "string" and event ~= "", "zeron.on(event, fn)")
-		assert(type(fn) == "function", "zeron.on(event, fn)")
+		assert(type(event) == "string" and event ~= "", "pacific.on(event, fn)")
+		assert(type(fn) == "function", "pacific.on(event, fn)")
 		table.insert(listeners, {
 			event = event,
 			opts = opts or {},

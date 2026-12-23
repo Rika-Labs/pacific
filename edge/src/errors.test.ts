@@ -25,15 +25,15 @@ import { callDurableObjectRpc, fetchDurableObject, forward } from "./forward";
 describe("error scrubbing & fingerprinting", () => {
   it("scrubs home directory usernames and bearer/api tokens", () => {
     const raw =
-      "failed at /Users/alice/dev/zeron/file.rs and /home/bob/.zeron/db and C:\\Users\\carol\\AppData with Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc1234567890 and ghp_secret1234567890";
+      "failed at /Users/alice/dev/pacific/file.rs and /home/bob/.pacific/db and C:\\Users\\carol\\AppData with Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc1234567890 and ghp_secret1234567890";
     const scrubbed = scrubText(raw);
     expect(scrubbed).not.toContain("alice");
     expect(scrubbed).not.toContain("bob");
     expect(scrubbed).not.toContain("carol");
     expect(scrubbed).not.toContain("eyJhbGci");
     expect(scrubbed).not.toContain("ghp_secret");
-    expect(scrubbed).toContain("/Users/<redacted>/dev/zeron/file.rs");
-    expect(scrubbed).toContain("/home/<redacted>/.zeron/db");
+    expect(scrubbed).toContain("/Users/<redacted>/dev/pacific/file.rs");
+    expect(scrubbed).toContain("/home/<redacted>/.pacific/db");
     expect(scrubbed).toContain("C:\\Users\\<redacted>\\AppData");
     expect(scrubbed).toContain("Bearer <redacted>");
   });
@@ -98,29 +98,29 @@ describe("error scrubbing & fingerprinting", () => {
 
     // Plugin .loaded/<plugin>/<hex-hash>/ paths normalize across Unix and Windows (including all-digit hex hashes):
     const pluginUnixA = normalizeMessageForFingerprint(
-      "/home/<redacted>/.zeron/plugins/.loaded/greenlight/9c46d4d7adcf05ba/init.luau: No such file or directory (os error 2)"
+      "/home/<redacted>/.pacific/plugins/.loaded/greenlight/9c46d4d7adcf05ba/init.luau: No such file or directory (os error 2)"
     );
     const pluginUnixB = normalizeMessageForFingerprint(
-      "/home/<redacted>/.zeron/plugins/.loaded/greenlight/1234567890123456/init.luau: No such file or directory (os error 2)"
+      "/home/<redacted>/.pacific/plugins/.loaded/greenlight/1234567890123456/init.luau: No such file or directory (os error 2)"
     );
     const pluginOther = normalizeMessageForFingerprint(
-      "/home/<redacted>/.zeron/plugins/.loaded/other-plugin/9c46d4d7adcf05ba/init.luau: No such file or directory (os error 2)"
+      "/home/<redacted>/.pacific/plugins/.loaded/other-plugin/9c46d4d7adcf05ba/init.luau: No such file or directory (os error 2)"
     );
     expect(pluginUnixA).toBe(pluginUnixB);
     expect(pluginUnixA).toBe(
-      "/home/<redacted>/.zeron/plugins/.loaded/greenlight/<hash>/init.luau: No such file or directory (os error 2)"
+      "/home/<redacted>/.pacific/plugins/.loaded/greenlight/<hash>/init.luau: No such file or directory (os error 2)"
     );
     expect(pluginOther).not.toBe(pluginUnixA);
 
     const pluginWinA = normalizeMessageForFingerprint(
-      "C:\\Users\\<redacted>\\AppData\\Local\\Zeron\\plugins\\.loaded\\git\\c93beb96069425cf\\init.luau: os error 3"
+      "C:\\Users\\<redacted>\\AppData\\Local\\Pacific\\plugins\\.loaded\\git\\c93beb96069425cf\\init.luau: os error 3"
     );
     const pluginWinB = normalizeMessageForFingerprint(
-      "C:\\Users\\<redacted>\\AppData\\Local\\Zeron\\plugins\\.loaded\\git\\abcdef0123456789\\init.luau: os error 3"
+      "C:\\Users\\<redacted>\\AppData\\Local\\Pacific\\plugins\\.loaded\\git\\abcdef0123456789\\init.luau: os error 3"
     );
     expect(pluginWinA).toBe(pluginWinB);
     expect(pluginWinA).toBe(
-      "C:\\Users\\<redacted>\\AppData\\Local\\Zeron\\plugins\\.loaded\\git\\<hash>\\init.luau: os error 3"
+      "C:\\Users\\<redacted>\\AppData\\Local\\Pacific\\plugins\\.loaded\\git\\<hash>\\init.luau: os error 3"
     );
 
     const doResetA = normalizeMessageForFingerprint(
@@ -158,9 +158,9 @@ describe("error scrubbing & fingerprinting", () => {
     expect(primaryLocationFromStack(luau)).toBe("ui/screens/chat/transcript.luau:412");
 
     // Windows and Unix plugin snapshot stacks preserve `.loaded/<plugin>/<hash>/...`
-    const winPlugin = `stack traceback:\n\tC:\\Users\\alice\\.zeron\\plugins\\.loaded\\greenlight\\0123456789abcdef\\ui\\init.luau:11: in function 'render'`;
-    const unixPlugin = `stack traceback:\n\t/Users/bob/.zeron/plugins/.loaded/greenlight/fedcba9876543210/ui/init.luau:11: in function 'render'`;
-    const otherWinPlugin = `stack traceback:\n\tC:\\Users\\bob\\.zeron\\plugins\\.loaded\\other-plugin\\fedcba9876543210\\ui\\init.luau:11: in function 'render'`;
+    const winPlugin = `stack traceback:\n\tC:\\Users\\alice\\.pacific\\plugins\\.loaded\\greenlight\\0123456789abcdef\\ui\\init.luau:11: in function 'render'`;
+    const unixPlugin = `stack traceback:\n\t/Users/bob/.pacific/plugins/.loaded/greenlight/fedcba9876543210/ui/init.luau:11: in function 'render'`;
+    const otherWinPlugin = `stack traceback:\n\tC:\\Users\\bob\\.pacific\\plugins\\.loaded\\other-plugin\\fedcba9876543210\\ui\\init.luau:11: in function 'render'`;
     expect(primaryLocationFromStack(winPlugin)).toBe(".loaded\\greenlight\\0123456789abcdef\\ui\\init.luau:11");
     expect(primaryLocationFromStack(unixPlugin)).toBe(".loaded/greenlight/fedcba9876543210/ui/init.luau:11");
     expect(primaryLocationFromStack(otherWinPlugin)).toBe(".loaded\\other-plugin\\fedcba9876543210\\ui\\init.luau:11");
@@ -174,7 +174,7 @@ describe("error scrubbing & fingerprinting", () => {
         kind: "luau_error",
         source: "desktop",
         message: "attempt to index nil",
-        stack: "stack traceback:\n\tC:\\Users\\alice\\.zeron\\plugins\\.loaded\\greenlight\\0123456789abcdef\\ui\\init.luau:11: in function 'render'"
+        stack: "stack traceback:\n\tC:\\Users\\alice\\.pacific\\plugins\\.loaded\\greenlight\\0123456789abcdef\\ui\\init.luau:11: in function 'render'"
       },
       emptyId,
       now
@@ -184,7 +184,7 @@ describe("error scrubbing & fingerprinting", () => {
         kind: "luau_error",
         source: "desktop",
         message: "attempt to index nil",
-        stack: "stack traceback:\n\t/Users/bob/.zeron/plugins/.loaded/greenlight/fedcba9876543210/ui/init.luau:11: in function 'render'"
+        stack: "stack traceback:\n\t/Users/bob/.pacific/plugins/.loaded/greenlight/fedcba9876543210/ui/init.luau:11: in function 'render'"
       },
       emptyId,
       now
@@ -194,7 +194,7 @@ describe("error scrubbing & fingerprinting", () => {
         kind: "luau_error",
         source: "desktop",
         message: "attempt to index nil",
-        stack: "stack traceback:\n\tC:\\Users\\bob\\.zeron\\plugins\\.loaded\\other-plugin\\fedcba9876543210\\ui\\init.luau:11: in function 'render'"
+        stack: "stack traceback:\n\tC:\\Users\\bob\\.pacific\\plugins\\.loaded\\other-plugin\\fedcba9876543210\\ui\\init.luau:11: in function 'render'"
       },
       emptyId,
       now
@@ -257,28 +257,28 @@ describe("error scrubbing & fingerprinting", () => {
     ).toBe("GET /custom/<uuid>/items");
     expect(
       normalizeLocationForFingerprint(
-        "/Users/<redacted>/.zeron/plugins/.loaded/working-accordion/689007b5412ca272/screens/chat/working/accordion.luau:11:4"
+        "/Users/<redacted>/.pacific/plugins/.loaded/working-accordion/689007b5412ca272/screens/chat/working/accordion.luau:11:4"
       )
     ).toBe(".loaded/working-accordion/<hash>/screens/chat/working/accordion.luau:11");
     expect(
       normalizeLocationForFingerprint(
-        "/home/<redacted>/.zeron/plugins/.loaded/greenlight/9c46d4d7adcf05ba/init.luau"
+        "/home/<redacted>/.pacific/plugins/.loaded/greenlight/9c46d4d7adcf05ba/init.luau"
       )
     ).toBe(".loaded/greenlight/<hash>/init.luau");
     // Distinct plugins sharing repo-like directories (ui/, apps/, crates/, edge/) MUST preserve plugin identity:
     expect(
       normalizeLocationForFingerprint(
-        "/Users/<redacted>/.zeron/plugins/.loaded/greenlight/0123456789abcdef/ui/init.luau:11:4"
+        "/Users/<redacted>/.pacific/plugins/.loaded/greenlight/0123456789abcdef/ui/init.luau:11:4"
       )
     ).toBe(".loaded/greenlight/<hash>/ui/init.luau:11");
     expect(
       normalizeLocationForFingerprint(
-        "/Users/<redacted>/.zeron/plugins/.loaded/other-plugin/fedcba9876543210/ui/init.luau:11:4"
+        "/Users/<redacted>/.pacific/plugins/.loaded/other-plugin/fedcba9876543210/ui/init.luau:11:4"
       )
     ).toBe(".loaded/other-plugin/<hash>/ui/init.luau:11");
     expect(
       normalizeLocationForFingerprint(
-        "C:\\Users\\<redacted>\\.zeron\\plugins\\.loaded\\greenlight\\fedcba9876543210\\ui\\init.luau:11"
+        "C:\\Users\\<redacted>\\.pacific\\plugins\\.loaded\\greenlight\\fedcba9876543210\\ui\\init.luau:11"
       )
     ).toBe(".loaded/greenlight/<hash>/ui/init.luau:11");
     expect(
@@ -286,14 +286,14 @@ describe("error scrubbing & fingerprinting", () => {
         "luau_error",
         "desktop",
         "attempt to index nil",
-        "/Users/<redacted>/.zeron/plugins/.loaded/greenlight/0123456789abcdef/ui/init.luau:11"
+        "/Users/<redacted>/.pacific/plugins/.loaded/greenlight/0123456789abcdef/ui/init.luau:11"
       )
     ).not.toBe(
       computeFingerprint(
         "luau_error",
         "desktop",
         "attempt to index nil",
-        "/Users/<redacted>/.zeron/plugins/.loaded/other-plugin/fedcba9876543210/ui/init.luau:11"
+        "/Users/<redacted>/.pacific/plugins/.loaded/other-plugin/fedcba9876543210/ui/init.luau:11"
       )
     );
     expect(
@@ -301,14 +301,14 @@ describe("error scrubbing & fingerprinting", () => {
         "luau_error",
         "desktop",
         "attempt to index nil",
-        "/Users/<redacted>/.zeron/plugins/.loaded/greenlight/0123456789abcdef/ui/init.luau:11"
+        "/Users/<redacted>/.pacific/plugins/.loaded/greenlight/0123456789abcdef/ui/init.luau:11"
       )
     ).toBe(
       computeFingerprint(
         "luau_error",
         "desktop",
         "attempt to index nil",
-        "C:\\Users\\<redacted>\\.zeron\\plugins\\.loaded\\greenlight\\fedcba9876543210\\ui\\init.luau:11"
+        "C:\\Users\\<redacted>\\.pacific\\plugins\\.loaded\\greenlight\\fedcba9876543210\\ui\\init.luau:11"
       )
     );
     expect(
@@ -559,7 +559,7 @@ describe("error scrubbing & fingerprinting", () => {
     const res = await forward(
       ns,
       "d2/cloud-1",
-      new Request("https://edge.zeron.sh/device/cloud-1/status", { method: "GET" }),
+      new Request("https://edge.pacific.rikalabs.sh/device/cloud-1/status", { method: "GET" }),
       auth,
       "/status",
       ""
@@ -585,7 +585,7 @@ describe("error scrubbing & fingerprinting", () => {
       await forward(
         outageNs,
         "d2/cloud-1",
-        new Request("https://edge.zeron.sh/device/cloud-1/status", { method: "GET" }),
+        new Request("https://edge.pacific.rikalabs.sh/device/cloud-1/status", { method: "GET" }),
         auth,
         "/status",
         ""
@@ -615,7 +615,7 @@ describe("error scrubbing & fingerprinting", () => {
       await forward(
         postNs,
         "d2/cloud-1",
-        new Request("https://edge.zeron.sh/device/cloud-1/nudge", { method: "POST" }),
+        new Request("https://edge.pacific.rikalabs.sh/device/cloud-1/nudge", { method: "POST" }),
         auth,
         "/nudge",
         ""
@@ -710,7 +710,7 @@ describe("error scrubbing & fingerprinting", () => {
       await forward(
         overloadedNs,
         "d2/cloud-1",
-        new Request("https://edge.zeron.sh/device/cloud-1/status", { method: "GET" }),
+        new Request("https://edge.pacific.rikalabs.sh/device/cloud-1/status", { method: "GET" }),
         { userId: "user_1", orgId: "org_1", kind: "user" as const },
         "/status",
         ""
@@ -823,7 +823,7 @@ describe("error scrubbing & fingerprinting", () => {
             }) as unknown as DurableObjectStub
         } as unknown as DurableObjectNamespace,
         "d2/cloud-1",
-        new Request("https://edge.zeron.sh/device/cloud-1/status", { method: "GET" }),
+        new Request("https://edge.pacific.rikalabs.sh/device/cloud-1/status", { method: "GET" }),
         { userId: "user_1", orgId: "org_1", kind: "user" as const },
         "/status",
         ""
@@ -986,7 +986,7 @@ describe("error scrubbing & fingerprinting", () => {
     expect(buildFtsQuery("")).toBeNull();
     expect(buildFtsQuery("   ")).toBeNull();
     expect(buildFtsQuery("duplicate virtual list")).toBe('"duplicate"* AND "virtual"* AND "list"*');
-    expect(buildFtsQuery('compose.rs:4715 "alice@zeron.sh"')).toBe('"compose.rs:4715"* AND "alice@zeron.sh"*');
+    expect(buildFtsQuery('compose.rs:4715 "alice@pacific.rikalabs.sh"')).toBe('"compose.rs:4715"* AND "alice@pacific.rikalabs.sh"*');
   });
 
   it("keeps migration 0011 in sync with RECLASSIFY_CF_DO_INTERNAL_SQL and matches only pure-DO opaque issues", () => {
@@ -1041,15 +1041,15 @@ describe("error scrubbing & fingerprinting", () => {
 
 describe("admin WorkOS authorization (ADMIN_ACCESS)", () => {
   it("fails closed in production when ADMIN_ACCESS is unset, allows in dev", () => {
-    expect(isAdminAllowed({ AUTH_MODE: "workos" }, { userId: "user_1", email: "a@zeron.sh" })).toBe(false);
-    expect(isAdminAllowed({ AUTH_MODE: "workos", ADMIN_ACCESS: "   " }, { userId: "user_1", email: "a@zeron.sh" })).toBe(false);
-    expect(isAdminAllowed({ AUTH_MODE: "dev" }, { userId: "user_1", email: "a@zeron.sh" })).toBe(true);
+    expect(isAdminAllowed({ AUTH_MODE: "workos" }, { userId: "user_1", email: "a@pacific.rikalabs.sh" })).toBe(false);
+    expect(isAdminAllowed({ AUTH_MODE: "workos", ADMIN_ACCESS: "   " }, { userId: "user_1", email: "a@pacific.rikalabs.sh" })).toBe(false);
+    expect(isAdminAllowed({ AUTH_MODE: "dev" }, { userId: "user_1", email: "a@pacific.rikalabs.sh" })).toBe(true);
   });
 
   it("matches by WorkOS user id, exact email, @domain, and org id (requiring emailVerified for email/domain rules)", () => {
     const env = {
       AUTH_MODE: "workos",
-      ADMIN_ACCESS: "user_founder, Alice@Example.com, @zeron.sh, org_staff"
+      ADMIN_ACCESS: "user_founder, Alice@Example.com, @pacific.rikalabs.sh, org_staff"
     };
     // user_ and org_ rules remain independent of emailVerified
     expect(isAdminAllowed(env, { userId: "user_founder", email: "other@gmail.com", emailVerified: false })).toBe(true);
@@ -1058,24 +1058,24 @@ describe("admin WorkOS authorization (ADMIN_ACCESS)", () => {
     ).toBe(true);
     // Exact email and @domain rules REQUIRE emailVerified === true
     expect(isAdminAllowed(env, { userId: "user_2", email: "alice@example.com", emailVerified: true })).toBe(true);
-    expect(isAdminAllowed(env, { userId: "user_3", email: "bob@ZERON.SH", emailVerified: true })).toBe(true);
+    expect(isAdminAllowed(env, { userId: "user_3", email: "bob@PACIFIC.RIKALABS.SH", emailVerified: true })).toBe(true);
     expect(isAdminAllowed(env, { userId: "user_2", email: "alice@example.com", emailVerified: false })).toBe(false);
-    expect(isAdminAllowed(env, { userId: "user_3", email: "bob@ZERON.SH" })).toBe(false);
-    expect(isAdminAllowed(env, { userId: "user_5", email: "evil@notzeron.sh", emailVerified: true, orgIds: ["org_other"] })).toBe(false);
-    expect(isAdminAllowed(env, { userId: "user_6", email: "@zeron.sh", emailVerified: true })).toBe(false);
+    expect(isAdminAllowed(env, { userId: "user_3", email: "bob@PACIFIC.RIKALABS.SH" })).toBe(false);
+    expect(isAdminAllowed(env, { userId: "user_5", email: "evil@notpacific.rikalabs.sh", emailVerified: true, orgIds: ["org_other"] })).toBe(false);
+    expect(isAdminAllowed(env, { userId: "user_6", email: "@pacific.rikalabs.sh", emailVerified: true })).toBe(false);
   });
 
-  it("admits ZERON_SUPERADMIN members as admins, and only them as superadmins", () => {
-    const env = { AUTH_MODE: "workos", ADMIN_ACCESS: "@zeron.sh", ZERON_SUPERADMIN: "founder@zeron.sh, user_wing" };
-    const founder = { userId: "user_1", email: "Founder@zeron.sh", emailVerified: true };
+  it("admits PACIFIC_SUPERADMIN members as admins, and only them as superadmins", () => {
+    const env = { AUTH_MODE: "workos", ADMIN_ACCESS: "@pacific.rikalabs.sh", PACIFIC_SUPERADMIN: "founder@pacific.rikalabs.sh, user_wing" };
+    const founder = { userId: "user_1", email: "Founder@pacific.rikalabs.sh", emailVerified: true };
     const wing = { userId: "user_wing", email: "wing@elsewhere.io" };
-    const maintainer = { userId: "user_2", email: "maintainer@zeron.sh", emailVerified: true };
+    const maintainer = { userId: "user_2", email: "maintainer@pacific.rikalabs.sh", emailVerified: true };
     expect(isSuperadmin(env, founder)).toBe(true);
     expect(isSuperadmin(env, wing)).toBe(true);
     expect(isAdminAllowed(env, wing)).toBe(true);
     expect(isSuperadmin(env, maintainer)).toBe(false);
     expect(isAdminAllowed(env, maintainer)).toBe(true);
-    expect(isSuperadmin({ AUTH_MODE: "workos", ADMIN_ACCESS: "@zeron.sh" }, founder)).toBe(false);
+    expect(isSuperadmin({ AUTH_MODE: "workos", ADMIN_ACCESS: "@pacific.rikalabs.sh" }, founder)).toBe(false);
     expect(isSuperadmin({ AUTH_MODE: "dev" }, maintainer)).toBe(true);
     // An unverified email never matches an email rule, as for ADMIN_ACCESS.
     expect(isSuperadmin(env, { ...founder, emailVerified: false })).toBe(false);

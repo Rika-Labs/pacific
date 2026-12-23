@@ -2,12 +2,12 @@
 
 return [==[
 (() => {
-  if (window.__zeronFind) return;
+  if (window.__pacificFind) return;
   const MOST = 2000;
   let ranges = [], current = -1, style = null;
   const supports = typeof Highlight !== 'undefined' && !!(window.CSS && CSS.highlights);
   const clear = () => {
-    if (supports) { CSS.highlights.delete('zeron-find'); CSS.highlights.delete('zeron-find-current'); }
+    if (supports) { CSS.highlights.delete('pacific-find'); CSS.highlights.delete('pacific-find-current'); }
     ranges = []; current = -1;
   };
   const skip = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'TEXTAREA']);
@@ -40,13 +40,13 @@ return [==[
     if (!supports) return;
     const all = new Highlight(...ranges);
     all.priority = 0;
-    CSS.highlights.set('zeron-find', all);
+    CSS.highlights.set('pacific-find', all);
     if (current >= 0) {
       const one = new Highlight(ranges[current]);
       one.priority = 1;
-      CSS.highlights.set('zeron-find-current', one);
+      CSS.highlights.set('pacific-find-current', one);
     } else {
-      CSS.highlights.delete('zeron-find-current');
+      CSS.highlights.delete('pacific-find-current');
     }
   };
   const reveal = () => {
@@ -65,8 +65,8 @@ return [==[
         style = document.createElement('style');
         // Every match a light wash of the accent; the current one the accent
         // itself with its ink, underlined too, so it stands out on any page.
-        style.textContent = `::highlight(zeron-find){background:${t.wash || 'rgba(146,119,176,.28)'};color:inherit}` +
-          `::highlight(zeron-find-current){background:${t.accent || '#9277b0'};color:${t.ink || '#fff'};text-decoration:underline}`;
+        style.textContent = `::highlight(pacific-find){background:${t.wash || 'rgba(146,119,176,.28)'};color:inherit}` +
+          `::highlight(pacific-find-current){background:${t.accent || '#9277b0'};color:${t.ink || '#fff'};text-decoration:underline}`;
         document.documentElement.appendChild(style);
       }
       clear();
@@ -87,6 +87,6 @@ return [==[
     },
     clear() { clear(); return answer(); },
   };
-  Object.defineProperty(window, '__zeronFind', { value: Object.freeze(api), configurable: false, writable: false });
+  Object.defineProperty(window, '__pacificFind', { value: Object.freeze(api), configurable: false, writable: false });
 })();
 ]==]

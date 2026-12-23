@@ -7,11 +7,11 @@
     <key>CFBundleDisplayName</key>
     <string>Pacific</string>
     <key>CFBundleExecutable</key>
-    <string>zeron</string>
+    <string>pacific</string>
     <key>CFBundleIconFile</key>
-    <string>zeron.icns</string>
+    <string>pacific.icns</string>
     <key>CFBundleIconName</key>
-    <string>Zeron</string>
+    <string>Pacific</string>
     <key>CFBundleIdentifier</key>
     <string>sh.rikalabs.pacific</string>
     <key>CFBundleInfoDictionaryVersion</key>
@@ -24,7 +24,7 @@
     <string>__VERSION__</string>
     <key>CFBundleVersion</key>
     <string>__VERSION__</string>
-    <key>ZeronEngineVersion</key>
+    <key>PacificEngineVersion</key>
     <string>__VERSION__</string>
     <key>CFBundleURLTypes</key>
     <array>

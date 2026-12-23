@@ -3879,6 +3879,7 @@ impl ChatDocSink for SeededPushSink {
 #[tokio::test(start_paused = true)]
 async fn throttled_http_push_backs_off_exponentially_respecting_retry_after_and_skips_pull() {
     use std::sync::atomic::Ordering::SeqCst;
+    let _serial = PATH_AND_TIMING.lock().await;
 
     let sink = Arc::new(SeededPushSink(vec![("b1".into(), vec![1, 2, 3])]));
     let (fetch, _) = fetcher(b"");

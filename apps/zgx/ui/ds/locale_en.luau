@@ -107,7 +107,7 @@ return {
 	["ds.working.label"] = "Working",
 	["ds.working.sending"] = "Sending…",
 	["ds.working.word"] = "{word}…",
-	["ds.working.words.zeroning"] = "Zeroning",
+	["ds.working.words.pacificing"] = "Pacificing",
 	["ds.working.words.thinking"] = "Thinking",
 	["ds.working.words.pondering"] = "Pondering",
 	["ds.working.words.scheming"] = "Scheming",

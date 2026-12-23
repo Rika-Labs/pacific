@@ -1,6 +1,6 @@
-local zeron = require("./zeron")("notes-tool")
+local pacific = require("./pacific")("notes-tool")
 
-zeron.tool {
+pacific.tool {
 	name = "count_words",
 	run = function(args: any): any
 		local text = if type(args.text) == "string" then args.text else ""
@@ -15,10 +15,10 @@ zeron.tool {
 	end,
 }
 
-zeron.tool {
+pacific.tool {
 	name = "open_chat",
 	run = function(): any
-		local session = zeron.context("session")
+		local session = pacific.context("session")
 		if not session then
 			return { open = false }
 		end

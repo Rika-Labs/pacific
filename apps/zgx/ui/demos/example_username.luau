@@ -8,7 +8,7 @@ local check = ui.state("ex_un_check", "available")
 local failed = ui.state("ex_un_failed", false)
 
 local TAKEN = { theo = true, priya = true, jonas = true, ada = true, graham = true, sam = true, lin = true }
-local RESERVED = { admin = true, zeron = true, api = true, www = true, support = true, help = true, settings = true, login = true, signup = true, about = true, me = true }
+local RESERVED = { admin = true, pacific = true, api = true, www = true, support = true, help = true, settings = true, login = true, signup = true, about = true, me = true }
 local MIN, MAX = 3, 20
 
 local function normalise(raw: string): string
@@ -113,25 +113,25 @@ return {
 			ui.row {
 				items = "center",
 				min_w = 0,
-				ui.text { "zeron.sh/c/", text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.tertiary" },
+				ui.text { "pacific.rikalabs.sh/c/", text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.tertiary" },
 				ds.FadeText {
 					handle,
 					text_size = "$font.size.sm",
 					line_height = "$font.line.sm",
 					color = function()
 						local c = check:get()
-						return if c == "taken" or c == "reserved" or c == "invalid" or c == "start" then "$zeron.tone.danger.ink" else "$text.secondary"
+						return if c == "taken" or c == "reserved" or c == "invalid" or c == "start" then "$pacific.tone.danger.ink" else "$text.secondary"
 					end,
 				},
 			},
 			ui.row {
 				items = "center",
 				status("checking", ds.ProgressRing { size = 12, tone = "neutral", label = "Checking the username" }, "Checking", "$text.tertiary"),
-				status("available", mark("check-circle"), "Available", "$zeron.tone.success.ink"),
-				status("taken", mark("close-circle"), "Taken", "$zeron.tone.danger.ink"),
-				status("reserved", mark("close-circle"), "Reserved", "$zeron.tone.danger.ink"),
-				status("invalid", mark("info-circle"), "Letters, digits, _ and - only", "$zeron.tone.danger.ink"),
-				status("start", mark("info-circle"), "Start with a letter or digit", "$zeron.tone.danger.ink"),
+				status("available", mark("check-circle"), "Available", "$pacific.tone.success.ink"),
+				status("taken", mark("close-circle"), "Taken", "$pacific.tone.danger.ink"),
+				status("reserved", mark("close-circle"), "Reserved", "$pacific.tone.danger.ink"),
+				status("invalid", mark("info-circle"), "Letters, digits, _ and - only", "$pacific.tone.danger.ink"),
+				status("start", mark("info-circle"), "Start with a letter or digit", "$pacific.tone.danger.ink"),
 				status("short", nil, `At least {MIN} characters`, "$text.tertiary"),
 				status("long", nil, `At most {MAX} characters`, "$text.tertiary"),
 			},
@@ -172,7 +172,7 @@ return {
 							else "It's your card's address, and it's yours for good."
 					end,
 					tone = function()
-						return if failed:get() then "$zeron.tone.danger.ink" else "$text.secondary"
+						return if failed:get() then "$pacific.tone.danger.ink" else "$text.secondary"
 					end,
 					ui.column {
 						w_full = true,

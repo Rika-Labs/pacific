@@ -8,7 +8,7 @@ use super::{Item, serve_own, serve_surface, json_value, records};
 
 fn md_hello(status: &str) -> Item {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("plugins-dev").join("md-hello");
-    let manifest: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("zeron-plugin.json")).unwrap()).unwrap();
+    let manifest: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("pacific-plugin.json")).unwrap()).unwrap();
     Item {
         json: json!({
             "id": "md-hello", "name": manifest["name"], "status": status, "entry": manifest["entry"],

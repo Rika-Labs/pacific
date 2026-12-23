@@ -30,8 +30,8 @@ describe("detectTarget", () => {
 
 describe("urls", () => {
   test("a desktop build's file under the release", () => {
-    expect(buildUrl("windows")).toBe("https://zeron.sh/releases/zeron-latest-windows-x86_64-setup.exe");
-    expect(targetUrl({ kind: "desktop", build: "linux-arm" })).toBe("https://zeron.sh/releases/zeron-latest-linux-aarch64.tar.gz");
+    expect(buildUrl("windows")).toBe("https://pacific.rikalabs.sh/releases/pacific-latest-windows-x86_64-setup.exe");
+    expect(targetUrl({ kind: "desktop", build: "linux-arm" })).toBe("https://pacific.rikalabs.sh/releases/pacific-latest-linux-aarch64.tar.gz");
   });
   test("android has one stable file; the table has none", () => {
     expect(targetUrl({ kind: "android" })).toBe(ANDROID_APK);

@@ -69,7 +69,7 @@ local function choose(id: string)
 end
 
 local function package_filter(): { any }
-	return { { ui.t("plugins.page.package_filter"):get(), { "zeron-plugin" } } }
+	return { { ui.t("plugins.page.package_filter"):get(), { "pacific-plugin" } } }
 end
 
 local function failed(title: string | Message): (err: any) -> ()
@@ -233,7 +233,7 @@ local Control = ui.component(function(props: { now: State<any>, on: string? }): 
 		items = "center",
 		ui.div {
 			w = function(): number
-				return (ui.theme.get("zeron.icon_button.sm") :: number?) or 22
+				return (ui.theme.get("pacific.icon_button.sm") :: number?) or 22
 			end,
 			shrink = 0,
 			ui.show(function(): boolean

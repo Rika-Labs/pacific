@@ -32,7 +32,7 @@ local recipe = ui.variants {
 return function(props: Props): Node
 	local value = props.value
 	local fixed = props.segment
-	local PAD = ui.theme.get("zeron.space.hair") :: number
+	local PAD = ui.theme.get("pacific.space.hair") :: number
 	local index = ui.computed(function(): number
 		local v = value:get()
 		for i, option in props.options do
@@ -127,7 +127,7 @@ return function(props: Props): Node
 				return sum
 			end,
 		relative = true,
-		bg = "$zeron.secondary.bg",
+		bg = "$pacific.secondary.bg",
 		ui.presence(sizes, function(): Node
 			if not measured() then
 				return ui.div {}
@@ -139,7 +139,7 @@ return function(props: Props): Node
 				top = PAD,
 				h = H - PAD * 2,
 				rounded = ui.raw(control.nest(TRACK_RADIUS, PAD), "the track's corner less the thumb's inset: concentric"),
-				bg = "$zeron.segmented.thumb",
+				bg = "$pacific.segmented.thumb",
 				w = motion.spring(ui.computed(function(): number
 					return width(index:get() + 1)
 				end), SPRING),
@@ -154,6 +154,6 @@ return function(props: Props): Node
 		end),
 		table.unpack(segments),
 	}
-	control.contain(track, { radius = TRACK_RADIUS, inset = "$zeron.space.hair" })
+	control.contain(track, { radius = TRACK_RADIUS, inset = "$pacific.space.hair" })
 	return ui.row(track)
 end

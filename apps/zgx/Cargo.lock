@@ -3415,6 +3415,193 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacific-cli"
+version = "0.3.39"
+dependencies = [
+ "anyhow",
+ "clap",
+ "libc",
+ "pacific-launch",
+ "pacific-update",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "pacific-launch"
+version = "0.3.39"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "pacific-notify"
+version = "0.3.39"
+dependencies = [
+ "objc",
+ "sha2",
+ "tracing",
+]
+
+[[package]]
+name = "pacific-plugin-guard"
+version = "0.3.39"
+dependencies = [
+ "libc",
+ "serde_json",
+]
+
+[[package]]
+name = "pacific-preview-label"
+version = "0.3.39"
+
+[[package]]
+name = "pacific-proto"
+version = "0.3.39"
+dependencies = [
+ "chrono",
+ "pulldown-cmark 0.12.2",
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
+name = "pacific-theme"
+version = "0.3.39"
+dependencies = [
+ "anyhow",
+ "clap",
+ "json5 0.4.1",
+ "plist",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "pacific-update"
+version = "0.3.39"
+dependencies = [
+ "anyhow",
+ "futures",
+ "libc",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "pacific-visual"
+version = "0.3.39"
+dependencies = [
+ "base64 0.22.1",
+ "gltf",
+ "image",
+ "naga",
+ "thiserror 2.0.21",
+ "zgx-mlua",
+]
+
+[[package]]
+name = "pacific-visual-gpu"
+version = "0.3.39"
+dependencies = [
+ "pacific-visual",
+ "pollster",
+ "tracing",
+ "wgpu",
+]
+
+[[package]]
+name = "pacific-voice"
+version = "0.3.39"
+dependencies = [
+ "anyhow",
+ "cpal",
+ "reqwest",
+ "rubato",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sys-locale",
+ "tokio",
+ "transcribe-cpp",
+]
+
+[[package]]
+name = "pacific-zgx"
+version = "0.0.0"
+dependencies = [
+ "base64 0.22.1",
+ "block",
+ "chrono",
+ "core-foundation 0.10.1",
+ "core-graphics 0.24.0",
+ "embed-resource",
+ "fontdb",
+ "foreign-types",
+ "image",
+ "json5 0.4.1",
+ "libc",
+ "libdbus-sys",
+ "lz4_flex",
+ "mermaid-rs-renderer",
+ "miniz_oxide 0.8.9",
+ "objc",
+ "objc2 0.6.4",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "open",
+ "pacific-cli",
+ "pacific-launch",
+ "pacific-notify",
+ "pacific-plugin-guard",
+ "pacific-preview-label",
+ "pacific-proto",
+ "pacific-theme",
+ "pacific-update",
+ "pacific-visual",
+ "pacific-visual-gpu",
+ "pacific-voice",
+ "pacific-zgx-pixels",
+ "png 0.18.1",
+ "resvg",
+ "rusqlite",
+ "rustc-hash 2.1.3",
+ "serde",
+ "serde_json",
+ "sha2",
+ "similar",
+ "tempfile",
+ "tokio",
+ "ttf-parser",
+ "tungstenite",
+ "ureq 2.12.1",
+ "usvg",
+ "windows-sys 0.61.2",
+ "zatex",
+ "zgx",
+ "zgx-desktop",
+ "zgx-gpu",
+ "zgx-run",
+ "zgx-script",
+]
+
+[[package]]
+name = "pacific-zgx-pixels"
+version = "0.0.0"
+
+[[package]]
 name = "parking"
 version = "2.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6700,193 +6887,6 @@ name = "zeroize"
 version = "1.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e13084392c5e4bc371903e2935a5eaeed24905a7511356b883835e18a78f6879"
-
-[[package]]
-name = "zeron-cli"
-version = "0.3.39"
-dependencies = [
- "anyhow",
- "clap",
- "libc",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "windows-sys 0.61.2",
- "zeron-launch",
- "zeron-update",
-]
-
-[[package]]
-name = "zeron-launch"
-version = "0.3.39"
-dependencies = [
- "libc",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "zeron-notify"
-version = "0.3.39"
-dependencies = [
- "objc",
- "sha2",
- "tracing",
-]
-
-[[package]]
-name = "zeron-plugin-guard"
-version = "0.3.39"
-dependencies = [
- "libc",
- "serde_json",
-]
-
-[[package]]
-name = "zeron-preview-label"
-version = "0.3.39"
-
-[[package]]
-name = "zeron-proto"
-version = "0.3.39"
-dependencies = [
- "chrono",
- "pulldown-cmark 0.12.2",
- "serde",
- "serde_json",
- "uuid",
-]
-
-[[package]]
-name = "zeron-theme"
-version = "0.3.39"
-dependencies = [
- "anyhow",
- "clap",
- "json5 0.4.1",
- "plist",
- "serde",
- "serde_json",
- "sha2",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "zeron-update"
-version = "0.3.39"
-dependencies = [
- "anyhow",
- "futures",
- "libc",
- "reqwest",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "tokio",
- "tracing",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "zeron-visual"
-version = "0.3.39"
-dependencies = [
- "base64 0.22.1",
- "gltf",
- "image",
- "naga",
- "thiserror 2.0.21",
- "zgx-mlua",
-]
-
-[[package]]
-name = "zeron-visual-gpu"
-version = "0.3.39"
-dependencies = [
- "pollster",
- "tracing",
- "wgpu",
- "zeron-visual",
-]
-
-[[package]]
-name = "zeron-voice"
-version = "0.3.39"
-dependencies = [
- "anyhow",
- "cpal",
- "reqwest",
- "rubato",
- "serde",
- "serde_json",
- "sha2",
- "sys-locale",
- "tokio",
- "transcribe-cpp",
-]
-
-[[package]]
-name = "zeron-zgx"
-version = "0.0.0"
-dependencies = [
- "base64 0.22.1",
- "block",
- "chrono",
- "core-foundation 0.10.1",
- "core-graphics 0.24.0",
- "embed-resource",
- "fontdb",
- "foreign-types",
- "image",
- "json5 0.4.1",
- "libc",
- "libdbus-sys",
- "lz4_flex",
- "mermaid-rs-renderer",
- "miniz_oxide 0.8.9",
- "objc",
- "objc2 0.6.4",
- "objc2-app-kit 0.3.2",
- "objc2-foundation 0.3.2",
- "open",
- "png 0.18.1",
- "resvg",
- "rusqlite",
- "rustc-hash 2.1.3",
- "serde",
- "serde_json",
- "sha2",
- "similar",
- "tempfile",
- "tokio",
- "ttf-parser",
- "tungstenite",
- "ureq 2.12.1",
- "usvg",
- "windows-sys 0.61.2",
- "zatex",
- "zeron-cli",
- "zeron-launch",
- "zeron-notify",
- "zeron-plugin-guard",
- "zeron-preview-label",
- "zeron-proto",
- "zeron-theme",
- "zeron-update",
- "zeron-visual",
- "zeron-visual-gpu",
- "zeron-voice",
- "zeron-zgx-pixels",
- "zgx",
- "zgx-desktop",
- "zgx-gpu",
- "zgx-run",
- "zgx-script",
-]
-
-[[package]]
-name = "zeron-zgx-pixels"
-version = "0.0.0"
 
 [[package]]
 name = "zerotrie"

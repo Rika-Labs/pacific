@@ -1,6 +1,6 @@
 use futures::StreamExt;
 use futures::stream::{self, BoxStream};
-use zeron_proto::AgentEvent;
+use pacific_proto::AgentEvent;
 
 use crate::HarnessError;
 

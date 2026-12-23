@@ -129,7 +129,7 @@
       "sending": "Sending…",
       "word": "{word}…",
       "words": {
-        "zeroning": "Zeroning",
+        "pacificing": "Pacificing",
         "thinking": "Thinking",
         "pondering": "Pondering",
         "scheming": "Scheming",
@@ -1198,7 +1198,7 @@
       "error_reporting": {
         "label": "Send crash and error reports",
         "description": "Automatically send scrubbed crash and error reports to Pacific to help fix bugs. Applies to this app and its engine, including when signed out.",
-        "env": "Disabled by ZERON_DISABLE_ERROR_REPORTING.",
+        "env": "Disabled by PACIFIC_DISABLE_ERROR_REPORTING.",
         "terms": "crash error reports telemetry diagnostics privacy bug logging"
       },
       "links_in": {
@@ -1207,7 +1207,7 @@
       },
       "open_links": {
         "label": "Open links in",
-        "terms": "web link url browser tab panel zeron external"
+        "terms": "web link url browser tab panel pacific external"
       },
       "thread_naming": {
         "label": "Thread naming",
@@ -1221,9 +1221,9 @@
       "worktrees": {
         "label": "Custom worktree location",
         "terms": "folder directory path checkout branches",
-        "env": "Set by ZERON_WORKTREES_DIR: {path}",
+        "env": "Set by PACIFIC_WORKTREES_DIR: {path}",
         "in": "New worktrees go in {path}.",
-        "in_zeron": "New worktrees go in Pacific's folder.",
+        "in_pacific": "New worktrees go in Pacific's folder.",
         "folder": "Folder",
         "folder_hint": "Press Enter to use it.",
         "folder_name": "Worktree folder"
@@ -1704,7 +1704,7 @@
       "cloud_key_kept": "Kept in Pacific's vault for Cloud, never on this computer. Every Cloud machine uses it from its next turn, wherever no sign-in is in use.",
       "that_device": "that device",
       "remote_key_kept": "Stored on {device} in {agent}'s settings. It goes there over your devices' link and stays only on that computer.",
-      "zeron_mcp_only": {
+      "pacific_mcp_only": {
         "label": "Only Pacific's MCP servers",
         "description": "Hide {name}'s own MCP servers and connectors, so it uses the ones in Settings → MCP without duplicates or extra tokens.",
         "unavailable": "{name} can't hide its own MCP servers, so it keeps them beside Pacific's.",
@@ -1868,7 +1868,7 @@
       "links_section": "Links",
       "version": {
         "label": "Version",
-        "terms": "zeron engine version build about",
+        "terms": "pacific engine version build about",
         "description": "The engine on this computer."
       },
       "updates": {
@@ -1882,7 +1882,7 @@
       },
       "website": {
         "label": "Website",
-        "terms": "zeron.sh home page"
+        "terms": "pacific.rikalabs.sh home page"
       },
       "copy_version": {
         "label": "Copy version info",
@@ -2710,7 +2710,7 @@
         "new_section": "New section",
         "path": "Path",
         "no_folder": "It has no folder yet",
-        "zeron_link": "Pacific conversation link",
+        "pacific_link": "Pacific conversation link",
         "link_not_ready": "Conversation link is not ready yet",
         "codex_link": "Codex conversation link",
         "harness_session_id": "Harness session ID",
@@ -2905,11 +2905,11 @@
       "frosted_glass": "Frosted glass",
       "search": "Search sessions, commands and files…",
       "app": "App",
-      "reload_zeron": "Reload Pacific",
+      "reload_pacific": "Reload Pacific",
       "reload_interface": "Reload interface",
       "commands": "Commands",
       "run": "Run",
-      "default_interface": "Use Zeron v3"
+      "default_interface": "Use Pacific v3"
     },
     "add_project": {
       "something_went_wrong": "Something went wrong",
@@ -3075,7 +3075,7 @@
         "description": "Sign in any time to sync them to your other devices."
       },
       "open_org": "Open {org}",
-      "open_zeron": "Open Pacific",
+      "open_pacific": "Open Pacific",
       "title_org": "{org} is ready",
       "title": "You're all set",
       "body": "Here's what was set up.",
@@ -3198,7 +3198,7 @@
       "side_chat": "Side chat",
       "couldnt_create": "Couldn't create the side chat."
     },
-    "zeron_commands": {
+    "pacific_commands": {
       "model": "Pacific: choose agent, model, and reasoning",
       "new": "Pacific: start a new conversation",
       "resume": "Pacific: search and open conversations",
@@ -3750,8 +3750,8 @@
         "page_area": "the page area",
         "chat_page": "the chat page",
         "new_chat_page": "the new chat page",
-        "zeron": "part of Pacific",
-        "zeron_parts": "parts of Pacific"
+        "pacific": "part of Pacific",
+        "pacific_parts": "parts of Pacific"
       },
       "list": "{rest} and {last}",
       "list_sep": ", ",
@@ -3890,7 +3890,7 @@
         }
       },
       "author": {
-        "zeron": "by Pacific",
+        "pacific": "by Pacific",
         "you": "by you",
         "verified": "by @{username}",
         "unknown": "Unknown author"
@@ -3972,7 +3972,7 @@
       "name": "Name",
       "name_placeholder": "My plugin",
       "install_dialog_title": "Install a plugin",
-      "install_dialog_body": "Paste a link to a .zeron-plugin file, a GitHub release or a repository, or choose a file. Pacific checks who signed it, and you allow what it asks before it runs.",
+      "install_dialog_body": "Paste a link to a .pacific-plugin file, a GitHub release or a repository, or choose a file. Pacific checks who signed it, and you allow what it asks before it runs.",
       "install": "Install",
       "link": "Link",
       "choose_file": "Choose File",
@@ -3989,7 +3989,7 @@
       "try_again": "Try again",
       "remove_body_device": "It stops everywhere in Pacific on {device} at once. Its folder goes to the removed items in that computer's plugins folder, in case you want it back.",
       "install_dialog_title_device": "Install a plugin on {device}",
-      "install_dialog_body_device": "Paste a link to a .zeron-plugin file, a GitHub release or a repository, or choose a file on this computer. Pacific checks who signed it, and you allow what it asks before it runs there.",
+      "install_dialog_body_device": "Paste a link to a .pacific-plugin file, a GitHub release or a repository, or choose a file on this computer. Pacific checks who signed it, and you allow what it asks before it runs there.",
       "setup_title": "Finish setting up your account",
       "setup_body": "Your plugins load as soon as you've chosen where you work."
     },
@@ -4081,11 +4081,11 @@
       "bad_signature": "Its signature doesn't check out. Get it again from its author.",
       "too_big": "It's too big for a plugin.",
       "bad_file": "It has a file Pacific won't write.",
-      "git_missing": "Installing from a repository needs git, and it isn't installed here. Install git, then try again, or install from a .zeron-plugin file or a GitHub release.",
+      "git_missing": "Installing from a repository needs git, and it isn't installed here. Install git, then try again, or install from a .pacific-plugin file or a GitHub release.",
       "git_timeout": "The repository took too long to answer. Try again in a moment.",
       "repo_unreadable": "Couldn't read that repository. Check that it's public and that the branch is right.",
       "ref_not_found": "That branch or tag can't be found.",
-      "no_manifest": "There's no zeron-plugin.json there.",
+      "no_manifest": "There's no pacific-plugin.json there.",
       "rate_limited": "GitHub is turning away requests from this device for now. Try again later, or sign in with GitHub's command-line tool (gh auth login) so Pacific asks as you.",
       "github_unreachable": "Couldn't reach GitHub. Check your connection and try again.",
       "release_not_found": "That release can't be found.",
@@ -4111,7 +4111,7 @@
       "installed": "Installed",
       "yours": "Yours",
       "author": {
-        "zeron": "by Pacific",
+        "pacific": "by Pacific",
         "you": "by you",
         "verified": "by @{username}",
         "unknown": "by an unknown author",
@@ -4158,7 +4158,7 @@
       "install_more": "Install",
       "install_title": "Install Template",
       "install_dialog_title": "Install a template",
-      "install_dialog_body": "Paste a link to a .zeron-template file, a GitHub release or a repository, or choose a file. Pacific checks who signed it, and you allow it before it's used.",
+      "install_dialog_body": "Paste a link to a .pacific-template file, a GitHub release or a repository, or choose a file. Pacific checks who signed it, and you allow it before it's used.",
       "link": "Link",
       "install": "Install",
       "choose_file": "Choose File",

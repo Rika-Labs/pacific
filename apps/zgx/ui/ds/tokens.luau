@@ -7,13 +7,13 @@ function M.setup()
 		local through = material.menus_see_through()
 		ui.theme.tokens {
 			menu = {
-				bg = if through then "{zeron.menu.tint}" else "{zeron.menu.solid}",
+				bg = if through then "{pacific.menu.tint}" else "{pacific.menu.solid}",
 				hover = "{hover}",
 			},
 		}
 	end)
 	ui.theme.tokens {
-		zeron = {
+		pacific = {
 			space = { hair = 2, tight = 6, snug = 10 },
 			dropdown = { chip = { ink = "{text.tertiary}", ink_hover = "{text.secondary}", detail = "{text.disabled}" } },
 			inset = {
@@ -29,8 +29,8 @@ function M.setup()
 				drop = "alpha({accent}, 0.14)",
 				drop_edge = "alpha({accent}, 0.7)",
 			},
-			panel = { tint = "{zeron.inset.bg}" },
-			sidebar = { tint = "{zeron.inset.bg}", solid = "{zeron.inset.bg}" },
+			panel = { tint = "{pacific.inset.bg}" },
+			sidebar = { tint = "{pacific.inset.bg}", solid = "{pacific.inset.bg}" },
 			list = { gap = 2 },
 			icon_button = {
 				sm = 22,
@@ -40,7 +40,7 @@ function M.setup()
 				radius = "{radius.lg}",
 			},
 			bar = { hover = "{hover}", pressed = "{pressed}", ink = "{text.secondary}" },
-			tab = { w = 112, gap = 3, size = 11.5, selected = "{zeron.selected.flat.bg}", hover = "{hover}" },
+			tab = { w = 112, gap = 3, size = 11.5, selected = "{pacific.selected.flat.bg}", hover = "{hover}" },
 			tree = "alpha({text.primary}, 0.12)",
 			title = "alpha({text.primary}, 0.85)",
 			edge = "{border.subtle}",
@@ -58,7 +58,7 @@ function M.setup()
 				tint = "{surface.overlay}",
 				solid = "{surface.overlay}",
 				shadow = "{shadow.lg}",
-				selected = "{zeron.selected.flat.bg}",
+				selected = "{pacific.selected.flat.bg}",
 				danger = "alpha({danger}, 0.14)",
 				row = 28,
 				heading = 24,
@@ -74,7 +74,7 @@ function M.setup()
 				control = 24,
 				gap = 2,
 				group = 8,
-				tint = "{zeron.menu.tint}",
+				tint = "{pacific.menu.tint}",
 				blur = 20,
 				shadow = "{shadow.sm}",
 			},
@@ -100,16 +100,16 @@ function M.setup()
 					inset = 16,
 					top = 16,
 					below = 12,
-					bg = "{zeron.secondary.bg}",
+					bg = "{pacific.secondary.bg}",
 					edge = "{border}",
 					scrim = "#00000073",
 					scrim_ink = "#ffffff",
 				},
 				tray = {
-					tint = "{zeron.menu.tint}",
-					solid = "{zeron.menu.solid}",
+					tint = "{pacific.menu.tint}",
+					solid = "{pacific.menu.solid}",
 					edge = "{border}",
-					blur = "{zeron.menu.blur}",
+					blur = "{pacific.menu.blur}",
 					radius = 16,
 					step = 16,
 					tuck = 10,
@@ -120,14 +120,14 @@ function M.setup()
 				deck = {
 					inset = 10,
 					tab = 30,
-					thumb = "{zeron.menu.selected}",
+					thumb = "{pacific.menu.selected}",
 				},
 				option = { h = 36, key = 20, ring = "{accent}" },
 				token = { trigger = "{text.tertiary}", file = "{text.primary}", action = "{accent}", weight = 500 },
-				voice = { h = 28, ink = "{accent}", bg = "{zeron.secondary.bg}" },
+				voice = { h = 28, ink = "{accent}", bg = "{pacific.secondary.bg}" },
 			},
 			glyph = { stroke = 1.1667 },
-			code = { wash = "{zeron.secondary.bg}" },
+			code = { wash = "{pacific.secondary.bg}" },
 			editor = {
 				size = 13,
 				line = 20,
@@ -141,15 +141,15 @@ function M.setup()
 				status = 26,
 			},
 			match = { ink = "{text.primary}", wash = "alpha({accent}, 0.2)" },
-			palette = { tint = "{surface.overlay}", solid = "{zeron.menu.solid}" },
+			palette = { tint = "{surface.overlay}", solid = "{pacific.menu.solid}" },
 			visual = {
 				text = {
 					xs = { size = 12, line = 16 },
 					sm = { size = 13, line = 20 },
-					body = { size = "{zeron.prose.size}", line = "{zeron.prose.line}" },
+					body = { size = "{pacific.prose.size}", line = "{pacific.prose.line}" },
 					lg = { size = 16, line = 24 },
-					xl = { size = "{zeron.prose.h2.size}", line = "{zeron.prose.h2.line}" },
-					xxl = { size = "{zeron.prose.h1.size}", line = "{zeron.prose.h1.line}" },
+					xl = { size = "{pacific.prose.h2.size}", line = "{pacific.prose.h2.line}" },
+					xxl = { size = "{pacific.prose.h1.size}", line = "{pacific.prose.h1.line}" },
 				},
 				series = {
 					teal = "{palette.teal.500}",
@@ -175,7 +175,7 @@ function M.setup()
 					edge = "{border.subtle}",
 				},
 				measure = 660,
-				bubble = { bg = "{zeron.secondary.bg}", radius = 16 },
+				bubble = { bg = "{pacific.secondary.bg}", radius = 16 },
 				thumb = { w = 120, h = 84, radius = 10 },
 				picture = {
 					w = 660,
@@ -243,7 +243,7 @@ function M.setup()
 				},
 			},
 			slider = { track = "{surface.sunken}", tint = 0.14, ring = 0.3 },
-			segmented = { thumb = "{zeron.selected.flat.bg}" },
+			segmented = { thumb = "{pacific.selected.flat.bg}" },
 			switch = {
 				track = "{surface.sunken}",
 				on = "{accent}",
@@ -264,13 +264,13 @@ function M.setup()
 				edge_focus = "alpha({accent}, 0.7)",
 				edge_error = "alpha({danger}, 0.7)",
 				placeholder = "{text.tertiary}",
-				glass = "{zeron.field.bg}",
-				glass_hover = "{zeron.field.hover}",
+				glass = "{pacific.field.bg}",
+				glass_hover = "{pacific.field.hover}",
 				line = 20,
 			},
-			check = { bg = "{zeron.field.bg}", edge = "{border.strong}", on = "{accent}", mark = "{accent.text}" },
+			check = { bg = "{pacific.field.bg}", edge = "{border.strong}", on = "{accent}", mark = "{accent.text}" },
 			tone = {
-				neutral = { ink = "{text.secondary}", wash = "{zeron.secondary.bg}", edge = "{border}" },
+				neutral = { ink = "{text.secondary}", wash = "{pacific.secondary.bg}", edge = "{border}" },
 				accent = { ink = "{accent}", wash = "alpha({accent}, 0.14)", edge = "alpha({accent}, 0.3)" },
 				info = { ink = "{info}", wash = "alpha({info}, 0.12)", edge = "alpha({info}, 0.28)" },
 				success = { ink = "{success}", wash = "alpha({success}, 0.12)", edge = "alpha({success}, 0.28)" },
@@ -288,7 +288,7 @@ function M.setup()
 			},
 			dialog = {
 				tint = "{surface.overlay}",
-				solid = "{zeron.menu.solid}",
+				solid = "{pacific.menu.solid}",
 				shadow = "{shadow.lg}",
 				stage = "0 0 0 0 #00000000",
 				radius = 16,
@@ -299,15 +299,15 @@ function M.setup()
 				sheet = 400,
 			},
 			toast = { width = 340 },
-			lightbox = { inset = 40, foot = 72, island_inset = 16, blur = 24, scrim = "{backdrop}", shadow = "{zeron.dialog.stage}" },
+			lightbox = { inset = 40, foot = 72, island_inset = 16, blur = 24, scrim = "{backdrop}", shadow = "{pacific.dialog.stage}" },
 			settings = {
 				measure = 640,
 				row = 52,
 				control = 240,
 				card = "{surface.base}",
-				tint = "{zeron.settings.card}",
-				note = "{zeron.settings.card}",
-				comment = "{zeron.settings.card}",
+				tint = "{pacific.settings.card}",
+				note = "{pacific.settings.card}",
+				comment = "{pacific.settings.card}",
 				edge = "{border.subtle}",
 				rule = "{border.subtle}",
 			},
@@ -317,9 +317,9 @@ function M.setup()
 			display = { size = 40, line = 46 },
 			window = "{surface.base}",
 			wall = {
-				scrim = "alpha({zeron.window}, 0)",
-				veil = "alpha({zeron.window}, 0.56)",
-				shadow = "{zeron.card.shadow}",
+				scrim = "alpha({pacific.window}, 0)",
+				veil = "alpha({pacific.window}, 0.56)",
+				shadow = "{pacific.card.shadow}",
 			},
 			card = {
 				paper = "#f1efe8",
@@ -383,11 +383,11 @@ function M.setup()
 		},
 	}
 	ui.theme.tokens {
-		zeron = {
+		pacific = {
 			prose = {
 				marker = "{text.tertiary}",
 				quote_rail = "{border.strong}",
-				code_wash = "{zeron.code.wash}",
+				code_wash = "{pacific.code.wash}",
 			},
 			accented = {
 				ink = "{accent}",
@@ -404,7 +404,7 @@ function M.setup()
 		local glass = material.see_through()
 		local well = if dark then "#000000" else "#ffffff"
 		ui.theme.tokens {
-			zeron = {
+			pacific = {
 				chip = {
 					bg = if dark then "#ffffff17" else "#00000017",
 					well = well .. (if glass then "52" else "29"),
@@ -413,8 +413,8 @@ function M.setup()
 			},
 		}
 	end)
-	ui.theme.load("ds/themes/zeron-dark.json")
-	ui.theme.load("ds/themes/zeron-light.json")
+	ui.theme.load("ds/themes/pacific-dark.json")
+	ui.theme.load("ds/themes/pacific-light.json")
 	local palettes = require("@self/palettes")
 	local ok, own = pcall(require, "@app/theme")
 	if ok then
@@ -429,7 +429,7 @@ function M.setup()
 		local kind = ui.theme.kind()
 		local dark = not (kind == "light" or kind == "high-contrast-light")
 		ui.theme.tokens {
-			zeron = {
+			pacific = {
 				inset = {
 					bg = if dark then "alpha({text.primary}, 0.035)" else "alpha({background}, 0.55)",
 					active = if dark then "alpha({text.primary}, 0.06)" else "alpha({background}, 0.85)",
@@ -449,23 +449,23 @@ function M.setup()
 			if type(radius) ~= "number" then
 				return
 			end
-			local gap = (ui.theme.get("zeron.inset.gap") :: number?) or 4
+			local gap = (ui.theme.get("pacific.inset.gap") :: number?) or 4
 			local card = math.max(0, radius - gap)
 			ui.theme.tokens {
-				zeron = {
+				pacific = {
 					inset = { radius = card, inner_radius = math.max(0, card - 1) },
 				},
 			}
 		end)
 	end
 	ui.effect(function()
-		local chip = control.nest("$zeron.composer.radius", 1, "$zeron.composer.chip.inset")
-		local option = control.nest("$zeron.composer.radius", 1, control.nest("$zeron.composer.chip.inset", 8))
-		local tray_row = control.nest("$zeron.composer.tray.radius", 1, "$space.1")
+		local chip = control.nest("$pacific.composer.radius", 1, "$pacific.composer.chip.inset")
+		local option = control.nest("$pacific.composer.radius", 1, control.nest("$pacific.composer.chip.inset", 8))
+		local tray_row = control.nest("$pacific.composer.tray.radius", 1, "$space.1")
 		ui.theme.tokens {
-			zeron = {
+			pacific = {
 				menu = { row_radius = control.nest("$radius.lg", 1, "$space.1") },
-				inset = { inner_radius = control.nest("$zeron.inset.radius", 1) },
+				inset = { inner_radius = control.nest("$pacific.inset.radius", 1) },
 				tag = { remove_radius = control.nest("$radius.md", 3) },
 				composer = {
 					chip = { radius = chip },

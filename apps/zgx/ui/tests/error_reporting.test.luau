@@ -49,7 +49,7 @@ test("error reporting shows env override and locks switch off when disabled by e
 	end)
 	local switch = `{PAGE} >> role:switch "{LABEL}"`
 	expect(app:tree(switch)).to_contain("unchecked")
-	expect(shows(app, PAGE, "Disabled by ZERON_DISABLE_ERROR_REPORTING.")).to_be(true)
+	expect(shows(app, PAGE, "Disabled by PACIFIC_DISABLE_ERROR_REPORTING.")).to_be(true)
 	app:click(switch)
 	app:frames(10)
 	expect(asked(app, "errors.set:false")).to_be(false)

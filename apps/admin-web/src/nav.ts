@@ -1,5 +1,5 @@
 /**
- * Expandable navigation registry for `admin.zeron.sh`.
+ * Expandable navigation registry for `admin.pacific.rikalabs.sh`.
  *
  * Adding a new admin surface (e.g. Users, Organizations, Cloud Usage, Releases)
  * requires registering a page id here, adding its route matcher, and rendering
@@ -20,7 +20,7 @@ export interface AdminNavItem {
   label: string;
   path: string;
   keywords: string[];
-  /** Shown only to ZERON_SUPERADMIN members (the edge enforces it too). */
+  /** Shown only to PACIFIC_SUPERADMIN members (the edge enforces it too). */
   superadminOnly?: boolean;
 }
 

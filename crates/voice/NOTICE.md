@@ -10,7 +10,7 @@ Base model: https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3
 
 GGUF conversion by handy-computer for transcribe.cpp: https://huggingface.co/handy-computer/parakeet-ultra-gguf/tree/a1539be1b849ea7463b88343e5277b373d0c4ea9
 Changes, as its NOTICE states: the conversion repackages the weights (renamed and re-laid-out tensors) and the Q8_0 file
-Zeron downloads stores them at reduced numeric precision. The weights were not retrained or fine-tuned. Zeron pins the
+Pacific downloads stores them at reduced numeric precision. The weights were not retrained or fine-tuned. Pacific pins the
 conversion's revision and the SHA-256 and size of the file it uses in `models.json`, and verifies them as it downloads.
 
 Languages: Bulgarian, Croatian, Czech, Danish, Dutch, English, Estonian, Finnish, French, German, Greek, Hungarian,
@@ -28,7 +28,7 @@ https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano at commit `f99c597`
 GGUF conversions by handy-computer for transcribe.cpp:
 https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf/tree/c5ee570b152bafdede71a08da15a10526d889209 and
 https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/tree/e964315c3683c5c767418452ccce0819f455ac11
-Changes: the conversions repackage the weights (renamed and re-laid-out tensors) and the Q6_K files Zeron downloads
+Changes: the conversions repackage the weights (renamed and re-laid-out tensors) and the Q6_K files Pacific downloads
 store them at reduced numeric precision. The weights were not retrained or fine-tuned. Pinned in `models.json` like
 Parakeet Ultra; `verified` names each file's SHA-256, so a changed pin verifies again.
 
@@ -50,7 +50,7 @@ the `transcribe-cpp` / `transcribe-cpp-sys` crates, built from source and linked
 Metal on macOS; the CPU (x86-64 with AVX2, or arm64) on Linux and Windows. Capture: cpal 0.17.3 (Apache-2.0).
 Sample-rate conversion: rubato 0.16.2 (MIT), its anti-aliasing FFT resampler, from the device's rate to 16 kHz.
 
-All are offline models: Zeron records at most 60 seconds and decodes once on Stop. Model weights are an
+All are offline models: Pacific records at most 60 seconds and decodes once on Stop. Model weights are an
 optional download, never bundled. No cloud provider, Apple Speech or engine-host audio transport is used.
 
 ## Test clips

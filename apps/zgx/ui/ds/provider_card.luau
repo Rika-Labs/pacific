@@ -108,7 +108,7 @@ local function meter(label: string, fraction: () -> number): Node
 			line_height = "$font.line.xs",
 			color = function()
 				local t = tone()
-				return if t == "accent" then "$text.tertiary" else `$zeron.tone.{t}.ink`
+				return if t == "accent" then "$text.tertiary" else `$pacific.tone.{t}.ink`
 			end,
 		},
 	}
@@ -122,8 +122,8 @@ function M.disc(inside: Node, tone: string?): Node
 		items = "center",
 		justify = "center",
 		rounded = "$radius.full",
-		bg = if tone then `$zeron.tone.{tone}.wash` else "$zeron.secondary.bg",
-		color = if tone then `$zeron.tone.{tone}.ink` else "$text.secondary",
+		bg = if tone then `$pacific.tone.{tone}.wash` else "$pacific.secondary.bg",
+		color = if tone then `$pacific.tone.{tone}.ink` else "$text.secondary",
 		inside,
 	}
 end
@@ -232,7 +232,7 @@ local Actions = ui.component(function(p: { card: CardProps, account: State<Accou
 			ui.column {
 				w_full = true,
 				p = "$space.1",
-				gap = "$zeron.list.gap",
+				gap = "$pacific.list.gap",
 				ui.show(function(): boolean
 					return p.rename ~= nil and account:get().key == true
 				end, Menu.Row {
@@ -358,7 +358,7 @@ local function account(c: CardProps, row: State<Account>, group: { read_only: bo
 			ui.show(function(): boolean
 				return row:get().key ~= true
 			end, ui.column {
-				gap = "$zeron.space.hair",
+				gap = "$pacific.space.hair",
 				tooltip = Tooltip {
 					function(): string
 						return resets() or locale.s("ds.provider_card.windows")
@@ -476,7 +476,7 @@ local function banked(c: CardProps, row: State<Account>): Node
 end
 
 local function rule(): Node
-	return ui.div { h = 1, w_full = true, shrink = 0, bg = "$zeron.settings.rule", aria_hidden = true }
+	return ui.div { h = 1, w_full = true, shrink = 0, bg = "$pacific.settings.rule", aria_hidden = true }
 end
 
 local function key_row(provider: Provider, method: LoginMethod, c: CardProps): Node

@@ -167,7 +167,7 @@ ui.command {
 	end,
 }
 
-ui.command { id = "theme_light", title = "Light theme", run = function() ui.theme.follow_system(false); ui.theme.current:set("zeron-light") end }
+ui.command { id = "theme_light", title = "Light theme", run = function() ui.theme.follow_system(false); ui.theme.current:set("pacific-light") end }
 
 return ui.scroll {
 	w_full = true,

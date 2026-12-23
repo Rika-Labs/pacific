@@ -199,5 +199,5 @@ return {
   <path d="M12 13L9 16L12 19" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M4 20H7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
 </svg>]==],
-	["zeron-logo"] = [==[<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path fill="currentColor" d="M4 54C25 48 37 25 44 3L49 48L10 95ZM53 48L94 6C92 25 77 47 53 48ZM53 54C78 54 94 71 96 96C75 90 58 77 53 54Z"/></svg>]==],
+	["pacific-logo"] = [==[<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path fill="currentColor" d="M4 54C25 48 37 25 44 3L49 48L10 95ZM53 48L94 6C92 25 77 47 53 48ZM53 54C78 54 94 71 96 96C75 90 58 77 53 54Z"/></svg>]==],
 }

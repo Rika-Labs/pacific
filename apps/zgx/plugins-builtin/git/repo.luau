@@ -42,13 +42,13 @@ export type Diff = { lines: { any }?, cut: boolean?, problem: Problem? }
 local SAFETY = 60000
 local MAX_LINES = 2000
 
-return function(zeron: any)
+return function(pacific: any)
 	local gitds = require("@ds/git")
 	local M = {}
 
 	function M.problem(err: any): Problem
 		local text = if type(err) == "table" and err.message then tostring(err.message) else tostring(err)
-		local reason = zeron.reason(text)
+		local reason = pacific.reason(text)
 		local rest = string.match(text, "^[%a_]+: (.*)$") or text
 		if reason == "failed" then
 			local code, words = string.match(rest, "^([%a_]+): (.*)$")
@@ -129,7 +129,7 @@ return function(zeron: any)
 		models[id] = m
 
 		local function where(): (string?, string?)
-			local s = zeron.sessions()[id]
+			local s = pacific.sessions()[id]
 			if not s then
 				return nil, nil
 			end
@@ -141,7 +141,7 @@ return function(zeron: any)
 			local device, cwd = where()
 			local a = if args then table.clone(args) else {}
 			a.cwd = cwd
-			return zeron.service(device):call(method, a, { timeout = timeout or 60 })
+			return pacific.service(device):call(method, a, { timeout = timeout or 60 })
 		end
 
 		local memo: { changes: any, staging: any, files: { File }, by_path: { [string]: File } }? = nil
@@ -246,7 +246,7 @@ return function(zeron: any)
 		end
 
 		local function shown(): boolean
-			return next(m.showing) ~= nil and zeron.window(true).shown
+			return next(m.showing) ~= nil and pacific.window(true).shown
 		end
 
 		function m.heard()
@@ -263,7 +263,7 @@ return function(zeron: any)
 			end
 			m.listening = true
 			local device = where()
-			zeron.service(device):on("changed", function(data: any)
+			pacific.service(device):on("changed", function(data: any)
 				local _, cwd = where()
 				if cwd and type(data) == "table" and type(data.cwds) == "table" and table.find(data.cwds, cwd) then
 					m.heard()
@@ -274,9 +274,9 @@ return function(zeron: any)
 		function m.watch(shows: any)
 			listen()
 			local key = {}
-			local front = zeron.window(true).active
+			local front = pacific.window(true).active
 			ui.effect(function()
-				local window = zeron.window()
+				local window = pacific.window()
 				local on = shows:get() and window.shown
 				local now_front = window.active
 				local came_front = now_front and not front
@@ -503,7 +503,7 @@ return function(zeron: any)
 		end
 		panel.open_tab {
 			kind = if history then M.KINDS.history else M.KINDS.changes,
-			title = zeron.s(if history then "tab.history" else "tab.changes"),
+			title = pacific.s(if history then "tab.history" else "tab.changes"),
 			icon = if history then "git-commit" else "file-diff",
 			data = { session = session },
 		}

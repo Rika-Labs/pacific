@@ -1,13 +1,13 @@
 [package]
-name = "zeron-preview"
+name = "pacific-preview"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
-zeron-proto.workspace = true
-zeron-preview-label.workspace = true
+pacific-proto.workspace = true
+pacific-preview-label.workspace = true
 tokio.workspace = true
 tokio-util = { workspace = true, features = ["rt"] }
 futures.workspace = true

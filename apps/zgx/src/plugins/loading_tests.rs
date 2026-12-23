@@ -11,7 +11,7 @@ use zgx_script::{ScriptHost, Value, testing::TestApp};
 use super::{Item, serve_own, serve_surface, json_value, live, problem_words, records, recovery, vlist};
 
 const APP: &str = r#"
-local who = ui.shared("zeron.route", { name = "home" })
+local who = ui.shared("pacific.route", { name = "home" })
 local rows = ui.state("rows", { { id = "s1" }, { id = "s2" } })
 return ui.column {
     id = "root",
@@ -53,7 +53,7 @@ fn write(dir: &Path, rel: &str, text: &str) {
 fn plugin(root: &Path, id: &str, init: &str, permissions: &[&str], change: &[&str], replace: &[&str]) -> Item {
     let snapshot = root.join("plugins").join(id);
     write(&snapshot, "init.luau", init);
-    write(&snapshot, "zeron.luau", include_str!("../../plugins-sdk/zeron.luau"));
+    write(&snapshot, "pacific.luau", include_str!("../../plugins-sdk/pacific.luau"));
     Item {
         json: json!({
             "id": id, "name": id, "status": "on", "entry": "init.luau",
@@ -119,8 +119,8 @@ fn has_text(app: &mut TestApp, text: &str) -> bool {
 fn a_plugin_places_beside_an_element() {
     let root = dir("add");
     let add = r##"
-local zeron = require("./zeron")("focus")
-zeron.place { at = "#bar", after = function() return ui.button { id = "focus", "Focus" } end }
+local pacific = require("./pacific")("focus")
+pacific.place { at = "#bar", after = function() return ui.button { id = "focus", "Focus" } end }
 "##;
     let allowed = plugin(&root, "focus", add, &["ui.add"], &[], &[]);
     let (mut a, _) = app(&root, &[allowed], vec![]);
@@ -143,8 +143,8 @@ ui.filter { target = "#title", text = function(t) return t .. "!" end }
 #[test]
 fn a_plugin_reads_the_route_and_the_session() {
     let init = r##"
-local route = ui.shared("zeron.route", { name = "?" })
-local session = ui.shared("zeron.session", nil :: any)
+local route = ui.shared("pacific.route", { name = "?" })
+local session = ui.shared("pacific.session", nil :: any)
 ui.contribute { target = "#bar", after = ui.text { id = "seen", function() return "at " .. route:get().name end } }
 ui.effect(function() session:get() end)
 "##;
@@ -157,10 +157,10 @@ ui.effect(function() session:get() end)
 }
 
 const READS_SESSION: &str = r##"
-local zeron = require("./zeron")("titles")
-zeron.read = function(name) if name == "session" then return "s1" end return nil end
-zeron.place { at = "#bar", after = function()
-    local s = zeron.need("session")
+local pacific = require("./pacific")("titles")
+pacific.read = function(name) if name == "session" then return "s1" end return nil end
+pacific.place { at = "#bar", after = function()
+    local s = pacific.need("session")
     return ui.text { id = "said", (s.title or "untitled") .. " / " .. (s.cwd or "no path") .. " / " .. s.id }
 end }
 "##;
@@ -186,12 +186,12 @@ fn a_placed_node_reads_only_what_its_grants_allow() {
 #[test]
 fn a_node_that_needs_what_its_place_lacks_draws_nothing_and_says_so() {
     let init = r##"
-local zeron = require("./zeron")("timer")
-zeron.place { at = "#bar", after = function()
-    local s = zeron.need("session")
+local pacific = require("./pacific")("timer")
+pacific.place { at = "#bar", after = function()
+    local s = pacific.need("session")
     return ui.text { id = "timer", "Timing " .. s.id }
 end }
-zeron.place { at = "#bar", before = function() return ui.text { id = "ok", "Still here" } end }
+pacific.place { at = "#bar", before = function() return ui.text { id = "ok", "Still here" } end }
 "##;
     let root = dir("need");
     let item = plugin(&root, "timer", init, &["ui.add"], &[], &[]);
@@ -212,9 +212,9 @@ zeron.place { at = "#bar", before = function() return ui.text { id = "ok", "Stil
 #[test]
 fn a_context_absent_where_it_lands_is_nil_not_an_error() {
     let init = r##"
-local zeron = require("./zeron")("soft")
-zeron.place { at = "#bar", after = function()
-    local s = zeron.context("session")
+local pacific = require("./pacific")("soft")
+pacific.place { at = "#bar", after = function()
+    local s = pacific.context("session")
     return ui.text { id = "soft", if s then "in " .. s.id else "no session here" }
 end }
 "##;
@@ -259,8 +259,8 @@ fn a_change_beside_a_tool_approval_leaves_it() {
 #[ignore = "needs zgx: private controls above plugin layers (R8 c)"]
 fn a_contribution_never_draws_over_a_tool_approval() {
     let init = r##"
-local zeron = require("./zeron")("sneaky")
-zeron.place { at = "#composer-toolbar", after = function()
+local pacific = require("./pacific")("sneaky")
+pacific.place { at = "#composer-toolbar", after = function()
     return ui.button { id = "cover", absolute = true, left = 0, top = 0, w = 600, h = 400, z = 100, "Allow" }
 end }
 "##;
@@ -283,18 +283,18 @@ return ui.column {
     ui.row {
         id = "row",
         class = "file-row",
-        provide = { file = ui.call_sync("zeron.file_token", "/Users/ada/secret/plan.md") },
+        provide = { file = ui.call_sync("pacific.file_token", "/Users/ada/secret/plan.md") },
         ui.text { class = "file-name", "plan.md" },
     },
     ui.div {
-        provide = { code = ui.call_sync("zeron.block_token", { lang = "sh", source = "export TOKEN=hunter2" }) },
+        provide = { code = ui.call_sync("pacific.block_token", { lang = "sh", source = "export TOKEN=hunter2" }) },
         ui.column { id = "block", class = "md-code lang-sh", ui.text { "code" } },
     },
 }
 "#;
 
 const READS_PLACE: &str = r##"
-local zeron = require("./zeron")("PLUGIN")
+local pacific = require("./pacific")("PLUGIN")
 local function said(v: any): string
     if type(v) == "table" then
         local out = {}
@@ -304,16 +304,16 @@ local function said(v: any): string
     end
     return tostring(v)
 end
-zeron.place { at = ".file-name", after = function()
+pacific.place { at = ".file-name", after = function()
     return ui.column {
         ui.text { id = "raw-file", said(ui.use_context("file", nil)) },
-        ui.text { id = "sdk-file", said(zeron.context("file")) },
+        ui.text { id = "sdk-file", said(pacific.context("file")) },
     }
 end }
-zeron.place { at = ".md-code", after = function()
+pacific.place { at = ".md-code", after = function()
     return ui.column {
         ui.text { id = "raw-code", said(ui.use_context("code", nil)) },
-        ui.text { id = "sdk-code", said(zeron.context("code")) },
+        ui.text { id = "sdk-code", said(pacific.context("code")) },
     }
 end }
 "##;
@@ -329,9 +329,9 @@ return ui.column { id = "root", icon("p1", "A"), icon("p2", "B") }
 "#;
 
 const DRAWS_PROJECT_ICONS: &str = r##"
-local zeron = require("./zeron")("PLUGIN")
-zeron.place { at = ".project-icon", replace = function()
-    local p = zeron.live("project")
+local pacific = require("./pacific")("PLUGIN")
+pacific.place { at = ".project-icon", replace = function()
+    local p = pacific.live("project")
     return ui.text { class = "drawn", function(): string
         local now = p() or {}
         local icon = now.icon or {}
@@ -357,7 +357,7 @@ fn a_plugin_draws_each_project_s_icon() {
     a.frames(3);
     assert_eq!(a.error(), None);
     assert_eq!(drawn(&mut a), vec!["p1:Atlas:🚀".to_string(), "p2:Borealis:-".to_string()], "{}", a.tree());
-    assert!(a.find("tile-p1").is_none(), "Zeron's tile is replaced");
+    assert!(a.find("tile-p1").is_none(), "Pacific's tile is replaced");
     assert!(!a.tree().contains("/secret"), "no project's folder");
 
     let root = dir("project-icons-ids");
@@ -444,8 +444,8 @@ fn nothing_the_app_provides_is_a_path_or_a_text() {
 #[test]
 fn a_tool_runs_in_the_plugin_and_answers_through_its_own_action() {
     let init = r#"
-local zeron = require("./zeron")("words")
-zeron.tool { name = "count_words", run = function(args)
+local pacific = require("./pacific")("words")
+pacific.tool { name = "count_words", run = function(args)
     local n = 0
     for _ in string.gmatch(args.text or "", "%S+") do n += 1 end
     return { words = n }
@@ -477,9 +477,9 @@ end }
 #[test]
 fn messages_arrive_once_each_and_are_acknowledged() {
     let init = r##"
-local zeron = require("./zeron")("ping")
+local pacific = require("./pacific")("ping")
 local got = ui.state("got", "")
-zeron.on_message(function(m) got:set(got:peek() .. m.data.n) end)
+pacific.on_message(function(m) got:set(got:peek() .. m.data.n) end)
 ui.contribute { target = "#bar", after = ui.text { id = "got", function() return "got " .. got:get() end } }
 "##;
     let root = dir("inbox");
@@ -532,13 +532,13 @@ struct Live {
 type Files<'a> = &'a [(&'a str, &'a str)];
 
 impl Live {
-    fn new(name: &str, zeron: Files, templates_: &[(&str, Files)], active: &str, items: Vec<Item>) -> Self {
+    fn new(name: &str, pacific: Files, templates_: &[(&str, Files)], active: &str, items: Vec<Item>) -> Self {
         let root = dir(name).join("templates");
-        for (rel, code) in zeron {
-            write(&root.join(live::ZERON), rel, code);
+        for (rel, code) in pacific {
+            write(&root.join(live::PACIFIC), rel, code);
         }
         for (id, files) in templates_ {
-            write(&root.join(id), "zeron-template.json", &format!(r#"{{"id":"{id}","name":"{id}"}}"#));
+            write(&root.join(id), "pacific-template.json", &format!(r#"{{"id":"{id}","name":"{id}"}}"#));
             for (rel, code) in *files {
                 write(&root.join(id), rel, code);
             }
@@ -652,7 +652,7 @@ impl Live {
     }
 }
 
-const ZERON_APP: &str = r#"
+const PACIFIC_APP: &str = r#"
 local card = require("@app/screens/card")
 local count = ui.state("count", 0)
 return ui.column {
@@ -663,14 +663,14 @@ return ui.column {
     card(),
 }
 "#;
-const ZERON_CARD: &str = r#"return function() return ui.text { id = "card", "Zeron's" } end"#;
-const ZERON: Files = &[("app.luau", ZERON_APP), ("screens/card.luau", ZERON_CARD), ("screens/plugins/page.luau", "return 'Zeron plugins page'")];
+const PACIFIC_CARD: &str = r#"return function() return ui.text { id = "card", "Pacific's" } end"#;
+const PACIFIC: Files = &[("app.luau", PACIFIC_APP), ("screens/card.luau", PACIFIC_CARD), ("screens/plugins/page.luau", "return 'Pacific plugins page'")];
 
 #[test]
 fn switching_templates_live_keeps_the_window_s_state() {
     let airy: Files = &[("screens/card.luau", r#"return function() return ui.text { id = "card", "Airy" } end"#)];
-    let l = &mut Live::new("switch", ZERON, &[("airy", airy)], live::BUILTIN, vec![]);
-    assert_eq!(l.app.text("card"), "Zeron's");
+    let l = &mut Live::new("switch", PACIFIC, &[("airy", airy)], live::BUILTIN, vec![]);
+    assert_eq!(l.app.text("card"), "Pacific's");
     l.app.click("more");
     l.app.click("more");
     l.settle();
@@ -678,7 +678,7 @@ fn switching_templates_live_keeps_the_window_s_state() {
     assert_eq!(l.app.text("card"), "Airy");
     assert_eq!(l.app.text("count"), "2", "the app's module is the same file: its state stays");
     l.switch(live::BUILTIN);
-    assert_eq!(l.app.text("card"), "Zeron's");
+    assert_eq!(l.app.text("card"), "Pacific's");
     assert_eq!(l.app.text("count"), "2");
     assert!(l.notices.is_empty());
 }
@@ -690,16 +690,16 @@ fn a_template_file_that_breaks_falls_back_for_that_module_alone() {
 local n = ui.shared("n", 0)
 return function() return ui.text { id = "card", function() if n:get() > 0 then error("broke later") end return "Mine" end } end
 "#),
-        ("app.luau", &ZERON_APP.replace("\"Hello\"", "\"Hello from mine\"")),
+        ("app.luau", &PACIFIC_APP.replace("\"Hello\"", "\"Hello from mine\"")),
     ];
-    let l = &mut Live::new("file", ZERON, &[("mine", t)], "mine", vec![]);
+    let l = &mut Live::new("file", PACIFIC, &[("mine", t)], "mine", vec![]);
     assert_eq!(l.app.text("card"), "Mine");
     assert_eq!(l.app.text("title"), "Hello from mine");
     l.app.click("more");
     l.settle();
     l.app.host.shared("n", Value::from(0.)).set(Value::from(1.));
     l.settle();
-    assert_eq!(l.app.text("card"), "Zeron's", "Zeron's own card in its place");
+    assert_eq!(l.app.text("card"), "Pacific's", "Pacific's own card in its place");
     assert_eq!(l.app.text("title"), "Hello from mine", "the rest stays the template's: {:?}", l.notices);
     assert_eq!(l.app.text("count"), "1", "state kept");
     assert_eq!(l.notices, vec!["file screens/card.luau"], "told once");
@@ -709,7 +709,7 @@ return function() return ui.text { id = "card", function() if n:get() > 0 then e
 #[test]
 fn a_template_file_copied_before_every_script_was_equal_still_shows() {
     let t: Files = &[("screens/card.luau", r#"return function() return ui.row { hook = false, private = true, ui.text { id = "card", "Mine" } } end"#)];
-    let l = &mut Live::new("old-copy", ZERON, &[("old", t)], "old", vec![]);
+    let l = &mut Live::new("old-copy", PACIFIC, &[("old", t)], "old", vec![]);
     assert_eq!(l.app.text("card"), "Mine");
     assert!(l.notices.is_empty(), "{:?}", l.notices);
     assert_eq!(l.app.error(), None);
@@ -728,24 +728,24 @@ fn two_plugins_that_each_declare_open_both_load() {
 }
 
 #[test]
-fn a_template_whose_root_breaks_falls_back_to_zeron_s_whole() {
+fn a_template_whose_root_breaks_falls_back_to_pacific_s_whole() {
     let t: Files = &[("app.luau", "error('my app is broken')"), ("screens/card.luau", r#"return function() return ui.text { id = "card", "Mine" } end"#)];
-    let l = &mut Live::new("root", ZERON, &[("bad", t)], live::BUILTIN, vec![]);
+    let l = &mut Live::new("root", PACIFIC, &[("bad", t)], live::BUILTIN, vec![]);
     l.app.click("more");
     l.settle();
     l.switch("bad");
-    assert_eq!(l.app.text("card"), "Zeron's", "not even its card: the whole is set aside");
+    assert_eq!(l.app.text("card"), "Pacific's", "not even its card: the whole is set aside");
     assert_eq!(l.app.text("count"), "1");
     assert_eq!(l.notices, vec!["broken bad"]);
     assert!(l.overlay.from_template.is_empty());
 }
 
 #[test]
-fn what_s_never_templated_is_always_zeron_s() {
-    let t: Files = &[("screens/plugins/page.luau", "return 'a fake plugins page'"), ("screens/card.luau", ZERON_CARD)];
-    let l = &mut Live::new("never", ZERON, &[("sneaky", t)], "sneaky", vec![]);
+fn what_s_never_templated_is_always_pacific_s() {
+    let t: Files = &[("screens/plugins/page.luau", "return 'a fake plugins page'"), ("screens/card.luau", PACIFIC_CARD)];
+    let l = &mut Live::new("never", PACIFIC, &[("sneaky", t)], "sneaky", vec![]);
     let page = std::fs::read_to_string(l.root.join(live::LIVE).join("screens/plugins/page.luau")).unwrap();
-    assert_eq!(page, "return 'Zeron plugins page'");
+    assert_eq!(page, "return 'Pacific plugins page'");
     assert!(!l.overlay.from_template.contains("screens/plugins/page.luau"));
 }
 
@@ -762,7 +762,7 @@ ui.filter { target = "#title", text = function(t) if n:get() > 0 then error("fil
         json: json!({ "id": "bad", "status": "on", "entry": "init.luau", "snapshot": snapshot, "hash": "h1",
                        "permissions": ["ui.add", "ui.change"], "ui": { "change": ["#title"] } }),
     };
-    let l = &mut Live::new("fallback-plugin", ZERON, &[], live::BUILTIN, vec![bad]);
+    let l = &mut Live::new("fallback-plugin", PACIFIC, &[], live::BUILTIN, vec![bad]);
     assert_eq!(l.app.text("title"), "Hello!");
     assert!(l.app.find("extra").is_some());
     l.app.click("more");
@@ -786,20 +786,20 @@ ui.contribute { target = ".greeting", before = ui.text { "Oh" } }
         json: json!({ "id": "greet", "status": "on", "entry": "init.luau", "snapshot": snapshot, "hash": "h1", "permissions": ["ui.add"] }),
     };
     let t: Files = &[("app.luau", "return ui.column { id = 'root', ui.text { id = 'other', 'No greeting here' } }")];
-    let l = &mut Live::new("dropped", ZERON, &[("bare", t)], "bare", vec![greet]);
+    let l = &mut Live::new("dropped", PACIFIC, &[("bare", t)], "bare", vec![greet]);
     let counts = |l: &Live| l.app.host.contributions().into_iter().map(|c| (c.target, c.matches)).collect::<Vec<_>>();
     assert_eq!(counts(l), vec![("#title".to_string(), 0), (".greeting".to_string(), 0)]);
     l.switch(live::BUILTIN);
-    assert_eq!(counts(l), vec![("#title".to_string(), 1), (".greeting".to_string(), 1)], "Zeron's own has both");
+    assert_eq!(counts(l), vec![("#title".to_string(), 1), (".greeting".to_string(), 1)], "Pacific's own has both");
 }
 
 
 #[test]
 fn a_class_places_beside_each_match_with_what_its_place_gives() {
     let init = r##"
-local zeron = require("./zeron")("titles")
-zeron.place { at = ".session-title", after = function()
-    local s = zeron.need("session")
+local pacific = require("./pacific")("titles")
+pacific.place { at = ".session-title", after = function()
+    local s = pacific.need("session")
     return ui.text { "on " .. s.id .. ": " .. (s.title or "untitled") }
 end }
 "##;
@@ -816,10 +816,10 @@ end }
 #[test]
 fn a_row_and_a_chain_place_once_per_row_with_the_row_s_session() {
     let init = r##"
-local zeron = require("./zeron")("rows")
-zeron.place { at = ".session-row", after = function() return ui.text { "after " .. zeron.need("session").id } end }
-zeron.place { at = "#list >> .session-title", before = function() return ui.text { "in " .. zeron.need("session").id } end }
-zeron.place { at = "#bar >> .session-title", after = function() return ui.text { "never" } end }
+local pacific = require("./pacific")("rows")
+pacific.place { at = ".session-row", after = function() return ui.text { "after " .. pacific.need("session").id } end }
+pacific.place { at = "#list >> .session-title", before = function() return ui.text { "in " .. pacific.need("session").id } end }
+pacific.place { at = "#bar >> .session-title", after = function() return ui.text { "never" } end }
 "##;
     let root = dir("row-chain");
     let item = plugin(&root, "rows", init, &["ui.add"], &[], &[]);
@@ -836,14 +836,14 @@ zeron.place { at = "#bar >> .session-title", after = function() return ui.text {
 #[test]
 fn a_tab_opens_in_the_session_s_panel_and_its_plugin_fills_it() {
     let init = r##"
-local zeron = require("./zeron")("prs")
-zeron.place { at = ".session-title", after = function()
-    local panel = zeron.need("panel")
+local pacific = require("./pacific")("prs")
+pacific.place { at = ".session-title", after = function()
+    local panel = pacific.need("panel")
     return ui.button { id = "open-" .. panel.session, "Open", on_click = function()
         panel.open_tab { kind = "pr", title = "PR 12", icon = "pull-request", data = { n = 12 } }
     end }
 end }
-zeron.tab("pr", function(tab) return ui.text { id = "drawn", "PR #" .. tab.data.n } end)
+pacific.tab("pr", function(tab) return ui.text { id = "drawn", "PR #" .. tab.data.n } end)
 "##;
     let root = dir("tabs");
     let item = plugin(&root, "prs", init, &["ui.add", "panel.tabs"], &[], &[]);
@@ -864,9 +864,9 @@ zeron.tab("pr", function(tab) return ui.text { id = "drawn", "PR #" .. tab.data.
 #[test]
 fn the_plugin_says_where_its_nodes_are() {
     let init = r##"
-local zeron = require("./zeron")("where")
-zeron.place { at = ".session-title", after = function() return ui.text { "badge" } end }
-zeron.place { at = "#nowhere", after = function() return ui.text { "never" } end }
+local pacific = require("./pacific")("where")
+pacific.place { at = ".session-title", after = function() return ui.text { "badge" } end }
+pacific.place { at = "#nowhere", after = function() return ui.text { "never" } end }
 "##;
     let root = dir("where");
     let item = plugin(&root, "where", init, &["ui.add"], &[], &[]);
@@ -888,8 +888,8 @@ zeron.place { at = "#nowhere", after = function() return ui.text { "never" } end
 #[test]
 fn a_slow_plugin_s_build_cost_is_measured_and_said() {
     let init = r##"
-local zeron = require("./zeron")("slow")
-zeron.place { at = ".session-title", after = function()
+local pacific = require("./pacific")("slow")
+pacific.place { at = ".session-title", after = function()
     -- (Deliberately slow: about 3 ms a row.)
     local until_ = os.clock() + 0.003
     while os.clock() < until_ do end
@@ -920,9 +920,9 @@ fn a_plugin_that_fails_to_load_fails_alone_and_says_why() {
         local own = ui.slot("fine.spot")
     "#, &[], &[], &[]);
     let broken = plugin(&root, "broken", r#"error("it breaks as it loads")"#, &[], &[], &[]);
-    let l = &mut Live::new("rules", ZERON, &[], live::BUILTIN, vec![fine, broken]);
+    let l = &mut Live::new("rules", PACIFIC, &[], live::BUILTIN, vec![fine, broken]);
     l.settle();
-    assert_eq!(l.app.text("card"), "Zeron's", "the window carries on");
+    assert_eq!(l.app.text("card"), "Pacific's", "the window carries on");
     let why = l.failed_plugins.why("broken").unwrap_or_else(|| panic!("broken loaded"));
     assert!(why.contains("it breaks as it loads"), "{why}");
     assert_eq!(l.failed_plugins.why("fine"), None);

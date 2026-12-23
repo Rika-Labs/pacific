@@ -1,5 +1,5 @@
 /**
- * Multi-account ChatGPT / OpenAI OAuth connection & load-balancing pool for Zeron Admin.
+ * Multi-account ChatGPT / OpenAI OAuth connection & load-balancing pool for Pacific Admin.
  *
  * Supports:
  * 1. Official "Sign in with ChatGPT" (SIWC) OAuth 2.0 / OIDC + PKCE (`auth.openai.com/api/accounts/authorize`):
@@ -414,7 +414,7 @@ const listAllChatGptConnectionRows = async (env: Env): Promise<ConnectionWithSta
 export const getChatGptConnectionStatus = async (
   env: Env,
   viewerUserId?: string,
-  origin = "https://admin.zeron.sh",
+  origin = "https://admin.pacific.rikalabs.sh",
   nowMs = Date.now()
 ): Promise<ChatGptConnectionStatus> => {
   const siwcWebConfigured = Boolean(env.OPENAI_SIWC_CLIENT_ID?.trim());
@@ -1445,7 +1445,7 @@ export const handleAdminChatGptApi = async (
 
     const auth = await resolveAdminAuth(request, env, url, nowMs);
     if (!auth.ok) {
-      return redirectWith({ chatgpt_error: "Sign in to Zeron Admin first, then retry Sign in with ChatGPT." });
+      return redirectWith({ chatgpt_error: "Sign in to Pacific Admin first, then retry Sign in with ChatGPT." });
     }
     const secret = signingSecret(env);
     if (!secret || !env.ERRORS_DB) {
@@ -1550,7 +1550,7 @@ export const handleAdminChatGptApi = async (
     authUrl.searchParams.set("response_type", "code");
     authUrl.searchParams.set("client_id", clientId);
     if (mode === "dynamic_loopback") {
-      authUrl.searchParams.set("agent_name_hint", "Zeron Admin");
+      authUrl.searchParams.set("agent_name_hint", "Pacific Admin");
       if (hostId) authUrl.searchParams.set("ext_agent_host_id", hostId);
     }
     authUrl.searchParams.set("redirect_uri", redirectUri);
@@ -1652,7 +1652,7 @@ export const handleAdminChatGptApi = async (
     authUrl.searchParams.set("code_challenge_method", "S256");
     authUrl.searchParams.set("id_token_add_organizations", "true");
     authUrl.searchParams.set("codex_cli_simplified_flow", "true");
-    authUrl.searchParams.set("originator", "zeron_admin");
+    authUrl.searchParams.set("originator", "pacific_admin");
     authUrl.searchParams.set("state", state);
 
     return json({

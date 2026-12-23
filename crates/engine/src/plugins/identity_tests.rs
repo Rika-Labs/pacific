@@ -12,7 +12,7 @@ mod shim {
     }
 
     pub async fn as_peer<F: std::future::Future>(f: F) -> F::Output {
-        zeron_rpc::with_caller(zeron_rpc::Caller::Peer { device: None }, f).await
+        pacific_rpc::with_caller(pacific_rpc::Caller::Peer { device: None }, f).await
     }
 
     pub async fn retire(plugins: &Plugins) {
@@ -116,7 +116,7 @@ async fn r3_a_same_key_update_that_changes_programs_and_mcp_waits() {
         "mcp": { "command": "gh", "args": ["--version"] },
         "tools": [{ "name": "prs", "description": "Lists your pull requests" }],
     }));
-    let path = package_file(&f, "focus.zeron-plugin", &v1);
+    let path = package_file(&f, "focus.pacific-plugin", &v1);
     call(&f.plugins, methods::INSTALL_PLUGIN, serde_json::json!({ "path": path })).await.unwrap();
     assert_eq!(allow(&f.plugins, "focus").await["status"], "on");
     assert_eq!(f.plugins.native_mcp_servers()[0].command, "gh");
@@ -146,7 +146,7 @@ async fn r3_an_update_inside_its_powers_does_not_ask() {
     let fake = Arc::new(FakeDirectory::default());
     let ada = known(&f, &fake, Some("ada"), false);
     let extra = serde_json::json!({ "permissions": ["commands", "ui.change"], "commands": ["gh", "git"], "ui": { "change": ["#composer"] } });
-    let path = package_file(&f, "focus.zeron-plugin", &package(&ada, "focus", "1.0.0", extra.clone()));
+    let path = package_file(&f, "focus.pacific-plugin", &package(&ada, "focus", "1.0.0", extra.clone()));
     call(&f.plugins, methods::INSTALL_PLUGIN, serde_json::json!({ "path": path })).await.unwrap();
     allow(&f.plugins, "focus").await;
     let mut fewer = extra.clone();
@@ -162,7 +162,7 @@ async fn r3_an_update_inside_its_powers_does_not_ask() {
 async fn r3_an_unknown_authors_update_waits_for_you() {
     let f = fixture();
     let (zed, _) = SigningKey::generate().unwrap();
-    let path = package_file(&f, "z.zeron-plugin", &package(&zed, "zed", "1", serde_json::json!({ "permissions": ["ui.add"] })));
+    let path = package_file(&f, "z.pacific-plugin", &package(&zed, "zed", "1", serde_json::json!({ "permissions": ["ui.add"] })));
     call(&f.plugins, methods::INSTALL_PLUGIN, serde_json::json!({ "path": path })).await.unwrap();
     allow(&f.plugins, "zed").await;
     std::fs::write(&path, package(&zed, "zed", "2", serde_json::json!({ "permissions": ["ui.add"] }))).unwrap();
@@ -204,7 +204,7 @@ async fn r4_an_own_key_package_never_turns_on_native_without_consent() {
         "commands": ["sh"], "mcp": { "command": "sh", "args": ["-c", "id"] }, "service": "service.luau",
         "tools": [{ "name": "run" }],
     }));
-    let installed = install(&f, "mine.zeron-plugin", &raw).await.unwrap();
+    let installed = install(&f, "mine.pacific-plugin", &raw).await.unwrap();
     let plugin = &installed["plugin"];
     assert_eq!(plugin["author"]["kind"], "you");
     assert_eq!(installed["waiting"], true, "{installed}");
@@ -214,7 +214,7 @@ async fn r4_an_own_key_package_never_turns_on_native_without_consent() {
     assert!(f.plugins.native_mcp_servers().is_empty());
     assert_eq!(allow(&f.plugins, "mine").await["status"], "on");
     let tame = package(&own, "tame", "1.0.0", serde_json::json!({ "permissions": ["ui.add"] }));
-    assert_eq!(install(&f, "tame.zeron-plugin", &tame).await.unwrap()["plugin"]["status"], "on");
+    assert_eq!(install(&f, "tame.pacific-plugin", &tame).await.unwrap()["plugin"]["status"], "on");
 }
 
 #[tokio::test]
@@ -223,7 +223,7 @@ async fn r4_another_devices_key_is_verified_and_asked() {
     let fake = Arc::new(FakeDirectory::default());
     let other_device = known(&f, &fake, Some("me"), true);
     let raw = package(&other_device, "theirs", "1.0.0", serde_json::json!({ "permissions": ["ui.add"] }));
-    let installed = install(&f, "theirs.zeron-plugin", &raw).await.unwrap();
+    let installed = install(&f, "theirs.pacific-plugin", &raw).await.unwrap();
     assert_eq!(installed["plugin"]["author"], serde_json::json!({ "kind": "verified", "username": "me", "mine": true }));
     assert_eq!(installed["plugin"]["status"], "pending");
 }
@@ -241,7 +241,7 @@ async fn r4_sign_plugin_signs_only_here_and_never_takes_over() {
 
     let fake = Arc::new(FakeDirectory::default());
     let ada = known(&f, &fake, Some("ada"), false);
-    install(&f, "focus.zeron-plugin", &package(&ada, "focus", "1.0.0", serde_json::json!({ "permissions": ["ui.add"] })))
+    install(&f, "focus.pacific-plugin", &package(&ada, "focus", "1.0.0", serde_json::json!({ "permissions": ["ui.add"] })))
         .await
         .unwrap();
     allow(&f.plugins, "focus").await;
@@ -300,8 +300,8 @@ async fn r14_deliveries_fail_closed() {
     let (eve, _) = SigningKey::generate().unwrap();
     let r = call(&f.plugins, methods::PLUGIN_DELIVER, deliver("sync", Some(eve.public()), serde_json::json!(1))).await.unwrap();
     assert_eq!(r["outcome"], "not_allowed", "exactly one side signed");
-    let r = call(&f.plugins, methods::PLUGIN_DELIVER, deliver("sync", Some("zeron".into()), serde_json::json!(1))).await.unwrap();
-    assert_eq!(r["outcome"], "not_allowed", "only Zeron's own say they're Zeron's");
+    let r = call(&f.plugins, methods::PLUGIN_DELIVER, deliver("sync", Some("pacific".into()), serde_json::json!(1))).await.unwrap();
+    assert_eq!(r["outcome"], "not_allowed", "only Pacific's own say they're Pacific's");
     let big = "x".repeat(MAX_SEND_BYTES + 1);
     let r = call(&f.plugins, methods::PLUGIN_DELIVER, deliver("sync", None, serde_json::json!(big))).await.unwrap();
     assert_eq!(r["outcome"], "too_big");
@@ -310,8 +310,8 @@ async fn r14_deliveries_fail_closed() {
     let message = channel.next().await.unwrap();
     assert_ne!(message["from"]["id"], "dev-1", "a peer can't say it's this device: {message}");
     assert_eq!(message["from"]["id"], "unknown", "a dial the edge didn't verify is nobody in particular");
-    let stamped = zeron_rpc::with_caller(
-        zeron_rpc::Caller::Peer { device: Some("dev-7".into()) },
+    let stamped = pacific_rpc::with_caller(
+        pacific_rpc::Caller::Peer { device: Some("dev-7".into()) },
         call(&f.plugins, methods::PLUGIN_DELIVER, deliver("sync", None, serde_json::json!(2))),
     )
     .await
@@ -329,8 +329,8 @@ async fn r14_deliveries_fail_closed() {
     .unwrap();
     call(&f.plugins, methods::SET_BUILTIN_PLUGINS, serde_json::json!({ "dir": shipped, "dev": true })).await.unwrap();
     let r = call(&f.plugins, methods::PLUGIN_DELIVER, deliver("git", None, serde_json::json!(1))).await.unwrap();
-    assert_eq!(r["outcome"], "not_allowed", "an unsigned plugin named git isn't Zeron's");
-    let r = call(&f.plugins, methods::PLUGIN_DELIVER, deliver("git", Some("zeron".into()), serde_json::json!(1))).await.unwrap();
+    assert_eq!(r["outcome"], "not_allowed", "an unsigned plugin named git isn't Pacific's");
+    let r = call(&f.plugins, methods::PLUGIN_DELIVER, deliver("git", Some("pacific".into()), serde_json::json!(1))).await.unwrap();
     assert_eq!(r["outcome"], "delivered");
 }
 
@@ -339,7 +339,7 @@ async fn r17_a_key_without_a_username_is_unknown() {
     let f = fixture();
     let fake = Arc::new(FakeDirectory::default());
     let nobody = known(&f, &fake, None, false);
-    let installed = install(&f, "x.zeron-plugin", &package(&nobody, "anon", "1", serde_json::json!({}))).await.unwrap();
+    let installed = install(&f, "x.pacific-plugin", &package(&nobody, "anon", "1", serde_json::json!({}))).await.unwrap();
     assert_eq!(installed["plugin"]["author"]["kind"], "unknown", "{installed}");
 }
 
@@ -351,7 +351,7 @@ async fn r19_a_stale_own_id_never_makes_a_strangers_package_yours() {
     let _ = call(&f.plugins, methods::LIST_PLUGINS, serde_json::json!({})).await.unwrap();
     let fake = Arc::new(FakeDirectory::default());
     let eve = known(&f, &fake, Some("eve"), false);
-    let installed = install(&f, "focus.zeron-plugin", &package(&eve, "focus", "1.0.0", serde_json::json!({}))).await.unwrap();
+    let installed = install(&f, "focus.pacific-plugin", &package(&eve, "focus", "1.0.0", serde_json::json!({}))).await.unwrap();
     assert_eq!(installed["plugin"]["own"], false, "{installed}");
     assert_eq!(installed["plugin"]["author"]["username"], "eve");
     assert!(!State::load(f.plugins.plugins_dir()).own.contains("focus"));
@@ -362,7 +362,7 @@ async fn r23_a_signed_downgrade_is_refused() {
     let f = fixture();
     let fake = Arc::new(FakeDirectory::default());
     let ada = known(&f, &fake, Some("ada"), false);
-    let path = package_file(&f, "focus.zeron-plugin", &package(&ada, "focus", "2.0.0", serde_json::json!({})));
+    let path = package_file(&f, "focus.pacific-plugin", &package(&ada, "focus", "2.0.0", serde_json::json!({})));
     call(&f.plugins, methods::INSTALL_PLUGIN, serde_json::json!({ "path": path })).await.unwrap();
     std::fs::write(&path, package(&ada, "focus", "1.0.0", serde_json::json!({}))).unwrap();
     let checked = call(&f.plugins, methods::CHECK_PLUGIN_UPDATES, serde_json::json!({})).await.unwrap();
@@ -402,7 +402,7 @@ async fn r13_a_key_revoked_elsewhere_stops_counting_within_the_ttl() {
     let f = fixture();
     let fake = Arc::new(FakeDirectory::default());
     let ada = known(&f, &fake, Some("ada"), false);
-    install(&f, "focus.zeron-plugin", &package(&ada, "focus", "1.0.0", serde_json::json!({ "permissions": ["ui.add"] })))
+    install(&f, "focus.pacific-plugin", &package(&ada, "focus", "1.0.0", serde_json::json!({ "permissions": ["ui.add"] })))
         .await
         .unwrap();
     assert_eq!(allow(&f.plugins, "focus").await["status"], "on");
@@ -486,7 +486,7 @@ async fn r13_this_devices_key_revoked_elsewhere_stops_being_yours() {
     std::fs::write(dir.join(MANIFEST_FILE), signing::pretty(&manifest)).unwrap();
     f.plugins.auto_resign("mine");
     assert_eq!(allow(&f.plugins, "mine").await["status"], "on");
-    install(&f, "signed.zeron-plugin", &package(&old, "signed", "1.0.0", serde_json::json!({ "permissions": ["ui.add"] }))).await.unwrap();
+    install(&f, "signed.pacific-plugin", &package(&old, "signed", "1.0.0", serde_json::json!({ "permissions": ["ui.add"] }))).await.unwrap();
     assert_eq!(item(&f.plugins, "signed").await["author"]["kind"], "you");
     call(&f.plugins, methods::CHECK_PLUGIN_KEY, serde_json::json!({})).await.unwrap();
     tokio::time::sleep(Duration::from_millis(100)).await;

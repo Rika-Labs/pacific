@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Fetch prebuilt zgx CLI from https://ci-cache.zeron.sh/tools/, falling back to
+# Fetch prebuilt zgx CLI from https://ci-cache.pacific.rikalabs.sh/tools/, falling back to
 # building from the rev pinned in apps/zgx/Cargo.toml (and uploading to R2 when
 # CI_CACHE_WRITE_TOKEN is set on main).
 
@@ -21,7 +21,7 @@ esac
 
 dest="${ZGX_CLI_ROOT:-$HOME/zgx-cli}"
 mkdir -p "$dest"
-cache_base="${CI_CACHE_URL:-https://ci-cache.zeron.sh}"
+cache_base="${CI_CACHE_URL:-https://ci-cache.pacific.rikalabs.sh}"
 artifact="zgx-cli-${os}-${arch}-${rev}.tar.gz"
 url="${cache_base}/tools/${artifact}"
 

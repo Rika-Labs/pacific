@@ -1,8 +1,8 @@
 /**
- * Admin Errors Dashboard router served on `admin.zeron.sh`
- * (and `admin-staging.zeron.sh`, `admin.localhost` for local dev).
+ * Admin Errors Dashboard router served on `admin.pacific.rikalabs.sh`
+ * (and `admin-staging.pacific.rikalabs.sh`, `admin.localhost` for local dev).
  *
- * Host-isolated from `edge.zeron.sh`: requests arriving on the admin host only
+ * Host-isolated from `edge.pacific.rikalabs.sh`: requests arriving on the admin host only
  * reach `/`, `/errors`, `/admin/*` (static Solid 2.0 + `@ui-sdk/solid` bundle
  * built from `apps/admin-web`), `/auth/*`, `/api/me`, `/api/errors/*`, and
  * `/health`, so admin session cookies never share an origin with user
@@ -21,7 +21,7 @@ import { handleAdminSettingsApi } from "./admin-settings";
 import { handleAdminUsersApi } from "./admin-users";
 import type { Env } from "./env";
 
-const ADMIN_HOSTS = new Set(["admin.zeron.sh", "admin-staging.zeron.sh", "admin.localhost"]);
+const ADMIN_HOSTS = new Set(["admin.pacific.rikalabs.sh", "admin-staging.pacific.rikalabs.sh", "admin.localhost"]);
 
 /** Whether `url` targets the dedicated admin dashboard origin. */
 export const isAdminHost = (url: URL): boolean => {
@@ -44,11 +44,11 @@ const FALLBACK_HTML = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Zeron Admin</title>
+<title>Pacific Admin</title>
 </head>
 <body style="margin:0;background:#08080a;color:#ededef;font-family:-apple-system,BlinkMacSystemFont,sans-serif;display:grid;place-items:center;min-height:100vh">
 <div style="max-width:420px;padding:24px;border:1px solid rgba(255,255,255,.1);border-radius:10px;background:#0e0e10">
-  <h1 style="margin:0 0 8px;font-size:15px">Zeron Admin</h1>
+  <h1 style="margin:0 0 8px;font-size:15px">Pacific Admin</h1>
   <p style="margin:0;font-size:13px;color:rgba(237,237,239,.64)">Admin web assets are not attached to this environment. Run <code>npm run admin-assets</code> in <code>edge/</code>.</p>
 </div>
 </body>
@@ -94,7 +94,7 @@ const isAdminSpaPath = (pathname: string): boolean => {
   );
 };
 
-/** Exclusive router for the `admin.zeron.sh` origin. */
+/** Exclusive router for the `admin.pacific.rikalabs.sh` origin. */
 export const handleAdminDashboard = async (
   request: Request,
   env: Env,

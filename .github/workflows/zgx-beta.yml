@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   version:
-    if: github.repository == 'zeronsh/zeron' && vars.ZGX_BETA_ENABLED == 'true'
+    if: github.repository == 'rika-labs/pacific' && vars.ZGX_BETA_ENABLED == 'true'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -49,7 +49,7 @@ jobs:
           case "$number" in
             ''|*[!0-9]*) echo "the beta number '$number' is not a number"; exit 1 ;;
           esac
-          stable="$(curl -fsS --retry 3 https://zeron.sh/releases/latest.txt)"
+          stable="$(curl -fsS --retry 3 https://pacific.rikalabs.sh/releases/latest.txt)"
           if [ "$(printf '%s\n%s\n' "$stable" "$workspace" | sort -V | tail -1)" != "$workspace" ] || [ "$stable" = "$workspace" ]; then
             echo "the workspace's $workspace isn't newer than stable $stable: bump it first"; exit 1
           fi
@@ -65,7 +65,7 @@ jobs:
     with:
       version: ${{ needs.version.outputs.version }}
       platforms: ${{ github.event_name == 'push' && 'macos linux windows' || inputs.platforms }}
-      windows-feed: https://zeron.sh/releases
+      windows-feed: https://pacific.rikalabs.sh/releases
 
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/beta-v')
@@ -87,7 +87,7 @@ jobs:
           for platform in linux-x86_64.tar.gz linux-aarch64.tar.gz \
               macos-arm64.dmg macos-arm64-app.tar.gz \
               windows-x86_64.zip windows-x86_64-setup.exe; do
-            test -f "dist/zeron-$VERSION-$platform" \
+            test -f "dist/pacific-$VERSION-$platform" \
               || { echo "missing artifact for $VERSION: $platform"; exit 1; }
           done
           manifest=$(jq -n --arg version "$VERSION" --arg engine "$ENGINE" \
@@ -102,7 +102,7 @@ jobs:
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         id: draft
         with:
-          name: Zeron ${{ needs.version.outputs.version }}
+          name: Pacific ${{ needs.version.outputs.version }}
           prerelease: true
           draft: true
           make_latest: "false"
@@ -111,10 +111,10 @@ jobs:
             dist/*
             beta-manifest.json
           body: |
-            Zeron ${{ needs.version.outputs.version }}, a beta of the next Zeron app.
+            Pacific ${{ needs.version.outputs.version }}, a beta of the next Pacific app.
 
-            - It replaces Zeron and keeps your Zeron: the same data, account and device.
-            - Once installed, it updates from the beta channel. To go back, turn off **Get beta updates** in Settings → About & updates; Zeron then installs the latest stable release.
+            - It replaces Pacific and keeps your Pacific: the same data, account and device.
+            - Once installed, it updates from the beta channel. To go back, turn off **Get beta updates** in Settings → About & updates; Pacific then installs the latest stable release.
             - macOS 13 or later on Apple silicon; Linux x86_64 and aarch64 (run `install.sh` from the tarball); Windows x86_64 (the installer or the zip).
       - name: publish the draft (a prerelease, never the latest)
         env:
@@ -146,7 +146,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern beta-manifest.json --dir .
-      - name: upload to R2 (zeron.sh/releases/beta/*)
+      - name: upload to R2 (pacific.rikalabs.sh/releases/beta/*)
         if: env.CLOUDFLARE_API_TOKEN != ''
         run: |
           put() {

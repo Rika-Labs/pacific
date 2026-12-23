@@ -81,13 +81,13 @@ const clearPrTables = async (db: D1Database) => {
 
 const makeEnv = (): Env => ({
   ...(env as unknown as Env),
-  ADMIN_ACCESS: "alice@zeron.sh",
+  ADMIN_ACCESS: "alice@pacific.rikalabs.sh",
   AUTH_MODE: "workos"
 });
 
 const authHeaders = (extra?: Record<string, string>): Record<string, string> => ({
   authorization: "Bearer test-admin-token",
-  origin: "https://admin.zeron.sh",
+  origin: "https://admin.pacific.rikalabs.sh",
   ...extra
 });
 
@@ -100,7 +100,7 @@ const mcpCall = async (
   args: Record<string, unknown> = {}
 ) => {
   const res = await callAdmin(
-    "https://admin.zeron.sh/mcp",
+    "https://admin.pacific.rikalabs.sh/mcp",
     {
       method: "POST",
       headers: {
@@ -224,7 +224,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     );
     expect(trivial.tier).toBe("low");
 
-    const manifest = parseIntentManifest("<!-- zeron-intent\n- Verify tokens with constant-time compare\n-->\nDetails");
+    const manifest = parseIntentManifest("<!-- pacific-intent\n- Verify tokens with constant-time compare\n-->\nDetails");
     expect(manifest?.claims).toContain("Verify tokens with constant-time compare");
 
     const trimmed = trimDiffForPrompt(
@@ -370,12 +370,12 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     expect(md).toContain("Small naming nit");
   });
 
-  it("manages admin settings, Zeron Bot repos, encrypted ChatGPT credentials, and personal GitHub connection", async () => {
+  it("manages admin settings, Pacific Bot repos, encrypted ChatGPT credentials, and personal GitHub connection", async () => {
     const customEnv = makeEnv();
 
-    // 1. Default settings + Zeron Bot repos
+    // 1. Default settings + Pacific Bot repos
     const getSettings = await callAdmin(
-      "https://admin.zeron.sh/api/settings",
+      "https://admin.pacific.rikalabs.sh/api/settings",
       { headers: authHeaders() },
       customEnv
     );
@@ -385,7 +385,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       models: { id: string; label: string; defaultEffort: string; efforts: string[]; reasoningLevels: string[]; isDefault?: boolean }[];
       environment: { boatConfigured: boolean };
     };
-    expect(initial.settings.syncedRepos).toContain("zeronsh/zeron");
+    expect(initial.settings.syncedRepos).toContain("rika-labs/pacific");
     expect(initial.settings.defaultModel).toBe("gpt-6.2-sol");
     expect(initial.models[0]?.id).toBe("gpt-6.3-astra");
     expect(initial.models.find((m) => m.id === "gpt-6.2-sol")?.isDefault).toBe(true);
@@ -396,12 +396,12 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // Attempting to add an unowned external repo without GitHub connected returns 403
     const rejectExternal = await callAdmin(
-      "https://admin.zeron.sh/api/settings",
+      "https://admin.pacific.rikalabs.sh/api/settings",
       {
         method: "PATCH",
         headers: authHeaders({ "content-type": "application/json" }),
         body: JSON.stringify({
-          syncedRepos: ["zeronsh/zeron", "external-customer/private-app"]
+          syncedRepos: ["rika-labs/pacific", "external-customer/private-app"]
         })
       },
       customEnv
@@ -412,12 +412,12 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     expect(rejectBody.message).toContain("external-customer/private-app");
 
     const patchSettings = await callAdmin(
-      "https://admin.zeron.sh/api/settings",
+      "https://admin.pacific.rikalabs.sh/api/settings",
       {
         method: "PATCH",
         headers: authHeaders({ "content-type": "application/json" }),
         body: JSON.stringify({
-          syncedRepos: ["zeronsh/zeron", "zeronsh/docs"],
+          syncedRepos: ["rika-labs/pacific", "rika-labs/docs"],
           defaultModel: "gpt-6.2-astra",
           defaultReasoningEffort: "xhigh",
           enableBoatVm: true,
@@ -430,37 +430,37 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const patched = (await patchSettings.json()) as {
       settings: { syncedRepos: string[]; defaultModel: string; defaultReasoningEffort: string; customInstructions: string };
     };
-    expect(patched.settings.syncedRepos).toEqual(["zeronsh/zeron", "zeronsh/docs"]);
+    expect(patched.settings.syncedRepos).toEqual(["rika-labs/pacific", "rika-labs/docs"]);
     expect(patched.settings.defaultModel).toBe("gpt-6.2-astra");
     expect(patched.settings.defaultReasoningEffort).toBe("xhigh");
     expect(patched.settings.customInstructions).toContain("constant-time");
 
     const botReposRes = await callAdmin(
-      "https://admin.zeron.sh/api/github/app/repos",
+      "https://admin.pacific.rikalabs.sh/api/github/app/repos",
       { headers: authHeaders() },
       customEnv
     );
     expect(botReposRes.status).toBe(200);
     const botRepos = (await botReposRes.json()) as { configured: boolean; slug: string; repos: { fullName: string }[] };
     expect(botRepos.configured).toBe(true);
-    expect(botRepos.slug).toBe("zeronsh");
-    expect(botRepos.repos.some((r) => r.fullName === "zeronsh/zeron")).toBe(true);
+    expect(botRepos.slug).toBe("rika-labs");
+    expect(botRepos.repos.some((r) => r.fullName === "rika-labs/pacific")).toBe(true);
     expect(botRepos.repos.some((r) => r.fullName.startsWith("external-customer/"))).toBe(false);
 
     const connRes = await callAdmin(
-      "https://admin.zeron.sh/api/connections",
+      "https://admin.pacific.rikalabs.sh/api/connections",
       { headers: authHeaders() },
       customEnv
     );
     expect(connRes.status).toBe(200);
     const connBody = (await connRes.json()) as {
-      zeronBot: { installations: { target: string; repos: { fullName: string }[] }[] };
+      pacificBot: { installations: { target: string; repos: { fullName: string }[] }[] };
     };
-    expect(connBody.zeronBot.installations.map((i) => i.target)).toEqual(["zeronsh"]);
+    expect(connBody.pacificBot.installations.map((i) => i.target)).toEqual(["rika-labs"]);
 
     // 2. ChatGPT OAuth PKCE start + API key save + encryption at rest + live test ping
     const oauthStart = await callAdmin(
-      "https://admin.zeron.sh/api/connections/chatgpt/oauth/start",
+      "https://admin.pacific.rikalabs.sh/api/connections/chatgpt/oauth/start",
       { method: "POST", headers: authHeaders() },
       customEnv
     );
@@ -472,7 +472,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     const rawApiKey = "sk-test-super-secret-key-9876543210";
     const saveKey = await callAdmin(
-      "https://admin.zeron.sh/api/connections/chatgpt/api-key",
+      "https://admin.pacific.rikalabs.sh/api/connections/chatgpt/api-key",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -490,7 +490,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     expect(row?.encrypted_payload).not.toContain(rawApiKey);
 
     const testPing = await callAdmin(
-      "https://admin.zeron.sh/api/connections/chatgpt/test",
+      "https://admin.pacific.rikalabs.sh/api/connections/chatgpt/test",
       { method: "POST", headers: authHeaders() },
       customEnv
     );
@@ -502,7 +502,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // 3. Personal GitHub Device Flow start + PAT connect + disconnect
     const ghDeviceStart = await callAdmin(
-      "https://admin.zeron.sh/api/connections/github/device/start",
+      "https://admin.pacific.rikalabs.sh/api/connections/github/device/start",
       { method: "POST", headers: authHeaders() },
       customEnv
     );
@@ -512,7 +512,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     expect(ghDevBody.flowToken).toBeTruthy();
 
     const savePat = await callAdmin(
-      "https://admin.zeron.sh/api/connections/github/pat",
+      "https://admin.pacific.rikalabs.sh/api/connections/github/pat",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -527,12 +527,12 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     expect(patBody.connection.login).toBe("alice-gh");
   });
 
-  it("syncs PRs via Zeron Bot, posts comments & reviews as the connected admin, runs PrReviewer DO with Boat.dev VM + teardown, and exposes all MCP tools", async () => {
+  it("syncs PRs via Pacific Bot, posts comments & reviews as the connected admin, runs PrReviewer DO with Boat.dev VM + teardown, and exposes all MCP tools", async () => {
     const customEnv = makeEnv();
 
     // Connect OpenAI key (for PrReviewer DO LLM calls) & personal GitHub PAT (for commenting as @alice-gh)
     await callAdmin(
-      "https://admin.zeron.sh/api/connections/chatgpt/api-key",
+      "https://admin.pacific.rikalabs.sh/api/connections/chatgpt/api-key",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -541,7 +541,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       customEnv
     );
     await callAdmin(
-      "https://admin.zeron.sh/api/connections/github/pat",
+      "https://admin.pacific.rikalabs.sh/api/connections/github/pat",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -550,24 +550,24 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       customEnv
     );
 
-    // 1. Sync PRs via Zeron Bot
+    // 1. Sync PRs via Pacific Bot
     const syncRes = await callAdmin(
-      "https://admin.zeron.sh/api/prs/sync",
+      "https://admin.pacific.rikalabs.sh/api/prs/sync",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
-        body: JSON.stringify({ repos: ["zeronsh/zeron"], state: "all" })
+        body: JSON.stringify({ repos: ["rika-labs/pacific"], state: "all" })
       },
       customEnv
     );
     expect(syncRes.status).toBe(200);
     const syncBody = (await syncRes.json()) as { syncedCount: number; syncedRepos: string[] };
     expect(syncBody.syncedCount).toBe(2);
-    expect(syncBody.syncedRepos).toContain("zeronsh/zeron");
+    expect(syncBody.syncedRepos).toContain("rika-labs/pacific");
 
     // 2. List PRs & fetch detail
     const listRes = await callAdmin(
-      "https://admin.zeron.sh/api/prs?state=open",
+      "https://admin.pacific.rikalabs.sh/api/prs?state=open",
       { headers: authHeaders() },
       customEnv
     );
@@ -581,7 +581,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     expect(listBody.metrics.open).toBe(1);
 
     const detailRes = await callAdmin(
-      "https://admin.zeron.sh/api/prs/zeronsh/zeron/42?files=true",
+      "https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/42?files=true",
       { headers: authHeaders() },
       customEnv
     );
@@ -598,7 +598,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // 3. Post issue comment + inline diff comment as the connected admin GitHub user
     const commentRes = await callAdmin(
-      "https://admin.zeron.sh/api/prs/zeronsh/zeron/42/comments",
+      "https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/42/comments",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -612,7 +612,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     expect(commentBody.comment.authorLogin).toBe("alice-gh");
 
     const inlineRes = await callAdmin(
-      "https://admin.zeron.sh/api/prs/zeronsh/zeron/42/comments",
+      "https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/42/comments",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -632,7 +632,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // 4. Trigger PrReviewer Durable Object review with Boat.dev VM enabled
     const triggerRes = await callAdmin(
-      "https://admin.zeron.sh/api/prs/zeronsh/zeron/42/reviews",
+      "https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/42/reviews",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -666,7 +666,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     for (let i = 0; i < 60; i++) {
       const pollRes = await callAdmin(
-        `https://admin.zeron.sh/api/prs/zeronsh/zeron/42/reviews/${reviewId}`,
+        `https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/42/reviews/${reviewId}`,
         { headers: authHeaders() },
         customEnv
       );
@@ -706,7 +706,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // 5. Publish the AI review to GitHub as REQUEST_CHANGES
     const pubRes = await callAdmin(
-      "https://admin.zeron.sh/api/prs/zeronsh/zeron/42/github-review",
+      "https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/42/github-review",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -726,7 +726,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // 6. Verify Admin MCP exposes all 10 new PR/settings tools & executes them cleanly
     const listToolsRes = await callAdmin(
-      "https://admin.zeron.sh/mcp",
+      "https://admin.pacific.rikalabs.sh/mcp",
       {
         method: "POST",
         headers: {
@@ -775,7 +775,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const customEnv = makeEnv();
 
     await callAdmin(
-      "https://admin.zeron.sh/api/connections/chatgpt/api-key",
+      "https://admin.pacific.rikalabs.sh/api/connections/chatgpt/api-key",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -786,11 +786,11 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // Seed PR #42 into D1
     const syncRes = await callAdmin(
-      "https://admin.zeron.sh/api/prs/sync",
+      "https://admin.pacific.rikalabs.sh/api/prs/sync",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
-        body: JSON.stringify({ repos: ["zeronsh/zeron"], state: "open" })
+        body: JSON.stringify({ repos: ["rika-labs/pacific"], state: "open" })
       },
       customEnv
     );
@@ -800,7 +800,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     await fetch("https://api.github.com/__reset", { method: "POST" });
 
     const fastDetailRes = await callAdmin(
-      "https://admin.zeron.sh/api/prs/zeronsh/zeron/42?files=0",
+      "https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/42?files=0",
       { headers: authHeaders() },
       customEnv
     );
@@ -820,7 +820,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // Lazy-load diff files via ?onlyFiles=1
     const lazyFilesRes = await callAdmin(
-      "https://admin.zeron.sh/api/prs/zeronsh/zeron/42?onlyFiles=1",
+      "https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/42?onlyFiles=1",
       { headers: authHeaders() },
       customEnv
     );
@@ -829,7 +829,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     expect(lazyFiles.files.length).toBe(2);
 
     const triggerRes = await callAdmin(
-      "https://admin.zeron.sh/api/prs/zeronsh/zeron/42/reviews",
+      "https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/42/reviews",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -869,7 +869,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     for (let i = 0; i < 60; i++) {
       const pollRes = await callAdmin(
-        `https://admin.zeron.sh/api/prs/zeronsh/zeron/42/reviews/${reviewId}`,
+        `https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/42/reviews/${reviewId}`,
         { headers: authHeaders() },
         customEnv
       );
@@ -895,7 +895,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // Per-PR rollup & workspace metrics expose cumulative tokens and USD cost
     const listAfterRes = await callAdmin(
-      "https://admin.zeron.sh/api/prs?state=all",
+      "https://admin.pacific.rikalabs.sh/api/prs?state=all",
       { headers: authHeaders() },
       customEnv
     );
@@ -926,7 +926,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const boatAfter = (await (await fetch("https://boat.test/__state")).json()) as {
       sandboxes: { id: string; env?: Record<string, string> }[];
     };
-    expect(boatAfter.sandboxes.filter((s) => s.env?.ZERON_REVIEW_ID === reviewId)).toHaveLength(0);
+    expect(boatAfter.sandboxes.filter((s) => s.env?.PACIFIC_REVIEW_ID === reviewId)).toHaveLength(0);
   });
 
   it("extracts Responses API usage and calculates Codex model costs accurately", () => {
@@ -990,7 +990,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       VAULT: {
         adminGithubRefreshUserToken: async () => {
           await callAdmin(
-            "https://admin.zeron.sh/api/connections/github",
+            "https://admin.pacific.rikalabs.sh/api/connections/github",
             { method: "DELETE", headers: authHeaders() },
             baseEnv,
             seedNow + 50
@@ -1024,11 +1024,11 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // Seed PR #42 into D1
     await callAdmin(
-      "https://admin.zeron.sh/api/prs/sync",
+      "https://admin.pacific.rikalabs.sh/api/prs/sync",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
-        body: JSON.stringify({ repos: ["zeronsh/zeron"], state: "open" })
+        body: JSON.stringify({ repos: ["rika-labs/pacific"], state: "open" })
       },
       customEnv
     );
@@ -1038,8 +1038,8 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         `INSERT INTO admin_pr_reviews
            (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider,
             use_boat_vm, boat_vm_status, steps_json, triggered_by_user_id, triggered_by_email, created_at, started_at)
-         VALUES (?, 'zeronsh/zeron', 42, 'head2222', 'base1111', ?, 'specialists', 'full', 'gpt-6.2-sol', 'chatgpt',
-                 0, 'unused', ?, 'u1', 'alice@zeron.sh', ?, ?)`
+         VALUES (?, 'rika-labs/pacific', 42, 'head2222', 'base1111', ?, 'specialists', 'full', 'gpt-6.2-sol', 'chatgpt',
+                 0, 'unused', ?, 'u1', 'alice@pacific.rikalabs.sh', ?, ?)`
       )
         .bind(
           reviewId,
@@ -1056,7 +1056,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       await runInDurableObject(stub, async (_instance, state) => {
         const persisted = {
           reviewId,
-          repo: "zeronsh/zeron",
+          repo: "rika-labs/pacific",
           prNumber: 42,
           headSha: "head2222",
           baseSha: "base1111",
@@ -1130,7 +1130,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     await seedStuckReviewInD1("rev_orphaned_list", "running", now - 120_000);
     await seedOrphanedDoState("rev_orphaned_list", now - 120_000);
 
-    const listRes = await callAdmin("https://admin.zeron.sh/api/prs?state=all", { headers: authHeaders() }, customEnv);
+    const listRes = await callAdmin("https://admin.pacific.rikalabs.sh/api/prs?state=all", { headers: authHeaders() }, customEnv);
     expect(listRes.status).toBe(200);
     const listBody = (await listRes.json()) as { metrics: { activeRuns: number } };
     expect(listBody.metrics.activeRuns).toBe(0);
@@ -1143,7 +1143,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     // 3. Stale queued review with NO Durable Object state healed on poll
     await seedStuckReviewInD1("rev_missing_do", "queued", now - 60_000);
     const pollMissingRes = await callAdmin(
-      "https://admin.zeron.sh/api/prs/zeronsh/zeron/42/reviews/rev_missing_do",
+      "https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/42/reviews/rev_missing_do",
       { headers: authHeaders() },
       customEnv,
       now
@@ -1159,7 +1159,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
   it("falls back from REQUEST_CHANGES + inline comments + stale commit_id to COMMENT on GitHub HTTP 422", async () => {
     const { submitGitHubPullReview } = await import("../../src/admin-github");
 
-    const res = await submitGitHubPullReview("ghs_bot_write_token", "zeronsh/zeron", 42, {
+    const res = await submitGitHubPullReview("ghs_bot_write_token", "rika-labs/pacific", 42, {
       commitId: "stale_sha_1234",
       body: "force-422-fallback formatted review summary",
       event: "REQUEST_CHANGES",
@@ -1177,7 +1177,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       calls: { method: string; path: string; body?: { event?: string; commit_id?: string; comments?: unknown[] } }[];
     };
     const reviewPosts = ghState.calls.filter(
-      (c) => c.method === "POST" && c.path === "/repos/zeronsh/zeron/pulls/42/reviews"
+      (c) => c.method === "POST" && c.path === "/repos/rika-labs/pacific/pulls/42/reviews"
     );
     expect(reviewPosts).toHaveLength(3);
     expect(reviewPosts[0]?.body?.comments?.length).toBe(1);
@@ -1193,11 +1193,11 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // Seed PR #42 into D1
     await callAdmin(
-      "https://admin.zeron.sh/api/prs/sync",
+      "https://admin.pacific.rikalabs.sh/api/prs/sync",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
-        body: JSON.stringify({ repos: ["zeronsh/zeron"], state: "open" })
+        body: JSON.stringify({ repos: ["rika-labs/pacific"], state: "open" })
       },
       customEnv
     );
@@ -1208,8 +1208,8 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       `INSERT INTO admin_pr_reviews
          (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider,
           use_boat_vm, boat_vm_status, steps_json, triggered_by_user_id, triggered_by_email, created_at, started_at)
-       VALUES (?, 'zeronsh/zeron', 42, 'head2222', 'base1111', 'running', 'posting', 'full', 'gpt-6.2-sol', 'chatgpt',
-               0, 'unused', '[]', 'u1', 'alice@zeron.sh', ?, ?)`
+       VALUES (?, 'rika-labs/pacific', 42, 'head2222', 'base1111', 'running', 'posting', 'full', 'gpt-6.2-sol', 'chatgpt',
+               0, 'unused', '[]', 'u1', 'alice@pacific.rikalabs.sh', ?, ?)`
     )
       .bind(resumeId, now - 60_000, now - 60_000)
       .run();
@@ -1218,7 +1218,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     await runInDurableObject(resumeStub, async (_instance, state) => {
       const persistedState = {
         reviewId: resumeId,
-        repo: "zeronsh/zeron",
+        repo: "rika-labs/pacific",
         prNumber: 42,
         headSha: "head222222222222222222222222222222222222",
         baseSha: "base111111111111111111111111111111111111",
@@ -1263,7 +1263,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       };
       const payload = {
         reviewId: resumeId,
-        repo: "zeronsh/zeron",
+        repo: "rika-labs/pacific",
         prNumber: 42,
         mode: "full",
         model: "gpt-6.2-sol",
@@ -1273,9 +1273,9 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         boatMachine: "default",
         autoPostReviews: true,
         customInstructions: "",
-        adminOrigin: "https://admin.zeron.sh",
+        adminOrigin: "https://admin.pacific.rikalabs.sh",
         triggeredByUserId: "u1",
-        triggeredByEmail: "alice@zeron.sh"
+        triggeredByEmail: "alice@pacific.rikalabs.sh"
       };
       const checkpoint = {
         nextStage: "posting",
@@ -1345,7 +1345,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // Polling GET /status on a cold isolate must NOT kill the checkpointed review — it pulls the alarm forward!
     const statusRes = await callAdmin(
-      `https://admin.zeron.sh/api/prs/zeronsh/zeron/42/reviews/${resumeId}`,
+      `https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/42/reviews/${resumeId}`,
       { headers: authHeaders() },
       customEnv
     );
@@ -1365,7 +1365,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     } | null = null;
     for (let i = 0; i < 30; i++) {
       const r = await callAdmin(
-        `https://admin.zeron.sh/api/prs/zeronsh/zeron/42/reviews/${resumeId}`,
+        `https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/42/reviews/${resumeId}`,
         { headers: authHeaders() },
         customEnv
       );
@@ -1391,7 +1391,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const createdVm = await boatClient.create({
       machine: "default",
       ttlSeconds: 900,
-      env: { ZERON_REVIEW_ID: "rev_retry_cap" }
+      env: { PACIFIC_REVIEW_ID: "rev_retry_cap" }
     });
     const orphanVmId = createdVm.sandboxId;
 
@@ -1400,8 +1400,8 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       `INSERT INTO admin_pr_reviews
          (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider,
           use_boat_vm, boat_sandbox_id, boat_vm_status, steps_json, triggered_by_user_id, triggered_by_email, created_at, started_at)
-       VALUES (?, 'zeronsh/zeron', 42, 'head2222', 'base1111', 'running', 'specialists', 'full', 'gpt-6.2-sol', 'chatgpt',
-               1, ?, 'running', '[]', 'u1', 'alice@zeron.sh', ?, ?)`
+       VALUES (?, 'rika-labs/pacific', 42, 'head2222', 'base1111', 'running', 'specialists', 'full', 'gpt-6.2-sol', 'chatgpt',
+               1, ?, 'running', '[]', 'u1', 'alice@pacific.rikalabs.sh', ?, ?)`
     )
       .bind(capId, orphanVmId, now - 60_000, now - 60_000)
       .run();
@@ -1418,7 +1418,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         );
       upsert("current", {
         reviewId: capId,
-        repo: "zeronsh/zeron",
+        repo: "rika-labs/pacific",
         prNumber: 42,
         headSha: "head222222222222222222222222222222222222",
         baseSha: "base111111111111111111111111111111111111",
@@ -1463,7 +1463,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       });
       upsert("payload", {
         reviewId: capId,
-        repo: "zeronsh/zeron",
+        repo: "rika-labs/pacific",
         prNumber: 42,
         mode: "full",
         model: "gpt-6.2-sol",
@@ -1473,9 +1473,9 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         boatMachine: "default",
         autoPostReviews: true,
         customInstructions: "",
-        adminOrigin: "https://admin.zeron.sh",
+        adminOrigin: "https://admin.pacific.rikalabs.sh",
         triggeredByUserId: "u1",
-        triggeredByEmail: "alice@zeron.sh"
+        triggeredByEmail: "alice@pacific.rikalabs.sh"
       });
       upsert("checkpoint", {
         nextStage: "specialists",
@@ -1513,7 +1513,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // 1. Connect personal GitHub PAT for @alice-gh
     const savePat = await callAdmin(
-      "https://admin.zeron.sh/api/connections/github/pat",
+      "https://admin.pacific.rikalabs.sh/api/connections/github/pat",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -1523,9 +1523,9 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     );
     expect(savePat.status).toBe(200);
 
-    // 2. GET /api/github/app/repos returns zeronsh bot repos AND calling admin's personalRepos (never external customers)
+    // 2. GET /api/github/app/repos returns rika-labs bot repos AND calling admin's personalRepos (never external customers)
     const reposRes = await callAdmin(
-      "https://admin.zeron.sh/api/github/app/repos",
+      "https://admin.pacific.rikalabs.sh/api/github/app/repos",
       { headers: authHeaders() },
       customEnv
     );
@@ -1536,21 +1536,21 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       githubLogin?: string | null;
     };
     expect(reposBody.githubLogin).toBe("alice-gh");
-    expect(reposBody.repos.every((r) => r.fullName.toLowerCase().startsWith("zeronsh/"))).toBe(true);
+    expect(reposBody.repos.every((r) => r.fullName.toLowerCase().startsWith("rika-labs/"))).toBe(true);
     const personalNames = (reposBody.personalRepos ?? []).map((r) => r.fullName);
     expect(personalNames).toContain("alice-gh/personal-app");
     expect(personalNames).toContain("alice-gh/no-bot-app");
-    expect(personalNames).not.toContain("zeronsh/zeron");
+    expect(personalNames).not.toContain("rika-labs/pacific");
     expect(personalNames.some((n) => n.startsWith("external-customer/"))).toBe(false);
 
     // 3. Even with GitHub connected, attempting to add an unowned external repo returns 403 repo_not_owned
     const unownedRes = await callAdmin(
-      "https://admin.zeron.sh/api/settings",
+      "https://admin.pacific.rikalabs.sh/api/settings",
       {
         method: "PATCH",
         headers: authHeaders({ "content-type": "application/json" }),
         body: JSON.stringify({
-          syncedRepos: ["zeronsh/zeron", "external-customer/private-app"]
+          syncedRepos: ["rika-labs/pacific", "external-customer/private-app"]
         })
       },
       customEnv
@@ -1562,12 +1562,12 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // 4. Adding verified owned repos succeeds and persists rows in admin_verified_repos
     const addOwnedRes = await callAdmin(
-      "https://admin.zeron.sh/api/settings",
+      "https://admin.pacific.rikalabs.sh/api/settings",
       {
         method: "PATCH",
         headers: authHeaders({ "content-type": "application/json" }),
         body: JSON.stringify({
-          syncedRepos: ["zeronsh/zeron", "alice-gh/personal-app", "alice-gh/no-bot-app"]
+          syncedRepos: ["rika-labs/pacific", "alice-gh/personal-app", "alice-gh/no-bot-app"]
         })
       },
       customEnv
@@ -1575,7 +1575,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     expect(addOwnedRes.status).toBe(200);
     const addOwnedBody = (await addOwnedRes.json()) as { settings: { syncedRepos: string[] } };
     expect(addOwnedBody.settings.syncedRepos).toEqual([
-      "zeronsh/zeron",
+      "rika-labs/pacific",
       "alice-gh/personal-app",
       "alice-gh/no-bot-app"
     ]);
@@ -1593,7 +1593,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     //    - alice-gh/no-bot-app gets Vault 404 and falls back cleanly to @alice-gh's personal GitHub token
     await fetch("https://api.github.com/__reset", { method: "POST" });
     const syncRes = await callAdmin(
-      "https://admin.zeron.sh/api/prs/sync",
+      "https://admin.pacific.rikalabs.sh/api/prs/sync",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -1624,7 +1624,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // Connect OpenAI API key so review runs against fake LLM endpoint
     await callAdmin(
-      "https://admin.zeron.sh/api/connections/chatgpt/api-key",
+      "https://admin.pacific.rikalabs.sh/api/connections/chatgpt/api-key",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -1635,11 +1635,11 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // Seed PR #42 into D1
     await callAdmin(
-      "https://admin.zeron.sh/api/prs/sync",
+      "https://admin.pacific.rikalabs.sh/api/prs/sync",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
-        body: JSON.stringify({ repos: ["zeronsh/zeron"], state: "open" })
+        body: JSON.stringify({ repos: ["rika-labs/pacific"], state: "open" })
       },
       customEnv
     );
@@ -1648,7 +1648,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // Trigger review whose upstream HTTP 200 SSE emits response.failed (usage_limit_reached)
     const triggerRes = await callAdmin(
-      "https://admin.zeron.sh/api/prs/zeronsh/zeron/42/reviews",
+      "https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/42/reviews",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -1674,7 +1674,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     } | null = null;
     for (let i = 0; i < 40; i++) {
       const pollRes = await callAdmin(
-        `https://admin.zeron.sh/api/prs/zeronsh/zeron/42/reviews/${triggered.id}`,
+        `https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/42/reviews/${triggered.id}`,
         { headers: authHeaders() },
         customEnv
       );
@@ -1695,7 +1695,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       calls: { method: string; path: string }[];
     };
     const postedReviews = ghState.calls.filter(
-      (c) => c.method === "POST" && c.path === "/repos/zeronsh/zeron/pulls/42/reviews"
+      (c) => c.method === "POST" && c.path === "/repos/rika-labs/pacific/pulls/42/reviews"
     );
     expect(postedReviews).toHaveLength(0);
   });
@@ -1705,7 +1705,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // 1. Connect primary account @alice-gh
     const pat1 = await callAdmin(
-      "https://admin.zeron.sh/api/connections/github/pat",
+      "https://admin.pacific.rikalabs.sh/api/connections/github/pat",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -1725,7 +1725,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // 2. Connect secondary account @alice-work
     const pat2 = await callAdmin(
-      "https://admin.zeron.sh/api/connections/github/pat",
+      "https://admin.pacific.rikalabs.sh/api/connections/github/pat",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -1748,7 +1748,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // 3. GET /api/github/app/repos aggregates personal repos from BOTH connected accounts
     const reposRes = await callAdmin(
-      "https://admin.zeron.sh/api/github/app/repos",
+      "https://admin.pacific.rikalabs.sh/api/github/app/repos",
       { headers: authHeaders() },
       customEnv
     );
@@ -1766,12 +1766,12 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // 4. Adding an external repo owned by secondary account @alice-work succeeds & syncs using @alice-work's token
     const patchRes = await callAdmin(
-      "https://admin.zeron.sh/api/settings",
+      "https://admin.pacific.rikalabs.sh/api/settings",
       {
         method: "PATCH",
         headers: authHeaders({ "content-type": "application/json" }),
         body: JSON.stringify({
-          syncedRepos: ["zeronsh/zeron", "alice-work/side-project"]
+          syncedRepos: ["rika-labs/pacific", "alice-work/side-project"]
         })
       },
       customEnv
@@ -1790,11 +1790,11 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     await fetch("https://api.github.com/__reset", { method: "POST" });
     const syncWorkRes = await callAdmin(
-      "https://admin.zeron.sh/api/prs/sync",
+      "https://admin.pacific.rikalabs.sh/api/prs/sync",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
-        body: JSON.stringify({ repos: ["zeronsh/zeron", "alice-work/side-project"], state: "open" })
+        body: JSON.stringify({ repos: ["rika-labs/pacific", "alice-work/side-project"], state: "open" })
       },
       customEnv
     );
@@ -1809,7 +1809,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // 5. Posting a PR comment with explicit githubLogin: "alice-work" posts as @alice-work
     const commentRes = await callAdmin(
-      "https://admin.zeron.sh/api/prs/zeronsh/zeron/42/comments",
+      "https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/42/comments",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -1831,7 +1831,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // 6. Switch default to @alice-work
     const setDefRes = await callAdmin(
-      "https://admin.zeron.sh/api/connections/github/default",
+      "https://admin.pacific.rikalabs.sh/api/connections/github/default",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -1848,7 +1848,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // 7. Disconnect only @alice-work — @alice-gh remains connected and is promoted back to default
     const delOneRes = await callAdmin(
-      "https://admin.zeron.sh/api/connections/github?login=alice-work",
+      "https://admin.pacific.rikalabs.sh/api/connections/github?login=alice-work",
       { method: "DELETE", headers: authHeaders() },
       customEnv
     );
@@ -1877,7 +1877,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
           open_p0_count, open_p1_count, open_p2_count, created_at, updated_at, synced_at)
          VALUES (?, ?, ?, '', ?, 0, ?, ?, 'feat', 'sha1', 'main', 'base', ?, ?, 3, '[]', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).bind(
-        "zeronsh/zeron",
+        "rika-labs/pacific",
         101,
         "Add streaming parser",
         "merged",
@@ -1885,7 +1885,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         "https://avatars.githubusercontent.com/u/1?v=4",
         120,
         20,
-        "https://github.com/zeronsh/zeron/pull/101",
+        "https://github.com/rika-labs/pacific/pull/101",
         "rev-a1",
         5.0,
         "A+",
@@ -1903,7 +1903,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
           open_p0_count, open_p1_count, open_p2_count, created_at, updated_at, synced_at)
          VALUES (?, ?, ?, '', ?, 0, ?, ?, 'fix', 'sha2', 'main', 'base', ?, ?, 2, '[]', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).bind(
-        "zeronsh/zeron",
+        "rika-labs/pacific",
         102,
         "Fix reconnect race",
         "merged",
@@ -1911,7 +1911,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         "https://avatars.githubusercontent.com/u/1?v=4",
         60,
         15,
-        "https://github.com/zeronsh/zeron/pull/102",
+        "https://github.com/rika-labs/pacific/pull/102",
         "rev-a2",
         4.2,
         "A-",
@@ -1929,7 +1929,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
           open_p0_count, open_p1_count, open_p2_count, created_at, updated_at, synced_at)
          VALUES (?, ?, ?, '', ?, 0, ?, ?, 'wip', 'sha3', 'main', 'base', ?, ?, 1, '[]', ?, NULL, NULL, NULL, 0, 0, 0, ?, ?, ?)`
       ).bind(
-        "zeronsh/edge",
+        "rika-labs/edge",
         103,
         "WIP metrics endpoint",
         "open",
@@ -1937,7 +1937,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         "https://avatars.githubusercontent.com/u/1?v=4",
         40,
         5,
-        "https://github.com/zeronsh/edge/pull/103",
+        "https://github.com/rika-labs/edge/pull/103",
         now - 12 * 60 * 60 * 1000,
         now - 12 * 60 * 60 * 1000,
         now
@@ -1949,7 +1949,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
           open_p0_count, open_p1_count, open_p2_count, created_at, updated_at, synced_at)
          VALUES (?, ?, ?, '', ?, 0, ?, ?, 'feat', 'sha4', 'main', 'base', ?, ?, 4, '[]', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).bind(
-        "zeronsh/zeron",
+        "rika-labs/pacific",
         104,
         "Refactor auth middleware",
         "closed",
@@ -1957,7 +1957,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         "https://avatars.githubusercontent.com/u/2?v=4",
         200,
         80,
-        "https://github.com/zeronsh/zeron/pull/104",
+        "https://github.com/rika-labs/pacific/pull/104",
         "rev-b1",
         2.5,
         "C",
@@ -1975,7 +1975,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
           open_p0_count, open_p1_count, open_p2_count, created_at, updated_at, synced_at)
          VALUES (?, ?, ?, '', ?, 0, ?, ?, 'deps', 'sha5', 'main', 'base', ?, ?, 1, '[]', ?, NULL, NULL, NULL, 0, 0, 0, ?, ?, ?)`
       ).bind(
-        "zeronsh/zeron",
+        "rika-labs/pacific",
         105,
         "Bump vite from 6.0.0 to 6.0.1",
         "merged",
@@ -1983,7 +1983,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         null,
         2,
         2,
-        "https://github.com/zeronsh/zeron/pull/105",
+        "https://github.com/rika-labs/pacific/pull/105",
         now - 1 * day,
         now - 1 * day,
         now
@@ -1994,18 +1994,18 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
           score, grade, findings_json, input_tokens, output_tokens, total_tokens, estimated_cost_usd,
           triggered_by_user_id, triggered_by_email, created_at, completed_at)
          VALUES (?, ?, ?, 'sha1', 'base', 'completed', 'completed', 'full', 'gpt-6.2-sol', 'chatgpt',
-                 5.0, 'A+', '[]', 10000, 1000, 11000, 0.08, 'u1', 'alice@zeron.sh', ?, ?)`
-      ).bind("rev-a1", "zeronsh/zeron", 101, now - 2 * day, now - 2 * day),
+                 5.0, 'A+', '[]', 10000, 1000, 11000, 0.08, 'u1', 'alice@pacific.rikalabs.sh', ?, ?)`
+      ).bind("rev-a1", "rika-labs/pacific", 101, now - 2 * day, now - 2 * day),
       env.ERRORS_DB.prepare(
         `INSERT INTO admin_pr_reviews
          (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider,
           score, grade, findings_json, input_tokens, output_tokens, total_tokens, estimated_cost_usd,
           triggered_by_user_id, triggered_by_email, created_at, completed_at)
          VALUES (?, ?, ?, 'sha2', 'base', 'completed', 'completed', 'full', 'gpt-6.2-sol', 'chatgpt',
-                 4.2, 'A-', ?, 15000, 2000, 17000, 0.12, 'u1', 'alice@zeron.sh', ?, ?)`
+                 4.2, 'A-', ?, 15000, 2000, 17000, 0.12, 'u1', 'alice@pacific.rikalabs.sh', ?, ?)`
       ).bind(
         "rev-a2",
-        "zeronsh/zeron",
+        "rika-labs/pacific",
         102,
         JSON.stringify([
           {
@@ -2026,13 +2026,13 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
           score, grade, findings_json, input_tokens, output_tokens, total_tokens, estimated_cost_usd,
           triggered_by_user_id, triggered_by_email, created_at, completed_at)
          VALUES (?, ?, ?, 'sha4', 'base', 'completed', 'completed', 'full', 'gpt-6.2-sol', 'chatgpt',
-                 2.5, 'C', '[]', 20000, 3000, 23000, 0.25, 'u1', 'alice@zeron.sh', ?, ?)`
-      ).bind("rev-b1", "zeronsh/zeron", 104, now - 3 * day, now - 3 * day)
+                 2.5, 'C', '[]', 20000, 3000, 23000, 0.25, 'u1', 'alice@pacific.rikalabs.sh', ?, ?)`
+      ).bind("rev-b1", "rika-labs/pacific", 104, now - 3 * day, now - 3 * day)
     ]);
 
     // 1. Default GET /api/contributors excludes bots and ranks by merged PRs
     const listRes = await callAdmin(
-      "https://admin.zeron.sh/api/contributors?range=90d",
+      "https://admin.pacific.rikalabs.sh/api/contributors?range=90d",
       { headers: authHeaders() },
       customEnv
     );
@@ -2059,7 +2059,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     expect(listBody.summary.totalContributors).toBe(2);
     expect(listBody.summary.mergedPrs).toBe(2);
     expect(listBody.summary.totalPrs).toBe(4);
-    expect(listBody.repos).toEqual(["zeronsh/edge", "zeronsh/zeron"]);
+    expect(listBody.repos).toEqual(["rika-labs/edge", "rika-labs/pacific"]);
 
     const alice = listBody.items[0]!;
     expect(alice.totalPrs).toBe(3);
@@ -2075,7 +2075,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // 2. includeBots=1 includes dependabot[bot]
     const botsRes = await callAdmin(
-      "https://admin.zeron.sh/api/contributors?range=90d&includeBots=1",
+      "https://admin.pacific.rikalabs.sh/api/contributors?range=90d&includeBots=1",
       { headers: authHeaders() },
       customEnv
     );
@@ -2085,7 +2085,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // 3. GET /api/contributors/alice returns full profile, scoreHistory, recentFindings, and PR list
     const detailRes = await callAdmin(
-      "https://admin.zeron.sh/api/contributors/alice?range=90d",
+      "https://admin.pacific.rikalabs.sh/api/contributors/alice?range=90d",
       { headers: authHeaders() },
       customEnv
     );
@@ -2154,7 +2154,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // 1. Official Sign in with ChatGPT (dynamic_agent_client out-of-the-box flow)
     const siwcStartRes = await callAdmin(
-      "https://admin.zeron.sh/api/connections/chatgpt/siwc/start",
+      "https://admin.pacific.rikalabs.sh/api/connections/chatgpt/siwc/start",
       { method: "POST", headers: authHeaders() },
       customEnv
     );
@@ -2169,14 +2169,14 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const siwcUrl = new URL(siwcStart.authorizeUrl);
     expect(siwcUrl.origin + siwcUrl.pathname).toBe("https://auth.openai.com/api/accounts/authorize");
     expect(siwcUrl.searchParams.get("client_id")).toBe("dynamic_agent_client");
-    expect(siwcUrl.searchParams.get("agent_name_hint")).toBe("Zeron Admin");
+    expect(siwcUrl.searchParams.get("agent_name_hint")).toBe("Pacific Admin");
     expect(siwcUrl.searchParams.get("ext_agent_host_id")).toMatch(/^urn:uuid:/);
     expect(siwcUrl.searchParams.get("scope")).toContain("chatgpt.tokens.use.direct");
     expect(siwcUrl.searchParams.get("resource")).toBe("https://api.openai.com/v1");
 
     const siwcState = siwcUrl.searchParams.get("state")!;
     const siwcCompleteRes = await callAdmin(
-      "https://admin.zeron.sh/api/connections/chatgpt/siwc/complete",
+      "https://admin.pacific.rikalabs.sh/api/connections/chatgpt/siwc/complete",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -2199,14 +2199,14 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     expect(siwcComplete.ok).toBe(true);
     expect(siwcComplete.connection.accounts).toHaveLength(1);
     expect(siwcComplete.connection.accounts[0]).toMatchObject({
-      email: "alice-siwc@zeron.sh",
+      email: "alice-siwc@pacific.rikalabs.sh",
       authMethod: "siwc",
       plan: "pro"
     });
 
     // Test SIWC refresh uses official /api/accounts/oauth/token endpoint
     const siwcRefreshRes = await callAdmin(
-      "https://admin.zeron.sh/api/connections/chatgpt/refresh",
+      "https://admin.pacific.rikalabs.sh/api/connections/chatgpt/refresh",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -2218,7 +2218,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // 2. Add a second ChatGPT account (rate-limited Codex account) and a third healthy Codex account via auth.json
     const uploadRateLimited = await callAdmin(
-      "https://admin.zeron.sh/api/connections/chatgpt/upload",
+      "https://admin.pacific.rikalabs.sh/api/connections/chatgpt/upload",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -2228,7 +2228,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
               access_token: "rate_limited_tok_bob",
               refresh_token: "rt_bob",
               id_token: makeJwt({
-                email: "bob@zeron.sh",
+                email: "bob@pacific.rikalabs.sh",
                 "https://api.openai.com/auth": { chatgpt_account_id: "acct_bob_rl", chatgpt_plan_type: "plus" }
               })
             }
@@ -2241,7 +2241,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const bobId = ((await uploadRateLimited.json()) as { addedAccountId: string }).addedAccountId;
 
     const uploadCarol = await callAdmin(
-      "https://admin.zeron.sh/api/connections/chatgpt/upload",
+      "https://admin.pacific.rikalabs.sh/api/connections/chatgpt/upload",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -2251,7 +2251,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
               access_token: "healthy_codex_tok_carol",
               refresh_token: "rt_carol",
               id_token: makeJwt({
-                email: "carol@zeron.sh",
+                email: "carol@pacific.rikalabs.sh",
                 "https://api.openai.com/auth": { chatgpt_account_id: "acct_carol_ok", chatgpt_plan_type: "pro" }
               })
             }
@@ -2265,7 +2265,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // 3. Verify GET /api/connections/chatgpt returns all 3 connected accounts in the shared pool
     const poolStatusRes = await callAdmin(
-      "https://admin.zeron.sh/api/connections/chatgpt",
+      "https://admin.pacific.rikalabs.sh/api/connections/chatgpt",
       { headers: authHeaders() },
       customEnv
     );
@@ -2295,7 +2295,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // 5. Pausing Carol excludes her from the pool; resuming restores her
     const pauseRes = await callAdmin(
-      "https://admin.zeron.sh/api/connections/chatgpt/toggle",
+      "https://admin.pacific.rikalabs.sh/api/connections/chatgpt/toggle",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -2308,7 +2308,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     expect(afterPause.pool.map((c) => (c.kind === "chatgpt" ? c.connectionId : ""))).not.toContain(carolId);
 
     await callAdmin(
-      "https://admin.zeron.sh/api/connections/chatgpt/toggle",
+      "https://admin.pacific.rikalabs.sh/api/connections/chatgpt/toggle",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -2330,18 +2330,18 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     ]);
 
     await callAdmin(
-      "https://admin.zeron.sh/api/prs/sync",
+      "https://admin.pacific.rikalabs.sh/api/prs/sync",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
-        body: JSON.stringify({ repos: ["zeronsh/zeron"], state: "open" })
+        body: JSON.stringify({ repos: ["rika-labs/pacific"], state: "open" })
       },
       customEnv
     );
 
     await fetch("https://api.github.com/__reset", { method: "POST" });
     const triggerRes = await callAdmin(
-      "https://admin.zeron.sh/api/prs/zeronsh/zeron/42/reviews",
+      "https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/42/reviews",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -2357,7 +2357,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       null;
     for (let i = 0; i < 60; i++) {
       const revRes = await callAdmin(
-        `https://admin.zeron.sh/api/prs/zeronsh/zeron/42/reviews/${reviewId}`,
+        `https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/42/reviews/${reviewId}`,
         { headers: authHeaders() },
         customEnv
       );
@@ -2383,7 +2383,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // 7. Disconnecting just Bob leaves Alice & Carol intact in the pool
     const removeBob = await callAdmin(
-      `https://admin.zeron.sh/api/connections/chatgpt?id=${encodeURIComponent(bobId)}`,
+      `https://admin.pacific.rikalabs.sh/api/connections/chatgpt?id=${encodeURIComponent(bobId)}`,
       { method: "DELETE", headers: authHeaders() },
       customEnv
     );
@@ -2494,7 +2494,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     // 4. End-to-end DO test: triggering PR #76 with default mode='full' auto-escalates to 'deep',
     //    runs the concurrency specialist, catches the teardown UAF, and NEVER emits a false A+!
     await callAdmin(
-      "https://admin.zeron.sh/api/connections/chatgpt/api-key",
+      "https://admin.pacific.rikalabs.sh/api/connections/chatgpt/api-key",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -2504,7 +2504,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     );
 
     const triggerDeep = await callAdmin(
-      "https://admin.zeron.sh/api/prs/zeronsh/zeron/76/reviews",
+      "https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/76/reviews",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -2527,7 +2527,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     } | null = null;
     for (let i = 0; i < 60; i++) {
       const r = await callAdmin(
-        `https://admin.zeron.sh/api/prs/zeronsh/zeron/76/reviews/${deepStart.id}`,
+        `https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/76/reviews/${deepStart.id}`,
         { headers: authHeaders() },
         customEnv
       );
@@ -2553,7 +2553,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // 5. If specialists are explicitly disabled on PR #76, 0 primary findings MUST be capped to B+ (never false A+)
     const triggerNoSpec = await callAdmin(
-      "https://admin.zeron.sh/api/prs/zeronsh/zeron/76/reviews",
+      "https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/76/reviews",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -2573,7 +2573,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     let noSpecDone: typeof deepDone = null;
     for (let i = 0; i < 60; i++) {
       const r = await callAdmin(
-        `https://admin.zeron.sh/api/prs/zeronsh/zeron/76/reviews/${noSpecStart.id}`,
+        `https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/76/reviews/${noSpecStart.id}`,
         { headers: authHeaders() },
         customEnv
       );
@@ -2593,7 +2593,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const ghState = (await ghStateRes.json()) as {
       calls: { method: string; path: string; body?: { body?: string } }[];
     };
-    const postedReviews = ghState.calls.filter((c) => c.method === "POST" && c.path === "/repos/zeronsh/zeron/pulls/76/reviews");
+    const postedReviews = ghState.calls.filter((c) => c.method === "POST" && c.path === "/repos/rika-labs/pacific/pulls/76/reviews");
     expect(postedReviews.some((c) => c.body?.body?.includes("Grade capped (A+ → B+)"))).toBe(true);
     expect(postedReviews.some((c) => c.body?.body?.includes("Specialists: **none**"))).toBe(true);
   });
@@ -2638,7 +2638,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     expect(perfClaims.length).toBeGreaterThanOrEqual(2);
 
     await callAdmin(
-      "https://admin.zeron.sh/api/connections/chatgpt/api-key",
+      "https://admin.pacific.rikalabs.sh/api/connections/chatgpt/api-key",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -2649,7 +2649,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // 3. Anti-hallucination test: run PR #74 with useBoatVm=false -> model tries to claim "verified", harness downgrades to "unverified"
     const noVmTrigger = await callAdmin(
-      "https://admin.zeron.sh/api/prs/zeronsh/zeron/74/reviews",
+      "https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/74/reviews",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -2666,7 +2666,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     } | null = null;
     for (let i = 0; i < 60; i++) {
       const r = await callAdmin(
-        `https://admin.zeron.sh/api/prs/zeronsh/zeron/74/reviews/${noVmStart.id}`,
+        `https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/74/reviews/${noVmStart.id}`,
         { headers: authHeaders() },
         customEnv
       );
@@ -2681,7 +2681,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // 4. Full Boat VM benchmark run on PR #74 @ 385cc92c: performance specialist actually runs python3 tools/bench.py in Boat VM
     const vmTrigger = await callAdmin(
-      "https://admin.zeron.sh/api/prs/zeronsh/zeron/74/reviews",
+      "https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/74/reviews",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -2710,7 +2710,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     } | null = null;
     for (let i = 0; i < 60; i++) {
       const r = await callAdmin(
-        `https://admin.zeron.sh/api/prs/zeronsh/zeron/74/reviews/${vmStart.id}`,
+        `https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/74/reviews/${vmStart.id}`,
         { headers: authHeaders() },
         customEnv
       );
@@ -2737,7 +2737,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // Triggering review without force=true carries immediately with HTTP 200 and $0.00 LLM cost!
     const carryTrigger = await callAdmin(
-      "https://admin.zeron.sh/api/prs/zeronsh/zeron/74/reviews",
+      "https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/74/reviews",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -2778,7 +2778,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     });
 
     const mcpCarryRefused = await mcpCall(customEnv, "carry_pr_review", {
-      repo: "zeronsh/zeron",
+      repo: "rika-labs/pacific",
       prNumber: 74,
       autoPostReviews: false
     });
@@ -2809,7 +2809,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     ).toBeNull();
 
     // [f_6] computePrRebaseSignature fails closed if commits tip SHA disagrees with expectedHeadSha
-    const mismatchedSig = await computePrRebaseSignature("gh_tok", "zeronsh/zeron", 42, undefined, {
+    const mismatchedSig = await computePrRebaseSignature("gh_tok", "rika-labs/pacific", 42, undefined, {
       expectedHeadSha: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
     });
     expect(mismatchedSig.diffPatchId).toBeNull();
@@ -2824,7 +2824,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       accessToken: "expiring_tok_v1",
       refreshToken: "single_use_rt_race_1",
       accountId: "acc_race",
-      email: "race@zeron.sh",
+      email: "race@pacific.rikalabs.sh",
       plan: "pro",
       expiresAt: nowMs + 60_000,
       lastRefresh: nowMs - 3_600_000,
@@ -2833,7 +2833,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     await env.ERRORS_DB.prepare(
       `INSERT INTO admin_connections
          (id, scope, owner_user_id, provider, status, account_label, account_email, account_id, plan, encrypted_payload, expires_at, last_refresh_at, last_error, created_at, updated_at)
-       VALUES (?1, 'user', 'user_race', 'chatgpt', 'connected', 'race@zeron.sh', 'race@zeron.sh', 'acc_race', 'pro', ?2, ?3, ?4, NULL, ?4, ?4)`
+       VALUES (?1, 'user', 'user_race', 'chatgpt', 'connected', 'race@pacific.rikalabs.sh', 'race@pacific.rikalabs.sh', 'acc_race', 'pro', ?2, ?3, ?4, NULL, ?4, ?4)`
     )
       .bind(connId, initialSealed, nowMs + 60_000, nowMs - 10_000)
       .run();
@@ -2864,7 +2864,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // [f_6] Mid-scoping head SHA shift on PR #42 triggers automatic re-scope against the final stable SHA
     await callAdmin(
-      "https://admin.zeron.sh/api/connections/chatgpt/api-key",
+      "https://admin.pacific.rikalabs.sh/api/connections/chatgpt/api-key",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -2875,7 +2875,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     await fetch("https://api.github.com/__shift_pr42_once", { method: "POST" });
 
     const shiftTrigger = await callAdmin(
-      "https://admin.zeron.sh/api/prs/zeronsh/zeron/42/reviews",
+      "https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/42/reviews",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -2898,7 +2898,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     } | null = null;
     for (let i = 0; i < 60; i++) {
       const r = await callAdmin(
-        `https://admin.zeron.sh/api/prs/zeronsh/zeron/42/reviews/${shiftStart.id}`,
+        `https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/42/reviews/${shiftStart.id}`,
         { headers: authHeaders() },
         customEnv
       );
@@ -2921,7 +2921,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const sealed = await sealAdminSecret(customEnv, `chatgpt||${connId}`, {
       accessToken: "edge_blocked_tok_secret_12345",
       accountId: "acc_egress",
-      email: "egress-admin@zeron.sh",
+      email: "egress-admin@pacific.rikalabs.sh",
       plan: "pro",
       expiresAt: nowMs + 3_600_000,
       lastRefresh: nowMs,
@@ -2930,7 +2930,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     await env.ERRORS_DB.prepare(
       `INSERT INTO admin_connections
          (id, scope, owner_user_id, provider, status, account_label, account_email, account_id, plan, encrypted_payload, expires_at, last_refresh_at, last_error, created_at, updated_at)
-       VALUES (?1, 'user', 'user_egress', 'chatgpt', 'connected', 'egress-admin@zeron.sh', 'egress-admin@zeron.sh', 'acc_egress', 'pro', ?2, ?3, ?4, NULL, ?4, ?4)`
+       VALUES (?1, 'user', 'user_egress', 'chatgpt', 'connected', 'egress-admin@pacific.rikalabs.sh', 'egress-admin@pacific.rikalabs.sh', 'acc_egress', 'pro', ?2, ?3, ?4, NULL, ?4, ?4)`
     )
       .bind(connId, sealed, nowMs + 3_600_000, nowMs)
       .run();
@@ -2976,7 +2976,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     });
 
     const triggerRes = await callAdmin(
-      "https://admin.zeron.sh/api/prs/zeronsh/zeron/42/reviews",
+      "https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/42/reviews",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -3002,7 +3002,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     } | null = null;
     for (let i = 0; i < 60; i++) {
       const r = await callAdmin(
-        `https://admin.zeron.sh/api/prs/zeronsh/zeron/42/reviews/${started.id}`,
+        `https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/42/reviews/${started.id}`,
         { headers: authHeaders() },
         customEnv
       );
@@ -3020,11 +3020,11 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       sandboxes: { id: string; deleted: boolean; env: Record<string, string> }[];
       calls: { method: string; path: string; sandboxId?: string; body?: { command?: string } }[];
     };
-    const reviewSandboxes = boatState.sandboxes.filter((s) => s.env?.ZERON_REVIEW_ID === started.id);
+    const reviewSandboxes = boatState.sandboxes.filter((s) => s.env?.PACIFIC_REVIEW_ID === started.id);
     expect(reviewSandboxes).toHaveLength(2);
 
-    const prExecVm = reviewSandboxes.find((s) => s.env?.ZERON_SANDBOX_ROLE === "pr_exec");
-    const egressVm = reviewSandboxes.find((s) => s.env?.ZERON_SANDBOX_ROLE === "model_egress");
+    const prExecVm = reviewSandboxes.find((s) => s.env?.PACIFIC_SANDBOX_ROLE === "pr_exec");
+    const egressVm = reviewSandboxes.find((s) => s.env?.PACIFIC_SANDBOX_ROLE === "model_egress");
     expect(prExecVm).toBeTruthy();
     expect(egressVm).toBeTruthy();
     expect(prExecVm!.id).not.toBe(egressVm!.id);
@@ -3060,7 +3060,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const now = Date.now();
     await env.ERRORS_DB.prepare(
       `INSERT INTO admin_pr_reviews (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider, use_boat_vm, triggered_by_user_id, triggered_by_email, started_at, created_at)
-       VALUES (?, 'zeronsh/zeron', 42, 'head222222222222222222222222222222222222', 'base111111111111111111111111111111111111', 'running', 'analyzing', 'quick', 'gpt-6.2-sol', 'openai_api', 1, 'u1', 'alice@zeron.sh', ?, ?)`
+       VALUES (?, 'rika-labs/pacific', 42, 'head222222222222222222222222222222222222', 'base111111111111111111111111111111111111', 'running', 'analyzing', 'quick', 'gpt-6.2-sol', 'openai_api', 1, 'u1', 'alice@pacific.rikalabs.sh', ?, ?)`
     )
       .bind(reviewId, now, now)
       .run();
@@ -3085,7 +3085,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       };
       const runtimeState = {
         reviewId,
-        repo: "zeronsh/zeron",
+        repo: "rika-labs/pacific",
         prNumber: 42,
         headSha: "head222222222222222222222222222222222222",
         baseSha: "base111111111111111111111111111111111111",
@@ -3162,7 +3162,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const d1RetryId = "rev_d1_retry_test";
     await env.ERRORS_DB.prepare(
       `INSERT INTO admin_pr_reviews (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider, use_boat_vm, triggered_by_user_id, triggered_by_email, started_at, created_at)
-       VALUES (?, 'zeronsh/zeron', 42, 'head222222222222222222222222222222222222', 'base111111111111111111111111111111111111', 'running', 'analyzing', 'quick', 'gpt-6.2-sol', 'openai_api', 0, 'u1', 'alice@zeron.sh', ?, ?)`
+       VALUES (?, 'rika-labs/pacific', 42, 'head222222222222222222222222222222222222', 'base111111111111111111111111111111111111', 'running', 'analyzing', 'quick', 'gpt-6.2-sol', 'openai_api', 0, 'u1', 'alice@pacific.rikalabs.sh', ?, ?)`
     )
       .bind(d1RetryId, now, now)
       .run();
@@ -3176,7 +3176,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         "current",
         {
           reviewId: d1RetryId,
-          repo: "zeronsh/zeron",
+          repo: "rika-labs/pacific",
           prNumber: 42,
           headSha: "head222222222222222222222222222222222222",
           baseSha: "base111111111111111111111111111111111111",
@@ -3233,7 +3233,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const cancelRaceId = "rev_cancel_race_test";
     await env.ERRORS_DB.prepare(
       `INSERT INTO admin_pr_reviews (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider, use_boat_vm, triggered_by_user_id, triggered_by_email, started_at, created_at)
-       VALUES (?, 'zeronsh/zeron', 42, '', '', 'running', 'scoping', 'quick', 'gpt-6.2-sol', 'openai_api', 0, 'u1', 'alice@zeron.sh', ?, ?)`
+       VALUES (?, 'rika-labs/pacific', 42, '', '', 'running', 'scoping', 'quick', 'gpt-6.2-sol', 'openai_api', 0, 'u1', 'alice@pacific.rikalabs.sh', ?, ?)`
     )
       .bind(cancelRaceId, now, now)
       .run();
@@ -3249,7 +3249,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         "payload",
         {
           reviewId: cancelRaceId,
-          repo: "zeronsh/zeron",
+          repo: "rika-labs/pacific",
           prNumber: 42,
           mode: "quick",
           model: "gpt-6.2-sol",
@@ -3259,9 +3259,9 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
           boatMachine: "small",
           autoPostReviews: false,
           customInstructions: "",
-          adminOrigin: "https://admin.zeron.sh",
+          adminOrigin: "https://admin.pacific.rikalabs.sh",
           triggeredByUserId: "u1",
-          triggeredByEmail: "alice@zeron.sh"
+          triggeredByEmail: "alice@pacific.rikalabs.sh"
         },
         now
       );
@@ -3282,7 +3282,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         "current",
         {
           reviewId: cancelRaceId,
-          repo: "zeronsh/zeron",
+          repo: "rika-labs/pacific",
           prNumber: 42,
           headSha: "",
           baseSha: "",
@@ -3343,7 +3343,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const claimRaceId = "rev_claim_race_test";
     await env.ERRORS_DB.prepare(
       `INSERT INTO admin_pr_reviews (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider, use_boat_vm, triggered_by_user_id, triggered_by_email, started_at, created_at)
-       VALUES (?, 'zeronsh/zeron', 42, '', '', 'running', 'scoping', 'quick', 'gpt-6.2-sol', 'openai_api', 0, 'u1', 'alice@zeron.sh', ?, ?)`
+       VALUES (?, 'rika-labs/pacific', 42, '', '', 'running', 'scoping', 'quick', 'gpt-6.2-sol', 'openai_api', 0, 'u1', 'alice@pacific.rikalabs.sh', ?, ?)`
     )
       .bind(claimRaceId, now, now)
       .run();
@@ -3360,7 +3360,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         "payload",
         {
           reviewId: claimRaceId,
-          repo: "zeronsh/zeron",
+          repo: "rika-labs/pacific",
           prNumber: 42,
           mode: "quick",
           model: "gpt-6.2-sol",
@@ -3370,9 +3370,9 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
           boatMachine: "small",
           autoPostReviews: false,
           customInstructions: "",
-          adminOrigin: "https://admin.zeron.sh",
+          adminOrigin: "https://admin.pacific.rikalabs.sh",
           triggeredByUserId: "u1",
-          triggeredByEmail: "alice@zeron.sh"
+          triggeredByEmail: "alice@pacific.rikalabs.sh"
         },
         now
       );
@@ -3393,7 +3393,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         "current",
         {
           reviewId: claimRaceId,
-          repo: "zeronsh/zeron",
+          repo: "rika-labs/pacific",
           prNumber: 42,
           headSha: "",
           baseSha: "",
@@ -3458,7 +3458,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // [f_2] listPullRequestFilesChecked MUST fail closed when page 2 errors (never returning page-1 prefix)
     await fetch("https://api.github.com/__fail_pr42_page2", { method: "POST" });
-    const partialRes = await listPullRequestFilesChecked("gh_tok", "zeronsh/zeron", 42, 10, 150);
+    const partialRes = await listPullRequestFilesChecked("gh_tok", "rika-labs/pacific", 42, 10, 150);
     expect(partialRes.ok).toBe(false);
     if (!partialRes.ok) {
       expect(partialRes.error).toContain("page 2");
@@ -3466,7 +3466,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     await fetch("https://api.github.com/__reset", { method: "POST" });
 
     // [f_2] listPullRequestFilesChecked also fails closed when expectedCount mismatches returned length
-    const mismatchRes = await listPullRequestFilesChecked("gh_tok", "zeronsh/zeron", 42, 10, 99);
+    const mismatchRes = await listPullRequestFilesChecked("gh_tok", "rika-labs/pacific", 42, 10, 99);
     expect(mismatchRes.ok).toBe(false);
     if (!mismatchRes.ok) {
       expect(mismatchRes.error).toContain("Incomplete");
@@ -3507,7 +3507,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // [f_11] E2E rebase carry refuses when file mode changes from 100644 -> 100755 despite identical text patch!
     await callAdmin(
-      "https://admin.zeron.sh/api/connections/chatgpt/api-key",
+      "https://admin.pacific.rikalabs.sh/api/connections/chatgpt/api-key",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -3516,7 +3516,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       customEnv
     );
     const rev74Trigger = await callAdmin(
-      "https://admin.zeron.sh/api/prs/zeronsh/zeron/74/reviews",
+      "https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/74/reviews",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -3528,7 +3528,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const { review: rev74Start } = (await rev74Trigger.json()) as { review: { id: string } };
     for (let i = 0; i < 60; i++) {
       const r = await callAdmin(
-        `https://admin.zeron.sh/api/prs/zeronsh/zeron/74/reviews/${rev74Start.id}`,
+        `https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/74/reviews/${rev74Start.id}`,
         { headers: authHeaders() },
         customEnv
       );
@@ -3542,7 +3542,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       body: JSON.stringify({ mode: "rebased_mode_changed" })
     });
     const modeCarry = await mcpCall(customEnv, "carry_pr_review", {
-      repo: "zeronsh/zeron",
+      repo: "rika-labs/pacific",
       prNumber: 74,
       autoPostReviews: false
     });
@@ -3556,7 +3556,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     await env.ERRORS_DB.prepare(
       `INSERT INTO admin_pull_requests
          (repo, pr_number, title, state, draft, author_login, head_ref, head_sha, base_ref, base_sha, additions, deletions, changed_files, html_url, latest_review_id, latest_score, latest_grade, open_p0_count, open_p1_count, open_p2_count, created_at, updated_at, synced_at)
-       VALUES ('zeronsh/zeron', 42, 'PR 42', 'open', 0, 'alice', 'feat/x', 'head_B', 'main', 'base1', 10, 2, 2, 'https://github.com/zeronsh/zeron/pull/42', 'rev_newer_B', 3, 'C+', 0, 1, 0, ?, ?, ?)
+       VALUES ('rika-labs/pacific', 42, 'PR 42', 'open', 0, 'alice', 'feat/x', 'head_B', 'main', 'base1', 10, 2, 2, 'https://github.com/rika-labs/pacific/pull/42', 'rev_newer_B', 3, 'C+', 0, 1, 0, ?, ?, ?)
        ON CONFLICT(repo, pr_number) DO UPDATE SET head_sha = 'head_B', latest_review_id = 'rev_newer_B', latest_score = 3, latest_grade = 'C+', open_p1_count = 1`
     )
       .bind(now, now, now)
@@ -3564,11 +3564,11 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     await env.ERRORS_DB.batch([
       env.ERRORS_DB.prepare(
         `INSERT INTO admin_pr_reviews (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider, use_boat_vm, score, grade, triggered_by_user_id, triggered_by_email, started_at, completed_at, created_at)
-         VALUES ('rev_newer_B', 'zeronsh/zeron', 42, 'head_B', 'base1', 'completed', 'completed', 'deep', 'gpt-6.2-sol', 'openai_api', 0, 3, 'C+', 'u1', 'alice@zeron.sh', ?, ?, ?)`
+         VALUES ('rev_newer_B', 'rika-labs/pacific', 42, 'head_B', 'base1', 'completed', 'completed', 'deep', 'gpt-6.2-sol', 'openai_api', 0, 3, 'C+', 'u1', 'alice@pacific.rikalabs.sh', ?, ?, ?)`
       ).bind(now, now + 5000, now),
       env.ERRORS_DB.prepare(
         `INSERT INTO admin_pr_reviews (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider, use_boat_vm, triggered_by_user_id, triggered_by_email, started_at, created_at)
-         VALUES ('rev_stale_A', 'zeronsh/zeron', 42, 'head_A', 'base1', 'running', 'posting', 'deep', 'gpt-6.2-sol', 'openai_api', 0, 'u1', 'alice@zeron.sh', ?, ?)`
+         VALUES ('rev_stale_A', 'rika-labs/pacific', 42, 'head_A', 'base1', 'running', 'posting', 'deep', 'gpt-6.2-sol', 'openai_api', 0, 'u1', 'alice@pacific.rikalabs.sh', ?, ?)`
       ).bind(now - 10_000, now - 10_000)
     ]);
 
@@ -3579,7 +3579,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         "current",
         {
           reviewId: "rev_stale_A",
-          repo: "zeronsh/zeron",
+          repo: "rika-labs/pacific",
           prNumber: 42,
           headSha: "head_A",
           baseSha: "base1",
@@ -3650,7 +3650,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     expect(staleRevRow?.grade).toBe("A+");
 
     const prLedgerAfter = await env.ERRORS_DB.prepare(
-      "SELECT latest_review_id, latest_grade, open_p1_count, total_review_tokens FROM admin_pull_requests WHERE repo = 'zeronsh/zeron' AND pr_number = 42"
+      "SELECT latest_review_id, latest_grade, open_p1_count, total_review_tokens FROM admin_pull_requests WHERE repo = 'rika-labs/pacific' AND pr_number = 42"
     ).first<{ latest_review_id: string; latest_grade: string; open_p1_count: number; total_review_tokens: number }>();
     // Latest summary stays pinned to rev_newer_B (C+, 1 P1), while usage rollup includes rev_stale_A!
     expect(prLedgerAfter?.latest_review_id).toBe("rev_newer_B");
@@ -3662,18 +3662,18 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     await fetch("https://api.github.com/__reset", { method: "POST" });
     // Pre-seed an already-posted GitHub review carrying our marker (simulates crash right after GitHub accepted POST)
     const reconcileId = "rev_reconcile_post_1";
-    await fetch("https://api.github.com/repos/zeronsh/zeron/pulls/42/reviews", {
+    await fetch("https://api.github.com/repos/rika-labs/pacific/pulls/42/reviews", {
       method: "POST",
       headers: { authorization: "Bearer ghs_test_bot", "content-type": "application/json" },
       body: JSON.stringify({
-        body: `Existing review body\n<!-- zeron-review-id:${reconcileId} -->`,
+        body: `Existing review body\n<!-- pacific-review-id:${reconcileId} -->`,
         event: "COMMENT",
         commit_id: "head222222222222222222222222222222222222"
       })
     });
     await env.ERRORS_DB.prepare(
       `INSERT INTO admin_pr_reviews (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider, use_boat_vm, triggered_by_user_id, triggered_by_email, started_at, created_at)
-       VALUES (?, 'zeronsh/zeron', 42, 'head222222222222222222222222222222222222', 'base111111111111111111111111111111111111', 'running', 'posting', 'quick', 'gpt-6.2-sol', 'openai_api', 0, 'u1', 'alice@zeron.sh', ?, ?)`
+       VALUES (?, 'rika-labs/pacific', 42, 'head222222222222222222222222222222222222', 'base111111111111111111111111111111111111', 'running', 'posting', 'quick', 'gpt-6.2-sol', 'openai_api', 0, 'u1', 'alice@pacific.rikalabs.sh', ?, ?)`
     )
       .bind(reconcileId, now, now)
       .run();
@@ -3687,7 +3687,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         "payload",
         {
           reviewId: reconcileId,
-          repo: "zeronsh/zeron",
+          repo: "rika-labs/pacific",
           prNumber: 42,
           mode: "quick",
           model: "gpt-6.2-sol",
@@ -3697,9 +3697,9 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
           boatMachine: "small",
           autoPostReviews: true,
           customInstructions: "",
-          adminOrigin: "https://admin.zeron.sh",
+          adminOrigin: "https://admin.pacific.rikalabs.sh",
           triggeredByUserId: "u1",
-          triggeredByEmail: "alice@zeron.sh"
+          triggeredByEmail: "alice@pacific.rikalabs.sh"
         },
         now
       );
@@ -3746,7 +3746,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         "current",
         {
           reviewId: reconcileId,
-          repo: "zeronsh/zeron",
+          repo: "rika-labs/pacific",
           prNumber: 42,
           headSha: "head222222222222222222222222222222222222",
           baseSha: "base111111111111111111111111111111111111",
@@ -3803,14 +3803,14 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     };
     // Only the 1 pre-seeded POST exists — zero duplicate POST from resumed posting stage!
     expect(
-      ghAfterRec.calls.filter((c) => c.method === "POST" && c.path === "/repos/zeronsh/zeron/pulls/42/reviews")
+      ghAfterRec.calls.filter((c) => c.method === "POST" && c.path === "/repos/rika-labs/pacific/pulls/42/reviews")
     ).toHaveLength(1);
 
     // [f_14] Cancel while awaiting write token prevents GitHub POST completely
     const cancelPostId = "rev_cancel_before_post_1";
     await env.ERRORS_DB.prepare(
       `INSERT INTO admin_pr_reviews (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider, use_boat_vm, triggered_by_user_id, triggered_by_email, started_at, created_at)
-       VALUES (?, 'zeronsh/zeron', 42, 'head222222222222222222222222222222222222', 'base111111111111111111111111111111111111', 'running', 'posting', 'quick', 'gpt-6.2-sol', 'openai_api', 0, 'u1', 'alice@zeron.sh', ?, ?)`
+       VALUES (?, 'rika-labs/pacific', 42, 'head222222222222222222222222222222222222', 'base111111111111111111111111111111111111', 'running', 'posting', 'quick', 'gpt-6.2-sol', 'openai_api', 0, 'u1', 'alice@pacific.rikalabs.sh', ?, ?)`
     )
       .bind(cancelPostId, now, now)
       .run();
@@ -3825,7 +3825,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         "payload",
         {
           reviewId: cancelPostId,
-          repo: "zeronsh/zeron",
+          repo: "rika-labs/pacific",
           prNumber: 42,
           mode: "quick",
           model: "gpt-6.2-sol",
@@ -3835,9 +3835,9 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
           boatMachine: "small",
           autoPostReviews: true,
           customInstructions: "",
-          adminOrigin: "https://admin.zeron.sh",
+          adminOrigin: "https://admin.pacific.rikalabs.sh",
           triggeredByUserId: "u1",
-          triggeredByEmail: "alice@zeron.sh"
+          triggeredByEmail: "alice@pacific.rikalabs.sh"
         },
         now
       );
@@ -3883,7 +3883,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         "current",
         {
           reviewId: cancelPostId,
-          repo: "zeronsh/zeron",
+          repo: "rika-labs/pacific",
           prNumber: 42,
           headSha: "head222222222222222222222222222222222222",
           baseSha: "base111111111111111111111111111111111111",
@@ -3943,7 +3943,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     };
     // Still only the 1 pre-seeded POST from the reconciliation test — ZERO POST dispatched after cancel!
     expect(
-      ghAfterCancelPost.calls.filter((c) => c.method === "POST" && c.path === "/repos/zeronsh/zeron/pulls/42/reviews")
+      ghAfterCancelPost.calls.filter((c) => c.method === "POST" && c.path === "/repos/rika-labs/pacific/pulls/42/reviews")
     ).toHaveLength(1);
 
     // [f_3] Verify search_code tool returns pinned PR head/base source lines and NEVER default-branch search fragments!
@@ -3962,7 +3962,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       // Use Boat egress queue to inspect tool output sent back to the model when it invokes search_code
       const stateObj = {
         reviewId: searchPinId,
-        repo: "zeronsh/zeron",
+        repo: "rika-labs/pacific",
         prNumber: 42,
         headSha: "head222222222222222222222222222222222222",
         baseSha: "base111111111111111111111111111111111111",
@@ -4053,7 +4053,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       const runner = doObj.createStageAgentRunner(
         {
           reviewId: searchPinId,
-          repo: "zeronsh/zeron",
+          repo: "rika-labs/pacific",
           prNumber: 42,
           mode: "deep",
           model: "gpt-6.2-sol",
@@ -4063,9 +4063,9 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
           boatMachine: "small",
           autoPostReviews: false,
           customInstructions: "",
-          adminOrigin: "https://admin.zeron.sh",
+          adminOrigin: "https://admin.pacific.rikalabs.sh",
           triggeredByUserId: "u1",
-          triggeredByEmail: "alice@zeron.sh"
+          triggeredByEmail: "alice@pacific.rikalabs.sh"
         },
         stateObj,
         { ...cpObj, preferBoatEgress: true },
@@ -4108,9 +4108,9 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const now = Date.now();
 
     // [f_1] Never fall back to another admin's personal GitHub token for automated writes (`permissions: "write"`),
-    // while keeping read-only fallback on verified external repos without Zeron Bot installed.
+    // while keeping read-only fallback on verified external repos without Pacific Bot installed.
     const savePat = await callAdmin(
-      "https://admin.zeron.sh/api/connections/github/pat",
+      "https://admin.pacific.rikalabs.sh/api/connections/github/pat",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -4120,11 +4120,11 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     );
     expect(savePat.status).toBe(200);
     const verifyRes = await callAdmin(
-      "https://admin.zeron.sh/api/settings",
+      "https://admin.pacific.rikalabs.sh/api/settings",
       {
         method: "PATCH",
         headers: authHeaders({ "content-type": "application/json" }),
-        body: JSON.stringify({ syncedRepos: ["zeronsh/zeron", "alice-gh/no-bot-app"] })
+        body: JSON.stringify({ syncedRepos: ["rika-labs/pacific", "alice-gh/no-bot-app"] })
       },
       customEnv
     );
@@ -4137,7 +4137,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const writeTok = await getBotTokenForRepo(customEnv, { repo: "alice-gh/no-bot-app", permissions: "write" });
     expect(writeTok.ok).toBe(false);
     if (!writeTok.ok) {
-      expect(writeTok.error).toContain("Zeron Bot GitHub App");
+      expect(writeTok.error).toContain("Pacific Bot GitHub App");
     }
 
     // [f_9] Reject dot segments, percent-encoded traversal, backslashes, and query/fragment injection
@@ -4157,8 +4157,8 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     ];
     for (const bad of badPaths) {
       expect(sanitizeRepoRelativePath(bad, { allowEmpty: false })).toBeNull();
-      expect(await fetchRepoFileContent("ghs_bot_read", "zeronsh/zeron", bad, "head222222222222222222222222222222222222")).toBeUndefined();
-      expect(await listRepoDirectory("ghs_bot_read", "zeronsh/zeron", bad, "head222222222222222222222222222222222222")).toBeUndefined();
+      expect(await fetchRepoFileContent("ghs_bot_read", "rika-labs/pacific", bad, "head222222222222222222222222222222222222")).toBeUndefined();
+      expect(await listRepoDirectory("ghs_bot_read", "rika-labs/pacific", bad, "head222222222222222222222222222222222222")).toBeUndefined();
     }
     const ghAfterBadPaths = (await (await fetch("https://api.github.com/__state")).json()) as {
       calls: { method: string; path: string }[];
@@ -4168,7 +4168,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     // Valid repo-relative path at pinned SHA succeeds cleanly
     const goodContent = await fetchRepoFileContent(
       "ghs_bot_read",
-      "zeronsh/zeron",
+      "rika-labs/pacific",
       "edge/src/auth.ts",
       "head222222222222222222222222222222222222"
     );
@@ -4177,11 +4177,11 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     // [f_6] Partial PATCH on admin_settings updates ONLY explicitly supplied fields so an unrelated
     // save (e.g. syncedRepos waiting on GitHub verification) CANNOT flip autoPostReviews back on!
     const enableRes = await callAdmin(
-      "https://admin.zeron.sh/api/settings",
+      "https://admin.pacific.rikalabs.sh/api/settings",
       {
         method: "PATCH",
         headers: authHeaders({ "content-type": "application/json" }),
-        body: JSON.stringify({ autoPostReviews: true, syncedRepos: ["zeronsh/zeron"] })
+        body: JSON.stringify({ autoPostReviews: true, syncedRepos: ["rika-labs/pacific"] })
       },
       customEnv
     );
@@ -4190,10 +4190,10 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const { saveAdminSettings, loadAdminSettings } = await import("../../src/admin-settings");
     // Simulate Admin A starting a syncedRepos-only save (which awaits GitHub ownership verification)
     // while Admin B concurrently disables autoPostReviews.
-    const actorA = { via: "token" as const, userId: "admin-token", email: "alice@zeron.sh", name: "Alice" };
-    const actorB = { via: "token" as const, userId: "usr_admin_2", email: "bob@zeron.sh", name: "Bob" };
+    const actorA = { via: "token" as const, userId: "admin-token", email: "alice@pacific.rikalabs.sh", name: "Alice" };
+    const actorB = { via: "token" as const, userId: "usr_admin_2", email: "bob@pacific.rikalabs.sh", name: "Bob" };
     const [resA, resB] = await Promise.all([
-      saveAdminSettings(customEnv, { syncedRepos: ["zeronsh/zeron", "alice-gh/no-bot-app"] }, actorA),
+      saveAdminSettings(customEnv, { syncedRepos: ["rika-labs/pacific", "alice-gh/no-bot-app"] }, actorA),
       saveAdminSettings(customEnv, { autoPostReviews: false }, actorB)
     ]);
     expect(resA.syncedRepos).toContain("alice-gh/no-bot-app");
@@ -4207,7 +4207,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     let dispatchCount = 0;
     let canceledMidFlight = false;
     await expect(
-      submitGitHubPullReview("ghs_bot_write_token", "zeronsh/zeron", 42, {
+      submitGitHubPullReview("ghs_bot_write_token", "rika-labs/pacific", 42, {
         commitId: "head222222222222222222222222222222222222",
         body: "force-422-fallback cancel check",
         event: "REQUEST_CHANGES",
@@ -4225,7 +4225,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       calls: { method: string; path: string }[];
     };
     expect(
-      ghAfterCancel422.calls.filter((c) => c.method === "POST" && c.path === "/repos/zeronsh/zeron/pulls/42/reviews")
+      ghAfterCancel422.calls.filter((c) => c.method === "POST" && c.path === "/repos/rika-labs/pacific/pulls/42/reviews")
     ).toHaveLength(1);
 
     // [f_4] Capped GitHub review history scan returns incomplete: true instead of falsely proving absence,
@@ -4238,9 +4238,9 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     });
     const cappedRes = await findGitHubPullReviewByMarker(
       "ghs_bot_write_token",
-      "zeronsh/zeron",
+      "rika-labs/pacific",
       42,
-      "<!-- zeron-review-id:rev_beyond_page_10 -->"
+      "<!-- pacific-review-id:rev_beyond_page_10 -->"
     );
     expect(cappedRes.ok).toBe(true);
     if (cappedRes.ok) {
@@ -4251,7 +4251,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const cappedReviewId = "rev_capped_scan_nodup";
     await env.ERRORS_DB.prepare(
       `INSERT INTO admin_pr_reviews (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider, use_boat_vm, triggered_by_user_id, triggered_by_email, started_at, created_at)
-       VALUES (?, 'zeronsh/zeron', 42, 'head222222222222222222222222222222222222', 'base111111111111111111111111111111111111', 'running', 'posting', 'deep', 'gpt-6.2-sol', 'openai_api', 0, 'u1', 'alice@zeron.sh', ?, ?)`
+       VALUES (?, 'rika-labs/pacific', 42, 'head222222222222222222222222222222222222', 'base111111111111111111111111111111111111', 'running', 'posting', 'deep', 'gpt-6.2-sol', 'openai_api', 0, 'u1', 'alice@pacific.rikalabs.sh', ?, ?)`
     )
       .bind(cappedReviewId, now, now)
       .run();
@@ -4265,7 +4265,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         "payload",
         {
           reviewId: cappedReviewId,
-          repo: "zeronsh/zeron",
+          repo: "rika-labs/pacific",
           prNumber: 42,
           mode: "deep",
           model: "gpt-6.2-sol",
@@ -4275,9 +4275,9 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
           boatMachine: "small",
           autoPostReviews: true,
           customInstructions: "",
-          adminOrigin: "https://admin.zeron.sh",
+          adminOrigin: "https://admin.pacific.rikalabs.sh",
           triggeredByUserId: "u1",
-          triggeredByEmail: "alice@zeron.sh"
+          triggeredByEmail: "alice@pacific.rikalabs.sh"
         },
         now
       );
@@ -4319,7 +4319,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         "current",
         {
           reviewId: cappedReviewId,
-          repo: "zeronsh/zeron",
+          repo: "rika-labs/pacific",
           prNumber: 42,
           headSha: "head222222222222222222222222222222222222",
           baseSha: "base111111111111111111111111111111111111",
@@ -4375,7 +4375,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       calls: { method: string; path: string }[];
     };
     expect(
-      ghAfterCapped.calls.filter((c) => c.method === "POST" && c.path === "/repos/zeronsh/zeron/pulls/42/reviews")
+      ghAfterCapped.calls.filter((c) => c.method === "POST" && c.path === "/repos/rika-labs/pacific/pulls/42/reviews")
     ).toHaveLength(0);
 
     // [f_12] Skip GitHub auto-post when PR revision moved between scoping and posting (while still
@@ -4384,7 +4384,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const movedReviewId = "rev_moved_skip_post";
     await env.ERRORS_DB.prepare(
       `INSERT INTO admin_pr_reviews (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider, use_boat_vm, triggered_by_user_id, triggered_by_email, started_at, created_at)
-       VALUES (?, 'zeronsh/zeron', 42, 'stale_head_before_fix_000000000000000000', 'base111111111111111111111111111111111111', 'running', 'posting', 'deep', 'gpt-6.2-sol', 'openai_api', 0, 'u1', 'alice@zeron.sh', ?, ?)`
+       VALUES (?, 'rika-labs/pacific', 42, 'stale_head_before_fix_000000000000000000', 'base111111111111111111111111111111111111', 'running', 'posting', 'deep', 'gpt-6.2-sol', 'openai_api', 0, 'u1', 'alice@pacific.rikalabs.sh', ?, ?)`
     )
       .bind(movedReviewId, now, now)
       .run();
@@ -4398,7 +4398,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         "payload",
         {
           reviewId: movedReviewId,
-          repo: "zeronsh/zeron",
+          repo: "rika-labs/pacific",
           prNumber: 42,
           mode: "deep",
           model: "gpt-6.2-sol",
@@ -4408,9 +4408,9 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
           boatMachine: "small",
           autoPostReviews: true,
           customInstructions: "",
-          adminOrigin: "https://admin.zeron.sh",
+          adminOrigin: "https://admin.pacific.rikalabs.sh",
           triggeredByUserId: "u1",
-          triggeredByEmail: "alice@zeron.sh"
+          triggeredByEmail: "alice@pacific.rikalabs.sh"
         },
         now
       );
@@ -4465,7 +4465,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         "current",
         {
           reviewId: movedReviewId,
-          repo: "zeronsh/zeron",
+          repo: "rika-labs/pacific",
           prNumber: 42,
           headSha: "stale_head_before_fix_000000000000000000",
           baseSha: "base111111111111111111111111111111111111",
@@ -4521,7 +4521,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       calls: { method: string; path: string }[];
     };
     expect(
-      ghAfterMoved.calls.filter((c) => c.method === "POST" && c.path === "/repos/zeronsh/zeron/pulls/42/reviews")
+      ghAfterMoved.calls.filter((c) => c.method === "POST" && c.path === "/repos/rika-labs/pacific/pulls/42/reviews")
     ).toHaveLength(0);
 
     // [f_2] Terminal D1 promotion MUST match BOTH head_sha AND base_sha:
@@ -4530,7 +4530,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     await env.ERRORS_DB.prepare(
       `INSERT INTO admin_pull_requests
          (repo, pr_number, title, state, draft, author_login, head_ref, head_sha, base_ref, base_sha, additions, deletions, changed_files, html_url, latest_review_id, latest_score, latest_grade, open_p0_count, open_p1_count, open_p2_count, created_at, updated_at, synced_at)
-       VALUES ('zeronsh/zeron', 42, 'PR 42', 'open', 0, 'alice', 'feat/x', 'head_same_H', 'main', 'base_new_Y', 10, 2, 2, 'https://github.com/zeronsh/zeron/pull/42', 'rev_base_Y', 3, 'C+', 0, 1, 0, ?, ?, ?)
+       VALUES ('rika-labs/pacific', 42, 'PR 42', 'open', 0, 'alice', 'feat/x', 'head_same_H', 'main', 'base_new_Y', 10, 2, 2, 'https://github.com/rika-labs/pacific/pull/42', 'rev_base_Y', 3, 'C+', 0, 1, 0, ?, ?, ?)
        ON CONFLICT(repo, pr_number) DO UPDATE SET head_sha = 'head_same_H', base_sha = 'base_new_Y', latest_review_id = 'rev_base_Y', latest_score = 3, latest_grade = 'C+', open_p1_count = 1`
     )
       .bind(now, now, now)
@@ -4538,11 +4538,11 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     await env.ERRORS_DB.batch([
       env.ERRORS_DB.prepare(
         `INSERT INTO admin_pr_reviews (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider, use_boat_vm, score, grade, triggered_by_user_id, triggered_by_email, started_at, completed_at, created_at)
-         VALUES ('rev_base_Y', 'zeronsh/zeron', 42, 'head_same_H', 'base_new_Y', 'completed', 'completed', 'deep', 'gpt-6.2-sol', 'openai_api', 0, 3, 'C+', 'u1', 'alice@zeron.sh', ?, ?, ?)`
+         VALUES ('rev_base_Y', 'rika-labs/pacific', 42, 'head_same_H', 'base_new_Y', 'completed', 'completed', 'deep', 'gpt-6.2-sol', 'openai_api', 0, 3, 'C+', 'u1', 'alice@pacific.rikalabs.sh', ?, ?, ?)`
       ).bind(now, now + 1000, now),
       env.ERRORS_DB.prepare(
         `INSERT INTO admin_pr_reviews (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider, use_boat_vm, triggered_by_user_id, triggered_by_email, started_at, created_at)
-         VALUES ('rev_base_X_late', 'zeronsh/zeron', 42, 'head_same_H', 'base_old_X', 'running', 'posting', 'deep', 'gpt-6.2-sol', 'openai_api', 0, 'u1', 'alice@zeron.sh', ?, ?)`
+         VALUES ('rev_base_X_late', 'rika-labs/pacific', 42, 'head_same_H', 'base_old_X', 'running', 'posting', 'deep', 'gpt-6.2-sol', 'openai_api', 0, 'u1', 'alice@pacific.rikalabs.sh', ?, ?)`
       ).bind(now - 5000, now - 5000)
     ]);
     const baseStub = customEnv.PR_REVIEWERS!.get(customEnv.PR_REVIEWERS!.idFromName("rev/rev_base_X_late"));
@@ -4552,7 +4552,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         "current",
         {
           reviewId: "rev_base_X_late",
-          repo: "zeronsh/zeron",
+          repo: "rika-labs/pacific",
           prNumber: 42,
           headSha: "head_same_H",
           baseSha: "base_old_X",
@@ -4617,7 +4617,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const alarmRan = await runDurableObjectAlarm(baseStub);
     expect(alarmRan).toBe(true);
     const prAfterOldBase = await env.ERRORS_DB.prepare(
-      "SELECT latest_review_id, latest_grade, open_p1_count FROM admin_pull_requests WHERE repo = 'zeronsh/zeron' AND pr_number = 42"
+      "SELECT latest_review_id, latest_grade, open_p1_count FROM admin_pull_requests WHERE repo = 'rika-labs/pacific' AND pr_number = 42"
     ).first<{ latest_review_id: string; latest_grade: string; open_p1_count: number }>();
     expect(prAfterOldBase?.latest_review_id).toBe("rev_base_Y");
     expect(prAfterOldBase?.latest_grade).toBe("C+");
@@ -4634,7 +4634,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const retryCapId = "rev_d1_past_cap_recovery";
     await env.ERRORS_DB.prepare(
       `INSERT INTO admin_pr_reviews (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider, use_boat_vm, triggered_by_user_id, triggered_by_email, started_at, created_at)
-       VALUES (?, 'zeronsh/zeron', 42, 'head_same_H', 'base_new_Y', 'running', 'posting', 'deep', 'gpt-6.2-sol', 'openai_api', 0, 'u1', 'alice@zeron.sh', ?, ?)`
+       VALUES (?, 'rika-labs/pacific', 42, 'head_same_H', 'base_new_Y', 'running', 'posting', 'deep', 'gpt-6.2-sol', 'openai_api', 0, 'u1', 'alice@pacific.rikalabs.sh', ?, ?)`
     )
       .bind(retryCapId, now, now)
       .run();
@@ -4648,7 +4648,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         "current",
         {
           reviewId: retryCapId,
-          repo: "zeronsh/zeron",
+          repo: "rika-labs/pacific",
           prNumber: 42,
           headSha: "head_same_H",
           baseSha: "base_new_Y",
@@ -4753,7 +4753,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const { computeCompareRebaseSignature } = await import("../../src/pr-review-rebase");
     const origSig = await computeCompareRebaseSignature(
       "ghs_bot_read",
-      "zeronsh/zeron",
+      "rika-labs/pacific",
       "base740000000000000000000000000000000000",
       "385cc92c11111111111111111111111111111111"
     );
@@ -4761,7 +4761,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       env.ERRORS_DB.prepare(
         `INSERT INTO admin_pull_requests
            (repo, pr_number, title, state, draft, author_login, head_ref, head_sha, base_ref, base_sha, additions, deletions, changed_files, html_url, created_at, updated_at, synced_at)
-         VALUES ('zeronsh/zeron', 74, 'PR 74', 'open', 0, 'alice', 'wip/s1a', 'a029e9fd22222222222222222222222222222222', 'main', 'base74rebased000000000000000000000000000', 6, 2, 2, 'https://github.com/zeronsh/zeron/pull/74', ?, ?, ?)
+         VALUES ('rika-labs/pacific', 74, 'PR 74', 'open', 0, 'alice', 'wip/s1a', 'a029e9fd22222222222222222222222222222222', 'main', 'base74rebased000000000000000000000000000', 6, 2, 2, 'https://github.com/rika-labs/pacific/pull/74', ?, ?, ?)
          ON CONFLICT(repo, pr_number) DO UPDATE SET head_sha = 'a029e9fd22222222222222222222222222222222', base_sha = 'base74rebased000000000000000000000000000'`
       ).bind(now, now, now),
       env.ERRORS_DB.prepare(
@@ -4771,11 +4771,11 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
             use_boat_vm, boat_vm_status, boat_logs_json, summary, pr_impact, score, grade, penalty,
             findings_json, dropped_findings_json, resolved_json, steps_json,
             triggered_by_user_id, triggered_by_email, created_at, started_at, completed_at)
-         VALUES ('rev_pr74_orig', 'zeronsh/zeron', 74, '385cc92c11111111111111111111111111111111', 'base740000000000000000000000000000000000',
+         VALUES ('rev_pr74_orig', 'rika-labs/pacific', 74, '385cc92c11111111111111111111111111111111', 'base740000000000000000000000000000000000',
                  'completed', 'completed', 'deep', 'gpt-6.2-sol', 'openai_api',
                  'low', '[]', '{"requestedMode":"deep","effectiveMode":"deep","autoEscalated":false,"escalationReasons":[],"triggeredSpecialists":[],"specialistsRun":[],"skippedSpecialists":[],"verifierRan":true}',
                  ?, ?, 0, 'unused', '[]', 'Orig summary', 'low', 5, 'A+', 0,
-                 '[]', '[]', '[]', '[]', 'u1', 'alice@zeron.sh', ?, ?, ?)`
+                 '[]', '[]', '[]', '[]', 'u1', 'alice@pacific.rikalabs.sh', ?, ?, ?)`
       ).bind(origSig.diffPatchId, JSON.stringify(origSig.commitPatchIds), now - 5000, now - 5000, now - 4000)
     ]);
 
@@ -4794,7 +4794,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
               customEnv.ERRORS_DB!.prepare(
                 `INSERT INTO admin_pr_reviews
                    (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider, use_boat_vm, score, grade, triggered_by_user_id, triggered_by_email, started_at, completed_at, created_at)
-                 VALUES ('rev_pr74_newer_C', 'zeronsh/zeron', 74, 'head_newer_C_999999999999999999999999999', 'base74rebased000000000000000000000000000', 'completed', 'completed', 'deep', 'gpt-6.2-sol', 'openai_api', 0, 2, 'D', 'u1', 'alice@zeron.sh', ?, ?, ?)`
+                 VALUES ('rev_pr74_newer_C', 'rika-labs/pacific', 74, 'head_newer_C_999999999999999999999999999', 'base74rebased000000000000000000000000000', 'completed', 'completed', 'deep', 'gpt-6.2-sol', 'openai_api', 0, 2, 'D', 'u1', 'alice@pacific.rikalabs.sh', ?, ?, ?)`
               ).bind(now + 1000, now + 2000, now + 1000),
               customEnv.ERRORS_DB!.prepare(
                 `UPDATE admin_pull_requests
@@ -4803,7 +4803,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
                      latest_score = 2,
                      latest_grade = 'D',
                      open_p1_count = 2
-                 WHERE repo = 'zeronsh/zeron' AND pr_number = 74`
+                 WHERE repo = 'rika-labs/pacific' AND pr_number = 74`
               )
             ]);
           }
@@ -4815,15 +4815,15 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const carryRes = await tryCarryReviewAcrossRebaseService(
       racingCarryEnv,
       actorA,
-      "https://admin.zeron.sh",
-      { repo: "zeronsh/zeron", prNumber: 74, autoPostReviews: false },
+      "https://admin.pacific.rikalabs.sh",
+      { repo: "rika-labs/pacific", prNumber: 74, autoPostReviews: false },
       now
     );
     expect(carryRes.carried).toBe(true);
     expect(carryRaceInjected).toBe(true);
     // PR #74 MUST retain head_newer_C and rev_pr74_newer_C (D), NOT be regressed to a029e9fd / A+!
     const pr74After = await env.ERRORS_DB.prepare(
-      "SELECT head_sha, latest_review_id, latest_grade, open_p1_count FROM admin_pull_requests WHERE repo = 'zeronsh/zeron' AND pr_number = 74"
+      "SELECT head_sha, latest_review_id, latest_grade, open_p1_count FROM admin_pull_requests WHERE repo = 'rika-labs/pacific' AND pr_number = 74"
     ).first<{ head_sha: string; latest_review_id: string; latest_grade: string; open_p1_count: number }>();
     expect(pr74After?.head_sha).toBe("head_newer_C_999999999999999999999999999");
     expect(pr74After?.latest_review_id).toBe("rev_pr74_newer_C");
@@ -4834,14 +4834,14 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
   it("hardening v4: clears stale summary on sync revision change, prevents carry snapshot regression & duplicate carries, binds saved review submissions to repo/PR, fails closed on Vault outage/lost ownership, rechecks revision before 422 fallback, and resumes Boat cleanup past retry cap", async () => {
     const customEnv = makeEnv();
     const now = Date.now();
-    const actor = { via: "token" as const, userId: "usr_admin_1", email: "alice@zeron.sh", name: "Alice" };
+    const actor = { via: "token" as const, userId: "usr_admin_1", email: "alice@pacific.rikalabs.sh", name: "Alice" };
 
     // [f_4] Syncing a PR whose head_sha or base_sha changes MUST atomically clear latest_review_id,
     // latest_score, latest_grade, and open_p*_count while preserving historical reviews & lifetime totals!
     await env.ERRORS_DB.prepare(
       `INSERT INTO admin_pull_requests
          (repo, pr_number, title, state, draft, author_login, head_ref, head_sha, base_ref, base_sha, additions, deletions, changed_files, html_url, latest_review_id, latest_score, latest_grade, open_p0_count, open_p1_count, open_p2_count, total_review_tokens, total_review_cost_usd, review_count, created_at, updated_at, synced_at)
-       VALUES ('zeronsh/zeron', 42, 'PR 42', 'open', 0, 'alice', 'feat/x', 'old_reviewed_head_0000000000000000000000', 'main', 'base111111111111111111111111111111111111', 10, 2, 2, 'https://github.com/zeronsh/zeron/pull/42', 'rev_old_A', 5, 'A+', 0, 1, 2, 12345, 0.42, 3, ?, ?, ?)
+       VALUES ('rika-labs/pacific', 42, 'PR 42', 'open', 0, 'alice', 'feat/x', 'old_reviewed_head_0000000000000000000000', 'main', 'base111111111111111111111111111111111111', 10, 2, 2, 'https://github.com/rika-labs/pacific/pull/42', 'rev_old_A', 5, 'A+', 0, 1, 2, 12345, 0.42, 3, ?, ?, ?)
        ON CONFLICT(repo, pr_number) DO UPDATE SET
          head_sha = 'old_reviewed_head_0000000000000000000000',
          base_sha = 'base111111111111111111111111111111111111',
@@ -4860,18 +4860,18 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     await fetch("https://api.github.com/__reset", { method: "POST" });
     const syncRes = await callAdmin(
-      "https://admin.zeron.sh/api/prs/sync",
+      "https://admin.pacific.rikalabs.sh/api/prs/sync",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
-        body: JSON.stringify({ repos: ["zeronsh/zeron"], state: "open" })
+        body: JSON.stringify({ repos: ["rika-labs/pacific"], state: "open" })
       },
       customEnv
     );
     expect(syncRes.status).toBe(200);
     const pr42AfterSync = await env.ERRORS_DB.prepare(
       `SELECT head_sha, latest_review_id, latest_score, latest_grade, open_p0_count, open_p1_count, open_p2_count, total_review_tokens, review_count
-       FROM admin_pull_requests WHERE repo = 'zeronsh/zeron' AND pr_number = 42`
+       FROM admin_pull_requests WHERE repo = 'rika-labs/pacific' AND pr_number = 42`
     ).first<{
       head_sha: string;
       latest_review_id: string | null;
@@ -4901,9 +4901,9 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
          (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider, use_boat_vm,
           summary, score, grade, findings_json, dropped_findings_json, resolved_json, steps_json,
           triggered_by_user_id, triggered_by_email, created_at, started_at, completed_at)
-       VALUES ('rev_belongs_to_42', 'zeronsh/zeron', 42, 'head222222222222222222222222222222222222', 'base111111111111111111111111111111111111',
+       VALUES ('rev_belongs_to_42', 'rika-labs/pacific', 42, 'head222222222222222222222222222222222222', 'base111111111111111111111111111111111111',
                'completed', 'completed', 'deep', 'gpt-6.2-sol', 'openai_api', 0,
-               'Confidential PR 42 findings', 3, 'C+', '[]', '[]', '[]', '[]', 'u1', 'alice@zeron.sh', ?, ?, ?)`
+               'Confidential PR 42 findings', 3, 'C+', '[]', '[]', '[]', '[]', 'u1', 'alice@pacific.rikalabs.sh', ?, ?, ?)`
     )
       .bind(now, now, now)
       .run();
@@ -4912,9 +4912,9 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const wrongPrRes = await submitPrReviewService(
       customEnv,
       actor,
-      "https://admin.zeron.sh",
+      "https://admin.pacific.rikalabs.sh",
       {
-        repo: "zeronsh/zeron",
+        repo: "rika-labs/pacific",
         prNumber: 76,
         event: "COMMENT",
         reviewId: "rev_belongs_to_42",
@@ -4938,7 +4938,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     // [f_10] External repo token lookup MUST fail closed when Vault RPC throws (outage) AND
     // when the verifying admin lost ownership/write access (downgraded to read-only collaborator)!
     const savePat = await callAdmin(
-      "https://admin.zeron.sh/api/connections/github/pat",
+      "https://admin.pacific.rikalabs.sh/api/connections/github/pat",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -4948,11 +4948,11 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     );
     expect(savePat.status).toBe(200);
     await callAdmin(
-      "https://admin.zeron.sh/api/settings",
+      "https://admin.pacific.rikalabs.sh/api/settings",
       {
         method: "PATCH",
         headers: authHeaders({ "content-type": "application/json" }),
-        body: JSON.stringify({ syncedRepos: ["zeronsh/zeron", "alice-gh/no-bot-app"] })
+        body: JSON.stringify({ syncedRepos: ["rika-labs/pacific", "alice-gh/no-bot-app"] })
       },
       customEnv
     );
@@ -5002,16 +5002,16 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const { computeCompareRebaseSignature } = await import("../../src/pr-review-rebase");
     const origSig74 = await computeCompareRebaseSignature(
       "ghs_bot_read",
-      "zeronsh/zeron",
+      "rika-labs/pacific",
       "base740000000000000000000000000000000000",
       "385cc92c11111111111111111111111111111111"
     );
     await env.ERRORS_DB.batch([
-      env.ERRORS_DB.prepare("DELETE FROM admin_pr_reviews WHERE repo = 'zeronsh/zeron' AND pr_number = 74"),
+      env.ERRORS_DB.prepare("DELETE FROM admin_pr_reviews WHERE repo = 'rika-labs/pacific' AND pr_number = 74"),
       env.ERRORS_DB.prepare(
         `INSERT INTO admin_pull_requests
            (repo, pr_number, title, state, draft, author_login, head_ref, head_sha, base_ref, base_sha, additions, deletions, changed_files, html_url, latest_review_id, latest_score, latest_grade, created_at, updated_at, synced_at)
-         VALUES ('zeronsh/zeron', 74, 'PR 74', 'open', 0, 'alice', 'wip/s1a', 'newer_synced_head_CCCCCCCCCCCCCCCCCCCCCC', 'main', 'base74rebased000000000000000000000000000', 6, 2, 2, 'https://github.com/zeronsh/zeron/pull/74', 'rev_newer_C_snap', 2, 'D', ?, ?, ?)
+         VALUES ('rika-labs/pacific', 74, 'PR 74', 'open', 0, 'alice', 'wip/s1a', 'newer_synced_head_CCCCCCCCCCCCCCCCCCCCCC', 'main', 'base74rebased000000000000000000000000000', 6, 2, 2, 'https://github.com/rika-labs/pacific/pull/74', 'rev_newer_C_snap', 2, 'D', ?, ?, ?)
          ON CONFLICT(repo, pr_number) DO UPDATE SET
            head_sha = 'newer_synced_head_CCCCCCCCCCCCCCCCCCCCCC',
            base_sha = 'base74rebased000000000000000000000000000',
@@ -5026,11 +5026,11 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
             use_boat_vm, boat_vm_status, boat_logs_json, summary, pr_impact, score, grade, penalty,
             findings_json, dropped_findings_json, resolved_json, steps_json,
             triggered_by_user_id, triggered_by_email, created_at, started_at, completed_at)
-         VALUES ('rev_pr74_src_v4', 'zeronsh/zeron', 74, '385cc92c11111111111111111111111111111111', 'base740000000000000000000000000000000000',
+         VALUES ('rev_pr74_src_v4', 'rika-labs/pacific', 74, '385cc92c11111111111111111111111111111111', 'base740000000000000000000000000000000000',
                  'completed', 'completed', 'deep', 'gpt-6.2-sol', 'openai_api',
                  'low', '[]', '{"requestedMode":"deep","effectiveMode":"deep","autoEscalated":false,"escalationReasons":[],"triggeredSpecialists":[],"specialistsRun":[],"skippedSpecialists":[],"verifierRan":true}',
                  ?, ?, 0, 'unused', '[]', 'Clean v4 carry source', 'low', 5, 'A+', 0,
-                 '[]', '[]', '[]', '[]', 'u1', 'alice@zeron.sh', ?, ?, ?)`
+                 '[]', '[]', '[]', '[]', 'u1', 'alice@pacific.rikalabs.sh', ?, ?, ?)`
       ).bind(origSig74.diffPatchId, JSON.stringify(origSig74.commitPatchIds), now - 5000, now - 5000, now - 4000)
     ]);
 
@@ -5038,13 +5038,13 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const rejectedCarry = await tryCarryReviewAcrossRebaseService(
       customEnv,
       actor,
-      "https://admin.zeron.sh",
-      { repo: "zeronsh/zeron", prNumber: 74, headSha: "expected_different_head_0000000000000000", autoPostReviews: false },
+      "https://admin.pacific.rikalabs.sh",
+      { repo: "rika-labs/pacific", prNumber: 74, headSha: "expected_different_head_0000000000000000", autoPostReviews: false },
       now
     );
     expect(rejectedCarry.carried).toBe(false);
     const pr74AfterReject = await env.ERRORS_DB.prepare(
-      "SELECT head_sha, latest_review_id FROM admin_pull_requests WHERE repo = 'zeronsh/zeron' AND pr_number = 74"
+      "SELECT head_sha, latest_review_id FROM admin_pull_requests WHERE repo = 'rika-labs/pacific' AND pr_number = 74"
     ).first<{ head_sha: string; latest_review_id: string | null }>();
     expect(pr74AfterReject?.head_sha).toBe("newer_synced_head_CCCCCCCCCCCCCCCCCCCCCC");
     expect(pr74AfterReject?.latest_review_id).toBe("rev_newer_C_snap");
@@ -5055,27 +5055,27 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
        SET head_sha = 'a029e9fd22222222222222222222222222222222',
            base_sha = 'base74rebased000000000000000000000000000',
            latest_review_id = NULL, latest_score = NULL, latest_grade = NULL
-       WHERE repo = 'zeronsh/zeron' AND pr_number = 74`
+       WHERE repo = 'rika-labs/pacific' AND pr_number = 74`
     ).run();
     const [carry1, carry2] = await Promise.all([
       tryCarryReviewAcrossRebaseService(
         customEnv,
         actor,
-        "https://admin.zeron.sh",
-        { repo: "zeronsh/zeron", prNumber: 74, autoPostReviews: true },
+        "https://admin.pacific.rikalabs.sh",
+        { repo: "rika-labs/pacific", prNumber: 74, autoPostReviews: true },
         now
       ),
       tryCarryReviewAcrossRebaseService(
         customEnv,
         actor,
-        "https://admin.zeron.sh",
-        { repo: "zeronsh/zeron", prNumber: 74, autoPostReviews: true },
+        "https://admin.pacific.rikalabs.sh",
+        { repo: "rika-labs/pacific", prNumber: 74, autoPostReviews: true },
         now
       )
     ]);
     expect(carry1.carried || carry2.carried).toBe(true);
     const carriedRows = await env.ERRORS_DB.prepare(
-      "SELECT id, status, posted_review_id FROM admin_pr_reviews WHERE repo = 'zeronsh/zeron' AND pr_number = 74 AND carried_from_review_id = 'rev_pr74_src_v4'"
+      "SELECT id, status, posted_review_id FROM admin_pr_reviews WHERE repo = 'rika-labs/pacific' AND pr_number = 74 AND carried_from_review_id = 'rev_pr74_src_v4'"
     ).all<{ id: string; status: string; posted_review_id: string | null }>();
     expect(carriedRows.results).toHaveLength(1);
     expect(carriedRows.results[0]?.status).toBe("completed");
@@ -5084,7 +5084,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       calls: { method: string; path: string }[];
     };
     expect(
-      ghAfterOverlapCarry.calls.filter((c) => c.method === "POST" && c.path === "/repos/zeronsh/zeron/pulls/74/reviews")
+      ghAfterOverlapCarry.calls.filter((c) => c.method === "POST" && c.path === "/repos/rika-labs/pacific/pulls/74/reviews")
     ).toHaveLength(1);
 
     // [f_5] Recheck PR revision (head AND base) BEFORE dispatching a 422 fallback review POST!
@@ -5093,7 +5093,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const fbRevId = "rev_fallback_base_shift";
     await env.ERRORS_DB.prepare(
       `INSERT INTO admin_pr_reviews (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider, use_boat_vm, triggered_by_user_id, triggered_by_email, started_at, created_at)
-       VALUES (?, 'zeronsh/zeron', 42, 'head222222222222222222222222222222222222', 'base111111111111111111111111111111111111', 'running', 'posting', 'deep', 'gpt-6.2-sol', 'openai_api', 0, 'u1', 'alice@zeron.sh', ?, ?)`
+       VALUES (?, 'rika-labs/pacific', 42, 'head222222222222222222222222222222222222', 'base111111111111111111111111111111111111', 'running', 'posting', 'deep', 'gpt-6.2-sol', 'openai_api', 0, 'u1', 'alice@pacific.rikalabs.sh', ?, ?)`
     )
       .bind(fbRevId, now, now)
       .run();
@@ -5107,7 +5107,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         "payload",
         {
           reviewId: fbRevId,
-          repo: "zeronsh/zeron",
+          repo: "rika-labs/pacific",
           prNumber: 42,
           mode: "deep",
           model: "gpt-6.2-sol",
@@ -5117,9 +5117,9 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
           boatMachine: "small",
           autoPostReviews: true,
           customInstructions: "",
-          adminOrigin: "https://admin.zeron.sh",
+          adminOrigin: "https://admin.pacific.rikalabs.sh",
           triggeredByUserId: "u1",
-          triggeredByEmail: "alice@zeron.sh"
+          triggeredByEmail: "alice@pacific.rikalabs.sh"
         },
         now
       );
@@ -5174,7 +5174,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         "current",
         {
           reviewId: fbRevId,
-          repo: "zeronsh/zeron",
+          repo: "rika-labs/pacific",
           prNumber: 42,
           headSha: "head222222222222222222222222222222222222",
           baseSha: "base111111111111111111111111111111111111",
@@ -5231,7 +5231,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     };
     // Only the initial POST (which got 422) ran; Fallback 1 was ABORTED after base SHA moved!
     expect(
-      ghAfterFbShift.calls.filter((c) => c.method === "POST" && c.path === "/repos/zeronsh/zeron/pulls/42/reviews")
+      ghAfterFbShift.calls.filter((c) => c.method === "POST" && c.path === "/repos/rika-labs/pacific/pulls/42/reviews")
     ).toHaveLength(1);
 
     // [f_11] Boat sandbox cleanup MUST remain eligible on slow capped-backoff alarm past fast retry cap
@@ -5246,7 +5246,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const cleanupCapId = "rev_boat_cleanup_past_cap";
     await env.ERRORS_DB.prepare(
       `INSERT INTO admin_pr_reviews (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider, use_boat_vm, boat_sandbox_id, boat_vm_status, triggered_by_user_id, triggered_by_email, started_at, completed_at, created_at)
-       VALUES (?, 'zeronsh/zeron', 42, 'head222222222222222222222222222222222222', 'base111111111111111111111111111111111111', 'completed', 'completed', 'deep', 'gpt-6.2-sol', 'openai_api', 1, ?, 'running', 'u1', 'alice@zeron.sh', ?, ?, ?)`
+       VALUES (?, 'rika-labs/pacific', 42, 'head222222222222222222222222222222222222', 'base111111111111111111111111111111111111', 'completed', 'completed', 'deep', 'gpt-6.2-sol', 'openai_api', 1, ?, 'running', 'u1', 'alice@pacific.rikalabs.sh', ?, ?, ?)`
     )
       .bind(cleanupCapId, createdVm.sandboxId, now, now, now)
       .run();
@@ -5266,7 +5266,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         "current",
         {
           reviewId: cleanupCapId,
-          repo: "zeronsh/zeron",
+          repo: "rika-labs/pacific",
           prNumber: 42,
           headSha: "head222222222222222222222222222222222222",
           baseSha: "base111111111111111111111111111111111111",
@@ -5347,7 +5347,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
   it("hardening v5: fences stale PR snapshot upserts, enforces carry owner tokens, honors configured review depth on carry, versions terminal D1 flushes, binds detail files to revision, rejects stale base approvals, retains cleanup without Boat key, and prunes deleted GitHub comments", async () => {
     const customEnv = makeEnv();
     const now = Date.now();
-    const actor = { via: "token" as const, userId: "usr_admin_1", email: "alice@zeron.sh", name: "Alice" };
+    const actor = { via: "token" as const, userId: "usr_admin_1", email: "alice@pacific.rikalabs.sh", name: "Alice" };
     const {
       upsertSyncedPr,
       getPullRequestDetailService,
@@ -5362,7 +5362,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     await env.ERRORS_DB.prepare(
       `INSERT INTO admin_pull_requests
          (repo, pr_number, title, state, draft, author_login, head_ref, head_sha, base_ref, base_sha, additions, deletions, changed_files, html_url, latest_review_id, latest_score, latest_grade, created_at, updated_at, synced_at)
-       VALUES ('zeronsh/zeron', 42, 'PR 42 New', 'open', 0, 'alice', 'feat/x', 'head_newer_B_222222222222222222222222222', 'main', 'base111111111111111111111111111111111111', 10, 2, 2, 'https://github.com/zeronsh/zeron/pull/42', 'rev_newer_B_keep', 5, 'A+', ?, ?, 2000)
+       VALUES ('rika-labs/pacific', 42, 'PR 42 New', 'open', 0, 'alice', 'feat/x', 'head_newer_B_222222222222222222222222222', 'main', 'base111111111111111111111111111111111111', 10, 2, 2, 'https://github.com/rika-labs/pacific/pull/42', 'rev_newer_B_keep', 5, 'A+', ?, ?, 2000)
        ON CONFLICT(repo, pr_number) DO UPDATE SET
          head_sha = 'head_newer_B_222222222222222222222222222',
          base_sha = 'base111111111111111111111111111111111111',
@@ -5376,7 +5376,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     const staleWrite = await upsertSyncedPr(
       env.ERRORS_DB,
-      "zeronsh/zeron",
+      "rika-labs/pacific",
       {
         id: 42,
         number: 42,
@@ -5394,7 +5394,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         deletions: 2,
         changedFiles: 2,
         labels: [],
-        htmlUrl: "https://github.com/zeronsh/zeron/pull/42",
+        htmlUrl: "https://github.com/rika-labs/pacific/pull/42",
         createdAt: now,
         updatedAt: now
       },
@@ -5403,7 +5403,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     );
     expect(staleWrite.applied).toBe(false);
     const pr42AfterStale = await env.ERRORS_DB.prepare(
-      "SELECT head_sha, latest_review_id, latest_grade, synced_at FROM admin_pull_requests WHERE repo = 'zeronsh/zeron' AND pr_number = 42"
+      "SELECT head_sha, latest_review_id, latest_grade, synced_at FROM admin_pull_requests WHERE repo = 'rika-labs/pacific' AND pr_number = 42"
     ).first<{ head_sha: string; latest_review_id: string | null; latest_grade: string | null; synced_at: number }>();
     expect(pr42AfterStale?.head_sha).toBe("head_newer_B_222222222222222222222222222");
     expect(pr42AfterStale?.latest_review_id).toBe("rev_newer_B_keep");
@@ -5416,19 +5416,19 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
          (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider, use_boat_vm,
           summary, score, grade, findings_json, dropped_findings_json, resolved_json, steps_json,
           triggered_by_user_id, triggered_by_email, created_at, started_at, completed_at)
-       VALUES ('rev_stale_base_approval', 'zeronsh/zeron', 42,
+       VALUES ('rev_stale_base_approval', 'rika-labs/pacific', 42,
                'head222222222222222222222222222222222222', 'base_old_different_000000000000000000000',
                'completed', 'completed', 'deep', 'gpt-6.2-sol', 'openai_api', 0,
-               'Approved on old base', 5, 'A+', '[]', '[]', '[]', '[]', 'u1', 'alice@zeron.sh', ?, ?, ?)`
+               'Approved on old base', 5, 'A+', '[]', '[]', '[]', '[]', 'u1', 'alice@pacific.rikalabs.sh', ?, ?, ?)`
     )
       .bind(now, now, now)
       .run();
     const staleBaseApprove = await submitPrReviewService(
       customEnv,
       actor,
-      "https://admin.zeron.sh",
+      "https://admin.pacific.rikalabs.sh",
       {
-        repo: "zeronsh/zeron",
+        repo: "rika-labs/pacific",
         prNumber: 42,
         event: "APPROVE",
         reviewId: "rev_stale_base_approval",
@@ -5450,7 +5450,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     await fetch("https://api.github.com/__shift_pr42_once", { method: "POST" });
     const shiftedDetail = await getPullRequestDetailService(
       customEnv,
-      "zeronsh/zeron",
+      "rika-labs/pacific",
       42,
       { refreshFromGitHub: true, includeFiles: true },
       now
@@ -5465,13 +5465,13 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     await env.ERRORS_DB.prepare(
       `INSERT OR REPLACE INTO admin_pr_comments
          (id, repo, pr_number, github_comment_id, kind, author_login, author_avatar, body, path, line, review_state, html_url, posted_via_admin, created_at, updated_at)
-       VALUES ('gh_issue_99999', 'zeronsh/zeron', 42, 99999, 'issue', 'alice', NULL, 'Deleted sensitive comment', NULL, NULL, NULL, 'https://github.com/zeronsh/zeron/pull/42#issuecomment-99999', 0, ?, ?)`
+       VALUES ('gh_issue_99999', 'rika-labs/pacific', 42, 99999, 'issue', 'alice', NULL, 'Deleted sensitive comment', NULL, NULL, NULL, 'https://github.com/rika-labs/pacific/pull/42#issuecomment-99999', 0, ?, ?)`
     )
       .bind(now, now)
       .run();
     const afterCommentRefresh = await getPullRequestDetailService(
       customEnv,
-      "zeronsh/zeron",
+      "rika-labs/pacific",
       42,
       { refreshFromGitHub: true, includeFiles: false },
       now + 100
@@ -5493,14 +5493,14 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const { computeCompareRebaseSignature } = await import("../../src/pr-review-rebase");
     const sig74 = await computeCompareRebaseSignature(
       "ghs_bot_read",
-      "zeronsh/zeron",
+      "rika-labs/pacific",
       "base740000000000000000000000000000000000",
       "385cc92c11111111111111111111111111111111"
     );
     const { saveAdminSettings } = await import("../../src/admin-settings");
     await saveAdminSettings(customEnv, { reviewDepth: "deep" }, actor, now);
     await env.ERRORS_DB.batch([
-      env.ERRORS_DB.prepare("DELETE FROM admin_pr_reviews WHERE repo = 'zeronsh/zeron' AND pr_number = 74"),
+      env.ERRORS_DB.prepare("DELETE FROM admin_pr_reviews WHERE repo = 'rika-labs/pacific' AND pr_number = 74"),
       env.ERRORS_DB.prepare(
         `INSERT INTO admin_pr_reviews
            (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider,
@@ -5508,19 +5508,19 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
             use_boat_vm, boat_vm_status, boat_logs_json, summary, pr_impact, score, grade, penalty,
             findings_json, dropped_findings_json, resolved_json, steps_json,
             triggered_by_user_id, triggered_by_email, created_at, started_at, completed_at)
-         VALUES ('rev_pr74_full_v5', 'zeronsh/zeron', 74, '385cc92c11111111111111111111111111111111', 'base740000000000000000000000000000000000',
+         VALUES ('rev_pr74_full_v5', 'rika-labs/pacific', 74, '385cc92c11111111111111111111111111111111', 'base740000000000000000000000000000000000',
                  'completed', 'completed', 'full', 'gpt-6.2-sol', 'openai_api',
                  'low', '[]', '{"requestedMode":"full","effectiveMode":"full","autoEscalated":false,"escalationReasons":[],"triggeredSpecialists":[],"specialistsRun":[],"skippedSpecialists":[],"verifierRan":true}',
                  ?, ?, 0, 'unused', '[]', 'Full-mode review', 'low', 5, 'A+', 0,
-                 '[]', '[]', '[]', '[]', 'u1', 'alice@zeron.sh', ?, ?, ?)`
+                 '[]', '[]', '[]', '[]', 'u1', 'alice@pacific.rikalabs.sh', ?, ?, ?)`
       ).bind(sig74.diffPatchId, JSON.stringify(sig74.commitPatchIds), now - 5000, now - 5000, now - 4000)
     ]);
     // Trigger WITHOUT explicit mode -> resolves to settings.reviewDepth = 'deep' -> MUST NOT carry 'full'!
     const triggerRes = await triggerPrReviewService(
       customEnv,
       actor,
-      "https://admin.zeron.sh",
-      { repo: "zeronsh/zeron", prNumber: 74, autoPostReviews: false },
+      "https://admin.pacific.rikalabs.sh",
+      { repo: "rika-labs/pacific", prNumber: 74, autoPostReviews: false },
       now
     );
     expect(triggerRes.ok).toBe(true);
@@ -5538,9 +5538,9 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ mode: "rebased_identical" })
     });
-    await env.ERRORS_DB.prepare("DELETE FROM admin_pr_reviews WHERE repo = 'zeronsh/zeron' AND pr_number = 74 AND id != 'rev_pr74_full_v5'").run();
+    await env.ERRORS_DB.prepare("DELETE FROM admin_pr_reviews WHERE repo = 'rika-labs/pacific' AND pr_number = 74 AND id != 'rev_pr74_full_v5'").run();
     const carryKeyHash = await sha256Base64Url(
-      `carry:v2:zeronsh/zeron:74:a029e9fd22222222222222222222222222222222:base749999999999999999999999999999999999`
+      `carry:v2:rika-labs/pacific:74:a029e9fd22222222222222222222222222222222:base749999999999999999999999999999999999`
     );
     const detCarryId = `rev_carry_${carryKeyHash.replace(/[^A-Za-z0-9]/g, "").slice(0, 20)}`;
     await env.ERRORS_DB.prepare(
@@ -5548,17 +5548,17 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
          (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider,
           carried_from_review_id, carried_from_head_sha, use_boat_vm, triggered_by_user_id, triggered_by_email,
           created_at, started_at)
-       VALUES (?, 'zeronsh/zeron', 74, 'a029e9fd22222222222222222222222222222222', 'base749999999999999999999999999999999999',
+       VALUES (?, 'rika-labs/pacific', 74, 'a029e9fd22222222222222222222222222222222', 'base749999999999999999999999999999999999',
                'running', 'carry_posting:staleOwner123', 'full', 'gpt-6.2-sol', 'openai_api',
-               'rev_pr74_full_v5', '385cc92c11111111111111111111111111111111', 0, 'u1', 'alice@zeron.sh', ?, ?)`
+               'rev_pr74_full_v5', '385cc92c11111111111111111111111111111111', 0, 'u1', 'alice@pacific.rikalabs.sh', ?, ?)`
     )
       .bind(detCarryId, now - 120_000, now - 120_000)
       .run();
     const recoveredCarry = await tryCarryReviewAcrossRebaseService(
       customEnv,
       actor,
-      "https://admin.zeron.sh",
-      { repo: "zeronsh/zeron", prNumber: 74, requestedMode: "full", autoPostReviews: true },
+      "https://admin.pacific.rikalabs.sh",
+      { repo: "rika-labs/pacific", prNumber: 74, requestedMode: "full", autoPostReviews: true },
       now
     );
     expect(recoveredCarry.carried).toBe(true);
@@ -5571,7 +5571,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       calls: { method: string; path: string }[];
     };
     expect(
-      ghAfterReconcileCarry.calls.filter((c) => c.method === "POST" && c.path === "/repos/zeronsh/zeron/pulls/74/reviews")
+      ghAfterReconcileCarry.calls.filter((c) => c.method === "POST" && c.path === "/repos/rika-labs/pacific/pulls/74/reviews")
     ).toHaveLength(0);
 
     // [f_5] Single-flight generation-checked terminal D1 flush: an older in-flight D1 batch MUST NOT clear
@@ -5579,7 +5579,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const genFlushId = "rev_d1_gen_singleflight";
     await env.ERRORS_DB.prepare(
       `INSERT INTO admin_pr_reviews (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider, use_boat_vm, boat_vm_status, triggered_by_user_id, triggered_by_email, started_at, created_at)
-       VALUES (?, 'zeronsh/zeron', 42, 'head222222222222222222222222222222222222', 'base111111111111111111111111111111111111', 'running', 'posting', 'deep', 'gpt-6.2-sol', 'openai_api', 1, 'running', 'u1', 'alice@zeron.sh', ?, ?)`
+       VALUES (?, 'rika-labs/pacific', 42, 'head222222222222222222222222222222222222', 'base111111111111111111111111111111111111', 'running', 'posting', 'deep', 'gpt-6.2-sol', 'openai_api', 1, 'running', 'u1', 'alice@pacific.rikalabs.sh', ?, ?)`
     )
       .bind(genFlushId, now, now)
       .run();
@@ -5594,7 +5594,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       };
       const st = {
         reviewId: genFlushId,
-        repo: "zeronsh/zeron",
+        repo: "rika-labs/pacific",
         prNumber: 42,
         headSha: "head222222222222222222222222222222222222",
         baseSha: "base111111111111111111111111111111111111",
@@ -5696,7 +5696,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
   it("hardening v6: advances synced_at on carry, preserves canceled carry fence, honors depth on sync carry, fences comment snapshots, pins inline comments, authorizes files-only reads, verifies bot author on reconciliation, persists cancel before Boat I/O, fences D1 progress writes, and merges concurrent cleanup entries", async () => {
     const customEnv = makeEnv();
-    const actor = { via: "token" as const, userId: "u1", email: "alice@zeron.sh", name: "Alice" };
+    const actor = { via: "token" as const, userId: "u1", email: "alice@pacific.rikalabs.sh", name: "Alice" };
     const now = Date.now();
     const {
       syncPullRequestsService,
@@ -5716,10 +5716,10 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ mode: "original" })
     });
-    await saveAdminSettings(customEnv, { syncedRepos: ["zeronsh/zeron"], reviewDepth: "full", autoPostReviews: false }, actor, now);
-    await syncPullRequestsService(customEnv, { repos: ["zeronsh/zeron"], prNumber: 74 }, now);
+    await saveAdminSettings(customEnv, { syncedRepos: ["rika-labs/pacific"], reviewDepth: "full", autoPostReviews: false }, actor, now);
+    await syncPullRequestsService(customEnv, { repos: ["rika-labs/pacific"], prNumber: 74 }, now);
     const pr74BeforeCarry = await env.ERRORS_DB.prepare(
-      "SELECT head_sha, base_sha, synced_at FROM admin_pull_requests WHERE repo = 'zeronsh/zeron' AND pr_number = 74"
+      "SELECT head_sha, base_sha, synced_at FROM admin_pull_requests WHERE repo = 'rika-labs/pacific' AND pr_number = 74"
     ).first<{ head_sha: string; base_sha: string; synced_at: number }>();
     const preCarrySyncedAt = pr74BeforeCarry!.synced_at;
 
@@ -5729,11 +5729,11 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
          (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider,
           score, grade, penalty, summary, findings_json, dropped_findings_json, resolved_json, steps_json,
           coverage_json, use_boat_vm, triggered_by_user_id, triggered_by_email, created_at, started_at, completed_at)
-       VALUES ('rev_pr74_v6_full', 'zeronsh/zeron', 74, '385cc92c11111111111111111111111111111111', 'base740000000000000000000000000000000000',
+       VALUES ('rev_pr74_v6_full', 'rika-labs/pacific', 74, '385cc92c11111111111111111111111111111111', 'base740000000000000000000000000000000000',
                'completed', 'completed', 'full', 'gpt-6.2-sol', 'openai_api',
                5, 'A+', 0, 'Clean v6 review.', '[]', '[]', '[]', '[]',
                '{"requestedMode":"full","effectiveMode":"full","autoEscalated":false,"escalationReasons":[],"triggeredSpecialists":[],"specialistsRun":[],"skippedSpecialists":[],"verifierRan":true}',
-               0, 'u1', 'alice@zeron.sh', ?, ?, ?)`
+               0, 'u1', 'alice@pacific.rikalabs.sh', ?, ?, ?)`
     )
       .bind(now - 5000, now - 5000, now - 4000)
       .run();
@@ -5744,29 +5744,29 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ mode: "rebased_identical" })
     });
-    await saveAdminSettings(customEnv, { syncedRepos: ["zeronsh/zeron"], reviewDepth: "deep", autoPostReviews: false }, actor, now + 1);
-    const deepSyncRes = await syncPullRequestsService(customEnv, { repos: ["zeronsh/zeron"], prNumber: 74 }, now + 10);
+    await saveAdminSettings(customEnv, { syncedRepos: ["rika-labs/pacific"], reviewDepth: "deep", autoPostReviews: false }, actor, now + 1);
+    const deepSyncRes = await syncPullRequestsService(customEnv, { repos: ["rika-labs/pacific"], prNumber: 74 }, now + 10);
     expect(deepSyncRes.carriedReviewIds ?? []).toHaveLength(0);
 
     // [f_2] Re-seed PR #74 at original revision & carry with depth='full': carry MUST advance synced_at so an
     // older in-flight sync holding preCarrySyncedAt CANNOT restore revision A or wipe the carried summary!
-    await saveAdminSettings(customEnv, { syncedRepos: ["zeronsh/zeron"], reviewDepth: "full", autoPostReviews: false }, actor, now + 20);
+    await saveAdminSettings(customEnv, { syncedRepos: ["rika-labs/pacific"], reviewDepth: "full", autoPostReviews: false }, actor, now + 20);
     await env.ERRORS_DB.prepare(
-      "UPDATE admin_pull_requests SET head_sha = '385cc92c11111111111111111111111111111111', base_sha = 'base740000000000000000000000000000000000', synced_at = ? WHERE repo = 'zeronsh/zeron' AND pr_number = 74"
+      "UPDATE admin_pull_requests SET head_sha = '385cc92c11111111111111111111111111111111', base_sha = 'base740000000000000000000000000000000000', synced_at = ? WHERE repo = 'rika-labs/pacific' AND pr_number = 74"
     )
       .bind(preCarrySyncedAt)
       .run();
     const carryAdvanceRes = await tryCarryReviewAcrossRebaseService(
       customEnv,
       actor,
-      "https://admin.zeron.sh",
-      { repo: "zeronsh/zeron", prNumber: 74, autoPostReviews: false },
+      "https://admin.pacific.rikalabs.sh",
+      { repo: "rika-labs/pacific", prNumber: 74, autoPostReviews: false },
       now + 30
     );
     expect(carryAdvanceRes.carried).toBe(true);
     const staleSyncAfterCarry = await upsertSyncedPr(
       env.ERRORS_DB,
-      "zeronsh/zeron",
+      "rika-labs/pacific",
       {
         id: 74,
         number: 74,
@@ -5784,7 +5784,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         deletions: 2,
         changedFiles: 2,
         labels: [],
-        htmlUrl: "https://github.com/zeronsh/zeron/pull/74",
+        htmlUrl: "https://github.com/rika-labs/pacific/pull/74",
         createdAt: now - 10_000,
         updatedAt: now - 10_000
       },
@@ -5793,7 +5793,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     );
     expect(staleSyncAfterCarry.applied).toBe(false);
     const pr74PostCarry = await env.ERRORS_DB.prepare(
-      "SELECT head_sha, latest_grade, synced_at FROM admin_pull_requests WHERE repo = 'zeronsh/zeron' AND pr_number = 74"
+      "SELECT head_sha, latest_grade, synced_at FROM admin_pull_requests WHERE repo = 'rika-labs/pacific' AND pr_number = 74"
     ).first<{ head_sha: string; latest_grade: string | null; synced_at: number }>();
     expect(pr74PostCarry?.head_sha).toBe("a029e9fd22222222222222222222222222222222");
     expect(pr74PostCarry?.latest_grade).toBe("A+");
@@ -5808,7 +5808,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       body: JSON.stringify({ mode: "rebased_identical" })
     });
     const carryKeyHashV6 = await sha256Base64Url(
-      `carry:v2:zeronsh/zeron:74:a029e9fd22222222222222222222222222222222:base749999999999999999999999999999999999`
+      `carry:v2:rika-labs/pacific:74:a029e9fd22222222222222222222222222222222:base749999999999999999999999999999999999`
     );
     const detCarryV6Id = `rev_carry_${carryKeyHashV6.replace(/[^A-Za-z0-9]/g, "").slice(0, 20)}`;
     await env.ERRORS_DB.prepare("DELETE FROM admin_pr_reviews WHERE id = ?").bind(detCarryV6Id).run();
@@ -5817,14 +5817,14 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
          (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider,
           carried_from_review_id, carried_from_head_sha, use_boat_vm, triggered_by_user_id, triggered_by_email,
           created_at, started_at)
-       VALUES (?, 'zeronsh/zeron', 74, 'a029e9fd22222222222222222222222222222222', 'base749999999999999999999999999999999999',
+       VALUES (?, 'rika-labs/pacific', 74, 'a029e9fd22222222222222222222222222222222', 'base749999999999999999999999999999999999',
                'running', 'carry_posting:ownerTokenXYZ', 'full', 'gpt-6.2-sol', 'openai_api',
-               'rev_pr74_v6_full', '385cc92c11111111111111111111111111111111', 0, 'u1', 'alice@zeron.sh', ?, ?)`
+               'rev_pr74_v6_full', '385cc92c11111111111111111111111111111111', 0, 'u1', 'alice@pacific.rikalabs.sh', ?, ?)`
     )
       .bind(detCarryV6Id, now, now)
       .run();
     const cancelCarryRes = await callAdmin(
-      `https://admin.zeron.sh/api/prs/zeronsh/zeron/74/reviews/${detCarryV6Id}/cancel`,
+      `https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/74/reviews/${detCarryV6Id}/cancel`,
       { method: "POST", headers: authHeaders() },
       customEnv
     );
@@ -5838,8 +5838,8 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const retryCanceledCarry = await tryCarryReviewAcrossRebaseService(
       customEnv,
       actor,
-      "https://admin.zeron.sh",
-      { repo: "zeronsh/zeron", prNumber: 74, autoPostReviews: true },
+      "https://admin.pacific.rikalabs.sh",
+      { repo: "rika-labs/pacific", prNumber: 74, autoPostReviews: true },
       now + 100
     );
     expect(retryCanceledCarry.carried).toBe(true);
@@ -5847,15 +5847,15 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       calls: { method: string; path: string }[];
     };
     expect(
-      ghAfterCanceledCarryRetry.calls.filter((c) => c.method === "POST" && c.path === "/repos/zeronsh/zeron/pulls/74/reviews")
+      ghAfterCanceledCarryRetry.calls.filter((c) => c.method === "POST" && c.path === "/repos/rika-labs/pacific/pulls/74/reviews")
     ).toHaveLength(0);
 
     // [f_12] findGitHubPullReviewByMarker MUST reject contributor-authored reviews and PENDING reviews even
     // when they contain our marker, and only accept verified bot-authored submitted reviews on the exact commit!
     await fetch("https://api.github.com/__reset", { method: "POST" });
-    const spoofMarker = "<!-- zeron-review-id:rev_spoof_check -->";
+    const spoofMarker = "<!-- pacific-review-id:rev_spoof_check -->";
     // 1. Contributor @alice posts a review embedding our marker on the right commit
-    await fetch("https://api.github.com/repos/zeronsh/zeron/pulls/42/reviews", {
+    await fetch("https://api.github.com/repos/rika-labs/pacific/pulls/42/reviews", {
       method: "POST",
       headers: { authorization: "Bearer ghu_alice_pat", "content-type": "application/json" },
       body: JSON.stringify({
@@ -5865,7 +5865,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       })
     });
     // 2. Bot posts a PENDING (unsubmitted) review embedding our marker
-    await fetch("https://api.github.com/repos/zeronsh/zeron/pulls/42/reviews", {
+    await fetch("https://api.github.com/repos/rika-labs/pacific/pulls/42/reviews", {
       method: "POST",
       headers: { authorization: "Bearer ghs_test_bot", "content-type": "application/json" },
       body: JSON.stringify({
@@ -5874,12 +5874,12 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         commit_id: "head222222222222222222222222222222222222"
       })
     });
-    const botIdRes = await resolveGitHubBotIdentity("ghs_test_bot", "zeronsh[bot]");
+    const botIdRes = await resolveGitHubBotIdentity("ghs_test_bot", "pacific-agent[bot]");
     expect(botIdRes.ok).toBe(true);
-    const rejectedMarker = await findGitHubPullReviewByMarker("ghs_test_bot", "zeronsh/zeron", 42, spoofMarker, {
+    const rejectedMarker = await findGitHubPullReviewByMarker("ghs_test_bot", "rika-labs/pacific", 42, spoofMarker, {
       expectedCommitId: "head222222222222222222222222222222222222",
       expectedAuthorId: botIdRes.ok ? botIdRes.id : -1,
-      expectedAuthorLogin: "zeronsh[bot]",
+      expectedAuthorLogin: "pacific-agent[bot]",
       requireBotAuthor: true
     });
     expect(rejectedMarker.ok).toBe(true);
@@ -5892,7 +5892,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       customEnv,
       actor,
       {
-        repo: "zeronsh/zeron",
+        repo: "rika-labs/pacific",
         prNumber: 42,
         body: "Missing pin",
         path: "edge/src/auth.ts",
@@ -5909,7 +5909,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       customEnv,
       actor,
       {
-        repo: "zeronsh/zeron",
+        repo: "rika-labs/pacific",
         prNumber: 42,
         body: "Stale diff comment",
         path: "edge/src/auth.ts",
@@ -5927,11 +5927,11 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     // [f_5] Older in-flight comment snapshot MUST NOT overwrite/prune newer synced comments when
     // another sync advances the PR's monotonic `synced_at` before the older sync writes!
     await fetch("https://api.github.com/__reset", { method: "POST" });
-    await syncPullRequestsService(customEnv, { repos: ["zeronsh/zeron"], prNumber: 42 }, now + 200);
+    await syncPullRequestsService(customEnv, { repos: ["rika-labs/pacific"], prNumber: 42 }, now + 200);
     await env.ERRORS_DB.prepare(
       `INSERT OR REPLACE INTO admin_pr_comments
          (id, repo, pr_number, github_comment_id, kind, author_login, author_avatar, body, html_url, posted_via_admin, created_at, updated_at)
-       VALUES ('gh_issue_999001', 'zeronsh/zeron', 42, 999001, 'issue', 'alice', NULL, 'Newer synced comment', 'https://github.com/zeronsh/zeron/pull/42#issuecomment-999001', 0, ?, ?)`
+       VALUES ('gh_issue_999001', 'rika-labs/pacific', 42, 999001, 'issue', 'alice', NULL, 'Newer synced comment', 'https://github.com/rika-labs/pacific/pull/42#issuecomment-999001', 0, ?, ?)`
     )
       .bind(now + 201, now + 201)
       .run();
@@ -5939,12 +5939,12 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const origCommentsFetch = globalThis.fetch;
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const u = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (u.includes("/repos/zeronsh/zeron/issues/42/comments")) {
+      if (u.includes("/repos/rika-labs/pacific/issues/42/comments")) {
         injectedNewerCommentSync = true;
         // Simulate a newer comment-aware sync advancing PR #42's dedicated comment generation while this older sync is fetching!
         await env.ERRORS_DB.prepare(
           `INSERT INTO admin_refresh_locks (connection_id, owner_id, expires_at)
-           VALUES ('pr_comment_gen:zeronsh/zeron:42', 'newer_sync', ?)
+           VALUES ('pr_comment_gen:rika-labs/pacific:42', 'newer_sync', ?)
            ON CONFLICT(connection_id) DO UPDATE SET
              owner_id = excluded.owner_id,
              expires_at = MAX(admin_refresh_locks.expires_at + 100, excluded.expires_at)`
@@ -5955,7 +5955,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       return origCommentsFetch(input, init);
     }) as typeof fetch;
     try {
-      await syncPullRequestsService(customEnv, { repos: ["zeronsh/zeron"], prNumber: 42 }, now + 205);
+      await syncPullRequestsService(customEnv, { repos: ["rika-labs/pacific"], prNumber: 42 }, now + 205);
     } finally {
       globalThis.fetch = origCommentsFetch;
     }
@@ -5986,7 +5986,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const v6DoId = "rev_do_hardening_v6";
     await env.ERRORS_DB.prepare(
       `INSERT INTO admin_pr_reviews (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider, use_boat_vm, triggered_by_user_id, triggered_by_email, started_at, created_at)
-       VALUES (?, 'zeronsh/zeron', 42, 'head222222222222222222222222222222222222', 'base111111111111111111111111111111111111', 'canceled', 'canceled', 'deep', 'gpt-6.2-sol', 'openai_api', 1, 'u1', 'alice@zeron.sh', ?, ?)`
+       VALUES (?, 'rika-labs/pacific', 42, 'head222222222222222222222222222222222222', 'base111111111111111111111111111111111111', 'canceled', 'canceled', 'deep', 'gpt-6.2-sol', 'openai_api', 1, 'u1', 'alice@pacific.rikalabs.sh', ?, ?)`
     )
       .bind(v6DoId, now, now)
       .run();
@@ -6003,7 +6003,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       // [f_8] A delayed progress write (status: 'running') MUST NOT overwrite the terminal 'canceled' row in D1!
       await doObj.writeStateRowToD1({
         reviewId: v6DoId,
-        repo: "zeronsh/zeron",
+        repo: "rika-labs/pacific",
         prNumber: 42,
         headSha: "head222222222222222222222222222222222222",
         baseSha: "base111111111111111111111111111111111111",
@@ -6049,7 +6049,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       //  (b) A second sandbox added to `pending_cleanup` DURING the Boat DELETE await is PRESERVED afterward!
       const runningState = {
         reviewId: v6DoId,
-        repo: "zeronsh/zeron",
+        repo: "rika-labs/pacific",
         prNumber: 42,
         headSha: "head222222222222222222222222222222222222",
         baseSha: "base111111111111111111111111111111111111",
@@ -6131,7 +6131,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
   it("hardening v7: rechecks carry cancel before every GitHub dispatch, fences carry against newer sync returning to source SHA, advances synced_at on review cache, fetches commit-pinned compare diffs, and keeps cleanup_pending terminal reviews DO-polled", async () => {
     const customEnv = makeEnv();
-    const actor = { via: "token" as const, userId: "u1", email: "alice@zeron.sh", name: "Alice" };
+    const actor = { via: "token" as const, userId: "u1", email: "alice@pacific.rikalabs.sh", name: "Alice" };
     const now = Date.now();
     const {
       syncPullRequestsService,
@@ -6144,7 +6144,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // [f_6] getPullRequestFilesService MUST fetch immutable /compare/{base}...{head} instead of mutable /pulls/:n/files!
     await fetch("https://api.github.com/__reset", { method: "POST" });
-    const pinnedFilesRes = await getPullRequestFilesService(customEnv, "zeronsh/zeron", 42, "u1", now);
+    const pinnedFilesRes = await getPullRequestFilesService(customEnv, "rika-labs/pacific", 42, "u1", now);
     expect(pinnedFilesRes.ok).toBe(true);
     const ghAfterCompare = (await (await fetch("https://api.github.com/__state")).json()) as {
       calls: { method: string; path: string }[];
@@ -6153,31 +6153,31 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       ghAfterCompare.calls.some(
         (c) =>
           c.method === "GET" &&
-          c.path.startsWith("/repos/zeronsh/zeron/compare/base111111111111111111111111111111111111...head222222222222222222222222222222222222")
+          c.path.startsWith("/repos/rika-labs/pacific/compare/base111111111111111111111111111111111111...head222222222222222222222222222222222222")
       )
     ).toBe(true);
     expect(
-      ghAfterCompare.calls.some((c) => c.method === "GET" && c.path === "/repos/zeronsh/zeron/pulls/42/files")
+      ghAfterCompare.calls.some((c) => c.method === "GET" && c.path === "/repos/rika-labs/pacific/pulls/42/files")
     ).toBe(false);
 
     // [f_4] submitPrReviewService MUST advance admin_pull_requests.synced_at in the same batch as admin_pr_comments!
-    await saveAdminSettings(customEnv, { syncedRepos: ["zeronsh/zeron"], reviewDepth: "full", autoPostReviews: false }, actor, now);
-    await syncPullRequestsService(customEnv, { repos: ["zeronsh/zeron"], prNumber: 42 }, now);
+    await saveAdminSettings(customEnv, { syncedRepos: ["rika-labs/pacific"], reviewDepth: "full", autoPostReviews: false }, actor, now);
+    await syncPullRequestsService(customEnv, { repos: ["rika-labs/pacific"], prNumber: 42 }, now);
     const syncedBeforeReviewPost = (
-      await env.ERRORS_DB.prepare("SELECT synced_at FROM admin_pull_requests WHERE repo = 'zeronsh/zeron' AND pr_number = 42").first<{
+      await env.ERRORS_DB.prepare("SELECT synced_at FROM admin_pull_requests WHERE repo = 'rika-labs/pacific' AND pr_number = 42").first<{
         synced_at: number;
       }>()
     )!.synced_at;
     const submitRes = await submitPrReviewService(
       customEnv,
       actor,
-      "https://admin.zeron.sh",
-      { repo: "zeronsh/zeron", prNumber: 42, event: "COMMENT", body: "Looks good", postAs: "bot" },
+      "https://admin.pacific.rikalabs.sh",
+      { repo: "rika-labs/pacific", prNumber: 42, event: "COMMENT", body: "Looks good", postAs: "bot" },
       now + 1
     );
     expect(submitRes.ok).toBe(true);
     const syncedAfterReviewPost = (
-      await env.ERRORS_DB.prepare("SELECT synced_at FROM admin_pull_requests WHERE repo = 'zeronsh/zeron' AND pr_number = 42").first<{
+      await env.ERRORS_DB.prepare("SELECT synced_at FROM admin_pull_requests WHERE repo = 'rika-labs/pacific' AND pr_number = 42").first<{
         synced_at: number;
       }>()
     )!.synced_at;
@@ -6191,18 +6191,18 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ mode: "original" })
     });
-    await syncPullRequestsService(customEnv, { repos: ["zeronsh/zeron"], prNumber: 74 }, now + 10);
-    await env.ERRORS_DB.prepare("DELETE FROM admin_pr_reviews WHERE repo = 'zeronsh/zeron' AND pr_number = 74").run();
+    await syncPullRequestsService(customEnv, { repos: ["rika-labs/pacific"], prNumber: 74 }, now + 10);
+    await env.ERRORS_DB.prepare("DELETE FROM admin_pr_reviews WHERE repo = 'rika-labs/pacific' AND pr_number = 74").run();
     await env.ERRORS_DB.prepare(
       `INSERT INTO admin_pr_reviews
          (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider,
           score, grade, penalty, summary, findings_json, dropped_findings_json, resolved_json, steps_json,
           coverage_json, use_boat_vm, triggered_by_user_id, triggered_by_email, created_at, started_at, completed_at)
-       VALUES ('rev_pr74_v7_src', 'zeronsh/zeron', 74, '385cc92c11111111111111111111111111111111', 'base740000000000000000000000000000000000',
+       VALUES ('rev_pr74_v7_src', 'rika-labs/pacific', 74, '385cc92c11111111111111111111111111111111', 'base740000000000000000000000000000000000',
                'completed', 'completed', 'full', 'gpt-6.2-sol', 'openai_api',
                5, 'A+', 0, 'Clean v7 review.', '[]', '[]', '[]', '[]',
                '{"requestedMode":"full","effectiveMode":"full","autoEscalated":false,"escalationReasons":[],"triggeredSpecialists":[],"specialistsRun":[],"skippedSpecialists":[],"verifierRan":true}',
-               0, 'u1', 'alice@zeron.sh', ?, ?, ?)`
+               0, 'u1', 'alice@pacific.rikalabs.sh', ?, ?, ?)`
     )
       .bind(now - 5000, now - 5000, now - 4000)
       .run();
@@ -6261,8 +6261,8 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const canceledBeforePostRes = await tryCarryReviewAcrossRebaseService(
       { ...customEnv, ERRORS_DB: cancelRaceDb },
       actor,
-      "https://admin.zeron.sh",
-      { repo: "zeronsh/zeron", prNumber: 74, autoPostReviews: true },
+      "https://admin.pacific.rikalabs.sh",
+      { repo: "rika-labs/pacific", prNumber: 74, autoPostReviews: true },
       now + 20
     );
     expect(injectedCancelAfterPostingLease).toBe(true);
@@ -6271,12 +6271,12 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       calls: { method: string; path: string }[];
     };
     expect(
-      ghAfterCancelBeforePost.calls.filter((c) => c.method === "POST" && c.path === "/repos/zeronsh/zeron/pulls/74/reviews")
+      ghAfterCancelBeforePost.calls.filter((c) => c.method === "POST" && c.path === "/repos/rika-labs/pacific/pulls/74/reviews")
     ).toHaveLength(0);
 
     // [f_3] Now test newer sync bumping synced_at on source revision A after carry read preVerifyPrRow:
     // carry MUST NOT overwrite revision A with B!
-    await origDb.prepare("DELETE FROM admin_pr_reviews WHERE repo = 'zeronsh/zeron' AND pr_number = 74 AND id != 'rev_pr74_v7_src'").run();
+    await origDb.prepare("DELETE FROM admin_pr_reviews WHERE repo = 'rika-labs/pacific' AND pr_number = 74 AND id != 'rev_pr74_v7_src'").run();
     let injectedNewerSourceSync = false;
     const syncBumpDb = new Proxy(origDb, {
       get(target, prop, receiver) {
@@ -6286,7 +6286,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
               injectedNewerSourceSync = true;
               // Simulate a newer sync re-recording source revision A right before carry's final batch!
               await origDb
-                .prepare("UPDATE admin_pull_requests SET synced_at = synced_at + 50 WHERE repo = 'zeronsh/zeron' AND pr_number = 74")
+                .prepare("UPDATE admin_pull_requests SET synced_at = synced_at + 50 WHERE repo = 'rika-labs/pacific' AND pr_number = 74")
                 .run();
             }
             return target.batch(stmts);
@@ -6298,13 +6298,13 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     await tryCarryReviewAcrossRebaseService(
       { ...customEnv, ERRORS_DB: syncBumpDb },
       actor,
-      "https://admin.zeron.sh",
-      { repo: "zeronsh/zeron", prNumber: 74, autoPostReviews: false },
+      "https://admin.pacific.rikalabs.sh",
+      { repo: "rika-labs/pacific", prNumber: 74, autoPostReviews: false },
       now + 30
     );
     expect(injectedNewerSourceSync).toBe(true);
     const pr74AfterBlockedCarry = await origDb
-      .prepare("SELECT head_sha, latest_review_id FROM admin_pull_requests WHERE repo = 'zeronsh/zeron' AND pr_number = 74")
+      .prepare("SELECT head_sha, latest_review_id FROM admin_pull_requests WHERE repo = 'rika-labs/pacific' AND pr_number = 74")
       .first<{ head_sha: string; latest_review_id: string | null }>();
     // Must stay on source revision A because a newer sync recorded A after carry's pre-verification read!
     expect(pr74AfterBlockedCarry?.head_sha).toBe("385cc92c11111111111111111111111111111111");
@@ -6314,7 +6314,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const termCleanupId = "rev_terminal_cleanup_poll";
     await origDb.prepare(
       `INSERT INTO admin_pr_reviews (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider, use_boat_vm, boat_sandbox_id, boat_vm_status, triggered_by_user_id, triggered_by_email, started_at, completed_at, created_at)
-       VALUES (?, 'zeronsh/zeron', 42, 'head222222222222222222222222222222222222', 'base111111111111111111111111111111111111', 'completed', 'completed', 'deep', 'gpt-6.2-sol', 'openai_api', 1, 'sbx_term_retry', 'cleanup_pending', 'u1', 'alice@zeron.sh', ?, ?, ?)`
+       VALUES (?, 'rika-labs/pacific', 42, 'head222222222222222222222222222222222222', 'base111111111111111111111111111111111111', 'completed', 'completed', 'deep', 'gpt-6.2-sol', 'openai_api', 1, 'sbx_term_retry', 'cleanup_pending', 'u1', 'alice@pacific.rikalabs.sh', ?, ?, ?)`
     )
       .bind(termCleanupId, now, now, now)
       .run();
@@ -6327,7 +6327,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         "current",
         {
           reviewId: termCleanupId,
-          repo: "zeronsh/zeron",
+          repo: "rika-labs/pacific",
           prNumber: 42,
           headSha: "head222222222222222222222222222222222222",
           baseSha: "base111111111111111111111111111111111111",
@@ -6384,7 +6384,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
   it("hardening v8: remaps carried finding line numbers across shifted hunks, declines unmappable shifted findings, fences orphan carry cleanup to observed claim, preserves newer GitHub review edits on POST cache conflict, and persists confirmed carry post metadata even after ownership takeover", async () => {
     const customEnv = makeEnv();
-    const actor = { via: "token" as const, userId: "u1", email: "alice@zeron.sh", name: "Alice" };
+    const actor = { via: "token" as const, userId: "u1", email: "alice@pacific.rikalabs.sh", name: "Alice" };
     const now = Date.now();
     const {
       syncPullRequestsService,
@@ -6395,7 +6395,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const { saveAdminSettings } = await import("../../src/admin-settings");
     const { sha256Base64Url } = await import("../../src/admin-crypto");
 
-    await saveAdminSettings(customEnv, { syncedRepos: ["zeronsh/zeron"], reviewDepth: "full", autoPostReviews: false }, actor, now);
+    await saveAdminSettings(customEnv, { syncedRepos: ["rika-labs/pacific"], reviewDepth: "full", autoPostReviews: false }, actor, now);
 
     // [f_1] Rebase carry MUST remap finding line coordinates across shifted hunks (PR #74 shifts hunk from line 10 -> 142,
     // so a finding at line 13 on original MUST become line 145 on rebased_identical!).
@@ -6405,8 +6405,8 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ mode: "original" })
     });
-    await syncPullRequestsService(customEnv, { repos: ["zeronsh/zeron"], prNumber: 74 }, now);
-    await env.ERRORS_DB.prepare("DELETE FROM admin_pr_reviews WHERE repo = 'zeronsh/zeron' AND pr_number = 74").run();
+    await syncPullRequestsService(customEnv, { repos: ["rika-labs/pacific"], prNumber: 74 }, now);
+    await env.ERRORS_DB.prepare("DELETE FROM admin_pr_reviews WHERE repo = 'rika-labs/pacific' AND pr_number = 74").run();
     const shiftedFinding = {
       id: "f_shift_1",
       path: "src/dom/text_content.odin",
@@ -6425,11 +6425,11 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
          (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider,
           score, grade, penalty, summary, findings_json, dropped_findings_json, resolved_json, steps_json,
           coverage_json, use_boat_vm, triggered_by_user_id, triggered_by_email, created_at, started_at, completed_at)
-       VALUES ('rev_pr74_v8_shift', 'zeronsh/zeron', 74, '385cc92c11111111111111111111111111111111', 'base740000000000000000000000000000000000',
+       VALUES ('rev_pr74_v8_shift', 'rika-labs/pacific', 74, '385cc92c11111111111111111111111111111111', 'base740000000000000000000000000000000000',
                'completed', 'completed', 'full', 'gpt-6.2-sol', 'openai_api',
                4, 'A-', 0.4, 'Minor issue.', ?, '[]', '[]', '[]',
                '{"requestedMode":"full","effectiveMode":"full","autoEscalated":false,"escalationReasons":[],"triggeredSpecialists":[],"specialistsRun":[],"skippedSpecialists":[],"verifierRan":true}',
-               0, 'u1', 'alice@zeron.sh', ?, ?, ?)`
+               0, 'u1', 'alice@pacific.rikalabs.sh', ?, ?, ?)`
     )
       .bind(JSON.stringify([shiftedFinding]), now - 5000, now - 5000, now - 4000)
       .run();
@@ -6442,8 +6442,8 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const remappedCarry = await tryCarryReviewAcrossRebaseService(
       customEnv,
       actor,
-      "https://admin.zeron.sh",
-      { repo: "zeronsh/zeron", prNumber: 74, autoPostReviews: false },
+      "https://admin.pacific.rikalabs.sh",
+      { repo: "rika-labs/pacific", prNumber: 74, autoPostReviews: false },
       now + 10
     );
     expect(remappedCarry.carried).toBe(true);
@@ -6453,25 +6453,25 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     }
 
     // [f_1b] An off-diff finding (line 500 outside shifted hunks) MUST decline carry rather than carry stale line 500!
-    await env.ERRORS_DB.prepare("DELETE FROM admin_pr_reviews WHERE repo = 'zeronsh/zeron' AND pr_number = 74").run();
+    await env.ERRORS_DB.prepare("DELETE FROM admin_pr_reviews WHERE repo = 'rika-labs/pacific' AND pr_number = 74").run();
     await env.ERRORS_DB.prepare(
       `INSERT INTO admin_pr_reviews
          (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider,
           score, grade, penalty, summary, findings_json, dropped_findings_json, resolved_json, steps_json,
           coverage_json, use_boat_vm, triggered_by_user_id, triggered_by_email, created_at, started_at, completed_at)
-       VALUES ('rev_pr74_v8_unmappable', 'zeronsh/zeron', 74, '385cc92c11111111111111111111111111111111', 'base740000000000000000000000000000000000',
+       VALUES ('rev_pr74_v8_unmappable', 'rika-labs/pacific', 74, '385cc92c11111111111111111111111111111111', 'base740000000000000000000000000000000000',
                'completed', 'completed', 'full', 'gpt-6.2-sol', 'openai_api',
                4, 'A-', 0.4, 'Off-diff issue.', ?, '[]', '[]', '[]',
                '{"requestedMode":"full","effectiveMode":"full","autoEscalated":false,"escalationReasons":[],"triggeredSpecialists":[],"specialistsRun":[],"skippedSpecialists":[],"verifierRan":true}',
-               0, 'u1', 'alice@zeron.sh', ?, ?, ?)`
+               0, 'u1', 'alice@pacific.rikalabs.sh', ?, ?, ?)`
     )
       .bind(JSON.stringify([{ ...shiftedFinding, line: 500 }]), now - 5000, now - 5000, now - 4000)
       .run();
     const declinedCarry = await tryCarryReviewAcrossRebaseService(
       customEnv,
       actor,
-      "https://admin.zeron.sh",
-      { repo: "zeronsh/zeron", prNumber: 74, autoPostReviews: false },
+      "https://admin.pacific.rikalabs.sh",
+      { repo: "rika-labs/pacific", prNumber: 74, autoPostReviews: false },
       now + 20
     );
     expect(declinedCarry.carried).toBe(false);
@@ -6485,9 +6485,9 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         `INSERT INTO admin_pr_reviews
            (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider,
             use_boat_vm, triggered_by_user_id, triggered_by_email, created_at, started_at)
-         VALUES (?, 'zeronsh/zeron', 74, 'a029e9fd22222222222222222222222222222222', 'base749999999999999999999999999999999999',
+         VALUES (?, 'rika-labs/pacific', 74, 'a029e9fd22222222222222222222222222222222', 'base749999999999999999999999999999999999',
                  'running', 'carry_claim:oldExpiredOwner', 'full', 'gpt-6.2-sol', 'openai_api',
-                 0, 'u1', 'alice@zeron.sh', ?, ?)`
+                 0, 'u1', 'alice@pacific.rikalabs.sh', ?, ?)`
       )
       .bind(orphanCarryId, now - 120_000, now - 120_000)
       .run();
@@ -6547,7 +6547,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // [f_4] submitPrReviewService caching a POST response MUST preserve newer GitHub-synced edits on ON CONFLICT(id)!
     await fetch("https://api.github.com/__reset", { method: "POST" });
-    await syncPullRequestsService(customEnv, { repos: ["zeronsh/zeron"], prNumber: 42 }, now + 30);
+    await syncPullRequestsService(customEnv, { repos: ["rika-labs/pacific"], prNumber: 42 }, now + 30);
     // Simulate a concurrent GitHub sync caching a newer edit for the exact review ID right before
     // submitPrReviewService writes its POST cache row.
     let capturedCommentId = "";
@@ -6582,12 +6582,12 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
                 .prepare(
                   `INSERT OR REPLACE INTO admin_pr_comments
                      (id, repo, pr_number, github_comment_id, kind, author_login, author_avatar, body, review_state, html_url, posted_via_admin, created_at, updated_at)
-                   VALUES (?, 'zeronsh/zeron', 42, ?, 'review', 'zeronsh[bot]', NULL, 'Edited on GitHub after POST', 'COMMENTED', ?, 0, ?, ?)`
+                   VALUES (?, 'rika-labs/pacific', 42, ?, 'review', 'pacific-agent[bot]', NULL, 'Edited on GitHub after POST', 'COMMENTED', ?, 0, ?, ?)`
                 )
                 .bind(
                   capturedCommentId,
                   ghNumId,
-                  `https://github.com/zeronsh/zeron/pull/42#pullrequestreview-${ghNumId}`,
+                  `https://github.com/rika-labs/pacific/pull/42#pullrequestreview-${ghNumId}`,
                   now + 35,
                   now + 39
                 )
@@ -6602,8 +6602,8 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const conflictReviewPost = await submitPrReviewService(
       { ...customEnv, ERRORS_DB: conflictCacheDb },
       actor,
-      "https://admin.zeron.sh",
-      { repo: "zeronsh/zeron", prNumber: 42, event: "COMMENT", body: "Original pre-edit body", postAs: "bot" },
+      "https://admin.pacific.rikalabs.sh",
+      { repo: "rika-labs/pacific", prNumber: 42, event: "COMMENT", body: "Original pre-edit body", postAs: "bot" },
       now + 31
     );
     expect(conflictReviewPost.ok).toBe(true);
@@ -6626,23 +6626,23 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ mode: "rebased_identical" })
     });
-    await origDb.prepare("DELETE FROM admin_pr_reviews WHERE repo = 'zeronsh/zeron' AND pr_number = 74").run();
+    await origDb.prepare("DELETE FROM admin_pr_reviews WHERE repo = 'rika-labs/pacific' AND pr_number = 74").run();
     await origDb
       .prepare(
         `INSERT INTO admin_pr_reviews
            (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider,
             score, grade, penalty, summary, findings_json, dropped_findings_json, resolved_json, steps_json,
             coverage_json, use_boat_vm, triggered_by_user_id, triggered_by_email, created_at, started_at, completed_at)
-         VALUES ('rev_pr74_v8_receipt', 'zeronsh/zeron', 74, '385cc92c11111111111111111111111111111111', 'base740000000000000000000000000000000000',
+         VALUES ('rev_pr74_v8_receipt', 'rika-labs/pacific', 74, '385cc92c11111111111111111111111111111111', 'base740000000000000000000000000000000000',
                  'completed', 'completed', 'full', 'gpt-6.2-sol', 'openai_api',
                  5, 'A+', 0, 'Clean.', '[]', '[]', '[]', '[]',
                  '{"requestedMode":"full","effectiveMode":"full","autoEscalated":false,"escalationReasons":[],"triggeredSpecialists":[],"specialistsRun":[],"skippedSpecialists":[],"verifierRan":true}',
-                 0, 'u1', 'alice@zeron.sh', ?, ?, ?)`
+                 0, 'u1', 'alice@pacific.rikalabs.sh', ?, ?, ?)`
       )
       .bind(now - 5000, now - 5000, now - 4000)
       .run();
     const receiptCarryHash = await sha256Base64Url(
-      `carry:v2:zeronsh/zeron:74:a029e9fd22222222222222222222222222222222:base749999999999999999999999999999999999`
+      `carry:v2:rika-labs/pacific:74:a029e9fd22222222222222222222222222222222:base749999999999999999999999999999999999`
     );
     const receiptCarryId = `rev_carry_${receiptCarryHash.replace(/[^A-Za-z0-9]/g, "").slice(0, 20)}`;
 
@@ -6654,7 +6654,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       if (
         !simulatedRecoveryCompletion &&
         (init?.method ?? "GET") === "POST" &&
-        u.includes("/repos/zeronsh/zeron/pulls/74/reviews")
+        u.includes("/repos/rika-labs/pacific/pulls/74/reviews")
       ) {
         simulatedRecoveryCompletion = true;
         // Simulate recovery taking over and completing the carry row with NULL posting metadata while POST was in flight!
@@ -6671,8 +6671,8 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       await tryCarryReviewAcrossRebaseService(
         customEnv,
         actor,
-        "https://admin.zeron.sh",
-        { repo: "zeronsh/zeron", prNumber: 74, autoPostReviews: true },
+        "https://admin.pacific.rikalabs.sh",
+        { repo: "rika-labs/pacific", prNumber: 74, autoPostReviews: true },
         now + 40
       );
     } finally {
@@ -6685,7 +6685,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       .first<{ status: string; posted_review_id: string | null; posted_by: string | null }>();
     expect(receiptRow?.status).toBe("completed");
     expect(receiptRow?.posted_review_id).toBeTruthy();
-    expect(receiptRow?.posted_by).toBe("zeronsh[bot]");
+    expect(receiptRow?.posted_by).toBe("pacific-agent[bot]");
   });
 
   it("hardening v9: rejects unverified off-diff rebase findings, retries pre-dispatch carry timeouts, binds cancel to PR, deduplicates carry by target revision, syncs ChatGPT pool authMethod, and bounds webhook reads", async () => {
@@ -6700,7 +6700,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       BOAT_API_KEY: "boat_key_test"
     };
     const origDb = env.ERRORS_DB;
-    const actor = { userId: "u1", email: "alice@zeron.sh", name: "Alice", via: "token" as const };
+    const actor = { userId: "u1", email: "alice@pacific.rikalabs.sh", name: "Alice", via: "token" as const };
 
     // [f_1] Off-hunk findings (primary OR alsoAt) MUST fail closed even when ZERO hunk coordinates shifted!
     const { remapCarriedFindingsForRebase } = await import("../../src/pr-review-rebase");
@@ -6768,22 +6768,22 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       body: JSON.stringify({ mode: "rebased_identical" })
     });
     const carryRevHash = await sha256Base64Url(
-      `carry:v2:zeronsh/zeron:74:a029e9fd22222222222222222222222222222222:base749999999999999999999999999999999999`
+      `carry:v2:rika-labs/pacific:74:a029e9fd22222222222222222222222222222222:base749999999999999999999999999999999999`
     );
     const detRevCarryId = `rev_carry_${carryRevHash.replace(/[^A-Za-z0-9]/g, "").slice(0, 20)}`;
     await origDb.batch([
-      origDb.prepare("DELETE FROM admin_pr_reviews WHERE repo = 'zeronsh/zeron' AND pr_number = 74"),
+      origDb.prepare("DELETE FROM admin_pr_reviews WHERE repo = 'rika-labs/pacific' AND pr_number = 74"),
       origDb
         .prepare(
           `INSERT INTO admin_pr_reviews
              (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider,
               score, grade, penalty, summary, findings_json, dropped_findings_json, resolved_json, steps_json,
               coverage_json, use_boat_vm, triggered_by_user_id, triggered_by_email, created_at, started_at, completed_at)
-           VALUES ('rev_pr74_v9_src', 'zeronsh/zeron', 74, '385cc92c11111111111111111111111111111111', 'base740000000000000000000000000000000000',
+           VALUES ('rev_pr74_v9_src', 'rika-labs/pacific', 74, '385cc92c11111111111111111111111111111111', 'base740000000000000000000000000000000000',
                    'completed', 'completed', 'full', 'gpt-6.2-sol', 'openai_api',
                    5, 'A+', 0, 'Clean.', '[]', '[]', '[]', '[]',
                    '{"requestedMode":"full","effectiveMode":"full","autoEscalated":false,"escalationReasons":[],"triggeredSpecialists":[],"specialistsRun":[],"skippedSpecialists":[],"verifierRan":true}',
-                   0, 'u1', 'alice@zeron.sh', ?, ?, ?)`
+                   0, 'u1', 'alice@pacific.rikalabs.sh', ?, ?, ?)`
         )
         .bind(now - 200_000, now - 200_000, now - 190_000),
       origDb
@@ -6792,9 +6792,9 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
              (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider,
               carried_from_review_id, carried_from_head_sha, use_boat_vm, triggered_by_user_id, triggered_by_email,
               created_at, started_at)
-           VALUES (?, 'zeronsh/zeron', 74, 'a029e9fd22222222222222222222222222222222', 'base749999999999999999999999999999999999',
+           VALUES (?, 'rika-labs/pacific', 74, 'a029e9fd22222222222222222222222222222222', 'base749999999999999999999999999999999999',
                    'running', 'carry_claim:stalledPrePost', 'full', 'gpt-6.2-sol', 'openai_api',
-                   'rev_pr74_v9_src', '385cc92c11111111111111111111111111111111', 0, 'u1', 'alice@zeron.sh', ?, ?)`
+                   'rev_pr74_v9_src', '385cc92c11111111111111111111111111111111', 0, 'u1', 'alice@pacific.rikalabs.sh', ?, ?)`
         )
         .bind(detRevCarryId, now - 120_000, now - 120_000)
     ]);
@@ -6804,8 +6804,8 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const retriedPrePost = await tryCarryReviewAcrossRebaseService(
       customEnv,
       actor,
-      "https://admin.zeron.sh",
-      { repo: "zeronsh/zeron", prNumber: 74, autoPostReviews: true },
+      "https://admin.pacific.rikalabs.sh",
+      { repo: "rika-labs/pacific", prNumber: 74, autoPostReviews: true },
       now + 50
     );
     expect(retriedPrePost.carried).toBe(true);
@@ -6816,7 +6816,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       calls: { method: string; path: string }[];
     };
     expect(
-      ghAfterPrePostRetry.calls.filter((c) => c.method === "POST" && c.path === "/repos/zeronsh/zeron/pulls/74/reviews")
+      ghAfterPrePostRetry.calls.filter((c) => c.method === "POST" && c.path === "/repos/rika-labs/pacific/pulls/74/reviews")
     ).toHaveLength(1);
 
     // [f_4] Two overlapping carry requests selecting DIFFERENT completed prior reviews on the old head
@@ -6828,18 +6828,18 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       body: JSON.stringify({ mode: "rebased_identical" })
     });
     await origDb.batch([
-      origDb.prepare("DELETE FROM admin_pr_reviews WHERE repo = 'zeronsh/zeron' AND pr_number = 74"),
+      origDb.prepare("DELETE FROM admin_pr_reviews WHERE repo = 'rika-labs/pacific' AND pr_number = 74"),
       origDb
         .prepare(
           `INSERT INTO admin_pr_reviews
              (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider,
               score, grade, penalty, summary, findings_json, dropped_findings_json, resolved_json, steps_json,
               coverage_json, use_boat_vm, triggered_by_user_id, triggered_by_email, created_at, started_at, completed_at)
-           VALUES ('rev_pr74_v9_src_X', 'zeronsh/zeron', 74, '385cc92c11111111111111111111111111111111', 'base740000000000000000000000000000000000',
+           VALUES ('rev_pr74_v9_src_X', 'rika-labs/pacific', 74, '385cc92c11111111111111111111111111111111', 'base740000000000000000000000000000000000',
                    'completed', 'completed', 'full', 'gpt-6.2-sol', 'openai_api',
                    5, 'A+', 0, 'Source X.', '[]', '[]', '[]', '[]',
                    '{"requestedMode":"full","effectiveMode":"full","autoEscalated":false,"escalationReasons":[],"triggeredSpecialists":[],"specialistsRun":[],"skippedSpecialists":[],"verifierRan":true}',
-                   0, 'u1', 'alice@zeron.sh', ?, ?, ?)`
+                   0, 'u1', 'alice@pacific.rikalabs.sh', ?, ?, ?)`
         )
         .bind(now - 10_000, now - 10_000, now - 9_000)
     ]);
@@ -6848,7 +6848,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const origOverlapFetch = globalThis.fetch;
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const u = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (!injectedSecondSource && (init?.method ?? "GET") === "GET" && u.endsWith("/repos/zeronsh/zeron/pulls/74")) {
+      if (!injectedSecondSource && (init?.method ?? "GET") === "GET" && u.endsWith("/repos/rika-labs/pacific/pulls/74")) {
         injectedSecondSource = true;
         // Insert a newer completed review Y for the old head while carry A has already selected X,
         // and immediately start carry B which selects Y!
@@ -6858,19 +6858,19 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
                (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider,
                 score, grade, penalty, summary, findings_json, dropped_findings_json, resolved_json, steps_json,
                 coverage_json, use_boat_vm, triggered_by_user_id, triggered_by_email, created_at, started_at, completed_at)
-             VALUES ('rev_pr74_v9_src_Y', 'zeronsh/zeron', 74, '385cc92c11111111111111111111111111111111', 'base740000000000000000000000000000000000',
+             VALUES ('rev_pr74_v9_src_Y', 'rika-labs/pacific', 74, '385cc92c11111111111111111111111111111111', 'base740000000000000000000000000000000000',
                      'completed', 'completed', 'full', 'gpt-6.2-sol', 'openai_api',
                      5, 'A+', 0, 'Source Y.', '[]', '[]', '[]', '[]',
                      '{"requestedMode":"full","effectiveMode":"full","autoEscalated":false,"escalationReasons":[],"triggeredSpecialists":[],"specialistsRun":[],"skippedSpecialists":[],"verifierRan":true}',
-                     0, 'u1', 'alice@zeron.sh', ?, ?, ?)`
+                     0, 'u1', 'alice@pacific.rikalabs.sh', ?, ?, ?)`
           )
           .bind(now - 5_000, now - 5_000, now - 4_000)
           .run();
         carryBObservedPromise = tryCarryReviewAcrossRebaseService(
           customEnv,
           actor,
-          "https://admin.zeron.sh",
-          { repo: "zeronsh/zeron", prNumber: 74, autoPostReviews: true },
+          "https://admin.pacific.rikalabs.sh",
+          { repo: "rika-labs/pacific", prNumber: 74, autoPostReviews: true },
           now + 100
         );
       }
@@ -6881,8 +6881,8 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       carryARes = await tryCarryReviewAcrossRebaseService(
         customEnv,
         actor,
-        "https://admin.zeron.sh",
-        { repo: "zeronsh/zeron", prNumber: 74, autoPostReviews: true },
+        "https://admin.pacific.rikalabs.sh",
+        { repo: "rika-labs/pacific", prNumber: 74, autoPostReviews: true },
         now + 95
       );
     } finally {
@@ -6892,14 +6892,14 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     expect(injectedSecondSource).toBe(true);
     expect(carryARes.carried || carryBRes?.carried).toBe(true);
     const carriedRowsV9 = await origDb
-      .prepare("SELECT id FROM admin_pr_reviews WHERE repo = 'zeronsh/zeron' AND pr_number = 74 AND id LIKE 'rev_carry_%'")
+      .prepare("SELECT id FROM admin_pr_reviews WHERE repo = 'rika-labs/pacific' AND pr_number = 74 AND id LIKE 'rev_carry_%'")
       .all<{ id: string }>();
     expect(carriedRowsV9.results).toHaveLength(1);
     const ghAfterOverlapSources = (await (await fetch("https://api.github.com/__state")).json()) as {
       calls: { method: string; path: string }[];
     };
     expect(
-      ghAfterOverlapSources.calls.filter((c) => c.method === "POST" && c.path === "/repos/zeronsh/zeron/pulls/74/reviews")
+      ghAfterOverlapSources.calls.filter((c) => c.method === "POST" && c.path === "/repos/rika-labs/pacific/pulls/74/reviews")
     ).toHaveLength(1);
 
     // [f_3] POST /api/prs/:owner/:repo/:number/reviews/:reviewId/cancel MUST verify review belongs to (repo, prNumber)
@@ -6910,8 +6910,8 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         `INSERT INTO admin_pr_reviews
            (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider,
             use_boat_vm, triggered_by_user_id, triggered_by_email, created_at, started_at)
-         VALUES (?, 'zeronsh/zeron', 42, 'head222222222222222222222222222222222222', 'base111111111111111111111111111111111111',
-                 'running', 'analyzing', 'full', 'gpt-6.2-sol', 'openai_api', 0, 'u1', 'alice@zeron.sh', ?, ?)`
+         VALUES (?, 'rika-labs/pacific', 42, 'head222222222222222222222222222222222222', 'base111111111111111111111111111111111111',
+                 'running', 'analyzing', 'full', 'gpt-6.2-sol', 'openai_api', 0, 'u1', 'alice@pacific.rikalabs.sh', ?, ?)`
       )
       .bind(crossPrRevId, now, now)
       .run();
@@ -6937,7 +6937,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       } as unknown as DurableObjectNamespace
     };
     const wrongPrCancelRes = await callAdmin(
-      `https://admin.zeron.sh/api/prs/zeronsh/zeron/999/reviews/${crossPrRevId}/cancel`,
+      `https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/999/reviews/${crossPrRevId}/cancel`,
       { method: "POST", headers: authHeaders() },
       spyReviewersEnv
     );
@@ -6954,7 +6954,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const sealedSiwc = await sealAdminSecret(customEnv, `chatgpt||${syncConnId}`, {
       accessToken: "sk_siwc_token_v9",
       refreshToken: "rt_siwc_v9",
-      email: "siwc-v9@zeron.sh",
+      email: "siwc-v9@pacific.rikalabs.sh",
       accountId: "acc_siwc_v9",
       expiresAt: now + 3_600_000,
       lastRefresh: now,
@@ -6967,7 +6967,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         .prepare(
           `INSERT INTO admin_connections
              (id, scope, owner_user_id, provider, status, account_label, account_email, account_id, plan, encrypted_payload, expires_at, last_refresh_at, created_at, updated_at)
-           VALUES (?, 'user', 'u1', 'chatgpt', 'connected', 'siwc-v9@zeron.sh', 'siwc-v9@zeron.sh', 'acc_siwc_v9', 'pro', ?, ?, ?, ?, ?)`
+           VALUES (?, 'user', 'u1', 'chatgpt', 'connected', 'siwc-v9@pacific.rikalabs.sh', 'siwc-v9@pacific.rikalabs.sh', 'acc_siwc_v9', 'pro', ?, ?, ?, ?, ?)`
         )
         .bind(syncConnId, sealedSiwc, now + 3_600_000, now, now, now),
       // Intentionally write stale/disagreeing `codex_oauth` in pool stats to simulate legacy drift
@@ -6975,7 +6975,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         .prepare(
           `INSERT INTO admin_chatgpt_pool_stats
              (connection_id, owner_user_id, owner_email, auth_method, enabled, last_used_at, use_count, error_count, rate_limited_until, updated_at)
-           VALUES (?, 'u1', 'alice@zeron.sh', 'codex_oauth', 1, 0, 0, 0, 0, ?)`
+           VALUES (?, 'u1', 'alice@pacific.rikalabs.sh', 'codex_oauth', 1, 0, 0, 0, 0, ?)`
         )
         .bind(syncConnId, now)
     ]);
@@ -7002,7 +7002,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       { highWaterMark: 0 }
     );
     const noSigRes = await callAdmin(
-      "https://admin.zeron.sh/webhooks/github",
+      "https://admin.pacific.rikalabs.sh/webhooks/github",
       { method: "POST", headers: { "content-type": "application/json" }, body: unauthStream },
       customEnv
     );
@@ -7021,7 +7021,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       { highWaterMark: 0 }
     );
     const noSecretRes = await callAdmin(
-      "https://admin.zeron.sh/webhooks/github",
+      "https://admin.pacific.rikalabs.sh/webhooks/github",
       {
         method: "POST",
         headers: { "content-type": "application/json", "x-hub-signature-256": `sha256=${"a".repeat(64)}` },
@@ -7046,7 +7046,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       }
     });
     const oversizedWebhookRes = await callAdmin(
-      "https://admin.zeron.sh/webhooks/github",
+      "https://admin.pacific.rikalabs.sh/webhooks/github",
       {
         method: "POST",
         headers: {
@@ -7072,7 +7072,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       BOAT_API_KEY: "boat_key_test"
     };
     const origDb = env.ERRORS_DB;
-    const actor = { userId: "u1", email: "alice@zeron.sh", name: "Alice", via: "token" as const };
+    const actor = { userId: "u1", email: "alice@pacific.rikalabs.sh", name: "Alice", via: "token" as const };
     const {
       syncPullRequestsService,
       tryCarryReviewAcrossRebaseService,
@@ -7083,12 +7083,12 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     // [f_1] Single-PR sync MUST retry on CAS miss (and save newer revision) rather than dropping it!
     await fetch("https://api.github.com/__reset", { method: "POST" });
     await origDb.batch([
-      origDb.prepare("DELETE FROM admin_pull_requests WHERE repo = 'zeronsh/zeron' AND pr_number = 42"),
+      origDb.prepare("DELETE FROM admin_pull_requests WHERE repo = 'rika-labs/pacific' AND pr_number = 42"),
       origDb
         .prepare(
           `INSERT INTO admin_pull_requests
              (repo, pr_number, title, state, draft, author_login, head_ref, head_sha, base_ref, base_sha, additions, deletions, changed_files, html_url, created_at, updated_at, synced_at)
-           VALUES ('zeronsh/zeron', 42, 'Old title', 'open', 0, 'alice', 'feat/old', 'old0000000000000000000000000000000000000', 'main', 'base111111111111111111111111111111111111', 1, 0, 1, 'https://github.com/zeronsh/zeron/pull/42', ?, ?, ?)`
+           VALUES ('rika-labs/pacific', 42, 'Old title', 'open', 0, 'alice', 'feat/old', 'old0000000000000000000000000000000000000', 'main', 'base111111111111111111111111111111111111', 1, 0, 1, 'https://github.com/rika-labs/pacific/pull/42', ?, ?, ?)`
         )
         .bind(now - 5000, now - 5000, now - 1000)
     ]);
@@ -7096,12 +7096,12 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const origCasFetch = globalThis.fetch;
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const u = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (!injectedCasBump && (init?.method ?? "GET") === "GET" && u.endsWith("/repos/zeronsh/zeron/pulls/42")) {
+      if (!injectedCasBump && (init?.method ?? "GET") === "GET" && u.endsWith("/repos/rika-labs/pacific/pulls/42")) {
         injectedCasBump = true;
         // Concurrent sync bumps synced_at with stale rev A right before our first CAS commit!
         await origDb
           .prepare(
-            "UPDATE admin_pull_requests SET head_sha = 'staleA0000000000000000000000000000000000', synced_at = ? WHERE repo = 'zeronsh/zeron' AND pr_number = 42"
+            "UPDATE admin_pull_requests SET head_sha = 'staleA0000000000000000000000000000000000', synced_at = ? WHERE repo = 'rika-labs/pacific' AND pr_number = 42"
           )
           .bind(now - 500)
           .run();
@@ -7112,7 +7112,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     try {
       casRetrySyncRes = await syncPullRequestsService(
         customEnv,
-        { repos: ["zeronsh/zeron"], prNumber: 42 },
+        { repos: ["rika-labs/pacific"], prNumber: 42 },
         now
       );
     } finally {
@@ -7122,7 +7122,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     expect(casRetrySyncRes.errors).toHaveLength(0);
     expect(casRetrySyncRes.syncedCount).toBe(1);
     const pr42AfterCasRetry = await origDb
-      .prepare("SELECT head_sha FROM admin_pull_requests WHERE repo = 'zeronsh/zeron' AND pr_number = 42")
+      .prepare("SELECT head_sha FROM admin_pull_requests WHERE repo = 'rika-labs/pacific' AND pr_number = 42")
       .first<{ head_sha: string }>();
     expect(pr42AfterCasRetry?.head_sha).toBe("head222222222222222222222222222222222222");
 
@@ -7132,7 +7132,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const sealedTemp = await sealAdminSecret(customEnv, `chatgpt||${tempErrConnId}`, {
       accessToken: "expired_tok_v10",
       refreshToken: "rt_temp_v10",
-      email: "temp503@zeron.sh",
+      email: "temp503@pacific.rikalabs.sh",
       accountId: "acc_temp503",
       expiresAt: now - 10_000,
       lastRefresh: now - 3_600_000,
@@ -7146,7 +7146,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         .prepare(
           `INSERT INTO admin_connections
              (id, scope, owner_user_id, provider, status, account_label, account_email, account_id, plan, encrypted_payload, expires_at, last_refresh_at, created_at, updated_at)
-           VALUES (?, 'user', 'u1', 'chatgpt', 'connected', 'temp503@zeron.sh', 'temp503@zeron.sh', 'acc_temp503', 'pro', ?, ?, ?, ?, ?)`
+           VALUES (?, 'user', 'u1', 'chatgpt', 'connected', 'temp503@pacific.rikalabs.sh', 'temp503@pacific.rikalabs.sh', 'acc_temp503', 'pro', ?, ?, ?, ?, ?)`
         )
         .bind(tempErrConnId, sealedTemp, now - 10_000, now - 3_600_000, now - 3_600_000, now - 10_000)
     ]);
@@ -7208,22 +7208,22 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       body: JSON.stringify({ mode: "rebased_identical" })
     });
     const v10CarryHash = await sha256Base64Url(
-      `carry:v2:zeronsh/zeron:74:a029e9fd22222222222222222222222222222222:base749999999999999999999999999999999999`
+      `carry:v2:rika-labs/pacific:74:a029e9fd22222222222222222222222222222222:base749999999999999999999999999999999999`
     );
     const v10CarryId = `rev_carry_${v10CarryHash.replace(/[^A-Za-z0-9]/g, "").slice(0, 20)}`;
     await origDb.batch([
-      origDb.prepare("DELETE FROM admin_pr_reviews WHERE repo = 'zeronsh/zeron' AND pr_number = 74"),
+      origDb.prepare("DELETE FROM admin_pr_reviews WHERE repo = 'rika-labs/pacific' AND pr_number = 74"),
       origDb
         .prepare(
           `INSERT INTO admin_pr_reviews
              (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider,
               score, grade, penalty, summary, findings_json, dropped_findings_json, resolved_json, steps_json,
               coverage_json, use_boat_vm, triggered_by_user_id, triggered_by_email, created_at, started_at, completed_at)
-           VALUES ('rev_pr74_v10_src', 'zeronsh/zeron', 74, '385cc92c11111111111111111111111111111111', 'base740000000000000000000000000000000000',
+           VALUES ('rev_pr74_v10_src', 'rika-labs/pacific', 74, '385cc92c11111111111111111111111111111111', 'base740000000000000000000000000000000000',
                    'completed', 'completed', 'full', 'gpt-6.2-sol', 'openai_api',
                    5, 'A+', 0, 'Clean v10.', '[]', '[]', '[]', '[]',
                    '{"requestedMode":"full","effectiveMode":"full","autoEscalated":false,"escalationReasons":[],"triggeredSpecialists":[],"specialistsRun":[],"skippedSpecialists":[],"verifierRan":true}',
-                   0, 'u1', 'alice@zeron.sh', ?, ?, ?)`
+                   0, 'u1', 'alice@pacific.rikalabs.sh', ?, ?, ?)`
         )
         .bind(now - 20_000, now - 20_000, now - 15_000)
     ]);
@@ -7231,7 +7231,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const origGateFetch = globalThis.fetch;
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const u = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if ((init?.method ?? "GET") === "GET" && u.endsWith("/repos/zeronsh/zeron/pulls/74")) {
+      if ((init?.method ?? "GET") === "GET" && u.endsWith("/repos/rika-labs/pacific/pulls/74")) {
         pr74GetCount++;
         // Call 1: initial live PR fetch; Call 2: post-sig verifyPr; Call 3: first verifyCarryRevision (pre-posting);
         // Call 4: verifyCarryDispatchAuthorized (inside initial beforeDispatch!) -> inject transient 502!
@@ -7246,8 +7246,8 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       abortedCarryRes = await tryCarryReviewAcrossRebaseService(
         customEnv,
         actor,
-        "https://admin.zeron.sh",
-        { repo: "zeronsh/zeron", prNumber: 74, autoPostReviews: true },
+        "https://admin.pacific.rikalabs.sh",
+        { repo: "rika-labs/pacific", prNumber: 74, autoPostReviews: true },
         now + 10
       );
     } finally {
@@ -7265,8 +7265,8 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const retriedAfterGate = await tryCarryReviewAcrossRebaseService(
       customEnv,
       actor,
-      "https://admin.zeron.sh",
-      { repo: "zeronsh/zeron", prNumber: 74, autoPostReviews: true },
+      "https://admin.pacific.rikalabs.sh",
+      { repo: "rika-labs/pacific", prNumber: 74, autoPostReviews: true },
       now + 20
     );
     expect(retriedAfterGate.carried).toBe(true);
@@ -7281,8 +7281,8 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         `INSERT INTO admin_pr_reviews
            (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider,
             use_boat_vm, triggered_by_user_id, triggered_by_email, created_at, started_at)
-         VALUES (?, 'zeronsh/zeron', 74, 'a029e9fd22222222222222222222222222222222', 'base749999999999999999999999999999999999',
-                 'running', 'carry_claim:activeOwner', 'full', 'gpt-6.2-sol', 'openai_api', 0, 'u1', 'alice@zeron.sh', ?, ?)`
+         VALUES (?, 'rika-labs/pacific', 74, 'a029e9fd22222222222222222222222222222222', 'base749999999999999999999999999999999999',
+                 'running', 'carry_claim:activeOwner', 'full', 'gpt-6.2-sol', 'openai_api', 0, 'u1', 'alice@pacific.rikalabs.sh', ?, ?)`
       )
       .bind(failCancelCarryId, now, now)
       .run();
@@ -7320,7 +7320,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       }
     });
     const failedCancelRes = await callAdmin(
-      `https://admin.zeron.sh/api/prs/zeronsh/zeron/74/reviews/${failCancelCarryId}/cancel`,
+      `https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/74/reviews/${failCancelCarryId}/cancel`,
       { method: "POST", headers: authHeaders() },
       { ...customEnv, ERRORS_DB: failCancelDb }
     );
@@ -7334,12 +7334,12 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         `INSERT INTO admin_pr_reviews
            (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider,
             use_boat_vm, triggered_by_user_id, triggered_by_email, created_at)
-         VALUES (?, 'zeronsh/zeron', 42, '', '', 'queued', 'queued', 'full', 'gpt-6.2-sol', 'openai_api', 0, 'u1', 'alice@zeron.sh', ?)`
+         VALUES (?, 'rika-labs/pacific', 42, '', '', 'queued', 'queued', 'full', 'gpt-6.2-sol', 'openai_api', 0, 'u1', 'alice@pacific.rikalabs.sh', ?)`
       )
       .bind(preStartRevId, now)
       .run();
     const preCancelHttp = await callAdmin(
-      `https://admin.zeron.sh/api/prs/zeronsh/zeron/42/reviews/${preStartRevId}/cancel`,
+      `https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/42/reviews/${preStartRevId}/cancel`,
       { method: "POST", headers: authHeaders() },
       customEnv
     );
@@ -7350,7 +7350,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         reviewId: preStartRevId,
-        repo: "zeronsh/zeron",
+        repo: "rika-labs/pacific",
         prNumber: 42,
         mode: "full",
         model: "gpt-6.2-sol",
@@ -7360,8 +7360,8 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         boatMachine: "default",
         autoPostReviews: false,
         triggeredByUserId: "u1",
-        triggeredByEmail: "alice@zeron.sh",
-        adminOrigin: "https://admin.zeron.sh"
+        triggeredByEmail: "alice@pacific.rikalabs.sh",
+        adminOrigin: "https://admin.pacific.rikalabs.sh"
       })
     });
     expect(lateStartRes.status).toBe(200);
@@ -7387,8 +7387,8 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const reviewWithCacheFail = await submitPrReviewService(
       { ...customEnv, ERRORS_DB: failReviewCacheDb },
       actor,
-      "https://admin.zeron.sh",
-      { repo: "zeronsh/zeron", prNumber: 42, event: "COMMENT", body: "Published despite cache outage", postAs: "bot" },
+      "https://admin.pacific.rikalabs.sh",
+      { repo: "rika-labs/pacific", prNumber: 42, event: "COMMENT", body: "Published despite cache outage", postAs: "bot" },
       now + 30
     );
     expect(reviewWithCacheFail.ok).toBe(true);
@@ -7401,7 +7401,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     // AND return 502 (not 200) when sync fails while releasing locks so legitimate redelivery succeeds!
     const { saveAdminSettings } = await import("../../src/admin-settings");
     await origDb.prepare("DELETE FROM admin_refresh_locks WHERE connection_id LIKE 'gh_wh_%'").run();
-    await saveAdminSettings(customEnv, { syncedRepos: ["zeronsh/zeron"] }, actor);
+    await saveAdminSettings(customEnv, { syncedRepos: ["rika-labs/pacific"] }, actor);
     const signWebhook = async (payloadStr: string): Promise<string> => {
       const k = await crypto.subtle.importKey(
         "raw",
@@ -7418,7 +7418,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     };
     const whBody1 = JSON.stringify({
       action: "synchronize",
-      repository: { full_name: "zeronsh/zeron" },
+      repository: { full_name: "rika-labs/pacific" },
       pull_request: { number: 42 }
     });
     const whSig1 = await signWebhook(whBody1);
@@ -7427,7 +7427,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     await fetch("https://api.github.com/__reset", { method: "POST" });
     await fetch("https://api.github.com/__fail_next_pr42", { method: "POST" });
     const failedWhRes = await callAdmin(
-      "https://admin.zeron.sh/webhooks/github",
+      "https://admin.pacific.rikalabs.sh/webhooks/github",
       {
         method: "POST",
         headers: {
@@ -7445,7 +7445,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     // 2. Redelivery with working bot token succeeds with 200 and hits GitHub once
     await fetch("https://api.github.com/__reset", { method: "POST" });
     const okWhRes = await callAdmin(
-      "https://admin.zeron.sh/webhooks/github",
+      "https://admin.pacific.rikalabs.sh/webhooks/github",
       {
         method: "POST",
         headers: {
@@ -7464,7 +7464,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // 3. Replaying the exact same signed delivery is atomically deduplicated with ZERO extra GitHub calls!
     const replayWhRes = await callAdmin(
-      "https://admin.zeron.sh/webhooks/github",
+      "https://admin.pacific.rikalabs.sh/webhooks/github",
       {
         method: "POST",
         headers: {
@@ -7486,12 +7486,12 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     //    and durably schedules a trailing sync alarm instead of dropping the update!
     const whBody2 = JSON.stringify({
       action: "edited",
-      repository: { full_name: "zeronsh/zeron" },
+      repository: { full_name: "rika-labs/pacific" },
       pull_request: { number: 42 }
     });
     const whSig2 = await signWebhook(whBody2);
     const coalescedWhRes = await callAdmin(
-      "https://admin.zeron.sh/webhooks/github",
+      "https://admin.pacific.rikalabs.sh/webhooks/github",
       {
         method: "POST",
         headers: {
@@ -7511,7 +7511,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     expect(coalescedJson.scheduledAt).toBeGreaterThan(0);
 
     // Firing the trailing webhook DO alarm executes the coalesced sync cleanly!
-    const whStub = customEnv.PR_REVIEWERS!.get(customEnv.PR_REVIEWERS!.idFromName("wh-sync/zeronsh/zeron/42"));
+    const whStub = customEnv.PR_REVIEWERS!.get(customEnv.PR_REVIEWERS!.idFromName("wh-sync/rika-labs/pacific/42"));
     await runDurableObjectAlarm(whStub);
     const ghCallsAfterTrailing = ((await (await fetch("https://api.github.com/__state")).json()) as { calls: unknown[] }).calls.length;
     expect(ghCallsAfterTrailing).toBeGreaterThan(ghCallsAfterReplay);
@@ -7529,38 +7529,38 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       BOAT_API_KEY: "boat_key_test"
     };
     const origDb = env.ERRORS_DB;
-    const actor = { userId: "u1", email: "alice@zeron.sh", name: "Alice", via: "token" as const };
+    const actor = { userId: "u1", email: "alice@pacific.rikalabs.sh", name: "Alice", via: "token" as const };
     const {
       syncPullRequestsService,
       triggerPrReviewService,
       submitPrReviewService
     } = await import("../../src/admin-prs");
 
-    // [f_10] Canonical repository key: syncing mixed-case "ZeronSH/Zeron" MUST write to canonical "zeronsh/zeron"
+    // [f_10] Canonical repository key: syncing mixed-case "rika-labs/pacific" MUST write to canonical "rika-labs/pacific"
     // rather than splitting one GitHub PR into two D1 rows!
     await fetch("https://api.github.com/__reset", { method: "POST" });
-    await origDb.prepare("DELETE FROM admin_pull_requests WHERE LOWER(repo) = 'zeronsh/zeron' AND pr_number = 42").run();
+    await origDb.prepare("DELETE FROM admin_pull_requests WHERE LOWER(repo) = 'rika-labs/pacific' AND pr_number = 42").run();
     const mixedCaseSync = await syncPullRequestsService(
       customEnv,
-      { repos: ["ZeronSH/Zeron"], prNumber: 42 },
+      { repos: ["rika-labs/pacific"], prNumber: 42 },
       now
     );
     expect(mixedCaseSync.errors).toHaveLength(0);
-    expect(mixedCaseSync.syncedRepos).toEqual(["zeronsh/zeron"]);
+    expect(mixedCaseSync.syncedRepos).toEqual(["rika-labs/pacific"]);
     const rowsByPr42 = await origDb
-      .prepare("SELECT repo FROM admin_pull_requests WHERE LOWER(repo) = 'zeronsh/zeron' AND pr_number = 42")
+      .prepare("SELECT repo FROM admin_pull_requests WHERE LOWER(repo) = 'rika-labs/pacific' AND pr_number = 42")
       .all<{ repo: string }>();
     expect(rowsByPr42.results).toHaveLength(1);
-    expect(rowsByPr42.results[0]?.repo).toBe("zeronsh/zeron");
+    expect(rowsByPr42.results[0]?.repo).toBe("rika-labs/pacific");
 
     // [f_5] Metadata-only repo sync advancing admin_pull_requests.synced_at MUST NOT discard an in-flight
     // single-PR comment refresh!
-    await origDb.prepare("DELETE FROM admin_pr_comments WHERE repo = 'zeronsh/zeron' AND pr_number = 42").run();
+    await origDb.prepare("DELETE FROM admin_pr_comments WHERE repo = 'rika-labs/pacific' AND pr_number = 42").run();
     await origDb
       .prepare(
         `INSERT INTO admin_pr_comments
            (id, repo, pr_number, github_comment_id, kind, author_login, author_avatar, body, html_url, posted_via_admin, created_at, updated_at)
-         VALUES ('gh_issue_deleted_stale', 'zeronsh/zeron', 42, 888001, 'issue', 'alice', NULL, 'Deleted upstream', 'https://github.com/zeronsh/zeron/pull/42#issuecomment-888001', 0, ?, ?)`
+         VALUES ('gh_issue_deleted_stale', 'rika-labs/pacific', 42, 888001, 'issue', 'alice', NULL, 'Deleted upstream', 'https://github.com/rika-labs/pacific/pull/42#issuecomment-888001', 0, ?, ?)`
       )
       .bind(now - 5000, now - 5000)
       .run();
@@ -7568,17 +7568,17 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const origMetaFetch = globalThis.fetch;
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const u = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (!injectedMetaOnlyBump && u.includes("/repos/zeronsh/zeron/issues/42/comments")) {
+      if (!injectedMetaOnlyBump && u.includes("/repos/rika-labs/pacific/issues/42/comments")) {
         injectedMetaOnlyBump = true;
         // Metadata-only repo sync bumps admin_pull_requests.synced_at ONLY (NOT pr_comment_gen)
         await origDb
-          .prepare("UPDATE admin_pull_requests SET synced_at = synced_at + 500 WHERE repo = 'zeronsh/zeron' AND pr_number = 42")
+          .prepare("UPDATE admin_pull_requests SET synced_at = synced_at + 500 WHERE repo = 'rika-labs/pacific' AND pr_number = 42")
           .run();
       }
       return origMetaFetch(input, init);
     }) as typeof fetch;
     try {
-      const res = await syncPullRequestsService(customEnv, { repos: ["zeronsh/zeron"], prNumber: 42 }, now + 10);
+      const res = await syncPullRequestsService(customEnv, { repos: ["rika-labs/pacific"], prNumber: 42 }, now + 10);
       expect(res.errors).toHaveLength(0);
     } finally {
       globalThis.fetch = origMetaFetch;
@@ -7595,7 +7595,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const sealedExpiredCool = await sealAdminSecret(customEnv, `chatgpt||${coolConnId}`, {
       accessToken: "expired_cool_tok",
       refreshToken: "rt_cool_v11",
-      email: "cool-v11@zeron.sh",
+      email: "cool-v11@pacific.rikalabs.sh",
       accountId: "acc_cool_v11",
       expiresAt: now - 5_000,
       lastRefresh: now - 3_600_000,
@@ -7609,14 +7609,14 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         .prepare(
           `INSERT INTO admin_connections
              (id, scope, owner_user_id, provider, status, account_label, account_email, account_id, plan, encrypted_payload, expires_at, last_refresh_at, created_at, updated_at)
-           VALUES (?, 'user', 'u1', 'chatgpt', 'connected', 'cool-v11@zeron.sh', 'cool-v11@zeron.sh', 'acc_cool_v11', 'pro', ?, ?, ?, ?, ?)`
+           VALUES (?, 'user', 'u1', 'chatgpt', 'connected', 'cool-v11@pacific.rikalabs.sh', 'cool-v11@pacific.rikalabs.sh', 'acc_cool_v11', 'pro', ?, ?, ?, ?, ?)`
         )
         .bind(coolConnId, sealedExpiredCool, now - 5_000, now - 3_600_000, now - 3_600_000, now - 5_000),
       origDb
         .prepare(
           `INSERT INTO admin_chatgpt_pool_stats
              (connection_id, owner_user_id, owner_email, auth_method, enabled, last_used_at, use_count, error_count, rate_limited_until, last_status_code, updated_at)
-           VALUES (?, 'u1', 'alice@zeron.sh', 'codex_oauth', 1, ?, 0, 1, ?, 429, ?)`
+           VALUES (?, 'u1', 'alice@pacific.rikalabs.sh', 'codex_oauth', 1, ?, 0, 1, ?, 429, ?)`
         )
         .bind(coolConnId, now, now + 60_000, now)
     ]);
@@ -7658,19 +7658,19 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
            (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider,
             score, grade, penalty, summary, findings_json, dropped_findings_json, resolved_json, steps_json,
             coverage_json, use_boat_vm, triggered_by_user_id, triggered_by_email, created_at, started_at, completed_at)
-         VALUES (?, 'zeronsh/zeron', 42, 'head222222222222222222222222222222222222', 'old_base_different_00000000000000000000',
+         VALUES (?, 'rika-labs/pacific', 42, 'head222222222222222222222222222222222222', 'old_base_different_00000000000000000000',
                  'completed', 'completed', 'full', 'gpt-6.2-sol', 'openai_api',
                  2, 'D', 3.0, 'Found P0.', '[]', '[]', '[]', '[]',
                  '{"requestedMode":"full","effectiveMode":"full","autoEscalated":false,"escalationReasons":[],"triggeredSpecialists":[],"specialistsRun":[],"skippedSpecialists":[],"verifierRan":true}',
-                 0, 'u1', 'alice@zeron.sh', ?, ?, ?)`
+                 0, 'u1', 'alice@pacific.rikalabs.sh', ?, ?, ?)`
       )
       .bind(reqChangesRevId, now - 5000, now - 5000, now - 4000)
       .run();
     const staleBaseReqChanges = await submitPrReviewService(
       customEnv,
       actor,
-      "https://admin.zeron.sh",
-      { repo: "zeronsh/zeron", prNumber: 42, event: "REQUEST_CHANGES", reviewId: reqChangesRevId, body: "Blocking changes", postAs: "bot" },
+      "https://admin.pacific.rikalabs.sh",
+      { repo: "rika-labs/pacific", prNumber: 42, event: "REQUEST_CHANGES", reviewId: reqChangesRevId, body: "Blocking changes", postAs: "bot" },
       now
     );
     expect(staleBaseReqChanges.ok).toBe(false);
@@ -7686,10 +7686,10 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
            (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider,
             use_boat_vm, boat_vm_status, posted_to_github_at, posted_review_id, posted_by,
             triggered_by_user_id, triggered_by_email, created_at, started_at, completed_at)
-         VALUES (?, 'zeronsh/zeron', 42, 'head222222222222222222222222222222222222', 'base111111111111111111111111111111111111',
+         VALUES (?, 'rika-labs/pacific', 42, 'head222222222222222222222222222222222222', 'base111111111111111111111111111111111111',
                  'completed', 'completed', 'full', 'gpt-6.2-sol', 'openai_api',
                  1, 'cleanup_pending', ?, '999002', '@alice',
-                 'u1', 'alice@zeron.sh', ?, ?, ?)`
+                 'u1', 'alice@pacific.rikalabs.sh', ?, ?, ?)`
       )
       .bind(tupleRevId, now + 500, now - 10_000, now - 10_000, now - 1000)
       .run();
@@ -7703,7 +7703,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         "current",
         {
           reviewId: tupleRevId,
-          repo: "zeronsh/zeron",
+          repo: "rika-labs/pacific",
           prNumber: 42,
           headSha: "head222222222222222222222222222222222222",
           baseSha: "base111111111111111111111111111111111111",
@@ -7737,7 +7737,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
           errorMessage: null,
           postedToGithubAt: now - 1000, // OLDER auto-post tuple!
           postedReviewId: "777001",
-          postedBy: "zeronsh[bot]",
+          postedBy: "pacific-agent[bot]",
           startedAt: now - 10_000,
           completedAt: now - 1000,
           lastHeartbeatAt: now,
@@ -7789,8 +7789,8 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const ambigTriggerRes = await triggerPrReviewService(
       ambigEnv,
       actor,
-      "https://admin.zeron.sh",
-      { repo: "zeronsh/zeron", prNumber: 42, force: true, idempotencyKey: ambigKey, useBoatVm: false, autoPostReviews: false },
+      "https://admin.pacific.rikalabs.sh",
+      { repo: "rika-labs/pacific", prNumber: 42, force: true, idempotencyKey: ambigKey, useBoatVm: false, autoPostReviews: false },
       now + 100
     );
     expect(droppedFirstStartResp).toBe(true);
@@ -7826,7 +7826,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
             headers: { "content-type": "application/json" },
             body: JSON.stringify({
               reviewId: preCancelAlarmId,
-              repo: "zeronsh/zeron",
+              repo: "rika-labs/pacific",
               prNumber: 42,
               mode: "full",
               model: "gpt-6.2-sol",
@@ -7836,8 +7836,8 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
               boatMachine: "default",
               autoPostReviews: false,
               triggeredByUserId: "u1",
-              triggeredByEmail: "alice@zeron.sh",
-              adminOrigin: "https://admin.zeron.sh"
+              triggeredByEmail: "alice@pacific.rikalabs.sh",
+              adminOrigin: "https://admin.pacific.rikalabs.sh"
             })
           })
         );
@@ -7900,7 +7900,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       BOAT_API_KEY: "boat_key_test"
     };
     const origDb = env.ERRORS_DB;
-    const actor = { userId: "u1", email: "alice@zeron.sh", name: "Alice", via: "token" as const };
+    const actor = { userId: "u1", email: "alice@pacific.rikalabs.sh", name: "Alice", via: "token" as const };
     const { triggerPrReviewService } = await import("../../src/admin-prs");
     const { saveAdminSettings } = await import("../../src/admin-settings");
 
@@ -7942,13 +7942,13 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     // [f_1] Active-run reuse MUST check BOTH headSha AND baseSha (a base-only retarget MUST launch a new review)!
     await fetch("https://api.github.com/__reset", { method: "POST" });
     await origDb.batch([
-      origDb.prepare("DELETE FROM admin_pr_reviews WHERE repo = 'zeronsh/zeron' AND pr_number = 42"),
+      origDb.prepare("DELETE FROM admin_pr_reviews WHERE repo = 'rika-labs/pacific' AND pr_number = 42"),
       origDb.prepare("DELETE FROM admin_refresh_locks WHERE connection_id LIKE 'review_start:%'"),
       origDb
         .prepare(
           `INSERT INTO admin_pull_requests
              (repo, pr_number, title, state, draft, author_login, head_ref, head_sha, base_ref, base_sha, additions, deletions, changed_files, html_url, created_at, updated_at, synced_at)
-           VALUES ('zeronsh/zeron', 42, 'PR 42', 'open', 0, 'alice', 'feat/auth', 'head222222222222222222222222222222222222', 'main', 'base_new_B2_0000000000000000000000000000', 10, 2, 2, 'https://github.com/zeronsh/zeron/pull/42', ?, ?, ?)
+           VALUES ('rika-labs/pacific', 42, 'PR 42', 'open', 0, 'alice', 'feat/auth', 'head222222222222222222222222222222222222', 'main', 'base_new_B2_0000000000000000000000000000', 10, 2, 2, 'https://github.com/rika-labs/pacific/pull/42', ?, ?, ?)
            ON CONFLICT(repo, pr_number) DO UPDATE SET head_sha = excluded.head_sha, base_sha = excluded.base_sha`
         )
         .bind(now, now, now),
@@ -7957,16 +7957,16 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
           `INSERT INTO admin_pr_reviews
              (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider,
               use_boat_vm, triggered_by_user_id, triggered_by_email, created_at, started_at)
-           VALUES ('rev_active_old_base_B1', 'zeronsh/zeron', 42, 'head222222222222222222222222222222222222', 'base_old_B1_0000000000000000000000000000',
-                   'running', 'analyzing', 'full', 'gpt-6.2-sol', 'openai_api', 0, 'u1', 'alice@zeron.sh', ?, ?)`
+           VALUES ('rev_active_old_base_B1', 'rika-labs/pacific', 42, 'head222222222222222222222222222222222222', 'base_old_B1_0000000000000000000000000000',
+                   'running', 'analyzing', 'full', 'gpt-6.2-sol', 'openai_api', 0, 'u1', 'alice@pacific.rikalabs.sh', ?, ?)`
         )
         .bind(now - 2000, now - 2000)
     ]);
     const newBaseTrigger = await triggerPrReviewService(
       customEnv,
       actor,
-      "https://admin.zeron.sh",
-      { repo: "zeronsh/zeron", prNumber: 42, useBoatVm: false, autoPostReviews: false },
+      "https://admin.pacific.rikalabs.sh",
+      { repo: "rika-labs/pacific", prNumber: 42, useBoatVm: false, autoPostReviews: false },
       now + 10
     );
     expect(newBaseTrigger.ok).toBe(true);
@@ -7981,22 +7981,22 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     // [f_6] Two concurrent non-forced triggers without idempotencyKey on the SAME (head, base) MUST atomically
     // claim ONE active review and return the exact same review ID!
     await origDb.batch([
-      origDb.prepare("DELETE FROM admin_pr_reviews WHERE repo = 'zeronsh/zeron' AND pr_number = 42"),
+      origDb.prepare("DELETE FROM admin_pr_reviews WHERE repo = 'rika-labs/pacific' AND pr_number = 42"),
       origDb.prepare("DELETE FROM admin_refresh_locks WHERE connection_id LIKE 'review_start:%'")
     ]);
     const [raceRevA, raceRevB] = await Promise.all([
       triggerPrReviewService(
         customEnv,
         actor,
-        "https://admin.zeron.sh",
-        { repo: "zeronsh/zeron", prNumber: 42, useBoatVm: false, autoPostReviews: false },
+        "https://admin.pacific.rikalabs.sh",
+        { repo: "rika-labs/pacific", prNumber: 42, useBoatVm: false, autoPostReviews: false },
         now + 20
       ),
       triggerPrReviewService(
         customEnv,
         actor,
-        "https://admin.zeron.sh",
-        { repo: "zeronsh/zeron", prNumber: 42, useBoatVm: false, autoPostReviews: false },
+        "https://admin.pacific.rikalabs.sh",
+        { repo: "rika-labs/pacific", prNumber: 42, useBoatVm: false, autoPostReviews: false },
         now + 20
       )
     ]);
@@ -8010,7 +8010,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       );
     }
     const createdRaceRows = await origDb
-      .prepare("SELECT id FROM admin_pr_reviews WHERE repo = 'zeronsh/zeron' AND pr_number = 42")
+      .prepare("SELECT id FROM admin_pr_reviews WHERE repo = 'rika-labs/pacific' AND pr_number = 42")
       .all<{ id: string }>();
     expect(createdRaceRows.results).toHaveLength(1);
 
@@ -8025,7 +8025,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         "current",
         {
           reviewId: immutId,
-          repo: "zeronsh/zeron",
+          repo: "rika-labs/pacific",
           prNumber: 42,
           headSha: "head222222222222222222222222222222222222",
           baseSha: "base111111111111111111111111111111111111",
@@ -8078,7 +8078,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         reviewId: immutId,
-        repo: "zeronsh/zeron",
+        repo: "rika-labs/pacific",
         prNumber: 42,
         mode: "full",
         model: "gpt-6.2-sol",
@@ -8088,8 +8088,8 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         boatMachine: "default",
         autoPostReviews: false,
         triggeredByUserId: "u1",
-        triggeredByEmail: "alice@zeron.sh",
-        adminOrigin: "https://admin.zeron.sh"
+        triggeredByEmail: "alice@pacific.rikalabs.sh",
+        adminOrigin: "https://admin.pacific.rikalabs.sh"
       })
     });
     expect(retryFailedStart.status).toBe(200);
@@ -8108,8 +8108,8 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     //  - preserve replacement pending work with an older edge timestamp via strictly increasing DO generation,
     //  - repair a missing alarm on deduplicated replay,
     //  - keep pending work scheduled past 6 failed retries instead of dropping it!
-    await saveAdminSettings(customEnv, { syncedRepos: ["zeronsh/zeron"] }, actor);
-    const whGenStub = customEnv.PR_REVIEWERS!.get(customEnv.PR_REVIEWERS!.idFromName("wh-sync/zeronsh/zeron/42"));
+    await saveAdminSettings(customEnv, { syncedRepos: ["rika-labs/pacific"] }, actor);
+    const whGenStub = customEnv.PR_REVIEWERS!.get(customEnv.PR_REVIEWERS!.idFromName("wh-sync/rika-labs/pacific/42"));
     await runInDurableObject(whGenStub, async (instance, state) => {
       const doObj = instance as unknown as {
         writeSqlJson(id: string, value: unknown, ts?: number): void;
@@ -8119,12 +8119,12 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       doObj.writeSqlJson(
         "webhook_sync",
         {
-          repo: "zeronsh/zeron",
+          repo: "rika-labs/pacific",
           prNumber: 42,
-          adminOrigin: "https://admin.zeron.sh",
+          adminOrigin: "https://admin.pacific.rikalabs.sh",
           lastSyncedAt: now,
           nextPendingGen: 5,
-          pending: { adminOrigin: "https://admin.zeron.sh", requestedAt: now, gen: 5, attempts: 6 },
+          pending: { adminOrigin: "https://admin.pacific.rikalabs.sh", requestedAt: now, gen: 5, attempts: 6 },
           recentDigests: { digest_repaired_v12: now + 60_000 }
         },
         now
@@ -8136,9 +8136,9 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
-            repo: "zeronsh/zeron",
+            repo: "rika-labs/pacific",
             prNumber: 42,
-            adminOrigin: "https://admin.zeron.sh",
+            adminOrigin: "https://admin.pacific.rikalabs.sh",
             bodyDigest: "digest_repaired_v12",
             event: "pull_request",
             nowMs: now + 500
@@ -8162,9 +8162,9 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
-            repo: "zeronsh/zeron",
+            repo: "rika-labs/pacific",
             prNumber: 42,
-            adminOrigin: "https://admin.zeron.sh",
+            adminOrigin: "https://admin.pacific.rikalabs.sh",
             bodyDigest: "digest_older_edge_ts_v12",
             event: "pull_request",
             nowMs: now - 5000 // Older edge timestamp than lastSyncedAt, still gets gen 6!
@@ -8217,8 +8217,8 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const reconciledRetryRes = await triggerPrReviewService(
       retryDropEnv,
       actor,
-      "https://admin.zeron.sh",
-      { repo: "zeronsh/zeron", prNumber: 42, force: true, useBoatVm: false, autoPostReviews: false },
+      "https://admin.pacific.rikalabs.sh",
+      { repo: "rika-labs/pacific", prNumber: 42, force: true, useBoatVm: false, autoPostReviews: false },
       now + 30
     );
     expect(startCallNum).toBe(2);
@@ -8244,7 +8244,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       BOAT_API_KEY: "boat_key_test"
     };
     const origDb = env.ERRORS_DB;
-    const actor = { userId: "u1", email: "alice@zeron.sh", name: "Alice", via: "token" as const };
+    const actor = { userId: "u1", email: "alice@pacific.rikalabs.sh", name: "Alice", via: "token" as const };
     const { syncPullRequestsService, triggerPrReviewService } = await import("../../src/admin-prs");
     const { saveAdminSettings } = await import("../../src/admin-settings");
 
@@ -8265,11 +8265,11 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         {
           repo: "extorg/extrepo",
           prNumber: 7,
-          adminOrigin: "https://admin.zeron.sh",
+          adminOrigin: "https://admin.pacific.rikalabs.sh",
           lastSyncedAt: now - 20_000,
           recentDigests: { d_ext_1: now + 60_000 },
           nextPendingGen: 2,
-          pending: { adminOrigin: "https://admin.zeron.sh", requestedAt: now - 5_000, attempts: 1, gen: 1 }
+          pending: { adminOrigin: "https://admin.pacific.rikalabs.sh", requestedAt: now - 5_000, attempts: 1, gen: 1 }
         },
         now
       );
@@ -8308,8 +8308,8 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // [f_5] Reload webhook_sync AFTER loadAdminSettingsStrict so a newer delivery accepted during the
     // settings read keeps its digest, newer generation, and alarm intact!
-    await saveAdminSettings(customEnv, { syncedRepos: ["zeronsh/zeron"] }, actor, now);
-    const raceWhStub = customEnv.PR_REVIEWERS!.get(customEnv.PR_REVIEWERS!.idFromName("wh-sync/zeronsh/zeron/42"));
+    await saveAdminSettings(customEnv, { syncedRepos: ["rika-labs/pacific"] }, actor, now);
+    const raceWhStub = customEnv.PR_REVIEWERS!.get(customEnv.PR_REVIEWERS!.idFromName("wh-sync/rika-labs/pacific/42"));
     await runInDurableObject(raceWhStub, async (instance, state) => {
       const doObj = instance as unknown as {
         writeSqlJson(id: string, value: unknown, ts?: number): void;
@@ -8320,13 +8320,13 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       doObj.writeSqlJson(
         "webhook_sync",
         {
-          repo: "zeronsh/zeron",
+          repo: "rika-labs/pacific",
           prNumber: 42,
-          adminOrigin: "https://admin.zeron.sh",
+          adminOrigin: "https://admin.pacific.rikalabs.sh",
           lastSyncedAt: now, // inside cooldown so concurrent delivery coalesces to gen 2
           recentDigests: { d_old_v13: now + 60_000 },
           nextPendingGen: 2,
-          pending: { adminOrigin: "https://admin.zeron.sh", requestedAt: now - 1_000, attempts: 4, gen: 1 }
+          pending: { adminOrigin: "https://admin.pacific.rikalabs.sh", requestedAt: now - 1_000, attempts: 4, gen: 1 }
         },
         now
       );
@@ -8349,9 +8349,9 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
                             method: "POST",
                             headers: { "content-type": "application/json" },
                             body: JSON.stringify({
-                              repo: "zeronsh/zeron",
+                              repo: "rika-labs/pacific",
                               prNumber: 42,
-                              adminOrigin: "https://admin.zeron.sh",
+                              adminOrigin: "https://admin.pacific.rikalabs.sh",
                               bodyDigest: "d_newer_during_settings_v13",
                               event: "pull_request",
                               nowMs: now + 500
@@ -8390,14 +8390,14 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // [f_2] 1) Non-forced trigger on unsynced PR when GitHub metadata fails MUST return 503 (never unclaimed start)!
     await origDb.batch([
-      origDb.prepare("DELETE FROM admin_pull_requests WHERE repo = 'zeronsh/zeron' AND pr_number = 99999"),
-      origDb.prepare("DELETE FROM admin_pr_reviews WHERE repo = 'zeronsh/zeron' AND pr_number = 99999")
+      origDb.prepare("DELETE FROM admin_pull_requests WHERE repo = 'rika-labs/pacific' AND pr_number = 99999"),
+      origDb.prepare("DELETE FROM admin_pr_reviews WHERE repo = 'rika-labs/pacific' AND pr_number = 99999")
     ]);
     const unresolvedRev = await triggerPrReviewService(
       customEnv,
       actor,
-      "https://admin.zeron.sh",
-      { repo: "zeronsh/zeron", prNumber: 99999, useBoatVm: false, autoPostReviews: false },
+      "https://admin.pacific.rikalabs.sh",
+      { repo: "rika-labs/pacific", prNumber: 99999, useBoatVm: false, autoPostReviews: false },
       now + 10
     );
     expect(unresolvedRev.ok).toBe(false);
@@ -8408,23 +8408,23 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     // [f_2] 2) Two concurrent non-forced triggers with DIFFERENT explicit idempotencyKeys MUST serialize
     // through ONE atomic revision claim and return the exact same winning review ID!
     await origDb.batch([
-      origDb.prepare("DELETE FROM admin_pr_reviews WHERE repo = 'zeronsh/zeron' AND pr_number = 42"),
+      origDb.prepare("DELETE FROM admin_pr_reviews WHERE repo = 'rika-labs/pacific' AND pr_number = 42"),
       origDb.prepare("DELETE FROM admin_refresh_locks WHERE connection_id LIKE 'review_start:%'")
     ]);
-    await syncPullRequestsService(customEnv, { repos: ["zeronsh/zeron"], prNumber: 42 }, now + 20);
+    await syncPullRequestsService(customEnv, { repos: ["rika-labs/pacific"], prNumber: 42 }, now + 20);
     const [idemA, idemB] = await Promise.all([
       triggerPrReviewService(
         customEnv,
         actor,
-        "https://admin.zeron.sh",
-        { repo: "zeronsh/zeron", prNumber: 42, idempotencyKey: "key_alpha_v13", useBoatVm: false, autoPostReviews: false },
+        "https://admin.pacific.rikalabs.sh",
+        { repo: "rika-labs/pacific", prNumber: 42, idempotencyKey: "key_alpha_v13", useBoatVm: false, autoPostReviews: false },
         now + 30
       ),
       triggerPrReviewService(
         customEnv,
         actor,
-        "https://admin.zeron.sh",
-        { repo: "zeronsh/zeron", prNumber: 42, idempotencyKey: "key_beta_v13", useBoatVm: false, autoPostReviews: false },
+        "https://admin.pacific.rikalabs.sh",
+        { repo: "rika-labs/pacific", prNumber: 42, idempotencyKey: "key_beta_v13", useBoatVm: false, autoPostReviews: false },
         now + 30
       )
     ]);
@@ -8441,7 +8441,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     // [f_7] A non-forced claimed review pinned to (claimedHeadSha, claimedBaseSha) MUST cancel cleanly as
     // stale during scoping if live GitHub moved to a different revision (never analyzing the newer revision)!
     await callAdmin(
-      "https://admin.zeron.sh/api/connections/chatgpt/api-key",
+      "https://admin.pacific.rikalabs.sh/api/connections/chatgpt/api-key",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -8453,7 +8453,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     await origDb
       .prepare(
         `INSERT INTO admin_pr_reviews (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider, use_boat_vm, boat_vm_status, steps_json, triggered_by_user_id, triggered_by_email, created_at)
-         VALUES (?, 'zeronsh/zeron', 42, 'old_claimed_head_111111111111111111111111', 'old_claimed_base_111111111111111111111111', 'queued', 'queued', 'quick', 'gpt-6.2-sol', 'openai_api', 0, 'unused', '[]', 'u1', 'alice@zeron.sh', ?)`
+         VALUES (?, 'rika-labs/pacific', 42, 'old_claimed_head_111111111111111111111111', 'old_claimed_base_111111111111111111111111', 'queued', 'queued', 'quick', 'gpt-6.2-sol', 'openai_api', 0, 'unused', '[]', 'u1', 'alice@pacific.rikalabs.sh', ?)`
       )
       .bind(staleClaimId, now + 40)
       .run();
@@ -8463,7 +8463,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         reviewId: staleClaimId,
-        repo: "zeronsh/zeron",
+        repo: "rika-labs/pacific",
         prNumber: 42,
         claimedHeadSha: "old_claimed_head_111111111111111111111111",
         claimedBaseSha: "old_claimed_base_111111111111111111111111",
@@ -8475,9 +8475,9 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         boatMachine: "default",
         autoPostReviews: false,
         customInstructions: "",
-        adminOrigin: "https://admin.zeron.sh",
+        adminOrigin: "https://admin.pacific.rikalabs.sh",
         triggeredByUserId: "u1",
-        triggeredByEmail: "alice@zeron.sh"
+        triggeredByEmail: "alice@pacific.rikalabs.sh"
       })
     });
     expect(staleStart.status).toBe(202);
@@ -8510,7 +8510,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     await origDb
       .prepare(
         `INSERT INTO admin_pr_reviews (id, repo, pr_number, head_sha, base_sha, status, stage, mode, model, provider, use_boat_vm, boat_sandbox_id, boat_vm_status, triggered_by_user_id, triggered_by_email, started_at, completed_at, created_at)
-         VALUES (?, 'zeronsh/zeron', 42, 'head222222222222222222222222222222222222', 'base111111111111111111111111111111111111', 'completed', 'completed', 'quick', 'gpt-6.2-sol', 'openai_api', 1, ?, 'cleanup_pending', 'u1', 'alice@zeron.sh', ?, ?, ?)`
+         VALUES (?, 'rika-labs/pacific', 42, 'head222222222222222222222222222222222222', 'base111111111111111111111111111111111111', 'completed', 'completed', 'quick', 'gpt-6.2-sol', 'openai_api', 1, ?, 'cleanup_pending', 'u1', 'alice@pacific.rikalabs.sh', ?, ?, ?)`
       )
       .bind(d1WakeId, backoffVm.sandboxId, now, now, now)
       .run();
@@ -8524,7 +8524,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         "current",
         {
           reviewId: d1WakeId,
-          repo: "zeronsh/zeron",
+          repo: "rika-labs/pacific",
           prNumber: 42,
           headSha: "head222222222222222222222222222222222222",
           baseSha: "base111111111111111111111111111111111111",
@@ -8602,7 +8602,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
               bulkConflictInjected = true;
               // Advance PR #42's synced_at right before the bulk batch executes so PR #42's fenced upsert is a no-op!
               await origDb
-                .prepare("UPDATE admin_pull_requests SET synced_at = synced_at + 10000 WHERE repo = 'zeronsh/zeron' AND pr_number = 42")
+                .prepare("UPDATE admin_pull_requests SET synced_at = synced_at + 10000 WHERE repo = 'rika-labs/pacific' AND pr_number = 42")
                 .run();
             }
             return target.batch(stmts);
@@ -8613,7 +8613,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     });
     const bulkSyncRetryRes = await syncPullRequestsService(
       { ...customEnv, ERRORS_DB: bulkConflictDb },
-      { repos: ["zeronsh/zeron"] },
+      { repos: ["rika-labs/pacific"] },
       now + 50
     );
     expect(bulkConflictInjected).toBe(true);
@@ -8635,7 +8635,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
             headers: { "content-type": "application/json" },
             body: JSON.stringify({
               reviewId: failAlarmId,
-              repo: "zeronsh/zeron",
+              repo: "rika-labs/pacific",
               prNumber: 42,
               mode: "quick",
               model: "gpt-6.2-sol",
@@ -8645,9 +8645,9 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
               boatMachine: "default",
               autoPostReviews: false,
               customInstructions: "",
-              adminOrigin: "https://admin.zeron.sh",
+              adminOrigin: "https://admin.pacific.rikalabs.sh",
               triggeredByUserId: "u1",
-              triggeredByEmail: "alice@zeron.sh"
+              triggeredByEmail: "alice@pacific.rikalabs.sh"
             })
           })
         );
@@ -8665,7 +8665,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const now = Date.now();
     const customEnv = makeEnv();
     const origDb = env.ERRORS_DB;
-    const actor = { userId: "u1", email: "alice@zeron.sh", name: "Alice", via: "token" as const };
+    const actor = { userId: "u1", email: "alice@pacific.rikalabs.sh", name: "Alice", via: "token" as const };
     const { triggerPrReviewService } = await import("../../src/admin-prs");
     const { refreshStoredChatGptToken } = await import("../../src/admin-chatgpt");
     const { sealAdminSecret } = await import("../../src/admin-crypto");
@@ -8685,7 +8685,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         "current",
         {
           reviewId: d1OutageId,
-          repo: "zeronsh/zeron",
+          repo: "rika-labs/pacific",
           prNumber: 42,
           headSha: "head222222222222222222222222222222222222",
           baseSha: "base111111111111111111111111111111111111",
@@ -8778,14 +8778,14 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       lastRefresh: now - 3_600_000,
       authMethod: "codex_oauth",
       accountId: "acct_v14",
-      email: "alice@zeron.sh"
+      email: "alice@pacific.rikalabs.sh"
     });
     await origDb.batch([
       origDb
         .prepare(
           `INSERT INTO admin_connections
              (id, scope, owner_user_id, provider, status, account_label, account_email, account_id, plan, encrypted_payload, expires_at, last_refresh_at, last_error, created_at, updated_at)
-           VALUES (?1, 'user', 'u1', 'chatgpt', 'connected', 'alice@zeron.sh', 'alice@zeron.sh', 'acct_v14', 'pro', ?2, ?3, ?4, NULL, ?4, ?4)`
+           VALUES (?1, 'user', 'u1', 'chatgpt', 'connected', 'alice@pacific.rikalabs.sh', 'alice@pacific.rikalabs.sh', 'acct_v14', 'pro', ?2, ?3, ?4, NULL, ?4, ?4)`
         )
         .bind(connId, sealedV14, now - 10_000, now - 5_000),
       origDb.prepare("DELETE FROM admin_chatgpt_pool_stats WHERE connection_id = ?").bind(connId)
@@ -8821,14 +8821,14 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     // [f_6] An existing review ID (from revision A) MUST NOT claim revision B's admin_refresh_locks slot,
     // and an independent trigger for revision B MUST start a fresh review for B instead of returning A!
     await origDb.batch([
-      origDb.prepare("DELETE FROM admin_pr_reviews WHERE repo = 'zeronsh/zeron' AND pr_number = 42"),
+      origDb.prepare("DELETE FROM admin_pr_reviews WHERE repo = 'rika-labs/pacific' AND pr_number = 42"),
       origDb.prepare("DELETE FROM admin_refresh_locks WHERE connection_id LIKE 'review_start:%'")
     ]);
     await origDb
       .prepare(
         `INSERT INTO admin_pull_requests
            (repo, pr_number, title, state, draft, author_login, head_ref, head_sha, base_ref, base_sha, additions, deletions, changed_files, html_url, created_at, updated_at, synced_at)
-         VALUES ('zeronsh/zeron', 42, 'PR 42 Rev A', 'open', 0, 'alice', 'feat/auth', 'head_rev_A_111111111111111111111111111111', 'main', 'base_rev_A_111111111111111111111111111111', 5, 1, 1, 'https://github.com/zeronsh/zeron/pull/42', ?, ?, ?)
+         VALUES ('rika-labs/pacific', 42, 'PR 42 Rev A', 'open', 0, 'alice', 'feat/auth', 'head_rev_A_111111111111111111111111111111', 'main', 'base_rev_A_111111111111111111111111111111', 5, 1, 1, 'https://github.com/rika-labs/pacific/pull/42', ?, ?, ?)
          ON CONFLICT(repo, pr_number) DO UPDATE SET head_sha = excluded.head_sha, base_sha = excluded.base_sha`
       )
       .bind(now, now, now)
@@ -8836,8 +8836,8 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const firstIdemA = await triggerPrReviewService(
       customEnv,
       actor,
-      "https://admin.zeron.sh",
-      { repo: "zeronsh/zeron", prNumber: 42, idempotencyKey: "shared_idem_v14", useBoatVm: false, autoPostReviews: false },
+      "https://admin.pacific.rikalabs.sh",
+      { repo: "rika-labs/pacific", prNumber: 42, idempotencyKey: "shared_idem_v14", useBoatVm: false, autoPostReviews: false },
       now + 10
     );
     expect(firstIdemA.ok).toBe(true);
@@ -8849,7 +8849,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       .prepare(
         `UPDATE admin_pull_requests
          SET head_sha = 'head_rev_B_222222222222222222222222222222', base_sha = 'base_rev_B_222222222222222222222222222222'
-         WHERE repo = 'zeronsh/zeron' AND pr_number = 42`
+         WHERE repo = 'rika-labs/pacific' AND pr_number = 42`
       )
       .run();
     let hidPrecheckOnce = false;
@@ -8884,8 +8884,8 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     const racingDupB = await triggerPrReviewService(
       { ...customEnv, ERRORS_DB: stalePrecheckDb },
       actor,
-      "https://admin.zeron.sh",
-      { repo: "zeronsh/zeron", prNumber: 42, idempotencyKey: "shared_idem_v14", useBoatVm: false, autoPostReviews: false },
+      "https://admin.pacific.rikalabs.sh",
+      { repo: "rika-labs/pacific", prNumber: 42, idempotencyKey: "shared_idem_v14", useBoatVm: false, autoPostReviews: false },
       now + 20
     );
     expect(hidPrecheckOnce).toBe(true);
@@ -8897,15 +8897,15 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     // Revision B's claim lock MUST NOT be owned by revAId!
     const lockB = await origDb
       .prepare("SELECT owner_id FROM admin_refresh_locks WHERE connection_id = ?")
-      .bind("review_start:zeronsh/zeron:42:head_rev_B_222222222222222222222222222222:base_rev_B_222222222222222222222222222222")
+      .bind("review_start:rika-labs/pacific:42:head_rev_B_222222222222222222222222222222:base_rev_B_222222222222222222222222222222")
       .first<{ owner_id: string }>();
     expect(lockB).toBeNull();
     // An independent trigger for revision B MUST start a brand-new review for B (NOT return revAId)!
     const independentB = await triggerPrReviewService(
       customEnv,
       actor,
-      "https://admin.zeron.sh",
-      { repo: "zeronsh/zeron", prNumber: 42, useBoatVm: false, autoPostReviews: false },
+      "https://admin.pacific.rikalabs.sh",
+      { repo: "rika-labs/pacific", prNumber: 42, useBoatVm: false, autoPostReviews: false },
       now + 30
     );
     expect(independentB.ok).toBe(true);
@@ -8945,7 +8945,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       };
       const st = {
         reviewId: "rev_cleanup_waiter_v15",
-        repo: "zeronsh/zeron",
+        repo: "rika-labs/pacific",
         prNumber: 42,
         status: "completed",
         boatSandboxId: failedVm.sandboxId,
@@ -8995,7 +8995,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         "current",
         {
           reviewId: "rev_d1_alarm_waiter_v16",
-          repo: "zeronsh/zeron",
+          repo: "rika-labs/pacific",
           prNumber: 42,
           headSha: "head222222222222222222222222222222222222",
           baseSha: "base111111111111111111111111111111111111",
@@ -9076,9 +9076,9 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
          repo, pr_number, title, body, state, draft, author_login, author_avatar,
          head_ref, head_sha, base_ref, base_sha, additions, deletions, changed_files,
          labels_json, html_url, created_at, updated_at, synced_at
-       ) VALUES (?, ?, ?, ?, 'open', 0, 'alice', NULL, 'feat/long', 'sha_long_head', 'main', 'sha_long_base', 10, 2, 1, '[]', 'https://github.com/zeronsh/zeron/pull/901', ?, ?, ?)`
+       ) VALUES (?, ?, ?, ?, 'open', 0, 'alice', NULL, 'feat/long', 'sha_long_head', 'main', 'sha_long_base', 10, 2, 1, '[]', 'https://github.com/rika-labs/pacific/pull/901', ?, ?, ?)`
     )
-      .bind("zeronsh/zeron", 901, "Long comment thread PR", "Body", now - 300_000, now, now)
+      .bind("rika-labs/pacific", 901, "Long comment thread PR", "Body", now - 300_000, now, now)
       .run();
     const commentInsertStmts: D1PreparedStatement[] = [];
     for (let i = 1; i <= 205; i += 1) {
@@ -9089,8 +9089,8 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
              body, path, line, review_state, html_url, created_at, updated_at
            ) VALUES (?, ?, ?, ?, 'issue', 'alice', NULL, ?, NULL, NULL, NULL, NULL, ?, ?)`
         ).bind(
-          `zeronsh/zeron#901:issue:${i}`,
-          "zeronsh/zeron",
+          `rika-labs/pacific#901:issue:${i}`,
+          "rika-labs/pacific",
           901,
           10000 + i,
           `Comment #${i}`,
@@ -9101,7 +9101,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     }
     await env.ERRORS_DB.batch(commentInsertStmts);
     const detailRes = await callAdmin(
-      "https://admin.zeron.sh/api/prs/zeronsh/zeron/901",
+      "https://admin.pacific.rikalabs.sh/api/prs/rika-labs/pacific/901",
       { method: "GET", headers: authHeaders() },
       customEnv
     );
@@ -9124,7 +9124,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     const baseTerminalState = (reviewId: string, boatSandboxId: string) => ({
       reviewId,
-      repo: "zeronsh/zeron",
+      repo: "rika-labs/pacific",
       prNumber: 42,
       headSha: "head222222222222222222222222222222222222",
       baseSha: "base111111111111111111111111111111111111",
@@ -9235,7 +9235,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     // [f_5] External repository approvals MUST bind to GitHub's immutable numeric repository ID:
     // replaced repositories under the same owner/name and legacy rows missing github_repo_id fail closed!
     const connectGh = await callAdmin(
-      "https://admin.zeron.sh/api/connections/github/pat",
+      "https://admin.pacific.rikalabs.sh/api/connections/github/pat",
       {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
@@ -9246,11 +9246,11 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
     expect(connectGh.status).toBe(200);
 
     const approveExt = await callAdmin(
-      "https://admin.zeron.sh/api/settings",
+      "https://admin.pacific.rikalabs.sh/api/settings",
       {
         method: "PATCH",
         headers: authHeaders({ "content-type": "application/json" }),
-        body: JSON.stringify({ syncedRepos: ["zeronsh/zeron", "alice-gh/no-bot-app", "alice-gh/personal-app"] })
+        body: JSON.stringify({ syncedRepos: ["rika-labs/pacific", "alice-gh/no-bot-app", "alice-gh/personal-app"] })
       },
       customEnv
     );
@@ -9297,11 +9297,11 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
 
     // Re-verifying via PATCH /api/settings binds the new immutable repo ID (9999) and restores access!
     const reverifyRes = await callAdmin(
-      "https://admin.zeron.sh/api/settings",
+      "https://admin.pacific.rikalabs.sh/api/settings",
       {
         method: "PATCH",
         headers: authHeaders({ "content-type": "application/json" }),
-        body: JSON.stringify({ syncedRepos: ["zeronsh/zeron", "alice-gh/no-bot-app"] })
+        body: JSON.stringify({ syncedRepos: ["rika-labs/pacific", "alice-gh/no-bot-app"] })
       },
       customEnv
     );

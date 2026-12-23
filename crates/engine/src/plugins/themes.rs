@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use serde_json::{Value as Json, json};
-use zeron_rpc::methods;
-use zeron_theme::catalog;
+use pacific_rpc::methods;
+use pacific_theme::catalog;
 
 use super::guides;
 
@@ -73,7 +73,7 @@ mod tests {
     use super::*;
 
     fn palette(seed: &str) -> Json {
-        let v = zeron_theme::builtin_registry().families.iter().flat_map(|f| &f.variants).find(|v| v.id == seed).unwrap();
+        let v = pacific_theme::builtin_registry().families.iter().flat_map(|f| &f.variants).find(|v| v.id == seed).unwrap();
         catalog::Palette::of(v).to_json(None)
     }
 

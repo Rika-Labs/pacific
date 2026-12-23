@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use zeron_proto::{AgentLoginMode, AgentLoginStart, HarnessId, RegistryAgent};
+use pacific_proto::{AgentLoginMode, AgentLoginStart, HarnessId, RegistryAgent};
 
 use super::{AgentAccounts, EngineError, LoginFlow, TaskLoginState, lock, new_id};
 
@@ -16,11 +16,11 @@ impl AgentAccounts {
     ) -> Result<AgentLoginStart, EngineError> {
         let harness = HarnessId::Registry(agent);
         self.reap_spawned_flows(harness);
-        let record = zeron_harness::acp_registry::record(agent)
+        let record = pacific_harness::acp_registry::record(agent)
             .ok_or_else(|| EngineError::Other(format!("{} isn't added on this device", agent.registry_id())))?;
         let acp = match lock(&self.inner.cli_overrides).get(&harness) {
-            Some(path) => zeron_harness::AcpHarness::registry(agent, &record.name).with_executable(path.clone()),
-            None => zeron_harness::AcpHarness::registry(agent, &record.name),
+            Some(path) => pacific_harness::AcpHarness::registry(agent, &record.name).with_executable(path.clone()),
+            None => pacific_harness::AcpHarness::registry(agent, &record.name),
         };
         let login_id = new_id();
         let home = self.login_home(&login_id)?;
@@ -35,10 +35,10 @@ impl AgentAccounts {
         let browser = super::ensure_recording_browser(&self.inner.config.root_dir());
         #[cfg(not(unix))]
         let browser = None;
-        let options = zeron_harness::acp::SignInOptions {
+        let options = pacific_harness::acp::SignInOptions {
             browser,
             method: method.map(str::to_owned),
-            env: vec![("ZERON_LOGIN_URL_FILE".into(), url_file.clone().into())],
+            env: vec![("PACIFIC_LOGIN_URL_FILE".into(), url_file.clone().into())],
             url_filter: None,
         };
         let state = Arc::new(Mutex::new(TaskLoginState {
@@ -73,13 +73,13 @@ impl AgentAccounts {
             let printed = Arc::new(Mutex::new(String::new()));
             let outcome = acp
                 .sign_in_registry(options, move |progress| match progress {
-                    zeron_harness::acp::SignInProgress::OpenBrowser(url) => {
+                    pacific_harness::acp::SignInProgress::OpenBrowser(url) => {
                         let mut state = lock(&progress_state);
                         if state.url.is_none() {
                             state.url = Some(url);
                         }
                     }
-                    zeron_harness::acp::SignInProgress::Output(line) => {
+                    pacific_harness::acp::SignInProgress::Output(line) => {
                         let mut text = lock(&printed);
                         if text.len() < 64 * 1024 {
                             text.push_str(&line);
@@ -96,10 +96,10 @@ impl AgentAccounts {
                 .await
                 .map_err(|error| {
                     let text = error.to_string();
-                    match text.find(zeron_harness::acp::NEEDS_TERMINAL) {
+                    match text.find(pacific_harness::acp::NEEDS_TERMINAL) {
                         Some(at) => format!(
                             "{TERMINAL_PREFIX}{}",
-                            &text[at + zeron_harness::acp::NEEDS_TERMINAL.len()..]
+                            &text[at + pacific_harness::acp::NEEDS_TERMINAL.len()..]
                         ),
                         None => text,
                     }

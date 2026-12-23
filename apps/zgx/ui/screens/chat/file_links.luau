@@ -1,4 +1,4 @@
--- A project's file or folder as Zeron mentions it in a prompt (crates/proto file_mentions.rs `local_file_link`): `[name](zeron-file:path)`, the name's brackets es
+-- A project's file or folder as Pacific mentions it in a prompt (crates/proto file_mentions.rs `local_file_link`): `[name](pacific-file:path)`, the name's brackets es
 
 local M = {}
 
@@ -11,11 +11,11 @@ function M.link(path: string, dir: boolean?): string
 	local target = string.gsub(bare .. (if dir then "/" else ""), "[^%w%-%._~/]", function(c: string): string
 		return string.format("%%%02X", string.byte(c))
 	end)
-	return `[{label}](zeron-file:{target})`
+	return `[{label}](pacific-file:{target})`
 end
 
 function M.path_of(link: string): string?
-	local target = string.match(link, "^zeron%-file:(.+)$")
+	local target = string.match(link, "^%l+%-file:(.+)$")
 	if not target then
 		return nil
 	end
@@ -196,7 +196,7 @@ function M.resolve(target: string, root: string?): Resolved?
 	if target == "" then
 		return nil
 	end
-	local mention = string.match(target, "^zeron%-file:(.*)$")
+	local mention = string.match(target, "^pacific%-file:(.*)$")
 	if mention then
 		local path = decode(mention)
 		if not path or encode(path) ~= mention or string.sub(path, -1) == "/" or string.find(path, ":", 1, true) or not clean(path) or string.sub(path, 1, 1) == "/" then

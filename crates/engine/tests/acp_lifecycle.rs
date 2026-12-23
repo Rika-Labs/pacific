@@ -1,11 +1,11 @@
 use std::{sync::Arc, time::Duration};
-use zeron_doc::{
+use pacific_doc::{
     MessagePart, MessageRole, MessageStatus, SessionCommandEntry, SessionCommandPayload,
     SessionCommandStatus,
 };
-use zeron_engine::{EngineCore, HarnessRegistry};
-use zeron_harness::AcpHarness;
-use zeron_proto::{HarnessId, RunRequest, SandboxLevel, SessionStatus};
+use pacific_engine::{EngineCore, HarnessRegistry};
+use pacific_harness::AcpHarness;
+use pacific_proto::{HarnessId, RunRequest, SandboxLevel, SessionStatus};
 
 async fn wait_for(mut condition: impl FnMut() -> bool) {
     tokio::time::timeout(Duration::from_secs(15), async {
@@ -20,7 +20,7 @@ async fn wait_for(mut condition: impl FnMut() -> bool) {
 #[tokio::test]
 async fn quiet_acp_prompt_stays_working_until_response() {
     unsafe {
-        std::env::set_var("ZERON_TURN_QUIESCE_MS", "100");
+        std::env::set_var("PACIFIC_TURN_QUIESCE_MS", "100");
     }
     let dir = tempfile::tempdir().unwrap();
     let registry = HarnessRegistry::new();
@@ -62,7 +62,7 @@ async fn quiet_acp_prompt_stays_working_until_response() {
                 access: Default::default(),
                 plan: false,
                 code_mode: false,
-                zeron_mcp_only: false,
+                pacific_mcp_only: false,
                 attachments: Vec::new(),
                 worktree: None,
                 resume: None,
@@ -130,7 +130,7 @@ async fn quiet_acp_prompt_stays_working_until_response() {
             .all(|entry| entry.status == Some(MessageStatus::Complete)),
         "{entries:?}"
     );
-    let texts = |entry: &zeron_doc::SessionMessageEntry| {
+    let texts = |entry: &pacific_doc::SessionMessageEntry| {
         entry
             .parts
             .iter()

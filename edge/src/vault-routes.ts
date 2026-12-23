@@ -71,7 +71,7 @@ const accountProfile = (value: unknown): Record<string, string> | null => {
   return out;
 };
 
-export const VAULT_PROVIDERS_HEADER = "x-zeron-vault-providers";
+export const VAULT_PROVIDERS_HEADER = "x-pacific-vault-providers";
 
 export const understoodProviders = (request: Request): ReadonlySet<string> => {
   const header = request.headers.get(VAULT_PROVIDERS_HEADER);

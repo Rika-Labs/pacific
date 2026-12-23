@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-pub const MANIFEST_FILE: &str = "zeron-plugin.json";
+pub const MANIFEST_FILE: &str = "pacific-plugin.json";
 
 pub const KNOWN_PERMISSIONS: &[&str] = &[
     "ui.add",
@@ -42,9 +42,9 @@ pub const KNOWN_PERMISSIONS: &[&str] = &[
     "messages.send",
 ];
 
-pub const RESERVED_IDS: &[&str] = &["templates", "zeron", "app"];
+pub const RESERVED_IDS: &[&str] = &["templates", "pacific", "app"];
 
-pub const RESERVED_ID_ERROR: &str = "Zeron already uses that name";
+pub const RESERVED_ID_ERROR: &str = "Pacific already uses that name";
 
 pub fn check_id(id: &str) -> Result<(), String> {
     let bytes = id.as_bytes();
@@ -65,7 +65,7 @@ pub fn check_id(id: &str) -> Result<(), String> {
 }
 
 pub fn valid_command(name: &str) -> bool {
-    zeron_plugin_guard::commands::valid_name(name)
+    pacific_plugin_guard::commands::valid_name(name)
 }
 
 pub fn valid_service_path(path: &str) -> bool {
@@ -113,7 +113,7 @@ pub fn change_target_problem(target: &str) -> Option<String> {
                 return refuse("it isn't a selector (#id, .class, hook:name, role:name or \"name\")");
             }
             if class && name.starts_with("plugin-") {
-                return refuse("plugins' tabs, pages and badges are their own and Zeron's");
+                return refuse("plugins' tabs, pages and badges are their own and Pacific's");
             }
         }
     }
@@ -217,13 +217,13 @@ fn parse_signature(value: &serde_json::Value) -> Result<SignatureSpec, ()> {
 impl Manifest {
     pub fn parse(bytes: &[u8]) -> Result<Self, String> {
         let raw: serde_json::Value = serde_json::from_slice(bytes)
-            .map_err(|_| "Its zeron-plugin.json isn't valid JSON".to_string())?;
+            .map_err(|_| "Its pacific-plugin.json isn't valid JSON".to_string())?;
         Self::from_value(raw)
     }
 
     pub fn from_value(raw: serde_json::Value) -> Result<Self, String> {
         let Some(object) = raw.as_object() else {
-            return Err("Its zeron-plugin.json isn't a JSON object".into());
+            return Err("Its pacific-plugin.json isn't a JSON object".into());
         };
         let mut problems: Vec<String> = Vec::new();
         let text = |key: &str, problems: &mut Vec<String>, required: bool| -> String {
@@ -393,14 +393,14 @@ impl Manifest {
             .find(|p| !KNOWN_PERMISSIONS.contains(&p.as_str()))
         {
             return Some(format!(
-                "It asks for \"{unknown}\", which isn't a permission Zeron knows"
+                "It asks for \"{unknown}\", which isn't a permission Pacific knows"
             ));
         }
         let asks = |p: &str| self.permissions.iter().any(|have| have == p);
         if !self.network_hosts.is_empty() && !asks("network") {
             return Some("It names hosts to reach but doesn't ask for \"network\"".into());
         }
-        if let Err(problem) = zeron_plugin_guard::net::Policy::new(&self.network_hosts) {
+        if let Err(problem) = pacific_plugin_guard::net::Policy::new(&self.network_hosts) {
             return Some(problem);
         }
         if !self.tools.is_empty() && !asks("tools") {
@@ -435,7 +435,7 @@ impl Manifest {
             _ => {}
         }
         if !self.ui.change.is_empty() && !asks("ui.change") {
-            return Some("It changes parts of Zeron but doesn't ask for \"ui.change\"".into());
+            return Some("It changes parts of Pacific but doesn't ask for \"ui.change\"".into());
         }
         if let Some(problem) = self.ui.change.iter().find_map(|t| change_target_problem(t)) {
             return Some(problem);
@@ -446,7 +446,7 @@ impl Manifest {
         for screen in &self.ui.replace {
             if !screen.starts_with("@app/screens/") {
                 return Some(format!(
-                    "It can only replace Zeron's screens, not \"{screen}\""
+                    "It can only replace Pacific's screens, not \"{screen}\""
                 ));
             }
             let protected = ["@app/screens/plugins", "@app/screens/shell/settings"];
@@ -615,7 +615,7 @@ mod tests {
         assert!(check_id("-a").is_err());
         assert!(check_id("Focus").is_err());
         assert!(check_id(&"a".repeat(41)).is_err());
-        assert_eq!(check_id("zeron").unwrap_err(), RESERVED_ID_ERROR);
+        assert_eq!(check_id("pacific").unwrap_err(), RESERVED_ID_ERROR);
         assert_eq!(check_id("app").unwrap_err(), RESERVED_ID_ERROR);
         assert_eq!(check_id("templates").unwrap_err(), RESERVED_ID_ERROR);
         assert!(valid_tool_name("count_words"));

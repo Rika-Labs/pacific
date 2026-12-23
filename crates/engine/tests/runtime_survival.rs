@@ -7,10 +7,10 @@ use futures::StreamExt;
 use futures::stream::BoxStream;
 use tokio::sync::mpsc;
 
-use zeron_doc::{MessageStatus, SessionCommandPayload};
-use zeron_engine::{EngineCore, HarnessRegistry};
-use zeron_harness::{Harness, HarnessError, RunControls, TurnControl};
-use zeron_proto::{
+use pacific_doc::{MessageStatus, SessionCommandPayload};
+use pacific_engine::{EngineCore, HarnessRegistry};
+use pacific_harness::{Harness, HarnessError, RunControls, TurnControl};
+use pacific_proto::{
     AgentEvent, DoneStatus, HarnessId, Model, ReasoningLevel, RunRequest, SandboxLevel,
     SessionStatus, SteeringMode,
 };
@@ -221,7 +221,7 @@ fn request(prompt: &str) -> RunRequest {
         access: Default::default(),
         plan: false,
         code_mode: false,
-        zeron_mcp_only: false,
+        pacific_mcp_only: false,
         attachments: Vec::new(),
         worktree: None,
         resume: None,
@@ -409,7 +409,7 @@ async fn a_message_orphaned_by_a_dying_runtime_replays_as_sent() {
         .unwrap();
     let orphan: Vec<_> = entries
         .iter()
-        .filter(|e| e.role == zeron_doc::MessageRole::User && e.id != entries[0].id)
+        .filter(|e| e.role == pacific_doc::MessageRole::User && e.id != entries[0].id)
         .map(|e| e.id.as_str())
         .collect();
     assert_eq!(orphan, ["m-orphan"], "one entry, under its own id");

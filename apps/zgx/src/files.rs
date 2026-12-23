@@ -890,7 +890,7 @@ impl Files {
             let params = match me.params(Some(&target)).await {
                 Ok(params) => params,
                 Err(error) => {
-                    eprintln!("zeron-zgx: files: can't follow {key}: {error}");
+                    eprintln!("pacific-zgx: files: can't follow {key}: {error}");
                     return;
                 }
             };
@@ -1086,7 +1086,7 @@ mod tests {
         use super::host_absolute;
         for path in [
             "/Users/me/uploads/a.png",
-            r"C:\Users\HP MEDIA\AppData\Local\Zeron\uploads\a.png",
+            r"C:\Users\HP MEDIA\AppData\Local\Pacific\uploads\a.png",
             "d:/work/a.png",
             r"\\server\share\a.png",
         ] {

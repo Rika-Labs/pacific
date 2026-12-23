@@ -38,7 +38,7 @@ export const runnerTokenMessage = (
   userId: string,
   deviceId: string,
   ts: number
-): string => `zeron-runner-token\n${orgId}\n${userId}\n${deviceId}\n${ts}`;
+): string => `pacific-runner-token\n${orgId}\n${userId}\n${deviceId}\n${ts}`;
 
 export const verifyEd25519 = async (
   publicKey: string,

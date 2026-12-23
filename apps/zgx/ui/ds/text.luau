@@ -3,8 +3,8 @@ local recipe = ui.variants {
 	variants = {
 		style = {
 			display = {
-				text_size = "$zeron.display.size",
-				line_height = "$zeron.display.line",
+				text_size = "$pacific.display.size",
+				line_height = "$pacific.display.line",
 				weight = "$font.weight.semibold",
 				letter_spacing = -1,
 			},

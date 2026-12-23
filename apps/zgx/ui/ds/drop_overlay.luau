@@ -25,7 +25,7 @@ return function(props: Props): Node
 			items = "center",
 			justify = "center",
 			pointer_events = "none",
-			bg = "$zeron.drop.scrim",
+			bg = "$pacific.drop.scrim",
 			ui.row(pill :: any),
 		}
 	)

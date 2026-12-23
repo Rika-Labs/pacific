@@ -244,7 +244,7 @@ test("an edge without image icons says so plainly, and an emoji still saves", fu
 	app:frames(40)
 	app:click(`{dialog} >> role:radio "Image"`)
 	app:frames(20)
-	app:copy_file("assets/favicons/zeron.png", "unavailable.png")
+	app:copy_file("assets/favicons/pacific.png", "unavailable.png")
 	app:pick({ "unavailable.png" })
 	app:click(`#project-edit-drop >> role:button "Choose an image"`)
 	app:frames(30)

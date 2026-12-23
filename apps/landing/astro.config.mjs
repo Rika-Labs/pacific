@@ -2,7 +2,7 @@
 import { defineConfig, fontProviders } from "astro/config";
 
 export default defineConfig({
-  site: "https://zeron.sh",
+  site: "https://pacific.rikalabs.sh",
   trailingSlash: "never",
   build: { format: "file" },
   devToolbar: { enabled: false },

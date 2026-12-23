@@ -4,7 +4,7 @@
   // upstream's wrangler.jsonc never conflicts: after merging upstream, carry over any new
   // binding, migration, cron or var. Deploy with scripts/pacific/deploy.sh.
   //
-  // Left out: Stripe (billing reads as unavailable) and the zeron.sh routes.
+  // Left out: Stripe (billing reads as unavailable) and the pacific.rikalabs.sh routes.
   // NOTE: Durable Object storage belongs to the script name. Never rename the worker.
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "pacific-edge",

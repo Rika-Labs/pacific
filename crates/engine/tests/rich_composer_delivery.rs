@@ -7,18 +7,18 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures::{StreamExt, stream::BoxStream};
 use tokio::sync::mpsc;
-use zeron_doc::{MessagePart, MessageRole};
-use zeron_engine::doc_host::{
+use pacific_doc::{MessagePart, MessageRole};
+use pacific_engine::doc_host::{
     BeginQueueEditOutcome, FinishQueueEditAction, FinishQueueEditOutcome,
 };
-use zeron_engine::{EngineCore, HarnessRegistry, SteerOutcome};
-use zeron_harness::{Harness, HarnessError, RunControls};
-use zeron_proto::invocation::Invocation;
-use zeron_proto::{
+use pacific_engine::{EngineCore, HarnessRegistry, SteerOutcome};
+use pacific_harness::{Harness, HarnessError, RunControls};
+use pacific_proto::invocation::Invocation;
+use pacific_proto::{
     AgentEvent, DoneStatus, HarnessId, Model, ReasoningLevel, RunRequest, SandboxLevel,
     SteeringMode,
 };
-use zeron_rpc::RpcService;
+use pacific_rpc::RpcService;
 
 const CHAT: &str = "rich-delivery";
 const HARNESSES: [HarnessId; 10] = [
@@ -80,9 +80,9 @@ impl Harness for RecordingHarness {
     async fn commands_for(
         &self,
         cwd: &std::path::Path,
-    ) -> Result<Vec<zeron_proto::SlashCommand>, HarnessError> {
+    ) -> Result<Vec<pacific_proto::SlashCommand>, HarnessError> {
         self.discovery(cwd).await;
-        Ok(vec![zeron_proto::SlashCommand {
+        Ok(vec![pacific_proto::SlashCommand {
             name: "probe".into(),
             description: cwd.to_string_lossy().into_owned(),
             input_hint: None,
@@ -91,9 +91,9 @@ impl Harness for RecordingHarness {
     async fn skills(
         &self,
         cwd: &std::path::Path,
-    ) -> Result<Option<Vec<zeron_proto::invocation::Skill>>, HarnessError> {
+    ) -> Result<Option<Vec<pacific_proto::invocation::Skill>>, HarnessError> {
         self.discovery(cwd).await;
-        Ok(Some(vec![zeron_proto::invocation::Skill {
+        Ok(Some(vec![pacific_proto::invocation::Skill {
             name: "probe".into(),
             path: cwd.join("SKILL.md").to_string_lossy().into_owned(),
             description: cwd.to_string_lossy().into_owned(),
@@ -158,7 +158,7 @@ fn request(prompt: &str) -> RunRequest {
         access: Default::default(),
         plan: false,
         code_mode: false,
-        zeron_mcp_only: false,
+        pacific_mcp_only: false,
         resume: None,
         attachments: vec![],
         worktree: None,
@@ -175,7 +175,7 @@ fn rich_text(label: &str) -> (String, String) {
         command: None,
     }
     .link();
-    let file = zeron_proto::file_mentions::local_file_link("src/é file.rs", false);
+    let file = pacific_proto::file_mentions::local_file_link("src/é file.rs", false);
     let raw = format!(
         "{label}: {skill} on {file}\n\n- **keep this markdown**\n- `literal @file $review /compact`"
     );
@@ -187,7 +187,7 @@ fn rich_text(label: &str) -> (String, String) {
 fn expected(raw: &str, readable: &str, id: HarnessId) -> String {
     if id == HarnessId::Codex {
         raw.replace(
-            &zeron_proto::file_mentions::local_file_link("src/é file.rs", false),
+            &pacific_proto::file_mentions::local_file_link("src/é file.rs", false),
             "[é file.rs](src/%C3%A9%20file.rs)",
         )
     } else if id == HarnessId::Opencode {
@@ -240,10 +240,10 @@ async fn setup(
     registry.register(harness.clone());
     let core =
         EngineCore::assemble(&tmp.path().join("data"), Arc::new(registry), id, None).unwrap();
-    let client = zeron_rpc::memory_client(core.rpc_service());
+    let client = pacific_rpc::memory_client(core.rpc_service());
     client
         .call(
-            zeron_rpc::methods::MUTATE,
+            pacific_rpc::methods::MUTATE,
             serde_json::json!({"op":"createChat", "chatId":CHAT, "deviceId":core.device_id}),
         )
         .await
@@ -436,10 +436,10 @@ async fn queue_edits_preserve_reselected_skills_until_delivery_for_every_harness
 #[tokio::test]
 async fn projectless_catalogs_use_the_session_directory_and_reject_unknown_targets() {
     let (tmp, core, _harness, _rx) = setup(HarnessId::Codex).await;
-    let client = zeron_rpc::memory_client(core.rpc_service());
+    let client = pacific_rpc::memory_client(core.rpc_service());
     for method in [
-        zeron_rpc::methods::LIST_COMMANDS,
-        zeron_rpc::methods::LIST_SKILLS,
+        pacific_rpc::methods::LIST_COMMANDS,
+        pacific_rpc::methods::LIST_SKILLS,
     ] {
         let new_chat = client
             .call(method, serde_json::json!({"harness":"codex"}))
@@ -490,8 +490,8 @@ async fn projectless_catalogs_use_the_session_directory_and_reject_unknown_targe
         .set_chat_cwd(CHAT, cwd.to_str().unwrap())
         .unwrap();
     for method in [
-        zeron_rpc::methods::LIST_COMMANDS,
-        zeron_rpc::methods::LIST_SKILLS,
+        pacific_rpc::methods::LIST_COMMANDS,
+        pacific_rpc::methods::LIST_SKILLS,
     ] {
         let result = client
             .call(
@@ -507,8 +507,8 @@ async fn projectless_catalogs_use_the_session_directory_and_reject_unknown_targe
 #[tokio::test]
 async fn project_catalog_rpcs_hold_update_leases_through_cancelled_discovery_cleanup() {
     for method in [
-        zeron_rpc::methods::LIST_COMMANDS,
-        zeron_rpc::methods::LIST_SKILLS,
+        pacific_rpc::methods::LIST_COMMANDS,
+        pacific_rpc::methods::LIST_SKILLS,
     ] {
         let (tmp, core, harness, _rx) = setup(HarnessId::Codex).await;
         let root = tmp.path().join("project-catalog");

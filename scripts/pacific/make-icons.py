@@ -82,24 +82,24 @@ def main():
     day, night = square(BLUE), square(NIGHT)
     mac = ROOT / "dist/macos"
     shadowed(day).save(mac / "icon-1024.png")
-    paper(BLUE).convert("RGB").save(mac / "Zeron.icon/Assets/paper.png", icc_profile=SRGB)
-    (mac / "Zeron.icon/Assets/mark.svg").write_text(mark_svg("#ffffff"))
+    paper(BLUE).convert("RGB").save(mac / "Pacific.icon/Assets/paper.png", icc_profile=SRGB)
+    (mac / "Pacific.icon/Assets/mark.svg").write_text(mark_svg("#ffffff"))
 
-    ios = ROOT / "apps/ios/Zeron/Assets.xcassets"
+    ios = ROOT / "apps/ios/Pacific/Assets.xcassets"
     day.convert("RGB").save(ios / "AppIcon.appiconset/AppIcon1024.png")
     night.convert("RGB").save(ios / "AppIcon.appiconset/AppIcon1024-dark.png")
     tinted = Image.new("RGBA", (1024, 1024), (0, 0, 0, 255))
     tinted.alpha_composite(render(mark_svg("#fff"), 1024))
     tinted.convert("RGB").save(ios / "AppIcon.appiconset/AppIcon1024-tinted.png")
-    (ios / "zeron-logo.imageset/zeron-logo.svg").write_text(logo_svg("#000000"))
+    (ios / "pacific-logo.imageset/pacific-logo.svg").write_text(logo_svg("#000000"))
 
     ui = ROOT / "apps/zgx/ui/assets"
-    (ui / "icons/ui/zeron-logo.svg").write_text(logo_svg("currentColor"))
-    (ui / "icons/zeron-mark.svg").write_text(mark_svg("#141418"))
-    (ROOT / "assets/icons/zeron-logo.svg").write_text(logo_svg("currentColor"))
-    tile(day, 64, 60).save(ui / "favicons/zeron.png")
+    (ui / "icons/ui/pacific-logo.svg").write_text(logo_svg("currentColor"))
+    (ui / "icons/pacific-mark.svg").write_text(mark_svg("#141418"))
+    (ROOT / "assets/icons/pacific-logo.svg").write_text(logo_svg("currentColor"))
+    tile(day, 64, 60).save(ui / "favicons/pacific.png")
     day.resize((64, 64), Image.LANCZOS).save(ui / "favicons/ios.png")
-    tile(day, 1024, 896).save(ROOT / "dist/zeron.png")
+    tile(day, 1024, 896).save(ROOT / "dist/pacific.png")
     subprocess.run(["python3", str(ROOT / "apps/zgx/tools/icon_svgs.py")], check=True)
 
 

@@ -2254,10 +2254,10 @@ mod tests {
     #[test]
     fn bare_urls_autolink() {
         assert_eq!(
-            only_link("PR is updated: https://github.com/zeronsh/comet/pull/31\n"),
+            only_link("PR is updated: https://github.com/rika-labs/pacific/pull/31\n"),
             Some((
-                "https://github.com/zeronsh/comet/pull/31".into(),
-                "https://github.com/zeronsh/comet/pull/31".into()
+                "https://github.com/rika-labs/pacific/pull/31".into(),
+                "https://github.com/rika-labs/pacific/pull/31".into()
             ))
         );
         assert_eq!(

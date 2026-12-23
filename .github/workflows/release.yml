@@ -39,7 +39,7 @@ jobs:
     with:
       version: ${{ needs.version.outputs.version }}
       platforms: ${{ github.event_name == 'push' && 'macos linux windows' || inputs.platforms }}
-      windows-feed: https://zeron.sh/releases
+      windows-feed: https://pacific.rikalabs.sh/releases
 
   publish:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
@@ -61,7 +61,7 @@ jobs:
           for platform in linux-x86_64.tar.gz linux-aarch64.tar.gz \
               macos-arm64.dmg macos-arm64-app.tar.gz \
               windows-x86_64.zip windows-x86_64.exe windows-x86_64-setup.exe; do
-            test -f "dist/zeron-$ver-$platform" \
+            test -f "dist/pacific-$ver-$platform" \
               || { echo "missing artifact for tag v$ver: $platform — check builds and Cargo.toml version"; exit 1; }
           done
           echo "VERSION=$ver" >> "$GITHUB_ENV"
@@ -81,7 +81,7 @@ jobs:
             manifest.json
           generate_release_notes: true
           overwrite_files: false
-      - name: upload to R2 (zeron.sh/releases/*)
+      - name: upload to R2 (pacific.rikalabs.sh/releases/*)
         if: env.CLOUDFLARE_API_TOKEN != ''
         run: |
           npm install --no-save --prefix "$RUNNER_TEMP/wrangler" wrangler@4 >/dev/null

@@ -1,5 +1,5 @@
-use zeron_text::{OverflowWrap, PrepareOptions, Prepared, Span, WhiteSpace, WidthCache};
-use zeron_visual::{Align, TextSize};
+use pacific_text::{OverflowWrap, PrepareOptions, Prepared, Span, WhiteSpace, WidthCache};
+use pacific_visual::{Align, TextSize};
 
 use super::{Rgba, VisualPaint, VisualRun, VisualShape};
 use crate::layout::style::{Family, Typography, Weight, baseline};
@@ -12,13 +12,13 @@ pub(crate) struct TextCtx<'a> {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Face {
     pub size: TextSize,
-    pub weight: zeron_visual::Weight,
+    pub weight: pacific_visual::Weight,
     pub mono: bool,
     pub italic: bool,
 }
 
 impl Face {
-    pub fn new(size: TextSize, weight: zeron_visual::Weight) -> Self {
+    pub fn new(size: TextSize, weight: pacific_visual::Weight) -> Self {
         Self {
             size,
             weight,
@@ -28,12 +28,12 @@ impl Face {
     }
 }
 
-fn weight(w: zeron_visual::Weight) -> Weight {
+fn weight(w: pacific_visual::Weight) -> Weight {
     match w {
-        zeron_visual::Weight::Regular => Weight::Regular,
-        zeron_visual::Weight::Medium => Weight::Medium,
-        zeron_visual::Weight::Semibold => Weight::Semibold,
-        zeron_visual::Weight::Bold => Weight::Bold,
+        pacific_visual::Weight::Regular => Weight::Regular,
+        pacific_visual::Weight::Medium => Weight::Medium,
+        pacific_visual::Weight::Semibold => Weight::Semibold,
+        pacific_visual::Weight::Bold => Weight::Bold,
     }
 }
 
@@ -74,7 +74,7 @@ impl TextCtx<'_> {
             spans.push(Span::new(start..text.len(), style.id));
             colors.push(*color);
         }
-        let p = zeron_text::prepare(
+        let p = pacific_text::prepare(
             &self.typo.book,
             self.cache,
             &text,
@@ -236,7 +236,7 @@ impl Paint {
             }
             let last_style = para.p.spans().last().map(|s| s.style);
             let ellipsis_width = last_style.map_or(0.0, |style| {
-                let p = zeron_text::prepare(
+                let p = pacific_text::prepare(
                     &ctx.typo.book,
                     ctx.cache,
                     "…",
@@ -271,7 +271,7 @@ impl Paint {
     fn lines(
         &mut self,
         para: &Para,
-        lines: &[zeron_text::Line],
+        lines: &[pacific_text::Line],
         x: f32,
         y: f32,
         width: f32,

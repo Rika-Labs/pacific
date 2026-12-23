@@ -1,9 +1,9 @@
 --!strict
 
-return function(zeron: any)
+return function(pacific: any)
 	local function device_name(status: any?): string
 		local name = status and status.device
-		return if type(name) == "string" and name ~= "" then name else zeron.s("device.unknown")
+		return if type(name) == "string" and name ~= "" then name else pacific.s("device.unknown")
 	end
 
 	return function(p: any, status: any?): { title: string, body: string, retry: boolean }
@@ -26,12 +26,12 @@ return function(zeron: any)
 			}
 			if known[reason] then
 				return {
-					title = zeron.s(`reason.{reason}.title`, args),
-					body = zeron.s(`reason.{reason}.body`, args),
+					title = pacific.s(`reason.{reason}.title`, args),
+					body = pacific.s(`reason.{reason}.body`, args),
 					retry = reason == "offline" or reason == "timeout" or reason == "interrupted",
 				}
 			end
-			return { title = zeron.s("reason.other.title"), body = p.words, retry = true }
+			return { title = pacific.s("reason.other.title"), body = p.words, retry = true }
 		end
 		local code = p.code
 		local codes = {
@@ -59,12 +59,12 @@ return function(zeron: any)
 		}
 		if code and codes[code] ~= nil then
 			return {
-				title = zeron.s(`code.{code}.title`, args),
-				body = zeron.s(`code.{code}.body`, args),
+				title = pacific.s(`code.{code}.title`, args),
+				body = pacific.s(`code.{code}.body`, args),
 				retry = codes[code] :: boolean,
 			}
 		end
-		local said = zeron.s("code.git.title", args)
+		local said = pacific.s("code.git.title", args)
 		if type(p.words) == "string" then
 			for line in string.gmatch(p.words .. "\n", "([^\n]*)\n") do
 				local l = string.gsub(string.gsub(line, "^%s+", ""), "%s+$", "")
@@ -75,6 +75,6 @@ return function(zeron: any)
 				end
 			end
 		end
-		return { title = said, body = zeron.s("code.git.body", args), retry = true }
+		return { title = said, body = pacific.s("code.git.body", args), retry = true }
 	end
 end

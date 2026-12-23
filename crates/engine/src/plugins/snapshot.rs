@@ -288,7 +288,7 @@ pub enum EnsureError {
 impl EnsureError {
     fn from_io(err: std::io::Error) -> Self {
         let msg = err.to_string();
-        if zeron_update::is_transient_io_error(&err) {
+        if pacific_update::is_transient_io_error(&err) {
             Self::Transient(msg)
         } else {
             Self::Failed(msg)
@@ -296,7 +296,7 @@ impl EnsureError {
     }
 
     fn from_io_or(err: std::io::Error, fallback_msg: impl FnOnce() -> String) -> Self {
-        if zeron_update::is_transient_io_error(&err) {
+        if pacific_update::is_transient_io_error(&err) {
             Self::Transient(err.to_string())
         } else {
             Self::Failed(fallback_msg())
@@ -339,7 +339,7 @@ pub(super) enum CacheVerifyError {
 impl CacheVerifyError {
     fn from_io(err: std::io::Error) -> Self {
         let msg = err.to_string();
-        if zeron_update::is_transient_io_error(&err) {
+        if pacific_update::is_transient_io_error(&err) {
             Self::Transient(msg)
         } else {
             Self::Invalid(msg)
@@ -527,9 +527,9 @@ pub fn write_private_in_existing_dir(dir: &Path, name: &str, bytes: &[u8]) -> Re
 /// Hidden per-transaction provenance marker written inside a privately staged
 /// `NewPlugin` directory before publication and removed once `.state.json.rollback`
 /// has been durably cleared. Ignored by plugin hashing, snapshots, exports, and
-/// file watching, so normal edits to scaffold files or `zeron-plugin.json` while
+/// file watching, so normal edits to scaffold files or `pacific-plugin.json` while
 /// a rollback journal is still on disk never invalidate publication evidence.
-pub const PUBLISH_TOKEN_FILE: &str = ".zeron-publish";
+pub const PUBLISH_TOKEN_FILE: &str = ".pacific-publish";
 const MAX_PUBLISH_TOKEN_BYTES: usize = 256;
 
 /// Whether direct entry `name` exists (without following symlinks/junctions)
@@ -695,7 +695,7 @@ fn published_evidence_matches_in_dir_handle(
 ///   unreadable).
 /// - Verify inside the SAME open directory handle whether `<pending_id>` was
 ///   published by THIS exact transaction (matching BOTH `staged_identity` AND
-///   `<pending_id>/zeron-plugin.json`'s SHA-256 digest), choosing `committed`
+///   `<pending_id>/pacific-plugin.json`'s SHA-256 digest), choosing `committed`
 ///   if published and `previous` otherwise (and failing closed on transient OS
 ///   read errors).
 /// - Heal disk inside the SAME directory handle by durably writing `name`
@@ -1333,7 +1333,7 @@ pub struct PinnedRoot {
     root_identity: DirIdentity,
 }
 
-/// Result of reading `zeron-plugin.json` directly from a [`PinnedRoot`].
+/// Result of reading `pacific-plugin.json` directly from a [`PinnedRoot`].
 pub(super) enum ManifestReadError {
     Missing,
     Link,
@@ -1539,7 +1539,7 @@ impl PinnedRoot {
         Ok(names)
     }
 
-    /// Read `zeron-plugin.json` directly inside this pinned plugin directory
+    /// Read `pacific-plugin.json` directly inside this pinned plugin directory
     /// handle without following symlinks/junctions, matching `scan::inspect`'s
     /// error classification.
     pub(super) fn read_manifest_for_inspect(&self) -> Result<Vec<u8>, ManifestReadError> {
@@ -1553,7 +1553,7 @@ impl PinnedRoot {
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                     return Err(ManifestReadError::Missing);
                 }
-                Err(err) if zeron_update::is_transient_io_error(&err) => {
+                Err(err) if pacific_update::is_transient_io_error(&err) => {
                     return Err(ManifestReadError::Transient);
                 }
                 Err(_) => return Err(ManifestReadError::Missing),
@@ -1574,7 +1574,7 @@ impl PinnedRoot {
                     Err(err) if err.raw_os_error() == Some(libc::ELOOP) => {
                         return Err(ManifestReadError::Link);
                     }
-                    Err(err) if zeron_update::is_transient_io_error(&err) => {
+                    Err(err) if pacific_update::is_transient_io_error(&err) => {
                         return Err(ManifestReadError::Transient);
                     }
                     Err(_) => return Err(ManifestReadError::Invalid),
@@ -1582,7 +1582,7 @@ impl PinnedRoot {
             let mut bytes = Vec::new();
             match file.read_to_end(&mut bytes) {
                 Ok(_) => Ok(bytes),
-                Err(err) if zeron_update::is_transient_io_error(&err) => {
+                Err(err) if pacific_update::is_transient_io_error(&err) => {
                     Err(ManifestReadError::Transient)
                 }
                 Err(_) => Err(ManifestReadError::Invalid),
@@ -1600,7 +1600,7 @@ impl PinnedRoot {
                 Err(err) if err.raw_os_error() == Some(4395) => {
                     return Err(ManifestReadError::Link);
                 }
-                Err(err) if zeron_update::is_transient_io_error(&err) => {
+                Err(err) if pacific_update::is_transient_io_error(&err) => {
                     return Err(ManifestReadError::Transient);
                 }
                 Err(_) => return Err(ManifestReadError::Invalid),
@@ -1608,7 +1608,7 @@ impl PinnedRoot {
             let mut bytes = Vec::new();
             match file.read_to_end(&mut bytes) {
                 Ok(_) => Ok(bytes),
-                Err(err) if zeron_update::is_transient_io_error(&err) => {
+                Err(err) if pacific_update::is_transient_io_error(&err) => {
                     Err(ManifestReadError::Transient)
                 }
                 Err(_) => Err(ManifestReadError::Invalid),
@@ -1616,7 +1616,7 @@ impl PinnedRoot {
         }
     }
 
-    /// Hash every non-dot regular file (excluding `zeron-plugin.json`) strictly
+    /// Hash every non-dot regular file (excluding `pacific-plugin.json`) strictly
     /// relative to this pinned plugin directory handle without following links
     /// or junctions, matching `files::hash_files_checked` error classification.
     pub(super) fn hash_files_for_inspect(&self) -> Result<FileHashes, (String, bool)> {
@@ -1657,7 +1657,7 @@ impl PinnedRoot {
                     let st = unix_nofollow::lstat_at(dir_fd, &cname).map_err(|e| {
                         (
                             "Its folder can't be read".into(),
-                            zeron_update::is_transient_io_error(&e),
+                            pacific_update::is_transient_io_error(&e),
                         )
                     })?;
                     let kind = st.st_mode as u32 & libc::S_IFMT as u32;
@@ -1671,7 +1671,7 @@ impl PinnedRoot {
                             } else {
                                 (
                                     "Its folder can't be read".into(),
-                                    zeron_update::is_transient_io_error(&e),
+                                    pacific_update::is_transient_io_error(&e),
                                 )
                             }
                         })?;
@@ -1694,7 +1694,7 @@ impl PinnedRoot {
                             } else {
                                 (
                                     format!("Its file {rel} can't be read"),
-                                    zeron_update::is_transient_io_error(&e),
+                                    pacific_update::is_transient_io_error(&e),
                                 )
                             }
                         })?;
@@ -1774,7 +1774,7 @@ impl PinnedRoot {
                             Err(e) => {
                                 return Err((
                                     "Its folder can't be read".into(),
-                                    zeron_update::is_transient_io_error(&e),
+                                    pacific_update::is_transient_io_error(&e),
                                 ));
                             }
                         };
@@ -1797,7 +1797,7 @@ impl PinnedRoot {
                             } else {
                                 (
                                     format!("Its file {rel} can't be read"),
-                                    zeron_update::is_transient_io_error(&e),
+                                    pacific_update::is_transient_io_error(&e),
                                 )
                             }
                         },
@@ -1947,7 +1947,7 @@ impl PinnedRoot {
         }
     }
 
-    /// Read `zeron-plugin.json` and hash every non-dot regular file strictly
+    /// Read `pacific-plugin.json` and hash every non-dot regular file strictly
     /// relative to this pinned plugin directory handle without reopening any
     /// pathname or following any symlink/junction, preserving transient vs
     /// permanent error classification.
@@ -2002,7 +2002,7 @@ impl PinnedRoot {
                             let bytes = read_bounded_checked(
                                 &mut file,
                                 MAX_MANIFEST_BYTES,
-                                "Its zeron-plugin.json can't be read",
+                                "Its pacific-plugin.json can't be read",
                             )?;
                             *manifest = Some(bytes);
                         } else {
@@ -2035,7 +2035,7 @@ impl PinnedRoot {
                 &mut total_bytes,
             )?;
             let manifest_bytes = manifest
-                .ok_or_else(|| CacheVerifyError::Invalid("It has no zeron-plugin.json".into()))?;
+                .ok_or_else(|| CacheVerifyError::Invalid("It has no pacific-plugin.json".into()))?;
             Ok((manifest_bytes, files))
         }
         #[cfg(windows)]
@@ -2103,7 +2103,7 @@ impl PinnedRoot {
                             let bytes = read_bounded_checked(
                                 &mut file,
                                 MAX_MANIFEST_BYTES,
-                                "Its zeron-plugin.json can't be read",
+                                "Its pacific-plugin.json can't be read",
                             )?;
                             *manifest = Some(bytes);
                         } else {
@@ -2136,7 +2136,7 @@ impl PinnedRoot {
                 &mut total_bytes,
             )?;
             let manifest_bytes = manifest
-                .ok_or_else(|| CacheVerifyError::Invalid("It has no zeron-plugin.json".into()))?;
+                .ok_or_else(|| CacheVerifyError::Invalid("It has no pacific-plugin.json".into()))?;
             Ok((manifest_bytes, files))
         }
     }
@@ -3286,7 +3286,7 @@ fn ensure_checked_with_handles(
             let mut copied_bytes = 0u64;
             let mut expected_exec_modes: HashMap<String, u32> = HashMap::with_capacity(files.len());
             for (rel, expected) in files {
-                let _ = zeron_plugin_guard::path::join(source, rel).map_err(EnsureError::Failed)?;
+                let _ = pacific_plugin_guard::path::join(source, rel).map_err(EnsureError::Failed)?;
                 let (dirs, file_name) = split_rel_parts(rel).map_err(EnsureError::Failed)?;
                 let remaining = MAX_SNAPSHOT_BYTES.saturating_sub(copied_bytes);
                 let (bytes, src_mode) =
@@ -3393,7 +3393,7 @@ fn ensure_checked_with_handles(
                                 }
                             }
                         }
-                        Err(err) if zeron_update::is_transient_io_error(&err) => {
+                        Err(err) if pacific_update::is_transient_io_error(&err) => {
                             Err(EnsureError::Transient(err.to_string()))
                         }
                         _ => Err(EnsureError::from_io_or(rename_err, || {
@@ -3481,7 +3481,7 @@ fn ensure_checked_with_handles(
             .map_err(EnsureError::from_io)?;
             let mut copied_bytes = 0u64;
             for (rel, expected) in files {
-                let _ = zeron_plugin_guard::path::join(source, rel).map_err(EnsureError::Failed)?;
+                let _ = pacific_plugin_guard::path::join(source, rel).map_err(EnsureError::Failed)?;
                 let (dirs, file_name) = split_rel_parts(rel).map_err(EnsureError::Failed)?;
                 let remaining = MAX_SNAPSHOT_BYTES.saturating_sub(copied_bytes);
                 let bytes = win_nofollow::read_rel_file_bounded_nofollow_checked(
@@ -3589,7 +3589,7 @@ fn ensure_checked_with_handles(
                                 }
                             }
                         }
-                        Err(err) if zeron_update::is_transient_io_error(&err) => {
+                        Err(err) if pacific_update::is_transient_io_error(&err) => {
                             Err(EnsureError::Transient(err.to_string()))
                         }
                         _ => Err(EnsureError::from_io_or(rename_err, || {
@@ -4119,7 +4119,7 @@ mod unix_nofollow {
                 Ok(fd) => fd,
                 Err(err)
                     if err.kind() == io::ErrorKind::NotFound
-                        || zeron_update::is_transient_io_error(&err) =>
+                        || pacific_update::is_transient_io_error(&err) =>
                 {
                     return Ok(None);
                 }
@@ -4133,7 +4133,7 @@ mod unix_nofollow {
             Ok((_, mode)) => Ok(Some(mode & 0o111)),
             Err(err)
                 if err.kind() == io::ErrorKind::NotFound
-                    || zeron_update::is_transient_io_error(&err) =>
+                    || pacific_update::is_transient_io_error(&err) =>
             {
                 Ok(None)
             }
@@ -4268,7 +4268,7 @@ mod unix_nofollow {
             Ok(fd) => fd,
             Err(err)
                 if err.kind() == io::ErrorKind::NotFound
-                    || zeron_update::is_transient_io_error(&err) =>
+                    || pacific_update::is_transient_io_error(&err) =>
             {
                 return Ok(());
             }

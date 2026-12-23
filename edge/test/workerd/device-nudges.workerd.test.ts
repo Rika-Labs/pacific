@@ -33,13 +33,13 @@ it("migrates legacy receipts, keeps more than 256 wakes, and fences stale acknow
 
 it("replays unacknowledged frames and retires only the matching token", async () => {
   const room = env.DEVICE_ROOMS.get(env.DEVICE_ROOMS.idFromName(crypto.randomUUID()));
-  const headers = { "x-zeron-auth-user": "owner", upgrade: "websocket" };
+  const headers = { "x-pacific-auth-user": "owner", upgrade: "websocket" };
   const response = await room.fetch("https://test/ws?role=host&nudgeAck=1", { headers });
   expect(response.status).toBe(101);
   const ws = response.webSocket!; ws.accept(); ws.binaryType = "arraybuffer";
   const messages: Array<{ chatId: string; token: string }> = [];
   ws.addEventListener("message", e => { const frame=decodeDeviceFrame(new Uint8Array(e.data as ArrayBuffer)); messages.push(JSON.parse(new TextDecoder().decode(frame.payload))); });
-  const post = () => room.fetch("https://test/nudge", { method: "POST", headers: { "x-zeron-auth-user": "owner" }, body: JSON.stringify({chatId:"chat"}) });
+  const post = () => room.fetch("https://test/nudge", { method: "POST", headers: { "x-pacific-auth-user": "owner" }, body: JSON.stringify({chatId:"chat"}) });
   const posted = await post();
   expect(posted.status, await posted.text()).toBe(200);
   await expect.poll(() => messages.length).toBe(1);
@@ -68,7 +68,7 @@ it("replays unacknowledged frames and retires only the matching token", async ()
 
 it("drains 300 queued wakes through a bounded acknowledgment window", async () => {
   const room = env.DEVICE_ROOMS.get(env.DEVICE_ROOMS.idFromName(crypto.randomUUID()));
-  const response = await room.fetch("https://test/ws?role=host&nudgeAck=1", { headers: { "x-zeron-auth-user": "owner", upgrade: "websocket" } });
+  const response = await room.fetch("https://test/ws?role=host&nudgeAck=1", { headers: { "x-pacific-auth-user": "owner", upgrade: "websocket" } });
   const ws = response.webSocket!; ws.accept(); ws.binaryType = "arraybuffer";
   const seen = new Set<string>();
   ws.addEventListener("message", e => {
@@ -94,14 +94,14 @@ it("drains 300 queued wakes through a bounded acknowledgment window", async () =
 
 it("keeps legacy hosts usable without acknowledgment support and avoids spurious alarms", async () => {
   const room = env.DEVICE_ROOMS.get(env.DEVICE_ROOMS.idFromName(crypto.randomUUID()));
-  const response = await room.fetch("https://test/ws?role=host", { headers: { "x-zeron-auth-user": "owner", upgrade: "websocket" } });
+  const response = await room.fetch("https://test/ws?role=host", { headers: { "x-pacific-auth-user": "owner", upgrade: "websocket" } });
   const ws = response.webSocket!; ws.accept(); ws.binaryType = "arraybuffer";
   const messages: string[] = [];
   ws.addEventListener("message", e => {
     const frame = decodeDeviceFrame(new Uint8Array(e.data as ArrayBuffer));
     messages.push(JSON.parse(new TextDecoder().decode(frame.payload)).chatId);
   });
-  await room.fetch("https://test/nudge", {method:"POST",headers:{"x-zeron-auth-user":"owner"},body:JSON.stringify({chatId:"legacy"})});
+  await room.fetch("https://test/nudge", {method:"POST",headers:{"x-pacific-auth-user":"owner"},body:JSON.stringify({chatId:"legacy"})});
   await expect.poll(() => messages).toEqual(["legacy"]);
   await runInDurableObject(room, async (_i, state) => {
     expect(pendingNudges(state.storage.sql)).toEqual([]);
@@ -113,7 +113,7 @@ it("keeps legacy hosts usable without acknowledgment support and avoids spurious
 it("coalesces nudge setAlarm calls across bursts, avoids duplicate redeliveries, and cancels alarms once drained", async () => {
   const room = env.DEVICE_ROOMS.get(env.DEVICE_ROOMS.idFromName(crypto.randomUUID()));
   const response = await room.fetch("https://test/ws?role=host&nudgeAck=1", {
-    headers: { "x-zeron-auth-user": "owner", upgrade: "websocket" }
+    headers: { "x-pacific-auth-user": "owner", upgrade: "websocket" }
   });
   const ws = response.webSocket!;
   ws.accept();
@@ -133,7 +133,7 @@ it("coalesces nudge setAlarm calls across bursts, avoids duplicate redeliveries,
   for (let i = 0; i < 10; i++) {
     const res = await room.fetch("https://test/nudge", {
       method: "POST",
-      headers: { "x-zeron-auth-user": "owner" },
+      headers: { "x-pacific-auth-user": "owner" },
       body: JSON.stringify({ chatId: `burst-${i}` })
     });
     expect(res.status).toBe(200);
@@ -170,13 +170,13 @@ it("coalesces nudge setAlarm calls across bursts, avoids duplicate redeliveries,
 it("drains active nudge alarm ops and clears alarms on purge", async () => {
   const room = env.DEVICE_ROOMS.get(env.DEVICE_ROOMS.idFromName(crypto.randomUUID()));
   const response = await room.fetch("https://test/ws?role=host&nudgeAck=1", {
-    headers: { "x-zeron-auth-user": "owner", upgrade: "websocket" }
+    headers: { "x-pacific-auth-user": "owner", upgrade: "websocket" }
   });
   const ws = response.webSocket!;
   ws.accept();
   const nudgeRes = await room.fetch("https://test/nudge", {
     method: "POST",
-    headers: { "x-zeron-auth-user": "owner" },
+    headers: { "x-pacific-auth-user": "owner" },
     body: JSON.stringify({ chatId: "chat-purge" })
   });
   expect(nudgeRes.status).toBe(200);
@@ -184,7 +184,7 @@ it("drains active nudge alarm ops and clears alarms on purge", async () => {
 
   const purgeRes = await room.fetch("https://test/purge", {
     method: "POST",
-    headers: { "x-zeron-auth-user": "owner" }
+    headers: { "x-pacific-auth-user": "owner" }
   });
   expect(purgeRes.status).toBe(200);
   await purgeRes.arrayBuffer();
@@ -193,7 +193,7 @@ it("drains active nudge alarm ops and clears alarms on purge", async () => {
     expect(await state.storage.getAlarm()).toBeNull();
   });
   const afterPurge = await room.fetch("https://test/status", {
-    headers: { "x-zeron-auth-user": "owner" }
+    headers: { "x-pacific-auth-user": "owner" }
   });
   expect(afterPurge.status).toBe(410);
   ws.close();
@@ -201,7 +201,7 @@ it("drains active nudge alarm ops and clears alarms on purge", async () => {
 
 it("isolates inflight nudge windows across host replacement reusing the same connId", async () => {
   const room = env.DEVICE_ROOMS.get(env.DEVICE_ROOMS.idFromName(crypto.randomUUID()));
-  const headers = { "x-zeron-auth-user": "owner", upgrade: "websocket" };
+  const headers = { "x-pacific-auth-user": "owner", upgrade: "websocket" };
 
   // Host #1 connects with connId=shared-host and receives nudge #1 (unacked).
   const res1 = await room.fetch("https://test/ws?role=host&connId=shared-host&nudgeAck=1", { headers });
@@ -216,7 +216,7 @@ it("isolates inflight nudge windows across host replacement reusing the same con
   });
   const post1 = await room.fetch("https://test/nudge", {
     method: "POST",
-    headers: { "x-zeron-auth-user": "owner" },
+    headers: { "x-pacific-auth-user": "owner" },
     body: JSON.stringify({ chatId: "chat-1" })
   });
   expect(post1.status).toBe(200);
@@ -249,7 +249,7 @@ it("isolates inflight nudge windows across host replacement reusing the same con
   // Enqueuing chat-2 must deliver ONLY chat-2 to host #2 (never re-send inflight chat-1).
   const post2 = await room.fetch("https://test/nudge", {
     method: "POST",
-    headers: { "x-zeron-auth-user": "owner" },
+    headers: { "x-pacific-auth-user": "owner" },
     body: JSON.stringify({ chatId: "chat-2" })
   });
   expect(post2.status).toBe(200);
@@ -261,7 +261,7 @@ it("isolates inflight nudge windows across host replacement reusing the same con
 it("cancels persisted retry alarms on last-host disconnect even when cached alarmAt is cold/unknown", async () => {
   const room = env.DEVICE_ROOMS.get(env.DEVICE_ROOMS.idFromName(crypto.randomUUID()));
   const res = await room.fetch("https://test/ws?role=host&nudgeAck=1", {
-    headers: { "x-zeron-auth-user": "owner", upgrade: "websocket" }
+    headers: { "x-pacific-auth-user": "owner", upgrade: "websocket" }
   });
   expect(res.status).toBe(101);
   const ws = res.webSocket!;
@@ -285,7 +285,7 @@ it("does not acknowledge concurrent purge before wipe commits, enforces owner ch
   const room = env.DEVICE_ROOMS.get(env.DEVICE_ROOMS.idFromName(crypto.randomUUID()));
   const claimRes = await room.fetch("https://test/claim", {
     method: "POST",
-    headers: { "x-zeron-auth-user": "owner" }
+    headers: { "x-pacific-auth-user": "owner" }
   });
   expect(claimRes.status).toBe(200);
   await claimRes.arrayBuffer();
@@ -293,7 +293,7 @@ it("does not acknowledge concurrent purge before wipe commits, enforces owner ch
   await runInDurableObject(room, async (instance, state) => {
     const raw = instance as unknown as { alarmChain?: Promise<void> };
     const makePurgeReq = (user: string) =>
-      new Request("https://test/purge", { method: "POST", headers: { "x-zeron-auth-user": user } });
+      new Request("https://test/purge", { method: "POST", headers: { "x-pacific-auth-user": user } });
 
     // 1. Failing in-flight purge: concurrent owner purge must wait and also fail (never return 200),
     //    intruder purge must get 403, and ordinary traffic must stay blocked with 410 during teardown.
@@ -309,7 +309,7 @@ it("does not acknowledge concurrent purge before wipe commits, enforces owner ch
     const intruderRes = await instance.fetch(makePurgeReq("intruder"));
     expect(intruderRes.status).toBe(403);
     const blockedStatus = await instance.fetch(
-      new Request("https://test/status", { headers: { "x-zeron-auth-user": "owner" } })
+      new Request("https://test/status", { headers: { "x-pacific-auth-user": "owner" } })
     );
     expect(blockedStatus.status).toBe(410);
 
@@ -326,7 +326,7 @@ it("does not acknowledge concurrent purge before wipe commits, enforces owner ch
     expect(r2.status).toBe("rejected");
     // Room must NOT be marked purged after a failed wipe and must remain usable by the owner.
     const recoveredStatus = await instance.fetch(
-      new Request("https://test/status", { headers: { "x-zeron-auth-user": "owner" } })
+      new Request("https://test/status", { headers: { "x-pacific-auth-user": "owner" } })
     );
     expect(recoveredStatus.status).toBe(200);
 
@@ -356,7 +356,7 @@ it("does not acknowledge concurrent purge before wipe commits, enforces owner ch
         .length
     ).toBe(1);
     const afterStatus = await instance.fetch(
-      new Request("https://test/status", { headers: { "x-zeron-auth-user": "owner" } })
+      new Request("https://test/status", { headers: { "x-pacific-auth-user": "owner" } })
     );
     expect(afterStatus.status).toBe(410);
   });
@@ -364,7 +364,7 @@ it("does not acknowledge concurrent purge before wipe commits, enforces owner ch
 
 it("clears a persisted retry alarm when a cold room drains to a legacy replacement host", async () => {
   const room = env.DEVICE_ROOMS.get(env.DEVICE_ROOMS.idFromName(crypto.randomUUID()));
-  const headers = { "x-zeron-auth-user": "owner", upgrade: "websocket" };
+  const headers = { "x-pacific-auth-user": "owner", upgrade: "websocket" };
 
   // Attach an ACK-capable host first.
   const ackRes = await room.fetch("https://test/ws?role=host&nudgeAck=1", { headers });
@@ -406,7 +406,7 @@ it("clears a persisted retry alarm when a cold room drains to a legacy replaceme
 
 it("lets the current host's ACK advance the queue after its heartbeat expires while blocking superseded hosts", async () => {
   const room = env.DEVICE_ROOMS.get(env.DEVICE_ROOMS.idFromName(crypto.randomUUID()));
-  const headers = { "x-zeron-auth-user": "owner", upgrade: "websocket" };
+  const headers = { "x-pacific-auth-user": "owner", upgrade: "websocket" };
 
   const res1 = await room.fetch("https://test/ws?role=host&nudgeAck=1", { headers });
   expect(res1.status).toBe(101);
@@ -421,7 +421,7 @@ it("lets the current host's ACK advance the queue after its heartbeat expires wh
 
   const postA = await room.fetch("https://test/nudge", {
     method: "POST",
-    headers: { "x-zeron-auth-user": "owner" },
+    headers: { "x-pacific-auth-user": "owner" },
     body: JSON.stringify({ chatId: "chat-a" })
   });
   expect(postA.status).toBe(200);
@@ -439,12 +439,12 @@ it("lets the current host's ACK advance the queue after its heartbeat expires wh
 
   // Status now considers the host expired; posting chat-b queues it without immediate delivery.
   const expiredStatus = await room.fetch("https://test/status", {
-    headers: { "x-zeron-auth-user": "owner" }
+    headers: { "x-pacific-auth-user": "owner" }
   });
   expect(await expiredStatus.json()).toMatchObject({ hostConnected: false, hostSockets: 1 });
   const postB = await room.fetch("https://test/nudge", {
     method: "POST",
-    headers: { "x-zeron-auth-user": "owner" },
+    headers: { "x-pacific-auth-user": "owner" },
     body: JSON.stringify({ chatId: "chat-b" })
   });
   expect(await postB.json()).toEqual({ delivered: false, queued: true });
@@ -457,7 +457,7 @@ it("lets the current host's ACK advance the queue after its heartbeat expires wh
   await expect.poll(() => receipts.map((r) => r.chatId)).toEqual(["chat-a", "chat-b"]);
 
   const liveStatus = await room.fetch("https://test/status", {
-    headers: { "x-zeron-auth-user": "owner" }
+    headers: { "x-pacific-auth-user": "owner" }
   });
   expect(await liveStatus.json()).toMatchObject({ hostConnected: true, hostSockets: 1 });
 
@@ -527,7 +527,7 @@ it("rechecks the purge fence after streaming request bodies complete", async () 
   const room = env.DEVICE_ROOMS.get(env.DEVICE_ROOMS.idFromName(crypto.randomUUID()));
   const claimRes = await room.fetch("https://test/claim", {
     method: "POST",
-    headers: { "x-zeron-auth-user": "owner" }
+    headers: { "x-pacific-auth-user": "owner" }
   });
   expect(claimRes.status).toBe(200);
   await claimRes.arrayBuffer();
@@ -555,12 +555,12 @@ it("rechecks the purge fence after streaming request bodies complete", async () 
     // Start both writes so they pass the pre-await purge check and suspend inside request.json().
     const sidecarReq = new Request("https://test/sidecar/prefs", {
       method: "POST",
-      headers: { "x-zeron-auth-user": "owner", "content-type": "application/json" },
+      headers: { "x-pacific-auth-user": "owner", "content-type": "application/json" },
       body: sidecarBody.stream
     });
     const nudgeReq = new Request("https://test/nudge", {
       method: "POST",
-      headers: { "x-zeron-auth-user": "owner", "content-type": "application/json" },
+      headers: { "x-pacific-auth-user": "owner", "content-type": "application/json" },
       body: nudgeBody.stream
     });
     const sidecarPromise = instance.fetch(sidecarReq);
@@ -569,7 +569,7 @@ it("rechecks the purge fence after streaming request bodies complete", async () 
 
     // Complete a purge while both body reads are suspended.
     const purgeRes = await instance.fetch(
-      new Request("https://test/purge", { method: "POST", headers: { "x-zeron-auth-user": "owner" } })
+      new Request("https://test/purge", { method: "POST", headers: { "x-pacific-auth-user": "owner" } })
     );
     expect(purgeRes.status).toBe(200);
 
@@ -589,7 +589,7 @@ it("rechecks the purge fence after streaming request bodies complete", async () 
 it("clears a persisted alarm when a cold surviving legacy host drains via POST /nudge", async () => {
   const room = env.DEVICE_ROOMS.get(env.DEVICE_ROOMS.idFromName(crypto.randomUUID()));
   const res = await room.fetch("https://test/ws?role=host", {
-    headers: { "x-zeron-auth-user": "owner", upgrade: "websocket" }
+    headers: { "x-pacific-auth-user": "owner", upgrade: "websocket" }
   });
   expect(res.status).toBe(101);
   const ws = res.webSocket!;
@@ -611,7 +611,7 @@ it("clears a persisted alarm when a cold surviving legacy host drains via POST /
 
   const nudgeRes = await room.fetch("https://test/nudge", {
     method: "POST",
-    headers: { "x-zeron-auth-user": "owner" },
+    headers: { "x-pacific-auth-user": "owner" },
     body: JSON.stringify({ chatId: "fresh-chat" })
   });
   expect(nudgeRes.status).toBe(200);
@@ -629,7 +629,7 @@ it("clears a persisted alarm when a cold surviving legacy host drains via POST /
 
 it("cancels the retry alarm when the replacement host closes before a superseded host finishes closing", async () => {
   const room = env.DEVICE_ROOMS.get(env.DEVICE_ROOMS.idFromName(crypto.randomUUID()));
-  const headers = { "x-zeron-auth-user": "owner", upgrade: "websocket" };
+  const headers = { "x-pacific-auth-user": "owner", upgrade: "websocket" };
 
   // Host A connects, but keep its client side unaccepted so its close handshake remains pending when superseded.
   const resA = await room.fetch("https://test/ws?role=host&nudgeAck=1", { headers });
@@ -644,7 +644,7 @@ it("cancels the retry alarm when the replacement host closes before a superseded
 
   const nudgeRes = await room.fetch("https://test/nudge", {
     method: "POST",
-    headers: { "x-zeron-auth-user": "owner" },
+    headers: { "x-pacific-auth-user": "owner" },
     body: JSON.stringify({ chatId: "closing-race-chat" })
   });
   expect(nudgeRes.status).toBe(200);
@@ -659,7 +659,7 @@ it("cancels the retry alarm when the replacement host closes before a superseded
     .poll(() => runInDurableObject(room, async (_i, state) => await state.storage.getAlarm()), { timeout: 5000 })
     .toBeNull();
   const statusRes = await room.fetch("https://test/status", {
-    headers: { "x-zeron-auth-user": "owner" }
+    headers: { "x-pacific-auth-user": "owner" }
   });
   expect(await statusRes.json()).toMatchObject({ hostConnected: false });
 
@@ -802,7 +802,7 @@ it("switches from fast retries to capped slow backoff without ACK progress, igno
 
 it("preserves the replacement host's retry alarm when a delayed superseded close arrives after heartbeat expiry", async () => {
   const room = env.DEVICE_ROOMS.get(env.DEVICE_ROOMS.idFromName(crypto.randomUUID()));
-  const headers = { "x-zeron-auth-user": "owner", upgrade: "websocket" };
+  const headers = { "x-pacific-auth-user": "owner", upgrade: "websocket" };
 
   // Host A connects; keep client side unaccepted so its close event is delayed until we accept it.
   const resA = await room.fetch("https://test/ws?role=host&nudgeAck=1", { headers });
@@ -817,7 +817,7 @@ it("preserves the replacement host's retry alarm when a delayed superseded close
 
   const nudgeRes = await room.fetch("https://test/nudge", {
     method: "POST",
-    headers: { "x-zeron-auth-user": "owner" },
+    headers: { "x-pacific-auth-user": "owner" },
     body: JSON.stringify({ chatId: "preserve-alarm-chat" })
   });
   expect(nudgeRes.status).toBe(200);
@@ -852,7 +852,7 @@ it("skips queued alarm storage writes once purge advances the epoch and waits fo
   const room = env.DEVICE_ROOMS.get(env.DEVICE_ROOMS.idFromName(crypto.randomUUID()));
   const claimRes = await room.fetch("https://test/claim", {
     method: "POST",
-    headers: { "x-zeron-auth-user": "owner" }
+    headers: { "x-pacific-auth-user": "owner" }
   });
   expect(claimRes.status).toBe(200);
   await claimRes.arrayBuffer();
@@ -904,7 +904,7 @@ it("skips queued alarm storage writes once purge advances the epoch and waits fo
 
       // 3. Start purge: advances alarmEpoch and waits for in-flight alarmChain before calling wipeRoom.
       const purgePromise = instance.fetch(
-        new Request("https://test/purge", { method: "POST", headers: { "x-zeron-auth-user": "owner" } })
+        new Request("https://test/purge", { method: "POST", headers: { "x-pacific-auth-user": "owner" } })
       );
       const earlyState = await Promise.race([
         purgePromise.then(() => "settled"),
@@ -927,7 +927,7 @@ it("skips queued alarm storage writes once purge advances the epoch and waits fo
 
 it("keeps a bounded recovery alarm during a temporary heartbeat lapse and delivers once pings resume", async () => {
   const room = env.DEVICE_ROOMS.get(env.DEVICE_ROOMS.idFromName(crypto.randomUUID()));
-  const headers = { "x-zeron-auth-user": "owner" };
+  const headers = { "x-pacific-auth-user": "owner" };
   const res = await room.fetch("https://test/ws?role=host&nudgeAck=1", {
     headers: { ...headers, upgrade: "websocket" }
   });
@@ -999,7 +999,7 @@ it("keeps a bounded recovery alarm during a temporary heartbeat lapse and delive
 
 it("delivers fresh wakes via a bounded reserve when the 64-slot ACK page is stalled in slow backoff", async () => {
   const room = env.DEVICE_ROOMS.get(env.DEVICE_ROOMS.idFromName(crypto.randomUUID()));
-  const headers = { "x-zeron-auth-user": "owner" };
+  const headers = { "x-pacific-auth-user": "owner" };
   const res = await room.fetch("https://test/ws?role=host&nudgeAck=1", {
     headers: { ...headers, upgrade: "websocket" }
   });
@@ -1111,7 +1111,7 @@ it("delivers fresh wakes via a bounded reserve when the 64-slot ACK page is stal
 
 it("propagates failed retry-alarm storage writes from alarm() so Cloudflare retries the alarm", async () => {
   const room = env.DEVICE_ROOMS.get(env.DEVICE_ROOMS.idFromName(crypto.randomUUID()));
-  const headers = { "x-zeron-auth-user": "owner" };
+  const headers = { "x-pacific-auth-user": "owner" };
   const res = await room.fetch("https://test/ws?role=host&nudgeAck=1", {
     headers: { ...headers, upgrade: "websocket" }
   });
@@ -1166,7 +1166,7 @@ it("propagates failed retry-alarm storage writes from alarm() so Cloudflare retr
 
 it("arms a recovery alarm when a wake is first queued during a heartbeat lapse and delivers once pings resume", async () => {
   const room = env.DEVICE_ROOMS.get(env.DEVICE_ROOMS.idFromName(crypto.randomUUID()));
-  const headers = { "x-zeron-auth-user": "owner" };
+  const headers = { "x-pacific-auth-user": "owner" };
   const res = await room.fetch("https://test/ws?role=host&nudgeAck=1", {
     headers: { ...headers, upgrade: "websocket" }
   });
@@ -1229,7 +1229,7 @@ it("backs off recovery alarms for stale open legacy hosts and keeps superseded t
   // 1. Stale legacy host with remaining queued pages backs off instead of spinning every 5s.
   {
     const room = env.DEVICE_ROOMS.get(env.DEVICE_ROOMS.idFromName(crypto.randomUUID()));
-    const headers = { "x-zeron-auth-user": "owner" };
+    const headers = { "x-pacific-auth-user": "owner" };
     const res = await room.fetch("https://test/ws?role=host", {
       headers: { ...headers, upgrade: "websocket" }
     });
@@ -1259,7 +1259,7 @@ it("backs off recovery alarms for stale open legacy hosts and keeps superseded t
   //    until ACK, coalesce intermediate bursts, and never starve other chats.
   {
     const room = env.DEVICE_ROOMS.get(env.DEVICE_ROOMS.idFromName(crypto.randomUUID()));
-    const headers = { "x-zeron-auth-user": "owner" };
+    const headers = { "x-pacific-auth-user": "owner" };
     const res = await room.fetch("https://test/ws?role=host&nudgeAck=1", {
       headers: { ...headers, upgrade: "websocket" }
     });
@@ -1330,7 +1330,7 @@ it("backs off recovery alarms for stale open legacy hosts and keeps superseded t
 
 it("persists retry-window progress across hibernation and does not rewind it on unrelated ACKs", async () => {
   const room = env.DEVICE_ROOMS.get(env.DEVICE_ROOMS.idFromName(crypto.randomUUID()));
-  const headers = { "x-zeron-auth-user": "owner" };
+  const headers = { "x-pacific-auth-user": "owner" };
   const res = await room.fetch("https://test/ws?role=host&nudgeAck=1", {
     headers: { ...headers, upgrade: "websocket" }
   });
@@ -1408,7 +1408,7 @@ it("persists retry-window progress across hibernation and does not rewind it on 
 
 it("preserves an earlier persisted alarm deadline when a cold room receives a new nudge", async () => {
   const room = env.DEVICE_ROOMS.get(env.DEVICE_ROOMS.idFromName(crypto.randomUUID()));
-  const headers = { "x-zeron-auth-user": "owner" };
+  const headers = { "x-pacific-auth-user": "owner" };
   const res = await room.fetch("https://test/ws?role=host&nudgeAck=1", {
     headers: { ...headers, upgrade: "websocket" }
   });
@@ -1450,7 +1450,7 @@ it("reconciles the active host nudge window and alarm when a superseded host ret
   // 1. Backlog case: superseded host A retires w0 after replacement host B replayed w0..w63 -> B immediately sends w64.
   {
     const room = env.DEVICE_ROOMS.get(env.DEVICE_ROOMS.idFromName(crypto.randomUUID()));
-    const headers = { "x-zeron-auth-user": "owner" };
+    const headers = { "x-pacific-auth-user": "owner" };
     const resA = await room.fetch("https://test/ws?role=host&nudgeAck=1", {
       headers: { ...headers, upgrade: "websocket" }
     });
@@ -1535,7 +1535,7 @@ it("reconciles the active host nudge window and alarm when a superseded host ret
   // 2. Last-wake case: superseded Host A retires the only remaining wake -> replacement Host B's alarm clears.
   {
     const room = env.DEVICE_ROOMS.get(env.DEVICE_ROOMS.idFromName(crypto.randomUUID()));
-    const headers = { "x-zeron-auth-user": "owner" };
+    const headers = { "x-pacific-auth-user": "owner" };
     const resA = await room.fetch("https://test/ws?role=host&nudgeAck=1", {
       headers: { ...headers, upgrade: "websocket" }
     });
@@ -1601,7 +1601,7 @@ it("reconciles the active host nudge window and alarm when a superseded host ret
   //    B's in-flight entry is STILL cleared so once B resumes heartbeats a new wake for that chat sends immediately.
   {
     const room = env.DEVICE_ROOMS.get(env.DEVICE_ROOMS.idFromName(crypto.randomUUID()));
-    const headers = { "x-zeron-auth-user": "owner" };
+    const headers = { "x-pacific-auth-user": "owner" };
     const resA = await room.fetch("https://test/ws?role=host&nudgeAck=1", {
       headers: { ...headers, upgrade: "websocket" }
     });
@@ -1692,7 +1692,7 @@ it("reconciles the active host nudge window and alarm when a superseded host ret
 
 it("does not expire fresh in-flight sends on an older wake's earlier alarm", async () => {
   const room = env.DEVICE_ROOMS.get(env.DEVICE_ROOMS.idFromName(crypto.randomUUID()));
-  const headers = { "x-zeron-auth-user": "owner" };
+  const headers = { "x-pacific-auth-user": "owner" };
   const res = await room.fetch("https://test/ws?role=host&nudgeAck=1", {
     headers: { ...headers, upgrade: "websocket" }
   });

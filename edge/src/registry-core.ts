@@ -1,3 +1,4 @@
+import { OLD_MCP_ONLY_FIELD } from "./upstream-names";
 export type Hlc = string;
 
 export const encodeHlc = (ms: number, counter: number, device: string): Hlc =>
@@ -81,7 +82,7 @@ export const validateKindFields = (op: Op): string | null => {
   return null;
 };
 
-const CLOUD_AGENT_FIELDS = new Set(["nativeSubagents", "codeMode", "zeronMcpOnly"]);
+const CLOUD_AGENT_FIELDS = new Set(["nativeSubagents", "codeMode", "pacificMcpOnly", OLD_MCP_ONLY_FIELD]);
 
 export interface ApplyResult {
   row: Row | undefined;

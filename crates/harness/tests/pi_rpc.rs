@@ -2,8 +2,8 @@
 use futures::StreamExt;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
-use zeron_harness::{CancellationToken, Harness, PiHarness, RunControls, SteerMessage};
-use zeron_proto::{AgentEvent, DoneStatus, RunRequest, SandboxLevel};
+use pacific_harness::{CancellationToken, Harness, PiHarness, RunControls, SteerMessage};
+use pacific_proto::{AgentEvent, DoneStatus, RunRequest, SandboxLevel};
 fn harness() -> PiHarness {
     PiHarness::new()
         .with_executable(env!("CARGO_BIN_EXE_harness-pi-fixture"))
@@ -23,7 +23,7 @@ fn request(cwd: &std::path::Path, prompt: &str) -> RunRequest {
         access: Default::default(),
         plan: false,
         code_mode: false,
-        zeron_mcp_only: false,
+        pacific_mcp_only: false,
         resume: None,
         attachments: vec![],
         worktree: None,
@@ -335,9 +335,9 @@ async fn discovers_model_specific_thinking_and_extension_commands() {
     assert_eq!(
         models[0].reasoning_levels,
         vec![
-            zeron_proto::ReasoningLevel::Low,
-            zeron_proto::ReasoningLevel::Medium,
-            zeron_proto::ReasoningLevel::High
+            pacific_proto::ReasoningLevel::Low,
+            pacific_proto::ReasoningLevel::Medium,
+            pacific_proto::ReasoningLevel::High
         ]
     );
     assert_eq!(models[0].options[0].id, "pi_thinking");
@@ -412,7 +412,7 @@ async fn extension_dialogs_roundtrip_without_autoaccepting_and_preserve_editor_t
             let _ = tx.send(
                 label
                     .map(|l| {
-                        vec![zeron_proto::UserInputAnswer {
+                        vec![pacific_proto::UserInputAnswer {
                             question_id: questions[0].id.clone(),
                             labels: vec![l.into()],
                         }]
@@ -769,7 +769,7 @@ async fn a_model_switch_applies_to_the_live_process() {
     opening.model = Some("mock/mock".into());
     let mut switched = opening.clone();
     switched.model = Some("mock/mock-2".into());
-    switched.reasoning = Some(zeron_proto::ReasoningLevel::High);
+    switched.reasoning = Some(pacific_proto::ReasoningLevel::High);
     let driver = harness().with_session_store(dir.path().join("index"));
     assert!(driver.reconfigures_in_place(&opening, &switched));
     let mut stream = driver.run(opening, c).await.unwrap();

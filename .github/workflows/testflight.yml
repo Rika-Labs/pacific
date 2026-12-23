@@ -77,10 +77,10 @@ jobs:
           }
 
           apps="$RUNNER_TEMP/apps.json"
-          api 'https://api.appstoreconnect.apple.com/v1/apps?filter[bundleId]=sh.zeron.ios&fields[apps]=name,bundleId&limit=10' > "$apps"
+          api 'https://api.appstoreconnect.apple.com/v1/apps?filter[bundleId]=sh.rikalabs.pacific.ios&fields[apps]=name,bundleId&limit=10' > "$apps"
           app_count="$(jq '.data | length' "$apps")"
           if [ "$app_count" -ne 1 ]; then
-            echo "Expected exactly one App Store Connect app for sh.zeron.ios; found $app_count." >&2
+            echo "Expected exactly one App Store Connect app for sh.rikalabs.pacific.ios; found $app_count." >&2
             exit 3
           fi
           app_id="$(jq -r '.data[0].id' "$apps")"
@@ -96,23 +96,23 @@ jobs:
 
           asc() { curl --globoff --silent --show-error -o "$1" -w '%{http_code}' -H "Authorization: Bearer $token" -H 'Content-Type: application/json' "${@:2}"; }
           bundle_ids="$RUNNER_TEMP/bundle-ids.json"
-          status="$(asc "$bundle_ids" 'https://api.appstoreconnect.apple.com/v1/bundleIds?filter[identifier]=sh.zeron.ios')"
-          bundle_id="$(jq -r '[.data[]? | select(.attributes.identifier == "sh.zeron.ios")][0].id // empty' "$bundle_ids" 2>/dev/null || true)"
+          status="$(asc "$bundle_ids" 'https://api.appstoreconnect.apple.com/v1/bundleIds?filter[identifier]=sh.rikalabs.pacific.ios')"
+          bundle_id="$(jq -r '[.data[]? | select(.attributes.identifier == "sh.rikalabs.pacific.ios")][0].id // empty' "$bundle_ids" 2>/dev/null || true)"
           if [ "$status" != 200 ] || [ -z "$bundle_id" ]; then
-            echo "::warning::Couldn't look up the sh.zeron.ios App ID ($status): $(cat "$bundle_ids")"
+            echo "::warning::Couldn't look up the sh.rikalabs.pacific.ios App ID ($status): $(cat "$bundle_ids")"
           else
             caps="$RUNNER_TEMP/capabilities.json"
             status="$(asc "$caps" "https://api.appstoreconnect.apple.com/v1/bundleIds/$bundle_id/bundleIdCapabilities")"
             if [ "$status" != 200 ]; then
               echo "::warning::Couldn't read the App ID's capabilities ($status): $(cat "$caps")"
             elif jq -e '.data[] | select(.attributes.capabilityType == "PUSH_NOTIFICATIONS")' "$caps" > /dev/null; then
-              echo "Push Notifications already enabled on sh.zeron.ios."
+              echo "Push Notifications already enabled on sh.rikalabs.pacific.ios."
             else
               created="$RUNNER_TEMP/capability.json"
               status="$(asc "$created" -X POST 'https://api.appstoreconnect.apple.com/v1/bundleIdCapabilities' \
                 --data "$(jq -n --arg id "$bundle_id" '{data: {type: "bundleIdCapabilities", attributes: {capabilityType: "PUSH_NOTIFICATIONS"}, relationships: {bundleId: {data: {type: "bundleIds", id: $id}}}}}')")"
               if [ "$status" = 201 ]; then
-                echo "Enabled Push Notifications on sh.zeron.ios."
+                echo "Enabled Push Notifications on sh.rikalabs.pacific.ios."
               else
                 echo "::warning::Couldn't enable Push Notifications ($status): $(cat "$created")"
               fi
@@ -142,16 +142,16 @@ jobs:
       - name: Archive build
         working-directory: apps/ios
         run: |
-          xcodebuild -project Zeron.xcodeproj -scheme Zeron \
+          xcodebuild -project Pacific.xcodeproj -scheme Pacific \
             -configuration Release -destination 'generic/platform=iOS' \
-            -archivePath "$RUNNER_TEMP/Zeron.xcarchive" archive \
+            -archivePath "$RUNNER_TEMP/Pacific.xcarchive" archive \
             CODE_SIGNING_ALLOWED=NO \
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER"
 
       - name: Entitlements for export
         run: |
-          app="$RUNNER_TEMP/Zeron.xcarchive/Products/Applications/Zeron.app"
-          codesign --force --sign - --entitlements apps/ios/Zeron.entitlements "$app"
+          app="$RUNNER_TEMP/Pacific.xcarchive/Products/Applications/Pacific.app"
+          codesign --force --sign - --entitlements apps/ios/Pacific.entitlements "$app"
           codesign -d --entitlements :- "$app" | grep -q aps-environment
 
       - name: Upload to TestFlight
@@ -167,7 +167,7 @@ jobs:
             plutil -insert testFlightInternalTestingOnly -bool true "$options"
           fi
           xcodebuild -exportArchive \
-            -archivePath "$RUNNER_TEMP/Zeron.xcarchive" \
+            -archivePath "$RUNNER_TEMP/Pacific.xcarchive" \
             -exportPath "$RUNNER_TEMP/TestFlightExport" \
             -exportOptionsPlist "$options" \
             -allowProvisioningUpdates \

@@ -86,7 +86,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn zeron_link_round_trips_reserved_characters() {
+    fn pacific_link_round_trips_reserved_characters() {
         let link = conversation_link("chat/with space", "workspace:one");
         assert_eq!(
             parse_conversation_link(&link).unwrap(),

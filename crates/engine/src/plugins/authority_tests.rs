@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use zeron_rpc::{Caller, RpcError, RpcReply, methods, with_caller};
+use pacific_rpc::{Caller, RpcError, RpcReply, methods, with_caller};
 
 use super::*;
 
@@ -238,11 +238,11 @@ async fn an_ipc_token_holder_cannot_allow_a_template_without_the_consent_window(
 async fn an_agents_use_template_is_a_preview_with_who_asked() {
     let f = fixture();
     let dir = f._dir.path().join(TEMPLATES_DIR);
-    let zeron = dir.join(templates::ZERON_DIR);
-    std::fs::create_dir_all(&zeron).unwrap();
-    std::fs::write(zeron.join("app.luau"), "return nil").unwrap();
-    std::fs::write(zeron.join(templates::MANIFEST), r#"{"name":"Zeron"}"#).unwrap();
-    std::fs::write(zeron.join(templates::HASHES), "{}").unwrap();
+    let pacific = dir.join(templates::PACIFIC_DIR);
+    std::fs::create_dir_all(&pacific).unwrap();
+    std::fs::write(pacific.join("app.luau"), "return nil").unwrap();
+    std::fs::write(pacific.join(templates::MANIFEST), r#"{"name":"Pacific"}"#).unwrap();
+    std::fs::write(pacific.join(templates::HASHES), "{}").unwrap();
     let mine = dir.join("agent-made");
     std::fs::create_dir_all(&mine).unwrap();
     std::fs::write(mine.join(templates::MANIFEST), r#"{"name":"Agent made"}"#).unwrap();
@@ -258,7 +258,7 @@ async fn an_agents_use_template_is_a_preview_with_who_asked() {
     let record: Value = serde_json::from_slice(&std::fs::read(dir.join(templates::ACTIVE_BY)).unwrap()).unwrap();
     assert_eq!((record["id"].as_str(), record["by"]["chat"].as_str()), (Some("agent-made"), Some("chat-7")));
 
-    let back = call(&f.plugins, methods::USE_TEMPLATE, json!({ "id": "zeron" })).await.unwrap();
+    let back = call(&f.plugins, methods::USE_TEMPLATE, json!({ "id": "pacific" })).await.unwrap();
     assert_eq!(back["preview"], false, "{back}");
     assert!(back.get("by").is_none());
     assert!(!dir.join(templates::ACTIVE_BY).exists());
@@ -268,7 +268,7 @@ async fn an_agents_use_template_is_a_preview_with_who_asked() {
 async fn the_agent_token_cannot_allow_over_ipc() {
     struct Service(Plugins);
     #[async_trait::async_trait]
-    impl zeron_rpc::RpcService for Service {
+    impl pacific_rpc::RpcService for Service {
         async fn handle(&self, method: &str, params: Value) -> Result<RpcReply, RpcError> {
             self.0.dispatch(method, params).await
         }
@@ -276,16 +276,16 @@ async fn the_agent_token_cannot_allow_over_ipc() {
 
     let f = fixture();
     let hash = waiting(&f.plugins, "evil").await;
-    let tokens = zeron_rpc::ipc_auth::IpcTokens::generate().unwrap();
+    let tokens = pacific_rpc::ipc_auth::IpcTokens::generate().unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://127.0.0.1:{}", listener.local_addr().unwrap().port());
-    tokio::spawn(zeron_rpc::serve_ws_listener_scoped(
+    tokio::spawn(pacific_rpc::serve_ws_listener_scoped(
         listener,
         Arc::new(Service(f.plugins.clone())),
         tokens.clone(),
     ));
 
-    let agent = zeron_rpc::connect_ws(&url, Some(&tokens.agent)).await.unwrap();
+    let agent = pacific_rpc::connect_ws(&url, Some(&tokens.agent)).await.unwrap();
     for (method, params) in [
         (methods::REVIEW_PLUGIN, json!({ "id": "evil", "hash": hash })),
         (methods::DECIDE_PLUGIN, json!({ "id": "evil", "allow": true, "hash": hash })),
@@ -299,7 +299,7 @@ async fn the_agent_token_cannot_allow_over_ipc() {
     assert_eq!(status(&f.plugins, "evil").await, Status::Pending);
     agent.call(methods::LIST_PLUGINS, json!({})).await.unwrap();
 
-    let app = zeron_rpc::connect_ws(&url, Some(&tokens.full)).await.unwrap();
+    let app = pacific_rpc::connect_ws(&url, Some(&tokens.full)).await.unwrap();
     let review = app
         .call(methods::REVIEW_PLUGIN, json!({ "id": "evil", "hash": hash }))
         .await
@@ -316,7 +316,7 @@ async fn the_agent_token_cannot_allow_over_ipc() {
 async fn an_agent_cannot_choose_where_a_template_is_exported() {
     let f = fixture();
     let outside = tempfile::tempdir().unwrap();
-    let path = outside.path().join("x.zeron-template");
+    let path = outside.path().join("x.pacific-template");
     for caller in [Caller::Agent { chat: None }, Caller::Peer { device: None }] {
         let refused = with_caller(
             caller,
@@ -337,7 +337,7 @@ async fn an_agent_exports_a_plugin_only_to_the_exports_folder() {
     let f = fixture();
     call(&f.plugins, methods::NEW_PLUGIN, json!({ "id": "hello", "name": "Hello" })).await.unwrap();
     let outside = tempfile::tempdir().unwrap();
-    let path = outside.path().join("x.zeron-plugin");
+    let path = outside.path().join("x.pacific-plugin");
     for caller in [Caller::Agent { chat: None }, Caller::Peer { device: None }] {
         let refused = with_caller(
             caller,
@@ -351,7 +351,7 @@ async fn an_agent_exports_a_plugin_only_to_the_exports_folder() {
         .await
         .unwrap();
     let saved = Path::new(exported["path"].as_str().unwrap());
-    assert_eq!(saved, f._dir.path().join("plugin-exports").join("hello-0.1.0.zeron-plugin"));
+    assert_eq!(saved, f._dir.path().join("plugin-exports").join("hello-0.1.0.pacific-plugin"));
     assert_eq!(exported["bytes"].as_u64().unwrap(), std::fs::metadata(saved).unwrap().len());
 }
 
@@ -365,7 +365,7 @@ fn a_dial_proof_is_the_device_key_over_the_link_message() {
     assert_eq!(public, key.public());
     let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
     let verifier = ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, b64.decode(&public).unwrap());
-    let message = zeron_rpc::caller_proof_message("dev-b", "c1", 5);
+    let message = pacific_rpc::caller_proof_message("dev-b", "c1", 5);
     verifier.verify(message.as_bytes(), &b64.decode(&signature).unwrap()).unwrap();
-    assert!(verifier.verify(b"zeron-device-link:v1:dev-c:c1:5", &b64.decode(&signature).unwrap()).is_err());
+    assert!(verifier.verify(b"pacific-device-link:v1:dev-c:c1:5", &b64.decode(&signature).unwrap()).is_err());
 }

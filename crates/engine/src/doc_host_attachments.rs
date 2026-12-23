@@ -1,12 +1,12 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use zeron_doc::{
+use pacific_doc::{
     CLOUD_COMMAND_TTL_MS, CommandBasedOn, QueuedMessage, SessionCommandEntry,
     SessionCommandPayload, SessionCommandStatus,
 };
-use zeron_proto::{HeldSendStatus, WaitingMessage};
-use zeron_sync::attachment_store::{
+use pacific_proto::{HeldSendStatus, WaitingMessage};
+use pacific_sync::attachment_store::{
     self, Fetched, HeldBody, HeldPayload, HeldSend, HeldUpload, PutError,
 };
 
@@ -35,8 +35,8 @@ impl DocHost {
         let cloud = self
             .workspace()
             .and_then(|ws| ws.chat(chat_id).ok().flatten())
-            .is_some_and(|chat| zeron_proto::is_cloud_device(&chat.device_id, ""));
-        zeron_doc::command_ttl_ms(cloud)
+            .is_some_and(|chat| pacific_proto::is_cloud_device(&chat.device_id, ""));
+        pacific_doc::command_ttl_ms(cloud)
     }
 
     pub fn waiting_messages(&self, chat_id: &str) -> Result<Vec<WaitingMessage>, EngineError> {
@@ -134,7 +134,7 @@ impl DocHost {
         let Some(target) = self.remote_host_for(chat_id) else {
             return AttachmentRoute::Peer;
         };
-        if !zeron_proto::is_cloud_device(&target, "") {
+        if !pacific_proto::is_cloud_device(&target, "") {
             return AttachmentRoute::Peer;
         }
         let device = self
@@ -145,7 +145,7 @@ impl DocHost {
             .find(|device| device.id == target);
         match device {
             Some(device) if device.version.is_some() => {
-                if device.supports(zeron_proto::capabilities::ATTACHMENT_STORE_V1) {
+                if device.supports(pacific_proto::capabilities::ATTACHMENT_STORE_V1) {
                     AttachmentRoute::Store { also_peer: false }
                 } else {
                     AttachmentRoute::Peer
@@ -435,8 +435,8 @@ impl DocHost {
     }
 
     async fn run_held_sends(&self, chat: &str) {
-        let mut wake = zeron_sync::wake::subscribe();
-        let mut online = zeron_sync::wake::subscribe_online();
+        let mut wake = pacific_sync::wake::subscribe();
+        let mut online = pacific_sync::wake::subscribe_online();
         let mut backoff = TRANSFER_BACKOFF_BASE;
         loop {
             let send = match self.inner.store.next_held_send(chat) {
@@ -606,7 +606,7 @@ impl DocHost {
 
     fn fetches_from_store(&self) -> bool {
         self.inner.config.edge.is_some()
-            && zeron_proto::is_cloud_device(&self.inner.config.device_id, "")
+            && pacific_proto::is_cloud_device(&self.inner.config.device_id, "")
     }
 
     pub(super) fn fetch_from_store(&self, chat_id: &str, refs: &[String]) {
@@ -668,8 +668,8 @@ impl DocHost {
         let url = attachment_store::blob_url(&edge.url, chat, upload_id);
         let give_up =
             tokio::time::Instant::now() + Duration::from_millis(CLOUD_COMMAND_TTL_MS as u64);
-        let mut wake = zeron_sync::wake::subscribe();
-        let mut online = zeron_sync::wake::subscribe_online();
+        let mut wake = pacific_sync::wake::subscribe();
+        let mut online = pacific_sync::wake::subscribe_online();
         let mut backoff = TRANSFER_BACKOFF_BASE;
         loop {
             let found = match edge.bearer().await {

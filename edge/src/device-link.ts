@@ -2,9 +2,10 @@ import type { Verified } from "./auth";
 import { parseEd25519PublicKey, verifyEd25519 } from "./cloud/crypto";
 import type { Env } from "./env";
 import { forward } from "./forward";
+import { OLD_DEVICE_LINK_PREFIX } from "./upstream-names";
 import { userDirectoryStub } from "./user-directory";
 
-export const DEVICE_LINK_PREFIX = "zeron-device-link:v1:";
+export const DEVICE_LINK_PREFIX = "pacific-device-link:v1:";
 export const MAX_SKEW_MS = 5 * 60_000;
 
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
@@ -28,7 +29,9 @@ export const callerDevice = async (
   if (!/^\d{1,16}$/.test(tsRaw) || !ID_RE.test(connId)) return undefined;
   const ts = Number(tsRaw);
   if (Math.abs(Date.now() - ts) > MAX_SKEW_MS) return undefined;
-  if (!(await verifyEd25519(key, deviceLinkMessage(target, connId, ts), proof))) return undefined;
+  const signed = [deviceLinkMessage(target, connId, ts), `${OLD_DEVICE_LINK_PREFIX}${target}:${connId}:${ts}`];
+  const checks = await Promise.all(signed.map((message) => verifyEd25519(key, message, proof)));
+  if (!checks.includes(true)) return undefined;
   const directory = userDirectoryStub(env);
   if (!directory) return undefined;
   try {

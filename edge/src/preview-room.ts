@@ -1,5 +1,6 @@
 import { AUTH_USER_HEADER, type Env } from "./env";
 import { isPurged, PURGE_PATH, purgedResponse, wipeRoom } from "./room-purge";
+import { OLD_PREVIEW_OWNED } from "./upstream-names";
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 const HOST = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.localhost$/;
@@ -15,8 +16,8 @@ type Attachment = {
   peers?: string[];
 };
 
-export const PREVIEW_PUBLISHER_HEADER = "x-zeron-preview-publisher";
-export const PREVIEW_SIGN_IN_HEADER = "x-zeron-preview-sign-in";
+export const PREVIEW_PUBLISHER_HEADER = "x-pacific-preview-publisher";
+export const PREVIEW_SIGN_IN_HEADER = "x-pacific-preview-sign-in";
 const DEVICE_LIMIT = 16;
 const SIGN_IN_DEVICE_LIMIT = 64;
 
@@ -31,15 +32,15 @@ export function previewCatalog(value: unknown, device: string): Service[] | unde
   const output: Service[] = [];
   for (const item of value) {
     if (!item || typeof item !== "object" || Array.isArray(item)) return;
-    const s = item as Record<string, unknown>;
+    const s = { ...item } as Record<string, unknown>;
     const strings = ["id", "projectId", "projectName", "projectCwd", "deviceId", "deviceName", "hostname", "name", "cwd"];
     if (!strings.every(k => typeof s[k] === "string" && (s[k] as string).length <= (k === "cwd" || k === "projectCwd" ? 4096 : 128))) return;
     if (s.deviceId !== device || !ID.test(s.id as string) || ids.has(s.id as string) || !HOST.test(s.hostname as string)) return;
-    if (!Number.isInteger(s.port) || (s.port as number) < 1 || (s.port as number) > 65535 || !Number.isSafeInteger(s.pid) || (s.pid as number) < 1 || !Number.isSafeInteger(s.startedAt) || (s.startedAt as number) < 0 || typeof s.zeronOwned !== "boolean") return;
+    if (!Number.isInteger(s.port) || (s.port as number) < 1 || (s.port as number) > 65535 || !Number.isSafeInteger(s.pid) || (s.pid as number) < 1 || !Number.isSafeInteger(s.startedAt) || (s.startedAt as number) < 0 || typeof (s.pacificOwned ??= s[OLD_PREVIEW_OWNED]) !== "boolean") return;
     if (s.chatId !== undefined && (typeof s.chatId !== "string" || s.chatId.length > 128)) return;
     ids.add(s.id as string);
     const clean: Service = {};
-    for (const key of [...strings, "port", "pid", "startedAt", "zeronOwned"]) clean[key] = s[key] as string | number | boolean;
+    for (const key of [...strings, "port", "pid", "startedAt", "pacificOwned"]) clean[key] = s[key] as string | number | boolean;
     if (s.chatId !== undefined) clean.chatId = s.chatId as string;
     output.push(clean);
   }

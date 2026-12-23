@@ -5,10 +5,10 @@ use async_trait::async_trait;
 use futures::StreamExt;
 use futures::stream::BoxStream;
 
-use zeron_doc::{MessageRole, MessageStatus, SessionCommandPayload, SessionMessageEntry};
-use zeron_engine::{EngineCore, HarnessRegistry};
-use zeron_harness::{Harness, HarnessError, RunControls};
-use zeron_proto::{
+use pacific_doc::{MessageRole, MessageStatus, SessionCommandPayload, SessionMessageEntry};
+use pacific_engine::{EngineCore, HarnessRegistry};
+use pacific_harness::{Harness, HarnessError, RunControls};
+use pacific_proto::{
     AgentEvent, DoneStatus, HarnessId, Model, ReasoningLevel, RunRequest, SandboxLevel,
     SteeringMode,
 };
@@ -107,7 +107,7 @@ fn run_payload(message_id: &str) -> SessionCommandPayload {
             access: Default::default(),
             plan: false,
             code_mode: false,
-            zeron_mcp_only: false,
+            pacific_mcp_only: false,
             attachments: Vec::new(),
             worktree: None,
             resume: None,
@@ -141,10 +141,10 @@ async fn sending_a_message_unarchives_the_chat() {
     )
     .expect("engine core assembles");
 
-    let client = zeron_rpc::memory_client(core.rpc_service());
+    let client = pacific_rpc::memory_client(core.rpc_service());
     client
         .call(
-            zeron_rpc::methods::MUTATE,
+            pacific_rpc::methods::MUTATE,
             serde_json::json!({
                 "op": "createChat",
                 "chatId": CHAT,

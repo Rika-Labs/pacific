@@ -47,7 +47,7 @@ return ui.component(function(props: Props): Node
 		for _, s in series do
 			count = math.max(count, #(s.values or {}))
 		end
-		local size = n("zeron.visual.text.xs.size", 12)
+		local size = n("pacific.visual.text.xs.size", 12)
 		local faint, grid, axis = "$text.tertiary", "$border.subtle", "$border"
 		local left_labels = if horizontal then cats else (y.labels or {})
 		local left = 0
@@ -291,7 +291,7 @@ return ui.component(function(props: Props): Node
 		end
 		return out
 	end)
-	local text_sm = { size = "$zeron.visual.text.sm.size", line = "$zeron.visual.text.sm.line" }
+	local text_sm = { size = "$pacific.visual.text.sm.size", line = "$pacific.visual.text.sm.line" }
 	return ui.column {
 		class = "chart",
 		w_full = true,
@@ -304,7 +304,7 @@ return ui.component(function(props: Props): Node
 				items = "center",
 				gap = "$space.4",
 				min_h = function(): number
-					return n("zeron.visual.text.sm.line", 20)
+					return n("pacific.visual.text.sm.line", 20)
 				end,
 				h = function(): number?
 					local h = resting:get()
@@ -339,7 +339,7 @@ return ui.component(function(props: Props): Node
 					end
 					return ui.show(entries, ui.row {
 						items = "center",
-						gap = "$zeron.space.tight",
+						gap = "$pacific.space.tight",
 						ui.div {
 							w = DOT,
 							h = DOT,

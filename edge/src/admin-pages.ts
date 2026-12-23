@@ -1,6 +1,6 @@
 /**
- * Zeron Admin Pages domain layer and HTTP API (`/api/pages/*`, `/pages-kit/v1/*`)
- * served exclusively on `admin.zeron.sh` (and `admin-staging.zeron.sh`, `admin.localhost`).
+ * Pacific Admin Pages domain layer and HTTP API (`/api/pages/*`, `/pages-kit/v1/*`)
+ * served exclusively on `admin.pacific.rikalabs.sh` (and `admin-staging.pacific.rikalabs.sh`, `admin.localhost`).
  *
  * Metadata, version history, and audit trail live in D1 (`ERRORS_DB`,
  * `migrations/0002_pages.sql`). Content-addressed HTML blobs and uploaded
@@ -180,9 +180,9 @@ const json = (value: unknown, status = 200): Response =>
 export const publicPagesOrigin = (url: URL): string => {
   const host = url.hostname.toLowerCase();
   const portSuffix = url.port ? `:${url.port}` : "";
-  if (host === "admin.zeron.sh" || host === "pages.zeron.sh") return "https://pages.zeron.sh";
-  if (host === "admin-staging.zeron.sh" || host === "pages-staging.zeron.sh") {
-    return "https://pages-staging.zeron.sh";
+  if (host === "admin.pacific.rikalabs.sh" || host === "pages.pacific.rikalabs.sh") return "https://pages.pacific.rikalabs.sh";
+  if (host === "admin-staging.pacific.rikalabs.sh" || host === "pages-staging.pacific.rikalabs.sh") {
+    return "https://pages-staging.pacific.rikalabs.sh";
   }
   if (host === "admin.localhost" || host === "pages.localhost") {
     return `${url.protocol}//pages.localhost${portSuffix}`;
@@ -193,7 +193,7 @@ export const publicPagesOrigin = (url: URL): string => {
   if (host.startsWith("pages.") && host.endsWith(".localhost")) {
     return `${url.protocol}//${host}${portSuffix}`;
   }
-  return "https://pages.zeron.sh";
+  return "https://pages.pacific.rikalabs.sh";
 };
 
 const randomHex = (bytes: number): string => {
@@ -699,7 +699,7 @@ const rewriteAdminPreviewAssetUrls = async (
     })
   );
 
-  const publicOrigins = new Set([publicPagesOrigin(url).toLowerCase(), "https://pages.zeron.sh"]);
+  const publicOrigins = new Set([publicPagesOrigin(url).toLowerCase(), "https://pages.pacific.rikalabs.sh"]);
   const rewritePattern =
     /(https?:\/\/[a-z0-9.-]+(?::\d+)?)?(\/a\/|\/api\/pages\/assets\/)(as_[a-f0-9]{12,32})\b/gi;
   return html.replace(rewritePattern, (full, origin: string | undefined, pathPrefix: string, rawId: string) => {
@@ -1815,7 +1815,7 @@ const decodeBase64 = (b64: string): Uint8Array | undefined => {
   }
 };
 
-/** Upload a static image/video asset to R2, returning visibility-gated `pages.zeron.sh/a/<id>` and admin URLs. */
+/** Upload a static image/video asset to R2, returning visibility-gated `pages.pacific.rikalabs.sh/a/<id>` and admin URLs. */
 export const uploadPageAsset = async (
   db: D1Database,
   blobs: R2Bucket,
@@ -1909,7 +1909,7 @@ const buildSandboxBridgeSnippet = (previewMeta?: {
   readonly nonce?: string;
 }): string => {
   const readyPayload = JSON.stringify({
-    type: "zeron-page-ready",
+    type: "pacific-page-ready",
     ...(previewMeta
       ? {
           pageId: previewMeta.pageId,
@@ -1918,13 +1918,13 @@ const buildSandboxBridgeSnippet = (previewMeta?: {
         }
       : {})
   }).replace(/</g, "\\u003c");
-  return `<script>(function(){document.addEventListener("click",function(e){var a=e.target&&e.target.closest?e.target.closest("a[href]"):null;if(!a)return;var h=a.getAttribute("href")||"";if(h.startsWith("#"))return;if(/^https?:\\/\\//i.test(h)){a.setAttribute("target","_blank");a.setAttribute("rel","noopener noreferrer");}},true);window.addEventListener("message",function(e){var d=e&&e.data;if(!d||typeof d!=="object"||d.type!=="zeron-page-theme")return;if(d.theme!=="light"&&d.theme!=="dark")return;var r=document.documentElement;r.dataset.theme=d.theme;r.style.colorScheme=d.theme;if(d.hostToggle)r.dataset.hostTheme="1";try{window.dispatchEvent(new CustomEvent("zeron-theme-change",{detail:{theme:d.theme}}));}catch(_){}});try{if(window.parent&&window.parent!==window){window.parent.postMessage(${readyPayload},"*");}}catch(_){}})();</script>`;
+  return `<script>(function(){document.addEventListener("click",function(e){var a=e.target&&e.target.closest?e.target.closest("a[href]"):null;if(!a)return;var h=a.getAttribute("href")||"";if(h.startsWith("#"))return;if(/^https?:\\/\\//i.test(h)){a.setAttribute("target","_blank");a.setAttribute("rel","noopener noreferrer");}},true);window.addEventListener("message",function(e){var d=e&&e.data;if(!d||typeof d!=="object"||d.type!=="pacific-page-theme")return;if(d.theme!=="light"&&d.theme!=="dark")return;var r=document.documentElement;r.dataset.theme=d.theme;r.style.colorScheme=d.theme;if(d.hostToggle)r.dataset.hostTheme="1";try{window.dispatchEvent(new CustomEvent("pacific-theme-change",{detail:{theme:d.theme}}));}catch(_){}});try{if(window.parent&&window.parent!==window){window.parent.postMessage(${readyPayload},"*");}}catch(_){}})();</script>`;
 };
 
 /**
  * Serve raw page HTML with structural sandbox isolation:
  * - Opaque origin (`sandbox` without `allow-same-origin`) so page JS cannot
- *   access cookies, storage, or parent DOM on `admin.zeron.sh` or `pages.zeron.sh`.
+ *   access cookies, storage, or parent DOM on `admin.pacific.rikalabs.sh` or `pages.pacific.rikalabs.sh`.
  * - `connect-src 'none'`, `form-action 'none'`, `base-uri 'none'`.
  * - `frame-ancestors 'self'` so only the host's own viewer shell can embed it.
  */
@@ -1944,9 +1944,9 @@ export const serveSandboxedPageHtml = (
     };
   }
 ): Response => {
-  const pubSources = Array.from(new Set([publicOrigin, "https://pages.zeron.sh"])).join(" ");
+  const pubSources = Array.from(new Set([publicOrigin, "https://pages.pacific.rikalabs.sh"])).join(" ");
   const mediaSources = Array.from(
-    new Set([publicOrigin, "https://pages.zeron.sh", ...(options?.extraMediaOrigins ?? [])])
+    new Set([publicOrigin, "https://pages.pacific.rikalabs.sh", ...(options?.extraMediaOrigins ?? [])])
   ).join(" ");
   const csp = [
     "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox",
@@ -1976,7 +1976,7 @@ export const serveSandboxedPageHtml = (
   return new Response(method === "HEAD" ? null : body, { status, headers });
 };
 
-/** Handle `/pages-kit/v1/*` and `/api/pages/*` on `admin.zeron.sh`. */
+/** Handle `/pages-kit/v1/*` and `/api/pages/*` on `admin.pacific.rikalabs.sh`. */
 export const handleAdminPagesApi = async (
   request: Request,
   env: Env,

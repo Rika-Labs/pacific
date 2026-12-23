@@ -30,7 +30,7 @@ async function requestJson<T>(
   const headers = new Headers(init.headers);
   headers.set("accept", "application/json");
   if (init.method && init.method !== "GET" && init.method !== "HEAD") {
-    headers.set("x-zeron-admin", "1");
+    headers.set("x-pacific-admin", "1");
     if (init.body && !headers.has("content-type")) {
       headers.set("content-type", "application/json");
     }

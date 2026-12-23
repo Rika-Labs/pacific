@@ -1,6 +1,6 @@
-export const RELEASES_URL = "https://zeron.sh/releases/";
-export const RELEASE_NOTES_URL = "https://github.com/zeronsh/zeron/releases/latest";
-export const INSTALL_COMMAND = "curl -fsSL https://zeron.sh/install.sh | sh";
+export const RELEASES_URL = "https://pacific.rikalabs.sh/releases/";
+export const RELEASE_NOTES_URL = "https://github.com/rika-labs/pacific/releases/latest";
+export const INSTALL_COMMAND = "curl -fsSL https://pacific.rikalabs.sh/install.sh | sh";
 
 export type Platform = "macos" | "windows" | "linux" | "ios" | "android";
 
@@ -23,5 +23,5 @@ export const DESKTOP_BUILDS = {
 
 export type BuildId = keyof typeof DESKTOP_BUILDS;
 
-export const ANDROID_APK = `${RELEASES_URL}zeron-android-arm64.apk`;
-export const APP_STORE = "https://apps.apple.com/us/app/zeron-coding-agents/id6803187897";
+export const ANDROID_APK = `${RELEASES_URL}pacific-android-arm64.apk`;
+export const APP_STORE = "https://apps.apple.com/us/app/pacific-coding-agents/id6803187897";

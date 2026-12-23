@@ -6,10 +6,10 @@ use futures::StreamExt;
 use futures::stream::BoxStream;
 use tokio::sync::{Mutex, mpsc};
 
-use zeron_doc::{MessagePart, SessionMessageEntry, SubagentStatus};
-use zeron_engine::{EngineCore, HarnessRegistry};
-use zeron_harness::{Harness, HarnessError, RunControls};
-use zeron_proto::{
+use pacific_doc::{MessagePart, SessionMessageEntry, SubagentStatus};
+use pacific_engine::{EngineCore, HarnessRegistry};
+use pacific_harness::{Harness, HarnessError, RunControls};
+use pacific_proto::{
     AgentEvent, DoneStatus, HarnessId, Model, ReasoningLevel, RunRequest, SandboxLevel,
     SessionStatus, SteeringMode, ToolCall,
 };
@@ -21,7 +21,7 @@ const IDLE_MS: u64 = 400;
 fn init_env() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
-        unsafe { std::env::set_var("ZERON_SESSION_IDLE_MS", IDLE_MS.to_string()) };
+        unsafe { std::env::set_var("PACIFIC_SESSION_IDLE_MS", IDLE_MS.to_string()) };
     });
 }
 
@@ -39,7 +39,7 @@ fn run_request(prompt: &str) -> RunRequest {
         access: Default::default(),
         plan: false,
         code_mode: false,
-        zeron_mcp_only: false,
+        pacific_mcp_only: false,
         attachments: Vec::new(),
         worktree: None,
         resume: None,
@@ -69,7 +69,7 @@ fn tagged(event: AgentEvent) -> AgentEvent {
 struct FeedHarness {
     main_prompt: String,
     feed: Mutex<Option<mpsc::UnboundedReceiver<AgentEvent>>>,
-    turn: Arc<std::sync::Mutex<Option<zeron_harness::TurnControl>>>,
+    turn: Arc<std::sync::Mutex<Option<pacific_harness::TurnControl>>>,
 }
 
 #[async_trait]
@@ -171,7 +171,7 @@ where
 struct Parked {
     core: EngineCore,
     feed: mpsc::UnboundedSender<AgentEvent>,
-    turn: Arc<std::sync::Mutex<Option<zeron_harness::TurnControl>>>,
+    turn: Arc<std::sync::Mutex<Option<pacific_harness::TurnControl>>>,
     _dir: tempfile::TempDir,
 }
 

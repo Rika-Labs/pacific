@@ -1,5 +1,5 @@
 {
-  // Zeron edge: per-session + per-workspace Loro sync DOs, per-device
+  // Pacific edge: per-session + per-workspace Loro sync DOs, per-device
   // relay DOs, R2 blobs, the absorbed WorkOS auth routes, and the Cloud
   // control plane (CloudAccount/CloudIndex DOs, per-session lifecycle Workflows,
   // usage metering; docs/design/cloud-device.md) in front of the vault.
@@ -20,34 +20,34 @@
   "compatibility_flags": ["nodejs_compat"],
   "account_id": "b57dde68ee5964dccc025437b5478a5b",
   "workers_dev": true,
-  // Public hostname on the zeron.sh zone, plus the install surface and member
+  // Public hostname on the pacific.rikalabs.sh zone, plus the install surface and member
   // card pages carved out of the landing host: path routes beat the landing
-  // worker's custom domain, so `curl -fsSL https://zeron.sh/install.sh | sh`
-  // installs Zeron and zeron.sh/@wing is a card, while the rest of zeron.sh
+  // worker's custom domain, so `curl -fsSL https://pacific.rikalabs.sh/install.sh | sh`
+  // installs Pacific and pacific.rikalabs.sh/@wing is a card, while the rest of pacific.rikalabs.sh
   // serves the landing page.
   "routes": [
-    { "pattern": "edge.zeron.sh", "custom_domain": true },
-    { "pattern": "admin.zeron.sh", "custom_domain": true },
-    { "pattern": "pages.zeron.sh", "custom_domain": true },
-    { "pattern": "zeron.sh/install.sh", "zone_name": "zeron.sh" },
-    { "pattern": "zeron.sh/releases/*", "zone_name": "zeron.sh" },
-    { "pattern": "zeron.sh/@*", "zone_name": "zeron.sh" },
-    { "pattern": "zeron.sh/c/*", "zone_name": "zeron.sh" },
+    { "pattern": "edge.pacific.rikalabs.sh", "custom_domain": true },
+    { "pattern": "admin.pacific.rikalabs.sh", "custom_domain": true },
+    { "pattern": "pages.pacific.rikalabs.sh", "custom_domain": true },
+    { "pattern": "pacific.rikalabs.sh/install.sh", "zone_name": "pacific.rikalabs.sh" },
+    { "pattern": "pacific.rikalabs.sh/releases/*", "zone_name": "pacific.rikalabs.sh" },
+    { "pattern": "pacific.rikalabs.sh/@*", "zone_name": "pacific.rikalabs.sh" },
+    { "pattern": "pacific.rikalabs.sh/c/*", "zone_name": "pacific.rikalabs.sh" },
     // The card pages' script, style, fonts and art (public/card, built by
     // scripts/card-assets.mjs from apps/card-web; static assets below).
-    { "pattern": "zeron.sh/card/*", "zone_name": "zeron.sh" },
+    { "pattern": "pacific.rikalabs.sh/card/*", "zone_name": "pacific.rikalabs.sh" },
     // Legacy comet hostnames — keep until 0.1.x clients are gone.
-    { "pattern": "edge.comet.zeron.sh", "custom_domain": true },
-    { "pattern": "comet.zeron.sh/install.sh", "zone_name": "zeron.sh" },
-    { "pattern": "comet.zeron.sh/releases/*", "zone_name": "zeron.sh" }
+    { "pattern": "edge.comet.pacific.rikalabs.sh", "custom_domain": true },
+    { "pattern": "comet.pacific.rikalabs.sh/install.sh", "zone_name": "pacific.rikalabs.sh" },
+    { "pattern": "comet.pacific.rikalabs.sh/releases/*", "zone_name": "pacific.rikalabs.sh" }
   ],
   // Serve src/install.sh as a string (the /install.sh route).
   "rules": [{ "type": "Text", "globs": ["**/*.sh"], "fallthrough": true }],
   // Static files at /card/* (apps/card-web) and /admin/* (apps/admin-web),
   // copied into public/ by `npm run card-assets` and `npm run admin-assets`
   // before a deploy; the folder isn't committed. `/admin/*` runs the Worker
-  // first so `pages.zeron.sh` enforces host isolation before static assets are
-  // served, while `admin.zeron.sh` serves `/admin/*` via `env.ASSETS`.
+  // first so `pages.pacific.rikalabs.sh` enforces host isolation before static assets are
+  // served, while `admin.pacific.rikalabs.sh` serves `/admin/*` via `env.ASSETS`.
   "assets": {
     "directory": "public",
     "binding": "ASSETS",
@@ -104,17 +104,17 @@
   // Cloud device lifecycle (src/cloud/workflows.ts). Workflow names are
   // account-wide: the dev/test wrangler configs must never reuse them.
   "workflows": [
-    { "name": "zeron-cloud-provision", "binding": "CLOUD_PROVISION", "class_name": "ProvisionWorkflow" },
-    { "name": "zeron-cloud-wake", "binding": "CLOUD_WAKE", "class_name": "WakeWorkflow" },
-    { "name": "zeron-cloud-sleep", "binding": "CLOUD_SLEEP", "class_name": "SleepWorkflow" },
+    { "name": "pacific-cloud-provision", "binding": "CLOUD_PROVISION", "class_name": "ProvisionWorkflow" },
+    { "name": "pacific-cloud-wake", "binding": "CLOUD_WAKE", "class_name": "WakeWorkflow" },
+    { "name": "pacific-cloud-sleep", "binding": "CLOUD_SLEEP", "class_name": "SleepWorkflow" },
     // Explicit delete: stop → final usage read → DELETE (billing-exact).
-    { "name": "zeron-cloud-delete", "binding": "CLOUD_DELETE", "class_name": "DeleteWorkflow" },
-    { "name": "zeron-account-purge", "binding": "ACCOUNT_PURGE", "class_name": "AccountPurgeWorkflow" }
+    { "name": "pacific-cloud-delete", "binding": "CLOUD_DELETE", "class_name": "DeleteWorkflow" },
+    { "name": "pacific-account-purge", "binding": "ACCOUNT_PURGE", "class_name": "AccountPurgeWorkflow" }
   ],
   // The credential vault (edge/vault, deployed by its own job BEFORE this
   // worker: a service binding to a missing worker fails the deploy). It has
   // no routes; this binding is the only way in.
-  "services": [{ "binding": "VAULT", "service": "zeron-vault", "entrypoint": "VaultApi" }],
+  "services": [{ "binding": "VAULT", "service": "pacific-vault", "entrypoint": "VaultApi" }],
   // Hourly: Cloud usage reconcile backstop + daily orphan scan (00:17 UTC) +
   // closed-month exports to R2 usage/{YYYY-MM}.json (src/cloud/billing.ts).
   "triggers": { "crons": ["17 * * * *"] },
@@ -129,7 +129,7 @@
   "d1_databases": [
     {
       "binding": "ERRORS_DB",
-      "database_name": "zeron-errors",
+      "database_name": "pacific-errors",
       "database_id": "7c9cdcb9-3b48-4c90-ad0b-962cf526e25d",
       "migrations_dir": "migrations"
     }
@@ -161,15 +161,15 @@
     // and `wrangler secret put APNS_KEY_ID`. Unset ⇒ decided and logged on
     // /registry/:org/stats, not sent.
     //
-    // Admin dashboard (`admin.zeron.sh`, src/admin-auth.ts, src/admin-errors.ts):
+    // Admin dashboard (`admin.pacific.rikalabs.sh`, src/admin-auth.ts, src/admin-errors.ts):
     //   ADMIN_ACCESS            who may sign in with a WorkOS account: user ids
-    //                           (`user_…`), emails (`alice@zeron.sh`), domains
-    //                           (`@zeron.sh`), or org ids (`org_…`) separated
+    //                           (`user_…`), emails (`alice@pacific.rikalabs.sh`), domains
+    //                           (`@pacific.rikalabs.sh`), or org ids (`org_…`) separated
     //                           by commas or spaces. Unset ⇒ nobody. A secret
     //                           so access changes take effect immediately.
     //   ADMIN_SESSION_SECRET    optional HMAC secret for admin session cookies
     //                           (defaults to key derived from WORKOS_API_KEY).
-    //   WorkOS redirect URI:    add `https://admin.zeron.sh/auth/callback` in
+    //   WorkOS redirect URI:    add `https://admin.pacific.rikalabs.sh/auth/callback` in
     //                           the WorkOS AuthKit dashboard.
     //
     // Cloud device secrets (unset ⇒ /cloud answers `available: false`):
@@ -254,7 +254,7 @@
     "CLOUD_CREDIT_RATE_FROM": "2026-11-20",
     // Where session engines reach the edge when no request names it (a wake
     // that re-provisions a session whose first provision failed).
-    "CLOUD_EDGE_URL": "https://edge.zeron.sh",
+    "CLOUD_EDGE_URL": "https://edge.pacific.rikalabs.sh",
     // Live-mode Stripe (USD). Cloud has its own Billing Portal configuration:
     // the account's default portal serves an older product's customers.
     "STRIPE_PRICE_BASE": "price_1UTEAyLcv6c1lAsKCaWynvev",
@@ -266,20 +266,20 @@
   // Staging: the whole stack beside production on this account — its own
   // Workers, Durable Objects, R2 buckets and Workflows (Workflow names are
   // account-wide, hence the prefix), WorkOS's test environment (its own
-  // users and orgs), Stripe in test mode and Boat. Deploy: `npm run deploy:staging` (runs D1 migrations on zeron-errors-staging first; deploy vault first).
+  // users and orgs), Stripe in test mode and Boat. Deploy: `npm run deploy:staging` (runs D1 migrations on pacific-errors-staging first; deploy vault first).
   // Secrets: as production's Cloud list above, set with `--env staging`.
   "env": {
     "staging": {
-      "name": "zeron-edge-staging",
+      "name": "pacific-edge-staging",
       // Both ways in: the worker's own URL (scripts/staging-app.sh and
-      // CLOUD_EDGE_URL still use it) and staging.zeron.sh, a custom domain
-      // on the zeron.sh zone (its record wins over the zone's *.zeron.sh
+      // CLOUD_EDGE_URL still use it) and staging.pacific.rikalabs.sh, a custom domain
+      // on the pacific.rikalabs.sh zone (its record wins over the zone's *.pacific.rikalabs.sh
       // wildcard for this one name).
       "workers_dev": true,
       "routes": [
-        { "pattern": "staging.zeron.sh", "custom_domain": true },
-        { "pattern": "admin-staging.zeron.sh", "custom_domain": true },
-        { "pattern": "pages-staging.zeron.sh", "custom_domain": true }
+        { "pattern": "staging.pacific.rikalabs.sh", "custom_domain": true },
+        { "pattern": "admin-staging.pacific.rikalabs.sh", "custom_domain": true },
+        { "pattern": "pages-staging.pacific.rikalabs.sh", "custom_domain": true }
       ],
       "durable_objects": {
         "bindings": [
@@ -295,13 +295,13 @@
         ]
       },
       "workflows": [
-        { "name": "zeron-staging-cloud-provision", "binding": "CLOUD_PROVISION", "class_name": "ProvisionWorkflow" },
-        { "name": "zeron-staging-cloud-wake", "binding": "CLOUD_WAKE", "class_name": "WakeWorkflow" },
-        { "name": "zeron-staging-cloud-sleep", "binding": "CLOUD_SLEEP", "class_name": "SleepWorkflow" },
-        { "name": "zeron-staging-cloud-delete", "binding": "CLOUD_DELETE", "class_name": "DeleteWorkflow" },
-        { "name": "zeron-staging-account-purge", "binding": "ACCOUNT_PURGE", "class_name": "AccountPurgeWorkflow" }
+        { "name": "pacific-staging-cloud-provision", "binding": "CLOUD_PROVISION", "class_name": "ProvisionWorkflow" },
+        { "name": "pacific-staging-cloud-wake", "binding": "CLOUD_WAKE", "class_name": "WakeWorkflow" },
+        { "name": "pacific-staging-cloud-sleep", "binding": "CLOUD_SLEEP", "class_name": "SleepWorkflow" },
+        { "name": "pacific-staging-cloud-delete", "binding": "CLOUD_DELETE", "class_name": "DeleteWorkflow" },
+        { "name": "pacific-staging-account-purge", "binding": "ACCOUNT_PURGE", "class_name": "AccountPurgeWorkflow" }
       ],
-      "services": [{ "binding": "VAULT", "service": "zeron-vault-staging", "entrypoint": "VaultApi" }],
+      "services": [{ "binding": "VAULT", "service": "pacific-vault-staging", "entrypoint": "VaultApi" }],
       "triggers": { "crons": ["17 * * * *"] },
       "ratelimits": [
         { "name": "CARD_READS", "namespace_id": "1002", "simple": { "limit": 60, "period": 60 } },
@@ -310,15 +310,15 @@
       "d1_databases": [
         {
           "binding": "ERRORS_DB",
-          "database_name": "zeron-errors-staging",
+          "database_name": "pacific-errors-staging",
           "database_id": "ab0a2372-8d6b-475c-9b9f-1b756eac3c8e",
           "migrations_dir": "migrations"
         }
       ],
       "r2_buckets": [
-        { "binding": "BLOBS", "bucket_name": "zeron-staging-blobs" },
-        { "binding": "RELEASES", "bucket_name": "zeron-staging-releases" },
-        { "binding": "CARD_IMAGES", "bucket_name": "zeron-staging-card-images" }
+        { "binding": "BLOBS", "bucket_name": "pacific-staging-blobs" },
+        { "binding": "RELEASES", "bucket_name": "pacific-staging-releases" },
+        { "binding": "CARD_IMAGES", "bucket_name": "pacific-staging-card-images" }
       ],
       "browser": { "binding": "BROWSER" },
       "vars": {
@@ -332,7 +332,7 @@
         "CLOUD_IDLE_MINUTES": "10",
         "CLOUD_MAX_AWAKE": "5",
         "CLOUD_MACHINE": "default",
-        "CLOUD_TEMPLATE": "zeron-cloud-dev",
+        "CLOUD_TEMPLATE": "pacific-cloud-dev",
         "CLOUD_STARTING_CREDITS": "600",
         // As production's: set the day at deploy, a whole UTC day after it.
         "CLOUD_CREDIT_SECONDS": "30",
@@ -340,7 +340,7 @@
         // Staging's Cloud shares production's Boat account: only Wing's
         // staging account (production's list is a secret).
         "CLOUD_ACCESS": "user_01KWD6G6ZPW9HT4SW6D89HB5FB",
-        "CLOUD_EDGE_URL": "https://zeron-edge-staging.sylasincorporated.workers.dev",
+        "CLOUD_EDGE_URL": "https://pacific-edge-staging.sylasincorporated.workers.dev",
         "BOAT_API_BASE": "https://boat.dev/api/v1",
         "STRIPE_PRICE_BASE": "price_1URyT5Ld6XnizwPIilL1dIYa",
         "STRIPE_PRICE_PRO": "price_1URyT5Ld6XnizwPIBzZSBN6b",

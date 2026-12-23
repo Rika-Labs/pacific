@@ -25,7 +25,7 @@ export function detectTarget(client: Client): Target {
 }
 
 export function buildUrl(build: BuildId): string {
-  return `${RELEASES_URL}zeron-latest-${DESKTOP_BUILDS[build].file}`;
+  return `${RELEASES_URL}pacific-latest-${DESKTOP_BUILDS[build].file}`;
 }
 
 export function targetUrl(target: Target): string | null {

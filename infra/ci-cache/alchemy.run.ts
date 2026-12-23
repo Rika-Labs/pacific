@@ -16,28 +16,28 @@ process.env.CLOUDFLARE_ACCOUNT_ID = ACCOUNT_ID;
 
 const writeToken = process.env.CI_CACHE_WRITE_TOKEN;
 if (!writeToken && !process.argv.includes("--destroy")) {
-  throw new Error("CI_CACHE_WRITE_TOKEN env var is required to deploy zeron-ci-cache");
+  throw new Error("CI_CACHE_WRITE_TOKEN env var is required to deploy pacific-ci-cache");
 }
 
 const stage = process.env.ALCHEMY_STAGE || "prod";
 const isProd = stage === "prod";
 
-const app = await alchemy("zeron-ci-cache", {
+const app = await alchemy("pacific-ci-cache", {
   stage,
-  password: process.env.ALCHEMY_PASSWORD || `zeron-ci-cache-${stage}`,
+  password: process.env.ALCHEMY_PASSWORD || `pacific-ci-cache-${stage}`,
 });
 
 const bucket = await R2Bucket("sccache-bucket", {
-  name: isProd ? "zeron-ci-sccache" : `zeron-ci-sccache-${stage}`,
+  name: isProd ? "pacific-ci-sccache" : `pacific-ci-sccache-${stage}`,
   adopt: isProd,
 });
 
 const worker = await Worker("ci-cache-worker", {
-  name: isProd ? "zeron-ci-cache" : `zeron-ci-cache-${stage}`,
+  name: isProd ? "pacific-ci-cache" : `pacific-ci-cache-${stage}`,
   adopt: isProd,
   entrypoint: "./src/worker.ts",
   compatibilityDate: "2026-07-01",
-  ...(isProd ? { domains: ["ci-cache.zeron.sh"] } : {}),
+  ...(isProd ? { domains: ["ci-cache.pacific.rikalabs.sh"] } : {}),
   url: true,
   observability: {
     enabled: true,
@@ -48,6 +48,6 @@ const worker = await Worker("ci-cache-worker", {
   },
 });
 
-console.log(`Deployed ${worker.name} (${stage}) -> ${isProd ? "https://ci-cache.zeron.sh" : (worker.url ?? "workers.dev")}`);
+console.log(`Deployed ${worker.name} (${stage}) -> ${isProd ? "https://ci-cache.pacific.rikalabs.sh" : (worker.url ?? "workers.dev")}`);
 
 await app.finalize();

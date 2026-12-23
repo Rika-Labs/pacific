@@ -35,8 +35,8 @@ return ui.column {
 	h_full = true,
 	p = "$space.4",
 	gap = "$space.4",
-	theme = "zeron-dark",
-	bg = "$zeron.menu.solid",
+	theme = "pacific-dark",
+	bg = "$pacific.menu.solid",
 	MenuAt.Host {},
 	ui.textarea(EditorMenu.on {
 		id = "plain",

@@ -58,7 +58,7 @@ local function tile(props: Props): Node
 			relative = true,
 			items = "center",
 			justify = "center",
-			bg = "$zeron.secondary.bg",
+			bg = "$pacific.secondary.bg",
 			ui.div {
 				absolute = true,
 				left = 0,
@@ -103,10 +103,10 @@ local function tile(props: Props): Node
 			bg = if type(hue) == "function"
 				then function(): string
 					local h = hue()
-					return if h then `$palette.{h}.500` else "$zeron.secondary.bg"
+					return if h then `$palette.{h}.500` else "$pacific.secondary.bg"
 				end
 				elseif hue then `$palette.{hue}.500`
-				else "$zeron.secondary.bg",
+				else "$pacific.secondary.bg",
 			color = if type(hue) == "function"
 				then function(): string
 					local h = hue()

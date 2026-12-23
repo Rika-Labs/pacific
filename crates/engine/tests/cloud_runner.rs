@@ -12,13 +12,13 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-use zeron_engine::credentials::{
+use pacific_engine::credentials::{
     AgentPaths, BrokerConfig, CredentialBroker, GITHUB_NOT_CONNECTED, not_signed_in,
 };
-use zeron_engine::runner::{self, RunnerIdentity};
-use zeron_engine::{Auth, AuthConfig, AuthState, Engine};
-use zeron_proto::{HarnessId, RunRequest};
-use zeron_rpc::{TokenError, TokenSource};
+use pacific_engine::runner::{self, RunnerIdentity};
+use pacific_engine::{Auth, AuthConfig, AuthState, Engine};
+use pacific_proto::{HarnessId, RunRequest};
+use pacific_rpc::{TokenError, TokenSource};
 
 #[derive(Debug, Clone)]
 struct Req {
@@ -225,7 +225,7 @@ fn edge_handler(state: Arc<Mutex<Edge>>) -> impl FnMut(&Req) -> (u16, Value) + S
                 let device = b["deviceId"].as_str().unwrap();
                 let ts = b["ts"].as_i64().unwrap();
                 let message = format!(
-                    "zeron-runner-token\n{}\n{}\n{device}\n{ts}",
+                    "pacific-runner-token\n{}\n{}\n{device}\n{ts}",
                     b["orgId"].as_str().unwrap(),
                     b["userId"].as_str().unwrap()
                 );
@@ -270,7 +270,7 @@ fn edge_handler(state: Arc<Mutex<Edge>>) -> impl FnMut(&Req) -> (u16, Value) + S
                     (false, Some(slot)) => format!("{provider}:slot:{slot}"),
                     (false, None) => provider.to_owned(),
                 };
-                let message = format!("zeron-vault-grant\n{USER}\n{device}\n{subject}\n{ts}");
+                let message = format!("pacific-vault-grant\n{USER}\n{device}\n{subject}\n{ts}");
                 let key = edge.public_keys.get(device).cloned().unwrap_or_default();
                 if !verify(&key, &message, b["sig"].as_str().unwrap()) {
                     return (401, json!({"error": "bad_signature"}));
@@ -322,7 +322,7 @@ fn edge_handler(state: Arc<Mutex<Edge>>) -> impl FnMut(&Req) -> (u16, Value) + S
                     .collect();
                 let ts = b["ts"].as_i64().unwrap();
                 let joined = providers.join(",");
-                let message = format!("zeron-vault-grant\n{USER}\n{device}\n{joined}\n{ts}");
+                let message = format!("pacific-vault-grant\n{USER}\n{device}\n{joined}\n{ts}");
                 let key = edge.public_keys.get(device).cloned().unwrap_or_default();
                 if !verify(&key, &message, b["sig"].as_str().unwrap()) {
                     return (401, json!({"error": "bad_signature"}));
@@ -641,7 +641,7 @@ async fn runner_auth_is_signed_in_and_mints_signed_monotonic_tokens() {
     assert!(!auth.workos_enabled());
     assert_eq!(
         Engine::initial_workspace_scope(&auth),
-        zeron_proto::WorkspaceScope::Synced
+        pacific_proto::WorkspaceScope::Synced
     );
     auth.sign_out();
     assert!(auth.state().is_signed_in());
@@ -677,7 +677,7 @@ async fn runner_auth_is_signed_in_and_mints_signed_monotonic_tokens() {
     for req in rig.edge.requests("/runner/token") {
         let b = &req.body;
         let message = format!(
-            "zeron-runner-token\n{ORG}\n{USER}\ncloud-a\n{}",
+            "pacific-runner-token\n{ORG}\n{USER}\ncloud-a\n{}",
             b["ts"].as_i64().unwrap()
         );
         assert!(verify(
@@ -708,18 +708,18 @@ async fn heartbeat_reports_active_runs_with_the_runner_bearer() {
     let auth = rig.auth(identity.clone());
     struct Echo;
     #[async_trait::async_trait]
-    impl zeron_rpc::RpcService for Echo {
+    impl pacific_rpc::RpcService for Echo {
         async fn handle(
             &self,
             _method: &str,
             params: Value,
-        ) -> Result<zeron_rpc::RpcReply, zeron_rpc::RpcError> {
-            zeron_rpc::RpcReply::value(&params)
+        ) -> Result<pacific_rpc::RpcReply, pacific_rpc::RpcError> {
+            pacific_rpc::RpcReply::value(&params)
         }
     }
     let activity = runner::RelayActivity::default();
     let served = activity.wrap(Arc::new(Echo));
-    use zeron_rpc::methods;
+    use pacific_rpc::methods;
     for (method, params) in [
         (methods::LIST_HARNESSES, json!({ "readinessProbe": true })),
         (methods::ENGINE_READY, json!({})),
@@ -741,7 +741,7 @@ async fn heartbeat_reports_active_runs_with_the_runner_bearer() {
             background: 1,
         }),
         Arc::new(|| {
-            Some(zeron_engine::cloud_disk::DiskUsage {
+            Some(pacific_engine::cloud_disk::DiskUsage {
                 used_bytes: 1024,
                 total_bytes: 4096,
             })
@@ -894,7 +894,7 @@ async fn openai_key_backs_codex_when_no_chatgpt_grant_and_revocation_removes_it(
             .prepare(HarnessId::Codex, &mut request)
             .await
             .unwrap_err(),
-        zeron_engine::credentials::CODEX_NOT_SIGNED_IN
+        pacific_engine::credentials::CODEX_NOT_SIGNED_IN
     );
     assert!(!request.env.contains_key("CODEX_HOME"));
     assert!(!auth_file.exists());
@@ -910,7 +910,7 @@ async fn openai_key_backs_codex_when_no_chatgpt_grant_and_revocation_removes_it(
 
 #[tokio::test]
 async fn a_boots_timeline_goes_to_the_edge_once_at_the_runs_first_output() {
-    use zeron_engine::wake_trace::{self, Stage};
+    use pacific_engine::wake_trace::{self, Stage};
     let reports: Arc<Mutex<Vec<Value>>> = Default::default();
     let seen = reports.clone();
     let edge = Stub::start(move |req: &Req| {
@@ -1130,7 +1130,7 @@ async fn github_grant_sets_env_git_store_helper_and_gh_hosts() {
             .prepare(HarnessId::ClaudeCode, &mut request)
             .await
             .unwrap_err(),
-        zeron_engine::credentials::CLAUDE_NOT_SIGNED_IN
+        pacific_engine::credentials::CLAUDE_NOT_SIGNED_IN
     );
     assert!(!request.env.contains_key("GH_TOKEN"));
     assert!(!request.env.contains_key("GITHUB_TOKEN"));
@@ -1167,7 +1167,7 @@ async fn runs_commit_as_the_signed_in_github_user() {
     rig.grant(
         "github",
         200,
-        json!({"provider": "github", "accessToken": "ghs_installation", "expiresAt": in_ms(3600),
+        json!({"provider": "github", "accessToken": "ghu_scoped", "expiresAt": in_ms(3600),
                "account": "octo", "generation": 1}),
     );
     rig.grant(
@@ -1236,7 +1236,7 @@ async fn runs_commit_as_the_login_the_vault_names_for_this_session() {
     rig.grant(
         "github",
         200,
-        json!({"provider": "github", "accessToken": "ghs_installation", "expiresAt": in_ms(3600),
+        json!({"provider": "github", "accessToken": "ghu_scoped", "expiresAt": in_ms(3600),
                "account": "work-me", "installationId": 100, "generation": 7}),
     );
     rig.grant(
@@ -1309,7 +1309,7 @@ async fn a_run_on_a_login_that_cant_serve_its_session_fails_naming_it() {
         })
         .await;
         let broker = rig.broker(identity, &github.url());
-        let store = zeron_engine::credentials::git_credentials_path(&rig.data_dir);
+        let store = pacific_engine::credentials::git_credentials_path(&rig.data_dir);
         broker
             .prepare(HarnessId::ClaudeCode, &mut run_request())
             .await
@@ -1343,7 +1343,7 @@ async fn a_run_without_a_github_grant_for_other_reasons_still_starts() {
     rig.grant(
         "github",
         404,
-        json!({"error": "not_found", "message": "github_app_not_installed: The Zeron GitHub App isn't installed on acme"}),
+        json!({"error": "not_found", "message": "github_app_not_installed: The Pacific GitHub App isn't installed on acme"}),
     );
     let broker = rig.broker(identity, "http://127.0.0.1:9");
     let mut request = run_request();
@@ -1460,53 +1460,29 @@ fn gh_repo(name: &str, pushed: &str) -> Value {
 }
 
 #[tokio::test]
-async fn github_repos_are_the_installation_tokens_repositories_filtered_and_sorted() {
+async fn the_repositories_a_machine_lists_are_the_one_its_token_reaches() {
     let rig = Rig::new().await;
     let identity = rig.enrolled().await;
     rig.grant(
         "github",
         200,
-        json!({"provider": "github", "accessToken": "ghs_installation", "expiresAt": in_ms(3600), "generation": 1}),
+        json!({"provider": "github", "accessToken": "ghu_scoped", "expiresAt": in_ms(3600), "generation": 1}),
     );
     let github = Stub::start(|req: &Req| {
-        assert_eq!(req.bearer.as_deref(), Some("ghs_installation"));
-        let path = req.path.as_str();
-        if path.starts_with("/installation/repositories?per_page=100&page=1") {
-            let mut page: Vec<Value> = (0..100)
-                .map(|i| gh_repo(&format!("acme/r{i:03}"), "2026-08-01T00:00:00Z"))
-                .collect();
-            page[0] = gh_repo("acme/api", "2026-09-01T00:00:00Z");
-            (200, json!({"total_count": 102, "repositories": page}))
-        } else if path.starts_with("/installation/repositories?per_page=100&page=2") {
-            (
-                200,
-                json!({"total_count": 102, "repositories": [gh_repo("acme/web", "2026-09-20T00:00:00Z"),
-                                                            gh_repo("acme/dots", "2026-09-10T00:00:00Z")]}),
-            )
-        } else {
-            (404, json!({}))
+        assert_eq!(req.bearer.as_deref(), Some("ghu_scoped"));
+        match req.path.as_str() {
+            "/repos/acme/app" => (200, gh_repo("acme/app", "2026-09-20T00:00:00Z")),
+            _ => (404, json!({})),
         }
     })
     .await;
     let broker = rig.broker(identity, &github.url());
+    let names = |repos: Vec<_>| repos.into_iter().map(|r: pacific_proto::cloud::GithubRepo| r.full_name).collect::<Vec<_>>();
     let repos = broker.list_github_repos(None).await.unwrap();
-    assert_eq!(repos.len(), 102);
-    assert_eq!(
-        repos[..3]
-            .iter()
-            .map(|r| r.full_name.as_str())
-            .collect::<Vec<_>>(),
-        ["acme/web", "acme/dots", "acme/api"]
-    );
     assert!(repos[0].private);
-    let filtered = broker.list_github_repos(Some("WEB")).await.unwrap();
-    assert_eq!(
-        filtered
-            .iter()
-            .map(|r| r.full_name.as_str())
-            .collect::<Vec<_>>(),
-        ["acme/web"]
-    );
+    assert_eq!(names(repos), ["acme/app"]);
+    assert_eq!(names(broker.list_github_repos(Some("APP")).await.unwrap()), ["acme/app"]);
+    assert!(broker.list_github_repos(Some("web")).await.unwrap().is_empty());
     assert_eq!(rig.state.lock().unwrap().github_repos, ["acme/app"]);
 }
 
@@ -1517,7 +1493,7 @@ async fn a_device_without_a_github_repository_never_asks_for_a_github_grant() {
     rig.grant(
         "github",
         200,
-        json!({"provider": "github", "accessToken": "ghs_installation", "expiresAt": in_ms(3600), "generation": 1}),
+        json!({"provider": "github", "accessToken": "ghu_scoped", "expiresAt": in_ms(3600), "generation": 1}),
     );
     let auth = rig.auth(identity.clone());
     let config = BrokerConfig {
@@ -1547,23 +1523,23 @@ async fn github_repos_without_a_grant_explain_how_to_connect() {
 #[tokio::test]
 async fn list_github_repos_on_a_local_engine_asks_for_a_signed_in_account() {
     let dir = tempfile::tempdir().unwrap();
-    let core = zeron_engine::EngineCore::assemble(
+    let core = pacific_engine::EngineCore::assemble(
         dir.path(),
-        Arc::new(zeron_engine::default_registry()),
+        Arc::new(pacific_engine::default_registry()),
         HarnessId::Mock,
         None,
     )
     .unwrap();
     let rpc = core.rpc_service();
-    let err = zeron_rpc::RpcService::handle(
+    let err = pacific_rpc::RpcService::handle(
         rpc.as_ref(),
-        zeron_rpc::methods::LIST_GITHUB_REPOS,
+        pacific_rpc::methods::LIST_GITHUB_REPOS,
         json!({"query": "x"}),
     )
     .await
     .err()
     .expect("a local-only engine can't reach the vault");
-    assert!(err.to_string().contains("signed-in Zeron account"), "{err}");
+    assert!(err.to_string().contains("signed-in Pacific account"), "{err}");
     assert!(!err.to_string().contains(GITHUB_NOT_CONNECTED), "{err}");
     core.shutdown().await;
 }
@@ -2150,7 +2126,7 @@ async fn opencode_gets_its_logins_handed_over_in_one_variable_and_keys_in_its_en
     let handed: Value = serde_json::from_str(
         request
             .env
-            .get(zeron_harness::opencode::CREDENTIALS_ENV)
+            .get(pacific_harness::opencode::CREDENTIALS_ENV)
             .unwrap(),
     )
     .unwrap();
@@ -2180,7 +2156,7 @@ async fn opencode_gets_its_logins_handed_over_in_one_variable_and_keys_in_its_en
     assert_eq!(
         request
             .env
-            .get(zeron_harness::opencode::CREDENTIALS_ENV)
+            .get(pacific_harness::opencode::CREDENTIALS_ENV)
             .map(String::as_str),
         Some("[]")
     );

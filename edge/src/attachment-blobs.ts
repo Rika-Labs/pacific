@@ -6,7 +6,7 @@ import { runnerChatGate } from "./runner-access";
 export const MAX_ATTACHMENT_BYTES = 32 * 1024 * 1024;
 
 const SHA256_RE = /^[0-9a-f]{64}$/;
-export const SHA256_HEADER = "x-zeron-sha256";
+export const SHA256_HEADER = "x-pacific-sha256";
 
 export const attachmentKey = (userId: string, chatId: string, uploadId: string): string =>
   `attachments/${userId}/${chatId}/${uploadId}`;
@@ -121,7 +121,7 @@ export const handleAttachmentBlob = async (
 
 const BLOB_REV_RE = /^[1-9][0-9]{0,19}$/;
 const MAX_TOOL_BLOB_CAS_ATTEMPTS = 4;
-const TOOL_BLOB_FRAME_PREFIX = "ZERON-BLOB-V1\n";
+const TOOL_BLOB_FRAME_PREFIX = "PACIFIC-BLOB-V1\n";
 const TEXT_ENCODER = new TextEncoder();
 
 const frameRevisionedBlob = (rev: string, payload: ArrayBuffer): Uint8Array => {
@@ -158,7 +158,7 @@ export const handleToolSidecarBlob = async (
   if (admission.refused) return admission.refused;
   const key = `blob/${auth.userId}/${chatId}/${partId}`;
   if (request.method === "PUT") {
-    const revHeader = request.headers.get("x-zeron-blob-rev");
+    const revHeader = request.headers.get("x-pacific-blob-rev");
     let incomingRev: bigint | undefined;
     if (revHeader !== null) {
       if (!BLOB_REV_RE.test(revHeader)) {

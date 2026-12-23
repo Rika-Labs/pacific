@@ -1,7 +1,7 @@
 export default {
   fetch(request) {
     const url = new URL(request.url);
-    url.hostname = "zeron.sh";
+    url.hostname = "pacific.rikalabs.sh";
     return Response.redirect(url.toString(), 301);
   },
 };

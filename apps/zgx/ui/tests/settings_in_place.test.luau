@@ -427,8 +427,8 @@ test("a new chat's picture: chosen, kept, named, removed; its effect said, and g
 	expect(shows(app, PAGE, "No image chosen")).to_be(true)
 	app:click(`{PAGE} >> role:button "Choose Image"`)
 	app:frames(10)
-	expect(asked(app, "wallpaper.keep:assets/favicons/zeron.png")).to_be(true)
-	expect(shows(app, PAGE, "zeron.png")).to_be(true)
+	expect(asked(app, "wallpaper.keep:assets/favicons/pacific.png")).to_be(true)
+	expect(shows(app, PAGE, "pacific.png")).to_be(true)
 	expect(shows(app, PAGE, "colored print dots")).to_be(true)
 	expect(app:has(`{PAGE} >> role:button "Adjust"`)).to_be(true)
 	expect(app:has(`{PAGE} >> role:button "Replace"`)).to_be(true)
@@ -438,7 +438,7 @@ test("a new chat's picture: chosen, kept, named, removed; its effect said, and g
 	app:frames(10)
 	expect(app:state("shell_wallpaper")).to_be("none")
 	expect(app:state("shell_wallpaper_image")).to_be_nil()
-	expect(asked(app, "wallpaper.forget:assets/favicons/zeron.png")).to_be(true)
+	expect(asked(app, "wallpaper.forget:assets/favicons/pacific.png")).to_be(true)
 	expect(shows(app, PAGE, "colored print dots")).to_be(false)
 end)
 
@@ -468,7 +468,7 @@ test("About says which Pacific this is, and that this app isn't what updates", f
 	app:frames(4)
 	app:click(`{PAGE} >> role:button "Release notes"`)
 	app:frames(4)
-	expect(asked(app, "open_url:https://github.com/zeronsh/comet/releases/tag/v0.2.131")).to_be(true)
+	expect(asked(app, "open_url:https://github.com/rika-labs/pacific/releases/tag/v0.2.131")).to_be(true)
 end)
 
 test("an engine up to date says so and when it was checked; a check finds a newer one", function()
@@ -928,7 +928,7 @@ test("your photo shows at both sidebars' feet once chosen, and goes when removed
 	app:frames(20)
 	local photo = app:state("account_photo") :: any
 	expect(string.find(photo.avatar, "/auth/avatars/", 1, true)).never.to_be_nil()
-	expect((app:state("account_photo_files") :: any)[photo.avatar]).to_be("assets/favicons/zeron.png")
+	expect((app:state("account_photo_files") :: any)[photo.avatar]).to_be("assets/favicons/pacific.png")
 	expect(app:tree(foot)).to_contain("img")
 	app:click(`{NAV} >> role:button "Back to chats"`)
 	app:frames(30)
@@ -1039,12 +1039,12 @@ test("the wallpaper's rows stand inline in one card, a hairline only between the
 	inline(app, "Wallpaper", `button "Wallpaper"`)
 	inline(app, "No image chosen", `button "Choose Image"`)
 	for _, effect in { "none", "dither" } do
-		app:set_state("shell_wallpaper_image", { path = "assets/favicons/zeron.png", name = "zeron.png", w = 512, h = 512, x = 0.5, y = 0.5, zoom = 1 })
+		app:set_state("shell_wallpaper_image", { path = "assets/favicons/pacific.png", name = "pacific.png", w = 512, h = 512, x = 0.5, y = 0.5, zoom = 1 })
 		app:set_state("shell_wallpaper_effect", effect)
 		app:frames(10)
 		expect(app:count(`{NEW_CHAT} >> .settings-rule`)).to_be(2)
 		inline(app, "Wallpaper", `button "Wallpaper"`)
-		inline(app, "zeron.png", `button "Replace"`)
+		inline(app, "pacific.png", `button "Replace"`)
 		inline(app, "Effect", `button "Effect"`)
 	end
 	expect(shows(app, NEW_CHAT, "Rebuilds the artwork with a dithered")).to_be(true)

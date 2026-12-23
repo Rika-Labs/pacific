@@ -56,9 +56,9 @@ test("a plugin's page is listed under Plugins while it's on, and goes when it's 
 	local nav = app:tree(NAV)
 	local heading = nav:find('text "Plugins"', 1, true)
 	local tab = nav:find('tab "Greeter"', 1, true) or 0
-	local zeron = nav:find('text "Pacific"', 1, true) or 0
+	local pacific = nav:find('text "Pacific"', 1, true) or 0
 	local about = nav:find('tab "About & updates"', 1, true) or 0
-	expect(heading ~= nil and heading < tab and tab < zeron and zeron < about).to_be(true)
+	expect(heading ~= nil and heading < tab and tab < pacific and pacific < about).to_be(true)
 	expect(app:tree(TAB)).to_contain('text "G"')
 	app:click(TAB)
 	app:frames(30)
@@ -291,7 +291,7 @@ test("a plugin's wallpaper is used from its own page, said on Appearance, and ta
 	app:command("scenes_on")
 	app:frames(20)
 	app:set_state("shell_wallpaper", "image")
-	app:set_state("shell_wallpaper_image", { path = "assets/favicons/zeron.png", name = "zeron.png", w = 512, h = 512, x = 0.5, y = 0.5, zoom = 1 })
+	app:set_state("shell_wallpaper_image", { path = "assets/favicons/pacific.png", name = "pacific.png", w = 512, h = 512, x = 0.5, y = 0.5, zoom = 1 })
 	appearance_page(app)
 	app:click(`{PAGE} >> role:button "Wallpaper"`)
 	app:frames(10)
@@ -336,7 +336,7 @@ test("a plugin's wallpaper going off falls back to Appearance's choice, and anot
 	app:command("backdrops_on")
 	app:frames(20)
 	app:set_state("shell_wallpaper", "image")
-	app:set_state("shell_wallpaper_image", { path = "assets/favicons/zeron.png", name = "zeron.png", w = 512, h = 512, x = 0.5, y = 0.5, zoom = 1 })
+	app:set_state("shell_wallpaper_image", { path = "assets/favicons/pacific.png", name = "pacific.png", w = 512, h = 512, x = 0.5, y = 0.5, zoom = 1 })
 	plugin_page(app, "Parallax scenes")
 	app:click(`{PAGE} >> role:switch "Use as wallpaper"`)
 	app:frames(10)
@@ -355,7 +355,7 @@ test("a plugin's wallpaper going off falls back to Appearance's choice, and anot
 	appearance_page(app)
 	expect(line(app, "From Parallax scenes")).to_be("")
 	expect(app:state("shell_wallpaper")).to_be("image")
-	expect(line(app, "zeron.png")).never.to_be("")
+	expect(line(app, "pacific.png")).never.to_be("")
 	expect(app:has("#new-chat-background")).to_be(false)
 	app:command("scenes_on")
 	app:frames(20)

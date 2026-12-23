@@ -113,7 +113,7 @@ return function(props: Props): Node
 					else ui.t("onboarding.org.body"):get()
 			end,
 			tone = function()
-				return if failed:get() then "$zeron.tone.danger.ink" else "$text.secondary"
+				return if failed:get() then "$pacific.tone.danger.ink" else "$text.secondary"
 			end,
 			ui.column {
 				w_full = true,
@@ -127,7 +127,7 @@ return function(props: Props): Node
 					autofocus = true,
 				},
 				ds.AddressLine {
-					prefix = "zeron.sh/",
+					prefix = "pacific.rikalabs.sh/",
 					value = function()
 						return slug(name:get())
 					end,

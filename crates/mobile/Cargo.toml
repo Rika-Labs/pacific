@@ -1,12 +1,12 @@
 [package]
-name = "zeron-mobile"
+name = "pacific-mobile"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [lib]
-name = "zeron_mobile"
+name = "pacific_mobile"
 crate-type = ["lib", "staticlib", "cdylib"]
 
 [[bin]]
@@ -18,24 +18,24 @@ required-features = ["bindgen"]
 bindgen = ["uniffi/cli"]
 
 [dependencies]
-zeron-voice-session.workspace = true
-zeron-orb.workspace = true
-zeron-veil.workspace = true
+pacific-voice-session.workspace = true
+pacific-orb.workspace = true
+pacific-veil.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 async-trait.workspace = true
 uniffi = "0.32"
-zeron-markdown.workspace = true
-zeron-text.workspace = true
-zeron-visual.workspace = true
-zeron-visual-gpu.workspace = true
-zeron-doc.workspace = true
-zeron-proto.workspace = true
-zeron-client.workspace = true
+pacific-markdown.workspace = true
+pacific-text.workspace = true
+pacific-visual.workspace = true
+pacific-visual-gpu.workspace = true
+pacific-doc.workspace = true
+pacific-proto.workspace = true
+pacific-client.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 similar.workspace = true
-zeron-syntax.workspace = true
+pacific-syntax.workspace = true
 zatex = { workspace = true, features = ["bundled"] }
 thiserror.workspace = true
-zeron-term.workspace = true
+pacific-term.workspace = true

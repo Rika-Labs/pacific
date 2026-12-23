@@ -85,11 +85,11 @@ function M.problem(u: string): string?
 end
 
 function M.address(name: string): string
-	return `zeron.sh/c/{name}`
+	return `pacific.rikalabs.sh/c/{name}`
 end
 
 function M.link(name: string): string
-	local host = if auth.env:peek() == "staging" then "staging.zeron.sh" else "zeron.sh"
+	local host = if auth.env:peek() == "staging" then "staging.pacific.rikalabs.sh" else "pacific.rikalabs.sh"
 	return `https://{host}/c/{name}`
 end
 

@@ -54,7 +54,7 @@ export const createAdminReviewFake = () => {
     draft: false,
     merged: false,
     merged_at: null,
-    html_url: "https://github.com/zeronsh/zeron/pull/42",
+    html_url: "https://github.com/rika-labs/pacific/pull/42",
     user: { login: "alice", avatar_url: "https://avatars.githubusercontent.com/u/42?v=4" },
     base: { ref: "main", sha: "base111111111111111111111111111111111111" },
     head: { ref: "feat/oauth-hardening", sha: "head222222222222222222222222222222222222" },
@@ -78,7 +78,7 @@ export const createAdminReviewFake = () => {
     draft: false,
     merged: true,
     merged_at: "2026-11-30T12:00:00Z",
-    html_url: "https://github.com/zeronsh/zeron/pull/41",
+    html_url: "https://github.com/rika-labs/pacific/pull/41",
     user: { login: "bob", avatar_url: "https://avatars.githubusercontent.com/u/41?v=4" },
     base: { ref: "main", sha: "base000000000000000000000000000000000000" },
     head: { ref: "docs/badge", sha: "head000000000000000000000000000000000000" },
@@ -134,7 +134,7 @@ export const createAdminReviewFake = () => {
     draft: false,
     merged: false,
     merged_at: null,
-    html_url: "https://github.com/zeronsh/zeron/pull/76",
+    html_url: "https://github.com/rika-labs/pacific/pull/76",
     user: { login: "alice", avatar_url: "https://avatars.githubusercontent.com/u/42?v=4" },
     base: { ref: "main", sha: "base760000000000000000000000000000000000" },
     head: { ref: "wip/engine-wake", sha: "0a47ca2e404548ffda9a7a4e88ff1f8c477333a2" },
@@ -255,7 +255,7 @@ export const createAdminReviewFake = () => {
       draft: false,
       merged: false,
       merged_at: null,
-      html_url: "https://github.com/zeronsh/zeron/pull/74",
+      html_url: "https://github.com/rika-labs/pacific/pull/74",
       user: { login: "alice", avatar_url: "https://avatars.githubusercontent.com/u/42?v=4" },
       base: { ref: "main", sha: baseSha },
       head: { ref: "wip/s1a-text-content", sha: headSha },
@@ -425,10 +425,10 @@ export const createAdminReviewFake = () => {
         },
         {
           id: 5003,
-          full_name: "zeronsh/zeron",
+          full_name: "rika-labs/pacific",
           private: true,
           default_branch: "main",
-          owner: { login: "zeronsh" },
+          owner: { login: "rika-labs" },
           permissions: { admin: true, maintain: true, push: true, pull: true }
         }
       ]);
@@ -501,13 +501,13 @@ export const createAdminReviewFake = () => {
       ]);
     }
 
-    if (request.method === "GET" && p === "/repos/zeronsh/zeron/pulls") {
+    if (request.method === "GET" && p === "/repos/rika-labs/pacific/pulls") {
       const state = url.searchParams.get("state") ?? "open";
       const list = state === "open" ? [samplePr42] : [samplePr42, samplePr41];
       return json(list);
     }
 
-    if (request.method === "GET" && p === "/repos/zeronsh/zeron/pulls/42") {
+    if (request.method === "GET" && p === "/repos/rika-labs/pacific/pulls/42") {
       if (pr42FailNextGet) {
         pr42FailNextGet = false;
         return json({ message: "Simulated transient GitHub 502" }, 502);
@@ -527,11 +527,11 @@ export const createAdminReviewFake = () => {
       return json(samplePr42);
     }
 
-    if (request.method === "GET" && p === "/repos/zeronsh/zeron/pulls/41") {
+    if (request.method === "GET" && p === "/repos/rika-labs/pacific/pulls/41") {
       return json(samplePr41);
     }
 
-    if (request.method === "GET" && p === "/repos/zeronsh/zeron/pulls/42/files") {
+    if (request.method === "GET" && p === "/repos/rika-labs/pacific/pulls/42/files") {
       const pageNum = Number(url.searchParams.get("page") ?? "1");
       if (pr42FailPage2) {
         if (pageNum === 1) {
@@ -554,13 +554,13 @@ export const createAdminReviewFake = () => {
       return json(sampleFiles42);
     }
 
-    if (request.method === "GET" && p === "/repos/zeronsh/zeron/pulls/42/commits") {
+    if (request.method === "GET" && p === "/repos/rika-labs/pacific/pulls/42/commits") {
       return json([
         { sha: samplePr42.head.sha, commit: { message: "Tighten OAuth token check and add audit table" } }
       ]);
     }
 
-    if (request.method === "GET" && p === `/repos/zeronsh/zeron/commits/${samplePr42.head.sha}`) {
+    if (request.method === "GET" && p === `/repos/rika-labs/pacific/commits/${samplePr42.head.sha}`) {
       return json({
         sha: samplePr42.head.sha,
         parents: [{ sha: samplePr42.base.sha }],
@@ -569,16 +569,16 @@ export const createAdminReviewFake = () => {
       });
     }
 
-    if (request.method === "GET" && p === "/repos/zeronsh/zeron/pulls/76") {
+    if (request.method === "GET" && p === "/repos/rika-labs/pacific/pulls/76") {
       return json(samplePr76);
     }
-    if (request.method === "GET" && p === "/repos/zeronsh/zeron/pulls/76/files") {
+    if (request.method === "GET" && p === "/repos/rika-labs/pacific/pulls/76/files") {
       return json(sampleFiles76);
     }
-    if (request.method === "GET" && p === "/repos/zeronsh/zeron/pulls/76/commits") {
+    if (request.method === "GET" && p === "/repos/rika-labs/pacific/pulls/76/commits") {
       return json([{ sha: samplePr76.head.sha, commit: { message: samplePr76.title } }]);
     }
-    if (request.method === "GET" && p === `/repos/zeronsh/zeron/commits/${samplePr76.head.sha}`) {
+    if (request.method === "GET" && p === `/repos/rika-labs/pacific/commits/${samplePr76.head.sha}`) {
       return json({
         sha: samplePr76.head.sha,
         parents: [{ sha: samplePr76.base.sha }],
@@ -587,18 +587,18 @@ export const createAdminReviewFake = () => {
       });
     }
 
-    if (request.method === "GET" && p === "/repos/zeronsh/zeron/pulls/74") {
+    if (request.method === "GET" && p === "/repos/rika-labs/pacific/pulls/74") {
       return json(getSamplePr74().pr);
     }
-    if (request.method === "GET" && p === "/repos/zeronsh/zeron/pulls/74/files") {
+    if (request.method === "GET" && p === "/repos/rika-labs/pacific/pulls/74/files") {
       return json(getSamplePr74().files);
     }
-    if (request.method === "GET" && p === "/repos/zeronsh/zeron/pulls/74/commits") {
+    if (request.method === "GET" && p === "/repos/rika-labs/pacific/pulls/74/commits") {
       const s = getSamplePr74();
       return json(s.commits.map((c) => ({ sha: c.sha, commit: { message: c.subject } })));
     }
-    if (request.method === "GET" && p.startsWith("/repos/zeronsh/zeron/commits/")) {
-      const sha = decodeURIComponent(p.slice("/repos/zeronsh/zeron/commits/".length));
+    if (request.method === "GET" && p.startsWith("/repos/rika-labs/pacific/commits/")) {
+      const sha = decodeURIComponent(p.slice("/repos/rika-labs/pacific/commits/".length));
       const candidateModes: (typeof pr74Mode)[] = [
         pr74Mode,
         "original",
@@ -619,8 +619,8 @@ export const createAdminReviewFake = () => {
         }
       }
     }
-    if (request.method === "GET" && p.startsWith("/repos/zeronsh/zeron/compare/")) {
-      const range = decodeURIComponent(p.slice("/repos/zeronsh/zeron/compare/".length));
+    if (request.method === "GET" && p.startsWith("/repos/rika-labs/pacific/compare/")) {
+      const range = decodeURIComponent(p.slice("/repos/rika-labs/pacific/compare/".length));
       if (range.includes("stale11111111111111111111111111111111111")) {
         pr42ShiftPending = false;
         return json({ message: "Not Found" }, 404);
@@ -656,8 +656,8 @@ export const createAdminReviewFake = () => {
       });
     }
 
-    if (request.method === "GET" && p.startsWith("/repos/zeronsh/zeron/git/trees/")) {
-      const refSha = decodeURIComponent(p.slice("/repos/zeronsh/zeron/git/trees/".length));
+    if (request.method === "GET" && p.startsWith("/repos/rika-labs/pacific/git/trees/")) {
+      const refSha = decodeURIComponent(p.slice("/repos/rika-labs/pacific/git/trees/".length));
       const textContentMode =
         refSha === "f111111111111111111111111111111111111111" ||
         refSha === "f075500044444444444444444444444444444444"
@@ -680,11 +680,11 @@ export const createAdminReviewFake = () => {
 
     if (
       request.method === "GET" &&
-      (p === "/users/zeronsh[bot]" || p === "/users/zeronsh%5Bbot%5D" || p === "/users/zeronsh%5bbot%5d")
+      (p === "/users/pacific-agent[bot]" || p === "/users/pacific-agent%5Bbot%5D" || p === "/users/rika-labs%5bbot%5d")
     ) {
       return json({
         id: 101,
-        login: "zeronsh[bot]",
+        login: "pacific-agent[bot]",
         type: "Bot",
         avatar_url: "https://avatars.githubusercontent.com/u/101?v=4"
       });
@@ -692,7 +692,7 @@ export const createAdminReviewFake = () => {
 
     if (
       request.method === "POST" &&
-      (p === "/repos/zeronsh/zeron/pulls/76/reviews" || p === "/repos/zeronsh/zeron/pulls/74/reviews")
+      (p === "/repos/rika-labs/pacific/pulls/76/reviews" || p === "/repos/rika-labs/pacific/pulls/74/reviews")
     ) {
       const b = (body ?? {}) as { body?: string; event?: string; commit_id?: string };
       const prNum = p.includes("/76/") ? 76 : 74;
@@ -700,14 +700,14 @@ export const createAdminReviewFake = () => {
       const id = nextReviewId++;
       const created = {
         id,
-        html_url: `https://github.com/zeronsh/zeron/pull/${prNum}#pullrequestreview-${id}`,
+        html_url: `https://github.com/rika-labs/pacific/pull/${prNum}#pullrequestreview-${id}`,
         state: b.event ?? "COMMENTED",
         body: b.body ?? "",
         commit_id: b.commit_id ?? "",
         submitted_at: new Date().toISOString(),
         user: {
           id: user ? 202 : 101,
-          login: user?.login ?? "zeronsh[bot]",
+          login: user?.login ?? "pacific-agent[bot]",
           type: user ? "User" : "Bot",
           avatar_url: user?.avatar ?? "https://avatars.githubusercontent.com/u/101?v=4"
         }
@@ -718,9 +718,9 @@ export const createAdminReviewFake = () => {
 
     if (
       request.method === "GET" &&
-      (p === "/repos/zeronsh/zeron/pulls/42/reviews" ||
-        p === "/repos/zeronsh/zeron/pulls/76/reviews" ||
-        p === "/repos/zeronsh/zeron/pulls/74/reviews")
+      (p === "/repos/rika-labs/pacific/pulls/42/reviews" ||
+        p === "/repos/rika-labs/pacific/pulls/76/reviews" ||
+        p === "/repos/rika-labs/pacific/pulls/74/reviews")
     ) {
       const prNum = p.includes("/42/") ? 42 : p.includes("/76/") ? 76 : 74;
       if (prNum === 42 && pr42ReviewPages > 0) {
@@ -730,7 +730,7 @@ export const createAdminReviewFake = () => {
         }
         const dummy = Array.from({ length: 100 }, (_, i) => ({
           id: 100_000 + page * 1000 + i,
-          html_url: `https://github.com/zeronsh/zeron/pull/42#pullrequestreview-${100_000 + page * 1000 + i}`,
+          html_url: `https://github.com/rika-labs/pacific/pull/42#pullrequestreview-${100_000 + page * 1000 + i}`,
           state: "COMMENTED",
           body: `historical review page=${page} idx=${i}`,
           submitted_at: "2026-12-01T00:00:00Z",
@@ -738,7 +738,7 @@ export const createAdminReviewFake = () => {
         }));
         const headers: Record<string, string> = { "content-type": "application/json" };
         if (page < pr42ReviewPages) {
-          headers.link = `<https://api.github.com/repos/zeronsh/zeron/pulls/42/reviews?per_page=100&page=${page + 1}>; rel="next"`;
+          headers.link = `<https://api.github.com/repos/rika-labs/pacific/pulls/42/reviews?per_page=100&page=${page + 1}>; rel="next"`;
         }
         return new Response(JSON.stringify(dummy), { status: 200, headers });
       }
@@ -747,16 +747,16 @@ export const createAdminReviewFake = () => {
 
     if (
       request.method === "GET" &&
-      (p === "/repos/zeronsh/zeron/issues/76/comments" ||
-        p === "/repos/zeronsh/zeron/pulls/76/comments" ||
-        p === "/repos/zeronsh/zeron/issues/74/comments" ||
-        p === "/repos/zeronsh/zeron/pulls/74/comments")
+      (p === "/repos/rika-labs/pacific/issues/76/comments" ||
+        p === "/repos/rika-labs/pacific/pulls/76/comments" ||
+        p === "/repos/rika-labs/pacific/issues/74/comments" ||
+        p === "/repos/rika-labs/pacific/pulls/74/comments")
     ) {
       return json([]);
     }
 
-    if (request.method === "GET" && p.startsWith("/repos/zeronsh/zeron/contents")) {
-      const filePath = decodeURIComponent(p.slice("/repos/zeronsh/zeron/contents".length).replace(/^\/+/, ""));
+    if (request.method === "GET" && p.startsWith("/repos/rika-labs/pacific/contents")) {
+      const filePath = decodeURIComponent(p.slice("/repos/rika-labs/pacific/contents".length).replace(/^\/+/, ""));
       const ref = url.searchParams.get("ref") ?? "";
       const wantsRaw = (request.headers.get("accept") ?? "").includes("raw");
       if (filePath === "" || filePath === "edge/src") {
@@ -812,28 +812,28 @@ export const createAdminReviewFake = () => {
             name: "edge-typecheck",
             status: "completed",
             conclusion: "success",
-            html_url: "https://github.com/zeronsh/zeron/runs/1",
+            html_url: "https://github.com/rika-labs/pacific/runs/1",
             output: { title: "Typecheck passed", summary: "0 errors" }
           }
         ]
       });
     }
 
-    if (request.method === "GET" && p === "/repos/zeronsh/zeron/issues/42/comments") {
+    if (request.method === "GET" && p === "/repos/rika-labs/pacific/issues/42/comments") {
       return json(issueComments);
     }
 
-    if (request.method === "GET" && p === "/repos/zeronsh/zeron/pulls/42/comments") {
+    if (request.method === "GET" && p === "/repos/rika-labs/pacific/pulls/42/comments") {
       return json(inlineComments);
     }
 
-    if (request.method === "POST" && p === "/repos/zeronsh/zeron/issues/42/comments") {
+    if (request.method === "POST" && p === "/repos/rika-labs/pacific/issues/42/comments") {
       const b = (body ?? {}) as { body?: string };
       const user = resolveUserFromAuth(request.headers.get("authorization") ?? "");
-      const login = user?.login ?? "zeronsh[bot]";
+      const login = user?.login ?? "pacific-agent[bot]";
       const created = {
         id: nextCommentId++,
-        html_url: `https://github.com/zeronsh/zeron/pull/42#issuecomment-${nextCommentId}`,
+        html_url: `https://github.com/rika-labs/pacific/pull/42#issuecomment-${nextCommentId}`,
         body: b.body ?? "",
         user: { login, avatar_url: user?.avatar ?? "https://avatars.githubusercontent.com/u/101?v=4" },
         created_at: new Date().toISOString(),
@@ -843,13 +843,13 @@ export const createAdminReviewFake = () => {
       return json(created, 201);
     }
 
-    if (request.method === "POST" && p === "/repos/zeronsh/zeron/pulls/42/comments") {
+    if (request.method === "POST" && p === "/repos/rika-labs/pacific/pulls/42/comments") {
       const b = (body ?? {}) as { body?: string; path?: string; line?: number; side?: string };
       const user = resolveUserFromAuth(request.headers.get("authorization") ?? "");
-      const login = user?.login ?? "zeronsh[bot]";
+      const login = user?.login ?? "pacific-agent[bot]";
       const created = {
         id: nextCommentId++,
-        html_url: `https://github.com/zeronsh/zeron/pull/42#discussion_r${nextCommentId}`,
+        html_url: `https://github.com/rika-labs/pacific/pull/42#discussion_r${nextCommentId}`,
         path: b.path ?? "edge/src/auth.ts",
         line: b.line ?? 14,
         side: b.side ?? "RIGHT",
@@ -862,7 +862,7 @@ export const createAdminReviewFake = () => {
       return json(created, 201);
     }
 
-    if (request.method === "POST" && p === "/repos/zeronsh/zeron/pulls/42/reviews") {
+    if (request.method === "POST" && p === "/repos/rika-labs/pacific/pulls/42/reviews") {
       const b = (body ?? {}) as { body?: string; event?: string; commit_id?: string; comments?: unknown[] };
       if (typeof b.body === "string" && b.body.includes("force-422-fallback")) {
         if (Array.isArray(b.comments) && b.comments.length > 0) {
@@ -879,11 +879,11 @@ export const createAdminReviewFake = () => {
         }
       }
       const user = resolveUserFromAuth(request.headers.get("authorization") ?? "");
-      const login = user?.login ?? "zeronsh[bot]";
+      const login = user?.login ?? "pacific-agent[bot]";
       const id = nextReviewId++;
       const created = {
         id,
-        html_url: `https://github.com/zeronsh/zeron/pull/42#pullrequestreview-${id}`,
+        html_url: `https://github.com/rika-labs/pacific/pull/42#pullrequestreview-${id}`,
         state: b.event ?? "COMMENTED",
         body: b.body ?? "",
         commit_id: b.commit_id ?? "",
@@ -915,7 +915,7 @@ export const createAdminReviewFake = () => {
       const clientId = params.get("client_id") ?? "oaiapp_test";
       if (grant === "authorization_code") {
         const code = params.get("code") ?? "";
-        const email = code.includes("bob") ? "bob-siwc@zeron.sh" : "alice-siwc@zeron.sh";
+        const email = code.includes("bob") ? "bob-siwc@pacific.rikalabs.sh" : "alice-siwc@pacific.rikalabs.sh";
         const accountId = code.includes("bob") ? "acct_siwc_bob" : "acct_siwc_alice";
         const idToken = makeFakeJwt({
           email,
@@ -937,7 +937,7 @@ export const createAdminReviewFake = () => {
       }
       if (grant === "refresh_token") {
         const rt = params.get("refresh_token") ?? "";
-        const email = rt.includes("bob") ? "bob-siwc@zeron.sh" : "alice-siwc@zeron.sh";
+        const email = rt.includes("bob") ? "bob-siwc@pacific.rikalabs.sh" : "alice-siwc@pacific.rikalabs.sh";
         const accountId = rt.includes("bob") ? "acct_siwc_bob" : "acct_siwc_alice";
         return json({
           access_token: `siwc_refreshed_${accountId}`,
@@ -959,7 +959,7 @@ export const createAdminReviewFake = () => {
 
     if (request.method === "GET" && (url.pathname === "/api/accounts/oauth/userinfo" || url.pathname === "/userinfo")) {
       const auth = request.headers.get("authorization") ?? "";
-      const email = auth.includes("bob") ? "bob-siwc@zeron.sh" : "alice-siwc@zeron.sh";
+      const email = auth.includes("bob") ? "bob-siwc@pacific.rikalabs.sh" : "alice-siwc@pacific.rikalabs.sh";
       return json({ email, sub: auth.includes("bob") ? "acct_siwc_bob" : "acct_siwc_alice" });
     }
 
@@ -1193,7 +1193,7 @@ export const createAdminReviewFake = () => {
                 call_id: "call_bench_vm_1",
                 name: "run_in_boat_vm",
                 arguments: JSON.stringify({
-                  command: "python3 tools/bench.py --compare refs/zeron/base refs/zeron/head",
+                  command: "python3 tools/bench.py --compare refs/pacific/base refs/pacific/head",
                   reason: "Re-run textContent A/B benchmark in Boat.dev VM to verify claimed 69 to 4.7 µs speedup"
                 })
               }
@@ -1214,7 +1214,7 @@ export const createAdminReviewFake = () => {
                     findings: [],
                     benchmarkVerification: {
                       status: "verified",
-                      command: "python3 tools/bench.py --compare refs/zeron/base refs/zeron/head",
+                      command: "python3 tools/bench.py --compare refs/pacific/base refs/pacific/head",
                       summary: "A/B Boat VM run measured 14.0x speedup and 2 -> 0 allocs/frame, matching PR claims."
                     }
                   })

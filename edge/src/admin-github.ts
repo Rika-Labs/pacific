@@ -1,10 +1,10 @@
 /**
- * GitHub integration for Zeron Admin:
- * 1. Zeron Bot (`zeronsh` GitHub App via `VAULT` service binding) — syncs PRs,
+ * GitHub integration for Pacific Admin:
+ * 1. Pacific Bot (`rika-labs` GitHub App via `VAULT` service binding) — syncs PRs,
  *    reads diffs/files, mints short-lived checkout tokens for Boat.dev VMs, and
  *    can optionally post bot reviews.
  * 2. Per-admin personal GitHub account (`admin_connections` scope=`user`) —
- *    connected via GitHub Device Flow (using the Zeron GitHub App client ID via
+ *    connected via GitHub Device Flow (using the Pacific GitHub App client ID via
  *    VAULT) or a Personal Access Token so admins can post comments, inline diff
  *    comments, and PR reviews directly as themselves.
  */
@@ -120,7 +120,7 @@ const aadForGithubRow = (userId: string, rowId: string, accountLabel: string | n
 const ghHeaders = (token: string, extra: Record<string, string> = {}): Record<string, string> => ({
   accept: "application/vnd.github+json",
   authorization: `Bearer ${token}`,
-  "user-agent": "zeron-admin",
+  "user-agent": "pacific-admin",
   "x-github-api-version": "2022-11-28",
   ...extra
 });
@@ -128,7 +128,7 @@ const ghHeaders = (token: string, extra: Record<string, string> = {}): Record<st
 export const isValidRepoName = (repo: string): boolean =>
   /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/.test(repo);
 
-export const FIRST_PARTY_GITHUB_OWNERS = new Set(["zeronsh"]);
+export const FIRST_PARTY_GITHUB_OWNERS = new Set(["rika-labs"]);
 
 export const isFirstPartyOwner = (owner: string): boolean =>
   FIRST_PARTY_GITHUB_OWNERS.has(owner.trim().toLowerCase());
@@ -279,7 +279,7 @@ export const verifyAdminOwnsGithubRepo = async (
   if (resp.status === 404 || resp.status === 403) {
     return {
       ok: false,
-      error: `Your connected GitHub account (@${expectedLogin}) does not have access to ${trimmed}. Only repos you own or have write access to can be added outside zeronsh.`,
+      error: `Your connected GitHub account (@${expectedLogin}) does not have access to ${trimmed}. Only repos you own or have write access to can be added outside rika-labs.`,
       status: 403
     };
   }
@@ -337,7 +337,7 @@ export interface AdminPersonalGithubRepo {
 
 /**
  * List repositories owned or writable by the calling admin's personal GitHub
- * connection (excluding first-party `zeronsh/*`, which are shown separately).
+ * connection (excluding first-party `rika-labs/*`, which are shown separately).
  */
 export const listAdminOwnedGithubRepos = async (
   token: string,
@@ -388,10 +388,10 @@ export const listAdminOwnedGithubRepos = async (
 };
 
 /**
- * Mint a 1-hour Zeron Bot installation token via VAULT for first-party `zeronsh/*`
+ * Mint a 1-hour Pacific Bot installation token via VAULT for first-party `rika-labs/*`
  * repos, or for ownership-verified external repos (proving ownership to Vault via
  * the verifying admin's GitHub token, and falling back cleanly to that admin's
- * personal token if Zeron Bot is not installed on the external repo).
+ * personal token if Pacific Bot is not installed on the external repo).
  */
 export const getBotTokenForRepo = async (
   env: Env,
@@ -401,27 +401,27 @@ export const getBotTokenForRepo = async (
   | { readonly ok: false; readonly error: string }
 > => {
   const repo = options.repo?.trim();
-  const owner = (repo ? repo.split("/")[0] : options.owner?.trim() || "zeronsh") ?? "zeronsh";
+  const owner = (repo ? repo.split("/")[0] : options.owner?.trim() || "rika-labs") ?? "rika-labs";
 
   if (isFirstPartyOwner(owner)) {
     if (env.VAULT) {
       try {
         const res = await env.VAULT.adminGithubBotToken(options);
         if (res.ok) {
-          return { ok: true, token: res.value.token, expiresAt: res.value.expiresAt, identityLabel: "zeronsh[bot]" };
+          return { ok: true, token: res.value.token, expiresAt: res.value.expiresAt, identityLabel: "pacific-agent[bot]" };
         }
         return { ok: false, error: res.message };
       } catch (err) {
         return {
           ok: false,
-          error: `Zeron Vault RPC error: ${err instanceof Error ? err.message : String(err)}`
+          error: `Pacific Vault RPC error: ${err instanceof Error ? err.message : String(err)}`
         };
       }
     }
-    return { ok: false, error: "VAULT service binding is unavailable for Zeron Bot tokens." };
+    return { ok: false, error: "VAULT service binding is unavailable for Pacific Bot tokens." };
   }
 
-  // External repo outside zeronsh: MUST be ownership-verified in admin_verified_repos
+  // External repo outside rika-labs: MUST be ownership-verified in admin_verified_repos
   if (!repo || !isValidRepoName(repo)) {
     return {
       ok: false,
@@ -432,7 +432,7 @@ export const getBotTokenForRepo = async (
   if (!verified) {
     return {
       ok: false,
-      error: `Repository "${repo}" is outside zeronsh and has not been ownership-verified in Admin Settings.`
+      error: `Repository "${repo}" is outside rika-labs and has not been ownership-verified in Admin Settings.`
     };
   }
   if (verified.githubRepoId === null) {
@@ -452,7 +452,7 @@ export const getBotTokenForRepo = async (
   }
 
   const isWrite = options.permissions === "write";
-  const writeUnavailableError = `Auto-posting requires the Zeron Bot GitHub App to be installed on "${verified.fullName}" (personal GitHub tokens are not used for automated writes).`;
+  const writeUnavailableError = `Auto-posting requires the Pacific Bot GitHub App to be installed on "${verified.fullName}" (personal GitHub tokens are not used for automated writes).`;
 
   const tryVerifiedReadFallback = async (): Promise<
     | { readonly ok: true; readonly token: string; readonly expiresAt: number; readonly identityLabel?: string }
@@ -487,7 +487,7 @@ export const getBotTokenForRepo = async (
         expectedRepoId
       });
       if (res.ok) {
-        return { ok: true, token: res.value.token, expiresAt: res.value.expiresAt, identityLabel: "zeronsh[bot]" };
+        return { ok: true, token: res.value.token, expiresAt: res.value.expiresAt, identityLabel: "pacific-agent[bot]" };
       }
       // Fail closed if Vault rejected ownership proof!
       if (res.status === 403 || res.error === "forbidden") {
@@ -503,7 +503,7 @@ export const getBotTokenForRepo = async (
               : res.message
         };
       }
-      // For read-only sync/inspection on verified external repos without Zeron Bot installed,
+      // For read-only sync/inspection on verified external repos without Pacific Bot installed,
       // re-verify current GitHub ownership/write access before falling back to the owner's token.
       if (res.status === 404 || res.error === "not_found" || res.error === "unavailable" || res.error === "disabled") {
         return tryVerifiedReadFallback();
@@ -1866,7 +1866,7 @@ export const postGitHubInlineComment = async (
 
 export const resolveGitHubBotIdentity = async (
   token: string,
-  botLogin = "zeronsh[bot]"
+  botLogin = "pacific-agent[bot]"
 ): Promise<
   | { readonly ok: true; readonly id: number; readonly login: string }
   | { readonly ok: false; readonly error: string }
@@ -2283,7 +2283,7 @@ export const handleAdminGithubConnectionApi = async (
   return undefined;
 };
 
-/** Helper to resolve either a specific/default admin personal GitHub token or Zeron Bot token for posting. */
+/** Helper to resolve either a specific/default admin personal GitHub token or Pacific Bot token for posting. */
 export const resolveCommentPostingToken = async (
   env: Env,
   actor: AdminActor,
@@ -2307,5 +2307,5 @@ export const resolveCommentPostingToken = async (
   }
   const bot = await getBotTokenForRepo(env, { repo, permissions: "write" });
   if (!bot.ok) return { ok: false, error: bot.error };
-  return { ok: true, token: bot.token, identity: "bot", label: bot.identityLabel ?? "zeronsh[bot]" };
+  return { ok: true, token: bot.token, identity: "bot", label: bot.identityLabel ?? "pacific-agent[bot]" };
 };

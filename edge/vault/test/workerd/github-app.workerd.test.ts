@@ -126,7 +126,7 @@ describe("github repository grants", () => {
       const result = await grant(repo);
       expect(result).toMatchObject({ ok: false, error: "not_found", status: 404 });
       expect(!result.ok && result.message).toContain("github_app_not_installed");
-      expect(!result.ok && result.message).toContain("https://github.com/apps/zeron-test/installations/new");
+      expect(!result.ok && result.message).toContain("https://github.com/apps/pacific-test/installations/new");
     }
     expect(upstream.calls.some((call) => call.url === SCOPED)).toBe(false);
   });
@@ -187,30 +187,30 @@ describe("github repository grants", () => {
   it("status carries the App's install link", async () => {
     const { caller } = await setup();
     expect(value(await vault().status(caller)).githubInstallUrl).toBe(
-      "https://github.com/apps/zeron-test/installations/new"
+      "https://github.com/apps/pacific-test/installations/new"
     );
   });
 
-  it("adminGithubAppInfo and adminGithubBotToken strictly restrict access to first-party zeronsh installations", async () => {
+  it("adminGithubAppInfo and adminGithubBotToken strictly restrict access to first-party rika-labs installations", async () => {
     const upstream = mockUpstream({
       [`${API}/app/installations?per_page=100`]: () =>
         json([
           installation(701, "external-customer"),
-          installation(702, "zeronsh")
+          installation(702, "rika-labs")
         ]),
-      [mintUrl(702)]: () => minted("ghs_zeronsh_only_token"),
+      [mintUrl(702)]: () => minted("ghs_rika-labs_only_token"),
       [`${API}/installation/repositories?per_page=100`]: () =>
         json({
           repositories: [
-            { full_name: "zeronsh/zeron", default_branch: "main", private: true, pushed_at: "2026-12-01T00:00:00Z" }
+            { full_name: "rika-labs/pacific", default_branch: "main", private: true, pushed_at: "2026-12-01T00:00:00Z" }
           ]
         })
     });
 
     const info = value(await vault().adminGithubAppInfo());
     expect(info.configured).toBe(true);
-    expect(info.installations.map((i) => i.target)).toEqual(["zeronsh"]);
-    expect(info.installations[0]?.repos.map((r) => r.fullName)).toEqual(["zeronsh/zeron"]);
+    expect(info.installations.map((i) => i.target)).toEqual(["rika-labs"]);
+    expect(info.installations[0]?.repos.map((r) => r.fullName)).toEqual(["rika-labs/pacific"]);
     // Never minted an installation token for the external customer installation!
     expect(upstream.count(mintUrl(701))).toBe(0);
     expect(upstream.count(mintUrl(702))).toBe(1);
@@ -222,10 +222,10 @@ describe("github repository grants", () => {
     expect(blockedOwner).toMatchObject({ ok: false, error: "forbidden", status: 403 });
     expect(upstream.count(mintUrl(701))).toBe(0);
 
-    // First-party zeronsh repo succeeds
-    const allowed = value(await vault().adminGithubBotToken({ repo: "zeronsh/zeron" }));
-    expect(allowed.owner).toBe("zeronsh");
-    expect(allowed.token).toBe("ghs_zeronsh_only_token");
+    // First-party rika-labs repo succeeds
+    const allowed = value(await vault().adminGithubBotToken({ repo: "rika-labs/pacific" }));
+    expect(allowed.owner).toBe("rika-labs");
+    expect(allowed.token).toBe("ghs_rika-labs_only_token");
   });
 
   it("adminGithubBotToken allows an external repo only when ownerProofToken and expectedRepoId match", async () => {

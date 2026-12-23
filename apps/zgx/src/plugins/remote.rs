@@ -123,7 +123,7 @@ pub fn load(bridge: &Rc<Bridge>) {
                 watch(&b, &device, run);
             }
             Err(error) => {
-                eprintln!("zeron-zgx: plugins: {device}'s plugins unavailable: {error}");
+                eprintln!("pacific-zgx: plugins: {device}'s plugins unavailable: {error}");
                 b.remote.state.set("offline");
                 b.remote.publish();
             }
@@ -227,7 +227,7 @@ mod tests {
     fn a_file_goes_to_another_device_in_pieces() {
         use base64::Engine as _;
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("focus.zeron-plugin");
+        let path = dir.path().join("focus.pacific-plugin");
         let raw: Vec<u8> = (0..(PIECE * 2 + 10)).map(|i| (i % 251) as u8).collect();
         std::fs::write(&path, &raw).unwrap();
         let sent = RefCell::new(Vec::<Json>::new());
@@ -248,7 +248,7 @@ mod tests {
         assert_eq!(back, raw);
         assert_eq!(
             install_sent(path.to_str().unwrap(), "u1"),
-            json!({ "upload": "u1", "name": "focus.zeron-plugin" })
+            json!({ "upload": "u1", "name": "focus.pacific-plugin" })
         );
         let refused = block_on(send_file(path.to_str().unwrap(), |_| async { Err("offline".to_string()) }));
         assert_eq!(refused, Err("offline".into()));

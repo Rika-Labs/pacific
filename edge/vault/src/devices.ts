@@ -9,7 +9,7 @@ export const GRANT_WINDOW_MS = 120_000;
 const AUDIT_RETAIN_MS = 400 * 24 * 60 * 60_000;
 
 export const grantMessage = (userId: string, deviceId: string, subject: string, ts: number): string =>
-  `zeron-vault-grant\n${userId}\n${deviceId}\n${subject}\n${ts}`;
+  `pacific-vault-grant\n${userId}\n${deviceId}\n${subject}\n${ts}`;
 
 export interface SignedGrant {
   readonly provider?: VaultProviderId;

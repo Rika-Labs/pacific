@@ -2,9 +2,9 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-unset ZERON_APP ZERON_ORIGIN ZERON_MANAGED_ENGINE ZERON_DATA_DIR ZERON_IPC_PORT \
-  ZERON_EDGE_URL ZERON_WORKOS_CLIENT_ID ZERON_CALLBACK_PORT ZERON_IPC_TOKEN ZERON_IPC_TOKEN_FILE
+unset PACIFIC_APP PACIFIC_ORIGIN PACIFIC_MANAGED_ENGINE PACIFIC_DATA_DIR PACIFIC_IPC_PORT \
+  PACIFIC_EDGE_URL PACIFIC_WORKOS_CLIENT_ID PACIFIC_CALLBACK_PORT PACIFIC_IPC_TOKEN PACIFIC_IPC_TOKEN_FILE
 
-(cd "$ROOT" && LUAU_CXXFLAGS=-DNDEBUG cargo build --release -p zeron --bin zeron-engine)
+(cd "$ROOT" && LUAU_CXXFLAGS=-DNDEBUG cargo build --release -p pacific --bin pacific-engine)
 cd "$ROOT/apps/zgx"
-ZERON_ZGX_ENGINE_BIN="$ROOT/target/release/zeron-engine" exec cargo run --release -- "${@:-main}"
+PACIFIC_ZGX_ENGINE_BIN="$ROOT/target/release/pacific-engine" exec cargo run --release -- "${@:-main}"

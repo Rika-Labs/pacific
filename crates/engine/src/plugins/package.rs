@@ -96,7 +96,7 @@ pub fn hashes(files: &BTreeMap<String, Vec<u8>>) -> FileHashes {
 }
 
 pub fn plain_path(rel: &str) -> bool {
-    zeron_plugin_guard::path::is_safe(rel) && rel.split('/').all(|part| !part.starts_with('.'))
+    pacific_plugin_guard::path::is_safe(rel) && rel.split('/').all(|part| !part.starts_with('.'))
 }
 
 #[cfg(test)]
@@ -118,24 +118,24 @@ mod tests {
         let mut files = BTreeMap::new();
         files.insert("init.luau".to_string(), b"return 1".to_vec());
         let manifest = key.sign_manifest(&json!({ "id": "p", "name": "P" }), &hashes(&files));
-        (pack("zeron-plugin:v1", &manifest, &files).unwrap(), key.public())
+        (pack("pacific-plugin:v1", &manifest, &files).unwrap(), key.public())
     }
 
     #[test]
     fn a_package_verifies_over_every_file_before_anything_is_kept() {
         let (raw, key) = signed();
-        let v = parse(raw.clone(), "zeron-plugin:v1", PAYLOAD_PREFIX, plain_path, &WORDS).unwrap();
+        let v = parse(raw.clone(), "pacific-plugin:v1", PAYLOAD_PREFIX, plain_path, &WORDS).unwrap();
         assert_eq!((v.key, v.files.len(), v.hash), (key, 1, signing::sha256_hex(&raw)));
-        assert_eq!(parse(raw.clone(), "zeron-template:v1", PAYLOAD_PREFIX, plain_path, &WORDS).unwrap_err(), "not a package");
+        assert_eq!(parse(raw.clone(), "pacific-template:v1", PAYLOAD_PREFIX, plain_path, &WORDS).unwrap_err(), "not a package");
         let mut value: Value = serde_json::from_slice(&raw).unwrap();
         value["files"]["init.luau"] = json!(B64.encode(b"return 2"));
-        assert_eq!(parse(serde_json::to_vec(&value).unwrap(), "zeron-plugin:v1", PAYLOAD_PREFIX, plain_path, &WORDS).unwrap_err(), "tampered");
+        assert_eq!(parse(serde_json::to_vec(&value).unwrap(), "pacific-plugin:v1", PAYLOAD_PREFIX, plain_path, &WORDS).unwrap_err(), "tampered");
         let mut value: Value = serde_json::from_slice(&raw).unwrap();
         value["files"]["../evil"] = json!(B64.encode(b"x"));
-        assert!(parse(serde_json::to_vec(&value).unwrap(), "zeron-plugin:v1", PAYLOAD_PREFIX, plain_path, &WORDS).unwrap_err().starts_with("won't write"));
+        assert!(parse(serde_json::to_vec(&value).unwrap(), "pacific-plugin:v1", PAYLOAD_PREFIX, plain_path, &WORDS).unwrap_err().starts_with("won't write"));
         let mut value: Value = serde_json::from_slice(&raw).unwrap();
         value["manifest"].as_object_mut().unwrap().remove("signature");
-        assert_eq!(parse(serde_json::to_vec(&value).unwrap(), "zeron-plugin:v1", PAYLOAD_PREFIX, plain_path, &WORDS).unwrap_err(), "unsigned");
+        assert_eq!(parse(serde_json::to_vec(&value).unwrap(), "pacific-plugin:v1", PAYLOAD_PREFIX, plain_path, &WORDS).unwrap_err(), "unsigned");
     }
 
     #[test]
@@ -146,8 +146,8 @@ mod tests {
             files.insert("init.luau".to_string(), b"return 1".to_vec());
             files.insert(bad.to_string(), b"evil".to_vec());
             let manifest = key.sign_manifest(&json!({ "id": "p", "name": "P" }), &hashes(&files));
-            let raw = pack("zeron-plugin:v1", &manifest, &files).unwrap();
-            let refused = parse(raw, "zeron-plugin:v1", PAYLOAD_PREFIX, plain_path, &WORDS);
+            let raw = pack("pacific-plugin:v1", &manifest, &files).unwrap();
+            let refused = parse(raw, "pacific-plugin:v1", PAYLOAD_PREFIX, plain_path, &WORDS);
             assert!(refused.is_err_and(|e| e.starts_with("won't write")), "{bad}");
         }
     }

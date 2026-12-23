@@ -1,7 +1,7 @@
 (() => {
   const optedOut = () => navigator.globalPrivacyControl === true || ["1", "yes"].includes(navigator.doNotTrack);
   if (
-    !["https://zeron.sh", "https://comet.zeron.sh"].includes(location.origin) ||
+    !["https://pacific.rikalabs.sh", "https://comet.pacific.rikalabs.sh"].includes(location.origin) ||
     !["/", "/index.html"].includes(location.pathname) ||
     optedOut() || typeof fetch !== "function" ||
     typeof crypto === "undefined" || typeof crypto.randomUUID !== "function"
@@ -64,8 +64,8 @@
       if (event.defaultPrevented) return;
       let url;
       try { url = new URL(link.href); } catch { return; }
-      const release = url.pathname.match(/^\/releases\/zeron-(latest|\d+\.\d+\.\d+)-(macos-arm64\.dmg|windows-x86_64(?:-setup\.exe|\.zip)|linux-(?:x86_64|aarch64)\.tar\.gz)$/);
-      if (url.origin !== "https://zeron.sh" || !release) return;
+      const release = url.pathname.match(/^\/releases\/pacific-(latest|\d+\.\d+\.\d+)-(macos-arm64\.dmg|windows-x86_64(?:-setup\.exe|\.zip)|linux-(?:x86_64|aarch64)\.tar\.gz)$/);
+      if (url.origin !== "https://pacific.rikalabs.sh" || !release) return;
       capture("download_clicked", {
         placement,
         version: release[1] === "latest" ? document.querySelector("[data-release-version]")?.textContent || "latest" : release[1],

@@ -33,7 +33,7 @@ members = [
     "crates/visual-gpu",
     "crates/zatex",
     "crates/plugin-guard",
-    "apps/zeron",
+    "apps/pacific",
 ]
 
 [workspace.package]
@@ -43,36 +43,36 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
-zeron-voice-session = { path = "crates/voice-session" }
-zeron-orb = { path = "crates/orb" }
-zeron-veil = { path = "crates/veil" }
-zeron-term = { path = "crates/term" }
-zeron-term-link = { path = "crates/term-link" }
-zeron-voice-media = { path = "crates/voice-media" }
-zeron-audio = { path = "crates/audio" }
-zeron-proto = { path = "crates/proto" }
-zeron-preview = { path = "crates/preview" }
-zeron-preview-label = { path = "crates/preview-label" }
-zeron-doc = { path = "crates/doc" }
-zeron-sync = { path = "crates/sync" }
-zeron-harness = { path = "crates/harness" }
-zeron-engine = { path = "crates/engine" }
-zeron-rpc = { path = "crates/rpc" }
-zeron-update = { path = "crates/update" }
-zeron-cli = { path = "crates/cli" }
-zeron-launch = { path = "crates/launch" }
-zeron-notify = { path = "crates/notify" }
-zeron-syntax = { path = "crates/syntax" }
-zeron-markdown = { path = "crates/markdown" }
-zeron-mobile = { path = "crates/mobile" }
-zeron-client = { path = "crates/client" }
-zeron-theme = { path = "crates/theme" }
-zeron-mcp = { path = "crates/mcp" }
-zeron-text = { path = "crates/text" }
+pacific-voice-session = { path = "crates/voice-session" }
+pacific-orb = { path = "crates/orb" }
+pacific-veil = { path = "crates/veil" }
+pacific-term = { path = "crates/term" }
+pacific-term-link = { path = "crates/term-link" }
+pacific-voice-media = { path = "crates/voice-media" }
+pacific-audio = { path = "crates/audio" }
+pacific-proto = { path = "crates/proto" }
+pacific-preview = { path = "crates/preview" }
+pacific-preview-label = { path = "crates/preview-label" }
+pacific-doc = { path = "crates/doc" }
+pacific-sync = { path = "crates/sync" }
+pacific-harness = { path = "crates/harness" }
+pacific-engine = { path = "crates/engine" }
+pacific-rpc = { path = "crates/rpc" }
+pacific-update = { path = "crates/update" }
+pacific-cli = { path = "crates/cli" }
+pacific-launch = { path = "crates/launch" }
+pacific-notify = { path = "crates/notify" }
+pacific-syntax = { path = "crates/syntax" }
+pacific-markdown = { path = "crates/markdown" }
+pacific-mobile = { path = "crates/mobile" }
+pacific-client = { path = "crates/client" }
+pacific-theme = { path = "crates/theme" }
+pacific-mcp = { path = "crates/mcp" }
+pacific-text = { path = "crates/text" }
 zatex = { path = "crates/zatex" }
-zeron-visual = { path = "crates/visual" }
-zeron-visual-gpu = { path = "crates/visual-gpu" }
-zeron-plugin-guard = { path = "crates/plugin-guard" }
+pacific-visual = { path = "crates/visual" }
+pacific-visual-gpu = { path = "crates/visual-gpu" }
+pacific-plugin-guard = { path = "crates/plugin-guard" }
 
 loro = "1.17"
 loro-protocol = "0.3"
@@ -139,10 +139,10 @@ debug = true
 [profile.dev-debug.package."*"]
 debug = true
 
-[profile.dev.package.zeron-visual]
+[profile.dev.package.pacific-visual]
 opt-level = 3
 
-[profile.dev.package.zeron-visual-gpu]
+[profile.dev.package.pacific-visual-gpu]
 opt-level = 3
 
 [profile.mobile]

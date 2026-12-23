@@ -1,13 +1,13 @@
 /**
- * Public Pages host router served exclusively on `pages.zeron.sh`
- * (and `pages-staging.zeron.sh`, `pages.localhost` for local dev).
+ * Public Pages host router served exclusively on `pages.pacific.rikalabs.sh`
+ * (and `pages-staging.pacific.rikalabs.sh`, `pages.localhost` for local dev).
  *
- * Completely isolated from `admin.zeron.sh`:
- * - Never mentions `admin.zeron.sh`, admin auth routes, author emails, or
+ * Completely isolated from `admin.pacific.rikalabs.sh`:
+ * - Never mentions `admin.pacific.rikalabs.sh`, admin auth routes, author emails, or
  *   version history.
  * - Private and nonexistent pages return the exact same 404 response (no
  *   existence oracle).
- * - Renders a clean, standalone Zeron viewer chrome around a strictly
+ * - Renders a clean, standalone Pacific viewer chrome around a strictly
  *   sandboxed iframe (`/r/<slug>`).
  */
 import { pageAssetKey, pageBlobKey, publicPagesOrigin, serveSandboxedPageHtml } from "./admin-pages";
@@ -15,9 +15,9 @@ import { AdminSchemaNotReadyError, assertAdminHardeningSchemaReady } from "./adm
 import type { Env } from "./env";
 import { servePagesKit } from "./pages-kit";
 
-const PUBLIC_PAGES_HOSTS = new Set(["pages.zeron.sh", "pages-staging.zeron.sh", "pages.localhost"]);
+const PUBLIC_PAGES_HOSTS = new Set(["pages.pacific.rikalabs.sh", "pages-staging.pacific.rikalabs.sh", "pages.localhost"]);
 
-/** Whether `url` targets the dedicated public pages origin (`pages.zeron.sh`). */
+/** Whether `url` targets the dedicated public pages origin (`pages.pacific.rikalabs.sh`). */
 export const isPublicPagesHost = (url: URL): boolean => {
   const host = url.hostname.toLowerCase();
   return PUBLIC_PAGES_HOSTS.has(host) || (host.startsWith("pages.") && host.endsWith(".localhost"));
@@ -53,7 +53,7 @@ const formatPublicDate = (ms: number): string => {
   }
 };
 
-const ZERON_MARK_SVG = `<svg width="20" height="12" viewBox="0 0 49 29" fill="currentColor" aria-hidden="true" style="display:block;flex:none"><rect x="0" y="0" width="9" height="9" rx="2.7"/><rect x="10" y="0" width="9" height="9" rx="2.7"/><rect x="20" y="0" width="9" height="9" rx="2.7"/><rect x="40" y="0" width="9" height="9" rx="2.7"/><rect x="0" y="10" width="9" height="9" rx="2.7"/><rect x="10" y="10" width="9" height="9" rx="2.7"/><rect x="30" y="10" width="9" height="9" rx="2.7"/><rect x="40" y="10" width="9" height="9" rx="2.7"/><rect x="0" y="20" width="9" height="9" rx="2.7"/><rect x="20" y="20" width="9" height="9" rx="2.7"/><rect x="30" y="20" width="9" height="9" rx="2.7"/><rect x="40" y="20" width="9" height="9" rx="2.7"/></svg>`;
+const PACIFIC_MARK_SVG = `<svg width="20" height="12" viewBox="0 0 49 29" fill="currentColor" aria-hidden="true" style="display:block;flex:none"><rect x="0" y="0" width="9" height="9" rx="2.7"/><rect x="10" y="0" width="9" height="9" rx="2.7"/><rect x="20" y="0" width="9" height="9" rx="2.7"/><rect x="40" y="0" width="9" height="9" rx="2.7"/><rect x="0" y="10" width="9" height="9" rx="2.7"/><rect x="10" y="10" width="9" height="9" rx="2.7"/><rect x="30" y="10" width="9" height="9" rx="2.7"/><rect x="40" y="10" width="9" height="9" rx="2.7"/><rect x="0" y="20" width="9" height="9" rx="2.7"/><rect x="20" y="20" width="9" height="9" rx="2.7"/><rect x="30" y="20" width="9" height="9" rx="2.7"/><rect x="40" y="20" width="9" height="9" rx="2.7"/></svg>`;
 
 const SHELL_SECURITY_HEADERS: Record<string, string> = {
   "content-type": "text/html; charset=utf-8",
@@ -70,7 +70,7 @@ const renderNotFoundHtml = (): string => `<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="robots" content="noindex,nofollow">
-  <title>Page not found · Zeron</title>
+  <title>Page not found · Pacific</title>
   <style>
     :root { color-scheme: dark; }
     * { box-sizing: border-box; }
@@ -84,7 +84,7 @@ const renderNotFoundHtml = (): string => `<!doctype html>
 </head>
 <body>
   <div class="card">
-    <a class="brand" href="https://zeron.sh" rel="noopener noreferrer">${ZERON_MARK_SVG}<span>Zeron</span></a>
+    <a class="brand" href="https://pacific.rikalabs.sh" rel="noopener noreferrer">${PACIFIC_MARK_SVG}<span>Pacific</span></a>
     <h1>Page not found</h1>
     <p>This link may have expired, moved, or is no longer publicly shared.</p>
   </div>
@@ -106,7 +106,7 @@ const renderPublicViewerHtml = (page: PublicPageRow): string => {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="robots" content="noindex,nofollow">
-  <title>${safeTitle} · Zeron</title>
+  <title>${safeTitle} · Pacific</title>
   <meta name="description" content="${safeDesc}">
   <meta property="og:type" content="article">
   <meta property="og:title" content="${safeTitle}">
@@ -173,7 +173,7 @@ const renderPublicViewerHtml = (page: PublicPageRow): string => {
   <div class="shell" id="shell">
     <header class="bar">
       <div class="bar-left">
-        <a class="brand" href="https://zeron.sh" rel="noopener noreferrer" aria-label="Zeron">${ZERON_MARK_SVG}<span>Zeron</span></a>
+        <a class="brand" href="https://pacific.rikalabs.sh" rel="noopener noreferrer" aria-label="Pacific">${PACIFIC_MARK_SVG}<span>Pacific</span></a>
         <span class="sep" aria-hidden="true"></span>
         <span class="title">${safeTitle}</span>
       </div>
@@ -206,7 +206,7 @@ const renderPublicViewerHtml = (page: PublicPageRow): string => {
       var zenExitBtn = document.getElementById("zenExitBtn");
       var theme = "dark";
       try {
-        var saved = localStorage.getItem("zeron-page-theme");
+        var saved = localStorage.getItem("pacific-page-theme");
         if (saved === "light" || saved === "dark") theme = saved;
       } catch (_) {}
       function applyTheme(next) {
@@ -214,7 +214,7 @@ const renderPublicViewerHtml = (page: PublicPageRow): string => {
         root.dataset.theme = next;
         if (themeBtn) themeBtn.title = next === "light" ? "Switch to dark mode" : "Switch to light mode";
         if (frame && frame.contentWindow) {
-          try { frame.contentWindow.postMessage({ type: "zeron-page-theme", theme: next, hostToggle: true }, "*"); } catch (_) {}
+          try { frame.contentWindow.postMessage({ type: "pacific-page-theme", theme: next, hostToggle: true }, "*"); } catch (_) {}
         }
       }
       applyTheme(theme);
@@ -222,14 +222,14 @@ const renderPublicViewerHtml = (page: PublicPageRow): string => {
         frame.addEventListener("load", function(){ applyTheme(theme); });
       }
       window.addEventListener("message", function(e){
-        if (frame && e.source === frame.contentWindow && e.data && e.data.type === "zeron-page-ready") {
+        if (frame && e.source === frame.contentWindow && e.data && e.data.type === "pacific-page-ready") {
           applyTheme(theme);
         }
       });
       if (themeBtn) {
         themeBtn.addEventListener("click", function(){
           var next = theme === "light" ? "dark" : "light";
-          try { localStorage.setItem("zeron-page-theme", next); } catch (_) {}
+          try { localStorage.setItem("pacific-page-theme", next); } catch (_) {}
           applyTheme(next);
         });
       }
@@ -278,7 +278,7 @@ const etagMatches = (request: Request, etag: string): boolean => {
 
 const PUBLIC_REVALIDATE_CACHE_CONTROL = "public, max-age=0, must-revalidate";
 
-/** Exclusive router for the `pages.zeron.sh` public sharing origin. */
+/** Exclusive router for the `pages.pacific.rikalabs.sh` public sharing origin. */
 export const handlePublicPagesHost = async (
   request: Request,
   env: Env,
@@ -401,7 +401,7 @@ export const handlePublicPagesHost = async (
     });
   }
 
-  // GET /:slug — clean public Zeron viewer shell
+  // GET /:slug — clean public Pacific viewer shell
   if (parts.length === 1 && parts[0]) {
     let slug: string;
     try {

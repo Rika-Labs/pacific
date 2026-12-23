@@ -9,7 +9,7 @@ local function accent(value: string, preset: boolean?): Accent
 	return setmetatable({ value = value, preset = preset }, {
 		__index = function(_, field: string): string?
 			if field == "label" then
-				return if value == "zeron" then "Pacific" else locale.s(`ds.look.accent.{value}`)
+				return if value == "pacific" then "Pacific" else locale.s(`ds.look.accent.{value}`)
 			end
 			return nil
 		end,
@@ -18,7 +18,7 @@ end
 
 M.ACCENTS = {
 	accent("default"),
-	accent("zeron", true),
+	accent("pacific", true),
 	accent("orange", true),
 	accent("amber", true),
 	accent("green", true),
@@ -39,7 +39,7 @@ function M.find(value: string): Accent
 end
 
 function M.ink(a: Accent): string
-	return `$zeron.accents.{a.value}`
+	return `$pacific.accents.{a.value}`
 end
 
 function M.theme(value: string?): { [string]: any }?
@@ -47,7 +47,7 @@ function M.theme(value: string?): { [string]: any }?
 	if not a.preset then
 		return nil
 	end
-	return { accent = `$zeron.accents.{a.value}` }
+	return { accent = `$pacific.accents.{a.value}` }
 end
 
 M.TEXT_SIZES = { 12, 13, 14, 15, 16 }
@@ -56,11 +56,11 @@ M.text_size = ui.persist("text_size", 13)
 local SIZED = {
 	"font.size.xs", "font.size.sm", "font.size.md", "font.size.lg", "font.size.xl", "font.size.xxl",
 	"font.line.xs", "font.line.sm", "font.line.md", "font.line.lg", "font.line.xl", "font.line.xxl",
-	"zeron.prose.size", "zeron.prose.line",
-	"zeron.prose.h1.size", "zeron.prose.h1.line",
-	"zeron.prose.h2.size", "zeron.prose.h2.line",
-	"zeron.prose.h3.size", "zeron.prose.h3.line",
-	"zeron.prose.small.size", "zeron.prose.small.line",
+	"pacific.prose.size", "pacific.prose.line",
+	"pacific.prose.h1.size", "pacific.prose.h1.line",
+	"pacific.prose.h2.size", "pacific.prose.h2.line",
+	"pacific.prose.h3.size", "pacific.prose.h3.line",
+	"pacific.prose.small.size", "pacific.prose.small.line",
 }
 
 function M.text_theme(size: number?): { [string]: any }?
@@ -119,21 +119,21 @@ function M.accented_theme(on: boolean?): { [string]: any }?
 		return nil
 	end
 	return {
-		["zeron.status.working"] = "$zeron.accented.ink",
-		["zeron.status.dot.working"] = "$zeron.accented.ink",
-		["zeron.editor.match"] = "$zeron.accented.find",
-		["zeron.editor.match_current"] = "$zeron.accented.find_current",
-		["zeron.composer.token.file"] = "$zeron.accented.ink",
-		["zeron.prose.marker"] = "$zeron.accented.ink",
-		["zeron.prose.quote_rail"] = "$zeron.accented.rail",
-		["zeron.prose.code_wash"] = "$zeron.accented.code_wash",
+		["pacific.status.working"] = "$pacific.accented.ink",
+		["pacific.status.dot.working"] = "$pacific.accented.ink",
+		["pacific.editor.match"] = "$pacific.accented.find",
+		["pacific.editor.match_current"] = "$pacific.accented.find_current",
+		["pacific.composer.token.file"] = "$pacific.accented.ink",
+		["pacific.prose.marker"] = "$pacific.accented.ink",
+		["pacific.prose.quote_rail"] = "$pacific.accented.rail",
+		["pacific.prose.code_wash"] = "$pacific.accented.code_wash",
 	}
 end
 
 function M.accented_ink(own: any): () -> any
 	return function(): any
 		if M.accented:get() then
-			return "$zeron.accented.ink"
+			return "$pacific.accented.ink"
 		end
 		return if type(own) == "function" then own() else own
 	end

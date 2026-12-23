@@ -9,14 +9,14 @@ local Palette = require("@app/screens/shell/palette")
 local view = require("@app/screens/shell/view")
 
 local function theme(scheme: string, accent: string, window: string, text: string): state.Scheme
-	return { theme = { type = scheme, extends = `zgx-{scheme}`, tokens = { accent = accent, text = { primary = text }, zeron = { window = window } } } }
+	return { theme = { type = scheme, extends = `zgx-{scheme}`, tokens = { accent = accent, text = { primary = text }, pacific = { window = window } } } }
 end
 
 local model: { state.Template } = {
-	{ id = "zeron", name = "Pacific", description = "The default interface.", author = "Pacific", version = "0.2.131", zeron_version = "0.2.131", builtin = true, active = true, status = "ok" },
+	{ id = "pacific", name = "Pacific", description = "The default interface.", author = "Pacific", version = "0.2.131", pacific_version = "0.2.131", builtin = true, active = true, status = "ok" },
 	{ id = "hot-pink", name = "Hot Pink", description = "Everything pink.", author = "you", version = "1.0.0", builtin = false, active = false, status = "ok", look = { stamp = "p1", light = theme("light", "#d6247a", "#fff0f6", "#3d0a22"), dark = theme("dark", "#ff3e9a", "#1a0010", "#ffe0ef") } },
 	{ id = "night", name = "Night", description = "A darker dark.", author = "you", version = "1.0.0", builtin = false, active = false, status = "ok", look = { stamp = "n1", dark = theme("dark", "#22ccaa", "#000000", "#e8fff9") } },
-	{ id = "airy", name = "Airy", description = "More room between things.", author = "you", version = "1.0.0", zeron_version = "0.2.131", builtin = false, active = false, status = "ok" },
+	{ id = "airy", name = "Airy", description = "More room between things.", author = "you", version = "1.0.0", pacific_version = "0.2.131", builtin = false, active = false, status = "ok" },
 }
 
 local function find(id: string): state.Template
@@ -32,7 +32,7 @@ local waiting: { state.Pending } = {}
 
 local function publish()
 	local list: { state.Template } = {}
-	local active = "zeron"
+	local active = "pacific"
 	for _, t in model do
 		table.insert(list, table.clone(t))
 		if t.active then
@@ -129,7 +129,7 @@ ui.command {
 	id = "installed_theirs",
 	title = "The install finishes: someone else's, waiting",
 	run = function()
-		table.insert(waiting, { pending = "ledger-1700000001", name = "Ledger", source = "ledger.zeron-template" })
+		table.insert(waiting, { pending = "ledger-1700000001", name = "Ledger", source = "ledger.pacific-template" })
 		publish()
 		settle(true, { pending = "ledger-1700000001", name = "Ledger", needs_consent = true })
 	end,
@@ -185,7 +185,7 @@ ui.command {
 	run = function()
 		local t = find("airy")
 		t.status = "out_of_date"
-		t.zeron_version = "0.2.120"
+		t.pacific_version = "0.2.120"
 		publish()
 	end,
 }
@@ -236,7 +236,7 @@ ui.command {
 	id = "waiting",
 	title = "Someone's template waits for you",
 	run = function()
-		table.insert(waiting, { pending = "ledger-1700000000", name = "Ledger", source = "ledger.zeron-template" })
+		table.insert(waiting, { pending = "ledger-1700000000", name = "Ledger", source = "ledger.pacific-template" })
 		publish()
 	end,
 }
@@ -262,9 +262,9 @@ ui.command {
 local theme_names = ui.state("theme_names", "")
 ui.command { id = "theme_names", title = "List the themes", run = function() theme_names:set(table.concat(ui.theme.names(), ",")) end }
 
-ui.command { id = "theme_light", title = "Light theme", run = function() ui.theme.follow_system(false); ui.theme.current:set("zeron-light") end }
+ui.command { id = "theme_light", title = "Light theme", run = function() ui.theme.follow_system(false); ui.theme.current:set("pacific-light") end }
 
-local SHAPE = { zeron = { menu = { blur = 9 } }, ["font.size.xl"] = 33 }
+local SHAPE = { pacific = { menu = { blur = 9 } }, ["font.size.xl"] = 33 }
 ui.command { id = "add_shaped", title = "Add templates with values of their own", run = function()
 	table.insert(model, { id = "shaped", name = "Shaped", author = "you", version = "1.0.0", builtin = false, active = false, status = "ok", look = { stamp = "s1", light = { tokens = SHAPE }, dark = { tokens = SHAPE } } })
 	local inked = theme("dark", "#22ccaa", "#000000", "#e8fff9")
@@ -277,7 +277,7 @@ for _, id in { "shaped", "inked" } do
 end
 local worn_values = ui.state("worn_values", "")
 ui.command { id = "read_values", title = "Read the worn values", run = function()
-	worn_values:set(`{ui.theme.get("zeron.menu.blur")} {ui.theme.get("font.size.xl")} {ui.theme.get("zeron.window")}`)
+	worn_values:set(`{ui.theme.get("pacific.menu.blur")} {ui.theme.get("font.size.xl")} {ui.theme.get("pacific.window")}`)
 end }
 
 return ui.div {

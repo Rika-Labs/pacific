@@ -162,7 +162,7 @@ mod tests {
 
     #[test]
     fn endpoint_shapes() {
-        assert_eq!(ws_base("https://edge.zeron.sh/"), "wss://edge.zeron.sh");
+        assert_eq!(ws_base("https://edge.pacific.rikalabs.sh/"), "wss://edge.pacific.rikalabs.sh");
         assert_eq!(ws_base("http://127.0.0.1:8787"), "ws://127.0.0.1:8787");
         assert_eq!(
             registry_ws("https://e.sh", "org_1", "a.b", "ios-1"),

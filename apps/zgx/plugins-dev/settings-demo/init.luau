@@ -1,29 +1,29 @@
-local zeron = require("./zeron")("settings-demo")
+local pacific = require("./pacific")("settings-demo")
 
-local show = zeron.setting("show")
-local words = zeron.setting("words")
-local tone = zeron.setting("tone")
+local show = pacific.setting("show")
+local words = pacific.setting("words")
+local tone = pacific.setting("tone")
 
-zeron.on_setting(function(id: string, value: any, _was: any)
-	zeron.toast(`Greeter: {id} is now {tostring(value)}`)
+pacific.on_setting(function(id: string, value: any, _was: any)
+	pacific.toast(`Greeter: {id} is now {tostring(value)}`)
 end)
 
 local function check_words()
 	local said = words:peek() or ""
 	if string.match(said, "^%s*$") then
-		zeron.set_status("words", { badge = "Empty", tone = "warning", text = "Say something, or it greets with nothing." })
+		pacific.set_status("words", { badge = "Empty", tone = "warning", text = "Say something, or it greets with nothing." })
 	else
-		zeron.set_status("words", nil)
+		pacific.set_status("words", nil)
 	end
 end
 check_words()
-zeron.on_setting(function(id: string)
+pacific.on_setting(function(id: string)
 	if id == "words" then
 		check_words()
 	end
 end)
 
-zeron.place {
+pacific.place {
 	at = "#titlebar-actions",
 	after = function(): Node
 		return ui.text {

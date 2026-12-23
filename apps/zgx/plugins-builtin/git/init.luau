@@ -1,33 +1,33 @@
 --!strict
 
-local zeron = require("./zeron")("git")
+local pacific = require("./pacific")("git")
 local PanelHome = require("@ds/panel_home")
-local Repo = require("./repo")(zeron)
-local words = require("./words")(zeron)
-local View = require("./view")(zeron, Repo, words)
+local Repo = require("./repo")(pacific)
+local words = require("./words")(pacific)
+local View = require("./view")(pacific, Repo, words)
 
-zeron.tab(Repo.KINDS.changes, function(tab: any): Node
-	return View { tab = tab, view = "changes", panel = zeron.context("panel") }
+pacific.tab(Repo.KINDS.changes, function(tab: any): Node
+	return View { tab = tab, view = "changes", panel = pacific.context("panel") }
 end)
-zeron.tab(Repo.KINDS.history, function(tab: any): Node
-	return View { tab = tab, view = "history", panel = zeron.context("panel") }
+pacific.tab(Repo.KINDS.history, function(tab: any): Node
+	return View { tab = tab, view = "history", panel = pacific.context("panel") }
 end)
-zeron.tab(Repo.KINDS.commit, function(tab: any): Node
-	return View { tab = tab, view = "commit", panel = zeron.context("panel") }
+pacific.tab(Repo.KINDS.commit, function(tab: any): Node
+	return View { tab = tab, view = "commit", panel = pacific.context("panel") }
 end)
-zeron.tab("git", function(tab: any): Node
-	return View { tab = tab, view = if tab.data and tab.data.view == "history" then "history" else "changes", panel = zeron.context("panel") }
+pacific.tab("git", function(tab: any): Node
+	return View { tab = tab, view = if tab.data and tab.data.view == "history" then "history" else "changes", panel = pacific.context("panel") }
 end)
 
-zeron.place {
+pacific.place {
 	at = "hook:panel.empty",
 	after = function(): Node
-		local session = zeron.context("session")
-		local panel = zeron.context("panel")
+		local session = pacific.context("session")
+		local panel = pacific.context("panel")
 		if not session or not panel then
 			return ui.div {}
 		end
-		local key = zeron.live("panel_key")
+		local key = pacific.live("panel_key")
 		local now = key()
 		local seen = if type(now) == "table" then now.n else nil
 		ui.effect(function()
@@ -57,16 +57,16 @@ zeron.place {
 		return ui.column {
 			id = "git-empty-rows",
 			w_full = true,
-			gap = "$zeron.list.gap",
-			row("git-open-changes", "file-diff", zeron.t("empty_page.changes"), "changes", "C"),
-			row("git-open-history", "git-commit", zeron.t("empty_page.history"), "history", "H"),
+			gap = "$pacific.list.gap",
+			row("git-open-changes", "file-diff", pacific.t("empty_page.changes"), "changes", "C"),
+			row("git-open-history", "git-commit", pacific.t("empty_page.history"), "history", "H"),
 		}
 	end,
 }
 
-zeron.place {
-	at = "slot:zeron.panel.branch",
-	after = require("./branch_row")(zeron, Repo),
+pacific.place {
+	at = "slot:pacific.panel.branch",
+	after = require("./branch_row")(pacific, Repo),
 }
 
 do
@@ -82,14 +82,14 @@ do
 		return os.time() - made < 60
 	end
 	ui.effect(function()
-		local sessions = zeron.sessions()
+		local sessions = pacific.sessions()
 		for id, s in sessions do
 			local status = s.status or ""
 			local before = was[id]
 			was[id] = status
 			local started = status == "working" and before ~= "working" and (before ~= nil or new(s))
 			if started and type(s.cwd) == "string" and s.cwd ~= "" then
-				zeron.service(s.device):call("turn_start", { cwd = s.cwd, chat = id }, { timeout = 120 }):after(nil, function(err: any)
+				pacific.service(s.device):call("turn_start", { cwd = s.cwd, chat = id }, { timeout = 120 }):after(nil, function(err: any)
 					print(`git: turn_start for {id}: {err}`)
 				end)
 			end

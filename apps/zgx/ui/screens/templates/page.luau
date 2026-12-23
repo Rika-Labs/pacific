@@ -27,7 +27,7 @@ end
 
 local function author(t: state.Template): string
 	if t.builtin then
-		return ui.t("templates.page.author.zeron"):get()
+		return ui.t("templates.page.author.pacific"):get()
 	elseif state.yours(t) then
 		return ui.t("templates.page.author.you"):get()
 	end
@@ -46,7 +46,7 @@ local function about(t: state.Template): string
 	elseif t.status == "errors" then
 		return ui.t("templates.page.about.errors", { error = t.error or "" }):get()
 	elseif t.status == "out_of_date" then
-		local made_for = t.zeron_version
+		local made_for = t.pacific_version
 		return if made_for and made_for ~= ""
 			then ui.t("templates.page.about.out_of_date", { version = made_for }):get()
 			else ui.t("templates.page.about.out_of_date_unversioned"):get()
@@ -113,12 +113,12 @@ local function new_template()
 end
 
 local function package_filter(): { any }
-	return { { ui.t("templates.page.package_filter"):get(), { "zeron-template" } } }
+	return { { ui.t("templates.page.package_filter"):get(), { "pacific-template" } } }
 end
 
 local function export_file(id: string, name: string)
 	ui.task(function()
-		local file = ui.save_file({ title = ui.t("templates.page.export_title"):get(), name = `{id}.zeron-template`, filters = package_filter() }):await()
+		local file = ui.save_file({ title = ui.t("templates.page.export_title"):get(), name = `{id}.pacific-template`, filters = package_filter() }):await()
 		if not file then
 			return
 		end

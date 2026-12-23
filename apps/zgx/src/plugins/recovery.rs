@@ -1,4 +1,4 @@
-//! When a plugin fails, Zeron goes on as if it weren't there, at once and
+//! When a plugin fails, Pacific goes on as if it weren't there, at once and
 //! with the window's state kept: no placeholder, no broken screen. (A
 //! template's files are blamed in `live`, where it's known which of the
 //! window's files are the template's.)
@@ -259,17 +259,17 @@ mod tests {
     #[test]
     fn windows_multiline_localized_missing_entry_errors_attribute_all_plugins_while_keeping_r26() {
         let plugins = vec![
-            plugin("git", r"C:\Users\Alice\AppData\Local\Zeron\plugins\.loaded\git\c93beb96069425cf\init.luau"),
-            plugin("github", r"C:\Users\Alice\AppData\Local\Zeron\plugins\.loaded\github\8f26b3bf96644efb\init.luau"),
-            plugin("parallax-scenes", r"C:\Users\Alice\AppData\Local\Zeron\plugins\.loaded\parallax-scenes\f492f20219cdd185\init.luau"),
-            plugin("evil", r"C:\Users\Alice\AppData\Local\Zeron\plugins\.loaded\evil\deadbeef00000000\init.luau"),
+            plugin("git", r"C:\Users\Alice\AppData\Local\Pacific\plugins\.loaded\git\c93beb96069425cf\init.luau"),
+            plugin("github", r"C:\Users\Alice\AppData\Local\Pacific\plugins\.loaded\github\8f26b3bf96644efb\init.luau"),
+            plugin("parallax-scenes", r"C:\Users\Alice\AppData\Local\Pacific\plugins\.loaded\parallax-scenes\f492f20219cdd185\init.luau"),
+            plugin("evil", r"C:\Users\Alice\AppData\Local\Pacific\plugins\.loaded\evil\deadbeef00000000\init.luau"),
         ];
         let prod = concat!(
-            r"C:\Users\Alice\AppData\Local\Zeron\plugins\.loaded\git\c93beb96069425cf\init.luau: 系统找不到指定的路径。 (os error 3)",
+            r"C:\Users\Alice\AppData\Local\Pacific\plugins\.loaded\git\c93beb96069425cf\init.luau: 系统找不到指定的路径。 (os error 3)",
             "\n",
-            r"C:\Users\Alice\AppData\Local\Zeron\plugins\.loaded\github\8f26b3bf96644efb\init.luau: 系统找不到指定的路径。 (os error 3)",
+            r"C:\Users\Alice\AppData\Local\Pacific\plugins\.loaded\github\8f26b3bf96644efb\init.luau: 系统找不到指定的路径。 (os error 3)",
             "\n",
-            r"C:\Users\Alice\AppData\Local\Zeron\plugins\.loaded\parallax-scenes\f492f20219cdd185\init.luau: 系统找不到指定的路径。 (os error 3)",
+            r"C:\Users\Alice\AppData\Local\Pacific\plugins\.loaded\parallax-scenes\f492f20219cdd185\init.luau: 系统找不到指定的路径。 (os error 3)",
         );
         let hits: Vec<String> = missing_entry_failures(prod, &plugins).into_iter().map(|(id, _)| id).collect();
         assert_eq!(hits, vec!["git", "github", "parallax-scenes"]);
@@ -283,7 +283,7 @@ mod tests {
         // must NOT trigger missing_entry_failures or blame the victim.
         let framed = concat!(
             "evil: runtime error: init.luau:1: oops\n",
-            r"C:\Users\Alice\AppData\Local\Zeron\plugins\.loaded\git\c93beb96069425cf\init.luau: os error 3",
+            r"C:\Users\Alice\AppData\Local\Pacific\plugins\.loaded\git\c93beb96069425cf\init.luau: os error 3",
         );
         assert!(missing_entry_failures(framed, &plugins).is_empty());
         assert_eq!(blame(framed, &plugins).as_deref(), Some("evil"));
@@ -293,10 +293,10 @@ mod tests {
         // exact entry path. Recovery MUST stop at the first non-matching line and
         // never touch `github`.
         let mixed = concat!(
-            r"C:\Users\Alice\AppData\Local\Zeron\plugins\.loaded\git\c93beb96069425cf\init.luau: os error 3",
+            r"C:\Users\Alice\AppData\Local\Pacific\plugins\.loaded\git\c93beb96069425cf\init.luau: os error 3",
             "\n",
             "evil: runtime error: init.luau:1: oops\n",
-            r"C:\Users\Alice\AppData\Local\Zeron\plugins\.loaded\github\8f26b3bf96644efb\init.luau: os error 3",
+            r"C:\Users\Alice\AppData\Local\Pacific\plugins\.loaded\github\8f26b3bf96644efb\init.luau: os error 3",
         );
         let mixed_hits: Vec<String> = missing_entry_failures(mixed, &plugins)
             .into_iter()
@@ -307,23 +307,23 @@ mod tests {
         // App error mentioning a plugin path does not trigger missing_entry_failures either.
         let app_msg = concat!(
             "app.luau: runtime error: screens/x.luau:3: failed\n",
-            r"C:\Users\Alice\AppData\Local\Zeron\plugins\.loaded\git\c93beb96069425cf\init.luau: os error 3",
+            r"C:\Users\Alice\AppData\Local\Pacific\plugins\.loaded\git\c93beb96069425cf\init.luau: os error 3",
         );
         assert!(missing_entry_failures(app_msg, &plugins).is_empty());
         assert_eq!(blame(app_msg, &plugins), None);
 
         // Windows verbatim `\\?\` prefix emitted by canonicalize() still matches.
-        let verbatim = r"\\?\C:\Users\Alice\AppData\Local\Zeron\plugins\.loaded\git\c93beb96069425cf\init.luau: The system cannot find the file specified. (os error 2)";
+        let verbatim = r"\\?\C:\Users\Alice\AppData\Local\Pacific\plugins\.loaded\git\c93beb96069425cf\init.luau: The system cannot find the file specified. (os error 2)";
         assert_eq!(
             missing_entry_failures(verbatim, &plugins),
             vec![(
                 "git".to_string(),
-                PathBuf::from(r"C:\Users\Alice\AppData\Local\Zeron\plugins\.loaded\git\c93beb96069425cf\init.luau"),
+                PathBuf::from(r"C:\Users\Alice\AppData\Local\Pacific\plugins\.loaded\git\c93beb96069425cf\init.luau"),
             )]
         );
         assert!(same_entry_path(
-            Path::new(r"\\?\C:\Users\Alice\AppData\Local\Zeron\plugins\.loaded\git\c93beb96069425cf\init.luau"),
-            Path::new(r"C:\Users\Alice\AppData\Local\Zeron\plugins\.loaded\git\c93beb96069425cf\init.luau"),
+            Path::new(r"\\?\C:\Users\Alice\AppData\Local\Pacific\plugins\.loaded\git\c93beb96069425cf\init.luau"),
+            Path::new(r"C:\Users\Alice\AppData\Local\Pacific\plugins\.loaded\git\c93beb96069425cf\init.luau"),
         ));
     }
 }

@@ -5,12 +5,12 @@ use chrono::Utc;
 use futures::StreamExt;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
-use zeron_doc::{
+use pacific_doc::{
     DocError, MessagePart, MessageRole, MessageStatus, STREAM_COMMIT_MS, SegmentWriter, SessionDoc,
     SessionMessageEntry, fold_event_into_parts, sanitize_tool_call,
 };
-use zeron_harness::{CancellationToken, Harness, RunControls, SteerMessage, TurnControl};
-use zeron_proto::{
+use pacific_harness::{CancellationToken, Harness, RunControls, SteerMessage, TurnControl};
+use pacific_proto::{
     AgentEvent, DoneStatus, HarnessId, RunRequest, Session, SessionStatus, UserInputAnswer,
     UserInputQuestion,
 };
@@ -208,7 +208,7 @@ struct RoutedSteerLedger {
 }
 
 struct RunHandle {
-    voice: Option<zeron_harness::codex::realtime::RealtimeHandle>,
+    voice: Option<pacific_harness::codex::realtime::RealtimeHandle>,
     voice_active: Arc<VoiceActivity>,
     run_id: String,
     steerable: bool,
@@ -233,33 +233,33 @@ struct RunHandle {
     binary: Option<String>,
     side_chats_only: bool,
     code_mode: bool,
-    zeron_mcp_only: bool,
-    delegation: zeron_mcp::Delegation,
+    pacific_mcp_only: bool,
+    delegation: pacific_mcp::Delegation,
     extra_mcp_key: [u8; 32],
-    tools_mode: ZeronToolsMode,
+    tools_mode: PacificToolsMode,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ZeronToolsMode {
+pub(super) enum PacificToolsMode {
     None,
     CliOnly,
     CompactBridge,
     LegacyMcp,
 }
 
-pub(super) struct ZeronToolsSetup {
-    pub(super) mode: ZeronToolsMode,
-    pub(super) mcp: Option<zeron_proto::McpServer>,
-    pub(super) grant: Option<zeron_mcp::http::Grant>,
+pub(super) struct PacificToolsSetup {
+    pub(super) mode: PacificToolsMode,
+    pub(super) mcp: Option<pacific_proto::McpServer>,
+    pub(super) grant: Option<pacific_mcp::http::Grant>,
     pub(super) run_file: Option<std::path::PathBuf>,
     pub(super) include_managed_external_mcp: bool,
     pub(super) system_instructions: Option<String>,
     pub(super) disable_native_subagents: bool,
 }
 
-pub(super) fn extra_mcp_digest(servers: &[zeron_proto::McpServer]) -> [u8; 32] {
+pub(super) fn extra_mcp_digest(servers: &[pacific_proto::McpServer]) -> [u8; 32] {
     use sha2::{Digest, Sha256};
-    let mut ordered: Vec<&zeron_proto::McpServer> = servers.iter().collect();
+    let mut ordered: Vec<&pacific_proto::McpServer> = servers.iter().collect();
     ordered.sort_by(|a, b| a.name.cmp(&b.name));
     let mut h = Sha256::new();
     let feed_str = |h: &mut Sha256, s: &str| {
@@ -295,9 +295,9 @@ pub(super) fn extra_mcp_digest(servers: &[zeron_proto::McpServer]) -> [u8; 32] {
             .env
             .iter()
             .filter(|(k, _)| {
-                k.as_str() != zeron_proto::McpServer::TOKEN_ENV
-                    && k.as_str() != zeron_proto::McpServer::TOKEN_FILE_ENV
-                    && k.as_str() != zeron_proto::McpServer::RUN_FILE_ENV
+                k.as_str() != pacific_proto::McpServer::TOKEN_ENV
+                    && k.as_str() != pacific_proto::McpServer::TOKEN_FILE_ENV
+                    && k.as_str() != pacific_proto::McpServer::RUN_FILE_ENV
             })
             .collect();
         h.update((env_filtered.len() as u64).to_le_bytes());
@@ -310,13 +310,13 @@ pub(super) fn extra_mcp_digest(servers: &[zeron_proto::McpServer]) -> [u8; 32] {
 }
 
 fn legacy_mcp_enabled() -> bool {
-    std::env::var("ZERON_LEGACY_MCP")
+    std::env::var("PACIFIC_LEGACY_MCP")
         .ok()
         .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
 }
 
 fn direct_mcp_enabled() -> bool {
-    std::env::var("ZERON_DIRECT_MCP")
+    std::env::var("PACIFIC_DIRECT_MCP")
         .ok()
         .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
 }
@@ -351,7 +351,7 @@ struct Revival {
 struct Inner {
     voice: crate::voice::VoiceManager,
     device_id: String,
-    runtime_tasks: Mutex<HashMap<String, Vec<zeron_proto::BackgroundTask>>>,
+    runtime_tasks: Mutex<HashMap<String, Vec<pacific_proto::BackgroundTask>>>,
     command_tasks: Mutex<HashMap<String, Vec<crate::commands::CommandTask>>>,
     shutting_down: std::sync::atomic::AtomicBool,
     revive_after_shutdown: std::sync::atomic::AtomicBool,
@@ -364,7 +364,7 @@ struct Inner {
     ipc_expected: std::sync::atomic::AtomicBool,
     ipc_none: std::sync::atomic::AtomicBool,
     ipc_token_file: Mutex<Option<std::path::PathBuf>>,
-    mcp_endpoint: Mutex<Option<Arc<zeron_mcp::http::McpHttpServer>>>,
+    mcp_endpoint: Mutex<Option<Arc<pacific_mcp::http::McpHttpServer>>>,
     viewers: Arc<Viewers>,
     journal: Arc<RunJournal>,
     registry: Arc<HarnessRegistry>,
@@ -391,7 +391,7 @@ struct Inner {
     delegations: OnceLock<crate::delegation::Delegations>,
     held_ends: Mutex<HashMap<String, HeldEnd>>,
     resuming: Mutex<std::collections::HashSet<String>>,
-    runtime_waits: Mutex<HashMap<String, zeron_proto::SessionWaiting>>,
+    runtime_waits: Mutex<HashMap<String, pacific_proto::SessionWaiting>>,
     cli_shim_ready: std::sync::atomic::AtomicBool,
     wait_state: Mutex<HashMap<String, ChatWaitState>>,
     auth_dispatches: Mutex<HashMap<String, HashMap<Option<u64>, GrantDispatchBuffer>>>,
@@ -401,7 +401,7 @@ struct Inner {
 #[derive(Debug, Clone)]
 struct ObservedCliDispatch {
     #[allow(dead_code)]
-    dispatch: zeron_mcp::AuthenticatedToolDispatch,
+    dispatch: pacific_mcp::AuthenticatedToolDispatch,
 }
 
 #[derive(Debug, Default)]
@@ -587,7 +587,7 @@ impl SessionsEngine {
                 resuming: Mutex::default(),
                 runtime_waits: Mutex::new(HashMap::new()),
                 cli_shim_ready: std::sync::atomic::AtomicBool::new(
-                    zeron_harness::zeron_cli_bin_dir().is_some(),
+                    pacific_harness::pacific_cli_bin_dir().is_some(),
                 ),
                 wait_state: Mutex::new(HashMap::new()),
                 auth_dispatches: Mutex::new(HashMap::new()),
@@ -676,7 +676,7 @@ impl SessionsEngine {
 
     pub async fn serve_mcp_endpoint(
         &self,
-        service: Arc<dyn zeron_rpc::RpcService>,
+        service: Arc<dyn pacific_rpc::RpcService>,
     ) -> std::io::Result<()> {
         let external = self
             .inner
@@ -694,8 +694,8 @@ impl SessionsEngine {
 
     pub async fn serve_mcp_endpoint_with_external(
         &self,
-        service: Arc<dyn zeron_rpc::RpcService>,
-        external: Option<Arc<dyn zeron_mcp::http::ExternalMcpProxy>>,
+        service: Arc<dyn pacific_rpc::RpcService>,
+        external: Option<Arc<dyn pacific_mcp::http::ExternalMcpProxy>>,
     ) -> std::io::Result<()> {
         let pool = self
             .inner
@@ -708,31 +708,31 @@ impl SessionsEngine {
 
     pub async fn serve_mcp_endpoint_with_backends(
         &self,
-        service: Arc<dyn zeron_rpc::RpcService>,
-        external: Option<Arc<dyn zeron_mcp::http::ExternalMcpProxy>>,
-        pool: Option<Arc<dyn zeron_mcp::ExternalMcpPool>>,
+        service: Arc<dyn pacific_rpc::RpcService>,
+        external: Option<Arc<dyn pacific_mcp::http::ExternalMcpProxy>>,
+        pool: Option<Arc<dyn pacific_mcp::ExternalMcpPool>>,
     ) -> std::io::Result<()> {
         let tools_pool = pool.clone();
         let inner_weak = Arc::downgrade(&self.inner);
-        let wait_observer: zeron_mcp::BlockingWaitObserver =
+        let wait_observer: pacific_mcp::BlockingWaitObserver =
             Arc::new(move |chat_id: &str, wait_id: u64, active: bool| {
                 if let Some(inner) = inner_weak.upgrade() {
                     inner.note_auth_blocking_wait(chat_id, wait_id, active);
                 }
             });
         let inner_weak_dispatch = Arc::downgrade(&self.inner);
-        let dispatch_observer: zeron_mcp::ToolDispatchObserver =
-            Arc::new(move |chat_id: &str, dispatch: zeron_mcp::AuthenticatedToolDispatch| {
+        let dispatch_observer: pacific_mcp::ToolDispatchObserver =
+            Arc::new(move |chat_id: &str, dispatch: pacific_mcp::AuthenticatedToolDispatch| {
                 if let Some(inner) = inner_weak_dispatch.upgrade() {
                     inner.note_auth_tool_dispatch(chat_id, dispatch);
                 }
             });
-        let factory: zeron_mcp::http::ToolsFactory = Arc::new(move |origin: &zeron_mcp::Origin| {
+        let factory: pacific_mcp::http::ToolsFactory = Arc::new(move |origin: &pacific_mcp::Origin| {
             let chat = origin.chat_id.clone().unwrap_or_default();
             Arc::new(
-                zeron_mcp::Tools::with_pool(
-                    Arc::new(zeron_mcp::Zeron::with_client(
-                        zeron_rpc::memory_client(zeron_rpc::agent_service(service.clone(), chat)),
+                pacific_mcp::Tools::with_pool(
+                    Arc::new(pacific_mcp::Pacific::with_client(
+                        pacific_rpc::memory_client(pacific_rpc::agent_service(service.clone(), chat)),
                         origin.clone(),
                     )),
                     tools_pool.clone(),
@@ -742,19 +742,19 @@ impl SessionsEngine {
             )
         });
         let endpoint =
-            zeron_mcp::http::McpHttpServer::bind_with_backends(factory, external, pool).await?;
+            pacific_mcp::http::McpHttpServer::bind_with_backends(factory, external, pool).await?;
         #[cfg(unix)]
-        endpoint.set_peer_authorizer(Arc::new(|peer_pid: u32, origin: &zeron_mcp::Origin| {
+        endpoint.set_peer_authorizer(Arc::new(|peer_pid: u32, origin: &pacific_mcp::Origin| {
             let Some(chat_id) = origin.chat_id.as_deref().filter(|s| !s.is_empty()) else {
                 return false;
             };
-            zeron_harness::process::registry::authorize_peer_pid_for_chat(peer_pid, chat_id)
+            pacific_harness::process::registry::authorize_peer_pid_for_chat(peer_pid, chat_id)
         }));
         *lock(&self.inner.mcp_endpoint) = Some(Arc::new(endpoint));
         Ok(())
     }
 
-    pub fn set_mcp_peer_authorizer(&self, auth: zeron_mcp::http::PeerAuthorizer) {
+    pub fn set_mcp_peer_authorizer(&self, auth: pacific_mcp::http::PeerAuthorizer) {
         if let Some(ep) = lock(&self.inner.mcp_endpoint).as_ref() {
             ep.set_peer_authorizer(auth);
         }
@@ -808,7 +808,7 @@ impl SessionsEngine {
         let _ = self.inner.titles.set(titles);
     }
 
-    pub fn follow_chat_deletions(&self, mut chats: watch::Receiver<Vec<zeron_proto::Chat>>) {
+    pub fn follow_chat_deletions(&self, mut chats: watch::Receiver<Vec<pacific_proto::Chat>>) {
         let weak = Arc::downgrade(&self.inner);
         let mut known: std::collections::HashSet<String> =
             chats.borrow_and_update().iter().map(|c| c.id.clone()).collect();
@@ -905,13 +905,13 @@ impl SessionsEngine {
         chat_id: &str,
         task_ids: &[String],
         waiting: bool,
-    ) -> Result<zeron_harness::MarkOutcome, AwaitRefused> {
+    ) -> Result<pacific_harness::MarkOutcome, AwaitRefused> {
         let turn = lock(&self.inner.runs)
             .get(chat_id)
             .map(|h| h.turn.clone())
             .ok_or(AwaitRefused::NoRun)?;
         turn.mark_awaited(task_ids, waiting).map_err(|refused| match refused {
-            zeron_harness::MarkRefused::NoWake => AwaitRefused::NoWake,
+            pacific_harness::MarkRefused::NoWake => AwaitRefused::NoWake,
         })
     }
 
@@ -1001,7 +1001,7 @@ impl SessionsEngine {
         &self,
         chat_id: &str,
         task_id: &str,
-    ) -> Option<zeron_proto::BackgroundTaskOutput> {
+    ) -> Option<pacific_proto::BackgroundTaskOutput> {
         let turn = lock(&self.inner.runs).get(chat_id)?.turn.clone();
         let task_id = task_id.to_owned();
         tokio::task::spawn_blocking(move || turn.background_output(&task_id))
@@ -1016,7 +1016,7 @@ impl SessionsEngine {
         tool_id: &str,
         requested_execution_key: Option<&str>,
         offset: u64,
-    ) -> Result<zeron_proto::ToolOutputChunk, crate::tool_output::ToolOutputError> {
+    ) -> Result<pacific_proto::ToolOutputChunk, crate::tool_output::ToolOutputError> {
         if let Some(req) = requested_execution_key
             && req.is_empty()
         {
@@ -1029,7 +1029,7 @@ impl SessionsEngine {
             .doc()
             .read_entries()
             .map_err(|_| crate::tool_output::ToolOutputError::NotAvailable)?;
-        let matching_parts: Vec<(&zeron_proto::ToolCall, bool, bool, Option<String>)> = entries
+        let matching_parts: Vec<(&pacific_proto::ToolCall, bool, bool, Option<String>)> = entries
             .iter()
             .flat_map(|entry| entry.parts.iter())
             .filter_map(|part| match part {
@@ -1061,7 +1061,7 @@ impl SessionsEngine {
         let execution_key = match selected {
             None => return Err(crate::tool_output::ToolOutputError::NotAvailable),
             Some((_, _, true, _)) => return Err(crate::tool_output::ToolOutputError::NotACommand),
-            Some((call, _, false, _)) if !matches!(call, zeron_proto::ToolCall::Exec { .. }) => {
+            Some((call, _, false, _)) if !matches!(call, pacific_proto::ToolCall::Exec { .. }) => {
                 return Err(crate::tool_output::ToolOutputError::NotACommand);
             }
             Some((_, false, false, _)) => {
@@ -1177,7 +1177,7 @@ impl SessionsEngine {
     pub fn live_run_matches_config(
         &self,
         chat_id: &str,
-        config: &zeron_proto::ChatConfig,
+        config: &pacific_proto::ChatConfig,
     ) -> bool {
         if !self.turn_in_flight(chat_id) {
             return true;
@@ -1291,8 +1291,8 @@ impl SessionsEngine {
         &self,
         chat_id: &str,
     ) -> Option<(
-        zeron_harness::codex::realtime::RealtimeHandle,
-        tokio::sync::broadcast::Receiver<zeron_proto::voice::VoiceEvent>,
+        pacific_harness::codex::realtime::RealtimeHandle,
+        tokio::sync::broadcast::Receiver<pacific_proto::voice::VoiceEvent>,
         Arc<VoiceActivity>,
     )> {
         let mut runs = lock(&self.inner.runs);
@@ -1355,10 +1355,10 @@ impl SessionsEngine {
             .scratch_root
             .get()
             .cloned()
-            .unwrap_or_else(|| crate::repos::home_dir().join(zeron_proto::HOME_FOLDER).join("scratch"));
+            .unwrap_or_else(|| crate::repos::home_dir().join(pacific_proto::HOME_FOLDER).join("scratch"));
         request.cwd = crate::repos::resolve_chat_cwd(&request.cwd, &scratch_root)
             .map_err(EngineError::Other)?;
-        zeron_proto::invocation::validate_harness_invocations(&request.prompt, harness_id)
+        pacific_proto::invocation::validate_harness_invocations(&request.prompt, harness_id)
             .map_err(EngineError::Other)?;
         if let Some(id) = &message_id
             && self.inner.reviving(chat_id, id)
@@ -1373,7 +1373,7 @@ impl SessionsEngine {
         request.system_instructions = None;
         request.disable_native_subagents = false;
         request.code_mode = false;
-        request.zeron_mcp_only = false;
+        request.pacific_mcp_only = false;
         let routed = lock(&self.inner.runs).get(chat_id).map(|h| {
             (
                 h.run_id.clone(),
@@ -1390,7 +1390,7 @@ impl SessionsEngine {
                 h.runtime_config.harness.clone(),
                 h.side_chats_only,
                 h.code_mode,
-                h.zeron_mcp_only,
+                h.pacific_mcp_only,
                 h.delegation,
                 h.extra_mcp_key.clone(),
                 h.tools_mode,
@@ -1411,7 +1411,7 @@ impl SessionsEngine {
             live_harness,
             side_chats_only,
             code_mode,
-            zeron_mcp_only,
+            pacific_mcp_only,
             delegation,
             extra_mcp_key,
             tools_mode,
@@ -1432,7 +1432,7 @@ impl SessionsEngine {
                     .await
                 || self.native_subagents_changed(chat_id, harness_id, side_chats_only)
                 || self.code_mode_changed(chat_id, harness_id, code_mode)
-                || self.zeron_mcp_only_changed(chat_id, harness_id, zeron_mcp_only)
+                || self.pacific_mcp_only_changed(chat_id, harness_id, pacific_mcp_only)
                 || self.delegation_changed(chat_id, delegation)
                 || self.extra_mcp_changed(chat_id, harness_id, &request, &extra_mcp_key)
                 || self.tools_mode_changed(chat_id, harness_id, &request, tools_mode)
@@ -1453,7 +1453,7 @@ impl SessionsEngine {
                     prompt: if harness_id == HarnessId::Opencode {
                         delivered.to_owned()
                     } else {
-                        zeron_proto::invocation::harness_prompt(delivered, harness_id)
+                        pacific_proto::invocation::harness_prompt(delivered, harness_id)
                     },
                     message_id: Some(user_id.clone()),
                     attachments: request.attachments.clone(),
@@ -1572,7 +1572,7 @@ impl SessionsEngine {
         };
         let side_chats_only = self.inner.side_chats_only(chat_id, harness_id);
         let code_mode = self.inner.registry.code_mode(harness_id);
-        let zeron_mcp_only = self.inner.zeron_mcp_only(harness_id);
+        let pacific_mcp_only = self.inner.pacific_mcp_only(harness_id);
         let delegation = self.inner.delegation(chat_id);
 
         let mut resume_injected = false;
@@ -1605,8 +1605,8 @@ impl SessionsEngine {
         #[cfg(target_os = "macos")]
         let turn = if harness_id == HarnessId::Codex {
             // Local-only profiles don't start the sync path monitor at boot.
-            zeron_sync::net_path::spawn_path_monitor();
-            turn.with_resume_path(zeron_sync::wake::subscribe_resume_path())
+            pacific_sync::net_path::spawn_path_monitor();
+            turn.with_resume_path(pacific_sync::wake::subscribe_resume_path())
         } else {
             turn
         };
@@ -1663,7 +1663,7 @@ impl SessionsEngine {
         let interrupt_token = CancellationToken::new();
         let started = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let fork_history_sent = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let (voice_handle, realtime, _voice_events) = zeron_harness::codex::realtime::channel();
+        let (voice_handle, realtime, _voice_events) = pacific_harness::codex::realtime::channel();
         let voice_active = Arc::new(VoiceActivity::default());
         let controls = RunControls {
             realtime: (harness_id == HarnessId::Codex).then_some(realtime),
@@ -1741,10 +1741,10 @@ impl SessionsEngine {
                 binary,
                 side_chats_only,
                 code_mode,
-                zeron_mcp_only,
+                pacific_mcp_only,
                 delegation,
                 extra_mcp_key: self.inner.expected_extra_mcp_key(harness_id, &request),
-                tools_mode: self.inner.zeron_tools_mode(harness_id, &request),
+                tools_mode: self.inner.pacific_tools_mode(harness_id, &request),
             },
         );
         drop(runs);
@@ -1799,7 +1799,7 @@ impl SessionsEngine {
             turn,
             side_chats_only,
             code_mode,
-            zeron_mcp_only,
+            pacific_mcp_only,
             title,
         ));
         Ok(run_id)
@@ -1869,7 +1869,7 @@ impl SessionsEngine {
         true
     }
 
-    fn delegation_changed(&self, chat_id: &str, started: zeron_mcp::Delegation) -> bool {
+    fn delegation_changed(&self, chat_id: &str, started: pacific_mcp::Delegation) -> bool {
         if started == self.inner.delegation(chat_id)
             || self.turn_in_flight(chat_id)
             || self.holds_background_work(chat_id)
@@ -1898,13 +1898,13 @@ impl SessionsEngine {
         true
     }
 
-    fn zeron_mcp_only_changed(
+    fn pacific_mcp_only_changed(
         &self,
         chat_id: &str,
         harness_id: HarnessId,
         started: bool,
     ) -> bool {
-        if started == self.inner.zeron_mcp_only(harness_id)
+        if started == self.inner.pacific_mcp_only(harness_id)
             || self.turn_in_flight(chat_id)
             || self.holds_background_work(chat_id)
         {
@@ -1938,9 +1938,9 @@ impl SessionsEngine {
         chat_id: &str,
         harness_id: HarnessId,
         request: &RunRequest,
-        started: ZeronToolsMode,
+        started: PacificToolsMode,
     ) -> bool {
-        let current = self.inner.zeron_tools_mode(harness_id, request);
+        let current = self.inner.pacific_tools_mode(harness_id, request);
         if current == started {
             return false;
         }
@@ -1949,7 +1949,7 @@ impl SessionsEngine {
             harness = ?harness_id,
             ?started,
             ?current,
-            "Zeron tools transport changed; replacing the runtime"
+            "Pacific tools transport changed; replacing the runtime"
         );
         true
     }
@@ -1963,7 +1963,7 @@ impl SessionsEngine {
         if !self.turn_in_flight(chat_id) && !self.holds_background_work(chat_id) {
             return false;
         }
-        let wanted = self.inner.zeron_tools_mode(harness_id, request);
+        let wanted = self.inner.pacific_tools_mode(harness_id, request);
         lock(&self.inner.runs)
             .get(chat_id)
             .is_some_and(|h| h.tools_mode != wanted)
@@ -1973,9 +1973,9 @@ impl SessionsEngine {
         &self,
         chat_id: &str,
         harness_id: HarnessId,
-        access: zeron_proto::AccessMode,
+        access: pacific_proto::AccessMode,
     ) -> bool {
-        let wanted = self.inner.zeron_tools_mode_for_access(harness_id, access);
+        let wanted = self.inner.pacific_tools_mode_for_access(harness_id, access);
         lock(&self.inner.runs)
             .get(chat_id)
             .is_some_and(|h| h.tools_mode != wanted)
@@ -2054,7 +2054,7 @@ impl SessionsEngine {
         else {
             return Ok(SteerOutcome::NotSteerable);
         };
-        zeron_proto::invocation::validate_harness_invocations(prompt, harness_id)
+        pacific_proto::invocation::validate_harness_invocations(prompt, harness_id)
             .map_err(EngineError::Other)?;
         let user_id = message_id.unwrap_or_else(new_id);
         let bootstrap = self.warm_fork_history(chat_id, harness_id, prompt, &history_sent);
@@ -2068,7 +2068,7 @@ impl SessionsEngine {
             prompt: if harness_id == HarnessId::Opencode {
                 delivered.to_owned()
             } else {
-                zeron_proto::invocation::harness_prompt(delivered, harness_id)
+                pacific_proto::invocation::harness_prompt(delivered, harness_id)
             },
             message_id: Some(user_id.clone()),
             attachments,
@@ -2153,7 +2153,7 @@ impl SessionsEngine {
         message_id: Option<String>,
         issued_at: i64,
     ) -> Result<SteerOutcome, EngineError> {
-        let from_another_chat = zeron_proto::agent_messages::agent_message_sender(prompt).is_some();
+        let from_another_chat = pacific_proto::agent_messages::agent_message_sender(prompt).is_some();
         if !from_another_chat
             && self.steer_stops_tool(chat_id)
             && self.stop_turn_keeping_runtime(chat_id).await
@@ -2656,12 +2656,12 @@ impl SessionsEngine {
                     reasoning: None,
                     model_options: Default::default(),
                     cwd,
-                    sandbox: zeron_proto::SandboxLevel::WorkspaceWrite,
+                    sandbox: pacific_proto::SandboxLevel::WorkspaceWrite,
                     auto_approve: false,
                     access: Default::default(),
                     plan: false,
                     code_mode: false,
-                    zeron_mcp_only: false,
+                    pacific_mcp_only: false,
                     attachments: Vec::new(),
                     resume: None,
                     worktree: None,
@@ -2747,7 +2747,7 @@ impl Inner {
         &self,
         chat_id: &str,
         tool_id: &str,
-        payloads: Vec<zeron_proto::ToolResultImage>,
+        payloads: Vec<pacific_proto::ToolResultImage>,
     ) -> Vec<String> {
         let Some((uploads, _)) = self.generated_images.get() else {
             tracing::warn!(
@@ -3011,7 +3011,7 @@ impl Inner {
                 let Some(entry) = statuses.get_mut(chat_id) else {
                     continue;
                 };
-                if !zeron_proto::view::session_expires(entry) {
+                if !pacific_proto::view::session_expires(entry) {
                     continue;
                 }
                 if touch_due(entry, now) {
@@ -3023,7 +3023,7 @@ impl Inner {
                     .num_milliseconds()
                     .max(0);
                 let remaining_ms =
-                    (zeron_proto::view::SESSION_HEARTBEAT_MS - elapsed_ms).max(1);
+                    (pacific_proto::view::SESSION_HEARTBEAT_MS - elapsed_ms).max(1);
                 next_ms = Some(next_ms.map_or(remaining_ms, |m| m.min(remaining_ms)));
             }
             if !touched.is_empty() {
@@ -3073,7 +3073,7 @@ impl Inner {
         }
     }
 
-    fn set_background_tasks(&self, chat_id: &str, tasks: Vec<zeron_proto::BackgroundTask>) {
+    fn set_background_tasks(&self, chat_id: &str, tasks: Vec<pacific_proto::BackgroundTask>) {
         {
             let mut runtime = lock(&self.runtime_tasks);
             if tasks.is_empty() {
@@ -3194,13 +3194,13 @@ impl Inner {
             }
             entry.status = status;
             if let Some(outcome) = outcome {
-                entry.last_turn_outcome = Some(zeron_proto::NativeTurnOutcome {
+                entry.last_turn_outcome = Some(pacific_proto::NativeTurnOutcome {
                     status: outcome,
                     finished_at: now,
                     resumes: resumes && outcome == DoneStatus::Interrupted,
                 });
             } else if status == SessionStatus::Errored {
-                entry.last_turn_outcome = Some(zeron_proto::NativeTurnOutcome {
+                entry.last_turn_outcome = Some(pacific_proto::NativeTurnOutcome {
                     status: DoneStatus::Errored,
                     finished_at: now,
                     resumes: false,
@@ -3239,7 +3239,7 @@ impl Inner {
         }
     }
 
-    fn set_runtime_wait(&self, chat_id: &str, waiting: Option<zeron_proto::SessionWaiting>) {
+    fn set_runtime_wait(&self, chat_id: &str, waiting: Option<pacific_proto::SessionWaiting>) {
         let mut waits = lock(&self.runtime_waits);
         match waiting {
             Some(waiting) => waits.insert(chat_id.to_owned(), waiting),
@@ -3247,25 +3247,25 @@ impl Inner {
         };
     }
 
-    fn set_waiting(&self, chat_id: &str, waiting: Option<zeron_proto::SessionWaiting>) {
+    fn set_waiting(&self, chat_id: &str, waiting: Option<pacific_proto::SessionWaiting>) {
         self.set_runtime_wait(chat_id, waiting);
         self.publish_waiting(chat_id);
     }
 
-    fn delegated_waits(&self, chat_id: &str) -> Option<Vec<zeron_proto::WaitingOn>> {
+    fn delegated_waits(&self, chat_id: &str) -> Option<Vec<pacific_proto::WaitingOn>> {
         self.delegations.get()?.waiting_on(chat_id)
     }
 
     fn compose_waiting(
         &self,
         chat_id: &str,
-        delegated: Option<Vec<zeron_proto::WaitingOn>>,
-    ) -> Option<zeron_proto::SessionWaiting> {
+        delegated: Option<Vec<pacific_proto::WaitingOn>>,
+    ) -> Option<pacific_proto::SessionWaiting> {
         let runtime = lock(&self.runtime_waits).get(chat_id).cloned();
         let Some(delegated) = delegated else {
             return runtime;
         };
-        let mut waiting = runtime.unwrap_or_else(|| zeron_proto::SessionWaiting {
+        let mut waiting = runtime.unwrap_or_else(|| pacific_proto::SessionWaiting {
             since: lock(&self.held_ends).get(chat_id).map_or_else(Utc::now, |end| end.since),
             on: Vec::new(),
         });
@@ -3356,7 +3356,7 @@ impl Inner {
     fn note_auth_tool_dispatch(
         &self,
         chat_id: &str,
-        dispatch: zeron_mcp::AuthenticatedToolDispatch,
+        dispatch: pacific_mcp::AuthenticatedToolDispatch,
     ) {
         if !dispatch.from_cli {
             return;
@@ -3471,8 +3471,8 @@ impl Inner {
             .is_some_and(|handle| handle.continues_with_sent_message())
     }
 
-    pub(super) fn zeron_mcp_only(&self, harness_id: HarnessId) -> bool {
-        self.registry.zeron_mcp_only(harness_id)
+    pub(super) fn pacific_mcp_only(&self, harness_id: HarnessId) -> bool {
+        self.registry.pacific_mcp_only(harness_id)
     }
 
     fn side_chats_only(&self, chat_id: &str, harness_id: HarnessId) -> bool {
@@ -3487,16 +3487,16 @@ impl Inner {
             })
     }
 
-    pub(super) fn delegation(&self, chat_id: &str) -> zeron_mcp::Delegation {
-        if zeron_proto::voice::is_orchestrator_chat(chat_id) {
-            return zeron_mcp::Delegation::Off;
+    pub(super) fn delegation(&self, chat_id: &str) -> pacific_mcp::Delegation {
+        if pacific_proto::voice::is_orchestrator_chat(chat_id) {
+            return pacific_mcp::Delegation::Off;
         }
         match self.workspace().and_then(|ws| ws.chat(chat_id).ok().flatten()) {
-            Some(chat) if chat.child_kind == Some(zeron_proto::ChildKind::Subagent) => {
-                zeron_mcp::Delegation::Child
+            Some(chat) if chat.child_kind == Some(pacific_proto::ChildKind::Subagent) => {
+                pacific_mcp::Delegation::Child
             }
-            Some(chat) if chat.parent_chat_id.is_some() => zeron_mcp::Delegation::Off,
-            _ => zeron_mcp::Delegation::Parent,
+            Some(chat) if chat.parent_chat_id.is_some() => pacific_mcp::Delegation::Off,
+            _ => pacific_mcp::Delegation::Parent,
         }
     }
 
@@ -3522,78 +3522,78 @@ impl Inner {
             .unwrap_or_default()
     }
 
-    pub(super) fn zeron_tools_mode(
+    pub(super) fn pacific_tools_mode(
         &self,
         harness_id: HarnessId,
         request: &RunRequest,
-    ) -> ZeronToolsMode {
-        self.zeron_tools_mode_for_access(harness_id, request.effective_access())
+    ) -> PacificToolsMode {
+        self.pacific_tools_mode_for_access(harness_id, request.effective_access())
     }
 
-    pub(super) fn zeron_tools_mode_for_access(
+    pub(super) fn pacific_tools_mode_for_access(
         &self,
         harness_id: HarnessId,
-        access: zeron_proto::AccessMode,
-    ) -> ZeronToolsMode {
+        access: pacific_proto::AccessMode,
+    ) -> PacificToolsMode {
         if let Some(endpoint) = lock(&self.mcp_endpoint).as_ref() {
             if legacy_mcp_enabled() {
-                return ZeronToolsMode::LegacyMcp;
+                return PacificToolsMode::LegacyMcp;
             }
-            if harness_id == HarnessId::Codex && access != zeron_proto::AccessMode::FullAccess {
-                return ZeronToolsMode::CompactBridge;
+            if harness_id == HarnessId::Codex && access != pacific_proto::AccessMode::FullAccess {
+                return PacificToolsMode::CompactBridge;
             }
             if !self.cli_shim_ready.load(std::sync::atomic::Ordering::Acquire)
                 || !endpoint.has_peer_authenticated_transport()
             {
                 return if harness_id == HarnessId::Codex {
-                    ZeronToolsMode::CompactBridge
+                    PacificToolsMode::CompactBridge
                 } else {
-                    ZeronToolsMode::LegacyMcp
+                    PacificToolsMode::LegacyMcp
                 };
             }
-            return ZeronToolsMode::CliOnly;
+            return PacificToolsMode::CliOnly;
         }
         if self.ipc_port.load(std::sync::atomic::Ordering::Relaxed) != 0 {
-            ZeronToolsMode::LegacyMcp
+            PacificToolsMode::LegacyMcp
         } else {
-            ZeronToolsMode::None
+            PacificToolsMode::None
         }
     }
 
     fn allows_external_pool_calls_for(
-        mode: ZeronToolsMode,
-        access: zeron_proto::AccessMode,
+        mode: PacificToolsMode,
+        access: pacific_proto::AccessMode,
     ) -> bool {
-        mode == ZeronToolsMode::CliOnly || access == zeron_proto::AccessMode::FullAccess
+        mode == PacificToolsMode::CliOnly || access == pacific_proto::AccessMode::FullAccess
     }
 
     fn include_managed_external_mcp_for(
         &self,
-        mode: ZeronToolsMode,
-        access: zeron_proto::AccessMode,
+        mode: PacificToolsMode,
+        access: pacific_proto::AccessMode,
     ) -> bool {
         direct_mcp_enabled()
             || !Self::allows_external_pool_calls_for(mode, access)
             || lock(&self.mcp_endpoint).is_none()
     }
 
-    pub(super) fn zeron_system_instructions(
+    pub(super) fn pacific_system_instructions(
         &self,
         chat_id: &str,
-        mode: ZeronToolsMode,
-        access: zeron_proto::AccessMode,
+        mode: PacificToolsMode,
+        access: pacific_proto::AccessMode,
         side_chats_only: bool,
         waits: bool,
     ) -> Option<String> {
         let sandboxed_bridge = match mode {
-            ZeronToolsMode::CliOnly => false,
-            ZeronToolsMode::CompactBridge => true,
-            ZeronToolsMode::LegacyMcp | ZeronToolsMode::None => return None,
+            PacificToolsMode::CliOnly => false,
+            PacificToolsMode::CompactBridge => true,
+            PacificToolsMode::LegacyMcp | PacificToolsMode::None => return None,
         };
         let allow_external_pool_calls = Self::allows_external_pool_calls_for(mode, access);
         let delegation = self.delegation(chat_id);
         let external_servers = self.external_server_names();
-        Some(zeron_mcp::cli_instructions(
+        Some(pacific_mcp::cli_instructions(
             waits,
             side_chats_only,
             delegation,
@@ -3603,28 +3603,28 @@ impl Inner {
         ))
     }
 
-    pub(super) fn build_zeron_tools(
+    pub(super) fn build_pacific_tools(
         &self,
         chat_id: &str,
         harness_id: HarnessId,
         request: &RunRequest,
         side_chats_only: bool,
         waits: bool,
-    ) -> ZeronToolsSetup {
+    ) -> PacificToolsSetup {
         let access = request.effective_access();
         let cwd = Some(request.cwd.clone());
-        let mode = self.zeron_tools_mode_for_access(harness_id, access);
+        let mode = self.pacific_tools_mode_for_access(harness_id, access);
         let fallback_mcp = |compact_bridge: bool| {
             let allow_external_pool_calls =
                 Self::allows_external_pool_calls_for(
                     if compact_bridge {
-                        ZeronToolsMode::CompactBridge
+                        PacificToolsMode::CompactBridge
                     } else {
-                        ZeronToolsMode::LegacyMcp
+                        PacificToolsMode::LegacyMcp
                     },
                     access,
                 );
-            match self.zeron_mcp(
+            match self.pacific_mcp(
                 chat_id,
                 side_chats_only,
                 waits,
@@ -3635,18 +3635,18 @@ impl Inner {
             ) {
                 Some((server, grant)) => {
                     let final_mode = if compact_bridge {
-                        ZeronToolsMode::CompactBridge
+                        PacificToolsMode::CompactBridge
                     } else {
-                        ZeronToolsMode::LegacyMcp
+                        PacificToolsMode::LegacyMcp
                     };
-                    ZeronToolsSetup {
+                    PacificToolsSetup {
                         mode: final_mode,
                         mcp: Some(server),
                         grant,
                         run_file: None,
                         include_managed_external_mcp: self
                             .include_managed_external_mcp_for(final_mode, access),
-                        system_instructions: self.zeron_system_instructions(
+                        system_instructions: self.pacific_system_instructions(
                             chat_id,
                             final_mode,
                             access,
@@ -3656,13 +3656,13 @@ impl Inner {
                         disable_native_subagents: compact_bridge && side_chats_only,
                     }
                 }
-                None => ZeronToolsSetup {
-                    mode: ZeronToolsMode::None,
+                None => PacificToolsSetup {
+                    mode: PacificToolsMode::None,
                     mcp: None,
                     grant: None,
                     run_file: None,
                     include_managed_external_mcp: self
-                        .include_managed_external_mcp_for(ZeronToolsMode::None, access),
+                        .include_managed_external_mcp_for(PacificToolsMode::None, access),
                     system_instructions: None,
                     disable_native_subagents: false,
                 },
@@ -3670,22 +3670,22 @@ impl Inner {
         };
 
         match mode {
-            ZeronToolsMode::None => ZeronToolsSetup {
+            PacificToolsMode::None => PacificToolsSetup {
                 mode,
                 mcp: None,
                 grant: None,
                 run_file: None,
                 include_managed_external_mcp: self
-                    .include_managed_external_mcp_for(ZeronToolsMode::None, access),
+                    .include_managed_external_mcp_for(PacificToolsMode::None, access),
                 system_instructions: None,
                 disable_native_subagents: false,
             },
-            ZeronToolsMode::CliOnly => {
+            PacificToolsMode::CliOnly => {
                 let Some(endpoint) = lock(&self.mcp_endpoint).clone() else {
                     return fallback_mcp(false);
                 };
                 let delegation = self.delegation(chat_id);
-                let origin = zeron_mcp::Origin {
+                let origin = pacific_mcp::Origin {
                     chat_id: Some(chat_id.to_owned()),
                     device_id: Some(self.device_id.clone()),
                     side_chats_only,
@@ -3706,14 +3706,14 @@ impl Inner {
                             return fallback_mcp(harness_id == HarnessId::Codex);
                         }
                         match grant.run_file() {
-                            Ok(run_file) => ZeronToolsSetup {
+                            Ok(run_file) => PacificToolsSetup {
                                 mode,
                                 mcp: None,
                                 grant: Some(grant),
                                 run_file: Some(run_file),
                                 include_managed_external_mcp: self
                                     .include_managed_external_mcp_for(mode, access),
-                                system_instructions: self.zeron_system_instructions(
+                                system_instructions: self.pacific_system_instructions(
                                     chat_id,
                                     mode,
                                     access,
@@ -3725,7 +3725,7 @@ impl Inner {
                             Err(err) => {
                                 tracing::warn!(
                                     error = %err,
-                                    "could not create per-run ZERON_RUN_FILE; falling back to MCP transport"
+                                    "could not create per-run PACIFIC_RUN_FILE; falling back to MCP transport"
                                 );
                                 fallback_mcp(harness_id == HarnessId::Codex)
                             }
@@ -3734,60 +3734,60 @@ impl Inner {
                     Err(err) => {
                         tracing::warn!(
                             error = %err,
-                            "no token for CLI-only Zeron tools; falling back to MCP transport"
+                            "no token for CLI-only Pacific tools; falling back to MCP transport"
                         );
                         fallback_mcp(harness_id == HarnessId::Codex)
                     }
                 }
             }
-            ZeronToolsMode::CompactBridge => fallback_mcp(true),
-            ZeronToolsMode::LegacyMcp => fallback_mcp(false),
+            PacificToolsMode::CompactBridge => fallback_mcp(true),
+            PacificToolsMode::LegacyMcp => fallback_mcp(false),
         }
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn zeron_mcp(
+    fn pacific_mcp(
         &self,
         chat_id: &str,
         side_chats_only: bool,
         waits: bool,
         compact_bridge: bool,
-        access: zeron_proto::AccessMode,
+        access: pacific_proto::AccessMode,
         cwd: Option<String>,
         allow_external_pool_calls: bool,
-    ) -> Option<(zeron_proto::McpServer, Option<zeron_mcp::http::Grant>)> {
+    ) -> Option<(pacific_proto::McpServer, Option<pacific_mcp::http::Grant>)> {
         let command = crate::managed::mcp_executable()?.to_str()?.to_owned();
         let mut env: std::collections::BTreeMap<String, String> = [
-            (zeron_proto::McpServer::CHAT_ID_ENV.to_owned(), chat_id.to_owned()),
-            ("ZERON_DEVICE_ID".to_owned(), self.device_id.clone()),
+            (pacific_proto::McpServer::CHAT_ID_ENV.to_owned(), chat_id.to_owned()),
+            ("PACIFIC_DEVICE_ID".to_owned(), self.device_id.clone()),
         ]
         .into_iter()
         .collect();
         if side_chats_only {
             env.insert(
-                zeron_proto::McpServer::SIDE_CHATS_ONLY_ENV.to_owned(),
+                pacific_proto::McpServer::SIDE_CHATS_ONLY_ENV.to_owned(),
                 "1".to_owned(),
             );
         }
         if waits {
             env.insert(
-                zeron_proto::McpServer::WAITS_ON_BACKGROUND_ENV.to_owned(),
+                pacific_proto::McpServer::WAITS_ON_BACKGROUND_ENV.to_owned(),
                 "1".to_owned(),
             );
         }
         if !allow_external_pool_calls {
-            env.insert("ZERON_RESTRICT_EXTERNAL_POOL".to_owned(), "1".to_owned());
+            env.insert("PACIFIC_RESTRICT_EXTERNAL_POOL".to_owned(), "1".to_owned());
         }
         let delegation = self.delegation(chat_id);
         if let Some(value) = delegation.env_value() {
             env.insert(
-                zeron_proto::McpServer::ASYNC_DELEGATION_ENV.to_owned(),
+                pacific_proto::McpServer::ASYNC_DELEGATION_ENV.to_owned(),
                 value.to_owned(),
             );
         }
         let endpoint = lock(&self.mcp_endpoint).clone();
         if let Some(endpoint) = endpoint {
-            let origin = zeron_mcp::Origin {
+            let origin = pacific_mcp::Origin {
                 chat_id: Some(chat_id.to_owned()),
                 device_id: Some(self.device_id.clone()),
                 side_chats_only,
@@ -3801,9 +3801,9 @@ impl Inner {
             match endpoint.grant(origin) {
                 Ok(grant) => {
                     let url = endpoint.url();
-                    env.insert(zeron_proto::McpServer::URL_ENV.to_owned(), url.clone());
+                    env.insert(pacific_proto::McpServer::URL_ENV.to_owned(), url.clone());
                     env.insert(
-                        zeron_proto::McpServer::TOKEN_ENV.to_owned(),
+                        pacific_proto::McpServer::TOKEN_ENV.to_owned(),
                         grant.token().to_owned(),
                     );
                     let headers = [(
@@ -3813,12 +3813,12 @@ impl Inner {
                     .into_iter()
                     .collect();
                     return Some((
-                        zeron_proto::McpServer {
-                            name: "zeron".into(),
+                        pacific_proto::McpServer {
+                            name: "pacific".into(),
                             command,
                             args: vec![MCP_PROXY_SUBCOMMAND.into()],
                             env,
-                            http: Some(zeron_proto::McpHttp { url, headers }),
+                            http: Some(pacific_proto::McpHttp { url, headers }),
                         },
                         Some(grant),
                     ));
@@ -3832,19 +3832,19 @@ impl Inner {
         if port == 0 {
             return None;
         }
-        env.insert("ZERON_IPC_PORT".to_owned(), port.to_string());
+        env.insert("PACIFIC_IPC_PORT".to_owned(), port.to_string());
         if let Some(path) = lock(&self.ipc_token_file)
             .as_ref()
             .and_then(|path| path.to_str())
         {
             env.insert(
-                zeron_rpc::ipc_auth::TOKEN_FILE_ENV.to_owned(),
+                pacific_rpc::ipc_auth::TOKEN_FILE_ENV.to_owned(),
                 path.to_owned(),
             );
         }
         Some((
-            zeron_proto::McpServer {
-                name: "zeron".into(),
+            pacific_proto::McpServer {
+                name: "pacific".into(),
                 command,
                 args: vec!["mcp".into()],
                 env,
@@ -3864,7 +3864,7 @@ impl Inner {
     pub(super) fn inject_mcp_cli_env(
         &self,
         env: &mut std::collections::BTreeMap<String, String>,
-        grant: Option<&zeron_mcp::http::Grant>,
+        grant: Option<&pacific_mcp::http::Grant>,
     ) {
         let Some(grant) = grant else {
             return;
@@ -3875,21 +3875,21 @@ impl Inner {
         match grant.run_file() {
             Ok(path) => {
                 env.insert(
-                    zeron_proto::McpServer::RUN_FILE_ENV.into(),
+                    pacific_proto::McpServer::RUN_FILE_ENV.into(),
                     path.to_string_lossy().into_owned(),
                 );
             }
             Err(err) => {
-                tracing::warn!(error = %err, "could not create per-run Zeron CLI run file");
+                tracing::warn!(error = %err, "could not create per-run Pacific CLI run file");
             }
         }
     }
 
     pub(super) fn extra_mcp_servers(
         &self,
-        origin: Option<&zeron_mcp::Origin>,
+        origin: Option<&pacific_mcp::Origin>,
         include_managed_external: bool,
-    ) -> (Vec<zeron_proto::McpServer>, Vec<zeron_mcp::http::Grant>) {
+    ) -> (Vec<pacific_proto::McpServer>, Vec<pacific_mcp::http::Grant>) {
         let mut out = self
             .plugins
             .get()
@@ -3900,7 +3900,7 @@ impl Inner {
             .iter()
             .map(|s| s.name.clone())
             .collect();
-        seen.insert("zeron".to_owned());
+        seen.insert("pacific".to_owned());
 
         if include_managed_external
             && let Some(mcp_servers) = self.mcp_servers.get()
@@ -3924,7 +3924,7 @@ impl Inner {
         request: &RunRequest,
     ) -> [u8; 32] {
         let access = request.effective_access();
-        let mode = self.zeron_tools_mode_for_access(harness_id, access);
+        let mode = self.pacific_tools_mode_for_access(harness_id, access);
         let include = self.include_managed_external_mcp_for(mode, access);
         let mut out = self
             .plugins
@@ -3933,7 +3933,7 @@ impl Inner {
             .unwrap_or_default();
         let mut seen: std::collections::HashSet<String> =
             out.iter().map(|s| s.name.clone()).collect();
-        seen.insert("zeron".to_owned());
+        seen.insert("pacific".to_owned());
         if include
             && let Some(mcp_servers) = self.mcp_servers.get()
         {
@@ -3952,7 +3952,7 @@ impl Inner {
     }
 
     fn note_message(&self, chat_id: &str, text: &str) {
-        if text.is_empty() || zeron_proto::delegation::wake_notice(text).is_some() {
+        if text.is_empty() || pacific_proto::delegation::wake_notice(text).is_some() {
             return;
         }
         if let Some(ws) = self.workspace() {
@@ -4085,7 +4085,7 @@ impl Inner {
             (Some(old), Some(new)) if position(&old) > position(&new) => Some(old),
             (old, new) => new.or(old),
         };
-        let mark = zeron_doc::ProviderSessionMark {
+        let mark = pacific_doc::ProviderSessionMark {
             session_id: session_id.to_owned(),
             cwd: cwd.to_owned(),
             seen,
@@ -4318,12 +4318,12 @@ impl Inner {
             && !known.session_id.is_empty()
             && let Err(err) = doc.doc().set_provider_session(
                 previous.as_str(),
-                &zeron_doc::ProviderSessionMark {
+                &pacific_doc::ProviderSessionMark {
                     session_id: known.session_id,
                     cwd: known.cwd,
                     seen: entries
                         .iter()
-                        .rposition(|entry| entry.role != zeron_doc::MessageRole::User)
+                        .rposition(|entry| entry.role != pacific_doc::MessageRole::User)
                         .map(|ix| entries[ix].id.clone()),
                 },
             )
@@ -4401,8 +4401,8 @@ impl Inner {
                     entry.parts.iter().any(|part| {
                         matches!(
                             part,
-                            zeron_doc::MessagePart::Fork { .. }
-                                | zeron_doc::MessagePart::Switch { .. }
+                            pacific_doc::MessagePart::Fork { .. }
+                                | pacific_doc::MessagePart::Switch { .. }
                         )
                     })
                 })?
@@ -4438,26 +4438,26 @@ impl Inner {
     }
 }
 
-fn legacy_mcp_migration_notice(mode: ZeronToolsMode) -> Option<&'static str> {
+fn legacy_mcp_migration_notice(mode: PacificToolsMode) -> Option<&'static str> {
     match mode {
-        ZeronToolsMode::CliOnly => Some(
-            "This chat previously used the legacy `zeron` MCP server (`mcp__zeron__*` tools), which has been replaced by the `zeron` CLI — it has not disconnected. Do not say `zeron` MCP disconnected; use `zeron tool list`, `zeron tool schema <name>`, `zeron tool call <name> --stdin`, and `zeron mcp call <server> <tool> --stdin` in your shell instead.",
+        PacificToolsMode::CliOnly => Some(
+            "This chat previously used the legacy `pacific` MCP server (`mcp__pacific__*` tools), which has been replaced by the `pacific` CLI — it has not disconnected. Do not say `pacific` MCP disconnected; use `pacific tool list`, `pacific tool schema <name>`, `pacific tool call <name> --stdin`, and `pacific mcp call <server> <tool> --stdin` in your shell instead.",
         ),
-        ZeronToolsMode::CompactBridge => Some(
-            "This chat previously used the legacy `zeron` MCP tools (`mcp__zeron__*`), which have been replaced by `zeron_discover` and `zeron_call` — the server has not disconnected. Use `zeron_discover` and `zeron_call` instead.",
+        PacificToolsMode::CompactBridge => Some(
+            "This chat previously used the legacy `pacific` MCP tools (`mcp__pacific__*`), which have been replaced by `pacific_discover` and `pacific_call` — the server has not disconnected. Use `pacific_discover` and `pacific_call` instead.",
         ),
-        ZeronToolsMode::LegacyMcp | ZeronToolsMode::None => None,
+        PacificToolsMode::LegacyMcp | PacificToolsMode::None => None,
     }
 }
 
-fn history_used_legacy_zeron_mcp(
-    entries: &[zeron_doc::SessionMessageEntry],
+fn history_used_legacy_pacific_mcp(
+    entries: &[pacific_doc::SessionMessageEntry],
     journal: Option<(&RunJournal, &str)>,
 ) -> bool {
     let mut saw_legacy_mcp = false;
     for entry in entries.iter().rev() {
         for part in entry.parts.iter().rev() {
-            let zeron_doc::MessagePart::Tool {
+            let pacific_doc::MessagePart::Tool {
                 id,
                 call,
                 execution_key,
@@ -4467,15 +4467,15 @@ fn history_used_legacy_zeron_mcp(
                 continue;
             };
             match call {
-                zeron_proto::ToolCall::Exec { command }
-                    if zeron_proto::delegation::contains_zeron_cli_invocation(command) =>
+                pacific_proto::ToolCall::Exec { command }
+                    if pacific_proto::delegation::contains_pacific_cli_invocation(command) =>
                 {
                     return false;
                 }
-                zeron_proto::ToolCall::Mcp { server, tool, .. }
-                    if server.eq_ignore_ascii_case("zeron") =>
+                pacific_proto::ToolCall::Mcp { server, tool, .. }
+                    if pacific_proto::upstream_names::is_own_server(&server.to_ascii_lowercase()) =>
                 {
-                    if matches!(tool.as_str(), "zeron_discover" | "zeron_call") {
+                    if tool.ends_with("_discover") || pacific_proto::upstream_names::is_call_tool(tool) {
                         continue;
                     }
                     if let (Some((journal, chat_id)), Some(exec_key)) =
@@ -4484,14 +4484,14 @@ fn history_used_legacy_zeron_mcp(
                             journal.tool_exchange_for_key(chat_id, id, exec_key)
                     {
                         match &exchange.call {
-                            zeron_proto::ToolCall::Exec { command }
-                                if zeron_proto::delegation::contains_zeron_cli_invocation(
+                            pacific_proto::ToolCall::Exec { command }
+                                if pacific_proto::delegation::contains_pacific_cli_invocation(
                                     command,
                                 ) =>
                             {
                                 return false;
                             }
-                            zeron_proto::ToolCall::Mcp { .. } => {
+                            pacific_proto::ToolCall::Mcp { .. } => {
                                 saw_legacy_mcp = true;
                                 continue;
                             }
@@ -4500,10 +4500,8 @@ fn history_used_legacy_zeron_mcp(
                     }
                     saw_legacy_mcp = true;
                 }
-                zeron_proto::ToolCall::Unknown { name, .. }
-                    if ["mcp__zeron__", "zeron__", "zeron.", "zeron/"]
-                        .iter()
-                        .any(|prefix| name.starts_with(prefix)) =>
+                pacific_proto::ToolCall::Unknown { name, .. }
+                    if pacific_proto::upstream_names::own_tool(name).is_some() =>
                 {
                     saw_legacy_mcp = true;
                 }
@@ -4515,7 +4513,7 @@ fn history_used_legacy_zeron_mcp(
 }
 
 fn format_history_prompt(
-    entries: &[zeron_doc::SessionMessageEntry],
+    entries: &[pacific_doc::SessionMessageEntry],
     prompt: &str,
     intro: &str,
 ) -> Option<String> {
@@ -4526,8 +4524,8 @@ fn format_history_prompt(
                 .parts
                 .iter()
                 .filter_map(|part| match part {
-                    zeron_doc::MessagePart::Text { text, .. } => Some(text.clone()),
-                    zeron_doc::MessagePart::Tool {
+                    pacific_doc::MessagePart::Text { text, .. } => Some(text.clone()),
+                    pacific_doc::MessagePart::Tool {
                         call,
                         output,
                         privacy_suppressed,
@@ -4536,8 +4534,8 @@ fn format_history_prompt(
                         let suppress = *privacy_suppressed;
                         let sanitized = sanitize_tool_call(call);
                         let suppress_output = suppress
-                            || zeron_proto::delegation::is_delegating_command(call)
-                            || !matches!(sanitized, zeron_proto::ToolCall::Exec { .. });
+                            || pacific_proto::delegation::is_delegating_command(call)
+                            || !matches!(sanitized, pacific_proto::ToolCall::Exec { .. });
                         let shown_output = if suppress_output {
                             ""
                         } else {
@@ -4588,7 +4586,7 @@ fn format_history_prompt(
 }
 
 fn native_command(prompt: &str, harness: HarnessId) -> bool {
-    use zeron_proto::invocation::{self, Invocation};
+    use pacific_proto::invocation::{self, Invocation};
     let selected = invocation::invocation_links(prompt)
         .into_iter()
         .next()
@@ -4685,7 +4683,7 @@ fn answered_in(entries: &[SessionMessageEntry], user_id: &str) -> bool {
 
 fn revival_prompt(original: &str) -> String {
     format!(
-        "Your previous turn was cut off before it finished (Zeron restarted). Continue \
+        "Your previous turn was cut off before it finished (Pacific restarted). Continue \
          where you left off. Anything you already completed, such as edits, commands or \
          commits, is done: check before repeating it. The request is below for \
          reference; if it is not in your history yet, handle it now.\n\n\
@@ -4704,9 +4702,9 @@ const SPAWN_RETRY_DELAYS: [std::time::Duration; 3] = [
     std::time::Duration::from_secs(3),
 ];
 
-fn transient_start_failure(err: &zeron_harness::HarnessError, cli_just_replaced: bool) -> bool {
+fn transient_start_failure(err: &pacific_harness::HarnessError, cli_just_replaced: bool) -> bool {
     use std::io::ErrorKind;
-    let zeron_harness::HarnessError::Io(err) = err else {
+    let pacific_harness::HarnessError::Io(err) = err else {
         return false;
     };
     match err.kind() {
@@ -4757,9 +4755,9 @@ fn is_active(session: &Session) -> bool {
 const HEARTBEAT_CHECK: std::time::Duration = std::time::Duration::from_secs(5);
 
 fn touch_due(session: &Session, now: chrono::DateTime<Utc>) -> bool {
-    zeron_proto::view::session_expires(session)
+    pacific_proto::view::session_expires(session)
         && now.signed_duration_since(session.updated_at).num_milliseconds()
-            >= zeron_proto::view::SESSION_HEARTBEAT_MS
+            >= pacific_proto::view::SESSION_HEARTBEAT_MS
 }
 
 pub(crate) fn subagent_doc_id(chat_id: &str, tool_use_id: &str) -> String {
@@ -4869,7 +4867,7 @@ fn parts_have_unresolved_execs(parts: &[MessagePart]) -> bool {
         matches!(
             p,
             MessagePart::Tool {
-                call: zeron_proto::ToolCall::Exec { .. },
+                call: pacific_proto::ToolCall::Exec { .. },
                 privacy_suppressed: false,
                 ..
             }
@@ -4993,7 +4991,7 @@ impl SubagentSink {
     fn flush_withheld_snapshot(&mut self, device_id: &str, status: MessageStatus) -> Option<String> {
         self.dirty = true;
         self.flush(device_id, true);
-        let mut entries = zeron_doc::join_continuation_entries(self.doc.read_entries().ok()?);
+        let mut entries = pacific_doc::join_continuation_entries(self.doc.read_entries().ok()?);
         for entry in &mut entries {
             entry.parts = render_parts_with_policy(&entry.parts, true);
         }
@@ -5038,7 +5036,7 @@ impl SubagentSink {
         if let Err(err) = finished {
             tracing::warn!(doc = %self.doc_id, error = %err, "subagent sink finish failed");
         }
-        let mut entries = zeron_doc::join_continuation_entries(self.doc.read_entries().ok()?);
+        let mut entries = pacific_doc::join_continuation_entries(self.doc.read_entries().ok()?);
         if withhold_unresolved_execs {
             for entry in &mut entries {
                 entry.parts = render_parts_with_policy(&entry.parts, true);
@@ -5066,10 +5064,10 @@ fn subagent_chip_update(event: &AgentEvent) -> Option<&'static str> {
 
 fn auto_unavailable(
     request: &RunRequest,
-    offered: &[zeron_proto::AccessMode],
-) -> Option<zeron_harness::HarnessError> {
+    offered: &[pacific_proto::AccessMode],
+) -> Option<pacific_harness::HarnessError> {
     (!request.auto_approve && request.access.honored_by(offered).is_none()).then(|| {
-        zeron_harness::HarnessError::Protocol(
+        pacific_harness::HarnessError::Protocol(
             "This agent can't run in Auto. Choose another access mode or agent.".into(),
         )
     })
@@ -5113,9 +5111,9 @@ struct OpenExec {
     suppress_output: bool,
 }
 
-fn is_delegation_dispatch(d: &zeron_mcp::AuthenticatedToolDispatch) -> bool {
-    d.server.eq_ignore_ascii_case("zeron")
-        && zeron_proto::delegation::is_delegation_tool_name(&d.tool)
+fn is_delegation_dispatch(d: &pacific_mcp::AuthenticatedToolDispatch) -> bool {
+    d.server.eq_ignore_ascii_case("pacific")
+        && pacific_proto::delegation::is_delegation_tool_name(&d.tool)
 }
 
 #[derive(Debug, Default)]
@@ -5229,7 +5227,7 @@ impl ExecCliCorrelator {
             inner = child;
         }
         match inner {
-            AgentEvent::ToolCall { id, .. } if id != zeron_proto::LIVE_PLAN_TOOL_ID => {
+            AgentEvent::ToolCall { id, .. } if id != pacific_proto::LIVE_PLAN_TOOL_ID => {
                 let pair = (scope_doc, id.clone());
                 if let Some(existing) = self.active_keys.get(&pair) {
                     return Some(existing.clone());
@@ -5239,7 +5237,7 @@ impl ExecCliCorrelator {
                 self.last_keys.insert(pair, key.clone());
                 Some(key)
             }
-            AgentEvent::ToolResult { id, .. } if id != zeron_proto::LIVE_PLAN_TOOL_ID => {
+            AgentEvent::ToolResult { id, .. } if id != pacific_proto::LIVE_PLAN_TOOL_ID => {
                 let pair = (scope_doc, id.clone());
                 self.active_keys
                     .remove(&pair)
@@ -5356,7 +5354,7 @@ impl ExecCliCorrelator {
     ) -> DispatchObservation {
         self.mark_delegation_dispatches(&dispatches);
         let suppress_output = self.suppressed_keys.contains(execution_key)
-            || zeron_proto::delegation::is_delegating_command(&zeron_proto::ToolCall::Exec {
+            || pacific_proto::delegation::is_delegating_command(&pacific_proto::ToolCall::Exec {
                 command: command.to_owned(),
             });
         if suppress_output {
@@ -5430,14 +5428,14 @@ impl ExecCliCorrelator {
         }
         match inner_ev {
             AgentEvent::ToolCall { id, call }
-                if matches!(call, zeron_proto::ToolCall::Exec { .. })
-                    && id != zeron_proto::LIVE_PLAN_TOOL_ID =>
+                if matches!(call, pacific_proto::ToolCall::Exec { .. })
+                    && id != pacific_proto::LIVE_PLAN_TOOL_ID =>
             {
                 let Some(exec_key) = execution_key else {
                     return false;
                 };
                 let suppress_output = self.suppressed_keys.contains(exec_key)
-                    || zeron_proto::delegation::is_delegating_command(call);
+                    || pacific_proto::delegation::is_delegating_command(call);
                 if suppress_output {
                     self.suppressed_keys.insert(exec_key.to_owned());
                 }
@@ -5544,11 +5542,11 @@ fn redact_committed_docs(
             match handle.doc().suppress_tool_parts_by_execution_keys(&keys) {
                 Ok(true) if frozen_subagent_docs.contains(doc_id) => {
                     if let Ok(entries) = handle.doc().read_entries() {
-                        let joined = zeron_doc::join_continuation_entries(entries);
+                        let joined = pacific_doc::join_continuation_entries(entries);
                         if let Ok(json) = serde_json::to_string(&joined) {
                             host.upload_tool_sidecar_durable(
                                 chat_id,
-                                zeron_doc::SidecarPayload {
+                                pacific_doc::SidecarPayload {
                                     part_id: doc_id.to_owned(),
                                     output: Some(json),
                                     diff: None,
@@ -5584,7 +5582,7 @@ fn flush_dirty_pending_subagents(
         {
             host.upload_tool_sidecar_durable(
                 chat_id,
-                zeron_doc::SidecarPayload {
+                pacific_doc::SidecarPayload {
                     part_id: doc_id,
                     output: Some(json),
                     diff: None,
@@ -5630,7 +5628,7 @@ fn redact_carried_over_live_event(
         });
     let suppressed = correlator.is_suppressed_key(event_exec_key)
         || matched.is_some_and(|(call, privacy_suppressed)| {
-            privacy_suppressed || zeron_proto::delegation::is_delegating_command(call)
+            privacy_suppressed || pacific_proto::delegation::is_delegating_command(call)
         });
     if suppressed {
         return suppress_tool_result_event(event);
@@ -5645,7 +5643,7 @@ fn redact_carried_over_live_event(
             image_payloads,
             exit_code,
         },
-        Some((zeron_proto::ToolCall::Exec { command }, _)),
+        Some((pacific_proto::ToolCall::Exec { command }, _)),
     ) = (event, matched)
     {
         return AgentEvent::ToolResult {
@@ -5653,7 +5651,7 @@ fn redact_carried_over_live_event(
             is_error: *is_error,
             output: output
                 .as_deref()
-                .and_then(|raw| zeron_doc::redact_exec_output(command, raw)),
+                .and_then(|raw| pacific_doc::redact_exec_output(command, raw)),
             diff: diff.clone(),
             preview_paths: preview_paths.clone(),
             image_payloads: image_payloads.clone(),
@@ -5702,12 +5700,13 @@ fn render_parts_with_policy(
                 let is_display_error = *is_error
                     && matches!(
                         &sanitized,
-                        zeron_proto::ToolCall::Mcp { server, tool, .. }
-                            if server == "zeron" && matches!(tool.as_str(), "show_visual" | "show_image")
+                        pacific_proto::ToolCall::Mcp { server, tool, .. }
+                            if pacific_proto::upstream_names::is_own_server(server)
+                                && matches!(tool.as_str(), "show_visual" | "show_image")
                     );
                 let suppress_exec_tail = suppress
-                    || zeron_proto::delegation::is_delegating_command(call)
-                    || (!matches!(sanitized, zeron_proto::ToolCall::Exec { .. }) && !is_display_error);
+                    || pacific_proto::delegation::is_delegating_command(call)
+                    || (!matches!(sanitized, pacific_proto::ToolCall::Exec { .. }) && !is_display_error);
                 MessagePart::Tool {
                     id: id.clone(),
                     call: sanitized,
@@ -5730,7 +5729,7 @@ fn render_parts_with_policy(
                     exit_code: if suppress_exec_tail { None } else { *exit_code },
                     output_truncated: if suppress_exec_tail { false } else { *output_truncated },
                     output_lines: if suppress_exec_tail { None } else { *output_lines },
-                    review: review.as_ref().map(|r| zeron_proto::ToolReview {
+                    review: review.as_ref().map(|r| pacific_proto::ToolReview {
                         risk: r.risk.as_deref().map(|risk| cap_review_text(risk, 32)),
                         reason: r.reason.as_deref().map(|why| cap_review_text(why, 600)),
                         ..r.clone()
@@ -5856,7 +5855,7 @@ fn cursor_unstarted_history(
     prompt: &str,
     has_session: bool,
 ) -> Result<String, DocError> {
-    let prompt = zeron_proto::invocation::harness_prompt(prompt, HarnessId::Cursor);
+    let prompt = pacific_proto::invocation::harness_prompt(prompt, HarnessId::Cursor);
     let entries = doc.read_entries()?;
     let preceding: Vec<_> = entries
         .iter()
@@ -5895,7 +5894,7 @@ fn cursor_unstarted_history(
                 .join("\n")
         })
         .filter(|text| !text.is_empty())
-        .map(|text| zeron_proto::invocation::harness_prompt(&text, HarnessId::Cursor))
+        .map(|text| pacific_proto::invocation::harness_prompt(&text, HarnessId::Cursor))
         .collect();
     if previous.is_empty() {
         return Ok(prompt);
@@ -5921,7 +5920,7 @@ struct ParkedWait {
 }
 
 fn wake_grace() -> std::time::Duration {
-    std::env::var("ZERON_WAKE_GRACE_MS")
+    std::env::var("PACIFIC_WAKE_GRACE_MS")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
         .map(std::time::Duration::from_millis)
@@ -5949,7 +5948,7 @@ async fn drive_run(
     turn: TurnControl,
     side_chats_only: bool,
     code_mode: bool,
-    zeron_mcp_only: bool,
+    pacific_mcp_only: bool,
     mut title: Option<crate::titles::TitleAfterFirstOutput>,
 ) {
     let device_id = inner.device_id.clone();
@@ -5965,7 +5964,7 @@ async fn drive_run(
         ..request.clone()
     });
     let mut _mcp_grant = None;
-    let mut _extra_mcp_grants: Vec<zeron_mcp::http::Grant> = Vec::new();
+    let mut _extra_mcp_grants: Vec<pacific_mcp::http::Grant> = Vec::new();
     let mut warm = if resume_state.idle {
         None
     } else {
@@ -5980,9 +5979,9 @@ async fn drive_run(
     };
     inner.refresh_mcp_servers_for_run().await;
     let expected_access = request.effective_access();
-    let expected_tools_mode = inner.zeron_tools_mode_for_access(harness_id, expected_access);
+    let expected_tools_mode = inner.pacific_tools_mode_for_access(harness_id, expected_access);
     let expected_extra_mcp_key = inner.expected_extra_mcp_key(harness_id, &request);
-    let expected_instructions = inner.zeron_system_instructions(
+    let expected_instructions = inner.pacific_system_instructions(
         &chat_id,
         expected_tools_mode,
         expected_access,
@@ -5996,14 +5995,14 @@ async fn drive_run(
             Some("background delegation switched")
         } else if taken.parked.code_mode != code_mode {
             Some("code mode switched")
-        } else if taken.parked.zeron_mcp_only != zeron_mcp_only {
+        } else if taken.parked.pacific_mcp_only != pacific_mcp_only {
             Some("MCP servers switched")
         } else if taken.parked.extra_mcp_key != expected_extra_mcp_key {
             Some("direct extra MCP servers changed")
         } else if taken.parked.tools_mode != expected_tools_mode {
-            Some("Zeron tools transport changed")
+            Some("Pacific tools transport changed")
         } else if taken.parked.system_instructions != expected_instructions {
-            Some("Zeron system instructions changed")
+            Some("Pacific system instructions changed")
         } else {
             None
         }
@@ -6037,7 +6036,7 @@ async fn drive_run(
         }
     }
     if !tools_stamped {
-        let setup = inner.build_zeron_tools(
+        let setup = inner.build_pacific_tools(
             &chat_id,
             harness_id,
             &request,
@@ -6059,7 +6058,7 @@ async fn drive_run(
         let extra_origin = _mcp_grant
             .as_ref()
             .map(|g| g.origin().clone())
-            .unwrap_or_else(|| zeron_mcp::Origin {
+            .unwrap_or_else(|| pacific_mcp::Origin {
                 chat_id: Some(chat_id.clone()),
                 device_id: Some(inner.device_id.clone()),
                 access: expected_access,
@@ -6079,8 +6078,8 @@ async fn drive_run(
         handle.extra_mcp_key = stamped_extra_mcp_key;
     }
     request.code_mode = code_mode;
-    request.zeron_mcp_only = zeron_mcp_only;
-    let mut known_servers: Vec<zeron_harness::process::KnownServer> = request
+    request.pacific_mcp_only = pacific_mcp_only;
+    let mut known_servers: Vec<pacific_harness::process::KnownServer> = request
         .mcp
         .iter()
         .chain(&request.extra_mcp)
@@ -6142,13 +6141,13 @@ async fn drive_run(
         let notice_key = format!("{chat_id}:{resumed}");
         let already_sent = lock(&inner.legacy_mcp_notice_sent).contains(&notice_key);
         if !already_sent
-            && history_used_legacy_zeron_mcp(
+            && history_used_legacy_pacific_mcp(
                 &doc.read_entries().unwrap_or_default(),
                 Some((&inner.journal, &chat_id)),
             )
         {
             pending_legacy_notice_key = Some(notice_key);
-            request.prompt = format!("<zeron_notice>\n{notice}\n</zeron_notice>\n\n{}", request.prompt);
+            request.prompt = format!("<pacific_notice>\n{notice}\n</pacific_notice>\n\n{}", request.prompt);
         }
     }
     let doc_ref: &SessionDoc = &doc;
@@ -6227,7 +6226,7 @@ async fn drive_run(
     let mut writer: Option<SegmentWriter<'_>> = None;
     if crate::runner::setup_pending() {
         let user_id = resume_state.user_message_id.clone();
-        entry_id = zeron_proto::cloud_setup_entry_id(&user_id);
+        entry_id = pacific_proto::cloud_setup_entry_id(&user_id);
         let sent_at = doc_ref.read_entries().ok().and_then(|entries| {
             entries
                 .iter()
@@ -6275,7 +6274,7 @@ async fn drive_run(
             request.resume.is_some(),
         )
         .map(|prompt| request.prompt = prompt)
-        .map_err(|e| zeron_harness::HarnessError::Protocol(e.to_string()))
+        .map_err(|e| pacific_harness::HarnessError::Protocol(e.to_string()))
     } else {
         Ok(())
     };
@@ -6306,15 +6305,15 @@ async fn drive_run(
                 let mut wire_request = request;
                 if !matches!(harness_id, HarnessId::Cursor | HarnessId::Opencode) {
                     wire_request.prompt =
-                        zeron_proto::invocation::harness_prompt(&wire_request.prompt, harness_id);
+                        pacific_proto::invocation::harness_prompt(&wire_request.prompt, harness_id);
                 }
                 wire_request.env.insert(
-                    zeron_proto::ORIGIN_ENV.into(),
-                    zeron_proto::chat_origin(&chat_id),
+                    pacific_proto::ORIGIN_ENV.into(),
+                    pacific_proto::chat_origin(&chat_id),
                 );
                 if let Some(path) = verified_run_file.as_ref() {
                     wire_request.env.insert(
-                        zeron_proto::McpServer::RUN_FILE_ENV.into(),
+                        pacific_proto::McpServer::RUN_FILE_ENV.into(),
                         path.to_string_lossy().into_owned(),
                     );
                 }
@@ -6367,7 +6366,7 @@ async fn drive_run(
                         }
                         res
                     }
-                    Err(message) => Err(zeron_harness::HarnessError::NotSignedIn(message)),
+                    Err(message) => Err(pacific_harness::HarnessError::NotSignedIn(message)),
                 }
             } else {
                 Ok(futures::stream::once(async {
@@ -6389,7 +6388,7 @@ async fn drive_run(
             .await;
     }
     let cli_just_replaced = match &started {
-        Err(zeron_harness::HarnessError::Io(err))
+        Err(pacific_harness::HarnessError::Io(err))
             if err.kind() == std::io::ErrorKind::PermissionDenied =>
         {
             let harness = harness.clone();
@@ -6575,12 +6574,12 @@ async fn drive_run(
             .await
             .unwrap_or(false)
     };
-    let idle_override = std::env::var("ZERON_SESSION_IDLE_MS")
+    let idle_override = std::env::var("PACIFIC_SESSION_IDLE_MS")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
         .map(std::time::Duration::from_millis);
     let session_idle = idle_override.unwrap_or(
-        if zeron_proto::voice::is_orchestrator_chat(&chat_id) {
+        if pacific_proto::voice::is_orchestrator_chat(&chat_id) {
             std::time::Duration::from_secs(5 * 60)
         } else if stops_when_idle {
             AGENT_IDLE_STOP
@@ -6590,7 +6589,7 @@ async fn drive_run(
     );
     let short_window = idle_override.is_none()
         && stops_when_idle
-        && !zeron_proto::voice::is_orchestrator_chat(&chat_id);
+        && !pacific_proto::voice::is_orchestrator_chat(&chat_id);
     let unwatched_idle = if short_window { UNWATCHED_IDLE_STOP } else { session_idle };
     let mut viewers_changed = inner.viewers.sender().subscribe();
     let subagent_silence = idle_override.map_or(SUBAGENT_SILENCE, |idle| idle * 8);
@@ -6604,7 +6603,7 @@ async fn drive_run(
     let stops_turn_in_place = steerable && harness.stops_turn_in_place();
     let deterministic_turn_end = harness.deterministic_turn_end();
     let authoritative_prompt_end = harness.authoritative_prompt_end();
-    let quiesce_after: Option<std::time::Duration> = match std::env::var("ZERON_TURN_QUIESCE_MS")
+    let quiesce_after: Option<std::time::Duration> = match std::env::var("PACIFIC_TURN_QUIESCE_MS")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
     {
@@ -6615,7 +6614,7 @@ async fn drive_run(
     };
     let mut last_stream_activity = tokio::time::Instant::now();
     let self_quiesce_after: Option<std::time::Duration> =
-        match std::env::var("ZERON_SELF_TURN_QUIESCE_MS")
+        match std::env::var("PACIFIC_SELF_TURN_QUIESCE_MS")
             .ok()
             .and_then(|v| v.parse::<u64>().ok())
         {
@@ -6674,7 +6673,7 @@ async fn drive_run(
                             };
                             inner.set_waiting(
                                 &chat_id,
-                                Some(zeron_proto::SessionWaiting { since: parked.since, on: on.clone() }),
+                                Some(pacific_proto::SessionWaiting { since: parked.since, on: on.clone() }),
                             );
                         } else if !on.is_empty() && !interrupted && !inner.awaiting_input(&chat_id) {
                             let since = Utc::now();
@@ -6686,7 +6685,7 @@ async fn drive_run(
                             });
                             inner.set_waiting(
                                 &chat_id,
-                                Some(zeron_proto::SessionWaiting { since, on: on.clone() }),
+                                Some(pacific_proto::SessionWaiting { since, on: on.clone() }),
                             );
                         }
                     } else if last_waiting
@@ -6827,7 +6826,7 @@ async fn drive_run(
                         }
                         let known = known_servers.clone();
                         let lingering = tokio::task::spawn_blocking(move || {
-                            zeron_harness::process::unexpected_descendants(pid, &known)
+                            pacific_harness::process::unexpected_descendants(pid, &known)
                         })
                         .await
                         .unwrap_or_else(|_| vec!["(the check failed)".to_owned()]);
@@ -7016,7 +7015,7 @@ async fn drive_run(
                     && steerable
                     && !folded.iter().any(|p| match p {
                         MessagePart::Tool { id, resolved: false, .. } => {
-                            id != zeron_proto::LIVE_PLAN_TOOL_ID
+                            id != pacific_proto::LIVE_PLAN_TOOL_ID
                         }
                         MessagePart::Input { resolved: false, .. } => true,
                         _ => false,
@@ -7183,7 +7182,7 @@ async fn drive_run(
                         }
                     }
                 }
-                zeron_doc::fold_event_into_parts(&mut folded, &event);
+                pacific_doc::fold_event_into_parts(&mut folded, &event);
                 if !dirty {
                     dirty = true;
                     flush_at = next_commit(last_flush);
@@ -7241,7 +7240,7 @@ async fn drive_run(
                     continue;
                 }
                 let was_clean = !sink.dirty;
-                zeron_doc::fold_event_into_parts(&mut sink.folded, sub_event);
+                pacific_doc::fold_event_into_parts(&mut sink.folded, sub_event);
                 if let Some(ref key) = sub_exec_key {
                     let mut inner_ev = sub_event.as_ref();
                     while let AgentEvent::Subagent { event: child, .. } = inner_ev {
@@ -7328,7 +7327,7 @@ async fn drive_run(
                         frozen_subagent_docs.insert(doc_id.clone());
                         host.upload_tool_sidecar(
                             &chat_id,
-                            zeron_doc::SidecarPayload {
+                            pacific_doc::SidecarPayload {
                                 part_id: doc_id,
                                 output: Some(json),
                                 diff: None,
@@ -7348,7 +7347,7 @@ async fn drive_run(
                         frozen_subagent_docs.insert(doc_id.clone());
                         host.upload_tool_sidecar(
                             &chat_id,
-                            zeron_doc::SidecarPayload {
+                            pacific_doc::SidecarPayload {
                                 part_id: doc_id,
                                 output: Some(json),
                                 diff: None,
@@ -7421,7 +7420,7 @@ async fn drive_run(
                 ) || matches!(
                     &event,
                     AgentEvent::ToolCall { id, .. }
-                        if id == zeron_proto::LIVE_PLAN_TOOL_ID || !seen_tools.contains(id)
+                        if id == pacific_proto::LIVE_PLAN_TOOL_ID || !seen_tools.contains(id)
                 ));
             if self_continued {
                 tracing::info!(
@@ -7492,7 +7491,7 @@ async fn drive_run(
                     }
                     AgentEvent::InputResolved { .. } => continue,
                     AgentEvent::ToolCall { id, .. } | AgentEvent::ToolResult { id, .. }
-                        if id != zeron_proto::LIVE_PLAN_TOOL_ID
+                        if id != pacific_proto::LIVE_PLAN_TOOL_ID
                             && prior_open.contains_tool(id) => {}
                     _ => continue,
                 }
@@ -7508,8 +7507,8 @@ async fn drive_run(
                 .any(|p| matches!(p, MessagePart::Tool { id: pid, .. } if pid == id))
         };
         match &event {
-            AgentEvent::ToolCall { id, .. } if id == zeron_proto::LIVE_PLAN_TOOL_ID => {}
-            AgentEvent::ToolResult { id, .. } if id == zeron_proto::LIVE_PLAN_TOOL_ID => {}
+            AgentEvent::ToolCall { id, .. } if id == pacific_proto::LIVE_PLAN_TOOL_ID => {}
+            AgentEvent::ToolResult { id, .. } if id == pacific_proto::LIVE_PLAN_TOOL_ID => {}
             AgentEvent::ToolCall { id, .. } | AgentEvent::ToolResult { id, .. }
                 if !in_segment(&folded, id) && prior_open.contains_tool(id) =>
             {
@@ -7653,7 +7652,7 @@ async fn drive_run(
         }
         match &event {
             AgentEvent::ToolCall { id, .. }
-                if id != zeron_proto::LIVE_PLAN_TOOL_ID && !closed_tools.contains(id) =>
+                if id != pacific_proto::LIVE_PLAN_TOOL_ID && !closed_tools.contains(id) =>
             {
                 if open_tools.insert(id.clone()) {
                     publish_open(&open_tools);
@@ -7967,8 +7966,8 @@ async fn drive_run(
             let obs = match &event {
                 AgentEvent::ToolCall {
                     id,
-                    call: zeron_proto::ToolCall::Exec { command },
-                } if id != zeron_proto::LIVE_PLAN_TOOL_ID
+                    call: pacific_proto::ToolCall::Exec { command },
+                } if id != pacific_proto::LIVE_PLAN_TOOL_ID
                     && !exec_correlator.is_open_exec(&chat_id, id) =>
                 {
                     if let Some(ref key) = event_exec_key {
@@ -8317,7 +8316,7 @@ async fn drive_run(
                         });
                         since
                     };
-                    inner.set_runtime_wait(&chat_id, Some(zeron_proto::SessionWaiting { since, on }));
+                    inner.set_runtime_wait(&chat_id, Some(pacific_proto::SessionWaiting { since, on }));
                     inner.set_status_with_completion(&chat_id, SessionStatus::Idle, false, None, None);
                     continue;
                 }
@@ -8414,7 +8413,7 @@ async fn drive_run(
             frozen_subagent_docs.insert(doc_id.clone());
             host.upload_tool_sidecar_durable(
                 &chat_id,
-                zeron_doc::SidecarPayload {
+                pacific_doc::SidecarPayload {
                     part_id: doc_id,
                     output: Some(json),
                     diff: None,
@@ -8435,7 +8434,7 @@ async fn drive_run(
             frozen_subagent_docs.insert(doc_id.clone());
             host.upload_tool_sidecar_durable(
                 &chat_id,
-                zeron_doc::SidecarPayload {
+                pacific_doc::SidecarPayload {
                     part_id: doc_id,
                     output: Some(json),
                     diff: None,
@@ -8553,14 +8552,14 @@ mod tests {
     fn liveness_touches_only_rows_that_expire_once_a_heartbeat_old() {
         let now = Utc::now();
         let ms = chrono::Duration::milliseconds;
-        let beat = zeron_proto::view::SESSION_HEARTBEAT_MS;
+        let beat = pacific_proto::view::SESSION_HEARTBEAT_MS;
         for status in [SessionStatus::Working, SessionStatus::AwaitingInput] {
             assert!(!touch_due(&session_at(status, now - ms(beat - 1)), now));
             assert!(touch_due(&session_at(status, now - ms(beat)), now));
         }
         let check = HEARTBEAT_CHECK.as_millis() as i64;
         assert!(beat + check <= 30_000);
-        assert!(beat + check + 15_000 <= zeron_proto::view::SESSION_STALE_MS);
+        assert!(beat + check + 15_000 <= pacific_proto::view::SESSION_STALE_MS);
 
         let long_ago = now - chrono::Duration::minutes(20);
         assert!(!touch_due(&session_at(SessionStatus::Idle, long_ago), now));
@@ -8569,7 +8568,7 @@ mod tests {
         subagents.running_subagents = 1;
         assert!(touch_due(&subagents, now));
         let mut waiting = session_at(SessionStatus::Idle, long_ago);
-        waiting.waiting = Some(zeron_proto::SessionWaiting {
+        waiting.waiting = Some(pacific_proto::SessionWaiting {
             on: Vec::new(),
             since: long_ago,
         });
@@ -8591,18 +8590,18 @@ mod tests {
 
     #[test]
     fn cursor_recovery_converts_rich_messages_before_json_encoding() {
-        let doc = zeron_doc::SessionDoc::init("cursor-rich-recovery").unwrap();
-        let skill = zeron_proto::invocation::Invocation::Skill {
+        let doc = pacific_doc::SessionDoc::init("cursor-rich-recovery").unwrap();
+        let skill = pacific_proto::invocation::Invocation::Skill {
             name: "review \"quoted\"".into(),
             path: "/repo/quoted \"path\"/SKILL.md".into(),
             command: None,
         }
         .link();
         let previous = format!("Previous {skill}\nSecond line with \\ and \"quotes\"");
-        doc.push_message(&zeron_doc::SessionMessageEntry {
+        doc.push_message(&pacific_doc::SessionMessageEntry {
             id: "u1".into(),
-            role: zeron_doc::MessageRole::User,
-            parts: vec![zeron_doc::MessagePart::Text {
+            role: pacific_doc::MessageRole::User,
+            parts: vec![pacific_doc::MessagePart::Text {
                 id: "u1-text".into(),
                 text: previous.clone(),
             }],
@@ -8619,31 +8618,31 @@ mod tests {
         let parsed: serde_json::Value = serde_json::from_str(json).unwrap();
         assert_eq!(
             parsed["currentUserMessage"],
-            zeron_proto::invocation::harness_prompt(&current, zeron_proto::HarnessId::Cursor)
+            pacific_proto::invocation::harness_prompt(&current, pacific_proto::HarnessId::Cursor)
         );
         assert_eq!(
             parsed["previousUserMessages"][0],
-            zeron_proto::invocation::harness_prompt(&previous, zeron_proto::HarnessId::Cursor)
+            pacific_proto::invocation::harness_prompt(&previous, pacific_proto::HarnessId::Cursor)
         );
     }
 
     #[test]
     fn cursor_without_a_session_id_retains_only_preceding_user_messages() {
-        let doc = zeron_doc::SessionDoc::init("cursor-unstarted").unwrap();
+        let doc = pacific_doc::SessionDoc::init("cursor-unstarted").unwrap();
         for (id, role, text) in [
             (
                 "u1",
-                zeron_doc::MessageRole::User,
+                pacific_doc::MessageRole::User,
                 "first interrupted request",
             ),
-            ("a1", zeron_doc::MessageRole::Assistant, "partial output"),
-            ("u2", zeron_doc::MessageRole::User, "current request"),
-            ("u3", zeron_doc::MessageRole::User, "future pending request"),
+            ("a1", pacific_doc::MessageRole::Assistant, "partial output"),
+            ("u2", pacific_doc::MessageRole::User, "current request"),
+            ("u3", pacific_doc::MessageRole::User, "future pending request"),
         ] {
-            doc.push_message(&zeron_doc::SessionMessageEntry {
+            doc.push_message(&pacific_doc::SessionMessageEntry {
                 id: id.into(),
                 role,
-                parts: vec![zeron_doc::MessagePart::Text {
+                parts: vec![pacific_doc::MessagePart::Text {
                     id: format!("{id}-text"),
                     text: text.into(),
                 }],
@@ -8680,7 +8679,7 @@ mod tests {
         assert_eq!(doc.read_entries().unwrap().len(), 4);
     }
 
-    use zeron_proto::{HarnessId, RunRequest, SandboxLevel};
+    use pacific_proto::{HarnessId, RunRequest, SandboxLevel};
 
     #[tokio::test]
     async fn generated_image_failure_is_sanitized_even_inside_subagents() {
@@ -8711,7 +8710,7 @@ mod tests {
             &mut parts,
             &AgentEvent::ToolCall {
                 id: "i".into(),
-                call: zeron_proto::ToolCall::Unknown {
+                call: pacific_proto::ToolCall::Unknown {
                     name: "Generate image".into(),
                     input: None,
                 },
@@ -8784,7 +8783,7 @@ mod tests {
                 output: None,
                 diff: None,
                 preview_paths: Vec::new(),
-                image_payloads: vec![zeron_proto::ToolResultImage {
+                image_payloads: vec![pacific_proto::ToolResultImage {
                     name: "1.png".into(),
                     data_base64: png_b64.into(),
                 }],
@@ -8862,7 +8861,7 @@ mod tests {
             output: None,
             diff: None,
             preview_paths: Vec::new(),
-            image_payloads: vec![zeron_proto::ToolResultImage {
+            image_payloads: vec![pacific_proto::ToolResultImage {
                 name: "note.txt".into(),
                 data_base64: base64::engine::general_purpose::STANDARD
                     .encode(b"not an image")
@@ -8885,7 +8884,7 @@ mod tests {
 
         for payloads in [
             Vec::new(),
-            vec![zeron_proto::ToolResultImage {
+            vec![pacific_proto::ToolResultImage {
                 name: "1.png".into(),
                 data_base64: png_b64.into(),
             }],
@@ -8946,7 +8945,7 @@ mod tests {
     async fn journal_harness_session_matches_forward_scan() {
         fn started(id: &str, cwd: &str) -> AgentEvent {
             AgentEvent::SessionStarted {
-                harness: zeron_proto::HarnessId::ClaudeCode,
+                harness: pacific_proto::HarnessId::ClaudeCode,
                 model: "m".into(),
                 tools: Vec::new(),
                 cwd: cwd.into(),
@@ -9079,13 +9078,13 @@ mod tests {
         std::io::Write::write_all(&mut f, b"{\"seq\":3,\"event\":{\"type\":\"done\"").unwrap();
         assert_eq!(
             sessions.inner.journal_harness_session("started-only"),
-            Some(("s1".into(), "/a".into(), Some(zeron_proto::HarnessId::ClaudeCode)))
+            Some(("s1".into(), "/a".into(), Some(pacific_proto::HarnessId::ClaudeCode)))
         );
     }
 
     #[test]
     fn auto_is_refused_where_it_would_become_full_access() {
-        use zeron_proto::AccessMode::{self, *};
+        use pacific_proto::AccessMode::{self, *};
         let asking = |access: AccessMode, auto_approve: bool| RunRequest {
             access,
             auto_approve,
@@ -9104,7 +9103,7 @@ mod tests {
             prompt: "first".into(),
             harness: None,
             model: Some("grok-4.6".into()),
-            reasoning: Some(zeron_proto::ReasoningLevel::High),
+            reasoning: Some(pacific_proto::ReasoningLevel::High),
             model_options: serde_json::Map::new(),
             cwd: "/tmp".into(),
             sandbox: SandboxLevel::WorkspaceWrite,
@@ -9112,7 +9111,7 @@ mod tests {
             access: Default::default(),
             plan: false,
             code_mode: false,
-            zeron_mcp_only: false,
+            pacific_mcp_only: false,
             resume: None,
             attachments: Vec::new(),
             worktree: None,
@@ -9129,7 +9128,7 @@ mod tests {
         fail: bool,
     }
     #[async_trait::async_trait]
-    impl zeron_harness::Harness for IdleStartupFixture {
+    impl pacific_harness::Harness for IdleStartupFixture {
         fn id(&self) -> HarnessId {
             HarnessId::Codex
         }
@@ -9139,22 +9138,22 @@ mod tests {
         fn supports_steering(&self) -> bool {
             false
         }
-        fn steering_mode(&self) -> zeron_proto::SteeringMode {
-            zeron_proto::SteeringMode::TurnBoundary
+        fn steering_mode(&self) -> pacific_proto::SteeringMode {
+            pacific_proto::SteeringMode::TurnBoundary
         }
-        fn reasoning_levels(&self) -> &[zeron_proto::ReasoningLevel] {
+        fn reasoning_levels(&self) -> &[pacific_proto::ReasoningLevel] {
             &[]
         }
-        async fn models(&self) -> Result<Vec<zeron_proto::Model>, zeron_harness::HarnessError> {
+        async fn models(&self) -> Result<Vec<pacific_proto::Model>, pacific_harness::HarnessError> {
             Ok(vec![])
         }
         async fn start_idle(
             &self,
             request: RunRequest,
-            _controls: zeron_harness::RunControls,
+            _controls: pacific_harness::RunControls,
         ) -> Result<
-            futures::stream::BoxStream<'static, Result<AgentEvent, zeron_harness::HarnessError>>,
-            zeron_harness::HarnessError,
+            futures::stream::BoxStream<'static, Result<AgentEvent, pacific_harness::HarnessError>>,
+            pacific_harness::HarnessError,
         > {
             use futures::StreamExt;
             self.idle_calls
@@ -9163,7 +9162,7 @@ mod tests {
             assert_eq!(request.resume.as_deref(), Some("old-native-thread"));
             let event = if self.fail {
                 AgentEvent::Done {
-                    status: zeron_proto::DoneStatus::Errored,
+                    status: pacific_proto::DoneStatus::Errored,
                     result: None,
                     error: Some("offline startup failed".into()),
                     session_id: None,
@@ -9185,14 +9184,14 @@ mod tests {
         async fn run(
             &self,
             _request: RunRequest,
-            _controls: zeron_harness::RunControls,
+            _controls: pacific_harness::RunControls,
         ) -> Result<
-            futures::stream::BoxStream<'static, Result<AgentEvent, zeron_harness::HarnessError>>,
-            zeron_harness::HarnessError,
+            futures::stream::BoxStream<'static, Result<AgentEvent, pacific_harness::HarnessError>>,
+            pacific_harness::HarnessError,
         > {
             self.inference_calls
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Err(zeron_harness::HarnessError::Protocol(
+            Err(pacific_harness::HarnessError::Protocol(
                 "fixture forbids inference".into(),
             ))
         }
@@ -9258,7 +9257,7 @@ mod tests {
         assert!(
             !entries
                 .iter()
-                .any(|entry| entry.role == zeron_doc::MessageRole::User)
+                .any(|entry| entry.role == pacific_doc::MessageRole::User)
         );
         if !fail {
             assert!(entries.is_empty());
@@ -9290,7 +9289,7 @@ mod tests {
         let config = RuntimeConfig::new(
             HarnessId::Grok,
             &initial,
-            Arc::new(zeron_harness::AcpHarness::grok()),
+            Arc::new(pacific_harness::AcpHarness::grok()),
         );
 
         let mut follow_up = initial.clone();
@@ -9309,7 +9308,7 @@ mod tests {
         let config = RuntimeConfig::new(
             HarnessId::Grok,
             &spelled,
-            Arc::new(zeron_harness::AcpHarness::grok()),
+            Arc::new(pacific_harness::AcpHarness::grok()),
         );
         follow_up
             .model_options
@@ -9320,13 +9319,13 @@ mod tests {
         assert!(!config.can_route(HarnessId::Grok, &follow_up));
         follow_up.model = initial.model.clone();
 
-        follow_up.reasoning = Some(zeron_proto::ReasoningLevel::Medium);
+        follow_up.reasoning = Some(pacific_proto::ReasoningLevel::Medium);
         assert!(!config.can_route(HarnessId::Grok, &follow_up));
     }
 
     #[test]
     fn claude_routing_compares_what_the_cli_launches_with() {
-        let claude = || -> Arc<dyn Harness> { Arc::new(zeron_harness::ClaudeHarness::new()) };
+        let claude = || -> Arc<dyn Harness> { Arc::new(pacific_harness::ClaudeHarness::new()) };
         let mut initial = request();
         initial.model = Some("claude-opus-5-5".into());
         initial
@@ -9384,7 +9383,7 @@ mod tests {
     async fn subagent_sink_flush_clears_dirty_when_nothing_folded() {
         use super::*;
         let dir = tempfile::tempdir().unwrap();
-        let store = Arc::new(zeron_sync::DocsStore::open(dir.path()).unwrap());
+        let store = Arc::new(pacific_sync::DocsStore::open(dir.path()).unwrap());
         let host = DocHost::new(
             store,
             crate::doc_host::DocHostConfig {
@@ -9424,13 +9423,13 @@ mod tests {
         fn supports_steering(&self) -> bool {
             true
         }
-        fn steering_mode(&self) -> zeron_proto::SteeringMode {
-            zeron_proto::SteeringMode::StepBoundary
+        fn steering_mode(&self) -> pacific_proto::SteeringMode {
+            pacific_proto::SteeringMode::StepBoundary
         }
-        fn reasoning_levels(&self) -> &[zeron_proto::ReasoningLevel] {
-            &[zeron_proto::ReasoningLevel::Medium]
+        fn reasoning_levels(&self) -> &[pacific_proto::ReasoningLevel] {
+            &[pacific_proto::ReasoningLevel::Medium]
         }
-        async fn models(&self) -> Result<Vec<zeron_proto::Model>, zeron_harness::HarnessError> {
+        async fn models(&self) -> Result<Vec<pacific_proto::Model>, pacific_harness::HarnessError> {
             Ok(vec![])
         }
         async fn run(
@@ -9438,8 +9437,8 @@ mod tests {
             _request: RunRequest,
             _controls: RunControls,
         ) -> Result<
-            futures::stream::BoxStream<'static, Result<AgentEvent, zeron_harness::HarnessError>>,
-            zeron_harness::HarnessError,
+            futures::stream::BoxStream<'static, Result<AgentEvent, pacific_harness::HarnessError>>,
+            pacific_harness::HarnessError,
         > {
             let mut feed = self
                 .feed
@@ -9480,7 +9479,7 @@ mod tests {
         .unwrap();
         feed.send(AgentEvent::ToolCall {
             id: "tool-1".into(),
-            call: zeron_proto::ToolCall::Unknown {
+            call: pacific_proto::ToolCall::Unknown {
                 name: "Agent: probe".into(),
                 input: None,
             },
@@ -9533,7 +9532,7 @@ mod tests {
             .unwrap();
         let call = |id: &str, name: &str| AgentEvent::ToolCall {
             id: id.into(),
-            call: zeron_proto::ToolCall::Unknown {
+            call: pacific_proto::ToolCall::Unknown {
                 name: name.into(),
                 input: None,
             },
@@ -9741,7 +9740,7 @@ mod tests {
     #[test]
     fn only_transient_start_failures_retry() {
         use std::io::{Error, ErrorKind};
-        use zeron_harness::HarnessError;
+        use pacific_harness::HarnessError;
         for kind in [
             ErrorKind::ResourceBusy,
             ErrorKind::ExecutableFileBusy,
@@ -9808,7 +9807,7 @@ mod tests {
                 "{harness:?}"
             );
         }
-        let selected = zeron_proto::invocation::Invocation::Command {
+        let selected = pacific_proto::invocation::Invocation::Command {
             name: "review".into(),
         }
         .link();
@@ -9843,13 +9842,13 @@ mod tests {
         fn supports_steering(&self) -> bool {
             true
         }
-        fn steering_mode(&self) -> zeron_proto::SteeringMode {
-            zeron_proto::SteeringMode::StepBoundary
+        fn steering_mode(&self) -> pacific_proto::SteeringMode {
+            pacific_proto::SteeringMode::StepBoundary
         }
-        fn reasoning_levels(&self) -> &[zeron_proto::ReasoningLevel] {
-            &[zeron_proto::ReasoningLevel::Medium]
+        fn reasoning_levels(&self) -> &[pacific_proto::ReasoningLevel] {
+            &[pacific_proto::ReasoningLevel::Medium]
         }
-        async fn models(&self) -> Result<Vec<zeron_proto::Model>, zeron_harness::HarnessError> {
+        async fn models(&self) -> Result<Vec<pacific_proto::Model>, pacific_harness::HarnessError> {
             Ok(vec![])
         }
         async fn run(
@@ -9857,8 +9856,8 @@ mod tests {
             _request: RunRequest,
             controls: RunControls,
         ) -> Result<
-            futures::stream::BoxStream<'static, Result<AgentEvent, zeron_harness::HarnessError>>,
-            zeron_harness::HarnessError,
+            futures::stream::BoxStream<'static, Result<AgentEvent, pacific_harness::HarnessError>>,
+            pacific_harness::HarnessError,
         > {
             *self.turn.lock().unwrap() = Some(controls.turn.clone());
             let mut feed = self
@@ -9887,13 +9886,13 @@ mod tests {
         fn stops_turn_in_place(&self) -> bool {
             true
         }
-        fn steering_mode(&self) -> zeron_proto::SteeringMode {
+        fn steering_mode(&self) -> pacific_proto::SteeringMode {
             self.0.steering_mode()
         }
-        fn reasoning_levels(&self) -> &[zeron_proto::ReasoningLevel] {
+        fn reasoning_levels(&self) -> &[pacific_proto::ReasoningLevel] {
             self.0.reasoning_levels()
         }
-        async fn models(&self) -> Result<Vec<zeron_proto::Model>, zeron_harness::HarnessError> {
+        async fn models(&self) -> Result<Vec<pacific_proto::Model>, pacific_harness::HarnessError> {
             Ok(vec![])
         }
         async fn run(
@@ -9901,8 +9900,8 @@ mod tests {
             request: RunRequest,
             controls: RunControls,
         ) -> Result<
-            futures::stream::BoxStream<'static, Result<AgentEvent, zeron_harness::HarnessError>>,
-            zeron_harness::HarnessError,
+            futures::stream::BoxStream<'static, Result<AgentEvent, pacific_harness::HarnessError>>,
+            pacific_harness::HarnessError,
         > {
             self.0.run(request, controls).await
         }
@@ -9910,7 +9909,7 @@ mod tests {
 
     #[tokio::test]
     async fn stop_during_a_wake_turn_reaches_the_harness_and_settles() {
-        unsafe { std::env::set_var("ZERON_WAKE_GRACE_MS", "300") };
+        unsafe { std::env::set_var("PACIFIC_WAKE_GRACE_MS", "300") };
         let chat = "chat-stop-wake-turn";
         let (feed, rx) = mpsc::unbounded_channel();
         let turn_slot = Arc::new(Mutex::new(None));
@@ -9983,7 +9982,7 @@ mod tests {
     }
 
     async fn wake_rig(chat: &'static str, wakes: bool) -> WakeRig {
-        unsafe { std::env::set_var("ZERON_WAKE_GRACE_MS", "300") };
+        unsafe { std::env::set_var("PACIFIC_WAKE_GRACE_MS", "300") };
         let (feed, rx) = mpsc::unbounded_channel();
         let turn_slot = Arc::new(Mutex::new(None));
         let registry = HarnessRegistry::new();
@@ -10011,12 +10010,12 @@ mod tests {
         WakeRig { core, feed, turn, chat, _dir: dir }
     }
 
-    fn waiting_agent(id: &str) -> zeron_proto::WaitingOn {
-        zeron_proto::WaitingOn::runtime(id, zeron_proto::WaitingKind::Agent, format!("agent {id}"))
+    fn waiting_agent(id: &str) -> pacific_proto::WaitingOn {
+        pacific_proto::WaitingOn::runtime(id, pacific_proto::WaitingKind::Agent, format!("agent {id}"))
     }
 
-    fn bg_process(id: &str) -> zeron_proto::BackgroundTask {
-        zeron_proto::BackgroundTask {
+    fn bg_process(id: &str) -> pacific_proto::BackgroundTask {
+        pacific_proto::BackgroundTask {
             id: id.into(),
             command: format!("run {id}"),
             description: None,
@@ -10365,12 +10364,12 @@ mod tests {
             .expect("expiring session schedules a deadline");
         assert!(
             next > std::time::Duration::from_secs(20)
-                && next <= std::time::Duration::from_millis(zeron_proto::view::SESSION_HEARTBEAT_MS as u64),
+                && next <= std::time::Duration::from_millis(pacific_proto::view::SESSION_HEARTBEAT_MS as u64),
             "unexpected next deadline: {next:?}"
         );
 
         let stale = Utc::now()
-            - chrono::Duration::milliseconds(zeron_proto::view::SESSION_HEARTBEAT_MS + 5_000);
+            - chrono::Duration::milliseconds(pacific_proto::view::SESSION_HEARTBEAT_MS + 5_000);
         sessions.set_updated_at_for_tests("busy-chat", stale);
         let after = sessions
             .heartbeat_and_next_in(["busy-chat"])
@@ -10449,13 +10448,13 @@ mod tests {
 
         struct NoopService;
         #[async_trait::async_trait]
-        impl zeron_rpc::RpcService for NoopService {
+        impl pacific_rpc::RpcService for NoopService {
             async fn handle(
                 &self,
                 _method: &str,
                 _params: serde_json::Value,
-            ) -> Result<zeron_rpc::RpcReply, zeron_rpc::RpcError> {
-                Ok(zeron_rpc::RpcReply::Value(serde_json::Value::Null))
+            ) -> Result<pacific_rpc::RpcReply, pacific_rpc::RpcError> {
+                Ok(pacific_rpc::RpcReply::Value(serde_json::Value::Null))
             }
         }
 
@@ -10463,12 +10462,12 @@ mod tests {
         let profile = crate::profile::EngineProfile::local(dir.path()).unwrap();
         let manager = crate::mcp_servers::McpServers::new(&profile, dir.path(), "host", None);
         manager
-            .upsert_server(zeron_proto::UpsertMcpServerRequest {
+            .upsert_server(pacific_proto::UpsertMcpServerRequest {
                 id: Some("docs".into()),
                 name: "Docs".into(),
-                transport: zeron_proto::McpTransport::Http,
+                transport: pacific_proto::McpTransport::Http,
                 url: Some("https://docs.example/mcp".into()),
-                auth_kind: zeron_proto::McpAuthKind::None,
+                auth_kind: pacific_proto::McpAuthKind::None,
                 enabled: Some(true),
                 ..Default::default()
             })
@@ -10489,7 +10488,7 @@ mod tests {
 
         let endpoint = lock(&sessions.inner.mcp_endpoint).clone().unwrap();
         let grant = endpoint
-            .grant(zeron_mcp::Origin {
+            .grant(pacific_mcp::Origin {
                 chat_id: Some("chat-1".into()),
                 ..Default::default()
             })
@@ -10502,8 +10501,8 @@ mod tests {
         assert_eq!(warm_env, run_env);
         let run_file = std::path::PathBuf::from(
             run_env
-                .get(zeron_proto::McpServer::RUN_FILE_ENV)
-                .expect("ZERON_RUN_FILE must be set"),
+                .get(pacific_proto::McpServer::RUN_FILE_ENV)
+                .expect("PACIFIC_RUN_FILE must be set"),
         );
         let run_json: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&run_file).unwrap()).unwrap();
@@ -10518,12 +10517,12 @@ mod tests {
                 reasoning: None,
                 model_options: Default::default(),
                 cwd: "/tmp".into(),
-                sandbox: zeron_proto::SandboxLevel::DangerFullAccess,
+                sandbox: pacific_proto::SandboxLevel::DangerFullAccess,
                 auto_approve: true,
-                access: zeron_proto::AccessMode::FullAccess,
+                access: pacific_proto::AccessMode::FullAccess,
                 plan: false,
                 code_mode: false,
-                zeron_mcp_only: false,
+                pacific_mcp_only: false,
                 resume: None,
                 attachments: vec![],
                 worktree: None,
@@ -10533,7 +10532,7 @@ mod tests {
                 system_instructions: None,
                 disable_native_subagents: false,
             };
-            let codex_full = sessions.inner.build_zeron_tools(
+            let codex_full = sessions.inner.build_pacific_tools(
                 "chat-1",
                 HarnessId::Codex,
                 &full_req,
@@ -10542,34 +10541,34 @@ mod tests {
             );
             #[cfg(unix)]
             {
-                assert_eq!(codex_full.mode, ZeronToolsMode::CliOnly);
+                assert_eq!(codex_full.mode, PacificToolsMode::CliOnly);
                 assert!(codex_full.mcp.is_none());
                 assert!(codex_full.grant.is_some());
                 assert!(
                     codex_full
                         .system_instructions
                         .as_deref()
-                        .is_some_and(|s| s.contains("zeron tool list") && s.contains("zeron mcp"))
+                        .is_some_and(|s| s.contains("pacific tool list") && s.contains("pacific mcp"))
                 );
             }
             #[cfg(not(unix))]
             {
-                assert_eq!(codex_full.mode, ZeronToolsMode::CompactBridge);
+                assert_eq!(codex_full.mode, PacificToolsMode::CompactBridge);
                 assert!(codex_full.mcp.is_some());
                 assert!(codex_full.run_file.is_none());
             }
 
             let mut sandboxed_req = full_req.clone();
             sandboxed_req.auto_approve = false;
-            sandboxed_req.access = zeron_proto::AccessMode::Auto;
-            let codex_auto = sessions.inner.build_zeron_tools(
+            sandboxed_req.access = pacific_proto::AccessMode::Auto;
+            let codex_auto = sessions.inner.build_pacific_tools(
                 "chat-1",
                 HarnessId::Codex,
                 &sandboxed_req,
                 false,
                 false,
             );
-            assert_eq!(codex_auto.mode, ZeronToolsMode::CompactBridge);
+            assert_eq!(codex_auto.mode, PacificToolsMode::CompactBridge);
             assert!(codex_auto.mcp.is_some());
             assert!(
                 codex_auto.include_managed_external_mcp,
@@ -10579,24 +10578,24 @@ mod tests {
                 codex_auto
                     .system_instructions
                     .as_deref()
-                    .is_some_and(|s| s.contains("zeron_discover") && s.contains("zeron_call"))
+                    .is_some_and(|s| s.contains("pacific_discover") && s.contains("pacific_call"))
             );
 
             sessions.set_cli_shim_ready(false);
-            let fallback_claude = sessions.inner.build_zeron_tools(
+            let fallback_claude = sessions.inner.build_pacific_tools(
                 "chat-1",
                 HarnessId::ClaudeCode,
                 &full_req,
                 false,
                 false,
             );
-            assert_eq!(fallback_claude.mode, ZeronToolsMode::LegacyMcp);
+            assert_eq!(fallback_claude.mode, PacificToolsMode::LegacyMcp);
             assert!(fallback_claude.mcp.is_some());
             sessions.set_cli_shim_ready(true);
 
             let mut claude_sup = sandboxed_req.clone();
-            claude_sup.access = zeron_proto::AccessMode::Supervised;
-            let claude_setup = sessions.inner.build_zeron_tools(
+            claude_sup.access = pacific_proto::AccessMode::Supervised;
+            let claude_setup = sessions.inner.build_pacific_tools(
                 "chat-1",
                 HarnessId::ClaudeCode,
                 &claude_sup,
@@ -10605,7 +10604,7 @@ mod tests {
             );
             #[cfg(unix)]
             {
-                assert_eq!(claude_setup.mode, ZeronToolsMode::CliOnly);
+                assert_eq!(claude_setup.mode, PacificToolsMode::CliOnly);
                 assert!(claude_setup.mcp.is_none());
                 assert!(claude_setup.run_file.is_some());
                 assert!(claude_setup.disable_native_subagents);
@@ -10618,7 +10617,7 @@ mod tests {
             }
             #[cfg(not(unix))]
             {
-                assert_eq!(claude_setup.mode, ZeronToolsMode::LegacyMcp);
+                assert_eq!(claude_setup.mode, PacificToolsMode::LegacyMcp);
                 assert!(claude_setup.mcp.is_some());
                 assert!(claude_setup.run_file.is_none());
             }
@@ -10655,12 +10654,12 @@ mod tests {
                         reasoning: None,
                         model_options: Default::default(),
                         cwd: "/tmp".into(),
-                        sandbox: zeron_proto::SandboxLevel::DangerFullAccess,
+                        sandbox: pacific_proto::SandboxLevel::DangerFullAccess,
                         auto_approve: true,
-                        access: zeron_proto::AccessMode::FullAccess,
+                        access: pacific_proto::AccessMode::FullAccess,
                         plan: false,
                         code_mode: false,
-                        zeron_mcp_only: false,
+                        pacific_mcp_only: false,
                         resume: None,
                         attachments: vec![],
                         worktree: None,
@@ -10680,7 +10679,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn zeron_cli_commands_keep_command_and_output_and_never_redact_sibling_execs() {
+    async fn pacific_cli_commands_keep_command_and_output_and_never_redact_sibling_execs() {
         let dir = tempfile::tempdir().unwrap();
         let journal = Arc::new(RunJournal::open(dir.path().join("journals")).unwrap());
         let sessions = SessionsEngine::new(
@@ -10688,7 +10687,7 @@ mod tests {
             journal.clone(),
             Arc::new(HarnessRegistry::new()),
         );
-        let store = Arc::new(zeron_sync::DocsStore::open(dir.path().join("docs.db")).unwrap());
+        let store = Arc::new(pacific_sync::DocsStore::open(dir.path().join("docs.db")).unwrap());
         let doc_host = crate::doc_host::DocHost::new(
             store,
             crate::doc_host::DocHostConfig {
@@ -10709,7 +10708,7 @@ mod tests {
         // 1. Ordinary command followed by an authenticated CLI dispatch with no exec_target.
         let ev_git_call = AgentEvent::ToolCall {
             id: "t-git".into(),
-            call: zeron_proto::ToolCall::Exec {
+            call: pacific_proto::ToolCall::Exec {
                 command: "git status --short".into(),
             },
         };
@@ -10752,11 +10751,11 @@ mod tests {
             chat,
         );
 
-        // 2. Zeron CLI/MCP command with real output (and a secret token that must still be redacted).
+        // 2. Pacific CLI/MCP command with real output (and a secret token that must still be redacted).
         let ev_cli_call = AgentEvent::ToolCall {
             id: "t-cli".into(),
-            call: zeron_proto::ToolCall::Exec {
-                command: r#"zeron mcp call linear list_issues '{"team":"ENG"}'"#.into(),
+            call: pacific_proto::ToolCall::Exec {
+                command: r#"pacific mcp call linear list_issues '{"team":"ENG"}'"#.into(),
             },
         };
         let k_cli = correlator.key_for_event(chat, &ev_cli_call).unwrap();
@@ -10764,7 +10763,7 @@ mod tests {
         fold_event_into_parts(&mut folded, &ev_cli_call);
         stamp_execution_key(&mut folded, "t-cli", &k_cli);
         let dispatch = ObservedCliDispatch {
-            dispatch: zeron_mcp::AuthenticatedToolDispatch {
+            dispatch: pacific_mcp::AuthenticatedToolDispatch {
                 server: "linear".into(),
                 tool: "list_issues".into(),
                 badge: None,
@@ -10779,7 +10778,7 @@ mod tests {
             chat,
             "t-cli",
             &k_cli,
-            r#"zeron mcp call linear list_issues '{"team":"ENG"}'"#,
+            r#"pacific mcp call linear list_issues '{"team":"ENG"}'"#,
             DrainedCliDispatches {
                 dispatches: vec![dispatch],
                 overflowed: false,
@@ -10827,9 +10826,9 @@ mod tests {
             .unwrap();
 
         let rendered_json = serde_json::to_string(&rendered).unwrap();
-        assert!(!rendered_json.contains("zeron [redacted]"), "{rendered_json}");
+        assert!(!rendered_json.contains("pacific [redacted]"), "{rendered_json}");
         assert!(rendered_json.contains("git status --short"), "{rendered_json}");
-        assert!(rendered_json.contains("zeron mcp call linear list_issues"), "{rendered_json}");
+        assert!(rendered_json.contains("pacific mcp call linear list_issues"), "{rendered_json}");
         assert!(rendered_json.contains("ENG-42 Polish tool expansion"), "{rendered_json}");
         assert!(!rendered_json.contains("sk-live-secret-9999"), "{rendered_json}");
 
@@ -10899,7 +10898,7 @@ mod tests {
         // may send on the permit or write an orphaned user message into the closed run.
         let dir = tempfile::tempdir().unwrap();
         let journal = Arc::new(RunJournal::open(dir.path().join("journals")).unwrap());
-        let store = Arc::new(zeron_sync::DocsStore::open(dir.path().join("docs.db")).unwrap());
+        let store = Arc::new(pacific_sync::DocsStore::open(dir.path().join("docs.db")).unwrap());
         let doc_host = crate::doc_host::DocHost::new(
             store,
             crate::doc_host::DocHostConfig {
@@ -10909,8 +10908,8 @@ mod tests {
             },
         );
         let registry = Arc::new(HarnessRegistry::new());
-        let mock: Arc<dyn zeron_harness::Harness> =
-            Arc::new(zeron_harness::mock::MockHarness { script: Vec::new() });
+        let mock: Arc<dyn pacific_harness::Harness> =
+            Arc::new(pacific_harness::mock::MockHarness { script: Vec::new() });
         registry.register(mock.clone());
         let sessions = SessionsEngine::new("dev-test".into(), journal, registry);
         sessions.set_doc_host(doc_host.clone());
@@ -10929,12 +10928,12 @@ mod tests {
             reasoning: None,
             model_options: Default::default(),
             cwd,
-            sandbox: zeron_proto::SandboxLevel::DangerFullAccess,
+            sandbox: pacific_proto::SandboxLevel::DangerFullAccess,
             auto_approve: true,
             access: Default::default(),
             plan: false,
             code_mode: false,
-            zeron_mcp_only: false,
+            pacific_mcp_only: false,
             attachments: vec![],
             worktree: None,
             resume: None,
@@ -10971,10 +10970,10 @@ mod tests {
                 binary: None,
                 side_chats_only: false,
                 code_mode: false,
-                zeron_mcp_only: false,
-                delegation: zeron_mcp::Delegation::Off,
+                pacific_mcp_only: false,
+                delegation: pacific_mcp::Delegation::Off,
                 extra_mcp_key: [0u8; 32],
-                tools_mode: ZeronToolsMode::None,
+                tools_mode: PacificToolsMode::None,
             },
         );
 
@@ -11105,11 +11104,11 @@ mod tests {
     }
 
     #[test]
-    fn legacy_mcp_history_detector_flags_old_zeron_mcp_until_cli_is_used() {
-        let tool_entry = |id: &str, call: zeron_proto::ToolCall| zeron_doc::SessionMessageEntry {
+    fn legacy_mcp_history_detector_flags_old_pacific_mcp_until_cli_is_used() {
+        let tool_entry = |id: &str, call: pacific_proto::ToolCall| pacific_doc::SessionMessageEntry {
             id: id.into(),
-            role: zeron_doc::MessageRole::Assistant,
-            parts: vec![zeron_doc::MessagePart::Tool {
+            role: pacific_doc::MessageRole::Assistant,
+            parts: vec![pacific_doc::MessagePart::Tool {
                 id: format!("{id}-tool"),
                 call,
                 is_error: false,
@@ -11134,55 +11133,55 @@ mod tests {
             }],
             created_at: 1,
             device_id: "dev".into(),
-            status: Some(zeron_doc::MessageStatus::Complete),
+            status: Some(pacific_doc::MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
         };
         let legacy_entry = tool_entry(
             "m1",
-            zeron_proto::ToolCall::Mcp {
-                server: "zeron".into(),
+            pacific_proto::ToolCall::Mcp {
+                server: "pacific".into(),
                 tool: "run_command".into(),
                 input: None,
             },
         );
-        assert!(history_used_legacy_zeron_mcp(&[legacy_entry.clone()], None));
+        assert!(history_used_legacy_pacific_mcp(&[legacy_entry.clone()], None));
 
-        // Once the chat has executed a zeron CLI command anywhere in its history
+        // Once the chat has executed a pacific CLI command anywhere in its history
         // (even before a newer legacy MCP call), no migration notice is needed.
         let cli_entry = tool_entry(
             "m2",
-            zeron_proto::ToolCall::Exec {
-                command: "zeron tool call whoami".into(),
+            pacific_proto::ToolCall::Exec {
+                command: "pacific tool call whoami".into(),
             },
         );
-        assert!(!history_used_legacy_zeron_mcp(
+        assert!(!history_used_legacy_pacific_mcp(
             &[legacy_entry.clone(), cli_entry.clone()],
             None
         ));
-        assert!(!history_used_legacy_zeron_mcp(&[cli_entry, legacy_entry], None));
+        assert!(!history_used_legacy_pacific_mcp(&[cli_entry, legacy_entry], None));
 
         // Ambiguous delegation/display-only history without journal provenance falls back to
         // guiding the resumed chat once, while journal provenance distinguishes CLI from native MCP.
         let delegation_only = tool_entry(
             "m3",
-            zeron_proto::ToolCall::Mcp {
-                server: "zeron".into(),
+            pacific_proto::ToolCall::Mcp {
+                server: "pacific".into(),
                 tool: "create_chat".into(),
                 input: None,
             },
         );
-        assert!(history_used_legacy_zeron_mcp(&[delegation_only], None));
+        assert!(history_used_legacy_pacific_mcp(&[delegation_only], None));
 
         let dir = tempfile::tempdir().unwrap();
         let journal = RunJournal::open(&dir.path().join("journal.sqlite3")).unwrap();
-        let make_keyed_entry = |id: &str, key: &str, tool: &str| zeron_doc::SessionMessageEntry {
+        let make_keyed_entry = |id: &str, key: &str, tool: &str| pacific_doc::SessionMessageEntry {
             id: id.into(),
-            role: zeron_doc::MessageRole::Assistant,
-            parts: vec![zeron_doc::MessagePart::Tool {
+            role: pacific_doc::MessageRole::Assistant,
+            parts: vec![pacific_doc::MessagePart::Tool {
                 id: format!("{id}-tool"),
-                call: zeron_proto::ToolCall::Mcp {
-                    server: "zeron".into(),
+                call: pacific_proto::ToolCall::Mcp {
+                    server: "pacific".into(),
                     tool: tool.into(),
                     input: None,
                 },
@@ -11208,7 +11207,7 @@ mod tests {
             }],
             created_at: 1,
             device_id: "dev".into(),
-            status: Some(zeron_doc::MessageStatus::Complete),
+            status: Some(pacific_doc::MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
         };
@@ -11217,14 +11216,14 @@ mod tests {
                 "chat-cli",
                 &AgentEvent::ToolCall {
                     id: "m4-tool".into(),
-                    call: zeron_proto::ToolCall::Exec {
-                        command: r#"zeron tool call create_chat '{"prompt":"hi"}'"#.into(),
+                    call: pacific_proto::ToolCall::Exec {
+                        command: r#"pacific tool call create_chat '{"prompt":"hi"}'"#.into(),
                     },
                 },
                 Some("ek-cli"),
             )
             .unwrap();
-        assert!(!history_used_legacy_zeron_mcp(
+        assert!(!history_used_legacy_pacific_mcp(
             &[make_keyed_entry("m4", "ek-cli", "create_chat")],
             Some((&journal, "chat-cli")),
         ));
@@ -11234,8 +11233,8 @@ mod tests {
                 "chat-legacy",
                 &AgentEvent::ToolCall {
                     id: "m5-tool".into(),
-                    call: zeron_proto::ToolCall::Mcp {
-                        server: "zeron".into(),
+                    call: pacific_proto::ToolCall::Mcp {
+                        server: "pacific".into(),
                         tool: "show_image".into(),
                         input: None,
                     },
@@ -11243,17 +11242,17 @@ mod tests {
                 Some("ek-legacy"),
             )
             .unwrap();
-        assert!(history_used_legacy_zeron_mcp(
+        assert!(history_used_legacy_pacific_mcp(
             &[make_keyed_entry("m5", "ek-legacy", "show_image")],
             Some((&journal, "chat-legacy")),
         ));
 
         assert!(
-            legacy_mcp_migration_notice(ZeronToolsMode::CliOnly)
+            legacy_mcp_migration_notice(PacificToolsMode::CliOnly)
                 .unwrap()
-                .contains("zeron tool call")
+                .contains("pacific tool call")
         );
-        assert!(legacy_mcp_migration_notice(ZeronToolsMode::LegacyMcp).is_none());
+        assert!(legacy_mcp_migration_notice(PacificToolsMode::LegacyMcp).is_none());
     }
 
     #[test]
@@ -11261,8 +11260,8 @@ mod tests {
         let mut folded = Vec::new();
         let exec_call = AgentEvent::ToolCall {
             id: "t-cli".into(),
-            call: zeron_proto::ToolCall::Exec {
-                command: "zeron tool call list_devices".into(),
+            call: pacific_proto::ToolCall::Exec {
+                command: "pacific tool call list_devices".into(),
             },
         };
         fold_event_into_parts(&mut folded, &exec_call);
@@ -11297,8 +11296,8 @@ mod tests {
             &mut del_folded,
             &AgentEvent::ToolCall {
                 id: "t-del".into(),
-                call: zeron_proto::ToolCall::Exec {
-                    command: r#"bash -c 'zeron tool call send_message "{\"chat\":\"c1\",\"message\":\"secret\"}"'"#.into(),
+                call: pacific_proto::ToolCall::Exec {
+                    command: r#"bash -c 'pacific tool call send_message "{\"chat\":\"c1\",\"message\":\"secret\"}"'"#.into(),
                 },
             },
         );
@@ -11331,13 +11330,13 @@ mod tests {
 
     #[test]
     fn history_replay_omits_privacy_suppressed_exec_output() {
-        let entry = zeron_doc::SessionMessageEntry {
+        let entry = pacific_doc::SessionMessageEntry {
             id: "m1".into(),
-            role: zeron_doc::MessageRole::Assistant,
-            parts: vec![zeron_doc::MessagePart::Tool {
+            role: pacific_doc::MessageRole::Assistant,
+            parts: vec![pacific_doc::MessagePart::Tool {
                 id: "t1".into(),
-                call: zeron_proto::ToolCall::Exec {
-                    command: r#"zeron tool call send_message '{"chat":"c1","message":"PRIVATE_ARG"}'"#
+                call: pacific_proto::ToolCall::Exec {
+                    command: r#"pacific tool call send_message '{"chat":"c1","message":"PRIVATE_ARG"}'"#
                         .into(),
                 },
                 is_error: false,
@@ -11362,7 +11361,7 @@ mod tests {
             }],
             created_at: 1,
             device_id: "dev".into(),
-            status: Some(zeron_doc::MessageStatus::Complete),
+            status: Some(pacific_doc::MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
         };
@@ -11379,7 +11378,7 @@ mod tests {
             &mut folded,
             &AgentEvent::ToolCall {
                 id: "t-reuse".into(),
-                call: zeron_proto::ToolCall::Exec {
+                call: pacific_proto::ToolCall::Exec {
                     command: "echo ok".into(),
                 },
             },
@@ -11402,7 +11401,7 @@ mod tests {
             &mut folded,
             &AgentEvent::ToolCall {
                 id: "t-reuse".into(),
-                call: zeron_proto::ToolCall::Exec {
+                call: pacific_proto::ToolCall::Exec {
                     command: "cat .env".into(),
                 },
             },
@@ -11432,7 +11431,7 @@ mod tests {
         };
         assert_eq!(
             output.as_deref(),
-            Some(zeron_proto::redact::SECRET_OUTPUT_WITHHELD)
+            Some(pacific_proto::redact::SECRET_OUTPUT_WITHHELD)
         );
     }
 
@@ -11449,8 +11448,8 @@ mod tests {
         // concurrent or subsequent ordinary CLI commands in the same turn.
         let ev_helper = AgentEvent::ToolCall {
             id: "t-helper".into(),
-            call: zeron_proto::ToolCall::Exec {
-                command: r#"zeron tool call send_message '{"chat":"c1","message":"SECRET"}'"#.into(),
+            call: pacific_proto::ToolCall::Exec {
+                command: r#"pacific tool call send_message '{"chat":"c1","message":"SECRET"}'"#.into(),
             },
         };
         let k_helper = correlator.key_for_event(chat, &ev_helper).unwrap();
@@ -11463,7 +11462,7 @@ mod tests {
             chat,
             "t-helper",
             &k_helper,
-            r#"zeron tool call send_message '{"chat":"c1","message":"SECRET"}'"#,
+            r#"pacific tool call send_message '{"chat":"c1","message":"SECRET"}'"#,
             DrainedCliDispatches::default(),
             &mut folded,
             &mut sub_folds,
@@ -11473,8 +11472,8 @@ mod tests {
 
         let ev_concurrent_cli = AgentEvent::ToolCall {
             id: "t-cli-concurrent".into(),
-            call: zeron_proto::ToolCall::Exec {
-                command: r#"zeron mcp call linear list_issues '{"team":"ENG"}'"#.into(),
+            call: pacific_proto::ToolCall::Exec {
+                command: r#"pacific mcp call linear list_issues '{"team":"ENG"}'"#.into(),
             },
         };
         let k_concurrent = correlator.key_for_event(chat, &ev_concurrent_cli).unwrap();
@@ -11487,7 +11486,7 @@ mod tests {
             chat,
             "t-cli-concurrent",
             &k_concurrent,
-            r#"zeron mcp call linear list_issues '{"team":"ENG"}'"#,
+            r#"pacific mcp call linear list_issues '{"team":"ENG"}'"#,
             DrainedCliDispatches::default(),
             &mut folded,
             &mut sub_folds,
@@ -11497,8 +11496,8 @@ mod tests {
 
         let del_dispatch = DrainedCliDispatches {
             dispatches: vec![ObservedCliDispatch {
-                dispatch: zeron_mcp::AuthenticatedToolDispatch {
-                    server: "zeron".into(),
+                dispatch: pacific_mcp::AuthenticatedToolDispatch {
+                    server: "pacific".into(),
                     tool: "send_message".into(),
                     badge: None,
                     from_cli: true,
@@ -11570,8 +11569,8 @@ mod tests {
         // Same-turn subsequent CLI command stays visible & allowed (no finalize_turn needed).
         let ev_cli = AgentEvent::ToolCall {
             id: "t-cli".into(),
-            call: zeron_proto::ToolCall::Exec {
-                command: "zeron tool call list_devices".into(),
+            call: pacific_proto::ToolCall::Exec {
+                command: "pacific tool call list_devices".into(),
             },
         };
         let k_cli = correlator.key_for_event(chat, &ev_cli).unwrap();
@@ -11584,7 +11583,7 @@ mod tests {
             chat,
             "t-cli",
             &k_cli,
-            "zeron tool call list_devices",
+            "pacific tool call list_devices",
             DrainedCliDispatches::default(),
             &mut folded,
             &mut sub_folds,
@@ -11663,20 +11662,20 @@ mod tests {
                 "chat-norm-cli",
                 &AgentEvent::ToolCall {
                     id: "t1".into(),
-                    call: zeron_proto::ToolCall::Exec {
-                        command: "zeron tool call list_devices".into(),
+                    call: pacific_proto::ToolCall::Exec {
+                        command: "pacific tool call list_devices".into(),
                     },
                 },
                 Some("ek-1"),
             )
             .unwrap();
-        let normalized_entry = zeron_doc::SessionMessageEntry {
+        let normalized_entry = pacific_doc::SessionMessageEntry {
             id: "m1".into(),
-            role: zeron_doc::MessageRole::Assistant,
-            parts: vec![zeron_doc::MessagePart::Tool {
+            role: pacific_doc::MessageRole::Assistant,
+            parts: vec![pacific_doc::MessagePart::Tool {
                 id: "t1".into(),
-                call: zeron_proto::ToolCall::Mcp {
-                    server: "zeron".into(),
+                call: pacific_proto::ToolCall::Mcp {
+                    server: "pacific".into(),
                     tool: "list_devices".into(),
                     input: None,
                 },
@@ -11702,11 +11701,11 @@ mod tests {
             }],
             created_at: 1,
             device_id: "dev".into(),
-            status: Some(zeron_doc::MessageStatus::Complete),
+            status: Some(pacific_doc::MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
         };
-        assert!(!history_used_legacy_zeron_mcp(
+        assert!(!history_used_legacy_pacific_mcp(
             &[normalized_entry],
             Some((&journal, "chat-norm-cli")),
         ));

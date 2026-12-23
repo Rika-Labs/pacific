@@ -8,9 +8,9 @@ use sha2::Digest as _;
 
 use super::manifest::Manifest;
 
-pub const PAYLOAD_PREFIX: &str = "zeron-plugin:v1\n";
-pub const TEMPLATE_PAYLOAD_PREFIX: &str = "zeron-template:v1\n";
-pub const KEY_PROOF_PREFIX: &str = "zeron-plugin-key:v1:";
+pub const PAYLOAD_PREFIX: &str = "pacific-plugin:v1\n";
+pub const TEMPLATE_PAYLOAD_PREFIX: &str = "pacific-template:v1\n";
+pub const KEY_PROOF_PREFIX: &str = "pacific-plugin-key:v1:";
 pub const KEY_FILE: &str = "plugin-signing-key";
 
 pub type FileHashes = BTreeMap<String, String>;
@@ -268,7 +268,7 @@ pub fn load_key_checked(data_dir: &Path) -> std::io::Result<Option<SigningKey>> 
 
 pub fn device_link_proof(data_dir: &Path, target: &str, conn_id: &str, ts: i64) -> Option<(String, String)> {
     let key = load_key(data_dir)?;
-    let message = zeron_rpc::caller_proof_message(target, conn_id, ts);
+    let message = pacific_rpc::caller_proof_message(target, conn_id, ts);
     Some((key.public(), key.sign(message.as_bytes())))
 }
 
@@ -328,7 +328,7 @@ mod tests {
 
     #[test]
     fn plugins_first_uses_at_once_agree_on_one_key() {
-        let dir = std::env::temp_dir().join(format!("zeron-key-race-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("pacific-key-race-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let keys: Vec<String> = std::thread::scope(|scope| {
@@ -365,7 +365,7 @@ mod tests {
         let raw = serde_json::json!({ "name": "Pin", "id": "pin" });
         let bytes = payload(&raw, "KEY", &files());
         let expected = format!(
-            "zeron-plugin:v1\n{{\"id\":\"pin\",\"name\":\"Pin\",\"signature\":{{\"files\":{{\"init.luau\":\"{}\"}},\"key\":\"KEY\"}}}}",
+            "pacific-plugin:v1\n{{\"id\":\"pin\",\"name\":\"Pin\",\"signature\":{{\"files\":{{\"init.luau\":\"{}\"}},\"key\":\"KEY\"}}}}",
             sha256_hex(b"print(1)")
         );
         assert_eq!(String::from_utf8(bytes).unwrap(), expected);

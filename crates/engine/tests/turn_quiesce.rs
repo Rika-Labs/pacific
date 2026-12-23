@@ -6,10 +6,10 @@ use futures::StreamExt;
 use futures::stream::BoxStream;
 use tokio::sync::{Mutex, mpsc};
 
-use zeron_doc::{MessagePart, MessageRole, MessageStatus, SessionMessageEntry};
-use zeron_engine::{EngineCore, HarnessRegistry, SteerOutcome};
-use zeron_harness::{Harness, HarnessError, RunControls};
-use zeron_proto::{
+use pacific_doc::{MessagePart, MessageRole, MessageStatus, SessionMessageEntry};
+use pacific_engine::{EngineCore, HarnessRegistry, SteerOutcome};
+use pacific_harness::{Harness, HarnessError, RunControls};
+use pacific_proto::{
     AgentEvent, DoneStatus, HarnessId, Model, ReasoningLevel, RunRequest, SandboxLevel,
     SessionStatus, SteeringMode, ToolCall,
 };
@@ -20,7 +20,7 @@ const QUIESCE_MS: u64 = 300;
 fn init_quiesce_env() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
-        unsafe { std::env::set_var("ZERON_TURN_QUIESCE_MS", QUIESCE_MS.to_string()) };
+        unsafe { std::env::set_var("PACIFIC_TURN_QUIESCE_MS", QUIESCE_MS.to_string()) };
     });
 }
 
@@ -38,7 +38,7 @@ fn run_request(prompt: &str) -> RunRequest {
         access: Default::default(),
         plan: false,
         code_mode: false,
-        zeron_mcp_only: false,
+        pacific_mcp_only: false,
         attachments: Vec::new(),
         worktree: None,
         resume: None,

@@ -100,7 +100,7 @@ local function publish()
 					name = "Parallax scenes",
 					version = "1.0.0",
 					description = "Pacific's member-card scenes behind a new chat, each layer moving with the pointer.",
-					author = { kind = "zeron" },
+					author = { kind = "pacific" },
 					status = "on",
 					permissions = { "ui.change" },
 					allowed = { "ui.change" },

@@ -8,7 +8,7 @@ const home = page("index.html");
 describe("the landing page, built", () => {
   test("links every desktop build through the latest release without script", () => {
     for (const [id, build] of Object.entries(DESKTOP_BUILDS)) {
-      const href = `${RELEASES_URL}zeron-latest-${build.file}`;
+      const href = `${RELEASES_URL}pacific-latest-${build.file}`;
       expect(home, id).toContain(`href="${href}"`);
     }
   });
@@ -39,7 +39,7 @@ describe("the other pages, built", () => {
     expect(privacy).toContain("Privacy Policy");
     expect(privacy).toContain('id="delete-account"');
     expect(privacy).toContain("Crash and error reports");
-    expect(privacy).toContain("ZERON_DISABLE_ERROR_REPORTING=1");
+    expect(privacy).toContain("PACIFIC_DISABLE_ERROR_REPORTING=1");
     expect(privacy).toContain("90 days");
   });
 

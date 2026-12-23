@@ -1,5 +1,5 @@
 [package]
-name = "zeron-mobile-bindgen"
+name = "pacific-mobile-bindgen"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

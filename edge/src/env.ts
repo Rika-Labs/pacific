@@ -58,7 +58,7 @@ export interface Env {
    * key id. Unset ⇒ session notifications are decided and logged, not sent. */
   APNS_KEY_P8?: string;
   APNS_KEY_ID?: string;
-  /** Apple team id and the app's bundle id (defaults: the Zeron iOS app). */
+  /** Apple team id and the app's bundle id (defaults: the Pacific iOS app). */
   APNS_TEAM_ID?: string;
   APNS_TOPIC?: string;
 
@@ -74,7 +74,7 @@ export interface Env {
   CLOUD_SLEEP?: Workflow<LifecycleParams>;
   CLOUD_DELETE?: Workflow<LifecycleParams>;
   ACCOUNT_PURGE?: Workflow<AccountPurgeParams>;
-  /** zeron-vault's `VaultApi` entrypoint (service binding; no HTTP). */
+  /** pacific-vault's `VaultApi` entrypoint (service binding; no HTTP). */
   VAULT?: VaultRpc;
   /** Provider for NEW Cloud sandboxes (cloud/providers): "boat" (default)
    * or "fake" (in-memory, local dev only). */
@@ -142,14 +142,14 @@ export interface Env {
   RUNNER_JWT_PUBLIC_KEY?: string;
   /** Operator bearer for /admin/cloud/usage (secret). Unset ⇒ route 404s. */
   ADMIN_TOKEN?: string;
-  /** Who may sign into the admin dashboard (`admin.zeron.sh`) with a WorkOS
-   * account: WorkOS user ids (`user_…`), emails (`alice@zeron.sh`), domains
-   * (`@zeron.sh`), or WorkOS org ids (`org_…`) separated by commas or spaces.
+  /** Who may sign into the admin dashboard (`admin.pacific.rikalabs.sh`) with a WorkOS
+   * account: WorkOS user ids (`user_…`), emails (`alice@pacific.rikalabs.sh`), domains
+   * (`@pacific.rikalabs.sh`), or WorkOS org ids (`org_…`) separated by commas or spaces.
    * Unset ⇒ nobody (everyone under AUTH_MODE=dev). Set as a Worker secret/var
    * in Cloudflare so access changes take effect immediately without a deploy. */
   ADMIN_ACCESS?: string;
-  ZERON_SUPERADMIN?: string;
-  /** HMAC signing secret for `admin.zeron.sh` session cookies (wrangler secret).
+  PACIFIC_SUPERADMIN?: string;
+  /** HMAC signing secret for `admin.pacific.rikalabs.sh` session cookies (wrangler secret).
    * When unset, derives a domain-separated key from WORKOS_API_KEY / ADMIN_TOKEN. */
   ADMIN_SESSION_SECRET?: string;
   /** D1 database storing error/crash issues, events, and FTS5 search index
@@ -160,8 +160,8 @@ export interface Env {
   /** Optional GitHub App webhook HMAC-SHA256 secret for POST /webhooks/github auto-sync. */
   GITHUB_WEBHOOK_SECRET?: string;
   /** Optional registered OpenAI "Sign in with ChatGPT" OAuth client ID (`oaiapp_...`) for
-   * 1-click web callback on `admin.zeron.sh/connections/chatgpt/siwc/callback`. When unset,
-   * Zeron Admin uses OpenAI's official `dynamic_agent_client` SIWC registration flow. */
+   * 1-click web callback on `admin.pacific.rikalabs.sh/connections/chatgpt/siwc/callback`. When unset,
+   * Pacific Admin uses OpenAI's official `dynamic_agent_client` SIWC registration flow. */
   OPENAI_SIWC_CLIENT_ID?: string;
   /** Optional confidential client secret for a pre-registered Sign in with ChatGPT web app. */
   OPENAI_SIWC_CLIENT_SECRET?: string;
@@ -187,44 +187,44 @@ export const apnsConfig = (env: Env) =>
         keyP8: env.APNS_KEY_P8,
         keyId: env.APNS_KEY_ID,
         teamId: env.APNS_TEAM_ID ?? "5XY3M483YQ",
-        topic: env.APNS_TOPIC ?? "sh.zeron.ios"
+        topic: env.APNS_TOPIC ?? "sh.rikalabs.pacific.ios"
       }
     : undefined;
 
 /** Header the Worker stamps on requests it forwards into DOs after verifying
  * the caller's JWT. DOs trust it blindly — they are only reachable through
  * the Worker (design §2: "DO never sees an unauthenticated frame"). */
-export const AUTH_USER_HEADER = "x-zeron-auth-user";
+export const AUTH_USER_HEADER = "x-pacific-auth-user";
 /** Worker-controlled, like the user header: the caller's org, for a chat room
  * that has to ask the registry who hosts its chat. */
-export const AUTH_ORG_HEADER = "x-zeron-auth-org";
+export const AUTH_ORG_HEADER = "x-pacific-auth-org";
 
 /** Header the Worker stamps on requests forwarded into workspace-doc rooms
  * (`ws/{orgId}`). Membership (JWT org claim == orgId) is enforced at the
  * Worker; the SessionRoom DO sees this and skips its per-chat
  * claim-on-first-join ownership discipline for the room. */
-export const ROOM_KIND_HEADER = "x-zeron-room-kind";
+export const ROOM_KIND_HEADER = "x-pacific-room-kind";
 
 /** Header the Worker stamps on every DO forward made with a RUNNER bearer
  * (the Cloud device): the verified device id from the runner JWT's `dev`
  * claim. Always stripped from inbound requests first, so only the Worker can
  * assert it. RegistryRoom restricts such callers to rows their device owns
  * (registry-runner.ts). */
-export const RUNNER_DEVICE_HEADER = "x-zeron-runner-device";
+export const RUNNER_DEVICE_HEADER = "x-pacific-runner-device";
 
 /** Companion of RUNNER_DEVICE_HEADER: the runner's account (logical Cloud
  * device, JWT `cld`). A session runner may read its account's project
  * spaces. Same strip-then-stamp discipline. */
-export const RUNNER_ACCOUNT_HEADER = "x-zeron-runner-account";
+export const RUNNER_ACCOUNT_HEADER = "x-pacific-runner-account";
 
 /** Companion of RUNNER_DEVICE_HEADER on a forward into another chat's or
  * device's room that the runner reaches only through its session's
  * `devices` reach: the revocation epoch the registry admitted it at
  * (runner-revocation.ts). Same strip-then-stamp discipline. */
-export const RUNNER_EPOCH_HEADER = "x-zeron-runner-epoch";
+export const RUNNER_EPOCH_HEADER = "x-pacific-runner-epoch";
 
 /** Header the Worker stamps on a device-room client dial whose calling device
  * it verified (device-link.ts): a runner's own device, or a device that
  * proved possession of its registered plugin key. DeviceRoom puts it on every
  * frame that client relays (`fromDevice`). Same strip-then-stamp discipline. */
-export const CALLER_DEVICE_HEADER = "x-zeron-caller-device";
+export const CALLER_DEVICE_HEADER = "x-pacific-caller-device";

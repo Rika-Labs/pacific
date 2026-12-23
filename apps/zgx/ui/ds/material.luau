@@ -23,12 +23,12 @@ function M.solid_theme(): { [string]: any }?
 		return nil
 	end
 	local out: { [string]: any } = {
-		["zeron.island.tint"] = "$zeron.menu.solid",
-		["zeron.island.blur"] = 0,
+		["pacific.island.tint"] = "$pacific.menu.solid",
+		["pacific.island.blur"] = 0,
 	}
-	if ui.theme.get("zeron.solid.secondary") ~= nil then
-		out["text.secondary"] = "$zeron.solid.secondary"
-		out["text.tertiary"] = "$zeron.solid.tertiary"
+	if ui.theme.get("pacific.solid.secondary") ~= nil then
+		out["text.secondary"] = "$pacific.solid.secondary"
+		out["text.tertiary"] = "$pacific.solid.tertiary"
 	end
 	return out
 end

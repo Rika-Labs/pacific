@@ -1,6 +1,6 @@
 name: Setup sccache on Cloudflare R2
 description: >-
-  Install pinned sccache v0.21.0 and configure it against https://ci-cache.zeron.sh/sccache
+  Install pinned sccache v0.21.0 and configure it against https://ci-cache.pacific.rikalabs.sh/sccache
   (backed by Cloudflare R2). Read-only without write-token (safe for PRs and forks);
   read-write when write-token is supplied on main/release builds.
 
@@ -10,7 +10,7 @@ inputs:
     default: ''
   endpoint:
     description: WebDAV sccache endpoint URL.
-    default: https://ci-cache.zeron.sh/sccache
+    default: https://ci-cache.pacific.rikalabs.sh/sccache
   key-prefix:
     description: Prefix inside the R2 cache bucket.
     default: v1

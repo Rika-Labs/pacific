@@ -1,6 +1,6 @@
 use serde_json::Value;
 use std::collections::HashMap;
-use zeron_proto::{AgentEvent, DoneStatus, ToolCall, ToolDiff};
+use pacific_proto::{AgentEvent, DoneStatus, ToolCall, ToolDiff};
 
 pub(crate) struct Normalizer {
     label: &'static str,
@@ -250,9 +250,9 @@ fn tool(name: &str, args: &Value, omp: bool) -> ToolCall {
         "glob" if omp => ToolCall::Glob {
             pattern: string(args, "pattern").into(),
         },
-        name if name.starts_with("zeron_") => ToolCall::Mcp {
-            server: "zeron".into(),
-            tool: name[6..].into(),
+        name if name.starts_with("pacific_") => ToolCall::Mcp {
+            server: "pacific".into(),
+            tool: name[8..].into(),
             input: Some(args.clone()),
         },
         _ => ToolCall::Unknown {

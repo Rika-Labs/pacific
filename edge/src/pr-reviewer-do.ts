@@ -18,7 +18,7 @@
  *                          with full repo inspection tools + agent-decided `run_in_boat_vm` to eliminate
  *                          false positives into `dropped_findings`.
  *   5. `posting`         — Deterministic Anara-style grading (`score`, `grade`, `penalty`),
- *                          idempotent GitHub review posting via Zeron Bot, persistence to DO SQLite + D1,
+ *                          idempotent GitHub review posting via Pacific Bot, persistence to DO SQLite + D1,
  *                          and guaranteed teardown of any ephemeral Boat.dev VM.
  */
 import { DurableObject } from "cloudflare:workers";
@@ -2373,7 +2373,7 @@ export class PrReviewer extends DurableObject<Env> {
       }
       const nowMs = typeof body.nowMs === "number" ? body.nowMs : Date.now();
       const event = body.event ?? "pull_request";
-      const adminOrigin = body.adminOrigin ?? "https://admin.zeron.sh";
+      const adminOrigin = body.adminOrigin ?? "https://admin.pacific.rikalabs.sh";
       const ws: WebhookSyncState = this.readSqlJson<WebhookSyncState>("webhook_sync") ?? {
         repo: body.repo,
         prNumber: body.prNumber,
@@ -2763,7 +2763,7 @@ export class PrReviewer extends DurableObject<Env> {
       );
     }
     if (!botTok.ok) {
-      throw new Error(`Zeron Bot GitHub token unavailable: ${botTok.error}`);
+      throw new Error(`Pacific Bot GitHub token unavailable: ${botTok.error}`);
     }
     const primaryCred = creds.primary;
     state.provider = primaryCred.kind;
@@ -2817,11 +2817,11 @@ export class PrReviewer extends DurableObject<Env> {
       );
     }
     if (!botTok.ok) {
-      throw new Error(`Zeron Bot GitHub token unavailable: ${botTok.error}`);
+      throw new Error(`Pacific Bot GitHub token unavailable: ${botTok.error}`);
     }
     state.provider = creds.primary.kind;
 
-    await this.addStep(state, "scoping", `Fetching PR #${payload.prNumber} metadata and changed files via Zeron Bot`);
+    await this.addStep(state, "scoping", `Fetching PR #${payload.prNumber} metadata and changed files via Pacific Bot`);
 
     // Bind PR metadata, changed files, and rebase fingerprints to a single immutable (baseSha, headSha)
     // revision. Because GitHub's PR files and commits endpoints accept a mutable PR number, recheck both
@@ -3182,9 +3182,9 @@ export class PrReviewer extends DurableObject<Env> {
           machine: payload.boatMachine,
           ttlSeconds: 900,
           env: {
-            ZERON_REVIEW_ID: payload.reviewId,
-            ZERON_REVIEW_REPO: payload.repo,
-            ZERON_SANDBOX_ROLE: "pr_exec",
+            PACIFIC_REVIEW_ID: payload.reviewId,
+            PACIFIC_REVIEW_REPO: payload.repo,
+            PACIFIC_SANDBOX_ROLE: "pr_exec",
             CI: "true"
           },
           idempotencyKey
@@ -3242,8 +3242,8 @@ export class PrReviewer extends DurableObject<Env> {
           machine: payload.boatMachine,
           ttlSeconds: 900,
           env: {
-            ZERON_REVIEW_ID: payload.reviewId,
-            ZERON_SANDBOX_ROLE: "model_egress"
+            PACIFIC_REVIEW_ID: payload.reviewId,
+            PACIFIC_SANDBOX_ROLE: "model_egress"
           },
           idempotencyKey: `prrev-egress-${payload.reviewId}`
         });
@@ -3276,7 +3276,7 @@ export class PrReviewer extends DurableObject<Env> {
         await this.addStep(state, "boat_vm_testing", `Checking out ${payload.repo} @ ${headSha.slice(0, 8)} inside Boat.dev VM`);
         const t0 = Date.now();
         const fetchBaseStep = baseSha
-          ? `(git fetch --depth=50 origin ${shellQuote(baseSha)} && git update-ref refs/zeron/base FETCH_HEAD || true)`
+          ? `(git fetch --depth=50 origin ${shellQuote(baseSha)} && git update-ref refs/pacific/base FETCH_HEAD || true)`
           : "true";
         // Bootstrap inside a clean staging directory on every attempt and swap into /tmp/pr-review/repo
         // only after all required refs are fetched so interrupted checkouts retry cleanly.
@@ -3292,7 +3292,7 @@ export class PrReviewer extends DurableObject<Env> {
           "git config credential.helper 'store --file=/tmp/.gh_cred'",
           `git remote add origin ${shellQuote(`https://github.com/${payload.repo}.git`)}`,
           `git fetch --depth=50 origin ${shellQuote(headSha)}`,
-          "git update-ref refs/zeron/head FETCH_HEAD",
+          "git update-ref refs/pacific/head FETCH_HEAD",
           "git checkout -q FETCH_HEAD",
           fetchBaseStep,
           "git config --unset credential.helper || true",
@@ -3449,7 +3449,7 @@ export class PrReviewer extends DurableObject<Env> {
       type: "function",
       name: "run_in_boat_vm",
       description:
-        "Boot an isolated Boat.dev VM with this PR checked out (`refs/zeron/head` and `refs/zeron/base` fetched when available) and execute a shell command (e.g., benchmarks/ratchets, A/B perf comparisons, typecheck, targeted unit/stress tests, or a reproduction script). Use this whenever verifying quantitative performance claims or when static inspection via read_file/search_code/get_pr_checks is insufficient to prove or disprove a runtime/threading/build hypothesis.",
+        "Boot an isolated Boat.dev VM with this PR checked out (`refs/pacific/head` and `refs/pacific/base` fetched when available) and execute a shell command (e.g., benchmarks/ratchets, A/B perf comparisons, typecheck, targeted unit/stress tests, or a reproduction script). Use this whenever verifying quantitative performance claims or when static inspection via read_file/search_code/get_pr_checks is insufficient to prove or disprove a runtime/threading/build hypothesis.",
       parameters: {
         type: "object",
         properties: {
@@ -4666,8 +4666,8 @@ export class PrReviewer extends DurableObject<Env> {
     state.resolved = resolved;
 
     if (payload.autoPostReviews && !state.postedReviewId) {
-      await this.addStep(state, "posting", "Posting formatted review to GitHub as zeronsh[bot]");
-      const reviewMarker = `<!-- zeron-review-id:${payload.reviewId} -->`;
+      await this.addStep(state, "posting", "Posting formatted review to GitHub as pacific-agent[bot]");
+      const reviewMarker = `<!-- pacific-review-id:${payload.reviewId} -->`;
       const md = `${formatGitHubReviewMarkdown({
         grade: graded.grade,
         score: graded.score,
@@ -4724,7 +4724,7 @@ export class PrReviewer extends DurableObject<Env> {
         // deciding whether to dispatch a new submission.
         const reviewedHeadShaForLookup = checkpoint.pr?.headSha || state.headSha;
         if (checkpoint.postAttempted) {
-          const botIdentity = await resolveGitHubBotIdentity(freshWriteTok.token, "zeronsh[bot]");
+          const botIdentity = await resolveGitHubBotIdentity(freshWriteTok.token, "pacific-agent[bot]");
           if (!botIdentity.ok) {
             throw new Error(`HTTP 503 verifying bot identity for review reconciliation: ${botIdentity.error}`);
           }
@@ -4815,7 +4815,7 @@ export class PrReviewer extends DurableObject<Env> {
               const effectiveEvent = posted.effectiveEvent ?? reviewEvent;
               state.postedToGithubAt = postedNow;
               state.postedReviewId = String(posted.id);
-              state.postedBy = posted.login || "zeronsh[bot]";
+              state.postedBy = posted.login || "pacific-agent[bot]";
               this.writeSqlJson("current", state);
               const fallbackNotes: string[] = [];
               if (posted.fallbackWithoutInline) fallbackNotes.push("summary only");
@@ -4840,7 +4840,7 @@ export class PrReviewer extends DurableObject<Env> {
                     payload.repo,
                     payload.prNumber,
                     posted.id,
-                    posted.login || "zeronsh[bot]",
+                    posted.login || "pacific-agent[bot]",
                     posted.avatarUrl,
                     md,
                     effectiveEvent,

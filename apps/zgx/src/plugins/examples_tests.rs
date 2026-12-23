@@ -15,7 +15,7 @@ pub(super) fn builtin(id: &str) -> Item {
 }
 
 fn from(dir: PathBuf, id: &str) -> Item {
-    let manifest: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("zeron-plugin.json")).unwrap()).unwrap();
+    let manifest: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("pacific-plugin.json")).unwrap()).unwrap();
     Item {
         json: json!({
             "id": id, "name": manifest["name"], "status": "on", "entry": manifest["entry"],
@@ -258,7 +258,7 @@ pub(super) fn shell_with(items: Vec<Item>, github: World) -> (TestApp, Heard) {
         offline(&host);
         {
             let heard = heard.clone();
-            host.action("zeron.open", move |v: zgx_script::Value| heard.borrow_mut().push(("zeron.open".into(), v.to_json())));
+            host.action("pacific.open", move |v: zgx_script::Value| heard.borrow_mut().push(("pacific.open".into(), v.to_json())));
         }
         host.action("close", |_| {});
         serve_surface(&host);
@@ -392,7 +392,7 @@ fn github_shows_each_session_s_pull_request_beside_its_title() {
     app.frames(5);
     {
         let heard = heard.borrow();
-        assert!(heard.iter().any(|(k, v)| k == "zeron.open" && v.contains("\"a1\"")), "{heard:?}");
+        assert!(heard.iter().any(|(k, v)| k == "pacific.open" && v.contains("\"a1\"")), "{heard:?}");
         let (_, tab) = heard.iter().find(|(k, _)| k == "plugin.github.open_tab").expect("a tab asked for");
         let tab: serde_json::Value = serde_json::from_str(tab).unwrap();
         assert_eq!((tab["session"].as_str(), tab["kind"].as_str(), tab["data"]["number"].as_f64()), (Some("a1"), Some("github-pr"), Some(1264.)));
@@ -676,7 +676,7 @@ fn counting_watch() -> Item {
         }
     }
     let dir = At(dir);
-    for f in ["pulls.luau", "gh.luau", "zeron-plugin.json"] {
+    for f in ["pulls.luau", "gh.luau", "pacific-plugin.json"] {
         std::fs::copy(src.join(f), dir.path().join(f)).unwrap();
     }
     std::fs::create_dir_all(dir.path().join("locales")).unwrap();
@@ -686,21 +686,21 @@ fn counting_watch() -> Item {
     let before = std::env::var("GITHUB_ISOLATION_FROM").ok();
     let watch = before.as_ref().map(PathBuf::from).unwrap_or_else(|| src.join("watch.luau"));
     std::fs::copy(watch, dir.path().join("watch.luau")).unwrap();
-    let mut sdk = std::fs::read_to_string(src.join("zeron.luau")).unwrap();
+    let mut sdk = std::fs::read_to_string(src.join("pacific.luau")).unwrap();
     if before.is_some() {
         sdk = sdk.replace("\t\tlocal mine = ui.computed(function(): any\n\t\t\tlocal pr = (github_heard:get() or {})[session]\n\t\t\treturn if pr == false then nil else pr\n\t\tend)\n\t\treturn function(): any\n\t\t\treturn mine:get()\n\t\tend", "\t\treturn function(): any\n\t\t\tlocal pr = (github_heard:get() or {})[session]\n\t\t\treturn if pr == false then nil else pr\n\t\tend");
     }
-    std::fs::write(dir.path().join("zeron.luau"), sdk).unwrap();
+    std::fs::write(dir.path().join("pacific.luau"), sdk).unwrap();
     std::fs::write(
         dir.path().join("init.luau"),
-        r#"local zeron = require("./zeron")("github")
-local pulls = require("./pulls")(zeron)
-local watch = require("./watch")(zeron, pulls)
+        r#"local pacific = require("./pacific")("github")
+local pulls = require("./pulls")(pacific)
+local watch = require("./watch")(pacific, pulls)
 local reads: { [string]: number } = {}
-zeron.place {
+pacific.place {
 	at = ".session-title",
 	after = function(): Node
-		local id = zeron.need("session").id
+		local id = pacific.need("session").id
 		local pr = watch.pr(id)
 		return ui.text {
 			class = "pr-reads",
@@ -1186,7 +1186,7 @@ fn github_s_viewer_merges_closes_and_reviews_a_pull_request() {
     let head = "f".repeat(40);
     let detail = json!({
         "title": "Add the primitives", "body": "", "url": "https://github.com/zeronsh/zgx/pull/1264", "number": 1264, "state": "OPEN",
-        "headRefName": "zeron/primitives", "baseRefName": "main", "headRefOid": head,
+        "headRefName": "pacific/primitives", "baseRefName": "main", "headRefOid": head,
         "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "viewerDidAuthor": false, "isCrossRepository": false,
         "allCommits": { "totalCount": 3 },
         "ci": { "state": "passed" }, "statusCheckRollup": [ { "name": "Build", "status": "COMPLETED", "conclusion": "SUCCESS" } ],
@@ -1197,7 +1197,7 @@ fn github_s_viewer_merges_closes_and_reviews_a_pull_request() {
     app.frames(10);
     assert_eq!(app.error(), None);
     let tree = app.tree();
-    for text in ["\"Ready to merge\"", "\"Approved by theo, every check passed, no conflicts with", "\"How it goes in\"", "\"The 3 commits become one on main", "\"Merge commit\"", "\"Rebase and merge\"", "\"Delete the branch after\"", "\"zeron/primitives goes from GitHub."] {
+    for text in ["\"Ready to merge\"", "\"Approved by theo, every check passed, no conflicts with", "\"How it goes in\"", "\"The 3 commits become one on main", "\"Merge commit\"", "\"Rebase and merge\"", "\"Delete the branch after\"", "\"pacific/primitives goes from GitHub."] {
         assert!(tree.contains(text), "{text}: {tree}");
     }
     app.click("#github-pr-review >> role:button \"Approve\"");
@@ -1207,7 +1207,7 @@ fn github_s_viewer_merges_closes_and_reviews_a_pull_request() {
     app.frames(10);
     let all = runs(&asked);
     let merged = all.iter().position(|r| ran(r, &["mergePullRequest", "\"how\":\"SQUASH\"", &head])).unwrap_or_else(|| panic!("{all:?}"));
-    assert!(all[merged..].iter().any(|r| ran(r, &["DELETE", "repos/zeronsh/zgx/git/refs/heads/zeron/primitives"])), "{all:?}");
+    assert!(all[merged..].iter().any(|r| ran(r, &["DELETE", "repos/zeronsh/zgx/git/refs/heads/pacific/primitives"])), "{all:?}");
     assert!(all[merged..].iter().any(|r| ran(r, &["pullRequest(number"])), "{all:?}");
     app.click("role:button \"More\"");
     app.frames(5);
@@ -1219,7 +1219,7 @@ fn github_s_viewer_merges_closes_and_reviews_a_pull_request() {
 
 #[test]
 fn github_s_viewer_says_what_stands_in_a_merge_s_way_and_what_became_of_one() {
-    let base = json!({ "title": "T", "body": "", "url": "https://github.com/zeronsh/zgx/pull/1264", "number": 1264, "baseRefName": "main", "headRefName": "zeron/x" });
+    let base = json!({ "title": "T", "body": "", "url": "https://github.com/zeronsh/zgx/pull/1264", "number": 1264, "baseRefName": "main", "headRefName": "pacific/x" });
     let with = |extra: serde_json::Value| {
         let mut d = base.clone();
         for (k, v) in extra.as_object().unwrap() {
@@ -1276,7 +1276,7 @@ fn a_picture_in_a_pull_request_tab_opens_in_the_lightbox_over_the_window() {
 }
 
 #[test]
-fn github_s_viewer_opens_its_links_where_zeron_opens_links() {
+fn github_s_viewer_opens_its_links_where_pacific_opens_links() {
     let head = "e".repeat(40);
     let detail = json!({
         "title": "T", "body": "", "url": "https://github.com/zeronsh/zgx/pull/1264", "number": 1264, "state": "OPEN", "headRefOid": head,
@@ -1684,7 +1684,7 @@ fn wallpaper_gpu_memory() {
     let items = vec![builtin("parallax-scenes")];
     let mut app = shell(items.clone());
     assert_eq!(app.error(), None);
-    let manifest: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(Path::new(items[0].json["snapshot"].as_str().unwrap()).join("zeron-plugin.json")).unwrap()).unwrap();
+    let manifest: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(Path::new(items[0].json["snapshot"].as_str().unwrap()).join("pacific-plugin.json")).unwrap()).unwrap();
     app.host.shared("plugins", zgx_script::Value::Nil).set(json_value(&json!({
         "state": "ready",
         "list": [{ "id": "parallax-scenes", "name": manifest["name"], "status": "on", "ui": manifest["ui"], "permissions": manifest["permissions"], "allowed": manifest["permissions"], "ask": [] }],
@@ -1798,7 +1798,7 @@ fn parallax_scenes_draws_a_new_chat_s_background_as_its_settings_say() {
     let items = vec![builtin("parallax-scenes")];
     let mut app = shell(items.clone());
     assert_eq!(app.error(), None, "the shell with Parallax scenes failed");
-    let manifest: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(Path::new(items[0].json["snapshot"].as_str().unwrap()).join("zeron-plugin.json")).unwrap()).unwrap();
+    let manifest: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(Path::new(items[0].json["snapshot"].as_str().unwrap()).join("pacific-plugin.json")).unwrap()).unwrap();
     let declared = super::settings::declared("parallax-scenes", &manifest, true);
     assert_eq!(declared.iter().map(|s| s.id.clone()).collect::<Vec<_>>(), ["wallpaper", "scene", "parallax"]);
     app.host.shared("plugins", zgx_script::Value::Nil).set(json_value(&json!({
@@ -1878,7 +1878,7 @@ fn a_plugin_s_icon_is_the_svg_in_its_folder_and_nothing_outside_it() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("icon.png"), "png").unwrap();
     for icon in ["../secret.svg", "/etc/x.svg", "icon.png", ""] {
-        std::fs::write(dir.join("zeron-plugin.json"), json!({ "id": "p", "icon": icon }).to_string()).unwrap();
+        std::fs::write(dir.join("pacific-plugin.json"), json!({ "id": "p", "icon": icon }).to_string()).unwrap();
         assert!(super::icon_svg(&json!({ "snapshot": dir })).is_none(), "{icon} isn't an icon");
     }
     let _ = std::fs::remove_dir_all(&dir);
@@ -2142,12 +2142,12 @@ fn a_plugin_without_locales_says_what_it_did_in_any_language() {
 }
 
 #[test]
-fn the_design_system_lent_to_a_plugin_has_zeron_s_words_from_the_first_load() {
+fn the_design_system_lent_to_a_plugin_has_pacific_s_words_from_the_first_load() {
     let dir = std::env::temp_dir().join(format!("zgx-lent-ds-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
-        dir.join("zeron-plugin.json"),
+        dir.join("pacific-plugin.json"),
         r#"{ "id": "lent-words", "name": "Lent words", "entry": "init.luau", "permissions": ["ui.add"] }"#,
     )
     .unwrap();
@@ -2170,7 +2170,7 @@ ui.contribute { target = "#page-title", after = ui.text { id = "lent-words", loc
     app.frames(30);
     assert_eq!(app.text("lent-words"), "Working", "{}", app.tree());
     choose_language(&mut app, "zh-Hans");
-    assert_ne!(app.text("lent-words"), "Working", "Zeron's words follow the language in a plugin too");
+    assert_ne!(app.text("lent-words"), "Working", "Pacific's words follow the language in a plugin too");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -2338,7 +2338,7 @@ fn git_world() -> serde_json::Value {
             "branch": "feature/graph", "oid": "a".repeat(40), "upstream": "origin/feature/graph",
             "ahead": 2, "behind": 0, "pushed": false, "base": "origin/main", "base_ahead": 3, "base_behind": 0,
             "conflicts": 0, "changes": 4, "tree": "t1", "index": "i1", "device": "devbox", "remote": "origin",
-            "remote_url": "git@github.com:zeronsh/zeron.git", "who": "Ada Lovelace",
+            "remote_url": "git@github.com:rika-labs/pacific.git", "who": "Ada Lovelace",
         },
         "changes": {
             "working": { "scope": "working", "a": "a".repeat(40), "b": "t1", "files": [
@@ -2778,17 +2778,17 @@ fn git_s_empty_page_rows_open_its_tab() {
 
 #[test]
 fn github_puts_create_pull_request_and_its_pull_request_in_git_s_slot() {
-    let github = json!({ "viewer": "ada", "repository": "zeronsh/zeron", "branches": {} });
+    let github = json!({ "viewer": "ada", "repository": "rika-labs/pacific", "branches": {} });
     let (mut app, heard, _) = git_tab(git_world(), Some(github.clone()));
     assert_eq!(app.error(), None);
     assert!(app.wait_until(|app| app.find(".git-branch-actions >> #github-git-create-pr").is_some()), "{}", app.tree());
     app.click("#github-git-create-pr");
     app.frames(5);
     let opened: Vec<String> = heard.borrow().iter().filter(|(k, _)| k == "plugin.github.open_url").map(|(_, v)| v.clone()).collect();
-    assert!(opened.iter().any(|u| u.contains("https://github.com/zeronsh/zeron/compare/main...feature/graph?expand=1")), "{opened:?}");
+    assert!(opened.iter().any(|u| u.contains("https://github.com/rika-labs/pacific/compare/main...feature/graph?expand=1")), "{opened:?}");
     let (mut app, heard, _) = git_tab(
         git_world(),
-        Some(json!({ "viewer": "ada", "repository": "zeronsh/zeron", "branches": { "feature/graph": branch_pr(77, "OPEN", json!({ "headRefName": "feature/graph", "title": "Graph lanes" })) } })),
+        Some(json!({ "viewer": "ada", "repository": "rika-labs/pacific", "branches": { "feature/graph": branch_pr(77, "OPEN", json!({ "headRefName": "feature/graph", "title": "Graph lanes" })) } })),
     );
     assert!(refresh_until(&mut app, |app| app.find(".git-branch-actions >> .github-pr-badge").is_some()), "{}", app.tree());
     assert!(app.find("#github-git-create-pr").is_none());
@@ -2811,7 +2811,7 @@ fn git_s_tab_opens_to_the_scope_it_was_asked_for() {
 #[test]
 fn git_puts_the_branch_s_totals_in_the_panel_home_and_opens_its_changes() {
     let records = json!({ "sessions": { "chat-1": {
-        "title": "Parent", "status": "idle", "device": "d", "cwd": "/proj", "branch": "zeron/panel-home", "project": "p1",
+        "title": "Parent", "status": "idle", "device": "d", "cwd": "/proj", "branch": "pacific/panel-home", "project": "p1",
     } }, "files_read": true });
     let mut service = git_world();
     service["branch_totals"] = json!({ "base": "main", "adds": 2034, "dels": 51 });
@@ -2904,15 +2904,15 @@ fn git_s_diff_comments_go_to_the_chat_s_draft_and_mark_their_lines() {
 #[test]
 fn github_puts_the_branch_s_pull_request_under_it_in_the_panel_home() {
     let records = json!({ "sessions": { "chat-1": {
-        "title": "Parent", "status": "idle", "device": "d", "cwd": "/proj", "branch": "zeron/panel-home", "project": "p1",
+        "title": "Parent", "status": "idle", "device": "d", "cwd": "/proj", "branch": "pacific/panel-home", "project": "p1",
     } }, "files_read": true });
     let pr = json!({
-        "number": 1200, "title": "Panel home details", "url": "https://github.com/zeronsh/zeron/pull/1200",
-        "state": "OPEN", "isDraft": false, "isCrossRepository": false, "headRefName": "zeron/panel-home", "baseRefName": "main",
+        "number": 1200, "title": "Panel home details", "url": "https://github.com/rika-labs/pacific/pull/1200",
+        "state": "OPEN", "isDraft": false, "isCrossRepository": false, "headRefName": "pacific/panel-home", "baseRefName": "main",
         "reviewRequests": { "nodes": [] },
         "commits": { "nodes": [{ "commit": { "statusCheckRollup": { "state": "SUCCESS" } } }] },
     });
-    let github = json!({ "viewer": "ada", "repository": "zeronsh/zeron", "branches": { "zeron/panel-home": pr } });
+    let github = json!({ "viewer": "ada", "repository": "rika-labs/pacific", "branches": { "pacific/panel-home": pr } });
     let (mut app, heard, _) = git_in("panel_home_fixture.luau", records.clone(), git_world(), Some(github));
     assert_eq!(app.error(), None);
     assert!(app.wait_until(|app| app.find("#github-panel-pr").is_some()), "{}", app.tree());
@@ -2930,7 +2930,7 @@ fn github_puts_the_branch_s_pull_request_under_it_in_the_panel_home() {
     let tab: serde_json::Value = serde_json::from_str(&tab).unwrap();
     assert_eq!((tab["kind"].as_str(), tab["data"]["number"].as_i64()), (Some("github-pr"), Some(1200)), "{tab}");
 
-    let github = json!({ "viewer": "ada", "repository": "zeronsh/zeron", "branches": {} });
+    let github = json!({ "viewer": "ada", "repository": "rika-labs/pacific", "branches": {} });
     let (mut app, heard, _) = git_in("panel_home_fixture.luau", records, git_world(), Some(github));
     assert!(app.wait_until(|_| runs(&heard).iter().any(|r| ran(r, &["graphql", "pullRequests"]))), "{:?}", runs(&heard));
     app.frames(20);
@@ -2946,11 +2946,11 @@ fn history_of(app: &mut TestApp) {
 
 #[test]
 fn history_s_refs_keep_to_their_room_and_fold_the_rest() {
-    let refs = ["HEAD -> zeron/create-readme-update-pr", "origin/zeron/create-readme-update-pr", "tag: v1.0.0-release-candidate", "origin/main", "release/9"];
-    let names = ["zeron/create-readme-update-pr", "v1.0.0-release-candidate", "origin/main", "release/9"];
+    let refs = ["HEAD -> pacific/create-readme-update-pr", "origin/pacific/create-readme-update-pr", "tag: v1.0.0-release-candidate", "origin/main", "release/9"];
+    let names = ["pacific/create-readme-update-pr", "v1.0.0-release-candidate", "origin/main", "release/9"];
     let mut w = git_world();
     w["history"]["commits"][0]["refs"] = json!(refs);
-    w["history"]["commits"][0]["remotes"] = json!(["origin/zeron/create-readme-update-pr", "origin/main"]);
+    w["history"]["commits"][0]["remotes"] = json!(["origin/pacific/create-readme-update-pr", "origin/main"]);
     let (mut app, _heard, _) = git_tab(w, None);
     history_of(&mut app);
     let row = "role:button \"Merge main into feature/graph\"";
@@ -3037,18 +3037,18 @@ fn history_lights_the_path_under_the_pointer_and_quiets_the_rest() {
 #[test]
 fn github_puts_faces_pull_requests_and_its_menu_items_in_git_s_history() {
     let github = json!({
-        "viewer": "ada", "repository": "zeronsh/zeron", "branches": {},
+        "viewer": "ada", "repository": "rika-labs/pacific", "branches": {},
         "commits": {
             "1111111111111111111111111111111111111111": {
                 "author": { "user": { "login": "ada", "avatarUrl": "https://avatars.githubusercontent.com/u/1" } },
-                "associatedPullRequests": { "nodes": [{ "number": 1142, "title": "Graph lanes", "url": "https://github.com/zeronsh/zeron/pull/1142", "state": "MERGED", "merged": true }] },
+                "associatedPullRequests": { "nodes": [{ "number": 1142, "title": "Graph lanes", "url": "https://github.com/rika-labs/pacific/pull/1142", "state": "MERGED", "merged": true }] },
             },
             "2222222222222222222222222222222222222222": { "author": { "user": { "login": "ada", "avatarUrl": "https://avatars.githubusercontent.com/u/1" } }, "associatedPullRequests": { "nodes": [] } },
         },
     });
     let (mut app, heard, _) = git_tab(git_world(), Some(github));
     history_of(&mut app);
-    assert!(app.wait_until(|_| runs(&heard).iter().any(|r| ran(r, &["graphql", "associatedPullRequests", "zeronsh"]))), "{:?}", runs(&heard));
+    assert!(app.wait_until(|_| runs(&heard).iter().any(|r| ran(r, &["graphql", "associatedPullRequests", "rika-labs"]))), "{:?}", runs(&heard));
     assert!(app.wait_until(|app| app.tree().contains("1142")), "{}", app.tree());
     assert!(app.find("role:button \"Merge main into feature/graph\" >> role:link \"Open pull request #1142: Graph lanes\"").is_some(), "{}", app.tree());
     assert!(app.tree().contains("img \"ada on GitHub\""), "{}", app.tree());
@@ -3059,12 +3059,12 @@ fn github_puts_faces_pull_requests_and_its_menu_items_in_git_s_history() {
     app.host
         .set_state(
             "git_fixture.menu_ask",
-            json_value(&json!({ "plugin": "github", "id": "github-view-commit", "kind": "git.commit", "context": { "sha": "1".repeat(40), "remote_url": "git@github.com:zeronsh/zeron.git" } })),
+            json_value(&json!({ "plugin": "github", "id": "github-view-commit", "kind": "git.commit", "context": { "sha": "1".repeat(40), "remote_url": "git@github.com:rika-labs/pacific.git" } })),
         )
         .unwrap();
     assert!(app.host.run_command("fixture.menu_run"));
     assert!(
-        app.wait_until(|_| heard.borrow().iter().any(|(k, v)| k == "plugin.github.open_url" && v.contains("https://github.com/zeronsh/zeron/commit/1111111111"))),
+        app.wait_until(|_| heard.borrow().iter().any(|(k, v)| k == "plugin.github.open_url" && v.contains("https://github.com/rika-labs/pacific/commit/1111111111"))),
         "{:?}",
         heard.borrow().iter().filter(|(k, _)| k.contains("open_url")).collect::<Vec<_>>()
     );
@@ -3362,7 +3362,7 @@ fn every_list_row_hovers_by_the_design_system_s_one_recipe() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let read = |p: &str| std::fs::read_to_string(dir.join(p)).unwrap_or_else(|e| panic!("{p}: {e}"));
     let recipe = read("ui/ds/list_row.luau");
-    for must in ["require(\"@self/surface\")", "depth = \"flat\"", "rounded = 0", "border = 0", "M.HOVER, M.PRESSED, M.SELECTED = \"$hover\", \"$pressed\", \"$zeron.selected.flat.bg\""] {
+    for must in ["require(\"@self/surface\")", "depth = \"flat\"", "rounded = 0", "border = 0", "M.HOVER, M.PRESSED, M.SELECTED = \"$hover\", \"$pressed\", \"$pacific.selected.flat.bg\""] {
         assert!(recipe.contains(must), "ds/list_row lacks {must}");
     }
     for never in ["shadow", "inset_shadow", "border_color"] {
@@ -3371,7 +3371,7 @@ fn every_list_row_hovers_by_the_design_system_s_one_recipe() {
     let surface = read("ui/ds/surface.luau");
     assert!(surface.contains("hover = { bg = \"$hover\" }, active = { bg = \"$pressed\" }"), "Surface's hover isn't the theme's wash");
     let flat = surface.split("depth = \"flat\",").nth(1).unwrap_or_default().split("},").next().unwrap_or_default();
-    assert!(flat.contains("$zeron.selected.flat.bg") && !flat.contains("shadow") && !flat.contains("ring"), "flat selection: {flat}");
+    assert!(flat.contains("$pacific.selected.flat.bg") && !flat.contains("shadow") && !flat.contains("ring"), "flat selection: {flat}");
     for (file, uses) in [
         ("ui/ds/git.luau", "require(\"@self/list_row\")"),
         ("plugins-builtin/git/history.luau", "require(\"@ds/list_row\")"),
@@ -3430,7 +3430,7 @@ fn shell_with_agents(items: Vec<Item>, answer: serde_json::Value) -> (TestApp, H
         let host = super::lend_design_system(ScriptHost::new(runtime, path.clone()), &path);
         host.shared("zgx.window.size", zgx_script::window_size_value(1200., 800.));
         offline(&host);
-        host.action("zeron.open", |_| {});
+        host.action("pacific.open", |_| {});
         host.action("close", |_| {});
         serve_surface(&host);
         let mut plugins = Vec::new();
@@ -3485,9 +3485,9 @@ fn own_plugin(id: &str, permissions: &[&str], init: &str) -> (tempfile::TempDir,
     let root = dir.path().join(id);
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("init.luau"), init).unwrap();
-    std::fs::write(root.join("zeron.luau"), include_str!("../../plugins-sdk/zeron.luau")).unwrap();
+    std::fs::write(root.join("pacific.luau"), include_str!("../../plugins-sdk/pacific.luau")).unwrap();
     std::fs::write(
-        root.join("zeron-plugin.json"),
+        root.join("pacific-plugin.json"),
         json!({ "id": id, "name": "Watcher", "version": "1.0.0", "entry": "init.luau", "permissions": permissions }).to_string(),
     )
     .unwrap();
@@ -3513,17 +3513,17 @@ fn account_rotate_says_what_its_service_did() {
 #[test]
 fn a_window_listens_through_the_engine_and_hears_only_its_own_listeners() {
     let init = r#"
-local zeron = require("./zeron")("watcher")
-zeron.on("usage.threshold", function(e, event)
-	zeron.toast(`{event} {e.remaining}`)
+local pacific = require("./pacific")("watcher")
+pacific.on("usage.threshold", function(e, event)
+	pacific.toast(`{event} {e.remaining}`)
 end, { below = 10, provider = "claude-code" })
-local stop = zeron.on("turn.finished", function(e) zeron.toast("never") end)
+local stop = pacific.on("turn.finished", function(e) pacific.toast("never") end)
 stop()
-zeron.usage({ provider = "claude-code" }):after(function(rows)
-	zeron.toast(`usage {#rows} {rows[1].windows[1].remaining}`)
+pacific.usage({ provider = "claude-code" }):after(function(rows)
+	pacific.toast(`usage {#rows} {rows[1].windows[1].remaining}`)
 end)
-zeron.switch_account({ provider = "claude-code", account = "a2" }):after(nil, function(err)
-	zeron.toast(`switch {zeron.reason(err)}`)
+pacific.switch_account({ provider = "claude-code", account = "a2" }):after(nil, function(err)
+	pacific.toast(`switch {pacific.reason(err)}`)
 end)
 "#;
     let (_dir, item) = own_plugin("watcher", &["usage.read"], init);
@@ -3546,14 +3546,14 @@ end)
     let toasts = said(&heard, "plugin.watcher.toast");
     assert!(toasts.iter().any(|t| t.contains("usage 1 60")), "{toasts:?}");
     assert!(toasts.iter().any(|t| t.contains("switch not_allowed")), "{toasts:?}");
-    tell(&mut app, "watcher", "zeron:usage.threshold", json!({ "listener": key, "data": { "remaining": 5 } }));
-    tell(&mut app, "watcher", "zeron:usage.threshold", json!({ "listener": "w999", "data": { "remaining": 1 } }));
+    tell(&mut app, "watcher", "pacific:usage.threshold", json!({ "listener": key, "data": { "remaining": 5 } }));
+    tell(&mut app, "watcher", "pacific:usage.threshold", json!({ "listener": "w999", "data": { "remaining": 1 } }));
     tell(&mut app, "watcher", "usage.threshold", json!({ "remaining": 2 }));
     let toasts = said(&heard, "plugin.watcher.toast");
     assert_eq!(toasts.iter().filter(|t| t.contains("usage.threshold")).count(), 1, "{toasts:?}");
     assert!(toasts.iter().any(|t| t.contains("usage.threshold 5")), "{toasts:?}");
     assert!(!toasts.iter().any(|t| t.contains("never")), "{toasts:?}");
-    tell(&mut app, "watcher", "zeron:plugin.notice", json!({ "listener": "@notice", "data": { "notice": "Its usage.changed listener failed (3 times in a row): boom" } }));
+    tell(&mut app, "watcher", "pacific:plugin.notice", json!({ "listener": "@notice", "data": { "notice": "Its usage.changed listener failed (3 times in a row): boom" } }));
     let problems = said(&heard, "plugin.watcher.problem");
     assert!(problems.iter().any(|p| p.contains("Its usage.changed listener failed (3 times in a row)")), "{problems:?}");
     assert_eq!(app.error(), None);
@@ -3586,15 +3586,15 @@ fn keep_going_says_what_its_service_sent() {
 #[test]
 fn a_window_sends_starts_and_answers_through_the_engine() {
     let init = r#"
-local zeron = require("./zeron")("sender")
-zeron.send_message({ chat = "c1", text = "hello", mode = "steer" }):after(function(r)
-	zeron.toast(`sent {r.delivery}`)
+local pacific = require("./pacific")("sender")
+pacific.send_message({ chat = "c1", text = "hello", mode = "steer" }):after(function(r)
+	pacific.toast(`sent {r.delivery}`)
 end)
-zeron.new_chat({ prompt = "Fix the build", harness = "claude-code", effort = "high" }):after(function(r)
-	zeron.toast(`started {r.chat}`)
+pacific.new_chat({ prompt = "Fix the build", harness = "claude-code", effort = "high" }):after(function(r)
+	pacific.toast(`started {r.chat}`)
 end)
-zeron.answer({ chat = "c1", answers = { q1 = "Yes" } }):after(nil, function(err)
-	zeron.toast(`answer {zeron.reason(err)}`)
+pacific.answer({ chat = "c1", answers = { q1 = "Yes" } }):after(nil, function(err)
+	pacific.toast(`answer {pacific.reason(err)}`)
 end)
 "#;
     let (_dir, item) = own_plugin("sender", &["messages.send"], init);
@@ -3622,12 +3622,12 @@ end)
 #[test]
 fn sdk_copies_match_canonical() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let canonical = std::fs::read(root.join("plugins-sdk/zeron.luau")).unwrap();
+    let canonical = std::fs::read(root.join("plugins-sdk/pacific.luau")).unwrap();
     let mut seen = 0;
     let mut stale = Vec::new();
     for group in ["plugins-builtin", "plugins-dev"] {
         for entry in std::fs::read_dir(root.join(group)).unwrap().flatten() {
-            let copy = entry.path().join("zeron.luau");
+            let copy = entry.path().join("pacific.luau");
             let Ok(bytes) = std::fs::read(&copy) else { continue };
             seen += 1;
             if bytes != canonical {
@@ -3636,5 +3636,5 @@ fn sdk_copies_match_canonical() {
         }
     }
     assert!(seen >= 14, "expected the SDK in every builtin and example, found {seen}");
-    assert!(stale.is_empty(), "stale SDK copies (re-copy plugins-sdk/zeron.luau): {stale:?}");
+    assert!(stale.is_empty(), "stale SDK copies (re-copy plugins-sdk/pacific.luau): {stale:?}");
 }

@@ -204,10 +204,10 @@ function M.View(props: { inset: boolean?, collapsed: State<boolean>? }?): Node
 			h_full = true,
 			shrink = 0,
 			relative = true,
-			rounded = if inset then "$zeron.inset.radius" else nil,
-			bg = if inset then "$zeron.inset.bg" else nil,
+			rounded = if inset then "$pacific.inset.radius" else nil,
+			bg = if inset then "$pacific.inset.bg" else nil,
 			border = if inset then 1 else nil,
-			border_color = if inset then "$zeron.inset.edge" else nil,
+			border_color = if inset then "$pacific.inset.edge" else nil,
 			overflow = if inset then "hidden" else nil,
 			w = if inset
 				then function(): number
@@ -284,7 +284,7 @@ function M.View(props: { inset: boolean?, collapsed: State<boolean>? }?): Node
 				end,
 				head = if head then head() else nil,
 				hide_rows = replaces,
-				foot = ui.slot("settings.nav", { w_full = true, gap = "$zeron.list.gap" }),
+				foot = ui.slot("settings.nav", { w_full = true, gap = "$pacific.list.gap" }),
 				account = (function(): Node?
 					local sidebar: any = require("@app/screens/shell/sidebar")
 					if not sidebar.account then
@@ -318,10 +318,10 @@ function M.View(props: { inset: boolean?, collapsed: State<boolean>? }?): Node
 					return (require("@app/screens/shell/view") :: any).expanded:get() == true
 				end
 				else nil,
-			rounded = if inset then "$zeron.inset.radius" else nil,
-			bg = if inset then "$zeron.inset.bg" else nil,
+			rounded = if inset then "$pacific.inset.radius" else nil,
+			bg = if inset then "$pacific.inset.bg" else nil,
 			border = if inset then 1 else nil,
-			border_color = if inset then "$zeron.inset.edge" else nil,
+			border_color = if inset then "$pacific.inset.edge" else nil,
 			overflow = if inset then "hidden" else nil,
 			if inset then nil else ui.div { id = "settings-drag", h = TITLE_H, w_full = true, shrink = 0, window_drag = true },
 			ui.scroll {

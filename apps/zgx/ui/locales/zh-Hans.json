@@ -129,7 +129,7 @@
       "sending": "正在发送…",
       "word": "{word}…",
       "words": {
-        "zeroning": "归零",
+        "pacificing": "归零",
         "thinking": "思考",
         "pondering": "琢磨",
         "scheming": "筹划",
@@ -1198,7 +1198,7 @@
       "error_reporting": {
         "label": "发送崩溃和错误报告",
         "description": "自动向 Pacific 发送脱敏后的崩溃和错误报告以帮助修复问题。适用于此应用及其引擎，未登录时也会生效。",
-        "env": "已由 ZERON_DISABLE_ERROR_REPORTING 禁用。",
+        "env": "已由 PACIFIC_DISABLE_ERROR_REPORTING 禁用。",
         "terms": "崩溃 错误 报告 遥测 诊断 隐私 日志 crash error reports telemetry diagnostics privacy bug logging"
       },
       "links_in": {
@@ -1207,7 +1207,7 @@
       },
       "open_links": {
         "label": "打开链接的位置",
-        "terms": "网页 链接 网址 浏览器 标签页 面板 外部 web link url browser tab panel zeron external"
+        "terms": "网页 链接 网址 浏览器 标签页 面板 外部 web link url browser tab panel pacific external"
       },
       "thread_naming": {
         "label": "对话命名",
@@ -1221,9 +1221,9 @@
       "worktrees": {
         "label": "自定工作树位置",
         "terms": "文件夹 目录 路径 检出 分支 folder directory path checkout branches",
-        "env": "由 ZERON_WORKTREES_DIR 设置：{path}",
+        "env": "由 PACIFIC_WORKTREES_DIR 设置：{path}",
         "in": "新工作树将放在 {path} 中。",
-        "in_zeron": "新工作树将放在 Pacific 的文件夹中。",
+        "in_pacific": "新工作树将放在 Pacific 的文件夹中。",
         "folder": "文件夹",
         "folder_hint": "按 Enter 使用此位置。",
         "folder_name": "工作树文件夹"
@@ -1704,7 +1704,7 @@
       "cloud_key_kept": "保存在 Pacific 的保管库中供 Cloud 使用，绝不存放在此电脑上。每台 Cloud 机器从下一轮起，在未使用登录的地方使用它。",
       "that_device": "那台设备",
       "remote_key_kept": "保存在 {device} 上 {agent} 的设置中。它通过你的设备连接发送过去，只保存在那台电脑上。",
-      "zeron_mcp_only": {
+      "pacific_mcp_only": {
         "label": "仅使用 Pacific 的 MCP 服务器",
         "description": "隐藏 {name} 自带的 MCP 服务器和连接器，让它只使用「设置 → MCP」中的服务器，避免重复和多余的 token。",
         "unavailable": "{name} 无法隐藏自带的 MCP 服务器，会与 Pacific 的一起使用。",
@@ -1868,7 +1868,7 @@
       "links_section": "链接",
       "version": {
         "label": "版本",
-        "terms": "引擎 版本 构建 关于 zeron engine version build about",
+        "terms": "引擎 版本 构建 关于 pacific engine version build about",
         "description": "此电脑上的引擎。"
       },
       "updates": {
@@ -1882,7 +1882,7 @@
       },
       "website": {
         "label": "网站",
-        "terms": "网站 主页 zeron.sh home page"
+        "terms": "网站 主页 pacific.rikalabs.sh home page"
       },
       "copy_version": {
         "label": "拷贝版本信息",
@@ -2710,7 +2710,7 @@
         "new_section": "新建分区",
         "path": "路径",
         "no_folder": "尚无文件夹",
-        "zeron_link": "Pacific 对话链接",
+        "pacific_link": "Pacific 对话链接",
         "link_not_ready": "对话链接尚未就绪",
         "codex_link": "Codex 对话链接",
         "harness_session_id": "提供方会话 ID",
@@ -2905,11 +2905,11 @@
       "frosted_glass": "磨砂玻璃",
       "search": "搜索会话、命令和文件…",
       "app": "应用",
-      "reload_zeron": "重新启动 Pacific",
+      "reload_pacific": "重新启动 Pacific",
       "reload_interface": "重新加载界面",
       "commands": "命令",
       "run": "运行",
-      "default_interface": "使用 Zeron v3"
+      "default_interface": "使用 Pacific v3"
     },
     "add_project": {
       "something_went_wrong": "出错了",
@@ -3040,7 +3040,7 @@
     "skip_for_now": "暂时跳过",
     "not_now": "以后再说",
     "signin": {
-      "title": "欢迎使用\nZeron",
+      "title": "欢迎使用\nPacific",
       "lines": {
         "phone": "在手机上接着聊。",
         "machines": "在你的任意设备上运行智能体。",
@@ -3075,7 +3075,7 @@
         "description": "随时登录，将对话同步到其他设备。"
       },
       "open_org": "打开{org}",
-      "open_zeron": "打开 Pacific",
+      "open_pacific": "打开 Pacific",
       "title_org": "{org}已准备就绪",
       "title": "一切就绪",
       "body": "以下是已完成的设置。",
@@ -3198,7 +3198,7 @@
       "side_chat": "侧边对话",
       "couldnt_create": "无法创建侧边对话。"
     },
-    "zeron_commands": {
+    "pacific_commands": {
       "model": "Pacific：选择智能体、模型和推理强度",
       "new": "Pacific：开始新对话",
       "resume": "Pacific：搜索并打开对话",
@@ -3750,8 +3750,8 @@
         "page_area": "页面区域",
         "chat_page": "对话页面",
         "new_chat_page": "新建对话页面",
-        "zeron": "Pacific 的一部分",
-        "zeron_parts": "Pacific 的部分内容"
+        "pacific": "Pacific 的一部分",
+        "pacific_parts": "Pacific 的部分内容"
       },
       "list": "{rest}和{last}",
       "list_sep": "、",
@@ -3890,7 +3890,7 @@
         }
       },
       "author": {
-        "zeron": "由 Pacific 制作",
+        "pacific": "由 Pacific 制作",
         "you": "由你制作",
         "verified": "由 @{username} 制作",
         "unknown": "作者未知"
@@ -3972,7 +3972,7 @@
       "name": "名称",
       "name_placeholder": "我的插件",
       "install_dialog_title": "安装插件",
-      "install_dialog_body": "粘贴 .zeron-plugin 文件、GitHub 发布版本或仓库的链接，或选择文件。Pacific 会检查签名者，你需要在插件运行前允许其请求的权限。",
+      "install_dialog_body": "粘贴 .pacific-plugin 文件、GitHub 发布版本或仓库的链接，或选择文件。Pacific 会检查签名者，你需要在插件运行前允许其请求的权限。",
       "install": "安装",
       "link": "链接",
       "choose_file": "选择文件",
@@ -3989,7 +3989,7 @@
       "try_again": "重试",
       "remove_body_device": "它会立即在 {device} 上的 Pacific 各处停止。它的文件夹会移到那台电脑插件文件夹的已移除项目中，以便你想找回。",
       "install_dialog_title_device": "在 {device} 上安装插件",
-      "install_dialog_body_device": "粘贴 .zeron-plugin 文件、GitHub 发布版或代码仓库的链接，或选择这台电脑上的文件。Pacific 会检查是谁签名的，在它在那里运行前，由你允许它请求的权限。",
+      "install_dialog_body_device": "粘贴 .pacific-plugin 文件、GitHub 发布版或代码仓库的链接，或选择这台电脑上的文件。Pacific 会检查是谁签名的，在它在那里运行前，由你允许它请求的权限。",
       "setup_title": "完成账户设置",
       "setup_body": "选择工作空间后，你的插件会立即加载。"
     },
@@ -4081,11 +4081,11 @@
       "bad_signature": "它的签名无法通过验证。请从作者那里重新获取。",
       "too_big": "它太大了，不能作为插件。",
       "bad_file": "它包含 Pacific 不会写入的文件。",
-      "git_missing": "从代码仓库安装需要 git，但这里没有安装。请先安装 git 再试，或改用 .zeron-plugin 文件或 GitHub 发布版本安装。",
+      "git_missing": "从代码仓库安装需要 git，但这里没有安装。请先安装 git 再试，或改用 .pacific-plugin 文件或 GitHub 发布版本安装。",
       "git_timeout": "代码仓库响应超时。请稍后再试。",
       "repo_unreadable": "无法读取该代码仓库。请确认它是公开的，并且分支正确。",
       "ref_not_found": "找不到该分支或标签。",
-      "no_manifest": "那里没有 zeron-plugin.json。",
+      "no_manifest": "那里没有 pacific-plugin.json。",
       "rate_limited": "GitHub 暂时拒绝了来自此设备的请求。请稍后再试，或使用 GitHub 命令行工具登录（gh auth login），让 Pacific 以你的身份请求。",
       "github_unreachable": "无法连接 GitHub。请检查网络连接后再试。",
       "release_not_found": "找不到该发布版本。",
@@ -4111,7 +4111,7 @@
       "installed": "已安装",
       "yours": "你的模板",
       "author": {
-        "zeron": "由 Pacific 制作",
+        "pacific": "由 Pacific 制作",
         "you": "由你制作",
         "verified": "由 @{username} 制作",
         "unknown": "作者未知",
@@ -4158,7 +4158,7 @@
       "install_more": "安装",
       "install_title": "安装模板",
       "install_dialog_title": "安装模板",
-      "install_dialog_body": "粘贴 .zeron-template 文件、GitHub 发布版或代码仓库的链接，或选择一个文件。Pacific 会检查是谁签名的，在使用前由你允许。",
+      "install_dialog_body": "粘贴 .pacific-template 文件、GitHub 发布版或代码仓库的链接，或选择一个文件。Pacific 会检查是谁签名的，在使用前由你允许。",
       "link": "链接",
       "install": "安装",
       "choose_file": "选择文件",

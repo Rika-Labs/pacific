@@ -47,7 +47,7 @@ export interface AdminSettings {
 export const DEFAULT_REVIEW_MODEL = "gpt-6.2-sol";
 
 export const DEFAULT_ADMIN_SETTINGS: AdminSettings = {
-  syncedRepos: ["zeronsh/zeron"],
+  syncedRepos: ["rika-labs/pacific"],
   autoSyncEnabled: true,
   defaultModel: DEFAULT_REVIEW_MODEL,
   defaultReasoningEffort: "high",
@@ -245,7 +245,7 @@ export const saveAdminSettings = async (
         continue;
       }
 
-      // External repo outside zeronsh (or legacy approval missing immutable github_repo_id):
+      // External repo outside rika-labs (or legacy approval missing immutable github_repo_id):
       // verify ownership via any of the calling admin's connected GitHub accounts
       if (cachedUserAccounts === null) {
         cachedUserAccounts = await resolveAllAdminGithubTokens(env, actor.userId, nowMs);
@@ -254,7 +254,7 @@ export const saveAdminSettings = async (
         throw new AdminRepoVerificationError(
           403,
           "github_not_connected",
-          `Connect your GitHub account under Settings → Connections to verify ownership of "${trimmed}" before adding repositories outside zeronsh.`
+          `Connect your GitHub account under Settings → Connections to verify ownership of "${trimmed}" before adding repositories outside rika-labs.`
         );
       }
 
@@ -284,7 +284,7 @@ export const saveAdminSettings = async (
         const loginsList = cachedUserAccounts.map((a) => `@${a.login}`).join(", ");
         const errMsg =
           cachedUserAccounts.length > 1
-            ? `None of your connected GitHub accounts (${loginsList}) own or have write access to ${trimmed}. Only repos you own or have write access to can be added outside zeronsh.`
+            ? `None of your connected GitHub accounts (${loginsList}) own or have write access to ${trimmed}. Only repos you own or have write access to can be added outside rika-labs.`
             : lastError?.error ?? `Your connected GitHub account does not have access to ${trimmed}.`;
         throw new AdminRepoVerificationError(lastError?.status ?? 403, "repo_not_owned", errMsg);
       }
@@ -495,7 +495,7 @@ export const handleAdminSettingsApi = async (
     return json({
       chatgpt,
       github,
-      zeronBot:
+      pacificBot:
         filteredBotInfo ?? {
           configured: false,
           installations: [],
@@ -546,7 +546,7 @@ export const handleAdminSettingsApi = async (
       return json(
         {
           error: botInfo ? botInfo.error : "upstream",
-          message: botInfo ? botInfo.message : "Failed to load Zeron Bot installations"
+          message: botInfo ? botInfo.message : "Failed to load Pacific Bot installations"
         },
         botInfo ? botInfo.status : 502
       );

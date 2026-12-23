@@ -149,7 +149,7 @@ pub enum LoadState {
 /// post-transaction state (`committed`) together with the exact staged
 /// directory identity, per-transaction publish token (written to a hidden
 /// dotfile inside the staged directory before publication so normal edits to
-/// plugin files or `zeron-plugin.json` never invalidate publication evidence),
+/// plugin files or `pacific-plugin.json` never invalidate publication evidence),
 /// original signed manifest digest, and this device's Ed25519 public key.
 /// Crash/restart recovery commits `committed` if and only if THIS exact staged
 /// directory was published at `<plugins>/<pending_id>`, and rolls back to
@@ -447,7 +447,7 @@ impl State {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Author {
     You,
-    Zeron,
+    Pacific,
     Verified {
         #[serde(skip_serializing_if = "Option::is_none")]
         username: Option<String>,
@@ -580,7 +580,7 @@ pub fn decide(facts: &Facts<'_>, decision: Option<&Decision>) -> Verdict {
     }
 
     match facts.author {
-        Author::Zeron => verdict(
+        Author::Pacific => verdict(
             if decision.is_some_and(|d| d.off) { Status::Off } else { Status::On },
             all(),
             Vec::new(),

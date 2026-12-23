@@ -77,7 +77,7 @@ function formatAuditSummary(entry: AdminPageAuditEntry): string {
     }
     case "set_visibility": {
       const to = entry.detail?.to;
-      return to === "public" ? "Made public on pages.zeron.sh" : "Restricted to private (admin only)";
+      return to === "public" ? "Made public on pages.pacific.rikalabs.sh" : "Restricted to private (admin only)";
     }
     case "update_meta":
       return "Updated page details";
@@ -88,7 +88,7 @@ function formatAuditSummary(entry: AdminPageAuditEntry): string {
   }
 }
 
-const PAGE_THEME_STORAGE_KEY = "zeron-admin-page-theme";
+const PAGE_THEME_STORAGE_KEY = "pacific-admin-page-theme";
 
 function loadSavedPageTheme(): "dark" | "light" {
   try {
@@ -113,7 +113,7 @@ export function PageDetailView(props: PageDetailViewProps) {
   const postThemeToFrame = (theme: "dark" | "light") => {
     try {
       iframeRef?.contentWindow?.postMessage(
-        { type: "zeron-page-theme", theme, hostToggle: true },
+        { type: "pacific-page-theme", theme, hostToggle: true },
         "*",
       );
     } catch {
@@ -135,7 +135,7 @@ export function PageDetailView(props: PageDetailViewProps) {
   onSettled(() => {
     const onMessage = (e: MessageEvent) => {
       if (!iframeRef || e.source !== iframeRef.contentWindow) return;
-      if (e.data && typeof e.data === "object" && (e.data as { type?: string }).type === "zeron-page-ready") {
+      if (e.data && typeof e.data === "object" && (e.data as { type?: string }).type === "pacific-page-ready") {
         const msg = e.data as { pageId?: unknown; version?: unknown; nonce?: unknown };
         const spec = targetPreviewSpec();
         // Only mark the preview loaded when an HTTP 200 sandboxed page preview confirms
@@ -583,7 +583,7 @@ export function PageDetailView(props: PageDetailViewProps) {
                         <span class="pages-vis-option-icon"><LockIcon size={14} /></span>
                         <span class="pages-vis-option-copy">
                           <strong>Private</strong>
-                          <span>Only authorized Zeron Admins on admin.zeron.sh.</span>
+                          <span>Only authorized Pacific Admins on admin.pacific.rikalabs.sh.</span>
                         </span>
                         <Show when={p().visibility === "private"}>
                           <CheckIcon size={13} class="pages-vis-check" />
@@ -610,7 +610,7 @@ export function PageDetailView(props: PageDetailViewProps) {
                           <span>
                             {p().visibility !== "public" && loadedPreviewVersion() === null
                               ? `Loading v${targetPreviewSpec()?.version ?? p().currentVersion} preview before sharing…`
-                              : "Anyone with the link on pages.zeron.sh (isolated layout, hides admin)."}
+                              : "Anyone with the link on pages.pacific.rikalabs.sh (isolated layout, hides admin)."}
                           </span>
                         </span>
                         <Show when={p().visibility === "public"}>
@@ -745,7 +745,7 @@ export function PageDetailView(props: PageDetailViewProps) {
         {(p) => (
           <div class="pages-inline-banner pages-danger-banner">
             <span>
-              Delete <strong>{p().title}</strong>? It will immediately disappear from admin and pages.zeron.sh.
+              Delete <strong>{p().title}</strong>? It will immediately disappear from admin and pages.pacific.rikalabs.sh.
             </span>
             <div class="pages-inline-banner-actions">
               <button type="button" class="btn btn-xs" onClick={() => setConfirmDelete(false)}>

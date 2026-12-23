@@ -1,8 +1,8 @@
 {
   "$schema": "https://unpkg.com/wrangler/config-schema.json",
-  "name": "zeron-landing-staging",
+  "name": "pacific-landing-staging",
   "compatibility_date": "2026-07-01",
-  "routes": [{ "pattern": "site-staging.zeron.sh", "custom_domain": true }],
+  "routes": [{ "pattern": "site-staging.pacific.rikalabs.sh", "custom_domain": true }],
   "workers_dev": true,
   "build": { "command": "npm ci && npm run check && npm test" },
   "assets": {

@@ -97,7 +97,7 @@ return function()
     ui.column { gap = 2, rows },
     ui.space(4),
     ui.row { gap = 16, align = "center",
-      ui.link { label = "Read the full notes", url = "https://zeron.sh" },
+      ui.link { label = "Read the full notes", url = "https://pacific.rikalabs.sh" },
       ui.text { picked > 0 and ("Picked " .. items[picked]) or "Pick one", size = "sm", color = "faint", italic = true },
     },
   }
@@ -186,11 +186,11 @@ end
 
 ui.command { id = "theme_light", title = "Light theme", run = function()
 	ui.theme.follow_system(false)
-	ui.theme.current:set("zeron-light")
+	ui.theme.current:set("pacific-light")
 end }
 ui.command { id = "theme_dark", title = "Dark theme", run = function()
 	ui.theme.follow_system(false)
-	ui.theme.current:set("zeron-dark")
+	ui.theme.current:set("pacific-dark")
 end }
 
 local only = nil :: string?

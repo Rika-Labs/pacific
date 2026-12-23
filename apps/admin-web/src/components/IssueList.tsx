@@ -65,9 +65,9 @@ export function IssueList(props: IssueListProps) {
 
   const ingestEndpoint = createMemo(() => {
     const env = isStagingOrLocalHost();
-    if (env === "staging") return "https://staging.zeron.sh/telemetry/errors";
+    if (env === "staging") return "https://staging.pacific.rikalabs.sh/telemetry/errors";
     if (env === "local") return "http://localhost:27640/telemetry/errors";
-    return "https://edge.zeron.sh/telemetry/errors";
+    return "https://edge.pacific.rikalabs.sh/telemetry/errors";
   });
 
   const sampleCurl = createMemo(

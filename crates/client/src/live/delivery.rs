@@ -25,7 +25,7 @@ pub(crate) fn start(inner: &Arc<ClientInner>, wake: Arc<Notify>, cancel: Cancell
             }
             tokio::select! {
                 _ = cancel.cancelled() => return,
-                _ = zeron_sync::wake::until_awake() => {}
+                _ = pacific_sync::wake::until_awake() => {}
             }
             let Some(inner) = weak.upgrade() else { return };
             let Some(live) = inner.live() else { return };

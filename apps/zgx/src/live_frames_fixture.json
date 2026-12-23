@@ -48,9 +48,9 @@
         "append": [
           {
             "entry": "a1",
-            "len": 43,
+            "len": 45,
             "part": "a1-t",
-            "text": "run the tests – «zeron-doc» first."
+            "text": "run the tests – «pacific-doc» first."
           }
         ],
         "count": 2,
@@ -64,7 +64,7 @@
         ],
         [
           "a1",
-          "7544298034946320021"
+          "12183961132072246146"
         ]
       ]
     },
@@ -79,7 +79,7 @@
             "len": 2,
             "part": {
               "call": {
-                "command": "cargo test -p zeron-doc",
+                "command": "cargo test -p pacific-doc",
                 "kind": "exec"
               },
               "id": "a1-c",
@@ -99,7 +99,7 @@
         ],
         [
           "a1",
-          "211685454774400575"
+          "10650753439092871799"
         ]
       ]
     },
@@ -114,7 +114,7 @@
             "len": 2,
             "part": {
               "call": {
-                "command": "cargo test -p zeron-doc",
+                "command": "cargo test -p pacific-doc",
                 "kind": "exec"
               },
               "id": "a1-c",
@@ -135,7 +135,7 @@
         ],
         [
           "a1",
-          "13564457030652585355"
+          "2131924012822443263"
         ]
       ]
     },
@@ -165,7 +165,7 @@
         ],
         [
           "a1",
-          "14596670813355550037"
+          "8813640719131265437"
         ]
       ]
     },
@@ -186,11 +186,11 @@
                 {
                   "id": "a1-t",
                   "kind": "text",
-                  "text": "I'll run the tests – «zeron-doc» first."
+                  "text": "I'll run the tests – «pacific-doc» first."
                 },
                 {
                   "call": {
-                    "command": "cargo test -p zeron-doc",
+                    "command": "cargo test -p pacific-doc",
                     "kind": "exec"
                   },
                   "id": "a1-c",
@@ -218,7 +218,7 @@
         ],
         [
           "a1",
-          "10712900554065356481"
+          "14752962662031267613"
         ]
       ]
     }

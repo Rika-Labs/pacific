@@ -84,13 +84,13 @@ the first todo.
 ## Testing
 
 ```sh
-cargo test --locked -p zeron-proto todo_item_tests
-cargo test --locked -p zeron-harness            # normalizers: claude, opencode, acp, codex, cursor
-cargo test --locked -p zeron-doc todo
-cargo test --locked -p zeron-ui --lib todo_panel
+cargo test --locked -p pacific-proto todo_item_tests
+cargo test --locked -p pacific-harness            # normalizers: claude, opencode, acp, codex, cursor
+cargo test --locked -p pacific-doc todo
+cargo test --locked -p pacific-ui --lib todo_panel
 ```
 
-Live: `ZERON_HARNESS=mock ZERON_MOCK_TODO=1 ZERON_MOCK_DELAY_MS=900` (see
+Live: `PACIFIC_HARNESS=mock PACIFIC_MOCK_TODO=1 PACIFIC_MOCK_DELAY_MS=900` (see
 `CONTRIBUTORS.md`) walks an 8-item list through every state.
 
 ## Not done

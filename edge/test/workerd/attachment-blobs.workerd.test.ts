@@ -184,28 +184,28 @@ describe("attachment bytes", () => {
     expect(await read.text()).toBe("output");
     const rev2 = await SELF.fetch(`https://edge.test/blob/${chat}/part1`, {
       method: "PUT",
-      headers: { authorization: user, "content-type": "text/plain", "x-zeron-blob-rev": "2" },
+      headers: { authorization: user, "content-type": "text/plain", "x-pacific-blob-rev": "2" },
       body: "redacted-v2"
     });
     expect(rev2.status).toBe(200);
     await rev2.body?.cancel();
     const staleRev1 = await SELF.fetch(`https://edge.test/blob/${chat}/part1`, {
       method: "PUT",
-      headers: { authorization: user, "content-type": "text/plain", "x-zeron-blob-rev": "1" },
+      headers: { authorization: user, "content-type": "text/plain", "x-pacific-blob-rev": "1" },
       body: "stale-unredacted"
     });
     expect(staleRev1.status).toBe(409);
     await staleRev1.body?.cancel();
     const dupRev2 = await SELF.fetch(`https://edge.test/blob/${chat}/part1`, {
       method: "PUT",
-      headers: { authorization: user, "content-type": "text/plain", "x-zeron-blob-rev": "2" },
+      headers: { authorization: user, "content-type": "text/plain", "x-pacific-blob-rev": "2" },
       body: "duplicate-v2"
     });
     expect(dupRev2.status).toBe(409);
     await dupRev2.body?.cancel();
     const badRev = await SELF.fetch(`https://edge.test/blob/${chat}/part1`, {
       method: "PUT",
-      headers: { authorization: user, "content-type": "text/plain", "x-zeron-blob-rev": "0" },
+      headers: { authorization: user, "content-type": "text/plain", "x-pacific-blob-rev": "0" },
       body: "invalid"
     });
     expect(badRev.status).toBe(400);
@@ -226,7 +226,7 @@ describe("attachment bytes", () => {
 
     const r1 = await SELF.fetch(`https://edge.test/blob/${chat}/same-bytes`, {
       method: "PUT",
-      headers: { authorization: user, "content-type": "text/plain", "x-zeron-blob-rev": "1" },
+      headers: { authorization: user, "content-type": "text/plain", "x-pacific-blob-rev": "1" },
       body: payload
     });
     expect(r1.status).toBe(200);
@@ -237,7 +237,7 @@ describe("attachment bytes", () => {
 
     const r2 = await SELF.fetch(`https://edge.test/blob/${chat}/same-bytes`, {
       method: "PUT",
-      headers: { authorization: user, "content-type": "text/plain", "x-zeron-blob-rev": "2" },
+      headers: { authorization: user, "content-type": "text/plain", "x-pacific-blob-rev": "2" },
       body: payload
     });
     expect(r2.status).toBe(200);
@@ -269,7 +269,7 @@ describe("attachment bytes", () => {
     };
     const req = new Request(`https://edge.test/blob/${chat}/contended`, {
       method: "PUT",
-      headers: { "content-type": "text/plain", "x-zeron-blob-rev": "1" },
+      headers: { "content-type": "text/plain", "x-pacific-blob-rev": "1" },
       body: "redacted"
     });
     const res = await handleToolSidecarBlob(

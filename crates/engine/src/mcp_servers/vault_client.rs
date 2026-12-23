@@ -10,16 +10,16 @@ use ring::rand::SystemRandom;
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde::{Deserialize, Serialize};
 
-use zeron_proto::{
+use pacific_proto::{
     McpAuthKind, McpServerStatus, McpServerView, McpStorage, McpTransport,
 };
-use zeron_rpc::TokenSource;
+use pacific_rpc::TokenSource;
 
 use crate::http_error::describe_http_error;
 use crate::now_ms;
 use crate::runner::{EdgeErrorBody, RunnerIdentity, write_private_atomic};
 
-const GRANT_DOMAIN: &str = "zeron-vault-grant";
+const GRANT_DOMAIN: &str = "pacific-vault-grant";
 const LAPTOP_KEY_FILE: &str = "vault-device-key";
 const GRANT_EXPIRY_SLACK_MS: i64 = 60_000;
 const STATIC_GRANT_CACHE_TTL: Duration = Duration::from_secs(300);
@@ -1175,7 +1175,7 @@ mod tests {
         let single = vault_grant_message("user_123", "dev_abc", "conn:mcp:linear", 1700000000123);
         assert_eq!(
             single,
-            "zeron-vault-grant\nuser_123\ndev_abc\nconn:mcp:linear\n1700000000123"
+            "pacific-vault-grant\nuser_123\ndev_abc\nconn:mcp:linear\n1700000000123"
         );
 
         let batch = vault_grant_message(
@@ -1186,7 +1186,7 @@ mod tests {
         );
         assert_eq!(
             batch,
-            "zeron-vault-grant\nuser_123\ndev_abc\nconns:mcp:github,mcp:linear,mcp:slack\n1700000000456"
+            "pacific-vault-grant\nuser_123\ndev_abc\nconns:mcp:github,mcp:linear,mcp:slack\n1700000000456"
         );
     }
 
@@ -1348,7 +1348,7 @@ mod tests {
             format!("http://{addr}"),
             "org-1",
             "user-1",
-            Arc::new(zeron_rpc::StaticToken("tok".into())),
+            Arc::new(pacific_rpc::StaticToken("tok".into())),
             VaultDeviceSigner::Laptop(laptop),
             reqwest::Client::new(),
         ));

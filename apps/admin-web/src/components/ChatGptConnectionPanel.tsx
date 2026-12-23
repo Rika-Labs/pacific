@@ -193,7 +193,7 @@ export function ChatGptConnectionPanel(props: ChatGptConnectionPanelProps) {
     try {
       const flow = await startChatGptSiwc();
       if (flow.mode === "web_redirect") {
-        // 1-click official web redirect back to admin.zeron.sh/connections/chatgpt/siwc/callback
+        // 1-click official web redirect back to admin.pacific.rikalabs.sh/connections/chatgpt/siwc/callback
         window.location.assign(flow.authorizeUrl);
         return;
       }
@@ -203,7 +203,7 @@ export function ChatGptConnectionPanel(props: ChatGptConnectionPanelProps) {
       props.onNotify(
         "default",
         "Opened official Sign in with ChatGPT",
-        "Approve Zeron Admin, then paste the redirected 127.0.0.1 callback URL below.",
+        "Approve Pacific Admin, then paste the redirected 127.0.0.1 callback URL below.",
       );
     } catch (err) {
       props.onNotify(
@@ -538,7 +538,7 @@ export function ChatGptConnectionPanel(props: ChatGptConnectionPanelProps) {
             <h4 class="card-title">ChatGPT &amp; OpenAI Review Pool</h4>
             <p class="card-desc">
               PR reviews automatically load-balance (least-recently-used + failover) across all
-              connected ChatGPT accounts from every Zeron Admin. Tokens are encrypted with
+              connected ChatGPT accounts from every Pacific Admin. Tokens are encrypted with
               AES-256-GCM and refreshed automatically.
             </p>
           </div>

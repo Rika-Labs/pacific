@@ -1,15 +1,15 @@
 import { SELF, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
-describe("release artifacts (zeron.sh/releases/*)", () => {
+describe("release artifacts (pacific.rikalabs.sh/releases/*)", () => {
   it("caches artifacts for good, pointers briefly, and honors an upload's own policy", async () => {
-    await env.RELEASES.put("zeron-1.2.3-linux-x86_64.tar.gz", "tarball");
+    await env.RELEASES.put("pacific-1.2.3-linux-x86_64.tar.gz", "tarball");
     await env.RELEASES.put("latest.txt", "1.2.3");
-    await env.RELEASES.put("zeron-android-arm64.apk", "apk", {
+    await env.RELEASES.put("pacific-android-arm64.apk", "apk", {
       httpMetadata: { contentType: "application/vnd.android.package-archive", cacheControl: "no-cache" }
     });
 
-    const tarball = await SELF.fetch("https://test/releases/zeron-1.2.3-linux-x86_64.tar.gz");
+    const tarball = await SELF.fetch("https://test/releases/pacific-1.2.3-linux-x86_64.tar.gz");
     expect(tarball.headers.get("cache-control")).toBe("public, max-age=86400, immutable");
     expect(tarball.headers.get("content-type")).toBe("application/octet-stream");
     expect(await tarball.text()).toBe("tarball");
@@ -18,7 +18,7 @@ describe("release artifacts (zeron.sh/releases/*)", () => {
     expect(latest.headers.get("cache-control")).toBe("public, max-age=60");
     await latest.arrayBuffer();
 
-    const apk = await SELF.fetch("https://test/releases/zeron-android-arm64.apk", { method: "HEAD" });
+    const apk = await SELF.fetch("https://test/releases/pacific-android-arm64.apk", { method: "HEAD" });
     expect(apk.status).toBe(200);
     expect(apk.headers.get("cache-control")).toBe("no-cache");
     expect(apk.headers.get("content-type")).toBe("application/vnd.android.package-archive");

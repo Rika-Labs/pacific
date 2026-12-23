@@ -4,12 +4,12 @@
 #   scripts/pacific/install-ios.sh [device-udid]
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-for name in $(env | grep -o '^ZERON_[A-Z_]*' || true); do unset "$name"; done
+for name in $(env | grep -oE '^(ZERON|PACIFIC)_[A-Z_]*' || true); do unset "$name"; done
 export PATH="$HOME/.cargo/bin:$PATH" DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 OUT="$ROOT/target/ios-derived"
-APP="$OUT/Build/Products/Release-iphoneos/Zeron.app"
+APP="$OUT/Build/Products/Release-iphoneos/Pacific.app"
 if [[ "${SKIP_BUILD:-}" != 1 ]]; then
-  xcodebuild -project "$ROOT/apps/ios/Zeron.xcodeproj" -scheme Zeron -configuration Release \
+  xcodebuild -project "$ROOT/apps/ios/Pacific.xcodeproj" -scheme Pacific -configuration Release \
     -destination 'generic/platform=iOS' -derivedDataPath "$OUT" -allowProvisioningUpdates build
 fi
 DEVICE="${1:-$(xcrun devicectl list devices 2>/dev/null | awk '/iPhone/ && /(connected|available)/ {for (i=1;i<=NF;i++) if ($i ~ /^[0-9A-F]{8}-[0-9A-F]{16}$/) {print $i; exit}}')}"

@@ -54,7 +54,7 @@ pub fn is_cloud_device(device_id: &str, platform: &str) -> bool {
     platform == CLOUD_PLATFORM || device_id.starts_with(CLOUD_DEVICE_PREFIX)
 }
 
-pub const CLOUD_STATES_HEADER: &str = "x-zeron-cloud-states";
+pub const CLOUD_STATES_HEADER: &str = "x-pacific-cloud-states";
 
 pub const CLOUD_STATES_UNDERSTOOD: &str = "data_expired";
 
@@ -394,7 +394,7 @@ impl VaultProvider {
     }
 }
 
-pub const VAULT_PROVIDERS_HEADER: &str = "x-zeron-vault-providers";
+pub const VAULT_PROVIDERS_HEADER: &str = "x-pacific-vault-providers";
 
 pub fn vault_providers_understood() -> String {
     VaultProvider::ALL

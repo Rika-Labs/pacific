@@ -200,7 +200,7 @@ pub fn macos_at_least(system: &str, minimum: &str) -> bool {
 pub fn beta_unavailable() -> Option<String> {
     let install = crate::detect_install();
     if !install.follows_channels() {
-        return Some("Beta updates are for the Zeron app on a Mac.".into());
+        return Some("Beta updates are for the Pacific app on a Mac.".into());
     }
     if !matches!(install, crate::InstallKind::MacApp { .. }) {
         return None;
@@ -208,9 +208,9 @@ pub fn beta_unavailable() -> Option<String> {
     match macos_version() {
         Some(version) if macos_at_least(version, BETA_MINIMUM_MACOS) => None,
         Some(version) => Some(format!(
-            "Zeron beta needs macOS {BETA_MINIMUM_MACOS} or later. This Mac has macOS {version}."
+            "Pacific beta needs macOS {BETA_MINIMUM_MACOS} or later. This Mac has macOS {version}."
         )),
-        None => Some(format!("Zeron beta needs macOS {BETA_MINIMUM_MACOS} or later.")),
+        None => Some(format!("Pacific beta needs macOS {BETA_MINIMUM_MACOS} or later.")),
     }
 }
 
@@ -227,8 +227,8 @@ mod tests {
 
     #[test]
     fn beta_reads_its_own_folder() {
-        assert_eq!(Channel::Stable.base("https://edge.zeron.sh/releases/"), "https://edge.zeron.sh/releases");
-        assert_eq!(Channel::Beta.base("https://edge.zeron.sh/releases"), "https://edge.zeron.sh/releases/beta");
+        assert_eq!(Channel::Stable.base("https://edge.pacific.rikalabs.sh/releases/"), "https://edge.pacific.rikalabs.sh/releases");
+        assert_eq!(Channel::Beta.base("https://edge.pacific.rikalabs.sh/releases"), "https://edge.pacific.rikalabs.sh/releases/beta");
     }
 
     #[test]

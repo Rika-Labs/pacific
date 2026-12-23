@@ -31,7 +31,7 @@ import {
   SettingsIcon,
   UsersIcon,
   UserXIcon,
-  ZeronMark,
+  PacificMark,
 } from "../icons";
 import { navGroupsFor, type AdminPageId } from "../nav";
 import type { AdminUser } from "../types";
@@ -64,8 +64,8 @@ interface AppShellProps {
   children: JSX.Element;
 }
 
-const COLLAPSE_STORAGE_KEY = "zeron-admin-sidebar-collapsed";
-const EXPANDED_STORAGE_KEY = "zeron-admin-tree-expanded-v1";
+const COLLAPSE_STORAGE_KEY = "pacific-admin-sidebar-collapsed";
+const EXPANDED_STORAGE_KEY = "pacific-admin-tree-expanded-v1";
 const DEFAULT_EXPANDED: string[] = ["errors", "prs", "pages"];
 
 function readInitialCollapsed(): boolean {
@@ -226,11 +226,11 @@ export function AppShell(props: AppShellProps) {
               props.onNavigate("errors");
               props.onCloseMobile();
             }}
-            aria-label="Zeron Admin home"
+            aria-label="Pacific Admin home"
           >
-            <ZeronMark height={12} class="rail-brand-mark" />
+            <PacificMark height={12} class="rail-brand-mark" />
             <Show when={!collapsed()}>
-              <span class="rail-brand-wordmark">Zeron</span>
+              <span class="rail-brand-wordmark">Pacific</span>
               <Show
                 when={envLabel}
                 fallback={<span class="rail-brand-scope">Admin</span>}

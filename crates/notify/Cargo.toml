@@ -1,5 +1,5 @@
 [package]
-name = "zeron-notify"
+name = "pacific-notify"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

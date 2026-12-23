@@ -5,9 +5,9 @@ pub mod links;
 
 use std::sync::Mutex;
 
-const DISABLE_ENV: &str = "ZERON_DISABLE_NOTIFICATIONS";
+const DISABLE_ENV: &str = "PACIFIC_DISABLE_NOTIFICATIONS";
 
-pub const AGENT_UPDATES_TARGET: &str = "__zeron_agent_updates__";
+pub const AGENT_UPDATES_TARGET: &str = "__pacific_agent_updates__";
 
 pub const LINK_PREFIX: &str = "pacific://notification/";
 
@@ -272,8 +272,8 @@ mod macos {
     pub(super) fn delegate() -> *mut Object {
         static DELEGATE: OnceLock<usize> = OnceLock::new();
         *DELEGATE.get_or_init(|| unsafe {
-            let mut decl = ClassDecl::new("ZeronNotifyDelegate", class!(NSObject))
-                .expect("ZeronNotifyDelegate registered twice");
+            let mut decl = ClassDecl::new("PacificNotifyDelegate", class!(NSObject))
+                .expect("PacificNotifyDelegate registered twice");
             decl.add_method(
                 sel!(userNotificationCenter:shouldPresentNotification:),
                 should_present as extern "C" fn(&Object, Sel, *mut Object, *mut Object) -> BOOL,
@@ -359,7 +359,7 @@ fn post_impl(title: &str, body: &str, _target: Option<&str>) {
     let (title, body) = (title.to_string(), body.to_string());
     std::thread::spawn(move || {
         let result = std::process::Command::new("notify-send")
-            .args(["--app-name=Zeron", "--", &title, &body])
+            .args(["--app-name=Pacific", "--", &title, &body])
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status();
@@ -393,23 +393,23 @@ mod tests {
         assert_eq!(link("chat-1"), "pacific://notification/chat-1");
         assert_eq!(link_target(&link("chat-1")), Some("chat-1"));
         assert_eq!(link_target(LINK_PREFIX), None);
-        assert_eq!(link_target("zeron://chat/x"), None);
+        assert_eq!(link_target("pacific://chat/x"), None);
     }
 
     #[test]
     fn reads_the_bundle_id_from_an_app_plist() {
-        let dir = std::env::temp_dir().join(format!("zeron-notify-{}", std::process::id()));
-        let contents = dir.join("Zeron Dev.app").join("Contents");
+        let dir = std::env::temp_dir().join(format!("pacific-notify-{}", std::process::id()));
+        let contents = dir.join("Pacific Dev.app").join("Contents");
         std::fs::create_dir_all(&contents).unwrap();
         std::fs::write(
             contents.join("Info.plist"),
-            "<dict>\n<key>CFBundleName</key>\n<string>Zeron Dev</string>\n\
-             <key>CFBundleIdentifier</key>\n    <string>sh.zeron.app.dev</string>\n</dict>",
+            "<dict>\n<key>CFBundleName</key>\n<string>Pacific Dev</string>\n\
+             <key>CFBundleIdentifier</key>\n    <string>sh.rikalabs.pacific.app.dev</string>\n</dict>",
         )
         .unwrap();
         assert_eq!(
-            bundle_id_of(&dir.join("Zeron Dev.app")).as_deref(),
-            Some("sh.zeron.app.dev")
+            bundle_id_of(&dir.join("Pacific Dev.app")).as_deref(),
+            Some("sh.rikalabs.pacific.app.dev")
         );
         assert_eq!(bundle_id_of(&dir.join("Missing.app")), None);
         let _ = std::fs::remove_dir_all(dir);

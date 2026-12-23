@@ -27,11 +27,11 @@ export type Props = {
 local RADIUS: { [Button.Size]: string } = { xs = "$radius.lg", sm = "$radius.md", md = "$radius.lg", lg = "$radius.lg" }
 local SQUARE: { [Button.Size]: number } = { xs = 24, sm = 28, md = 32, lg = 40 }
 local FILL: { [Button.Tone]: string } = {
-	primary = "$zeron.primary.bg",
-	secondary = "$zeron.secondary.bg",
+	primary = "$pacific.primary.bg",
+	secondary = "$pacific.secondary.bg",
 	ghost = "#00000000",
 	accent = "$accent",
-	danger = "$zeron.destructive.bg",
+	danger = "$pacific.destructive.bg",
 }
 
 return ui.component(function(props: Props): Node
@@ -42,7 +42,7 @@ return ui.component(function(props: Props): Node
 		local d = props.disabled
 		return if type(d) == "function" then d() else d == true
 	end
-	local ring: Styles = { outline = "$zeron.focus.width", outline_color = "$zeron.focus.ring", outline_offset = -2 }
+	local ring: Styles = { outline = "$pacific.focus.width", outline_color = "$pacific.focus.ring", outline_offset = -2 }
 	local face: Button.Props = {
 		tone = tone,
 		size = size,
@@ -88,7 +88,7 @@ return ui.component(function(props: Props): Node
 				then ui.column {
 					grow = 1,
 					min_w = 0,
-					gap = "$zeron.space.hair",
+					gap = "$pacific.space.hair",
 					FadeText { item.label, text_size = "$font.size.md", color = ink },
 					ui.text { item.description, literal = true, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.tertiary", wrap = true },
 				}
@@ -117,7 +117,7 @@ return ui.component(function(props: Props): Node
 				top = 8,
 				bottom = 8,
 				w = 1,
-				bg = if tone == "primary" then "$zeron.primary.text" elseif tone == "accent" then "$accent.text" elseif tone == "danger" then "$zeron.destructive.text" else "$text.primary",
+				bg = if tone == "primary" then "$pacific.primary.text" elseif tone == "accent" then "$accent.text" elseif tone == "danger" then "$pacific.destructive.text" else "$text.primary",
 				opacity = 0.25,
 			},
 		},
@@ -126,7 +126,7 @@ return ui.component(function(props: Props): Node
 			anchor = chevron,
 			placement = { side = "bottom", align = "end", offset = 4 },
 			w = 248,
-			ui.column { w_full = true, p = "$space.1", gap = "$zeron.list.gap", table.unpack(rows) },
+			ui.column { w_full = true, p = "$space.1", gap = "$pacific.list.gap", table.unpack(rows) },
 		}),
 	}
 end)

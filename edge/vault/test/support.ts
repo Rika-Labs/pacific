@@ -19,6 +19,6 @@ export const makeDevice = async (deviceId: string): Promise<TestDevice> => {
     deviceId,
     publicKey: toBase64Url(raw),
     sign,
-    grantSig: (userId, subject, ts) => sign(`zeron-vault-grant\n${userId}\n${deviceId}\n${subject}\n${ts}`)
+    grantSig: (userId, subject, ts) => sign(`pacific-vault-grant\n${userId}\n${deviceId}\n${subject}\n${ts}`)
   };
 };

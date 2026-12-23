@@ -301,9 +301,9 @@ local function marks(list: { string }, size: number): Node
 			overflow = "hidden",
 			items = "center",
 			justify = "center",
-			bg = if whole then nil else "$zeron.mark.bg",
+			bg = if whole then nil else "$pacific.mark.bg",
 			border = if whole then nil else 1,
-			border_color = if whole then nil else "$zeron.mark.border",
+			border_color = if whole then nil else "$pacific.mark.border",
 			ds.Mark { name = name, size = if whole then size else size * 0.62, bare = true },
 		}
 		if i < #list then
@@ -382,7 +382,7 @@ function M.view(): Node
 					ui.div {
 						w_full = true,
 						opacity = function()
-							return if on:get() then 1 else "$zeron.disabled"
+							return if on:get() then 1 else "$pacific.disabled"
 						end,
 						disabled = function()
 							return not on:get()

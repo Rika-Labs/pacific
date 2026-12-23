@@ -130,7 +130,7 @@ impl CommitCredit {
         if let (Some(chat), Some(workspace)) = (chat_id, &self.workspace) {
             env.insert(
                 SESSION_ENV.into(),
-                zeron_notify::links::conversation_page(chat, workspace),
+                pacific_notify::links::conversation_page(chat, workspace),
             );
         }
     }

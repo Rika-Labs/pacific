@@ -1,6 +1,6 @@
 /**
  * PR Review Dashboard API & shared service operations (used by both the
- * `admin.zeron.sh` web UI and the `admin.zeron.sh/mcp` server).
+ * `admin.pacific.rikalabs.sh` web UI and the `admin.pacific.rikalabs.sh/mcp` server).
  *
  * Routes:
  *   GET  /api/prs
@@ -940,8 +940,8 @@ export const syncPullRequestsService = async (
 
       const carried = await tryCarryReviewAcrossRebaseService(
         env,
-        { via: "token", userId: "system:rebase-carry", email: "rebase-carry@zeron.sh", name: "Rebase Carry", superadmin: false },
-        options.adminOrigin ?? "https://admin.zeron.sh",
+        { via: "token", userId: "system:rebase-carry", email: "rebase-carry@pacific.rikalabs.sh", name: "Rebase Carry", superadmin: false },
+        options.adminOrigin ?? "https://admin.pacific.rikalabs.sh",
         {
           repo,
           prNumber: options.prNumber,
@@ -1733,7 +1733,7 @@ export const tryCarryReviewAcrossRebaseService = async (
     `carry:v2:${options.repo.toLowerCase()}:${options.prNumber}:${currentHeadSha}:${currentBaseSha}`
   );
   const reviewId = `rev_carry_${carryKeyHash.replace(/[^A-Za-z0-9]/g, "").slice(0, 20)}`;
-  const reviewMarker = `<!-- zeron-review-id:${reviewId} -->`;
+  const reviewMarker = `<!-- pacific-review-id:${reviewId} -->`;
 
   const carriedCoverage: ReviewCoverage = {
     requestedMode: priorCoverage?.requestedMode ?? priorMode,
@@ -1977,7 +1977,7 @@ export const tryCarryReviewAcrossRebaseService = async (
       } else if (reconcileOnly) {
         const botIdentity = await resolveGitHubBotIdentity(
           writeTok.token,
-          writeTok.identityLabel || "zeronsh[bot]"
+          writeTok.identityLabel || "pacific-agent[bot]"
         );
         if (!botIdentity.ok) {
           steps.push({
@@ -2120,7 +2120,7 @@ export const tryCarryReviewAcrossRebaseService = async (
           if (posted.ok) {
             postedToGithubAt = nowMs;
             postedReviewId = String(posted.id);
-            postedBy = posted.login || "zeronsh[bot]";
+            postedBy = posted.login || "pacific-agent[bot]";
             steps.push({
               ts: nowMs,
               stage: "posting",

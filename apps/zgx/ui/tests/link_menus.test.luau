@@ -106,9 +106,9 @@ test("a web link: Open where the setting says, the other place, Copy link", func
 	expect(shows(app, "Open in browser panel")).to_be(true)
 	expect(shows(app, "Copy link")).to_be(true)
 	shut(app)
-	menu(app, 'role:link "https://github.com/zeronsh/example/pull/1"')
+	menu(app, 'role:link "https://github.com/rika-labs/example/pull/1"')
 	pick(app, "Copy link")
-	expect(app:clipboard()).to_be("https://github.com/zeronsh/example/pull/1")
+	expect(app:clipboard()).to_be("https://github.com/rika-labs/example/pull/1")
 	expect(app:error()).to_be(nil)
 end)
 
@@ -132,7 +132,7 @@ test("external links bypass an internal opener, including pull requests", functi
 	app:command("set_opener")
 	app:set_state("test_open_links", "external")
 	app:frames(5)
-	local url = "https://github.com/zeronsh/example/pull/1"
+	local url = "https://github.com/rika-labs/example/pull/1"
 	local target = `role:link "{url}"`
 	local before = app:state("calls")
 
@@ -153,7 +153,7 @@ test("external links bypass an internal opener, including pull requests", functi
 	pick(app, "Open in browser panel")
 	expect(app:state("calls")).to_contain(`panel:{url}`)
 
-	app:set_state("test_open_links", "zeron")
+	app:set_state("test_open_links", "pacific")
 	app:frames(5)
 	app:click(target)
 	app:frames(5)
@@ -227,12 +227,12 @@ test("a settings link (About's rows): Open, as its click, and Copy link", functi
 	expect(shows(app, "Open in browser panel")).to_be(false)
 	expect(shows(app, "Open in default browser")).to_be(false)
 	pick(app, "Copy link")
-	expect(app:clipboard()).to_be("https://zeron.sh")
+	expect(app:clipboard()).to_be("https://pacific.rikalabs.sh")
 	menu(app, '#settings-page >> role:button "Release notes"')
 	pick(app, "Open")
 	local asked = false
 	for _, c in (app:state("settings_stub_calls") :: any) or {} do
-		asked = asked or c == "open_url:https://github.com/zeronsh/comet/releases/tag/v0.2.131"
+		asked = asked or c == "open_url:https://github.com/rika-labs/pacific/releases/tag/v0.2.131"
 	end
 	expect(asked).to_be(true)
 	expect(app:error()).to_be(nil)

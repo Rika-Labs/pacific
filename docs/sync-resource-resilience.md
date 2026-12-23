@@ -167,11 +167,11 @@ queued sync or persistence trouble without exposing internal limits.
 Relevant checks:
 
 ```
-cargo test --locked -p zeron-engine --test sync_resources -- --nocapture
-cargo test --locked -p zeron-engine --lib --test session_publication --test restart_resume --test misc --test born_chat2_race --test message_queue --test transcript_salvage
-cargo test --locked -p zeron-sync --lib
-cargo test --locked -p zeron-rpc --test device_room
-cargo check --locked -p zeron-ui
+cargo test --locked -p pacific-engine --test sync_resources -- --nocapture
+cargo test --locked -p pacific-engine --lib --test session_publication --test restart_resume --test misc --test born_chat2_race --test message_queue --test transcript_salvage
+cargo test --locked -p pacific-sync --lib
+cargo test --locked -p pacific-rpc --test device_room
+cargo check --locked -p pacific-ui
 cd edge
 npm run typecheck
 npm test

@@ -1,4 +1,4 @@
-local zeron = require("./zeron")("session-status")
+local pacific = require("./pacific")("session-status")
 
 local WORDS: { [string]: string } = {
 	working = "Working",
@@ -8,14 +8,14 @@ local WORDS: { [string]: string } = {
 	done = "Done",
 }
 
-zeron.place {
+pacific.place {
 	at = "#page-title",
 	after = function(): Node
-		local id = zeron.need("session").id
+		local id = pacific.need("session").id
 		return ui.text {
 			id = "session-status",
 			function(): string
-				return WORDS[zeron.context_of("session", id).status or ""] or ""
+				return WORDS[pacific.context_of("session", id).status or ""] or ""
 			end,
 			text_size = "$font.size.sm",
 			color = "$text.secondary",

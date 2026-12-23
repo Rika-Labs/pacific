@@ -1,4 +1,4 @@
-use zeron_visual::{Color, Token};
+use pacific_visual::{Color, Token};
 
 use super::Rgba;
 

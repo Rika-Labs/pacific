@@ -312,7 +312,7 @@ fn composer_inline_chips_drag_from_cargo_and_reorder_inside_composer() {
         other => panic!("expected calls string, got {other:?}"),
     };
     assert!(
-        calls.contains("send:s1:[Screenshot 1.10.14 PM.png](zeron-attachment:1) hello world"),
+        calls.contains("send:s1:[Screenshot 1.10.14 PM.png](pacific-attachment:1) hello world"),
         "moved chip should serialize at its new position, got calls={calls:?}"
     );
 }
@@ -674,12 +674,12 @@ fn typing_with_inline_chips_in_a_long_draft_costs_what_a_short_one_does() {
 }
 
 #[test]
-fn zeron_v2_composer_has_mention_tabs_and_inline_chips() {
+fn pacific_v2_composer_has_mention_tabs_and_inline_chips() {
     let root = std::env::temp_dir().join(format!("zgx-composer-v2-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let t = root.join("templates");
-    crate::plugins::live::sync_zeron(&ui_dir(), &t).unwrap();
-    crate::plugins::live::compose(&t, "zeron-v2", &Default::default(), false).unwrap();
+    crate::plugins::live::sync_pacific(&ui_dir(), &t).unwrap();
+    crate::plugins::live::compose(&t, "pacific-v2", &Default::default(), false).unwrap();
     let live_dir = t.join(crate::plugins::live::LIVE);
     for entry in std::fs::read_dir(ui_dir()).unwrap().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -691,7 +691,7 @@ fn zeron_v2_composer_has_mention_tabs_and_inline_chips() {
     let mut app = TestApp::new(|runtime| ScriptHost::new(runtime, live_dir.join("chat_fixture.luau")));
     app.ui.scene.borrow_mut().resize(1200., 800.);
     app.frames(25);
-    assert!(app.error().is_none(), "zeron-v2 chat_fixture errored: {:?}", app.error());
+    assert!(app.error().is_none(), "pacific-v2 chat_fixture errored: {:?}", app.error());
 
     run_cmd(&app, "attach_odd");
     app.frames(15);
@@ -712,7 +712,7 @@ fn zeron_v2_composer_has_mention_tabs_and_inline_chips() {
     }
     assert!(
         texts.iter().any(|t| t == "All") && texts.iter().any(|t| t == "Files") && texts.iter().any(|t| t == "Attachments"),
-        "zeron-v2 @ launcher must show section tabs (All / Files / Attachments), saw texts={texts:?}"
+        "pacific-v2 @ launcher must show section tabs (All / Files / Attachments), saw texts={texts:?}"
     );
 
     app.ui.dispatch(InputEvent::Text("Screenshot".into()));
@@ -725,7 +725,7 @@ fn zeron_v2_composer_has_mention_tabs_and_inline_chips() {
     {
         let editor = app.ui.editor_within(field).expect("editor");
         let atoms = editor.atoms();
-        assert_eq!(atoms.len(), 1, "zeron-v2 composer must insert 1 inline chip atom");
+        assert_eq!(atoms.len(), 1, "pacific-v2 composer must insert 1 inline chip atom");
         let text = editor.editor.borrow().text().into_owned();
         assert_eq!(&text[atoms[0].range.clone()], "Screenshot 1.10.14 PM.png");
     }
@@ -737,22 +737,22 @@ fn zeron_v2_composer_has_mention_tabs_and_inline_chips() {
         other => panic!("expected calls string, got {other:?}"),
     };
     assert!(
-        calls.contains("send:s1:[Screenshot 1.10.14 PM.png](zeron-attachment:1)"),
-        "zeron-v2 send must serialize inline attachment chip, got calls={calls:?}"
+        calls.contains("send:s1:[Screenshot 1.10.14 PM.png](pacific-attachment:1)"),
+        "pacific-v2 send must serialize inline attachment chip, got calls={calls:?}"
     );
 
     let composer = app.bounds("#chat-composer");
     app.ui.dispatch(InputEvent::FilesDrop {
         x: composer.x + composer.width * 0.5,
         y: composer.y + composer.height * 0.5,
-        paths: vec![PathBuf::from("/tmp/zeron-drop/readme.md")].into(),
+        paths: vec![PathBuf::from("/tmp/pacific-drop/readme.md")].into(),
     });
     app.frames(15);
     {
         let editor = app.ui.editor_within(field).expect("editor");
         let atoms = editor.atoms();
         let text = editor.editor.borrow().text().into_owned();
-        assert_eq!(atoms.len(), 1, "zeron-v2 file drop must insert 1 inline chip, text={text:?}");
+        assert_eq!(atoms.len(), 1, "pacific-v2 file drop must insert 1 inline chip, text={text:?}");
         assert_eq!(&text[atoms[0].range.clone()], "readme.md");
     }
 
@@ -779,7 +779,7 @@ fn dragging_files_to_attach_inserts_inline_chips() {
     app.ui.dispatch(InputEvent::FilesDrop {
         x: tx,
         y: ty,
-        paths: vec![PathBuf::from("/tmp/zeron-drop/Screenshot 2026-04-07 at 1.10.14 PM.png")].into(),
+        paths: vec![PathBuf::from("/tmp/pacific-drop/Screenshot 2026-04-07 at 1.10.14 PM.png")].into(),
     });
     app.frames(15);
     {
@@ -798,7 +798,7 @@ fn dragging_files_to_attach_inserts_inline_chips() {
     app.ui.dispatch(InputEvent::FilesDrop {
         x: cx,
         y: cy,
-        paths: vec![PathBuf::from("/tmp/zeron-drop/notes.md")].into(),
+        paths: vec![PathBuf::from("/tmp/pacific-drop/notes.md")].into(),
     });
     app.frames(15);
     {
@@ -857,7 +857,7 @@ fn dragging_files_to_attach_inserts_inline_chips() {
         other => panic!("expected calls string, got {other:?}"),
     };
     assert!(
-        calls.contains("send:s6:[lib.rs](zeron-attachment:3)"),
+        calls.contains("send:s6:[lib.rs](pacific-attachment:3)"),
         "send should serialize auto-inserted dropped file chip, got calls={calls:?}"
     );
 }
@@ -903,7 +903,7 @@ fn side_chat_attach_and_drop_insert_inline_chips() {
 
 #[test]
 fn dropping_huge_image_attaches_as_file_without_ui_image_src() {
-    let dir = std::env::temp_dir().join(format!("zeron-huge-drop-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pacific-huge-drop-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let huge = dir.join("gigantic.png");
     let file = std::fs::File::create(&huge).unwrap();

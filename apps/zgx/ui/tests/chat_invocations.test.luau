@@ -97,7 +97,7 @@ test("a command picked lands as its token and is sent as its reference; one type
 	settle(app)
 	expect(app:wait('~"the branch"', { timeout_ms = 2000 })).to_be(true)
 	local calls = app:state("calls")
-	expect(calls).to_contain("send:s2:[/review](zeron-invoke:7b226b696e64223a22636f6d6d616e64222c226e616d65223a22726576696577227d) the branch, then /compact by hand")
+	expect(calls).to_contain("send:s2:[/review](pacific-invoke:7b226b696e64223a22636f6d6d616e64222c226e616d65223a22726576696577227d) the branch, then /compact by hand")
 end)
 
 test("narrowing the list lights the row now at its top, and the arrows move the light", function()
@@ -156,7 +156,7 @@ test("skills sent in a prompt show in its bubble as their names, not as their re
 	settle(app)
 	expect(app:wait('~"and again"', { timeout_ms = 2000 })).to_be(true)
 	local bubble = app:tree("#transcript")
-	expect(bubble:find("zeron-invoke", 1, true)).to_be(nil)
+	expect(bubble:find("pacific-invoke", 1, true)).to_be(nil)
 	expect(bubble:find("$code-review", 1, true)).to_be(nil)
 	local _, shown = string.gsub(bubble, "code%-review", "")
 	expect(shown >= 2).to_be(true)
@@ -184,7 +184,7 @@ test("Pacific's own commands end the `/` list, named clear of the agent's, and o
 	expect(app:has('role:option "/stop"')).to_be(true)
 	expect(app:has('~"Pacific: open settings"')).to_be(true)
 	expect(app:has('role:option "/new"')).to_be(true)
-	expect(app:has('role:option "/zeron:new"')).to_be(true)
+	expect(app:has('role:option "/pacific:new"')).to_be(true)
 	app:key("Escape")
 	app:fill("role:textbox", "")
 	app:command("go_home")
@@ -217,7 +217,7 @@ test("one of Pacific's own picked runs at once, its token gone and the rest kept
 end)
 
 test("every one of Pacific's own runs from the chat page without an error", function()
-	for _, name in { "model", "resume", "settings", "files", "terminal", "zeron:new" } do
+	for _, name in { "model", "resume", "settings", "files", "terminal", "pacific:new" } do
 		local app = chat()
 		app:type("role:textbox", `/{name}`)
 		settle(app)

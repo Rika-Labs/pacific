@@ -79,13 +79,13 @@ emits its Vitest shutdown-state diagnostic; the focused checkpoint run is clean.
 ## Reproduction
 
 ```sh
-cargo test -p zeron-sync -p zeron-rpc --features zeron-sync/mock-server
-cargo test -p zeron-engine --lib --test session_publication --test restart_resume --test misc
-cargo test -p zeron-update
-cargo test -p zeron-ui --lib -- --test-threads=1
+cargo test -p pacific-sync -p pacific-rpc --features pacific-sync/mock-server
+cargo test -p pacific-engine --lib --test session_publication --test restart_resume --test misc
+cargo test -p pacific-update
+cargo test -p pacific-ui --lib -- --test-threads=1
 npm --prefix edge run typecheck
 npm --prefix edge test
-ZERON_WHALE_SNAPSHOT=/path/to/private-copy.bin cargo test -p zeron-engine --lib real_whale_replay_keeps_146_heartbeats_running_on_two_workers -- --ignored --nocapture
+PACIFIC_WHALE_SNAPSHOT=/path/to/private-copy.bin cargo test -p pacific-engine --lib real_whale_replay_keeps_146_heartbeats_running_on_two_workers -- --ignored --nocapture
 ```
 
 ## Rollout

@@ -170,6 +170,6 @@ return ui.scroll {
 	id = "page",
 	w_full = true,
 	h_full = true,
-	bg = "$zeron.window",
+	bg = "$pacific.window",
 	ui.column { w_full = true, px = "$space.6", py = "$space.6", providers.view() },
 }

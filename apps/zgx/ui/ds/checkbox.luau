@@ -26,15 +26,15 @@ local function box(on: () -> boolean, mixed: () -> boolean, hovered: () -> boole
 		rounded = "$radius.sm",
 		border = 1,
 		bg = function()
-			return if filled:get() then "$zeron.check.on" else "$zeron.check.bg"
+			return if filled:get() then "$pacific.check.on" else "$pacific.check.bg"
 		end,
 		border_color = function()
 			if filled:get() then
-				return "$zeron.check.on"
+				return "$pacific.check.on"
 			end
-			return if hovered() then "$text.tertiary" else "$zeron.check.edge"
+			return if hovered() then "$text.tertiary" else "$pacific.check.edge"
 		end,
-		color = "$zeron.check.mark",
+		color = "$pacific.check.mark",
 		items = "center",
 		justify = "center",
 		ui.div {
@@ -65,7 +65,7 @@ local function box(on: () -> boolean, mixed: () -> boolean, hovered: () -> boole
 			w = 8,
 			h = 2,
 			rounded = "$radius.full",
-			bg = "$zeron.check.mark",
+			bg = "$pacific.check.mark",
 			opacity = ui.tween(ui.computed(function(): number
 				return if mixed() then 1 else 0
 			end), { duration = 120 }),
@@ -110,7 +110,7 @@ local Checkbox = ui.component(function(props: Props): Node
 	local text: Node? = nil
 	if label then
 		text = ui.column {
-			gap = "$zeron.space.hair",
+			gap = "$pacific.space.hair",
 			min_w = 0,
 			grow = 1,
 			ui.text {
@@ -139,7 +139,7 @@ local Checkbox = ui.component(function(props: Props): Node
 		checked = on,
 		focusable = not props.disabled,
 		disabled = props.disabled,
-		opacity = if props.disabled then "$zeron.disabled" else nil,
+		opacity = if props.disabled then "$pacific.disabled" else nil,
 		cursor = if props.disabled then nil else "pointer",
 		gap = "$space.2",
 		items = "start",

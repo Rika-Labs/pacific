@@ -14,15 +14,15 @@ import {
 } from "../../src/cloud/install-script";
 
 const session = (enroll: string, edge = "https://edge.test", overrides: Partial<SessionEnv> = {}): SessionEnv => ({
-  ZERON_RUNNER_ENROLL: enroll,
-  ZERON_EDGE_URL: edge,
-  ZERON_DEVICE_NAME: "Cloud session",
-  ZERON_DEVICE_PLATFORM: "cloud",
-  ZERON_CLOUD_ACCOUNT: "cloud-account-1",
-  ZERON_CLOUD_CHAT: "chat-1",
-  ZERON_CLOUD_REPO: "https://github.com/acme/app.git",
-  ZERON_CLOUD_PATH: "/home/user/app",
-  ZERON_CLOUD_BRANCH: "main",
+  PACIFIC_RUNNER_ENROLL: enroll,
+  PACIFIC_EDGE_URL: edge,
+  PACIFIC_DEVICE_NAME: "Cloud session",
+  PACIFIC_DEVICE_PLATFORM: "cloud",
+  PACIFIC_CLOUD_ACCOUNT: "cloud-account-1",
+  PACIFIC_CLOUD_CHAT: "chat-1",
+  PACIFIC_CLOUD_REPO: "https://github.com/acme/app.git",
+  PACIFIC_CLOUD_PATH: "/home/user/app",
+  PACIFIC_CLOUD_BRANCH: "main",
   ...overrides
 });
 
@@ -35,17 +35,17 @@ const stub = (bin: string, name: string, body: string) => {
 };
 
 const setup = () => {
-  root = mkdtempSync(join(tmpdir(), "zeron-cloud-install-"));
+  root = mkdtempSync(join(tmpdir(), "pacific-cloud-install-"));
   const bin = join(root, "bin");
   const home = join(root, "home");
   const units = join(root, "units");
   const release = join(root, "release");
-  for (const dir of [bin, home, units, join(release, "zeron-1.2.3-linux-x86_64")]) mkdirSync(dir, { recursive: true });
-  const fakeZeron = join(release, "zeron-1.2.3-linux-x86_64", "zeron");
-  writeFileSync(fakeZeron, "#!/bin/sh\necho zeron 1.2.3\n");
-  chmodSync(fakeZeron, 0o755);
-  writeFileSync(join(release, "zeron-1.2.3-linux-x86_64", "zeron-engine"), "#!/bin/sh\nexit 1\n");
-  execFileSync("tar", ["-czf", join(release, "zeron.tar.gz"), "-C", release, "zeron-1.2.3-linux-x86_64"]);
+  for (const dir of [bin, home, units, join(release, "pacific-1.2.3-linux-x86_64")]) mkdirSync(dir, { recursive: true });
+  const fakePacific = join(release, "pacific-1.2.3-linux-x86_64", "pacific");
+  writeFileSync(fakePacific, "#!/bin/sh\necho pacific 1.2.3\n");
+  chmodSync(fakePacific, 0o755);
+  writeFileSync(join(release, "pacific-1.2.3-linux-x86_64", "pacific-engine"), "#!/bin/sh\nexit 1\n");
+  execFileSync("tar", ["-czf", join(release, "pacific.tar.gz"), "-C", release, "pacific-1.2.3-linux-x86_64"]);
   const log = join(root, "calls.log");
   writeFileSync(log, "");
   stub(bin, "curl", `echo "curl $*" >> "${log}"
@@ -53,7 +53,7 @@ out=""; url=""
 while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2;; -*) shift;; *) url="$1"; shift;; esac; done
 case "$url" in
   */releases/latest.txt) echo "1.2.3" ;;
-  */releases/zeron-1.2.3-linux-x86_64.tar.gz) cp "${join(release, "zeron.tar.gz")}" "$out" ;;
+  */releases/pacific-1.2.3-linux-x86_64.tar.gz) cp "${join(release, "pacific.tar.gz")}" "$out" ;;
   *) exit 22 ;;
 esac`);
   stub(bin, "sudo", `"$@"`);
@@ -68,8 +68,8 @@ esac`);
       env: {
         PATH: `${bin}:/usr/bin:/bin`,
         ...session(enroll),
-        ZERON_CLOUD_HOME: home,
-        ZERON_CLOUD_UNIT_DIR: units
+        PACIFIC_CLOUD_HOME: home,
+        PACIFIC_CLOUD_UNIT_DIR: units
       },
       encoding: "utf8"
     });
@@ -88,7 +88,7 @@ afterEach(() => {
 describe("cloud install script", { timeout: 60_000 }, () => {
   it("is ASCII (it travels base64-encoded via btoa) and carries its idempotency guards", () => {
     expect(/^[\x00-\x7f]*$/.test(CLOUD_INSTALL_SCRIPT)).toBe(true);
-    for (const marker of ["#!/bin/sh", "set -eu", "umask 077", "flock 9", 'if [ -x "$dest/zeron" ]', "ln -sfn", "chmod 600", "cmp -s", "systemctl enable", "EnvironmentFile="]) {
+    for (const marker of ["#!/bin/sh", "set -eu", "umask 077", "flock 9", 'if [ -x "$dest/pacific" ]', "ln -sfn", "chmod 600", "cmp -s", "systemctl enable", "EnvironmentFile="]) {
       expect(CLOUD_INSTALL_SCRIPT).toContain(marker);
     }
   });
@@ -97,64 +97,64 @@ describe("cloud install script", { timeout: 60_000 }, () => {
     const { home, units, run, calls, clearCalls } = setup();
     run("org.user.cloud-1.codeA");
 
-    const data = join(home, ".zeron");
+    const data = join(home, ".pacific");
     expect(readlinkSync(join(data, "app", "current"))).toBe(join(data, "app", "1.2.3"));
-    expect(existsSync(join(data, "app", "1.2.3", "zeron"))).toBe(true);
-    expect(existsSync(join(data, "app", "1.2.3", "zeron-engine"))).toBe(true);
+    expect(existsSync(join(data, "app", "1.2.3", "pacific"))).toBe(true);
+    expect(existsSync(join(data, "app", "1.2.3", "pacific-engine"))).toBe(true);
     expect(statSync(join(data, "repair-engine")).mode & 0o777).toBe(0o700);
     expect(readFileSync(join(data, "repair-engine"), "utf8")).toBe(REPAIR_ENGINE_SCRIPT);
-    expect(readFileSync(join(units, "zeron-cloud.service.d", "repair-engine.conf"), "utf8")).toBe(
+    expect(readFileSync(join(units, "pacific-cloud.service.d", "repair-engine.conf"), "utf8")).toBe(
       `[Service]\nExecStartPre=-${join(data, "repair-engine")}\n`
     );
-    expect(readFileSync(join(units, "zeron-cloud.service"), "utf8")).toContain("\nOOMPolicy=continue\n");
+    expect(readFileSync(join(units, "pacific-cloud.service"), "utf8")).toContain("\nOOMPolicy=continue\n");
     const envFile = join(data, "env");
     expect(statSync(envFile).mode & 0o777).toBe(0o600);
     expect(readFileSync(envFile, "utf8")).toBe(
       [
-        "ZERON_RUNNER_ENROLL=org.user.cloud-1.codeA",
-        "ZERON_EDGE_URL=https://edge.test",
-        'ZERON_DEVICE_NAME="Cloud session"',
-        "ZERON_DEVICE_PLATFORM=cloud",
-        "ZERON_CLOUD_ACCOUNT=cloud-account-1",
-        "ZERON_CLOUD_CHAT=chat-1",
-        "ZERON_CLOUD_REPO=https://github.com/acme/app.git",
-        "ZERON_CLOUD_PATH=/home/user/app",
-        "ZERON_CLOUD_BRANCH=main",
-        "ZERON_AUTO_UPDATE=1",
+        "PACIFIC_RUNNER_ENROLL=org.user.cloud-1.codeA",
+        "PACIFIC_EDGE_URL=https://edge.test",
+        'PACIFIC_DEVICE_NAME="Cloud session"',
+        "PACIFIC_DEVICE_PLATFORM=cloud",
+        "PACIFIC_CLOUD_ACCOUNT=cloud-account-1",
+        "PACIFIC_CLOUD_CHAT=chat-1",
+        "PACIFIC_CLOUD_REPO=https://github.com/acme/app.git",
+        "PACIFIC_CLOUD_PATH=/home/user/app",
+        "PACIFIC_CLOUD_BRANCH=main",
+        "PACIFIC_AUTO_UPDATE=1",
         `HOME=${home}`,
         ""
       ].join("\n")
     );
-    const unit = readFileSync(join(units, "zeron-cloud.service"), "utf8");
-    expect(statSync(join(units, "zeron-cloud.service")).mode & 0o777).toBe(0o644);
+    const unit = readFileSync(join(units, "pacific-cloud.service"), "utf8");
+    expect(statSync(join(units, "pacific-cloud.service")).mode & 0o777).toBe(0o644);
     expect(unit).toContain(`User=${userInfo().username}`);
     expect(unit).toContain(`WorkingDirectory=${home}`);
     expect(unit).toContain(`EnvironmentFile=${envFile}`);
-    expect(unit).toContain(`ExecStart=${join(data, "app", "current", "zeron")} headless`);
+    expect(unit).toContain(`ExecStart=${join(data, "app", "current", "pacific")} headless`);
     expect(unit).toContain("Restart=always");
     expect(calls().filter((c) => c.startsWith("curl"))).toHaveLength(2);
     expect(calls().find((c) => c.includes(".tar.gz"))).toMatch(/--retry 3 .*--speed-limit \d+ --speed-time \d+/);
-    expect(calls()).toContain("systemctl restart zeron-cloud.service");
+    expect(calls()).toContain("systemctl restart pacific-cloud.service");
 
     clearCalls();
     run("org.user.cloud-1.codeA");
     expect(calls().filter((c) => c.startsWith("curl"))).toHaveLength(1);
-    expect(calls()).toContain("systemctl start zeron-cloud.service");
-    expect(calls()).not.toContain("systemctl restart zeron-cloud.service");
-    expect(calls()).toContain("systemctl enable zeron-cloud.service zeron-cloud-boot.service");
-    expect(calls()).toContain("systemctl start zeron-cloud-boot.service");
+    expect(calls()).toContain("systemctl start pacific-cloud.service");
+    expect(calls()).not.toContain("systemctl restart pacific-cloud.service");
+    expect(calls()).toContain("systemctl enable pacific-cloud.service pacific-cloud-boot.service");
+    expect(calls()).toContain("systemctl start pacific-cloud-boot.service");
 
     clearCalls();
     run("org.user.cloud-1.codeB");
-    expect(readFileSync(envFile, "utf8")).toContain("ZERON_RUNNER_ENROLL=org.user.cloud-1.codeB\n");
+    expect(readFileSync(envFile, "utf8")).toContain("PACIFIC_RUNNER_ENROLL=org.user.cloud-1.codeB\n");
     expect(statSync(envFile).mode & 0o777).toBe(0o600);
-    expect(calls()).toContain("systemctl restart zeron-cloud.service");
+    expect(calls()).toContain("systemctl restart pacific-cloud.service");
   });
 
-  it("downloads again a version installed without its zeron-engine", () => {
+  it("downloads again a version installed without its pacific-engine", () => {
     const { home, run, calls, clearCalls } = setup();
     run("org.user.cloud-1.codeA");
-    const engine = join(home, ".zeron", "app", "1.2.3", "zeron-engine");
+    const engine = join(home, ".pacific", "app", "1.2.3", "pacific-engine");
     rmSync(engine);
     clearCalls();
     run("org.user.cloud-1.codeA");
@@ -162,22 +162,22 @@ describe("cloud install script", { timeout: 60_000 }, () => {
     expect(calls().filter((c) => c.includes(".tar.gz"))).toHaveLength(1);
   });
 
-  it("puts back a zeron-engine an update left out, and does nothing once it's there", () => {
+  it("puts back a pacific-engine an update left out, and does nothing once it's there", () => {
     const { home, run, calls, clearCalls } = setup();
     run("org.user.cloud-1.codeA");
-    const data = join(home, ".zeron");
-    const engine = join(data, "app", "1.2.3", "zeron-engine");
+    const data = join(home, ".pacific");
+    const engine = join(data, "app", "1.2.3", "pacific-engine");
     const repair = () =>
       execFileSync("sh", [join(data, "repair-engine")], {
-        env: { PATH: `${join(root, "bin")}:/usr/bin:/bin`, ZERON_CLOUD_HOME: home, ZERON_EDGE_URL: "https://edge.test" },
+        env: { PATH: `${join(root, "bin")}:/usr/bin:/bin`, PACIFIC_CLOUD_HOME: home, PACIFIC_EDGE_URL: "https://edge.test" },
         encoding: "utf8"
       });
     rmSync(engine);
     clearCalls();
-    expect(repair()).toContain("put back zeron-engine for 1.2.3");
+    expect(repair()).toContain("put back pacific-engine for 1.2.3");
     expect(existsSync(engine)).toBe(true);
     expect(statSync(engine).mode & 0o111).not.toBe(0);
-    expect(calls().filter((c) => c.includes("/releases/zeron-1.2.3-linux-x86_64.tar.gz"))).toHaveLength(1);
+    expect(calls().filter((c) => c.includes("/releases/pacific-1.2.3-linux-x86_64.tar.gz"))).toHaveLength(1);
     clearCalls();
     repair();
     expect(calls().filter((c) => c.startsWith("curl"))).toHaveLength(0);
@@ -191,14 +191,14 @@ describe("cloud install script", { timeout: 60_000 }, () => {
   it("doesn't wait for the network to start the engine, and starts it on boot without being asked", () => {
     const { units, run } = setup();
     run("org.user.cloud-1.codeA");
-    const unit = readFileSync(join(units, "zeron-cloud.service"), "utf8");
+    const unit = readFileSync(join(units, "pacific-cloud.service"), "utf8");
     expect(unit).not.toContain("network-online");
     expect(unit).toContain("RestartSec=1\n");
     expect(unit).toContain("StartLimitIntervalSec=0\n");
-    const boot = readFileSync(join(units, "zeron-cloud-boot.service"), "utf8");
+    const boot = readFileSync(join(units, "pacific-cloud-boot.service"), "utf8");
     expect(boot).toBe(CLOUD_BOOT_UNIT);
     expect(boot).toContain("RemainAfterExit=yes\n");
-    expect(boot).toContain("ExecStart=/bin/systemctl start --no-block zeron-cloud.service\n");
+    expect(boot).toContain("ExecStart=/bin/systemctl start --no-block pacific-cloud.service\n");
     expect(boot).toContain("WantedBy=multi-user.target\n");
   });
 
@@ -216,67 +216,67 @@ describe("cloud install script", { timeout: 60_000 }, () => {
     it("brings an older machine's units up to date before the snapshot, then stops the engine", () => {
       const { units, run, calls, clearCalls } = setup();
       run("org.user.cloud-1.codeA");
-      const path = join(units, "zeron-cloud.service");
+      const path = join(units, "pacific-cloud.service");
       const fresh = readFileSync(path, "utf8");
       writeFileSync(path, OLD_UNIT(fresh));
-      rmSync(join(units, "zeron-cloud-boot.service"));
+      rmSync(join(units, "pacific-cloud-boot.service"));
       clearCalls();
 
-      stop({ ZERON_CLOUD_UNIT_DIR: units });
+      stop({ PACIFIC_CLOUD_UNIT_DIR: units });
 
       expect(readFileSync(path, "utf8")).toBe(fresh);
-      expect(readFileSync(join(units, "zeron-cloud-boot.service"), "utf8")).toBe(CLOUD_BOOT_UNIT);
+      expect(readFileSync(join(units, "pacific-cloud-boot.service"), "utf8")).toBe(CLOUD_BOOT_UNIT);
       expect(calls()).toEqual([
         "systemctl daemon-reload",
-        "systemctl enable zeron-cloud-boot.service",
-        "systemctl start zeron-cloud-boot.service",
-        "systemctl stop zeron-cloud.service",
+        "systemctl enable pacific-cloud-boot.service",
+        "systemctl start pacific-cloud-boot.service",
+        "systemctl stop pacific-cloud.service",
         "sync"
       ]);
-      stop({ ZERON_CLOUD_UNIT_DIR: units });
+      stop({ PACIFIC_CLOUD_UNIT_DIR: units });
       expect(readFileSync(path, "utf8")).toBe(fresh);
-      expect(calls().slice(-2)).toEqual(["systemctl stop zeron-cloud.service", "sync"]);
+      expect(calls().slice(-2)).toEqual(["systemctl stop pacific-cloud.service", "sync"]);
     });
 
     it("still stops the engine when nothing can be upgraded, and answers with the stop's status", () => {
       const { units, calls, clearCalls } = setup();
       clearCalls();
-      stop({ ZERON_CLOUD_UNIT_DIR: units });
-      expect(calls()).toEqual(["systemctl stop zeron-cloud.service", "sync"]);
+      stop({ PACIFIC_CLOUD_UNIT_DIR: units });
+      expect(calls()).toEqual(["systemctl stop pacific-cloud.service", "sync"]);
 
-      const path = join(units, "zeron-cloud.service");
-      writeFileSync(path, "[Unit]\nDescription=Zeron Cloud engine\n");
+      const path = join(units, "pacific-cloud.service");
+      writeFileSync(path, "[Unit]\nDescription=Pacific Cloud engine\n");
       clearCalls();
-      stop({ ZERON_CLOUD_UNIT_DIR: units });
-      expect(readFileSync(path, "utf8")).toBe("[Unit]\nDescription=Zeron Cloud engine\n");
-      expect(calls().slice(-2)).toEqual(["systemctl stop zeron-cloud.service", "sync"]);
+      stop({ PACIFIC_CLOUD_UNIT_DIR: units });
+      expect(readFileSync(path, "utf8")).toBe("[Unit]\nDescription=Pacific Cloud engine\n");
+      expect(calls().slice(-2)).toEqual(["systemctl stop pacific-cloud.service", "sync"]);
 
       writeFileSync(join(root, "bin", "systemctl"), `#!/bin/sh\ncase "$1" in stop) exit 3;; *) exit 0;; esac\n`);
       clearCalls();
-      expect(() => stop({ ZERON_CLOUD_UNIT_DIR: units })).toThrow();
+      expect(() => stop({ PACIFIC_CLOUD_UNIT_DIR: units })).toThrow();
       expect(calls().at(-1)).toBe("sync");
     });
   });
 
   it("starts the engine without waiting on it, and reloads once for a unit systemd hasn't read", () => {
     const { home, units, calls, clearCalls } = setup();
-    mkdirSync(join(home, ".zeron"), { recursive: true });
+    mkdirSync(join(home, ".pacific"), { recursive: true });
     const start = () =>
       execFileSync("sh", ["-c", START_ENGINE_COMMAND], {
-        env: { PATH: `${join(root, "bin")}:/usr/bin:/bin`, ZERON_CLOUD_HOME: home, ZERON_CLOUD_UNIT_DIR: units },
+        env: { PATH: `${join(root, "bin")}:/usr/bin:/bin`, PACIFIC_CLOUD_HOME: home, PACIFIC_CLOUD_UNIT_DIR: units },
         encoding: "utf8"
       });
     clearCalls();
     start();
-    expect(calls()).toEqual(["systemctl daemon-reload", "systemctl start --no-block zeron-cloud.service"]);
-    expect(readFileSync(join(home, ".zeron", "repair-engine"), "utf8")).toBe(REPAIR_ENGINE_SCRIPT);
-    expect(readFileSync(join(units, "zeron-cloud.service.d", "repair-engine.conf"), "utf8")).toContain("ExecStartPre=-");
-    expect(readFileSync(join(units, "zeron-cloud.service.d", "oom-policy.conf"), "utf8")).toBe(
+    expect(calls()).toEqual(["systemctl daemon-reload", "systemctl start --no-block pacific-cloud.service"]);
+    expect(readFileSync(join(home, ".pacific", "repair-engine"), "utf8")).toBe(REPAIR_ENGINE_SCRIPT);
+    expect(readFileSync(join(units, "pacific-cloud.service.d", "repair-engine.conf"), "utf8")).toContain("ExecStartPre=-");
+    expect(readFileSync(join(units, "pacific-cloud.service.d", "oom-policy.conf"), "utf8")).toBe(
       "[Service]\nOOMPolicy=continue\n"
     );
     clearCalls();
     start();
-    expect(calls()).toEqual(["systemctl start --no-block zeron-cloud.service"]);
+    expect(calls()).toEqual(["systemctl start --no-block pacific-cloud.service"]);
 
     writeFileSync(
       join(root, "bin", "systemctl"),
@@ -285,22 +285,22 @@ describe("cloud install script", { timeout: 60_000 }, () => {
     clearCalls();
     start();
     expect(calls()).toEqual([
-      "systemctl start --no-block zeron-cloud.service",
+      "systemctl start --no-block pacific-cloud.service",
       "systemctl daemon-reload",
-      "systemctl start --no-block zeron-cloud.service"
+      "systemctl start --no-block pacific-cloud.service"
     ]);
   });
 
   it("builds a quote-safe command and refuses values that could break out", () => {
-    const command = installCommand(session("org_1.user_1.cloud-abc.Zm9v-_x", "https://edge.zeron.sh"));
-    expect(command).toContain("ZERON_RUNNER_ENROLL='org_1.user_1.cloud-abc.Zm9v-_x'");
-    expect(command).toContain("ZERON_EDGE_URL='https://edge.zeron.sh'");
-    expect(command).toContain("ZERON_CLOUD_REPO='https://github.com/acme/app.git'");
-    expect(() => installCommand(session("org.user.dev.co'de", "https://edge.zeron.sh"))).toThrow();
-    expect(() => installCommand(session("org.user.dev.code", "https://edge.zeron.sh/x'; rm -rf /"))).toThrow();
-    expect(() => installCommand(session("org.user.dev.code", "https://edge.test", { ZERON_CLOUD_REPO: "https://github.com/a/b'; id" }))).toThrow();
-    expect(() => installCommand(session("org.user.dev.code", "https://edge.test", { ZERON_CLOUD_PATH: "/home/user/../../etc" }))).toThrow();
-    expect(() => installCommand(session("org.user.dev.code", "https://edge.test", { ZERON_CLOUD_BRANCH: "main; reboot" }))).toThrow();
+    const command = installCommand(session("org_1.user_1.cloud-abc.Zm9v-_x", "https://edge.pacific.rikalabs.sh"));
+    expect(command).toContain("PACIFIC_RUNNER_ENROLL='org_1.user_1.cloud-abc.Zm9v-_x'");
+    expect(command).toContain("PACIFIC_EDGE_URL='https://edge.pacific.rikalabs.sh'");
+    expect(command).toContain("PACIFIC_CLOUD_REPO='https://github.com/acme/app.git'");
+    expect(() => installCommand(session("org.user.dev.co'de", "https://edge.pacific.rikalabs.sh"))).toThrow();
+    expect(() => installCommand(session("org.user.dev.code", "https://edge.pacific.rikalabs.sh/x'; rm -rf /"))).toThrow();
+    expect(() => installCommand(session("org.user.dev.code", "https://edge.test", { PACIFIC_CLOUD_REPO: "https://github.com/a/b'; id" }))).toThrow();
+    expect(() => installCommand(session("org.user.dev.code", "https://edge.test", { PACIFIC_CLOUD_PATH: "/home/user/../../etc" }))).toThrow();
+    expect(() => installCommand(session("org.user.dev.code", "https://edge.test", { PACIFIC_CLOUD_BRANCH: "main; reboot" }))).toThrow();
   });
 
   it("runs end to end through the command wrapper", () => {
@@ -309,11 +309,11 @@ describe("cloud install script", { timeout: 60_000 }, () => {
     execFileSync("sh", ["-c", command], {
       env: {
         PATH: `${join(root, "bin")}:/usr/bin:/bin`,
-        ZERON_CLOUD_HOME: home,
-        ZERON_CLOUD_UNIT_DIR: units
+        PACIFIC_CLOUD_HOME: home,
+        PACIFIC_CLOUD_UNIT_DIR: units
       },
       encoding: "utf8"
     });
-    expect(readFileSync(join(home, ".zeron", "env"), "utf8")).toContain("ZERON_RUNNER_ENROLL=org.user.cloud-1.codeC\n");
+    expect(readFileSync(join(home, ".pacific", "env"), "utf8")).toContain("PACIFIC_RUNNER_ENROLL=org.user.cloud-1.codeC\n");
   });
 });

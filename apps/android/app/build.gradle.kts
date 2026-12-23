@@ -6,14 +6,14 @@ plugins {
 val NDK_VERSION = "29.0.14206865"
 val repoRoot = rootProject.projectDir.resolve("../..").canonicalFile
 val coreOut = repoRoot.resolve("target/android-core")
-val iconsOut = layout.buildDirectory.dir("generated/zeron-icons")
-val skipCore = providers.gradleProperty("zeronSkipCore").isPresent
+val iconsOut = layout.buildDirectory.dir("generated/pacific-icons")
+val skipCore = providers.gradleProperty("pacificSkipCore").isPresent
 
 val workspaceVersion = Regex("(?m)^version = \"([^\"]+)\"")
     .find(repoRoot.resolve("Cargo.toml").readText())?.groupValues?.get(1) ?: "0.0.0"
-val buildNumber = providers.gradleProperty("zeronVersionCode").orNull?.toInt() ?: 1
+val buildNumber = providers.gradleProperty("pacificVersionCode").orNull?.toInt() ?: 1
 
-val releaseKeystore = System.getenv("ZERON_ANDROID_KEYSTORE")?.takeIf { file(it).exists() }
+val releaseKeystore = System.getenv("PACIFIC_ANDROID_KEYSTORE")?.takeIf { file(it).exists() }
 
 val buildCore by tasks.registering(Exec::class) {
     description = "Builds crates/mobile for Android and generates Kotlin bindings."
@@ -24,13 +24,13 @@ val buildCore by tasks.registering(Exec::class) {
     workingDir = repoRoot
     commandLine("bash", "scripts/android/build-core.sh", coreOut.path)
     environment("ANDROID_NDK_HOME", ndk)
-    onlyIf { !skip || libs.walkTopDown().none { it.name == "libzeron_mobile.so" } }
+    onlyIf { !skip || libs.walkTopDown().none { it.name == "libpacific_mobile.so" } }
 }
 
 val genIcons by tasks.registering(Exec::class) {
     description = "Rasterizes the shared transcript icons."
     val out = iconsOut.get().asFile
-    inputs.dir(repoRoot.resolve("apps/ios/Zeron/Assets.xcassets"))
+    inputs.dir(repoRoot.resolve("apps/ios/Pacific/Assets.xcassets"))
     inputs.dir(repoRoot.resolve("assets/icons"))
     inputs.dir(repoRoot.resolve("apps/android/icons"))
     inputs.file(repoRoot.resolve("scripts/android/svg2vd.py"))
@@ -39,26 +39,26 @@ val genIcons by tasks.registering(Exec::class) {
 }
 
 android {
-    namespace = "sh.zeron.android"
+    namespace = "sh.rikalabs.pacific.android"
     compileSdk = 37
     ndkVersion = NDK_VERSION
 
     defaultConfig {
-        applicationId = "sh.zeron.android"
+        applicationId = "sh.rikalabs.pacific.android"
         minSdk = 29
         targetSdk = 37
         versionCode = buildNumber
         versionName = workspaceVersion
-        ndk { abiFilters += (System.getenv("ZERON_ANDROID_ABIS") ?: "arm64-v8a x86_64").split(" ").filter { it.isNotBlank() } }
+        ndk { abiFilters += (System.getenv("PACIFIC_ANDROID_ABIS") ?: "arm64-v8a x86_64").split(" ").filter { it.isNotBlank() } }
     }
 
     signingConfigs {
         if (releaseKeystore != null) {
-            create("zeron") {
+            create("pacific") {
                 storeFile = file(releaseKeystore)
-                storePassword = System.getenv("ZERON_ANDROID_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("ZERON_ANDROID_KEY_ALIAS")
-                keyPassword = System.getenv("ZERON_ANDROID_KEY_PASSWORD")
+                storePassword = System.getenv("PACIFIC_ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("PACIFIC_ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("PACIFIC_ANDROID_KEY_PASSWORD")
             }
         }
     }
@@ -66,7 +66,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.findByName("zeron") ?: signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("pacific") ?: signingConfigs.getByName("debug")
         }
     }
 
@@ -80,7 +80,7 @@ android {
     sourceSets["main"].apply {
         kotlin.directories.add(coreOut.resolve("kotlin").path)
         jniLibs.directories.add(coreOut.resolve("jniLibs").path)
-        assets.directories.add(repoRoot.resolve("apps/ios/Zeron/Fonts").path)
+        assets.directories.add(repoRoot.resolve("apps/ios/Pacific/Fonts").path)
         assets.directories.add(iconsOut.get().asFile.resolve("assets").path)
         res.directories.add(iconsOut.get().asFile.resolve("res").path)
     }

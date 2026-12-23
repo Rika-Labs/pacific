@@ -5,10 +5,10 @@ use async_trait::async_trait;
 use futures::StreamExt;
 use futures::stream::BoxStream;
 
-use zeron_doc::{MessageRole, MessageStatus, SessionCommandPayload, SessionMessageEntry};
-use zeron_engine::{EngineCore, HarnessRegistry};
-use zeron_harness::{Harness, HarnessError, RunControls};
-use zeron_proto::{
+use pacific_doc::{MessageRole, MessageStatus, SessionCommandPayload, SessionMessageEntry};
+use pacific_engine::{EngineCore, HarnessRegistry};
+use pacific_harness::{Harness, HarnessError, RunControls};
+use pacific_proto::{
     AgentEvent, DoneStatus, HarnessId, Model, ReasoningLevel, RunRequest, SandboxLevel,
     SteeringMode,
 };
@@ -105,7 +105,7 @@ fn expected_cwd(chat_cwd: &str, data_dir: &std::path::Path) -> String {
         return std::env::var("HOME").expect("HOME set in test env");
     }
     assert!(
-        zeron_proto::projectless::is_scratch_cwd(chat_cwd),
+        pacific_proto::projectless::is_scratch_cwd(chat_cwd),
         "not a scratch cwd: {chat_cwd}"
     );
     let name = chat_cwd.rsplit('/').next().unwrap();
@@ -128,7 +128,7 @@ async fn legacy_home_chat_keeps_running_from_home() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn projectless_terminal_resolves_home_and_preserves_explicit_paths() {
-    use zeron_rpc::methods;
+    use pacific_rpc::methods;
 
     let tmp = tempfile::tempdir().unwrap();
     let core = EngineCore::assemble(
@@ -138,7 +138,7 @@ async fn projectless_terminal_resolves_home_and_preserves_explicit_paths() {
         None,
     )
     .expect("engine core assembles");
-    let client = zeron_rpc::memory_client(core.rpc_service());
+    let client = pacific_rpc::memory_client(core.rpc_service());
     let home = std::env::var("HOME").expect("HOME set in test env");
 
     for (chat_id, cwd, expected) in [
@@ -191,7 +191,7 @@ async fn projectless_terminal_resolves_home_and_preserves_explicit_paths() {
             .expect("close terminal");
         match &cwd {
             Some(cwd) if cwd != "~/" => assert_eq!(&chat_cwd, cwd),
-            _ => assert!(zeron_proto::projectless::is_scratch_cwd(&chat_cwd)),
+            _ => assert!(pacific_proto::projectless::is_scratch_cwd(&chat_cwd)),
         }
         assert_eq!(chat.space_id, None);
     }
@@ -271,11 +271,11 @@ async fn exercise_projectless(mode: Mode) {
     )
     .expect("engine core assembles");
 
-    let client = zeron_rpc::memory_client(core.rpc_service());
+    let client = pacific_rpc::memory_client(core.rpc_service());
     if !command_first {
         client
             .call(
-                zeron_rpc::methods::MUTATE,
+                pacific_rpc::methods::MUTATE,
                 serde_json::json!({
                     "op": "createChat",
                     "chatId": CHAT,
@@ -297,7 +297,7 @@ async fn exercise_projectless(mode: Mode) {
             .expect("chat row exists");
         assert_eq!(chat.space_id, None, "project-less chat must carry no space");
         assert!(
-            zeron_proto::projectless::is_scratch_cwd(chat.cwd.as_deref().unwrap()),
+            pacific_proto::projectless::is_scratch_cwd(chat.cwd.as_deref().unwrap()),
             "cwd defaults to a scratch folder: {:?}",
             chat.cwd
         );
@@ -324,7 +324,7 @@ async fn exercise_projectless(mode: Mode) {
                         access: Default::default(),
                         plan: false,
                         code_mode: false,
-                        zeron_mcp_only: false,
+                        pacific_mcp_only: false,
                         attachments: Vec::new(),
                         worktree: None,
                         resume: None,
@@ -345,12 +345,12 @@ async fn exercise_projectless(mode: Mode) {
     assert_eq!(chat.space_id, None);
     let chat_cwd = chat.cwd.clone().unwrap();
     assert_eq!(mode == Mode::Legacy, chat_cwd == "~");
-    assert!(mode == Mode::Legacy || zeron_proto::projectless::is_scratch_cwd(&chat_cwd));
+    assert!(mode == Mode::Legacy || pacific_proto::projectless::is_scratch_cwd(&chat_cwd));
     assert_eq!(chat.device_id, core.device_id);
     for _ in 0..2 {
         client
             .call(
-                zeron_rpc::methods::MUTATE,
+                pacific_rpc::methods::MUTATE,
                 serde_json::json!({
                     "op": "createChat", "chatId": CHAT, "deviceId": core.device_id,
                 }),

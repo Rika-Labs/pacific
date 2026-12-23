@@ -61,7 +61,7 @@ describe("account", () => {
     expect(first.deviceId).toMatch(/^cloud-[0-9a-f-]{36}$/);
     const second = (await (await call("POST", "/cloud/org1/enable", userBearer(u), {})).json()) as { deviceId: string };
     expect(second.deviceId).toBe(first.deviceId);
-    expect((await boatState()).sandboxes.some((s) => s.env.ZERON_RUNNER_ENROLL?.includes(u.userId))).toBe(false);
+    expect((await boatState()).sandboxes.some((s) => s.env.PACIFIC_RUNNER_ENROLL?.includes(u.userId))).toBe(false);
     expect((await registryRows(u)).some((r) => r.kind === "devices" && r.id === first.deviceId)).toBe(false);
   });
 
@@ -121,22 +121,22 @@ describe("sessions get their own machines", () => {
     expect(creates[0]!.headers["idempotency-key"]).toMatch(new RegExp(`^${first.deviceId}-g\\d+$`));
     expect(creates[0]!.body).toMatchObject({ noEnv: true, ttlSeconds: 7200, type: "default" });
     expect(sandbox.env).toMatchObject({
-      ZERON_EDGE_URL: "https://edge.test",
-      ZERON_DEVICE_NAME: "Cloud session",
-      ZERON_DEVICE_PLATFORM: "cloud",
-      ZERON_CLOUD_ACCOUNT: accountDeviceId,
-      ZERON_CLOUD_CHAT: "chat-a",
-      ZERON_CLOUD_REPO: "https://github.com/acme/app.git",
-      ZERON_CLOUD_PATH: "/home/user/app",
-      ZERON_CLOUD_BRANCH: "main"
+      PACIFIC_EDGE_URL: "https://edge.test",
+      PACIFIC_DEVICE_NAME: "Cloud session",
+      PACIFIC_DEVICE_PLATFORM: "cloud",
+      PACIFIC_CLOUD_ACCOUNT: accountDeviceId,
+      PACIFIC_CLOUD_CHAT: "chat-a",
+      PACIFIC_CLOUD_REPO: "https://github.com/acme/app.git",
+      PACIFIC_CLOUD_PATH: "/home/user/app",
+      PACIFIC_CLOUD_BRANCH: "main"
     });
-    expect(sandbox.env.ZERON_RUNNER_ENROLL).toMatch(new RegExp(`^org1\\.${u.userId}\\.${first.deviceId}\\.[A-Za-z0-9_-]{43}$`));
+    expect(sandbox.env.PACIFIC_RUNNER_ENROLL).toMatch(new RegExp(`^org1\\.${u.userId}\\.${first.deviceId}\\.[A-Za-z0-9_-]{43}$`));
     await expect
       .poll(async () => (await boatState()).calls.some((c) => c.sandboxId === sandbox.id && c.path.endsWith("/commands")))
       .toBe(true);
     const install = (await boatState()).calls.find((c) => c.sandboxId === sandbox.id && c.path.endsWith("/commands"))!;
-    expect(install.body!.command).toContain(`ZERON_RUNNER_ENROLL='${sandbox.env.ZERON_RUNNER_ENROLL}'`);
-    expect(install.body!.command).toContain(`ZERON_CLOUD_CHAT='chat-a'`);
+    expect(install.body!.command).toContain(`PACIFIC_RUNNER_ENROLL='${sandbox.env.PACIFIC_RUNNER_ENROLL}'`);
+    expect(install.body!.command).toContain(`PACIFIC_CLOUD_CHAT='chat-a'`);
     expect(install.body!.timeoutSeconds).toBe(600);
   });
 
@@ -181,7 +181,7 @@ describe("sessions get their own machines", () => {
     const { spaceId } = await enableCloud(u);
     expect((await createSession(u, "chat-b", spaceId, "bad..branch")).status).toBe(400);
     const session = (await (await createSession(u, "chat-b", spaceId, "feature/x")).json()) as SessionView;
-    expect((await sandboxFor(session.deviceId)).env.ZERON_CLOUD_BRANCH).toBe("feature/x");
+    expect((await sandboxFor(session.deviceId)).env.PACIFIC_CLOUD_BRANCH).toBe("feature/x");
   });
 
   it("gives two chats two machines, two devices and two keys", async () => {

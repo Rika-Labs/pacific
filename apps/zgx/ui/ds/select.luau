@@ -84,24 +84,24 @@ return ui.component(function(props: Props): Node
 			return open:get()
 		end,
 		bg = function()
-			return if material.see_through() then (if hovered:get() or open:get() then "$zeron.field.glass_hover" else "$zeron.field.glass") elseif hovered:get() or open:get() then "$zeron.field.hover" else "$zeron.field.bg"
+			return if material.see_through() then (if hovered:get() or open:get() then "$pacific.field.glass_hover" else "$pacific.field.glass") elseif hovered:get() or open:get() then "$pacific.field.hover" else "$pacific.field.bg"
 		end,
 		border_color = function()
 			if invalid() then
-				return "$zeron.field.edge_error"
+				return "$pacific.field.edge_error"
 			elseif open:get() then
-				return "$zeron.field.edge_focus"
+				return "$pacific.field.edge_focus"
 			elseif hovered:get() then
-				return "$zeron.field.edge_hover"
+				return "$pacific.field.edge_hover"
 			end
-			return "$zeron.field.edge"
+			return "$pacific.field.edge"
 		end,
 		hover = {},
 		active = {},
 		focus = {
-			outline = "$zeron.focus.width",
-			outline_offset = "$zeron.focus.offset",
-			outline_color = "$zeron.focus.ring",
+			outline = "$pacific.focus.width",
+			outline_offset = "$pacific.focus.offset",
+			outline_color = "$pacific.focus.ring",
 		},
 		on_hover = function(inside: boolean)
 			hovered:set(inside)
@@ -148,7 +148,7 @@ return ui.component(function(props: Props): Node
 			grow = 1,
 			text_size = control.TEXT[size],
 			color = function()
-				return if chosen() then "$text.primary" else "$zeron.field.placeholder"
+				return if chosen() then "$text.primary" else "$pacific.field.placeholder"
 			end,
 		},
 		ui.div {
@@ -197,7 +197,7 @@ return ui.component(function(props: Props): Node
 				then ui.column {
 					grow = 1,
 					min_w = 0,
-					gap = "$zeron.space.hair",
+					gap = "$pacific.space.hair",
 					name,
 					ui.text { o.description, literal = true, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.tertiary", wrap = true },
 				}
@@ -238,7 +238,7 @@ return ui.component(function(props: Props): Node
 			if now.over then
 				return wide + OVERHANG * 2
 			end
-			return math.max(wide, if now.tall then ui.theme.get("zeron.menu.width") :: number else 0)
+			return math.max(wide, if now.tall then ui.theme.get("pacific.menu.width") :: number else 0)
 		end,
 		placement = { side = "bottom", align = "start", offset = 4 },
 		open_over = over_id,
@@ -263,7 +263,7 @@ return ui.component(function(props: Props): Node
 			local list = ui.column {
 				w_full = true,
 				p = "$space.1",
-				gap = "$zeron.list.gap",
+				gap = "$pacific.list.gap",
 				on_mount = function()
 					if over then
 						return

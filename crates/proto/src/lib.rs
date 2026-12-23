@@ -1,8 +1,7 @@
-/// The folder under the home directory that holds this app's data. Pacific has its own on a
-/// Mac, so it runs beside the official Zeron. Linux (Cloud machines) keeps upstream's, which
-/// the Cloud installer (edge/src/cloud/install-script.ts) names.
-pub const HOME_FOLDER: &str = if cfg!(target_os = "macos") { ".pacific" } else { ".zeron" };
+/// The folder under the home directory that holds this app's data.
+pub const HOME_FOLDER: &str = ".pacific";
 
+pub mod upstream_names;
 pub mod agent;
 pub mod agent_messages;
 pub mod attachment_mentions;

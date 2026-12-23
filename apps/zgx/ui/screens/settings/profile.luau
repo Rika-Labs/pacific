@@ -237,7 +237,7 @@ local function cropper(): Node
 			relative = true,
 			rounded = "$radius.full",
 			overflow = "hidden",
-			bg = "$zeron.secondary.bg",
+			bg = "$pacific.secondary.bg",
 			cursor = "grab",
 			role = "img",
 			label = ui.t("settings.profile.photo.preview"),
@@ -468,7 +468,7 @@ local function claim_dialog(): Node
 				end,
 			},
 			ds.AddressLine {
-				prefix = "zeron.sh/c/",
+				prefix = "pacific.rikalabs.sh/c/",
 				value = function()
 					return api.normalise(wanted:get())
 				end,
@@ -497,11 +497,11 @@ local function missing(): Node
 			h = H * ZOOM,
 			shrink = 0,
 			p = "$space.3",
-			rounded = "$zeron.card.radius",
+			rounded = "$pacific.card.radius",
 			border = 1,
 			border_dash = { 4, 4 },
 			border_color = "$border.strong",
-			ui.text { "zeron", font = "$font.sans", weight = "$font.weight.bold", text_size = "$font.size.xs", color = "$text.disabled" },
+			ui.text { "pacific", font = "$font.sans", weight = "$font.weight.bold", text_size = "$font.size.xs", color = "$text.disabled" },
 		},
 		ui.text { ui.t("settings.profile.card.none"), text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.tertiary" },
 		ds.Button {
@@ -531,7 +531,7 @@ local function aside(): Node
 			elseif k == "none" then
 				return missing()
 			end
-			return ui.div { w = CARD_W, h = H * ZOOM, rounded = "$zeron.card.radius", bg = "$zeron.secondary.bg" }
+			return ui.div { w = CARD_W, h = H * ZOOM, rounded = "$pacific.card.radius", bg = "$pacific.secondary.bg" }
 		end, { enter = { opacity = { 0, 1 }, duration = 160 }, exit = { opacity = 0, duration = 80 }, mode = "wait" }) },
 		true
 	)
@@ -541,7 +541,7 @@ local function row(key: string, props: any): Node
 	return search.anchor(key, ds.Settings.Row(props))
 end
 
-local PREVIEW_SEED = "zeron-account-preview"
+local PREVIEW_SEED = "pacific-account-preview"
 local function today(): string
 	local d = os.date("*t") :: any
 	return api.since(string.format("%04d-%02d-%02d", d.year, d.month, d.day))

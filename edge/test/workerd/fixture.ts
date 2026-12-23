@@ -208,15 +208,15 @@ export class VaultStub extends WorkerEntrypoint {
       ok: true,
       value: {
         configured: true,
-        slug: "zeronsh",
-        installUrl: "https://github.com/apps/zeronsh/installations/new",
+        slug: "rika-labs",
+        installUrl: "https://github.com/apps/rika-labs/installations/new",
         installations: [
           {
             id: 174087877,
-            target: "zeronsh",
+            target: "rika-labs",
             targetType: "Organization",
             repos: [
-              { fullName: "zeronsh/zeron", defaultBranch: "main", private: true, pushedAt: Date.now() }
+              { fullName: "rika-labs/pacific", defaultBranch: "main", private: true, pushedAt: Date.now() }
             ]
           },
           {
@@ -239,8 +239,8 @@ export class VaultStub extends WorkerEntrypoint {
     expectedRepoId?: number;
   }) {
     vaultCalls.push({ method: "adminGithubBotToken", args: [request] });
-    const owner = (request.owner ?? request.repo?.split("/")[0] ?? "zeronsh").toLowerCase();
-    if (owner !== "zeronsh") {
+    const owner = (request.owner ?? request.repo?.split("/")[0] ?? "rika-labs").toLowerCase();
+    if (owner !== "rika-labs") {
       const hasValidRepoId =
         typeof request.expectedRepoId === "number" &&
         Number.isSafeInteger(request.expectedRepoId) &&
@@ -257,7 +257,7 @@ export class VaultStub extends WorkerEntrypoint {
         return {
           ok: false,
           error: "not_found",
-          message: `Zeron GitHub App is not installed on "${owner}"`,
+          message: `Pacific GitHub App is not installed on "${owner}"`,
           status: 404
         };
       }
@@ -266,7 +266,7 @@ export class VaultStub extends WorkerEntrypoint {
           return {
             ok: false,
             error: "not_found",
-            message: `Zeron GitHub App is not installed on "${owner}"`,
+            message: `Pacific GitHub App is not installed on "${owner}"`,
             status: 404
           };
         }
@@ -285,14 +285,14 @@ export class VaultStub extends WorkerEntrypoint {
             expiresAt: Date.now() + 3600_000,
             installationId: 7030001,
             owner: "alice-gh",
-            appSlug: "zeronsh"
+            appSlug: "rika-labs"
           }
         };
       }
       return {
         ok: false,
         error: "forbidden",
-        message: `Zeron Admin bot access is restricted to first-party Zeron organizations (blocked '${owner}').`,
+        message: `Pacific Admin bot access is restricted to first-party Pacific organizations (blocked '${owner}').`,
         status: 403
       };
     }
@@ -302,8 +302,8 @@ export class VaultStub extends WorkerEntrypoint {
         token: "ghs_test_bot_token",
         expiresAt: Date.now() + 3600_000,
         installationId: 174087877,
-        owner: "zeronsh",
-        appSlug: "zeronsh"
+        owner: "rika-labs",
+        appSlug: "rika-labs"
       }
     };
   }

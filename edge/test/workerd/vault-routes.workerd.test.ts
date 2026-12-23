@@ -113,7 +113,7 @@ describe("/vault routes → VAULT service binding", () => {
         (c) => c.provider
       );
     expect(await providers()).toEqual(["codex"]);
-    expect(await providers({ "x-zeron-vault-providers": "codex, grok,openrouter-key,some-later-key" })).toEqual([
+    expect(await providers({ "x-pacific-vault-providers": "codex, grok,openrouter-key,some-later-key" })).toEqual([
       "codex",
       "grok",
       "openrouter-key"

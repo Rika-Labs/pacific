@@ -1,8 +1,8 @@
 use futures::StreamExt;
 use std::{sync::Arc, time::Duration};
-use zeron_engine::{EngineCore, HarnessRegistry};
-use zeron_proto::{HarnessId, PreviewService};
-use zeron_rpc::{RpcReply, RpcService, methods};
+use pacific_engine::{EngineCore, HarnessRegistry};
+use pacific_proto::{HarnessId, PreviewService};
+use pacific_rpc::{RpcReply, RpcService, methods};
 
 fn service(device: &str, cwd: &std::path::Path, id: &str) -> PreviewService {
     PreviewService {
@@ -18,7 +18,7 @@ fn service(device: &str, cwd: &std::path::Path, id: &str) -> PreviewService {
         pid: 123,
         cwd: cwd.to_string_lossy().into_owned(),
         started_at: 1,
-        zeron_owned: true,
+        pacific_owned: true,
         chat_id: None,
         process: String::new(),
     }

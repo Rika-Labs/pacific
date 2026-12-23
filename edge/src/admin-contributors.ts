@@ -3,7 +3,7 @@
  * (`/api/contributors`, `/api/contributors/:login`) backed by D1
  * `admin_pull_requests` and `admin_pr_reviews`.
  *
- * Modeled after Anara's Engineering People dashboard combined with Zeron's
+ * Modeled after Anara's Engineering People dashboard combined with Pacific's
  * deterministic PR review scores, grades, findings, and token/cost telemetry.
  */
 import { checkAdminCsrf, resolveAdminAuth } from "./admin-auth";
@@ -149,7 +149,7 @@ const KNOWN_BOT_LOGINS = new Set([
   "dependabot",
   "renovate",
   "github-actions",
-  "zeronsh",
+  "rika-labs",
   "vercel",
   "coderabbitai",
   "copilot",

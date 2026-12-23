@@ -3,7 +3,7 @@ use std::{
     future::Future,
     time::{Duration, Instant},
 };
-use zeron_proto::Model;
+use pacific_proto::Model;
 
 #[derive(Default)]
 pub(crate) struct Catalog {

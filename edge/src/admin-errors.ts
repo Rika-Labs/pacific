@@ -1,5 +1,5 @@
 /**
- * Admin Errors API (`/api/errors/*` on `admin.zeron.sh`):
+ * Admin Errors API (`/api/errors/*` on `admin.pacific.rikalabs.sh`):
  *   GET    /api/errors/stats
  *   GET    /api/errors/issues
  *   GET    /api/errors/issues/:id

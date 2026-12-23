@@ -17,8 +17,8 @@ jobs:
       - uses: ./.github/actions/linux-ci
         with:
           rust-cache: core
-      - name: Every zeron-engine test binary
-        run: cargo nextest run --config-file scripts/ci/nextest.toml --locked --no-fail-fast -p zeron-engine --tests
+      - name: Every pacific-engine test binary
+        run: cargo nextest run --config-file scripts/ci/nextest.toml --locked --no-fail-fast -p pacific-engine --tests
 
   crates:
     runs-on: ubuntu-24.04
@@ -36,5 +36,5 @@ jobs:
       - name: Crates without a runner
         run: >-
           cargo nextest run --config-file scripts/ci/nextest.toml --locked --no-fail-fast
-          -p zeron-term -p zeron-syntax -p zeron-theme -p zeron-veil -p zeron-visual
-          -p zeron-visual-gpu -p zatex -p zeron-notify --lib --tests
+          -p pacific-term -p pacific-syntax -p pacific-theme -p pacific-veil -p pacific-visual
+          -p pacific-visual-gpu -p zatex -p pacific-notify --lib --tests

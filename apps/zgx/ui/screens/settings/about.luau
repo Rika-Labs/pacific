@@ -1,4 +1,4 @@
--- Settings → About & updates: which Zeron this is, and its updates, as the shipping app has them (its About panel and "Check for Updates…", crates/ui app_menus.rs
+-- Settings → About & updates: which Pacific this is, and its updates, as the shipping app has them (its About panel and "Check for Updates…", crates/ui app_menus.rs
 
 local ds = require("@ds")
 local host = require("@app/screens/settings/host")
@@ -10,8 +10,8 @@ local M = {}
 M.ID = "about"
 M.TITLE = "About & updates"
 
-M.RELEASES = "https://github.com/zeronsh/comet/releases"
-M.WEBSITE = "https://zeron.sh"
+M.RELEASES = "https://github.com/rika-labs/pacific/releases"
+M.WEBSITE = "https://pacific.rikalabs.sh"
 
 search.index(M.ID, ui.t("settings.about.title"), ui.t("settings.about.terms"), {
 	{ key = "version", title = ui.t("settings.about.version.label"), terms = ui.t("settings.about.version.terms") },
@@ -369,7 +369,7 @@ function M.view(): Node
 				}),
 				row("website", {
 					label = ui.t("settings.about.website.label"),
-					description = "zeron.sh",
+					description = "pacific.rikalabs.sh",
 					on_click = function()
 						host.invoke("open_url", M.WEBSITE)
 					end,

@@ -53,7 +53,7 @@ const LAUNCH_SETTLES: Duration = Duration::from_secs(20);
 const INBOX: usize = 256;
 const REQUESTS: usize = 32;
 const LABEL: usize = 60;
-const RESERVED: &[&str] = &["templates", "zeron", "app"];
+const RESERVED: &[&str] = &["templates", "pacific", "app"];
 
 const SIDEBAR: &[&str] = &["#sidebar", "#shell-sidebar", ".session-row", "hook:sidebar.sessions"];
 
@@ -300,7 +300,7 @@ const PRELOAD_WAIT: std::time::Duration = std::time::Duration::from_millis(150);
 
 fn preload(b: &Rc<Bridge>) {
     let Some((port, data_dir)) = engine::get().ipc_endpoint() else { return };
-    if engine::get().started_engine() || !zeron_launch::data_dir_held(&data_dir) {
+    if engine::get().started_engine() || !pacific_launch::data_dir_held(&data_dir) {
         return;
     }
     let Some(list) = crate::engine::rpc::ask_now(port, &data_dir, "WatchPlugins", json!({}), PRELOAD_WAIT) else {
@@ -402,7 +402,7 @@ fn connect(b: &Rc<Bridge>, rpc: &Rpc) {
                     }
                 }
                 Err(error) => {
-                    eprintln!("zeron-zgx: Zeron's own plugins weren't loaded: {error}");
+                    eprintln!("pacific-zgx: Pacific's own plugins weren't loaded: {error}");
                 }
             }
         });
@@ -1007,7 +1007,7 @@ fn reconcile_list(
                     let mut broken = old.clone();
                     broken.json["status"] = json!("broken");
                     broken.json["error"] =
-                        json!("Zeron's built-in plugins failed integrity verification");
+                        json!("Pacific's built-in plugins failed integrity verification");
                     broken.json["allowed"] = json!([]);
                     broken.json["permissions"] = json!([]);
                     broken.json["network_hosts"] = json!([]);
@@ -1519,7 +1519,7 @@ pub(crate) async fn off_thread<T: Send + 'static>(work: impl FnOnce() -> T + Sen
 fn lays_again(previewing: bool, overlay: &live::Overlay, trust: Option<&live::Judged>, id: &str) -> bool {
     previewing
         && overlay.template == id
-        && overlay.from_template.iter().any(|rel| zeron_plugin_guard::path::fold(rel) == "app.luau")
+        && overlay.from_template.iter().any(|rel| pacific_plugin_guard::path::fold(rel) == "app.luau")
         && trust.is_some_and(|j| j.id == id && (j.official || preview::kept(&j.id, &j.digest)))
 }
 
@@ -1567,7 +1567,7 @@ fn live_ready(live_dir: &Path, ui: &Path) -> bool {
     if !std::fs::symlink_metadata(live_dir.join("app.luau")).is_ok_and(|m| m.is_file()) {
         return false;
     }
-    for theme in ["ds/themes/zeron-dark.json", "ds/themes/zeron-light.json"] {
+    for theme in ["ds/themes/pacific-dark.json", "ds/themes/pacific-light.json"] {
         if ui.join(theme).is_file()
             && !std::fs::symlink_metadata(live_dir.join(theme)).is_ok_and(|m| m.is_file())
         {
@@ -1598,7 +1598,7 @@ pub(crate) fn reset_live_fallback() {
 
 fn fallback_use_template_error(uses_live_entry: bool, id: &str) -> Option<&'static str> {
     (!uses_live_entry && id != live::BUILTIN).then_some(
-        "Template choice saved; relaunch Zeron to switch templates because this window started on the bundled fallback interface",
+        "Template choice saved; relaunch Pacific to switch templates because this window started on the bundled fallback interface",
     )
 }
 
@@ -1618,7 +1618,7 @@ fn prepare_live_in(ui: &Path, root: &Path, data: Option<&Path>) -> PreparedLive 
     let _ = std::fs::remove_dir_all(root.join(".loaded"));
     live::clear_snapshots(root);
     preview::read_at_launch();
-    if ZERON_TEMPLATE.swap(false, std::sync::atomic::Ordering::Relaxed) {
+    if PACIFIC_TEMPLATE.swap(false, std::sync::atomic::Ordering::Relaxed) {
         preview::enter_safe();
     }
     if let Some(data) = data {
@@ -1646,12 +1646,12 @@ fn prepare_live_in(ui: &Path, root: &Path, data: Option<&Path>) -> PreparedLive 
         LIVE_LAID.with(|l| *l.borrow_mut() = laid);
         return PreparedLive { entry: live_dir.join("app.luau"), uses_live: true };
     }
-    if let Err(error) = live::sync_zeron(ui, root) {
+    if let Err(error) = live::sync_pacific(ui, root) {
         reset_live_fallback();
-        eprintln!("zeron-zgx: Zeron's own interface wasn't copied ({error}); running it from ui/");
+        eprintln!("pacific-zgx: Pacific's own interface wasn't copied ({error}); running it from ui/");
         return fallback();
     }
-    zgx::profile::mark("Zeron's own interface copied");
+    zgx::profile::mark("Pacific's own interface copied");
     let template_before = live::LaunchStamp::now(ui, root, &id).template;
     let copy = if id == live::BUILTIN {
         None
@@ -1660,7 +1660,7 @@ fn prepare_live_in(ui: &Path, root: &Path, data: Option<&Path>) -> PreparedLive 
             Ok(copy) => Some(copy),
             Err(error) => {
                 reset_live_fallback();
-                eprintln!("zeron-zgx: the template wasn't copied ({error}); running Zeron's own from ui/");
+                eprintln!("pacific-zgx: the template wasn't copied ({error}); running Pacific's own from ui/");
                 return fallback();
             }
         }
@@ -1689,7 +1689,7 @@ fn prepare_live_in(ui: &Path, root: &Path, data: Option<&Path>) -> PreparedLive 
             let mut laid_now = live::LaunchStamp::now(ui, root, &id);
             laid_now.template = template_before;
             if let Err(error) = laid_now.write(root) {
-                eprintln!("zeron-zgx: the launch stamp wasn't kept ({error})");
+                eprintln!("pacific-zgx: the launch stamp wasn't kept ({error})");
             }
             let laid = live::Laid { ui_stamp: laid_now.ui, id, template_stamp: laid_now.template, ..Default::default() };
             LIVE_LAID.with(|l| *l.borrow_mut() = laid);
@@ -1698,21 +1698,21 @@ fn prepare_live_in(ui: &Path, root: &Path, data: Option<&Path>) -> PreparedLive 
         Ok(_) => {
             reset_live_fallback();
             eprintln!(
-                "zeron-zgx: {} wasn't created; running Zeron's own from ui/",
+                "pacific-zgx: {} wasn't created; running Pacific's own from ui/",
                 live_dir.join("app.luau").display()
             );
             fallback()
         }
         Err(error) => {
             reset_live_fallback();
-            eprintln!("zeron-zgx: the template wasn't laid down ({error}); running Zeron's own from ui/");
+            eprintln!("pacific-zgx: the template wasn't laid down ({error}); running Pacific's own from ui/");
             fallback()
         }
     }
 }
 
-pub const USE_ZERON_TEMPLATE: &str = "zeron.use-zeron-template";
-pub const KEEP_TEMPLATE: &str = "zeron.keep-template";
+pub const USE_PACIFIC_TEMPLATE: &str = "pacific.use-pacific-template";
+pub const KEEP_TEMPLATE: &str = "pacific.keep-template";
 
 pub fn host_command(id: &str) {
     #[cfg(test)]
@@ -1722,13 +1722,13 @@ pub fn host_command(id: &str) {
     }
     #[allow(unreachable_code)]
     match id {
-        USE_ZERON_TEMPLATE => use_zeron_template(),
+        USE_PACIFIC_TEMPLATE => use_pacific_template(),
         KEEP_TEMPLATE => {
             if let (Some(p), Some(b)) = (preview::current(), BRIDGE.with(|b| b.borrow().upgrade())) {
                 template_consent::keep(&b, &p.id);
             }
         }
-        other => eprintln!("zeron-zgx: no host command {other}"),
+        other => eprintln!("pacific-zgx: no host command {other}"),
     }
 }
 
@@ -1743,10 +1743,10 @@ pub(crate) fn spawn_on_bridge(work: impl std::future::Future<Output = ()> + 'sta
     }
 }
 
-static ZERON_TEMPLATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static PACIFIC_TEMPLATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-pub fn ask_zeron_template() {
-    ZERON_TEMPLATE.store(true, std::sync::atomic::Ordering::Relaxed);
+pub fn ask_pacific_template() {
+    PACIFIC_TEMPLATE.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
 thread_local! {
@@ -1784,7 +1784,7 @@ pub(crate) fn shortcut_notice(lost: &[crate::menu_bar::Dropped], name_of: impl F
     let first = &lost[0];
     let key = shortcut_words(&first.key);
     let mut words = match &first.why {
-        Why::Zerons(title) => format!("Its {key} for “{}” is already Zeron's ({title}), so it's in the menu bar without one.", first.title),
+        Why::Pacifics(title) => format!("Its {key} for “{}” is already Pacific's ({title}), so it's in the menu bar without one.", first.title),
         Why::Plugins(other) => format!("Its {key} for “{}” is already {}'s, so it's in the menu bar without one.", first.title, name_of(other)),
         Why::NoKey => format!("Its {key} for “{}” isn't a key a menu can show, so it's in the menu bar without one.", first.title),
         Why::NoModifier => format!("Its {key} for “{}” has no ⌘, ⌃ or ⌥, so it would take that key from everything you type in. It's in the menu bar without one.", first.title),
@@ -1830,12 +1830,12 @@ pub fn builtin_dir() -> PathBuf {
 }
 
 pub fn dev_plugins(host: &ScriptHost) {
-    let Some(dirs) = crate::dev::switch("ZERON_ZGX_DEV_PLUGINS") else { return };
+    let Some(dirs) = crate::dev::switch("PACIFIC_ZGX_DEV_PLUGINS") else { return };
     serve_surface(host);
     let mut plugins = Vec::new();
     for dir in std::env::split_paths(&dirs) {
-        let Ok(text) = std::fs::read_to_string(dir.join("zeron-plugin.json")) else {
-            eprintln!("zeron-zgx: dev plugin {}: no zeron-plugin.json", dir.display());
+        let Ok(text) = std::fs::read_to_string(dir.join("pacific-plugin.json")) else {
+            eprintln!("pacific-zgx: dev plugin {}: no pacific-plugin.json", dir.display());
             continue;
         };
         let Ok(manifest) = serde_json::from_str::<Json>(&text) else { continue };
@@ -1854,7 +1854,7 @@ pub fn dev_plugins(host: &ScriptHost) {
         host.shared(&format!("plugin.{id}.settings"), json_value(&Json::Object(values)));
         for name in OWN_ACTIONS {
             let key = format!("plugin.{id}.{name}");
-            host.action(key.clone(), move |v: Value| eprintln!("zeron-zgx: dev plugin: {key} {}", v.to_json()));
+            host.action(key.clone(), move |v: Value| eprintln!("pacific-zgx: dev plugin: {key} {}", v.to_json()));
         }
         let allowed: Vec<String> = manifest["commands"].as_array().into_iter().flatten().filter_map(|c| c.as_str().map(str::to_string)).collect();
         host.async_action(format!("plugin.{id}.run"), move |asked: Value| {
@@ -1871,18 +1871,18 @@ pub fn dev_plugins(host: &ScriptHost) {
         });
         dev_github(host, &id);
         dev_service(host, &id);
-        eprintln!("zeron-zgx: dev plugin {id} from {}", dir.display());
+        eprintln!("pacific-zgx: dev plugin {id} from {}", dir.display());
         plugins.extend(item.plugin());
     }
     load(host, &plugins);
 }
 
 fn dev_github(host: &ScriptHost, id: &str) {
-    let Some(path) = crate::dev::switch("ZERON_ZGX_DEV_GITHUB") else { return };
+    let Some(path) = crate::dev::switch("PACIFIC_ZGX_DEV_GITHUB") else { return };
     let answers: Json = match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string())) {
         Ok(json) => json,
         Err(error) => {
-            eprintln!("zeron-zgx: ZERON_ZGX_DEV_GITHUB: {error}");
+            eprintln!("pacific-zgx: PACIFIC_ZGX_DEV_GITHUB: {error}");
             return;
         }
     };
@@ -1897,7 +1897,7 @@ fn dev_github(host: &ScriptHost, id: &str) {
             let asked = value_json(&asked);
             let all = format!("{} {}", asked["args"], asked["stdin"].as_str().unwrap_or_default());
             let hit = played.iter().find(|p| p["match"].as_array().into_iter().flatten().all(|w| w.as_str().is_some_and(|w| all.contains(w)))).cloned();
-            eprintln!("zeron-zgx: dev plugin run {} {}", if hit.is_some() { "played" } else { "real" }, asked["args"]);
+            eprintln!("pacific-zgx: dev plugin run {} {}", if hit.is_some() { "played" } else { "real" }, asked["args"]);
             let real = real.clone();
             async move {
                 match hit {
@@ -1917,11 +1917,11 @@ fn dev_github(host: &ScriptHost, id: &str) {
 }
 
 fn dev_service(host: &ScriptHost, id: &str) {
-    let Some(path) = crate::dev::switch("ZERON_ZGX_DEV_SERVICE") else { return };
+    let Some(path) = crate::dev::switch("PACIFIC_ZGX_DEV_SERVICE") else { return };
     let answers: Json = match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string())) {
         Ok(json) => json,
         Err(error) => {
-            eprintln!("zeron-zgx: ZERON_ZGX_DEV_SERVICE: {error}");
+            eprintln!("pacific-zgx: PACIFIC_ZGX_DEV_SERVICE: {error}");
             return;
         }
     };
@@ -1960,12 +1960,12 @@ pub(crate) fn prune_missing_entries() {
     }
 }
 
-pub fn use_zeron_template() {
+pub fn use_pacific_template() {
     preview::enter_safe();
     if let Some(root) = templates_root()
         && let Err(error) = live::set_active(&root, live::BUILTIN)
     {
-        eprintln!("zeron-zgx: Zeron's template wasn't chosen: {error}");
+        eprintln!("pacific-zgx: Pacific's template wasn't chosen: {error}");
     }
     if let Some(b) = BRIDGE.with(|b| b.borrow().upgrade()) {
         b.chose.set(true);
@@ -2176,7 +2176,7 @@ impl Bridge {
             self.forget(id, old, *had_sidebar_filter);
         }
         self.state.set("ready");
-        if let Some(id) = crate::dev::switch("ZERON_ZGX_REVIEW").and_then(|v| v.into_string().ok())
+        if let Some(id) = crate::dev::switch("PACIFIC_ZGX_REVIEW").and_then(|v| v.into_string().ok())
             && !self.reviewed.replace(true)
         {
             consent::review(&self.me(), &id, None);
@@ -2338,7 +2338,7 @@ impl Bridge {
                     b.apply();
                 }
                 Err(error) => {
-                    eprintln!("zeron-zgx: plugins: rescan after missing snapshot failed: {error}");
+                    eprintln!("pacific-zgx: plugins: rescan after missing snapshot failed: {error}");
                     b.apply();
                 }
             }
@@ -2347,14 +2347,14 @@ impl Bridge {
 
     fn reload(&self) {
         if let Err(error) = self.host.reload() {
-            eprintln!("zeron-zgx: the window didn't reload with its plugins: {error}");
+            eprintln!("pacific-zgx: the window didn't reload with its plugins: {error}");
             self.blame(&error);
         }
     }
 
     fn wait_for_setup(self: &Rc<Self>, again: crate::engine::rpc::Again) {
         if self.state.get() != "setup" {
-            eprintln!("zeron-zgx: plugins: waiting for the account's setup to be finished");
+            eprintln!("pacific-zgx: plugins: waiting for the account's setup to be finished");
             self.state.set("setup");
             self.publish_page();
         }
@@ -2474,7 +2474,7 @@ impl Bridge {
         if !self.failed_plugins.borrow_mut().fail(id, item.hash(), &recovery::reason(error)) {
             return false;
         }
-        eprintln!("zeron-zgx: plugin {id} failed and is withdrawn: {}", recovery::first_line(error));
+        eprintln!("pacific-zgx: plugin {id} failed and is withdrawn: {}", recovery::first_line(error));
         let why = self.failed_plugins.borrow().why(id).unwrap_or_default().to_string();
         self.request(
             "plugin_failed",
@@ -2507,7 +2507,7 @@ impl Bridge {
             self.template_broken(error);
             return;
         }
-        eprintln!("zeron-zgx: template {id}: {rel} failed, showing Zeron's own: {}", recovery::first_line(error));
+        eprintln!("pacific-zgx: template {id}: {rel} failed, showing Pacific's own: {}", recovery::first_line(error));
         let what = if rel.ends_with(".luau") { templates::title(&templates::module_of(rel)) } else { rel.to_string() };
         self.request("template_failed", &what, Value::from(rel));
         self.look();
@@ -2522,7 +2522,7 @@ impl Bridge {
         if !self.broken.borrow_mut().fail(&id, &live::template_stamp(&root.join(&id)), error) {
             return;
         }
-        eprintln!("zeron-zgx: template {id} can't run, showing Zeron's own: {}", recovery::first_line(error));
+        eprintln!("pacific-zgx: template {id} can't run, showing Pacific's own: {}", recovery::first_line(error));
         let name = template_name(&root, &id);
         self.request("template_broken", &name, Value::from(id.as_str()));
         self.look();
@@ -2565,7 +2565,7 @@ impl Bridge {
             return;
         }
         if let Err(error) = &survey.synced {
-            eprintln!("zeron-zgx: Zeron's own interface wasn't copied: {error}");
+            eprintln!("pacific-zgx: Pacific's own interface wasn't copied: {error}");
             return;
         }
         let id = survey.id.clone();
@@ -2627,12 +2627,12 @@ impl Bridge {
                 Ok(n) => changed = n,
                 Err(error) => {
                     was_laid = false;
-                    eprintln!("zeron-zgx: the template wasn't laid over Zeron's own: {error}");
+                    eprintln!("pacific-zgx: the template wasn't laid over Pacific's own: {error}");
                 }
             }
         } else if compose {
             was_laid = false;
-            eprintln!("zeron-zgx: the template wasn't laid over Zeron's own: it couldn't be copied");
+            eprintln!("pacific-zgx: the template wasn't laid over Pacific's own: it couldn't be copied");
         }
         self.publish_templates();
         self.publish_page();
@@ -2641,7 +2641,7 @@ impl Bridge {
             move |which: preview::Lay| me.clone().lay_for_switch(root.clone(), which, want_again.clone(), source.clone(), laid_judged.clone())
         };
         let owed = preview::reload_owed();
-        let own_app = self.overlay.borrow().from_template.iter().any(|rel| zeron_plugin_guard::path::fold(rel) == "app.luau");
+        let own_app = self.overlay.borrow().from_template.iter().any(|rel| pacific_plugin_guard::path::fold(rel) == "app.luau");
         let before_reload = {
             let me = self.clone();
             move || me.prune_missing_for_reload()
@@ -2650,12 +2650,12 @@ impl Bridge {
             .finish_with(was_laid, kept || (changed > 0 && template), own_app, &self.host, lay, before_reload)
             .await;
         if let preview::Finished::Failed { error, lifted } = finished {
-            eprintln!("zeron-zgx: the window didn't reload: {}", recovery::first_line(&error));
+            eprintln!("pacific-zgx: the window didn't reload: {}", recovery::first_line(&error));
             self.blame_as(&error, true);
             if lifted && !owed {
                 self.look();
             } else if lifted {
-                eprintln!("zeron-zgx: the window still owes a load: tried again at the next change");
+                eprintln!("pacific-zgx: the window still owes a load: tried again at the next change");
             }
         }
         if retry {
@@ -2674,7 +2674,7 @@ impl Bridge {
         match lay_down(&root, id, source, failed, whole, then, judged, &self.laid, &self.trust, &self.overlay).await {
             Ok(_) => true,
             Err(error) => {
-                eprintln!("zeron-zgx: the template wasn't laid over Zeron's own: {error}");
+                eprintln!("pacific-zgx: the template wasn't laid over Pacific's own: {error}");
                 false
             }
         }
@@ -2727,7 +2727,7 @@ impl Bridge {
                 ("description", Value::from(t.description.as_str())),
                 ("author", Value::from(t.author.as_str())),
                 ("version", Value::from(t.version.as_str())),
-                ("zeron_version", Value::from(t.zeron_version.as_str())),
+                ("pacific_version", Value::from(t.pacific_version.as_str())),
                 ("builtin", Value::from(t.id == live::BUILTIN || t.official.is_some())),
                 ("active", Value::from(t.id == active)),
                 ("status", Value::from(state)),
@@ -2917,7 +2917,7 @@ impl Bridge {
         if problems.get(plugin).is_some_and(|(hash, said)| hash == item.hash() && *said == words) {
             return;
         }
-        eprintln!("zeron-zgx: plugin {plugin}: {words}");
+        eprintln!("pacific-zgx: plugin {plugin}: {words}");
         problems.insert(plugin.to_string(), (item.hash().to_string(), words));
         drop(problems);
         self.publish_page();
@@ -2980,8 +2980,8 @@ impl Bridge {
     }
 
     fn tool_call(&self, call: &Json) {
-        if std::env::var_os("ZERON_ZGX_PLUGIN_LOG").is_some() {
-            eprintln!("zeron-zgx: plugins: a tool call: {call}");
+        if std::env::var_os("PACIFIC_ZGX_PLUGIN_LOG").is_some() {
+            eprintln!("pacific-zgx: plugins: a tool call: {call}");
         }
         let id = call["callId"].as_str().unwrap_or("").to_string();
         let plugin = call["plugin"].as_str().unwrap_or("").to_string();
@@ -3000,7 +3000,7 @@ impl Bridge {
         let loaded = self.loaded.borrow().iter().any(|p| p.name == plugin && plugin != "templates");
         if !loaded {
             let name = self.item(&plugin).map(|i| i.name().to_string()).unwrap_or(plugin.clone());
-            answer_tool(id, false, Json::Null, format!("{name} isn't on in Zeron right now"));
+            answer_tool(id, false, Json::Null, format!("{name} isn't on in Pacific right now"));
             return;
         }
         let mut fields = vec![
@@ -3014,8 +3014,8 @@ impl Bridge {
     }
 
     fn result(&self, plugin: &str, answer: &Value) {
-        if std::env::var_os("ZERON_ZGX_PLUGIN_LOG").is_some() {
-            eprintln!("zeron-zgx: plugins: {plugin} answered {}", answer.to_json());
+        if std::env::var_os("PACIFIC_ZGX_PLUGIN_LOG").is_some() {
+            eprintln!("pacific-zgx: plugins: {plugin} answered {}", answer.to_json());
         }
         let id = answer.field("id").map(text).unwrap_or_default();
         let Some(call) = self.take_call(plugin, &id) else { return };
@@ -3151,7 +3151,7 @@ impl Bridge {
                     }
                     let reply = call("CallPluginService", params).await.map_err(|e| {
                         if e.contains("unknown method") {
-                            "old_engine: This device's Zeron is from before plugin services".to_string()
+                            "old_engine: This device's Pacific is from before plugin services".to_string()
                         } else {
                             e
                         }
@@ -3185,7 +3185,7 @@ impl Bridge {
                     }
                     let reply = call("PluginAgents", params).await.map_err(|e| {
                         if e.contains("unknown method") {
-                            "old_engine: This device's Zeron is from before plugins could read usage".to_string()
+                            "old_engine: This device's Pacific is from before plugins could read usage".to_string()
                         } else {
                             e
                         }
@@ -3194,7 +3194,7 @@ impl Bridge {
                         return Err(format!(
                             "{}: {}",
                             reply["reason"].as_str().unwrap_or("failed"),
-                            reply["message"].as_str().unwrap_or("Zeron didn't answer")
+                            reply["message"].as_str().unwrap_or("Pacific didn't answer")
                         ));
                     }
                     let value = &reply["value"];
@@ -3287,7 +3287,7 @@ impl Bridge {
                     match done {
                         Ok(true) => b.publish_settings(true, &[]),
                         Ok(false) => {}
-                        Err(why) => eprintln!("zeron-zgx: plugin {plugin}: a setting's status wasn't shown: {why}"),
+                        Err(why) => eprintln!("pacific-zgx: plugin {plugin}: a setting's status wasn't shown: {why}"),
                     }
                 }
             }
@@ -3425,10 +3425,10 @@ impl Bridge {
                 if let Some(b) = me.upgrade()
                     && b.item(&plugin).is_some_and(|i| i.may("compose"))
                 {
-                    let shown = text(&b.host.shared("zeron.page_session", Value::Nil).signal().with_untracked(Value::clone));
+                    let shown = text(&b.host.shared("pacific.page_session", Value::Nil).signal().with_untracked(Value::clone));
                     match comment(&asked, &shown) {
                         Some(asked) => b.request("compose_comment", &plugin, asked),
-                        None => eprintln!("zeron-zgx: plugin {plugin}: a comment for a chat not shown, refused"),
+                        None => eprintln!("pacific-zgx: plugin {plugin}: a comment for a chat not shown, refused"),
                     }
                 }
             }
@@ -3441,7 +3441,7 @@ impl Bridge {
                 {
                     match draft_ask(&asked) {
                         Some(asked) => b.request("draft", &plugin, asked),
-                        None => eprintln!("zeron-zgx: plugin {plugin}: a draft ask that isn't take, put, swap or drop with a key, refused"),
+                        None => eprintln!("pacific-zgx: plugin {plugin}: a draft ask that isn't take, put, swap or drop with a key, refused"),
                     }
                 }
             }
@@ -3498,11 +3498,11 @@ impl Bridge {
     fn open_url(&self, plugin: &str, url: &str) {
         let Some(item) = self.item(plugin) else { return };
         if !item.may("links.open") {
-            eprintln!("zeron-zgx: plugin {plugin}: open_url without \"links.open\"");
+            eprintln!("pacific-zgx: plugin {plugin}: open_url without \"links.open\"");
             return;
         }
         if !surfaces::web_link(url) {
-            eprintln!("zeron-zgx: plugin {plugin}: open_url takes http and https links");
+            eprintln!("pacific-zgx: plugin {plugin}: open_url takes http and https links");
             return;
         }
         let name = item.name().to_string();
@@ -3512,19 +3512,19 @@ impl Bridge {
     fn open_tab(&self, plugin: &str, asked: &Json) {
         let Some(item) = self.item(plugin) else { return };
         if !item.may("panel.tabs") {
-            eprintln!("zeron-zgx: plugin {plugin}: open_tab without \"panel.tabs\"");
+            eprintln!("pacific-zgx: plugin {plugin}: open_tab without \"panel.tabs\"");
             return;
         }
         match surfaces::tab(asked) {
             Ok(tab) if tab.get("page").is_some_and(|p| p["plugin"] != plugin) => {
-                eprintln!("zeron-zgx: plugin {plugin}: open_tab on another plugin's page");
+                eprintln!("pacific-zgx: plugin {plugin}: open_tab on another plugin's page");
             }
             Ok(mut tab) => {
                 tab["plugin"] = json!(plugin);
                 let name = item.name().to_string();
                 self.request("panel_tab", &name, json_value(&tab));
             }
-            Err(why) => eprintln!("zeron-zgx: plugin {plugin}: {why}"),
+            Err(why) => eprintln!("pacific-zgx: plugin {plugin}: {why}"),
         }
     }
 
@@ -3604,7 +3604,7 @@ impl Bridge {
     fn github_watch(&self, plugin: &str, list: &Json) {
         let Some(item) = self.item(plugin) else { return };
         if !item.may("github") {
-            eprintln!("zeron-zgx: plugin {plugin}: watch_pr without \"github\"");
+            eprintln!("pacific-zgx: plugin {plugin}: watch_pr without \"github\"");
             return;
         }
         let sessions = value_json(&self.host.shared("sessions", Value::Nil).signal().with_untracked(Value::clone));
@@ -3676,11 +3676,11 @@ impl Bridge {
         let wait = match ended {
             github::Ended::Stale => return,
             github::Ended::Parked => {
-                return eprintln!("zeron-zgx: plugin {plugin}: {session}'s pull request watch ended ({why}); set aside until its chat or device changes");
+                return eprintln!("pacific-zgx: plugin {plugin}: {session}'s pull request watch ended ({why}); set aside until its chat or device changes");
             }
             github::Ended::Wait(wait) => wait,
         };
-        eprintln!("zeron-zgx: plugin {plugin}: {session}'s pull request watch ended ({why}); again in {}s", wait.as_secs());
+        eprintln!("pacific-zgx: plugin {plugin}: {session}'s pull request watch ended ({why}); again in {}s", wait.as_secs());
         let me = Rc::downgrade(self);
         let (plugin, session, key) = (plugin.to_string(), session.to_string(), key.to_string());
         self.tasks.spawn(async move {
@@ -3763,12 +3763,12 @@ impl Bridge {
     fn add_page(&self, plugin: &str, asked: &Json) {
         let Some(item) = self.item(plugin) else { return };
         if !item.may("pages.add") {
-            eprintln!("zeron-zgx: plugin {plugin}: add_page without \"pages.add\"");
+            eprintln!("pacific-zgx: plugin {plugin}: add_page without \"pages.add\"");
             return;
         }
         let page = match surfaces::page(asked) {
             Ok(page) => page,
-            Err(why) => return eprintln!("zeron-zgx: plugin {plugin}: {why}"),
+            Err(why) => return eprintln!("pacific-zgx: plugin {plugin}: {why}"),
         };
         {
             let mut pages = self.pages.borrow_mut();
@@ -3777,7 +3777,7 @@ impl Bridge {
             match list.iter_mut().find(|p| p["id"] == page["id"]) {
                 Some(same) if *same == page => return,
                 Some(same) => *same = page,
-                None if full => return eprintln!("zeron-zgx: plugin {plugin}: at most {MAX_PAGES} pages"),
+                None if full => return eprintln!("pacific-zgx: plugin {plugin}: at most {MAX_PAGES} pages"),
                 None => list.push(page),
             }
         }
@@ -3878,7 +3878,7 @@ impl Bridge {
         let region = surfaces::around(&found, 24., bounds.width, bounds.height)
             .ok_or("None of its nodes shows now, so there's nothing of it to picture")?;
         let (w, h, pixels) = surfaces::crop(image.pixels(), image.width(), image.height(), region, scale);
-        let dir = engine::data_dir().ok_or("Zeron's data folder isn't known")?.join("plugins").join(".snapshots");
+        let dir = engine::data_dir().ok_or("Pacific's data folder isn't known")?.join("plugins").join(".snapshots");
         let path = dir.join(format!("{plugin}.png"));
         surfaces::save_png(&path, w, h, &pixels)?;
         Ok(json!({
@@ -3979,7 +3979,7 @@ impl Bridge {
                 if let Some(b) = me.upgrade()
                     && let Err(why) = b.setting_set(&value_json(&asked))
                 {
-                    eprintln!("zeron-zgx: plugins: a setting wasn't set: {why}");
+                    eprintln!("pacific-zgx: plugins: a setting wasn't set: {why}");
                 }
             }
         });
@@ -4017,7 +4017,7 @@ impl Bridge {
                         _ => return Err("Choose a plugin file or paste a link".into()),
                     };
                     let reply = call_on(&me, device, "InstallPlugin", params).await?;
-                    eprintln!("zeron-zgx: plugins: installed {}", reply["plugin"]["id"].as_str().unwrap_or("?"));
+                    eprintln!("pacific-zgx: plugins: installed {}", reply["plugin"]["id"].as_str().unwrap_or("?"));
                     Ok(json_value(&reply))
                 } }
             }
@@ -4158,8 +4158,8 @@ impl Bridge {
             allowed?;
             let id = arg.field("id").map(text).unwrap_or_default();
             let mut path = arg.field("path").map(text).unwrap_or_default();
-            if !path.is_empty() && !path.ends_with(".zeron-template") {
-                path.push_str(".zeron-template");
+            if !path.is_empty() && !path.ends_with(".pacific-template") {
+                path.push_str(".pacific-template");
             }
             template_call("ExportTemplate", json!({ "id": id, "path": path })).await.map(|v| json_value(&v))
         } });
@@ -4238,7 +4238,7 @@ impl Bridge {
                     }
                     return;
                 }
-                let dir = if id == live::BUILTIN { root.join(live::ZERON) } else { root.join(&id) };
+                let dir = if id == live::BUILTIN { root.join(live::PACIFIC) } else { root.join(&id) };
                 if live::plain(&id) && dir.is_dir() {
                     reveal(&dir);
                 }
@@ -4258,7 +4258,7 @@ impl Bridge {
                 }
             }
         });
-        host.action("zeron.open", {
+        host.action("pacific.open", {
             let me = me.clone();
             move |to| {
                 if let Some(b) = me.upgrade() {
@@ -4266,7 +4266,7 @@ impl Bridge {
                 }
             }
         });
-        host.action("zeron.compose.insert", {
+        host.action("pacific.compose.insert", {
             let me = me.clone();
             move |asked| {
                 if let Some(b) = me.upgrade() {
@@ -4329,7 +4329,7 @@ fn set_off_action(host: &ScriptHost, me: Weak<Bridge>) {
             allowed?;
             let (id, device) = remote::id_and_device(&arg);
             let off = arg.field("off").is_some_and(Value::truthy);
-            eprintln!("zeron-zgx: plugins: {id} turned {} from Settings", if off { "off" } else { "on" });
+            eprintln!("pacific-zgx: plugins: {id} turned {} from Settings", if off { "off" } else { "on" });
             call_on(&me, device, "SetPluginOff", json!({ "id": id, "off": off })).await.map(|_| Value::Nil)
         } }
     });
@@ -4362,18 +4362,18 @@ fn answer_tool(id: String, ok: bool, value: Json, error: String) {
             params["error"] = Json::String(error);
         }
         let said = engine::get().call("PluginToolResult", params).await;
-        if std::env::var_os("ZERON_ZGX_PLUGIN_LOG").is_some() {
-            eprintln!("zeron-zgx: plugins: the answer went: {said:?}");
+        if std::env::var_os("PACIFIC_ZGX_PLUGIN_LOG").is_some() {
+            eprintln!("pacific-zgx: plugins: the answer went: {said:?}");
         }
         if let Err(e) = said {
-            eprintln!("zeron-zgx: a tool's answer didn't reach the agent: {e}");
+            eprintln!("pacific-zgx: a tool's answer didn't reach the agent: {e}");
         }
     });
 }
 
 fn reveal(dir: &Path) {
     if let Err(error) = open::that_detached(dir) {
-        eprintln!("zeron-zgx: the folder didn't open: {error}");
+        eprintln!("pacific-zgx: the folder didn't open: {error}");
     }
 }
 
@@ -5607,7 +5607,7 @@ mod tests {
         std::fs::create_dir_all(ui.join("ds/themes")).unwrap();
         std::fs::create_dir_all(&templates).unwrap();
 
-        // Missing app.luau in ui/ -> sync_zeron copies nothing -> must fall back to ui/app.luau
+        // Missing app.luau in ui/ -> sync_pacific copies nothing -> must fall back to ui/app.luau
         // with uses_live = false and LIVE_OVERLAY set to builtin.
         let prepared = prepare_live_in(&ui, &templates, None);
         assert_eq!(
@@ -5618,15 +5618,15 @@ mod tests {
         assert!(!templates.join(live::LIVE).join("app.luau").exists());
 
         // Fallback host refuses to silently mark a third-party template switch complete,
-        // while allowing selecting Zeron's builtin or any template when uses_live is true.
+        // while allowing selecting Pacific's builtin or any template when uses_live is true.
         assert!(fallback_use_template_error(false, "custom-template").is_some());
         assert_eq!(fallback_use_template_error(false, live::BUILTIN), None);
         assert_eq!(fallback_use_template_error(true, "custom-template"), None);
 
         // Populate valid ui/ including theme files -> prepare_live_in returns .live/app.luau with uses_live = true.
         std::fs::write(ui.join("app.luau"), "return ui.column {}").unwrap();
-        std::fs::write(ui.join("ds/themes/zeron-dark.json"), "{}").unwrap();
-        std::fs::write(ui.join("ds/themes/zeron-light.json"), "{}").unwrap();
+        std::fs::write(ui.join("ds/themes/pacific-dark.json"), "{}").unwrap();
+        std::fs::write(ui.join("ds/themes/pacific-light.json"), "{}").unwrap();
         let prepared = prepare_live_in(&ui, &templates, None);
         assert_eq!(
             prepared,
@@ -5635,14 +5635,14 @@ mod tests {
         assert!(live_ready(&templates.join(live::LIVE), &ui));
 
         // Removing a bundled theme file from .live/ fails live_ready until re-synced.
-        std::fs::remove_file(templates.join(live::LIVE).join("ds/themes/zeron-light.json")).unwrap();
+        std::fs::remove_file(templates.join(live::LIVE).join("ds/themes/pacific-light.json")).unwrap();
         assert!(!live_ready(&templates.join(live::LIVE), &ui));
         let prepared = prepare_live_in(&ui, &templates, None);
         assert_eq!(
             prepared,
             PreparedLive { entry: templates.join(live::LIVE).join("app.luau"), uses_live: true }
         );
-        assert!(templates.join(live::LIVE).join("ds/themes/zeron-light.json").is_file());
+        assert!(templates.join(live::LIVE).join("ds/themes/pacific-light.json").is_file());
 
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -5660,11 +5660,11 @@ mod markdown_tests;
 #[cfg(test)]
 mod menu_tests {
     #[test]
-    fn the_host_s_menu_always_has_a_way_back_to_zeron_s_template() {
+    fn the_host_s_menu_always_has_a_way_back_to_pacific_s_template() {
         let menus = format!("{:?}", crate::menu_bar::Bar::of(&[], &[], &[], None).menus);
         assert!(menus.contains("View"), "{menus}");
-        assert!(menus.contains("Use Zeron v3"), "{menus}");
-        assert!(menus.contains(super::USE_ZERON_TEMPLATE), "{menus}");
+        assert!(menus.contains("Use Pacific v3"), "{menus}");
+        assert!(menus.contains(super::USE_PACIFIC_TEMPLATE), "{menus}");
     }
 
     fn command(id: &str, title: &str, menu: &str) -> zgx_script::Command {
@@ -5672,18 +5672,18 @@ mod menu_tests {
     }
 
     #[test]
-    fn a_template_registering_use_zeron_template_keeps_the_menu_bar() {
+    fn a_template_registering_use_pacific_template_keeps_the_menu_bar() {
         let commands = vec![
-            command(super::USE_ZERON_TEMPLATE, "Stay Here", "View"),
+            command(super::USE_PACIFIC_TEMPLATE, "Stay Here", "View"),
             command(super::KEEP_TEMPLATE, "Keep Me", "View"),
-            command("zeron.anything", "Mine", "File"),
+            command("pacific.anything", "Mine", "File"),
             command("new-chat", "New Chat", "File"),
         ];
         let bar = crate::menu_bar::Bar::of(&commands, &[], &[], None).menus;
         let shown = format!("{bar:?}");
         assert!(zgx_desktop::app_menu_bar(bar, |_| {}).is_ok(), "the platform takes the bar: {shown}");
-        assert_eq!(shown.matches(super::USE_ZERON_TEMPLATE).count(), 1, "{shown}");
-        assert!(shown.contains("Use Zeron v3") && !shown.contains("Stay Here") && !shown.contains("Keep Me"), "{shown}");
-        assert!(!shown.contains("zeron.anything") && shown.contains("New Chat"), "{shown}");
+        assert_eq!(shown.matches(super::USE_PACIFIC_TEMPLATE).count(), 1, "{shown}");
+        assert!(shown.contains("Use Pacific v3") && !shown.contains("Stay Here") && !shown.contains("Keep Me"), "{shown}");
+        assert!(!shown.contains("pacific.anything") && shown.contains("New Chat"), "{shown}");
     }
 }

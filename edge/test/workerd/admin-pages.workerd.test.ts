@@ -49,7 +49,7 @@ const clearPageTables = async (db: D1Database) => {
 const makeEnv = (): Env => ({
   ...(env as unknown as Env),
   ADMIN_TOKEN: "test-admin-token-secret",
-  ADMIN_ACCESS: "alice@zeron.sh",
+  ADMIN_ACCESS: "alice@pacific.rikalabs.sh",
   AUTH_MODE: "workos"
 });
 
@@ -66,7 +66,7 @@ const mcpCall = async (
   nowMs?: number
 ) => {
   const res = await callAdmin(
-    "https://admin.zeron.sh/mcp",
+    "https://admin.pacific.rikalabs.sh/mcp",
     {
       method: "POST",
       headers: {
@@ -92,7 +92,7 @@ const mcpCall = async (
   return body;
 };
 
-describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
+describe("Pacific Pages (MCP + Admin API + isolated pages.pacific.rikalabs.sh)", () => {
   beforeAll(async () => {
     await applySql(env.ERRORS_DB, errorsMigrationSql);
     await applySql(env.ERRORS_DB, pagesMigrationSql);
@@ -105,17 +105,17 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
   });
 
   it("recognizes dedicated public pages hostnames", () => {
-    expect(isPublicPagesHost(new URL("https://pages.zeron.sh/hello"))).toBe(true);
-    expect(isPublicPagesHost(new URL("https://pages-staging.zeron.sh/hello"))).toBe(true);
+    expect(isPublicPagesHost(new URL("https://pages.pacific.rikalabs.sh/hello"))).toBe(true);
+    expect(isPublicPagesHost(new URL("https://pages-staging.pacific.rikalabs.sh/hello"))).toBe(true);
     expect(isPublicPagesHost(new URL("http://pages.localhost:8787/hello"))).toBe(true);
-    expect(isPublicPagesHost(new URL("https://admin.zeron.sh/pages"))).toBe(false);
-    expect(isPublicPagesHost(new URL("https://edge.zeron.sh/health"))).toBe(false);
+    expect(isPublicPagesHost(new URL("https://admin.pacific.rikalabs.sh/pages"))).toBe(false);
+    expect(isPublicPagesHost(new URL("https://edge.pacific.rikalabs.sh/health"))).toBe(false);
   });
 
-  it("exposes all Zeron Pages tools on /mcp and returns standardized kit in get_pages_guide", async () => {
+  it("exposes all Pacific Pages tools on /mcp and returns standardized kit in get_pages_guide", async () => {
     const customEnv = makeEnv();
     const listRes = await callAdmin(
-      "https://admin.zeron.sh/mcp",
+      "https://admin.pacific.rikalabs.sh/mcp",
       {
         method: "POST",
         headers: {
@@ -144,11 +144,11 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
     const guide = await mcpCall(customEnv, "get_pages_guide");
     expect(guide.result?.isError).toBeUndefined();
     expect(guide.result?.structuredContent?.kitVersion).toBe("v2");
-    expect(guide.result?.structuredContent?.cssUrl).toBe("https://pages.zeron.sh/kit/v2/zeron-page.css");
-    expect(guide.result?.structuredContent?.jsUrl).toBe("https://pages.zeron.sh/kit/v2/zeron-page.js");
-    expect(guide.result?.structuredContent?.guideUrl).toBe("https://pages.zeron.sh/kit/v2/guide.md");
-    expect(String(guide.result?.structuredContent?.baseHtml)).toContain("kit/v2/zeron-page.css");
-    expect(String(guide.result?.structuredContent?.baseHtml)).toContain("kit/v2/zeron-page.js");
+    expect(guide.result?.structuredContent?.cssUrl).toBe("https://pages.pacific.rikalabs.sh/kit/v2/pacific-page.css");
+    expect(guide.result?.structuredContent?.jsUrl).toBe("https://pages.pacific.rikalabs.sh/kit/v2/pacific-page.js");
+    expect(guide.result?.structuredContent?.guideUrl).toBe("https://pages.pacific.rikalabs.sh/kit/v2/guide.md");
+    expect(String(guide.result?.structuredContent?.baseHtml)).toContain("kit/v2/pacific-page.css");
+    expect(String(guide.result?.structuredContent?.baseHtml)).toContain("kit/v2/pacific-page.js");
     expect(String(guide.result?.structuredContent?.guide)).toContain("Kit v2");
   });
 
@@ -182,7 +182,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
     expect(created.page.slug).toBe("q4-crash-report");
     expect(created.page.visibility).toBe("private");
     expect(created.page.publicUrl).toBeNull();
-    expect(created.page.adminUrl).toBe("https://admin.zeron.sh/pages/q4-crash-report");
+    expect(created.page.adminUrl).toBe("https://admin.pacific.rikalabs.sh/pages/q4-crash-report");
     expect(created.page.createdBy.email).toBe("operator@token");
 
     // 2. Idempotent republish with identical HTML bytes does NOT bump version
@@ -273,9 +273,9 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
     expect((reused.result?.structuredContent as { page: { slug: string } }).page.slug).toBe("q4-crash-report");
   });
 
-  it("enforces strict isolation on pages.zeron.sh (no admin leakage, no existence oracle) and sandbox CSP", async () => {
+  it("enforces strict isolation on pages.pacific.rikalabs.sh (no admin leakage, no existence oracle) and sandbox CSP", async () => {
     const customEnv = makeEnv();
-    const html = `<!doctype html><html><head><link rel="stylesheet" href="https://pages.zeron.sh/kit/v1/zeron-page.css"></head><body><h1>Latency Benchmark</h1><a href="https://example.com">Source</a></body></html>`;
+    const html = `<!doctype html><html><head><link rel="stylesheet" href="https://pages.pacific.rikalabs.sh/kit/v1/pacific-page.css"></head><body><h1>Latency Benchmark</h1><a href="https://example.com">Source</a></body></html>`;
 
     await mcpCall(customEnv, "publish_page", {
       slug: "latency-bench",
@@ -284,26 +284,26 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
       html
     });
 
-    // Private page on pages.zeron.sh returns identical 404 to nonexistent slug (no existence oracle)
-    const privRes = await callPublic("https://pages.zeron.sh/latency-bench", { method: "GET" }, customEnv);
-    const missRes = await callPublic("https://pages.zeron.sh/does-not-exist", { method: "GET" }, customEnv);
-    const rootRes = await callPublic("https://pages.zeron.sh/", { method: "GET" }, customEnv);
+    // Private page on pages.pacific.rikalabs.sh returns identical 404 to nonexistent slug (no existence oracle)
+    const privRes = await callPublic("https://pages.pacific.rikalabs.sh/latency-bench", { method: "GET" }, customEnv);
+    const missRes = await callPublic("https://pages.pacific.rikalabs.sh/does-not-exist", { method: "GET" }, customEnv);
+    const rootRes = await callPublic("https://pages.pacific.rikalabs.sh/", { method: "GET" }, customEnv);
     expect(privRes.status).toBe(404);
     expect(missRes.status).toBe(404);
     expect(rootRes.status).toBe(404);
     const privBody = await privRes.text();
     const missBody = await missRes.text();
     expect(privBody).toBe(missBody);
-    expect(privBody).not.toContain("admin.zeron.sh");
+    expect(privBody).not.toContain("admin.pacific.rikalabs.sh");
     expect(privBody).not.toContain("WorkOS");
 
-    // Raw iframe route on pages.zeron.sh also 404s while private
-    const privRaw = await callPublic("https://pages.zeron.sh/r/latency-bench", { method: "GET" }, customEnv);
+    // Raw iframe route on pages.pacific.rikalabs.sh also 404s while private
+    const privRaw = await callPublic("https://pages.pacific.rikalabs.sh/r/latency-bench", { method: "GET" }, customEnv);
     expect(privRaw.status).toBe(404);
 
     // Admin raw iframe route works with admin auth and enforces strict sandbox CSP
     const adminRaw = await callAdmin(
-      "https://admin.zeron.sh/api/pages/latency-bench/raw",
+      "https://admin.pacific.rikalabs.sh/api/pages/latency-bench/raw",
       { headers: { authorization: "Bearer test-admin-token-secret" } },
       customEnv
     );
@@ -319,7 +319,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
 
     // Toggle visibility to public via admin HTTP API (requires explicit expectedVersion)
     const missingVerRes = await callAdmin(
-      "https://admin.zeron.sh/api/pages/latency-bench",
+      "https://admin.pacific.rikalabs.sh/api/pages/latency-bench",
       {
         method: "PATCH",
         headers: {
@@ -334,7 +334,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
     expect(((await missingVerRes.json()) as { error: string }).error).toBe("expected_version_required");
 
     const patchRes = await callAdmin(
-      "https://admin.zeron.sh/api/pages/latency-bench",
+      "https://admin.pacific.rikalabs.sh/api/pages/latency-bench",
       {
         method: "PATCH",
         headers: {
@@ -348,16 +348,16 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
     expect(patchRes.status).toBe(200);
     const patched = (await patchRes.json()) as { page: { visibility: string; publicUrl: string } };
     expect(patched.page.visibility).toBe("public");
-    expect(patched.page.publicUrl).toBe("https://pages.zeron.sh/latency-bench");
+    expect(patched.page.publicUrl).toBe("https://pages.pacific.rikalabs.sh/latency-bench");
 
-    // Public viewer shell now renders cleanly on pages.zeron.sh with ZERO admin references + must-revalidate ETag
-    const pubViewer = await callPublic("https://pages.zeron.sh/latency-bench", { method: "GET" }, customEnv);
+    // Public viewer shell now renders cleanly on pages.pacific.rikalabs.sh with ZERO admin references + must-revalidate ETag
+    const pubViewer = await callPublic("https://pages.pacific.rikalabs.sh/latency-bench", { method: "GET" }, customEnv);
     expect(pubViewer.status).toBe(200);
     expect(pubViewer.headers.get("cache-control")).toBe("public, max-age=0, must-revalidate");
     const viewerEtag = pubViewer.headers.get("etag");
     expect(viewerEtag).toBeTruthy();
     const viewer304 = await callPublic(
-      "https://pages.zeron.sh/latency-bench",
+      "https://pages.pacific.rikalabs.sh/latency-bench",
       { method: "GET", headers: { "if-none-match": viewerEtag! } },
       customEnv
     );
@@ -366,18 +366,18 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
     expect(pubHtml).toContain("Latency Benchmark");
     expect(pubHtml).toContain('src="/r/latency-bench"');
     expect(pubHtml).toContain('sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"');
-    expect(pubHtml).not.toContain("admin.zeron.sh");
+    expect(pubHtml).not.toContain("admin.pacific.rikalabs.sh");
     expect(pubHtml).not.toContain("operator@token");
     expect(pubHtml).not.toContain("/auth/login");
 
     // Public sandboxed raw HTML route serves content with strict CSP + must-revalidate ETag
-    const pubRaw = await callPublic("https://pages.zeron.sh/r/latency-bench", { method: "GET" }, customEnv);
+    const pubRaw = await callPublic("https://pages.pacific.rikalabs.sh/r/latency-bench", { method: "GET" }, customEnv);
     expect(pubRaw.status).toBe(200);
     expect(pubRaw.headers.get("cache-control")).toBe("public, max-age=0, must-revalidate");
     const rawEtag = pubRaw.headers.get("etag");
     expect(rawEtag).toBeTruthy();
     const raw304 = await callPublic(
-      "https://pages.zeron.sh/r/latency-bench",
+      "https://pages.pacific.rikalabs.sh/r/latency-bench",
       { method: "GET", headers: { "if-none-match": rawEtag! } },
       customEnv
     );
@@ -387,8 +387,8 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
     expect(pubCsp).not.toContain("allow-same-origin");
     expect(pubCsp).toContain("connect-src 'none'");
 
-    // Kit CSS/JS serve on pages.zeron.sh
-    const kitCss = await callPublic("https://pages.zeron.sh/kit/v1/zeron-page.css", { method: "GET" }, customEnv);
+    // Kit CSS/JS serve on pages.pacific.rikalabs.sh
+    const kitCss = await callPublic("https://pages.pacific.rikalabs.sh/kit/v1/pacific-page.css", { method: "GET" }, customEnv);
     expect(kitCss.status).toBe(200);
     expect(kitCss.headers.get("content-type")).toContain("text/css");
     expect(await kitCss.text()).toContain("--accent:");
@@ -401,13 +401,13 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
     });
     const assetId = String(upload.result?.structuredContent?.id ?? "");
     const assetUrl = String(upload.result?.structuredContent?.url ?? "");
-    expect(assetUrl).toMatch(/^https:\/\/pages\.zeron\.sh\/a\/as_[a-f0-9]+$/);
+    expect(assetUrl).toMatch(/^https:\/\/pages\.pacific\.rikalabs\.sh\/a\/as_[a-f0-9]+$/);
 
     // Unlinked asset returns 404 (no-store) on public host and 401 unauthenticated on admin host
     const unlinkedPublic = await callPublic(assetUrl, { method: "GET" }, customEnv);
     expect(unlinkedPublic.status).toBe(404);
     expect(unlinkedPublic.headers.get("cache-control")).toBe("no-store");
-    const unauthAdminAsset = await callAdmin(`https://admin.zeron.sh/api/pages/assets/${assetId}`, undefined, customEnv);
+    const unauthAdminAsset = await callAdmin(`https://admin.pacific.rikalabs.sh/api/pages/assets/${assetId}`, undefined, customEnv);
     expect(unauthAdminAsset.status).toBe(401);
 
     // Embed asset inside a PRIVATE page: public host still 404s, while admin /raw rewrites to signed preview token
@@ -418,20 +418,20 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
     });
     expect((await callPublic(assetUrl, { method: "GET" }, customEnv)).status).toBe(404);
     const privMediaRaw = await callAdmin(
-      "https://admin.zeron.sh/api/pages/private-media-doc/raw",
+      "https://admin.pacific.rikalabs.sh/api/pages/private-media-doc/raw",
       { headers: { authorization: "Bearer test-admin-token-secret" } },
       customEnv
     );
     expect(privMediaRaw.status).toBe(200);
     const privMediaHtml = await privMediaRaw.text();
-    const previewMatch = /https:\/\/admin\.zeron\.sh\/api\/pages\/assets\/as_[a-f0-9]+\?token=[^"'\s>]+/.exec(privMediaHtml);
+    const previewMatch = /https:\/\/admin\.pacific\.rikalabs\.sh\/api\/pages\/assets\/as_[a-f0-9]+\?token=[^"'\s>]+/.exec(privMediaHtml);
     expect(previewMatch?.[0]).toBeTruthy();
     const previewAssetRes = await callAdmin(previewMatch![0], undefined, customEnv);
     expect(previewAssetRes.status).toBe(200);
     expect(previewAssetRes.headers.get("cache-control")).toBe("private, no-store");
     expect(previewAssetRes.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
 
-    // Once referenced by an active PUBLIC page, pages.zeron.sh/a/<id> serves 200 with must-revalidate + ETag
+    // Once referenced by an active PUBLIC page, pages.pacific.rikalabs.sh/a/<id> serves 200 with must-revalidate + ETag
     await mcpCall(customEnv, "publish_page", {
       pageId: "latency-bench",
       title: "Latency Benchmark",
@@ -454,12 +454,12 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
     // Flipping back to private immediately cuts off public access for viewer, raw, and asset (even with If-None-Match)
     await mcpCall(customEnv, "update_page", { pageId: "latency-bench", visibility: "private" });
     const revokedViewer = await callPublic(
-      "https://pages.zeron.sh/latency-bench",
+      "https://pages.pacific.rikalabs.sh/latency-bench",
       { method: "GET", headers: { "if-none-match": viewerEtag! } },
       customEnv
     );
     const revokedRaw = await callPublic(
-      "https://pages.zeron.sh/r/latency-bench",
+      "https://pages.pacific.rikalabs.sh/r/latency-bench",
       { method: "GET", headers: { "if-none-match": rawEtag! } },
       customEnv
     );
@@ -495,7 +495,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
     });
     const updatedPage = (updated.result?.structuredContent as { page: { visibility: string } }).page;
     expect(updatedPage.visibility).toBe("private");
-    expect((await callPublic("https://pages.zeron.sh/race-safe-page", { method: "GET" }, customEnv)).status).toBe(404);
+    expect((await callPublic("https://pages.pacific.rikalabs.sh/race-safe-page", { method: "GET" }, customEnv)).status).toBe(404);
   });
 
   it("binds public asset access atomically to the live page version across updates, rollbacks, and no-op republishes", async () => {
@@ -566,7 +566,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
     // Interleave a visibility-only PATCH with a description-only PATCH (and title-only PATCH)
     const [visRes, descRes] = await Promise.all([
       callAdmin(
-        `https://admin.zeron.sh/api/pages/${pageId}`,
+        `https://admin.pacific.rikalabs.sh/api/pages/${pageId}`,
         {
           method: "PATCH",
           headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -575,7 +575,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
         customEnv
       ),
       callAdmin(
-        `https://admin.zeron.sh/api/pages/${pageId}`,
+        `https://admin.pacific.rikalabs.sh/api/pages/${pageId}`,
         {
           method: "PATCH",
           headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -602,8 +602,8 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
 
   it("serves admin SPA HTML with frame-src 'self' for /pages and /pages/:slug", async () => {
     const customEnv = makeEnv();
-    const resDir = await callAdmin("https://admin.zeron.sh/pages", { method: "GET" }, customEnv);
-    const resSlug = await callAdmin("https://admin.zeron.sh/pages/q4-report", { method: "GET" }, customEnv);
+    const resDir = await callAdmin("https://admin.pacific.rikalabs.sh/pages", { method: "GET" }, customEnv);
+    const resSlug = await callAdmin("https://admin.pacific.rikalabs.sh/pages/q4-report", { method: "GET" }, customEnv);
     expect(resDir.status).toBe(200);
     expect(resSlug.status).toBe(200);
     expect(resDir.headers.get("content-security-policy")).toContain("frame-src 'self'");
@@ -638,7 +638,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
             // Concurrent PATCH renames slug and updates description AFTER publishPage read the initial row
             // and BEFORE publishPage commits its D1 batch!
             const patchRes = await callAdmin(
-              `https://admin.zeron.sh/api/pages/${pageId}`,
+              `https://admin.pacific.rikalabs.sh/api/pages/${pageId}`,
               {
                 method: "PATCH",
                 headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -672,8 +672,8 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
     expect(pageAfterV2.currentVersion).toBe(2);
 
     // Public URL resolves under the renamed slug and NOT the stale pre-rename slug
-    expect((await callPublic("https://pages.zeron.sh/renamed-live-slug", { method: "GET" }, customEnv)).status).toBe(200);
-    expect((await callPublic("https://pages.zeron.sh/orig-public-slug", { method: "GET" }, customEnv)).status).toBe(404);
+    expect((await callPublic("https://pages.pacific.rikalabs.sh/renamed-live-slug", { method: "GET" }, customEnv)).status).toBe(200);
+    expect((await callPublic("https://pages.pacific.rikalabs.sh/orig-public-slug", { method: "GET" }, customEnv)).status).toBe(404);
 
     // Immutable version 2 row also inherited the live concurrently updated description inside the same D1 batch
     const v2Row = await env.ERRORS_DB.prepare(
@@ -728,7 +728,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
 
     const unmigratedEnv = { ...customEnv, ERRORS_DB: unmigratedDb };
     const pub503 = await callAdmin(
-      "https://admin.zeron.sh/api/pages",
+      "https://admin.pacific.rikalabs.sh/api/pages",
       {
         method: "POST",
         headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -741,7 +741,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
     expect(pub503Body.error).toBe("schema_not_ready");
     expect(pub503Body.message).toContain("0009_admin_hardening.sql");
 
-    const asset503 = await callPublic("https://pages.zeron.sh/a/as_0123456789abcdef", { method: "GET" }, unmigratedEnv);
+    const asset503 = await callPublic("https://pages.pacific.rikalabs.sh/a/as_0123456789abcdef", { method: "GET" }, unmigratedEnv);
     expect(asset503.status).toBe(503);
     expect(executedSql.some((s) => /\b(CREATE|ALTER)\s+TABLE\b/i.test(s))).toBe(false);
   });
@@ -787,7 +787,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
     });
 
     const visRaceRes = await callAdmin(
-      "https://admin.zeron.sh/api/pages",
+      "https://admin.pacific.rikalabs.sh/api/pages",
       {
         method: "POST",
         headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -800,8 +800,8 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
     const visRaceBody = (await visRaceRes.json()) as { error: string };
     expect(visRaceBody.error).toBe("version_conflict");
 
-    // HTML B MUST remain strictly private (404 on pages.zeron.sh) and current_version = 2!
-    expect((await callPublic("https://pages.zeron.sh/vis-race-page", { method: "GET" }, customEnv)).status).toBe(404);
+    // HTML B MUST remain strictly private (404 on pages.pacific.rikalabs.sh) and current_version = 2!
+    expect((await callPublic("https://pages.pacific.rikalabs.sh/vis-race-page", { method: "GET" }, customEnv)).status).toBe(404);
     const afterVisRace = await env.ERRORS_DB.prepare("SELECT current_version, visibility FROM admin_pages WHERE id = ?1")
       .bind(pageId)
       .first<{ current_version: number; visibility: string }>();
@@ -828,7 +828,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
     } as unknown as D1Database;
 
     const retryRes = await callAdmin(
-      "https://admin.zeron.sh/api/pages",
+      "https://admin.pacific.rikalabs.sh/api/pages",
       {
         method: "POST",
         headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -850,7 +850,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
     // [f_7] Promoting a page to public via PATCH /api/pages/:id MUST honor expectedVersion and return
     // 409 version_conflict when a newer version is live so private replacement HTML is never exposed!
     const stalePublicPatch = await callAdmin(
-      `https://admin.zeron.sh/api/pages/${pageId}`,
+      `https://admin.pacific.rikalabs.sh/api/pages/${pageId}`,
       {
         method: "PATCH",
         headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -861,11 +861,11 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
     expect(stalePublicPatch.status).toBe(409);
     const stalePublicBody = (await stalePublicPatch.json()) as { error: string };
     expect(stalePublicBody.error).toBe("version_conflict");
-    expect((await callPublic("https://pages.zeron.sh/vis-race-page", { method: "GET" }, customEnv)).status).toBe(404);
+    expect((await callPublic("https://pages.pacific.rikalabs.sh/vis-race-page", { method: "GET" }, customEnv)).status).toBe(404);
 
     // Matching expectedVersion === 4 succeeds and makes v4 public
     const validPublicPatch = await callAdmin(
-      `https://admin.zeron.sh/api/pages/${pageId}`,
+      `https://admin.pacific.rikalabs.sh/api/pages/${pageId}`,
       {
         method: "PATCH",
         headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -874,11 +874,11 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
       customEnv
     );
     expect(validPublicPatch.status).toBe(200);
-    expect((await callPublic("https://pages.zeron.sh/vis-race-page", { method: "GET" }, customEnv)).status).toBe(200);
+    expect((await callPublic("https://pages.pacific.rikalabs.sh/vis-race-page", { method: "GET" }, customEnv)).status).toBe(200);
 
     // [f_1] MCP update_page MUST also require expectedVersion when setting visibility='public'
     await callAdmin(
-      `https://admin.zeron.sh/api/pages/${pageId}`,
+      `https://admin.pacific.rikalabs.sh/api/pages/${pageId}`,
       {
         method: "PATCH",
         headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -895,7 +895,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
     // [f_6] Staging an asset upload with pageId pointing to an already-PUBLIC page MUST NOT expose
     // the asset publicly until a new version referencing that asset is actually published!
     const pubAgain = await callAdmin(
-      `https://admin.zeron.sh/api/pages/${pageId}`,
+      `https://admin.pacific.rikalabs.sh/api/pages/${pageId}`,
       {
         method: "PATCH",
         headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -910,14 +910,14 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
       dataBase64: btoa('<svg xmlns="http://www.w3.org/2000/svg"><text>draft-only</text></svg>')
     });
     const stagedAssetUrl = String(stagedUpload.result?.structuredContent?.url ?? "");
-    expect(stagedAssetUrl).toMatch(/^https:\/\/pages\.zeron\.sh\/a\/as_[a-f0-9]+$/);
+    expect(stagedAssetUrl).toMatch(/^https:\/\/pages\.pacific\.rikalabs\.sh\/a\/as_[a-f0-9]+$/);
     // Must stay 404 on public host before being published in a version!
     expect((await callPublic(stagedAssetUrl, { method: "GET" }, customEnv)).status).toBe(404);
 
     // [f_10] Concurrent PATCH carrying visibility='private' + title edit while another PATCH flips
     // private->public MUST retry from fresh snapshot and audit the real public->private transition!
     await callAdmin(
-      `https://admin.zeron.sh/api/pages/${pageId}`,
+      `https://admin.pacific.rikalabs.sh/api/pages/${pageId}`,
       {
         method: "PATCH",
         headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -950,7 +950,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
       .bind(pageId)
       .first<{ cnt: number }>();
     const auditVisRaceRes = await callAdmin(
-      `https://admin.zeron.sh/api/pages/${pageId}`,
+      `https://admin.pacific.rikalabs.sh/api/pages/${pageId}`,
       {
         method: "PATCH",
         headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -975,24 +975,24 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
     // and NEVER on HTTP 404 error documents (so broken previews cannot enable Make Public)!
     const nonce = "a1b2c3d4e5f60718293a4b5c";
     const okPreviewRes = await callAdmin(
-      `https://admin.zeron.sh/api/pages/${pageId}/raw?v=4&_n=${nonce}`,
+      `https://admin.pacific.rikalabs.sh/api/pages/${pageId}/raw?v=4&_n=${nonce}`,
       { headers: { authorization: "Bearer test-admin-token-secret" } },
       customEnv
     );
     expect(okPreviewRes.status).toBe(200);
     const okPreviewHtml = await okPreviewRes.text();
-    expect(okPreviewHtml).toContain('"type":"zeron-page-ready"');
+    expect(okPreviewHtml).toContain('"type":"pacific-page-ready"');
     expect(okPreviewHtml).toContain(`"pageId":"${pageId}"`);
     expect(okPreviewHtml).toContain('"version":4');
     expect(okPreviewHtml).toContain(`"nonce":"${nonce}"`);
 
     const missingVerPreview = await callAdmin(
-      `https://admin.zeron.sh/api/pages/${pageId}/raw?v=999&_n=${nonce}`,
+      `https://admin.pacific.rikalabs.sh/api/pages/${pageId}/raw?v=999&_n=${nonce}`,
       { headers: { authorization: "Bearer test-admin-token-secret" } },
       customEnv
     );
     expect(missingVerPreview.status).toBe(404);
-    expect(await missingVerPreview.text()).not.toContain("zeron-page-ready");
+    expect(await missingVerPreview.text()).not.toContain("pacific-page-ready");
 
     // [f_8] Rollback MUST reject with 409 visibility_conflict when the page was made public after rollback began!
     let injectedRollbackShare = false;
@@ -1014,7 +1014,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
       }
     });
     const rollbackConflictRes = await callAdmin(
-      `https://admin.zeron.sh/api/pages/${pageId}/rollback`,
+      `https://admin.pacific.rikalabs.sh/api/pages/${pageId}/rollback`,
       {
         method: "POST",
         headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -1053,7 +1053,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
       }
     });
     const concurrentRollbackRes = await callAdmin(
-      `https://admin.zeron.sh/api/pages/${pageId}/rollback`,
+      `https://admin.pacific.rikalabs.sh/api/pages/${pageId}/rollback`,
       {
         method: "POST",
         headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -1082,7 +1082,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
       .run();
     await customEnv.BLOBS!.delete(`admin-pages/blobs/${v2Row!.content_hash}.html`);
     const missingBlobRollback = await callAdmin(
-      `https://admin.zeron.sh/api/pages/${pageId}/rollback`,
+      `https://admin.pacific.rikalabs.sh/api/pages/${pageId}/rollback`,
       {
         method: "POST",
         headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -1102,7 +1102,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
     // conditional set_visibility audit in ONE atomic D1 batch (0 false audits on conflict; atomic commit on success).
     const atomicHtml = "<!doctype html><html><body><h1>Atomic Visibility</h1></body></html>";
     const createAtomic = await callAdmin(
-      "https://admin.zeron.sh/api/pages",
+      "https://admin.pacific.rikalabs.sh/api/pages",
       {
         method: "POST",
         headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -1138,7 +1138,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
       }
     });
     const conflictPublish = await callAdmin(
-      "https://admin.zeron.sh/api/pages",
+      "https://admin.pacific.rikalabs.sh/api/pages",
       {
         method: "POST",
         headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -1202,7 +1202,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
       }
     });
     const atomicPublish = await callAdmin(
-      "https://admin.zeron.sh/api/pages",
+      "https://admin.pacific.rikalabs.sh/api/pages",
       {
         method: "POST",
         headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -1256,7 +1256,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
       .bind(atomicPage.id)
       .first<{ cnt: number }>();
     const delRaceRes = await callAdmin(
-      "https://admin.zeron.sh/api/pages",
+      "https://admin.pacific.rikalabs.sh/api/pages",
       {
         method: "POST",
         headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -1285,7 +1285,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
     // [f_7] PATCH supplying observed title + new description while another admin concurrently changes
     // title MUST CAS-detect the stale title, retry against the live row, and audit BOTH title & description!
     const metaCasCreate = await callAdmin(
-      "https://admin.zeron.sh/api/pages",
+      "https://admin.pacific.rikalabs.sh/api/pages",
       {
         method: "POST",
         headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -1320,7 +1320,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
       }
     });
     const metaCasPatch = await callAdmin(
-      `https://admin.zeron.sh/api/pages/${metaCasPage.id}`,
+      `https://admin.pacific.rikalabs.sh/api/pages/${metaCasPage.id}`,
       {
         method: "PATCH",
         headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -1342,7 +1342,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
     // [f_1] Unversioned PATCH changing visibility to private when a concurrent publish bumped v1 -> v2
     // MUST record live current_version = 2 (NOT stale v1) in admin_page_audit!
     const v1Public = await callAdmin(
-      "https://admin.zeron.sh/api/pages",
+      "https://admin.pacific.rikalabs.sh/api/pages",
       {
         method: "POST",
         headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -1377,7 +1377,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
       }
     });
     const unpubLiveRes = await callAdmin(
-      `https://admin.zeron.sh/api/pages/${liveVerPage.id}`,
+      `https://admin.pacific.rikalabs.sh/api/pages/${liveVerPage.id}`,
       {
         method: "PATCH",
         headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -1396,7 +1396,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
 
     // [f_2] Concurrent PATCH slug rename hitting admin_pages.slug UNIQUE constraint MUST return 409 slug_taken!
     const slugRaceB = await callAdmin(
-      "https://admin.zeron.sh/api/pages",
+      "https://admin.pacific.rikalabs.sh/api/pages",
       {
         method: "POST",
         headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -1430,7 +1430,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
       }
     });
     const slugConflictPatch = await callAdmin(
-      `https://admin.zeron.sh/api/pages/${slugRacePageB.id}`,
+      `https://admin.pacific.rikalabs.sh/api/pages/${slugRacePageB.id}`,
       {
         method: "PATCH",
         headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -1446,7 +1446,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
     const noopHtml1 = "<!doctype html><html><body><h1>Noop V1</h1></body></html>";
     const noopHtml2 = "<!doctype html><html><body><h1>Replaced V2</h1></body></html>";
     const noopCreate = await callAdmin(
-      "https://admin.zeron.sh/api/pages",
+      "https://admin.pacific.rikalabs.sh/api/pages",
       {
         method: "POST",
         headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -1500,7 +1500,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
       }
     });
     const noopRaceRes = await callAdmin(
-      "https://admin.zeron.sh/api/pages",
+      "https://admin.pacific.rikalabs.sh/api/pages",
       {
         method: "POST",
         headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -1514,7 +1514,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
     // [f_4] New-content publish with explicit visibility='public' when another admin unpublishes the
     // page before the batch commits MUST retry against the live private visibility and audit the transition!
     const visPubCreate = await callAdmin(
-      "https://admin.zeron.sh/api/pages",
+      "https://admin.pacific.rikalabs.sh/api/pages",
       {
         method: "POST",
         headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -1548,7 +1548,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
       }
     });
     const visPubRes = await callAdmin(
-      "https://admin.zeron.sh/api/pages",
+      "https://admin.pacific.rikalabs.sh/api/pages",
       {
         method: "POST",
         headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -1575,7 +1575,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
 
     // [f_1] Losing private publish MUST NOT attach its secret assets to a concurrent winning public v2!
     const leakBase = await callAdmin(
-      "https://admin.zeron.sh/api/pages",
+      "https://admin.pacific.rikalabs.sh/api/pages",
       {
         method: "POST",
         headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -1619,7 +1619,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
       }
     });
     const losingPrivPublish = await callAdmin(
-      "https://admin.zeron.sh/api/pages",
+      "https://admin.pacific.rikalabs.sh/api/pages",
       {
         method: "POST",
         headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -1639,7 +1639,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
       .bind(leakPage.id, secretAssetId)
       .first<{ asset_id: string }>();
     expect(v2SecretLink).toBeNull();
-    // Roll back to public v2 (or if still at v2) and verify secretAssetUrl stays strictly 404 on pages.zeron.sh!
+    // Roll back to public v2 (or if still at v2) and verify secretAssetUrl stays strictly 404 on pages.pacific.rikalabs.sh!
     expect(losingPrivPublish.status).toBe(200);
     await origAuditVisDb
       .prepare("UPDATE admin_pages SET current_version = 2, visibility = 'public' WHERE id = ?")
@@ -1651,7 +1651,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
     // (NOT a subsequent v2's summary paired with version: 1 and unchanged: true)!
     const retHtml = "<!doctype html><html><body><h1>Consistent v1</h1></body></html>";
     const retCreate = await callAdmin(
-      "https://admin.zeron.sh/api/pages",
+      "https://admin.pacific.rikalabs.sh/api/pages",
       {
         method: "POST",
         headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -1682,7 +1682,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
       }
     });
     const consistentRes = await callAdmin(
-      "https://admin.zeron.sh/api/pages",
+      "https://admin.pacific.rikalabs.sh/api/pages",
       {
         method: "POST",
         headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -1705,7 +1705,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
     // [f_3] Content-changing publish observing a private page and omitting visibility MUST return
     // 409 visibility_conflict if another admin promotes v1 to public before commit!
     const implicitBase = await callAdmin(
-      "https://admin.zeron.sh/api/pages",
+      "https://admin.pacific.rikalabs.sh/api/pages",
       {
         method: "POST",
         headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -1739,7 +1739,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
       }
     });
     const implicitRes = await callAdmin(
-      "https://admin.zeron.sh/api/pages",
+      "https://admin.pacific.rikalabs.sh/api/pages",
       {
         method: "POST",
         headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -1764,7 +1764,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
     // [f_1] Content-changing publish MUST return the exact committed v2 snapshot via RETURNING *
     // even if a concurrent publish commits v3 (or deletes the page) immediately after v2's batch!
     const snapBase = await callAdmin(
-      "https://admin.zeron.sh/api/pages",
+      "https://admin.pacific.rikalabs.sh/api/pages",
       {
         method: "POST",
         headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -1801,7 +1801,7 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
       }
     });
     const v2SnapRes = await callAdmin(
-      "https://admin.zeron.sh/api/pages",
+      "https://admin.pacific.rikalabs.sh/api/pages",
       {
         method: "POST",
         headers: { authorization: "Bearer test-admin-token-secret", "content-type": "application/json" },
@@ -1827,8 +1827,8 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
     expect(v2SnapBody.page.title).toBe("Committed V2 Title");
     expect(v2SnapBody.page.visibility).toBe("private");
 
-    // [f_6] Wrangler configures run_worker_first for /admin and /admin/* so pages.zeron.sh
-    // never serves the Admin SPA static bundle, while admin.zeron.sh serves /admin/* with headers!
+    // [f_6] Wrangler configures run_worker_first for /admin and /admin/* so pages.pacific.rikalabs.sh
+    // never serves the Admin SPA static bundle, while admin.pacific.rikalabs.sh serves /admin/* with headers!
     expect(wranglerConfigRaw).toMatch(/"run_worker_first"\s*:\s*\[\s*"\/admin"\s*,\s*"\/admin\/\*"\s*\]/);
     const fakeAssets: Fetcher = {
       fetch: async (input: RequestInfo | URL) => {
@@ -1850,20 +1850,20 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
     } as unknown as Fetcher;
     const assetsEnv: Env = { ...customEnv, ASSETS: fakeAssets };
     for (const blockedPath of ["/admin", "/admin/", "/admin/index.html", "/admin/assets/app.js"]) {
-      const pagesAdminRes = await callPublic(`https://pages.zeron.sh${blockedPath}`, { method: "GET" }, assetsEnv);
+      const pagesAdminRes = await callPublic(`https://pages.pacific.rikalabs.sh${blockedPath}`, { method: "GET" }, assetsEnv);
       expect(pagesAdminRes.status).toBe(404);
       const bodyText = await pagesAdminRes.text();
       expect(bodyText).not.toContain("admin-root");
       expect(bodyText).not.toContain("admin-bundle");
     }
     for (const spaPath of ["/admin", "/admin/", "/admin/index.html"]) {
-      const adminSpaRes = await callAdmin(`https://admin.zeron.sh${spaPath}`, { method: "GET" }, assetsEnv);
+      const adminSpaRes = await callAdmin(`https://admin.pacific.rikalabs.sh${spaPath}`, { method: "GET" }, assetsEnv);
       expect(adminSpaRes.status).toBe(200);
       expect(adminSpaRes.headers.get("x-frame-options")).toBe("DENY");
       expect(adminSpaRes.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
       expect(await adminSpaRes.text()).toContain("admin-root");
     }
-    const adminJsRes = await callAdmin("https://admin.zeron.sh/admin/assets/app.js", { method: "GET" }, assetsEnv);
+    const adminJsRes = await callAdmin("https://admin.pacific.rikalabs.sh/admin/assets/app.js", { method: "GET" }, assetsEnv);
     expect(adminJsRes.status).toBe(200);
     expect(await adminJsRes.text()).toContain("admin-bundle");
   });
@@ -1872,26 +1872,26 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
     const customEnv = makeEnv();
 
     // Kit v1 remains frozen and reachable for existing pages
-    const v1Css = await callPublic("https://pages.zeron.sh/kit/v1/zeron-page.css", { method: "GET" }, customEnv);
+    const v1Css = await callPublic("https://pages.pacific.rikalabs.sh/kit/v1/pacific-page.css", { method: "GET" }, customEnv);
     expect(v1Css.status).toBe(200);
-    expect(await v1Css.text()).toContain("Zeron Pages Kit v1");
+    expect(await v1Css.text()).toContain("Pacific Pages Kit v1");
 
     // Kit v2 serves Air x Metal CSS, JS runtime, base HTML, and guide on both hosts
-    const v2Css = await callPublic("https://pages.zeron.sh/kit/v2/zeron-page.css", { method: "GET" }, customEnv);
+    const v2Css = await callPublic("https://pages.pacific.rikalabs.sh/kit/v2/pacific-page.css", { method: "GET" }, customEnv);
     expect(v2Css.status).toBe(200);
-    expect(await v2Css.text()).toContain("Zeron Pages Kit v2");
+    expect(await v2Css.text()).toContain("Pacific Pages Kit v2");
 
-    const v2Js = await callPublic("https://pages.zeron.sh/kit/v2/zeron-page.js", { method: "GET" }, customEnv);
+    const v2Js = await callPublic("https://pages.pacific.rikalabs.sh/kit/v2/pacific-page.js", { method: "GET" }, customEnv);
     expect(v2Js.status).toBe(200);
     const v2JsText = await v2Js.text();
-    expect(v2JsText).toContain("zeron-page-theme");
-    expect(v2JsText).toContain("window.ZeronPage");
+    expect(v2JsText).toContain("pacific-page-theme");
+    expect(v2JsText).toContain("window.PacificPage");
 
-    const adminV2Css = await callAdmin("https://admin.zeron.sh/pages-kit/v2/zeron-page.css", { method: "GET" }, customEnv);
+    const adminV2Css = await callAdmin("https://admin.pacific.rikalabs.sh/pages-kit/v2/pacific-page.css", { method: "GET" }, customEnv);
     expect(adminV2Css.status).toBe(200);
     expect(await adminV2Css.text()).toContain("--metal-hero-wash");
 
-    const missingKit = await callPublic("https://pages.zeron.sh/kit/v2/does-not-exist.css", { method: "GET" }, customEnv);
+    const missingKit = await callPublic("https://pages.pacific.rikalabs.sh/kit/v2/does-not-exist.css", { method: "GET" }, customEnv);
     expect(missingKit.status).toBe(404);
 
     // Clean Kit v2 page publishes with zero warnings
@@ -1908,11 +1908,11 @@ describe("Zeron Pages (MCP + Admin API + isolated pages.zeron.sh)", () => {
     // Noisy legacy page still publishes (non-blocking) and surfaces exact advisory warnings
     const longProse = Array.from({ length: 520 }, () => "word").join(" ");
     const noisyHtml = `<!doctype html><html><head>
-      <link rel="stylesheet" href="https://pages.zeron.sh/kit/v1/zeron-page.css">
+      <link rel="stylesheet" href="https://pages.pacific.rikalabs.sh/kit/v1/pacific-page.css">
       <style>body { font-variant-numeric: tabular-nums; }</style>
     </head><body>
       <h1>Why did latency spike?</h1>
-      <p>Summary \u2014 see https://admin.zeron.sh/pages/other for context. ${longProse}</p>
+      <p>Summary \u2014 see https://admin.pacific.rikalabs.sh/pages/other for context. ${longProse}</p>
     </body></html>`;
     const noisyRes = await mcpCall(customEnv, "publish_page", {
       slug: "noisy-page",

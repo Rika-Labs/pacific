@@ -200,7 +200,7 @@ pub(super) fn start_global_shortcut(on_press: Box<dyn Fn()>, shortcut: Option<Sh
     };
     if status != 0 {
         SHORTCUT_READY.store(false, Ordering::Relaxed);
-        eprintln!("zeron-zgx: the Appshot shortcut's handler is unavailable ({status})");
+        eprintln!("pacific-zgx: the Appshot shortcut's handler is unavailable ({status})");
         return;
     }
     HOT_KEY.with(|registration| {
@@ -255,7 +255,7 @@ pub(super) fn refresh_global_shortcut(shortcut: Option<Shortcut>) {
         };
         SHORTCUT_READY.store(status == 0, Ordering::Relaxed);
         if status != 0 {
-            eprintln!("zeron-zgx: the Appshot shortcut isn't available ({status})");
+            eprintln!("pacific-zgx: the Appshot shortcut isn't available ({status})");
         }
     });
 }
@@ -370,7 +370,7 @@ pub(super) fn capture_frontmost_window() -> Result<Captured, CaptureError> {
                 (preserved_window, png)
             }
             Err(error) => {
-                eprintln!("zeron-zgx: ScreenCaptureKit Appshot failed ({error}); using CoreGraphics");
+                eprintln!("pacific-zgx: ScreenCaptureKit Appshot failed ({error}); using CoreGraphics");
                 let png = capture_png(preserved_window.id)?;
                 (preserved_window, png)
             }
@@ -576,7 +576,7 @@ pub(super) fn foreground_after_capture() {
         let _: () = msg_send![configuration, setCreatesNewApplicationInstance: 0i8];
         let completion = ConcreteBlock::new(|_app: *mut Object, error: *mut Object| {
             if !error.is_null() {
-                eprintln!("zeron-zgx: couldn't bring Zeron forward after an Appshot");
+                eprintln!("pacific-zgx: couldn't bring Pacific forward after an Appshot");
             }
         })
         .copy();

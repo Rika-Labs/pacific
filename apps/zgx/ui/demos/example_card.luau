@@ -56,7 +56,7 @@ local function failure(align: TextAlign?, lines: number?): Node
 		h = line * (lines or 1),
 		text_size = "$font.size.md",
 		line_height = "$font.line.md",
-		color = "$zeron.tone.danger.ink",
+		color = "$pacific.tone.danger.ink",
 		wrap = true,
 	}
 end
@@ -93,7 +93,7 @@ local function glow(box: { left: number, right: number, top: number, bottom: num
 			w_full = true,
 			h_full = true,
 			blur = GLOW_BLUR,
-			opacity = "$zeron.card.glow",
+			opacity = "$pacific.card.glow",
 			ui.image { src = SKY, w_full = true, h_full = true, fit = "cover" },
 		},
 	}
@@ -116,7 +116,7 @@ end
 
 local function address(align: TextAlign?): Node
 	return ui.text {
-		`zeron.sh/c/{YOU.username}`,
+		`pacific.rikalabs.sh/c/{YOU.username}`,
 		align = align,
 		text_size = "$font.size.sm",
 		line_height = "$font.line.sm",
