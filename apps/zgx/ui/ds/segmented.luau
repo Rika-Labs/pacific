@@ -97,6 +97,14 @@ return function(props: Props): Node
 		end
 		return true
 	end
+	-- The thumb glides to another choice; as its segments are laid out anew it is put there at once.
+	local function sizes(): string
+		local out = {}
+		for i in refs do
+			table.insert(out, tostring(width(i)))
+		end
+		return table.concat(out, " ")
+	end
 	local SPRING: SpringOptions = { stiffness = 380, damping = 30 }
 	local track: ContainerProps = {
 		role = "radiogroup",
@@ -120,9 +128,11 @@ return function(props: Props): Node
 			end,
 		relative = true,
 		bg = "$zeron.secondary.bg",
-		ui.show(
-			measured,
-			ui.div {
+		ui.presence(sizes, function(): Node
+			if not measured() then
+				return ui.div {}
+			end
+			return ui.div {
 				id = if props.id then `{props.id}-thumb` else nil,
 				absolute = true,
 				left = PAD,
@@ -141,7 +151,7 @@ return function(props: Props): Node
 					return x
 				end), SPRING),
 			}
-		),
+		end),
 		table.unpack(segments),
 	}
 	control.contain(track, { radius = TRACK_RADIUS, inset = "$zeron.space.hair" })

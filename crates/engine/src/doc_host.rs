@@ -319,6 +319,36 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Whether the chat has moved on from `turn_id`, the last message `entry` was sent after: someone
+/// has written since. A prompt sent before `entry` that only landed after it isn't moving on, and
+/// neither is the agent's own reply; a Stop sent after both still stops what they started.
+fn turn_is_past(
+    turn_id: &str,
+    entry: &SessionCommandEntry,
+    commands: &[SessionCommandEntry],
+    messages: &[Arc<SessionMessageEntry>],
+) -> bool {
+    let Some(at) = messages.iter().position(|m| m.id == turn_id) else {
+        return false;
+    };
+    let entry_at = commands.iter().position(|c| c.id == entry.id);
+    let sent_before = |message: &str| {
+        commands.iter().enumerate().any(|(i, c)| {
+            let id = match &c.payload {
+                SessionCommandPayload::Run { message_id, .. } => message_id,
+                SessionCommandPayload::Steer { message_id, .. } => {
+                    message_id.as_ref().unwrap_or(&c.id)
+                }
+                _ => return false,
+            };
+            id == message && entry_at.map_or(c.issued_at <= entry.issued_at, |at| i < at)
+        })
+    };
+    messages[at + 1..]
+        .iter()
+        .any(|m| m.role == MessageRole::User && !sent_before(&m.id))
+}
+
 fn command_transfers(entry: &SessionCommandEntry) -> Vec<crate::uploads::AttachmentTransfer> {
     let refs: Vec<String> = match &entry.payload {
         SessionCommandPayload::Run { request, .. } => request
@@ -5688,7 +5718,7 @@ impl DocHost {
         let commands = handle.doc.read_commands()?;
         let messages = handle.doc.read_entries_shared().unwrap_or_default();
         let current_turn_id = messages.last().map(|m| m.id.clone());
-        let turn_is_past = |turn_id: &str| messages.iter().any(|m| m.id == turn_id);
+        let turn_is_past = |turn_id: &str| turn_is_past(turn_id, &entry, &commands, &messages);
         let is_processed = |id: &str| self.inner.store.is_processed(id).unwrap_or(false);
         let disposition = evaluate_command(
             &entry,
@@ -6292,7 +6322,7 @@ impl DocHost {
             };
             let messages = handle.doc.read_entries_shared().unwrap_or_default();
             let current_turn_id = messages.last().map(|m| m.id.clone());
-            let turn_is_past = |turn_id: &str| messages.iter().any(|m| m.id == turn_id);
+            let turn_is_past = |turn_id: &str| turn_is_past(turn_id, &entry, &commands, &messages);
             let disposition = evaluate_command(
                 &entry,
                 &EvaluationContext {

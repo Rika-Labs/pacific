@@ -1232,7 +1232,7 @@
         "label": "Credit Pacific in commits",
         "terms": "co-author coauthor attribution bot commit message",
         "cloud": "Always on for Cloud",
-        "on": "Agents' commits add zeronsh[bot] as a co-author"
+        "on": "Agents' commits are yours, with Pacific as co-author and a link to the chat"
       },
       "keep_running": {
         "label": "Keep Pacific running after you quit",

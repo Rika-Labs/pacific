@@ -9,6 +9,7 @@ import type { Env } from "./env";
 import { SessionRoom } from "./session-room";
 import { previewRoute } from "./preview-route";
 import { modelListRoute } from "./model-list";
+import { openChatRoute } from "./open-chat";
 import { releaseRoute } from "./releases";
 import { PreviewRoom } from "./preview-room";
 import { DeviceRoom } from "./device-room";
@@ -85,6 +86,8 @@ const routeFetch = async (request: Request, env: Env, ctx: ExecutionContext, url
         }
       });
     }
+    const openChat = openChatRoute(request, url);
+    if (openChat) return openChat;
     const release = await releaseRoute(request, env, url);
     if (release) return release;
     const modelList = await modelListRoute(request, env, url);

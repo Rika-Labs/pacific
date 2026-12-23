@@ -333,7 +333,7 @@ impl HarnessRegistry {
             environment.prepare(harness, chat_id, request).await?;
         }
         if let Some(credit) = self.commit_credit.get() {
-            credit.apply(&mut request.env);
+            credit.apply(chat_id, &mut request.env);
         }
         if let Some(publisher) = self.catalog_publisher.get() {
             publisher.prepared(harness, &request.env);
@@ -2122,11 +2122,10 @@ mod gate_tests {
         )
         .unwrap();
         let registry = HarnessRegistry::new();
-        let credit = Arc::new(crate::commit_credit::CommitCredit::open(data.path(), false));
-        credit.set(true).unwrap();
+        let credit = Arc::new(crate::commit_credit::CommitCredit::open(data.path(), false).linking("w1".into()));
         registry.set_commit_credit(credit.clone());
         registry
-            .prepare_run(HarnessId::ClaudeCode, None, &mut request)
+            .prepare_run(HarnessId::ClaudeCode, Some("c1"), &mut request)
             .await
             .unwrap();
         let hooks = data.path().join("git-hooks");
@@ -2139,6 +2138,10 @@ mod gate_tests {
             Some(hooks.to_string_lossy().as_ref())
         );
         assert!(hooks.join("commit-msg").exists());
+        assert_eq!(
+            request.env.get(crate::commit_credit::SESSION_ENV).map(String::as_str),
+            Some("https://pacific.rikalabs.sh/open/chat/c1?workspace=w1")
+        );
 
         credit.set(false).unwrap();
         request.env.clear();

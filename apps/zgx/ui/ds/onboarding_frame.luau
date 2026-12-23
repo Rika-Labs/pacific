@@ -244,9 +244,8 @@ local ScrollStep = ui.component(function(props: ScrollStepProps): Node
 			return
 		end
 		placed = true
-		for _, a in runs :: { any } do
-			a:seek(0.01)
-		end
+		local big = (runs :: { any })[1]
+		big:seek(0.01)
 		settled:set(was.settled == true)
 	end
 	local function mounted(key: string): (el: Element) -> ()
@@ -276,9 +275,8 @@ local ScrollStep = ui.component(function(props: ScrollStepProps): Node
 			})
 			runs = { big, small }
 			ui.after(60, function()
-				for _, a in { big, small } do
-					a:seek(0.01)
-				end
+				-- The small title rests at its own opacity of 0: sought too, it'd be left a hair above.
+				big:seek(0.01)
 				ui.after(0, function()
 					settled:set(true)
 				end)
@@ -325,6 +323,7 @@ local ScrollStep = ui.component(function(props: ScrollStepProps): Node
 					at_top()
 				end,
 				opacity = 0,
+				y = 4,
 				invisible = function(): boolean
 					return not settled:get()
 				end,

@@ -29,7 +29,7 @@ describe("status", () => {
     const github = {
       access: "ghu_SECRETSECRETSECRET_gh",
       refresh: "ghr_SECRETSECRETSECRET_gh",
-      installation: "ghs_SECRETSECRETSECRET_inst"
+      installation: "ghu_SECRETSECRETSECRET_inst"
     };
     const deviceCode = "dc_SECRETSECRETSECRET_flow";
     const claude = {
@@ -47,7 +47,7 @@ describe("status", () => {
       [GITHUB_USER_URL]: () => json({ login: "octocat" }),
       "https://api.github.com/user/installations?per_page=100": () =>
         json({ installations: [{ id: 9, account: { login: "octocat" }, suspended_at: null }] }),
-      "https://api.github.com/app/installations/9/access_tokens": () =>
+      "https://api.github.com/applications/Iv1.testclient/token/scoped": () =>
         json({ token: github.installation, expires_at: new Date(Date.now() + 60 * 60_000).toISOString() }, 201)
     });
 

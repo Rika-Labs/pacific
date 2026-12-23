@@ -982,6 +982,16 @@ impl Engine {
         });
 
         let preview_org = profile.org_id().to_string();
+        let commit_workspace = match profile.scope() {
+            WorkspaceScope::Local => {
+                let device = load_or_create_device_id(profile.device_root())?;
+                zeron_notify::links::workspace_locator_of("Local", &format!("device:{device}"))
+            }
+            scope => zeron_notify::links::workspace_locator_of(
+                if scope == WorkspaceScope::Synced { "Synced" } else { "Development" },
+                &format!("user:{}:org:{}", profile.user_id(), profile.org_id()),
+            ),
+        };
         let device_root = profile.device_root().to_path_buf();
         let registry = Arc::new(default_registry());
         if auth.runner_identity().is_some() {
@@ -1004,10 +1014,10 @@ impl Engine {
         };
         core.set_auth(auth.clone());
         core.registry
-            .set_commit_credit(Arc::new(commit_credit::CommitCredit::open(
-                &config.data_dir,
-                runner::is_cloud_platform(),
-            )));
+            .set_commit_credit(Arc::new(
+                commit_credit::CommitCredit::open(&config.data_dir, runner::is_cloud_platform())
+                    .linking(commit_workspace),
+            ));
         if let Some(identity) = auth.runner_identity() {
             if runner::is_cloud_platform()
                 && let Some((dir, (major, minor, patch))) = zeron_harness::newest_node_dir()

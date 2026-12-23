@@ -50,6 +50,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             showRoot(animated: false)
         }
         window.makeKeyAndVisible()
+        openChat(in: connectionOptions.urlContexts)
         if !args.contains("-lab") { shellShown() }
 
         #if DEBUG
@@ -160,7 +161,17 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
     }
 
+    /// `pacific://open/chat/{id}`: what a commit's link opens. The first shell to show opens it.
+    private func openChat(in contexts: Set<UIOpenURLContext>) {
+        for url in contexts.map(\.url) where url.scheme == "pacific" && url.host == "open" {
+            let parts = url.pathComponents
+            guard parts.count == 3, parts[1] == "chat" else { continue }
+            PushNotifications.shared.open(parts[2])
+        }
+    }
+
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+        openChat(in: URLContexts)
         guard URLContexts.contains(where: { $0.url.scheme == "pacific" && $0.url.host == "voice" }),
               app.voice.live, let root = window?.rootViewController
         else { return }

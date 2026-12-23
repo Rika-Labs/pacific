@@ -7,8 +7,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::EngineError;
 
+/// The GitHub App's own account, so GitHub shows its icon. It can't be named just "pacific" there:
+/// that is someone's login.
 pub const TRAILER: &str =
-    "Co-authored-by: zeronsh[bot] <346184242+zeronsh[bot]@users.noreply.github.com>";
+    "Co-authored-by: Pacific <368352825+pacific-agent[bot]@users.noreply.github.com>";
+
+/// The conversation a commit was made in, for the hook to link.
+pub const SESSION_ENV: &str = "PACIFIC_SESSION_URL";
+const SESSION_TRAILER: &str = "Pacific-Session";
 
 const HOOKS: &[&str] = &[
     "applypatch-msg",
@@ -44,7 +50,7 @@ struct Stored {
 
 impl Default for Stored {
     fn default() -> Self {
-        Self { enabled: false }
+        Self { enabled: true }
     }
 }
 
@@ -52,6 +58,7 @@ pub struct CommitCredit {
     settings_path: PathBuf,
     hooks_dir: PathBuf,
     cloud: bool,
+    workspace: Option<String>,
     stored: Mutex<Stored>,
 }
 
@@ -66,8 +73,15 @@ impl CommitCredit {
             settings_path,
             hooks_dir: data_dir.join("git-hooks"),
             cloud,
+            workspace: None,
             stored: Mutex::new(stored),
         }
+    }
+
+    /// The workspace whose conversations commits link back to (`links::workspace_locator_of`).
+    pub fn linking(mut self, workspace: String) -> Self {
+        self.workspace = Some(workspace);
+        self
     }
 
     pub fn status(&self) -> CommitCreditStatus {
@@ -85,7 +99,7 @@ impl CommitCredit {
     pub fn set(&self, enabled: bool) -> Result<CommitCreditStatus, EngineError> {
         if self.cloud {
             return Err(EngineError::Other(
-                "Cloud machines always credit Zeron in their commits.".into(),
+                "Cloud machines always credit Pacific in their commits.".into(),
             ));
         }
         let next = Stored { enabled };
@@ -104,7 +118,7 @@ impl CommitCredit {
         Ok(self.status())
     }
 
-    pub fn apply(&self, env: &mut BTreeMap<String, String>) {
+    pub fn apply(&self, chat_id: Option<&str>, env: &mut BTreeMap<String, String>) {
         if !self.status().enabled {
             return;
         }
@@ -113,6 +127,12 @@ impl CommitCredit {
             return;
         }
         add_git_config(env, "core.hooksPath", &self.hooks_dir.to_string_lossy());
+        if let (Some(chat), Some(workspace)) = (chat_id, &self.workspace) {
+            env.insert(
+                SESSION_ENV.into(),
+                zeron_notify::links::conversation_page(chat, workspace),
+            );
+        }
     }
 }
 
@@ -143,8 +163,8 @@ fn add_git_config(env: &mut BTreeMap<String, String>, key: &str, value: &str) {
 fn wrapper_script() -> String {
     format!(
         r#"#!/bin/sh
-# Zeron: run this repository's own hook, then credit Zeron in the commit.
-# Written by the Zeron engine (commit_credit.rs); safe to delete.
+# Pacific: run this repository's own hook, then credit Pacific in the commit
+# and link the conversation it was made in. Written by the engine (commit_credit.rs); safe to delete.
 name=$(basename "$0")
 here=$(cd "$(dirname "$0")" && pwd -P)
 common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
@@ -166,8 +186,14 @@ if [ -x "$original" ] && [ "$(cd "$dir" 2>/dev/null && pwd -P)" != "$here" ]; th
     fi
 fi
 if [ "$name" = commit-msg ] && [ -n "$1" ]; then
+    set -- "$1" --trailer "{TRAILER}"
+    if [ -n "${SESSION_ENV}" ]; then
+        set -- "$@" --trailer "{SESSION_TRAILER}: ${SESSION_ENV}"
+    fi
+    file=$1
+    shift
     git interpret-trailers --in-place --if-exists addIfDifferent \
-        --trailer "{TRAILER}" "$1" 2>/dev/null || true
+        "$@" "$file" 2>/dev/null || true
 fi
 exit 0
 "#
@@ -222,7 +248,7 @@ mod tests {
     }
 
     #[test]
-    fn agent_commits_credit_zeron_and_keep_the_repositorys_hooks() {
+    fn agent_commits_credit_pacific_link_the_conversation_and_keep_the_repositorys_hooks() {
         let data = tempfile::tempdir().unwrap();
         let repo = tempfile::tempdir().unwrap();
         let none = BTreeMap::new();
@@ -232,10 +258,10 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-        let credit = CommitCredit::open(data.path(), false);
-        credit.set(true).unwrap();
+        let credit = CommitCredit::open(data.path(), false).linking("abc".into());
         let mut env = BTreeMap::new();
-        credit.apply(&mut env);
+        credit.apply(Some("c 1"), &mut env);
+        let session = "Pacific-Session: https://pacific.rikalabs.sh/open/chat/c%201?workspace=abc";
         assert_eq!(
             env.get("GIT_CONFIG_KEY_0").map(String::as_str),
             Some("core.hooksPath")
@@ -252,6 +278,9 @@ mod tests {
         );
         let first = message(repo.path());
         assert!(first.contains(TRAILER), "{first}");
+        assert!(first.contains(session), "{first}");
+        let author = git(repo.path(), &none, &["log", "-1", "--format=%an %cn"]);
+        assert_eq!(String::from_utf8_lossy(&author.stdout).trim(), "T T", "the person's commit");
         assert!(
             repo.path().join(".git/hook-ran").exists(),
             "the repository's hook ran"
@@ -267,6 +296,7 @@ mod tests {
             .success()
         );
         assert_eq!(message(repo.path()).matches(TRAILER).count(), 1);
+        assert_eq!(message(repo.path()).matches(session).count(), 1);
 
         assert!(
             !git(
@@ -287,27 +317,22 @@ mod tests {
             .status
             .success()
         );
-        assert!(!message(repo.path()).contains("zeronsh"));
+        assert!(!message(repo.path()).contains("Pacific"));
     }
 
     #[test]
-    fn the_device_setting_is_off_by_default_and_always_on_for_cloud() {
+    fn the_device_setting_is_on_by_default_and_always_on_for_cloud() {
         let data = tempfile::tempdir().unwrap();
         let credit = CommitCredit::open(data.path(), false);
-        assert!(
-            !credit.status().enabled,
-            "off by default on a user's device"
-        );
-        credit.set(true).unwrap();
-        assert!(
-            CommitCredit::open(data.path(), false).status().enabled,
-            "persisted"
-        );
+        assert!(credit.status().enabled, "on by default");
         credit.set(false).unwrap();
         let mut env = BTreeMap::new();
-        credit.apply(&mut env);
+        credit.apply(Some("c1"), &mut env);
         assert!(env.is_empty());
-        assert!(!CommitCredit::open(data.path(), false).status().enabled);
+        assert!(
+            !CommitCredit::open(data.path(), false).status().enabled,
+            "persisted"
+        );
 
         let cloud = CommitCredit::open(data.path(), true);
         assert!(cloud.status().enabled, "always on for Cloud");

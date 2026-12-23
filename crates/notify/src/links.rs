@@ -20,10 +20,20 @@ pub fn conversation_link(chat_id: &str, workspace: &str) -> String {
     )
 }
 
+/// Where a conversation opens from anywhere, a commit on GitHub say, which only links `https`: a
+/// page that hands `conversation_link` to the app.
+pub fn conversation_page(chat_id: &str, workspace: &str) -> String {
+    format!(
+        "https://pacific.rikalabs.sh/open/chat/{}?workspace={}",
+        encode_component(chat_id),
+        encode_component(workspace)
+    )
+}
+
 pub fn parse_conversation_link(url: &str) -> Result<ConversationDeepLink, &'static str> {
     let rest = url
         .strip_prefix("pacific://open/chat/")
-        .ok_or("not a Zeron conversation link")?;
+        .ok_or("not a Pacific conversation link")?;
     let (chat_id, query) = rest.split_once('?').ok_or("missing workspace locator")?;
     if chat_id.is_empty() || chat_id.contains('/') {
         return Err("invalid conversation id");

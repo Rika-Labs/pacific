@@ -1,2 +1,4 @@
 [env]
 TRANSCRIBE_CMAKE_ARGS = "-DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON"
+# Debug builds' futures are large: `device_routing` runs past a test thread's usual 2 MB.
+RUST_MIN_STACK = "8388608"

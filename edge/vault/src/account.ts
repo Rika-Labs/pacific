@@ -27,14 +27,13 @@ import { codexEmail } from "./providers/codex";
 import { fetchGithubLogin, parseGithubToken, pollDeviceFlow, startDeviceFlow } from "./providers/github";
 import {
   accountId,
-  appJwt,
   findInstallation,
   installUrl,
   manageInstallationUrl,
-  mintInstallationToken,
   repoAccess,
   revokeInstallationToken,
   revokeUserToken,
+  scopeUserToken,
   type Revocation
 } from "./providers/github-app";
 import {
@@ -200,8 +199,10 @@ export const keyNameRefusal = (name: string | undefined, secret: unknown): strin
 };
 
 const flowAad = (userId: string, flowId: string): string => `${userId}|github|flow:${flowId}`;
-const repoTokenKey = (installationId: number, repo: string, readOnly: boolean): string =>
-  `${installationId}:${repo.toLowerCase()}:${readOnly ? "read" : "write"}`;
+/** Tokens narrowed from a person's own; a row without it is an installation token kept before those. */
+const USER_TOKEN_KEY = "user:";
+const repoTokenKey = (installationId: number, repo: string, readOnly: boolean, generation: number): string =>
+  `${USER_TOKEN_KEY}${generation}:${installationId}:${repo.toLowerCase()}:${readOnly ? "read" : "write"}`;
 const mintedTokenAad = (userId: string, id: string): string => `${userId}|github|installation-token:${id}`;
 
 type RevocationRow = {
@@ -216,7 +217,7 @@ type RevocationRow = {
 };
 
 const notInstalled = (owner: string, slug: string | undefined, targetId?: number): string =>
-  `github_app_not_installed: The Zeron GitHub App isn't installed on ${owner}, or no GitHub account you connected can reach it` +
+  `github_app_not_installed: The Pacific GitHub App isn't installed on ${owner}, or no GitHub account you connected can reach it` +
   (slug ? ` — install it at ${installUrl(slug, targetId)}` : "") +
   ", or connect the account that can in Settings → Cloud";
 
@@ -905,7 +906,7 @@ export class VaultAccount extends DurableObject<Env> {
     if (dead.length > 0) {
       return fail("needs_reconnect", needsReconnecting(dead.flatMap((row) => row.account ?? []).join(", ") || undefined));
     }
-    if (noRepo) return fail("not_found", `No GitHub account you connected can reach ${repo} through the Zeron app.`);
+    if (noRepo) return fail("not_found", `No GitHub account you connected can reach ${repo} through the Pacific app.`);
     if (notInstalledToken !== undefined) return fail("not_found", await this.notInstalledMessage(repo, notInstalledToken));
     return refused ?? fail("not_found", "no github credential");
   }
@@ -968,12 +969,12 @@ export class VaultAccount extends DurableObject<Env> {
 
   private async mintRepoGrant(probe: RepoProbe & { kind: "reach" }, repo: string): Promise<VaultResult<Grant>> {
     const clientId = this.env.GITHUB_APP_CLIENT_ID;
-    const pem = this.env.GITHUB_APP_PRIVATE_KEY;
-    if (!clientId || !pem) return fail("unavailable", "GitHub App installation tokens are not configured");
+    const clientSecret = this.env.GITHUB_APP_CLIENT_SECRET;
+    if (!clientId || !clientSecret) return fail("unavailable", "GitHub App credentials are not configured");
     const owner = repo.slice(0, repo.indexOf("/"));
     const { generation, material, installation: found } = probe;
     const readOnly = !probe.push;
-    const key = repoTokenKey(found.id, repo, readOnly);
+    const key = repoTokenKey(found.id, repo, readOnly, generation);
     const account = probe.account ?? material.account;
     const grant = (token: string, expiresAt: number): VaultResult<Grant> =>
       ok({
@@ -988,15 +989,13 @@ export class VaultAccount extends DurableObject<Env> {
     const cached = await this.cachedRepoToken(key, probe.login);
     if (cached) return grant(cached.token, cached.expiresAt);
 
-    let jwt: string;
-    try {
-      jwt = await appJwt(clientId, pem, Date.now());
-    } catch (error) {
-      console.error(JSON.stringify({ event: "vault.github.app_key", message: errorMessage(error) }));
-      return fail("unavailable", "the GitHub App private key is unusable");
-    }
     const name = repo.slice(repo.indexOf("/") + 1);
-    const minted = await mintInstallationToken(jwt, found.id, { repository: name, readOnly }, this.fetchFn);
+    const minted = await scopeUserToken(
+      { clientId, clientSecret },
+      material.accessToken,
+      { owner, repository: name, readOnly },
+      this.fetchFn
+    );
     switch (minted.kind) {
       case "gone":
         this.sql.exec("DELETE FROM github_tokens WHERE installation_id = ?", found.id);
@@ -1005,10 +1004,12 @@ export class VaultAccount extends DurableObject<Env> {
         console.error(JSON.stringify({ event: "vault.github.app_rejected", reason: minted.reason }));
         return fail("unavailable", `GitHub refused the App's credentials (${minted.reason})`);
       case "failed":
-        return fail("upstream", `GitHub installation token failed: ${minted.reason}`);
+        return fail("upstream", `GitHub repository token failed: ${minted.reason}`);
       case "ok":
         break;
     }
+    // Never past the token it came from: refreshing that one can end this one.
+    const expiresAt = Math.min(minted.expiresAt ?? Number.POSITIVE_INFINITY, material.expiresAt);
     const id = randomId(12);
     const envelope = await sealJson(await this.keyring(), minted.token, mintedTokenAad(this.userId, id));
     this.sql.exec("DELETE FROM github_tokens WHERE expires_at <= ?", Date.now());
@@ -1019,7 +1020,7 @@ export class VaultAccount extends DurableObject<Env> {
       probe.login,
       found.id,
       envelope,
-      minted.expiresAt
+      expiresAt
     );
     if (!this.rows().some((row) => loginKey(row) === probe.login)) {
       this.queueMintedRevocations(probe.login);
@@ -1027,11 +1028,11 @@ export class VaultAccount extends DurableObject<Env> {
       return fail("needs_reconnect", wasDisconnected(account));
     }
     await this.audit({
-      event: "github_installation_token",
+      event: "github_repo_token",
       provider: "github",
       detail: `installation ${found.id} · ${repo}${readOnly ? " (read-only)" : ""} · ${account ?? "unknown login"}`
     });
-    return grant(minted.token, minted.expiresAt);
+    return grant(minted.token, expiresAt);
   }
 
   private async notInstalledMessage(repo: string, accessToken: string): Promise<string> {
@@ -1177,8 +1178,8 @@ export class VaultAccount extends DurableObject<Env> {
   private queueMintedRevocations(login: string): void {
     const now = Date.now();
     const minted = this.sql
-      .exec<{ id: string; envelope: string; expires_at: number }>(
-        "SELECT id, envelope, expires_at FROM github_tokens WHERE login = ? AND expires_at > ?",
+      .exec<{ id: string; key: string; envelope: string; expires_at: number }>(
+        "SELECT id, key, envelope, expires_at FROM github_tokens WHERE login = ? AND expires_at > ?",
         login,
         now
       )
@@ -1186,8 +1187,9 @@ export class VaultAccount extends DurableObject<Env> {
     for (const token of minted) {
       this.sql.exec(
         `INSERT INTO github_revocations (id, kind, envelope, aad, login, give_up_at, attempts, next_at)
-         VALUES (?, 'installation', ?, ?, ?, ?, 0, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, 0, ?)`,
         token.id,
+        token.key.startsWith(USER_TOKEN_KEY) ? "scoped" : "installation",
         token.envelope,
         mintedTokenAad(this.userId, token.id),
         login,
@@ -1248,12 +1250,15 @@ export class VaultAccount extends DurableObject<Env> {
       const token = (await openJson<string>(keyring, row.envelope, row.aad)).value;
       return revokeInstallationToken(token, this.fetchFn);
     }
-    const secret = (await openJson<{ accessToken?: unknown }>(keyring, row.envelope, row.aad)).value;
+    const accessToken =
+      row.kind === "scoped"
+        ? (await openJson<string>(keyring, row.envelope, row.aad)).value
+        : (await openJson<{ accessToken?: unknown }>(keyring, row.envelope, row.aad)).value?.accessToken;
     const clientId = this.env.GITHUB_APP_CLIENT_ID;
     const clientSecret = this.env.GITHUB_APP_CLIENT_SECRET;
-    if (typeof secret?.accessToken !== "string") return "gone";
+    if (typeof accessToken !== "string") return "gone";
     if (!clientId || !clientSecret) return "retry";
-    return revokeUserToken(clientId, clientSecret, secret.accessToken, this.fetchFn);
+    return revokeUserToken(clientId, clientSecret, accessToken, this.fetchFn);
   }
 
   private installationViews(): GithubInstallationView[] {

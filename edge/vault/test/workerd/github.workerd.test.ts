@@ -39,8 +39,8 @@ const INSTALLATIONS = "https://api.github.com/user/installations?per_page=100";
 
 const installedOn = (login: string) => ({
   [INSTALLATIONS]: () => json({ installations: [{ id: 1, account: { login }, suspended_at: null }] }),
-  "https://api.github.com/app/installations/1/access_tokens": () =>
-    json({ token: "ghs_installation", expires_at: new Date(Date.now() + 60 * 60_000).toISOString() }, 201)
+  "https://api.github.com/applications/Iv1.testclient/token/scoped": () =>
+    json({ token: "ghu_scoped", expires_at: new Date(Date.now() + 60 * 60_000).toISOString() }, 201)
 });
 
 describe("github device flow", () => {
@@ -136,7 +136,7 @@ describe("github device flow", () => {
     expect(value(await vault().githubDevicePoll(caller, start.flowId)).state).toBe("connected");
 
     const grant = value(await vault().grant(caller, await signedGrant(device, userId, "github", undefined, "octocat/app")));
-    expect(grant).toMatchObject({ accessToken: "ghs_installation", generation: 2, account: "octocat" });
+    expect(grant).toMatchObject({ accessToken: "ghu_scoped", generation: 2, account: "octocat" });
     const lookup = upstream.calls.find((call) => call.url === INSTALLATIONS)!;
     expect(new Headers(lookup.init?.headers).get("authorization")).toBe("Bearer ghu_refreshed");
     const refreshCall = upstream.calls.filter((call) => call.url === GITHUB_TOKEN_URL)[1]!;
@@ -159,7 +159,7 @@ describe("github device flow", () => {
     const start = value(await vault().githubDeviceStart(caller, [device.deviceId]));
     value(await vault().githubDevicePoll(caller, start.flowId));
     const grant = value(await vault().grant(caller, await signedGrant(device, userId, "github", undefined, "octocat/app")));
-    expect(grant.accessToken).toBe("ghs_installation");
+    expect(grant.accessToken).toBe("ghu_scoped");
     expect(upstream.count(GITHUB_TOKEN_URL)).toBe(1);
     const lookup = upstream.calls.find((call) => call.url === INSTALLATIONS)!;
     expect(new Headers(lookup.init?.headers).get("authorization")).toBe("Bearer gho_forever");

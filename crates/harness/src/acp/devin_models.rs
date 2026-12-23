@@ -691,7 +691,7 @@ mod tests {
         .unwrap();
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
         let result = super::Catalog::default()
-            .refresh(&executable, std::time::Duration::from_millis(500))
+            .refresh(&executable, std::time::Duration::from_secs(3))
             .await;
         assert!(result.unwrap_err().to_string().contains("timed out"));
         let pid: i32 = std::fs::read_to_string(temp.path().join("pid"))

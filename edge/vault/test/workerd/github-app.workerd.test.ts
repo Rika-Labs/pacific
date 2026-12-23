@@ -1,7 +1,6 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fromBase64, fromBase64Url, fromUtf8, utf8 } from "../../src/encoding";
 import { accountStub } from "../../src/names";
 import {
   connectGithub,
@@ -21,6 +20,8 @@ const API = "https://api.github.com";
 const INSTALLATIONS = `${API}/user/installations?per_page=100`;
 const USER_TOKEN = "ghu_user_SECRET_token_0001";
 const mintUrl = (id: number) => `${API}/app/installations/${id}/access_tokens`;
+const SCOPED = `${API}/applications/Iv1.testclient/token/scoped`;
+const BASIC = `Basic ${btoa("Iv1.testclient:test-client-secret")}`;
 const HOUR = 60 * 60_000;
 
 const installation = (id: number, login: string, extra: Record<string, unknown> = {}) => ({
@@ -34,23 +35,6 @@ const minted = (token: string, expiresAt = Date.now() + HOUR) =>
   json({ token, expires_at: new Date(expiresAt).toISOString(), permissions: { contents: "write" } }, 201);
 
 const bearer = (call: UpstreamCall) => new Headers(call.init?.headers).get("authorization")?.replace(/^Bearer /, "");
-
-const verifyAppJwt = async (jwt: string): Promise<Record<string, number | string>> => {
-  const [header, claims, signature] = jwt.split(".");
-  const spki = fromBase64(env.TEST_GITHUB_APP_PUBLIC_KEY.replace(/-----[A-Z ]+-----/g, "").replace(/\s+/g, ""));
-  const key = await crypto.subtle.importKey("spki", spki, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, [
-    "verify"
-  ]);
-  const valid = await crypto.subtle.verify(
-    "RSASSA-PKCS1-v1_5",
-    key,
-    fromBase64Url(signature!),
-    utf8(`${header}.${claims}`)
-  );
-  expect(valid).toBe(true);
-  expect(JSON.parse(fromUtf8(fromBase64Url(header!)))).toEqual({ alg: "RS256", typ: "JWT" });
-  return JSON.parse(fromUtf8(fromBase64Url(claims!)));
-};
 
 const tokenRows = (userId: string) =>
   runInDurableObject(accountStub(env, userId, "github"), (_instance, state) =>
@@ -68,50 +52,48 @@ const connected = async (routes: Parameters<typeof mockUpstream>[0]) => {
   return { ...ctx, upstream, grant };
 };
 
-describe("github installation grants", () => {
-  it("mint an App installation token for the repository's owner; the user token never leaves", async () => {
+describe("github repository grants", () => {
+  it("narrow the person's token to the one repository, so its work is theirs; their own token never leaves", async () => {
     const { upstream, grant } = await connected({
       [INSTALLATIONS]: () => json({ installations: [installation(11, "octo-org"), installation(12, "octocat")] }),
-      [mintUrl(11)]: () => minted("ghs_install_eleven")
+      [SCOPED]: () => minted("ghu_scoped_eleven")
     });
     const before = Date.now();
     const result = value(await grant("Octo-Org/app"));
-    expect(result).toMatchObject({ provider: "github", accessToken: "ghs_install_eleven", account: "octocat", generation: 1 });
+    expect(result).toMatchObject({ provider: "github", accessToken: "ghu_scoped_eleven", account: "octocat", generation: 1 });
     expect(result.expiresAt).toBeGreaterThan(before + HOUR - 60_000);
     expect(JSON.stringify(result)).not.toContain(USER_TOKEN);
 
     const lookup = upstream.calls.find((call) => call.url === INSTALLATIONS)!;
     expect(bearer(lookup)).toBe(USER_TOKEN);
-    const mint = upstream.calls.find((call) => call.url === mintUrl(11))!;
+    const mint = upstream.calls.find((call) => call.url === SCOPED)!;
     expect(mint.init?.method).toBe("POST");
-    const claims = await verifyAppJwt(bearer(mint)!);
-    expect(claims.iss).toBe("Iv1.testclient");
-    expect(Number(claims.exp) - Number(claims.iat)).toBeLessThanOrEqual(600);
-    expect(Number(claims.iat)).toBeLessThanOrEqual(Math.floor(Date.now() / 1000));
-    expect(upstream.count(mintUrl(12))).toBe(0);
+    expect(new Headers(mint.init?.headers).get("authorization")).toBe(BASIC);
+    expect(JSON.parse(mint.body)).toEqual({ access_token: USER_TOKEN, target: "Octo-Org", repositories: ["app"] });
+    expect(upstream.calls.some((call) => call.url.includes("/access_tokens"))).toBe(false);
   });
 
   it("reuse a sealed token until 15 minutes before it expires, re-checking access every time", async () => {
     let mints = 0;
     const { userId, upstream, grant } = await connected({
       [INSTALLATIONS]: () => json({ installations: [installation(21, "octocat", { account: { login: "octocat" } })] }),
-      [mintUrl(21)]: () => minted(`ghs_install_${++mints}`)
+      [SCOPED]: () => minted(`ghu_scoped_${++mints}`)
     });
-    expect(value(await grant("octocat/one")).accessToken).toBe("ghs_install_1");
-    expect(value(await grant("octocat/one")).accessToken).toBe("ghs_install_1");
+    expect(value(await grant("octocat/one")).accessToken).toBe("ghu_scoped_1");
+    expect(value(await grant("octocat/one")).accessToken).toBe("ghu_scoped_1");
     expect(mints).toBe(1);
     expect(upstream.count(INSTALLATIONS)).toBe(2);
-    expect(value(await grant("octocat/two")).accessToken).toBe("ghs_install_2");
+    expect(value(await grant("octocat/two")).accessToken).toBe("ghu_scoped_2");
     expect(mints).toBe(2);
     const rows = await tokenRows(userId);
-    expect(rows.map((r) => r.key).sort()).toEqual(["21:octocat/one:write", "21:octocat/two:write"]);
-    expect(rows.every((r) => r.installation_id === 21 && !r.envelope.includes("ghs_install_"))).toBe(true);
+    expect(rows.map((r) => r.key).sort()).toEqual(["user:1:21:octocat/one:write", "user:1:21:octocat/two:write"]);
+    expect(rows.every((r) => r.installation_id === 21 && !r.envelope.includes("ghu_scoped_"))).toBe(true);
     expect(rows.every((r) => r.login === "login:octocat")).toBe(true);
 
     await runInDurableObject(accountStub(env, userId, "github"), (_instance, state) => {
       state.storage.sql.exec("UPDATE github_tokens SET expires_at = ?", Date.now() + 10 * 60_000);
     });
-    expect(value(await grant("octocat/one")).accessToken).toBe("ghs_install_3");
+    expect(value(await grant("octocat/one")).accessToken).toBe("ghu_scoped_3");
     expect(mints).toBe(3);
   });
 
@@ -119,15 +101,15 @@ describe("github installation grants", () => {
     let mints = 0;
     const { upstream, grant } = await connected({
       [INSTALLATIONS]: () => json({ installations: [installation(41, "octo-org")] }),
-      [mintUrl(41)]: () => minted(`ghs_scoped_${++mints}`),
+      [SCOPED]: () => minted(`ghu_scoped_${++mints}`),
       [`${API}/repos/octo-org/readable`]: () => json({ permissions: { pull: true, push: false } }),
       [`${API}/repos/octo-org/hidden`]: () => json({ message: "Not Found" }, 404)
     });
     value(await grant("octo-org/writable"));
     value(await grant("octo-org/readable"));
-    const bodies = upstream.calls.filter((call) => call.url === mintUrl(41)).map((call) => JSON.parse(call.body));
-    expect(bodies[0]).toEqual({ repositories: ["writable"] });
-    expect(bodies[1]).toEqual({ repositories: ["readable"], permissions: { contents: "read", metadata: "read", pull_requests: "read" } });
+    const bodies = upstream.calls.filter((call) => call.url === SCOPED).map((call) => JSON.parse(call.body));
+    expect(bodies[0]).toEqual({ access_token: USER_TOKEN, target: "octo-org", repositories: ["writable"] });
+    expect(bodies[1]).toEqual({ access_token: USER_TOKEN, target: "octo-org", repositories: ["readable"], permissions: { contents: "read", metadata: "read", pull_requests: "read" } });
     expect(bearer(upstream.calls.find((call) => call.url === `${API}/repos/octo-org/readable`)!)).toBe(USER_TOKEN);
 
     const hidden = await grant("octo-org/hidden");
@@ -146,7 +128,7 @@ describe("github installation grants", () => {
       expect(!result.ok && result.message).toContain("github_app_not_installed");
       expect(!result.ok && result.message).toContain("https://github.com/apps/zeron-test/installations/new");
     }
-    expect(upstream.calls.some((call) => call.url.includes("/access_tokens"))).toBe(false);
+    expect(upstream.calls.some((call) => call.url === SCOPED)).toBe(false);
   });
 
   it("need a well-formed repository, checked before the device's ts is spent", async () => {
@@ -175,7 +157,7 @@ describe("github installation grants", () => {
     let mintStatus = 404;
     const { caller, grant } = await connected({
       [INSTALLATIONS]: () => json({ installations: [installation(41, "octocat")] }),
-      [mintUrl(41)]: () => json({ message: "nope" }, mintStatus)
+      [SCOPED]: () => json({ message: "nope" }, mintStatus)
     });
     expect(await grant("octocat/app")).toMatchObject({ ok: false, error: "not_found" });
     mintStatus = 401;
@@ -186,24 +168,20 @@ describe("github installation grants", () => {
     expect(status.connections.find((c) => c.provider === "github")?.status).toBe("connected");
   });
 
-  it("disconnecting GitHub revokes the installation tokens and the user token", async () => {
+  it("disconnecting GitHub revokes the repository tokens and the user token", async () => {
     const { userId, caller, grant, upstream } = await connected({
       [INSTALLATIONS]: () => json({ installations: [installation(51, "octocat")] }),
-      [mintUrl(51)]: () => minted("ghs_install_51"),
-      [`${API}/installation/token`]: () => new Response(null, { status: 204 }),
+      [SCOPED]: () => minted("ghu_scoped_51"),
       [`${API}/applications/Iv1.testclient/token`]: () => new Response(null, { status: 204 })
     });
     value(await grant("octocat/app"));
     expect(await tokenRows(userId)).toHaveLength(1);
     value(await vault().disconnect(caller, "github"));
     expect(await tokenRows(userId)).toHaveLength(0);
-    const installationRevoke = upstream.calls.find((call) => call.url === `${API}/installation/token`)!;
-    expect(installationRevoke.init?.method).toBe("DELETE");
-    expect(bearer(installationRevoke)).toBe("ghs_install_51");
-    const userRevoke = upstream.calls.find((call) => call.url === `${API}/applications/Iv1.testclient/token`)!;
-    expect(userRevoke.init?.method).toBe("DELETE");
-    expect(JSON.parse(userRevoke.body)).toEqual({ access_token: USER_TOKEN });
-    expect(new Headers(userRevoke.init?.headers).get("authorization")).toBe(`Basic ${btoa("Iv1.testclient:test-client-secret")}`);
+    const revokes = upstream.calls.filter((call) => call.url === `${API}/applications/Iv1.testclient/token`);
+    expect(revokes.every((call) => call.init?.method === "DELETE")).toBe(true);
+    expect(revokes.every((call) => new Headers(call.init?.headers).get("authorization") === BASIC)).toBe(true);
+    expect(revokes.map((call) => JSON.parse(call.body).access_token).sort()).toEqual(["ghu_scoped_51", USER_TOKEN].sort());
   });
 
   it("status carries the App's install link", async () => {

@@ -34,7 +34,7 @@ export type AuditEvent =
   | "refresh"
   | "refresh_failed"
   | "github_connect"
-  | "github_installation_token"
+  | "github_repo_token"
   | "github_revoke"
   | "conn_put"
   | "conn_update"

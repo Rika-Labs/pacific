@@ -524,7 +524,7 @@ async fn a_send_held_for_the_turn_end_runs_as_sent_without_a_ping() {
 }
 
 #[tokio::test]
-async fn stop_cancels_sends_held_for_the_stopped_turn() {
+async fn a_stop_keeps_a_held_send_in_the_queue_until_the_next_message() {
     let rig = rig_full(false, true);
     rig.core
         .sessions
@@ -559,11 +559,13 @@ async fn stop_cancels_sends_held_for_the_stopped_turn() {
         || {
             rig.ledger.kills.load(Ordering::SeqCst) == 1
                 && status(&rig.core) == Some(SessionStatus::Idle)
-                && queued(&rig).is_empty()
         },
-        "the stop to cancel the held send",
+        "the stop to settle",
     )
     .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(queued(&rig), ["held before the stop"], "the Stop doesn't send it on by itself");
+    assert_eq!(rig.ledger.prompts.lock().unwrap().len(), 1);
     rig.core
         .doc_host
         .queue_command(
@@ -574,29 +576,10 @@ async fn stop_cancels_sends_held_for_the_stopped_turn() {
             },
         )
         .unwrap();
-    wait_for(
-        || {
-            rig.ledger
-                .prompts
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|(p, _)| p == "after the stop")
-        },
-        "the next message to run",
-    )
-    .await;
-    settle(&rig, 2).await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(
-        !rig.ledger
-            .prompts
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(p, _)| p.contains("held before the stop")),
-        "a send held for the stopped turn ran after the Stop"
-    );
+    wait_for(|| queued(&rig).is_empty(), "the queue to go on").await;
+    settle(&rig, 3).await;
+    let prompts: Vec<_> = rig.ledger.prompts.lock().unwrap().iter().map(|(p, _)| p.clone()).collect();
+    assert_eq!(prompts, ["wait: first", "after the stop", "held before the stop"]);
     rig.core.sessions.shutdown().await;
 }
 

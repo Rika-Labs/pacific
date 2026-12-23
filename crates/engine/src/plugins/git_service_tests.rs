@@ -435,6 +435,20 @@ async fn changed_within(channel: &mut (impl futures::Stream<Item = Value> + Unpi
     out
 }
 
+/// A change that must be said: waits for it however busy the Mac or CI is, then for any said twice.
+async fn changed(channel: &mut (impl futures::Stream<Item = Value> + Unpin)) -> Vec<Value> {
+    use std::time::Duration;
+    let mut out = Vec::new();
+    for _ in 0..20 {
+        out.extend(changed_within(channel, Duration::from_millis(1000)).await);
+        if !out.is_empty() {
+            out.extend(changed_within(channel, Duration::from_millis(1000)).await);
+            break;
+        }
+    }
+    out
+}
+
 #[tokio::test]
 async fn a_watched_checkout_says_when_it_moves_and_never_for_its_own_reads() {
     use std::time::Duration;
@@ -464,7 +478,7 @@ async fn a_watched_checkout_says_when_it_moves_and_never_for_its_own_reads() {
 
     write(&repo, "src/a.rs", "fn a() { 1 }\n");
     write(&repo, "src/b.rs", "fn b() {}\n");
-    let said = changed_within(&mut channel, Duration::from_millis(1500)).await;
+    let said = changed(&mut channel).await;
     assert_eq!(said, vec![json!([here])], "{said:?}");
 
     for i in 0..2 {
@@ -474,10 +488,10 @@ async fn a_watched_checkout_says_when_it_moves_and_never_for_its_own_reads() {
     }
 
     git(&repo, &["add", "-A"]);
-    let said = changed_within(&mut channel, Duration::from_millis(1500)).await;
+    let said = changed(&mut channel).await;
     assert_eq!(said.len(), 1, "staging: {said:?}");
     git(&repo, &["commit", "-q", "-m", "Second"]);
-    let said = changed_within(&mut channel, Duration::from_millis(1500)).await;
+    let said = changed(&mut channel).await;
     assert_eq!(said.len(), 1, "a commit: {said:?}");
     f.ok("status", json!({ "cwd": here, "watch": true })).await;
     f.ok("changes", json!({ "cwd": here, "scope": "working" })).await;
@@ -503,17 +517,17 @@ async fn a_linked_worktree_is_told_of_its_own_branch_and_index() {
     f.ok("status", json!({ "cwd": here, "watch": true })).await;
     let _ = changed_within(&mut channel, Duration::from_millis(1500)).await;
     write(&linked, "b.txt", "b\n");
-    let said = changed_within(&mut channel, Duration::from_millis(1500)).await;
+    let said = changed(&mut channel).await;
     assert_eq!(said, vec![json!([here])], "a new file: {said:?}");
     git(&linked, &["add", "b.txt"]);
-    let said = changed_within(&mut channel, Duration::from_millis(1500)).await;
+    let said = changed(&mut channel).await;
     assert_eq!(said.len(), 1, "staged in the linked tree: {said:?}");
     write(&repo, "c.txt", "c\n");
     git(&repo, &["add", "c.txt"]);
     let said = changed_within(&mut channel, Duration::from_millis(1500)).await;
     assert!(said.is_empty(), "another worktree's index: {said:?}");
     git(&linked, &["commit", "-q", "-m", "Side"]);
-    let said = changed_within(&mut channel, Duration::from_millis(1500)).await;
+    let said = changed(&mut channel).await;
     assert_eq!(said.len(), 1, "{said:?}");
 }
 

@@ -607,7 +607,16 @@ mod tests {
 
         let hub = FsWatchHub::new();
         let (on_a, mut a_rx) = recorder();
-        let (on_b, mut b_rx) = recorder();
+        let (seen_b, mut b_rx) = recorder();
+        let strays = Arc::new(Mutex::new(Vec::new()));
+        // The system may still be telling of `b`'s own making; only what's under `a` is astray.
+        let on_b = {
+            let (strays, a) = (strays.clone(), a.clone());
+            move |event: &notify::Event| {
+                lock(&strays).extend(event.paths.iter().filter(|p| p.starts_with(&a)).cloned());
+                seen_b(event);
+            }
+        };
         let watch_a = hub.watch(&a, notify::RecursiveMode::Recursive, on_a);
         let watch_b = hub.watch(&b, notify::RecursiveMode::NonRecursive, on_b);
         expect(&mut a_rx, Seen::Rescan).await;
@@ -621,7 +630,8 @@ mod tests {
         std::fs::write(a.join("deep/x.txt"), "x").unwrap();
         expect(&mut a_rx, Seen::Event).await;
         tokio::time::sleep(Duration::from_millis(300)).await;
-        assert!(drain(&mut b_rx).is_empty(), "a's event must not reach b");
+        assert_eq!(*lock(&strays), Vec::<PathBuf>::new(), "a's event must not reach b");
+        drain(&mut b_rx);
 
         std::fs::write(b.join("y.txt"), "y").unwrap();
         expect(&mut b_rx, Seen::Event).await;

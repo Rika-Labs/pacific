@@ -41,7 +41,8 @@ const sees = (who: FakeLogin, repo: string): boolean | undefined =>
 const fakeGithub = (...people: FakeLogin[]) => {
   const pending: FakeLogin[] = [];
   const asked: { url: string; token: string | undefined; method: string }[] = [];
-  const revoked = { installation: new Set<string>(), user: new Set<string>() };
+  const scoped = new Set<string>();
+  const revoked = { scoped: new Set<string>(), user: new Set<string>() };
   const outage = { revoke: false };
   const hooks: { onMint?: () => Promise<void> } = {};
   let minted = 0;
@@ -50,15 +51,14 @@ const fakeGithub = (...people: FakeLogin[]) => {
     const token = new Headers(init?.headers).get("authorization")?.replace(/^Bearer /, "");
     const method = init?.method ?? "GET";
     asked.push({ url, token, method });
-    if (url === `${API}/installation/token` && method === "DELETE") {
-      if (outage.revoke) return json({ message: "boom" }, 502);
-      if (!token || revoked.installation.has(token)) return json({ message: "Bad credentials" }, 401);
-      revoked.installation.add(token);
-      return new Response(null, { status: 204 });
-    }
     if (url === `${API}/applications/Iv1.testclient/token` && method === "DELETE") {
       if (outage.revoke) throw new Error("network down");
       const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { access_token?: string };
+      if (body.access_token && scoped.has(body.access_token)) {
+        if (revoked.scoped.has(body.access_token)) return json({ message: "Not Found" }, 404);
+        revoked.scoped.add(body.access_token);
+        return new Response(null, { status: 204 });
+      }
       const owner = people.find((p) => p.token === body.access_token);
       if (!owner || owner.userTokenRevoked) return json({ message: "Not Found" }, 404);
       owner.userTokenRevoked = true;
@@ -89,11 +89,15 @@ const fakeGithub = (...people: FakeLogin[]) => {
       );
     }
     const who = people.find((p) => p.token === token);
-    const mint = url.match(/\/app\/installations\/(\d+)\/access_tokens$/);
-    if (mint) {
-      const n = ++minted;
+    if (url === `${API}/applications/Iv1.testclient/token/scoped`) {
+      const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { access_token?: string; target?: string };
+      const from = people.find((p) => p.token === body.access_token);
+      const install = from?.installations.find((i) => i.target.toLowerCase() === body.target?.toLowerCase());
+      if (!from || !install) return json({ message: "Not Found" }, 404);
+      const narrowed = `ghu_scoped_${from.login}_${install.id}_${++minted}`;
+      scoped.add(narrowed);
       await hooks.onMint?.();
-      return json({ token: `ghs_inst${mint[1]}_${n}`, expires_at: new Date(Date.now() + HOUR).toISOString() }, 201);
+      return json({ token: narrowed, expires_at: new Date(Date.now() + HOUR).toISOString() });
     }
     if (!who) throw new Error(`unexpected upstream call ${url}`);
     if (who.revoked) return json({ message: "Bad credentials" }, 401);
@@ -315,7 +319,7 @@ describe("a session's login", () => {
     const onWork = await session();
     const workGrant = value(await grant(onWork, "work-org/api"));
     expect(workGrant).toMatchObject({ provider: "github", account: "work-me", installationId: 100 });
-    expect(workGrant.accessToken).toMatch(/^ghs_inst100_/);
+    expect(workGrant.accessToken).toMatch(/^ghu_scoped_work-me_100_/);
     expect(JSON.stringify(workGrant)).not.toContain("SECRET");
     expect(github.asked.some((a) => a.url === `${API}/repos/work-org/api` && a.token === work.token)).toBe(true);
 
@@ -386,7 +390,7 @@ describe("a session's login", () => {
     expect(value(await grant(device, "shared-org/app")).account).toBe("reader");
     writer.down = false;
     expect(value(await grant(device, "shared-org/app")).account).toBe("writer");
-    const mints = github.asked.filter((a) => a.url.endsWith("/access_tokens"));
+    const mints = github.asked.filter((a) => a.url.endsWith("/token/scoped"));
     expect(mints).toHaveLength(2);
     reader.repos["shared-org/app"] = true;
     expect(value(await grant(device, "shared-org/app")).account).toBe("writer");
@@ -440,7 +444,7 @@ describe("a session's login", () => {
       expect(refused).toMatchObject({ ok: false, error: "forbidden", status: 403 });
     }
     const granted = value(await grant(device, "work-org/api", undefined, runner));
-    expect(granted.accessToken).toMatch(/^ghs_/);
+    expect(granted.accessToken).toMatch(/^ghu_scoped_/);
     expect(JSON.stringify(granted)).not.toContain(work.token);
   });
 
@@ -830,7 +834,7 @@ describe("revoking a disconnected login's tokens", () => {
     expect(workTokens).not.toContain(homeToken);
 
     value(await vault().forgetAccount(caller, "github", await slotOf(caller, "work-me")));
-    expect([...github.revoked.installation].sort()).toEqual([...workTokens].sort());
+    expect([...github.revoked.scoped].sort()).toEqual([...workTokens].sort());
     expect([...github.revoked.user]).toEqual(["work-me"]);
     expect(await queued(userId)).toEqual([]);
 
@@ -850,9 +854,9 @@ describe("revoking a disconnected login's tokens", () => {
     github.outage.revoke = true;
     const left = await vault().forgetAccount(caller, "github", await slotOf(caller, "work-me"));
     expect(value(left)).toEqual([]);
-    expect(github.revoked.installation.size + github.revoked.user.size).toBe(0);
+    expect(github.revoked.scoped.size + github.revoked.user.size).toBe(0);
     const waiting = await queued(userId);
-    expect(waiting.map((r) => r.kind).sort()).toEqual(["installation", "user"]);
+    expect(waiting.map((r) => r.kind).sort()).toEqual(["scoped", "user"]);
     expect(waiting.every((r) => r.attempts === 1 && r.next_at > Date.now())).toBe(true);
     expect(await alarmAt(userId)).not.toBeNull();
 
@@ -861,7 +865,7 @@ describe("revoking a disconnected login's tokens", () => {
 
     github.outage.revoke = false;
     expect(await alarmNow(userId)).toBe(true);
-    expect([...github.revoked.installation]).toEqual([token]);
+    expect([...github.revoked.scoped]).toEqual([token]);
     expect([...github.revoked.user]).toEqual(["work-me"]);
     expect(await queued(userId)).toEqual([]);
   });
@@ -896,7 +900,7 @@ describe("revoking a disconnected login's tokens", () => {
     };
     const raced = await grant(await session(), "work-org/api");
     expect(raced).toMatchObject({ ok: false, error: "needs_reconnect" });
-    expect(github.revoked.installation.size).toBe(1);
+    expect(github.revoked.scoped.size).toBe(1);
     expect(await queued(userId)).toEqual([]);
   });
 
@@ -912,7 +916,7 @@ describe("revoking a disconnected login's tokens", () => {
       value(await grant(await session(), "home-user/blog")).accessToken
     ];
     value(await vault().disconnect(caller, "github"));
-    expect([...github.revoked.installation].sort()).toEqual(tokens.sort());
+    expect([...github.revoked.scoped].sort()).toEqual(tokens.sort());
     expect([...github.revoked.user].sort()).toEqual(["home-me", "work-me"]);
   });
 
@@ -922,7 +926,7 @@ describe("revoking a disconnected login's tokens", () => {
     const github = fakeGithub(work);
     await connect(caller, github, work, [parent]);
     const token = value(await grant(await session(), "work-org/api")).accessToken;
-    github.revoked.installation.add(token);
+    github.revoked.scoped.add(token);
     work.userTokenRevoked = true;
     value(await vault().forgetAccount(caller, "github", await slotOf(caller, "work-me")));
     expect(await queued(userId)).toEqual([]);

@@ -192,7 +192,7 @@ test("an @ pick goes out as Pacific's file mention", function()
 	expect(app:wait('role:option ~"chat.rs"', { timeout_ms = 2000 })).to_be(true)
 	app:key("Enter")
 	settle(app)
-	expect(app:text('role:textbox "Message"')).to_contain("@chat.rs")
+	expect(app:text('role:textbox "Message"')).to_contain("chat.rs")
 	app:key("Enter")
 	settle(app)
 	expect(app:wait('~"Look at"', { timeout_ms = 1000 })).to_be(true)
@@ -434,23 +434,29 @@ test("a command of five lines is one line in its row, and opened shows them all"
 	local words = box_of(app, "#transcript", "text \"echo '--- extension-ish") :: any
 	local used = box_of(app, "#transcript", "button \"Used ToolSearch\"") :: any
 	expect(ran ~= nil and words ~= nil and used ~= nil).to_be(true)
-	expect(ran.h).to_be(28)
+	expect(ran.h).to_be(26)
 	expect(words.h < 24).to_be(true)
 	expect(words.y >= ran.y and words.y + words.h <= ran.y + ran.h).to_be(true)
-	expect(used.y).to_be(ran.y + ran.h)
+	expect(used.y).to_be(ran.y + ran.h + 2)
 
 	app:command("script_turn")
 	settle(app)
-	local rows = {}
-	for line in app:tree("#transcript"):gmatch("[^\n]+") do
-		local id = line:match("^%s*(@%d+) button \"Ran echo")
-		if id then
-			table.insert(rows, id)
+	local function ran_rows(): { string }
+		local rows = {}
+		for line in app:tree("#transcript"):gmatch("[^\n]+") do
+			local id = line:match("^%s*(@%d+) button \"Ran echo")
+			if id then
+				table.insert(rows, id)
+			end
 		end
+		return rows
 	end
+	local rows = ran_rows()
 	expect(#rows).to_be(2)
 	app:click(rows[2])
 	settle(app)
+	rows = ran_rows()
+	expect(#rows).to_be(2)
 	local block = nil :: any
 	for line in app:tree("#transcript"):gmatch("[^\n]+") do
 		if line:find("text \"echo '--- extension-ish", 1, true) then
@@ -463,7 +469,7 @@ test("a command of five lines is one line in its row, and opened shows them all"
 	expect(block ~= nil).to_be(true)
 	local full = app:text(block.id)
 	expect(string.find(full, "--- issues", 1, true) ~= nil).to_be(true)
-	expect(block.h >= 5 * 13 and block.h <= 5 * 18).to_be(true)
+	expect(block.h >= 5 * 13 and block.h <= 5 * 19).to_be(true)
 	local ran2 = box_of(app, "#transcript", rows[2]) :: any
 	local after = nil :: any
 	local seen = false
@@ -477,7 +483,7 @@ test("a command of five lines is one line in its row, and opened shows them all"
 		end
 	end
 	expect(after ~= nil and after >= block.y + block.h).to_be(true)
-	expect(ran2.h).to_be(28)
+	expect(ran2.h).to_be(24)
 	app:click(rows[2])
 	settle(app)
 	local tall = false

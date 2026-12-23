@@ -148,7 +148,7 @@ final class PushNotifications: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    private func open(_ chatId: String) {
+    func open(_ chatId: String) {
         if openChat?(chatId) != true { pendingChat = chatId }
     }
 

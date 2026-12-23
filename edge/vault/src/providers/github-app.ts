@@ -135,22 +135,42 @@ export const repoAccess = async (userToken: string, repo: string, fetchFn: Fetch
   return { kind: "ok", push: permissions.push === true || permissions.admin === true || permissions.maintain === true };
 };
 
+export type ScopedToken =
+  | { readonly kind: "ok"; readonly token: string; readonly expiresAt?: number }
+  | { readonly kind: "gone" }
+  | { readonly kind: "rejected"; readonly reason: string }
+  | { readonly kind: "failed"; readonly reason: string };
+
 export type InstallationToken =
   | { readonly kind: "ok"; readonly token: string; readonly expiresAt: number }
   | { readonly kind: "gone" }
   | { readonly kind: "rejected"; readonly reason: string }
   | { readonly kind: "failed"; readonly reason: string };
 
-export const mintInstallationToken = async (
-  jwt: string,
-  installationId: number,
-  scope: { readonly repository: string; readonly readOnly: boolean },
+const basic = (clientId: string, clientSecret: string) => ({
+  accept: "application/vnd.github+json",
+  authorization: `Basic ${btoa(`${clientId}:${clientSecret}`)}`,
+  "content-type": "application/json",
+  "user-agent": "pacific-vault",
+  "x-github-api-version": "2022-11-28"
+});
+
+/**
+ * Narrow a person's token to one repository. What it pushes and opens on GitHub is theirs, with the
+ * App shown beside it, where an installation token's would be the App's.
+ */
+export const scopeUserToken = async (
+  app: { readonly clientId: string; readonly clientSecret: string },
+  accessToken: string,
+  scope: { readonly owner: string; readonly repository: string; readonly readOnly: boolean },
   fetchFn: FetchFn
-): Promise<InstallationToken> => {
-  const response = await upstream(fetchFn, `${GITHUB_API}/app/installations/${installationId}/access_tokens`, {
+): Promise<ScopedToken> => {
+  const response = await upstream(fetchFn, `${GITHUB_API}/applications/${encodeURIComponent(app.clientId)}/token/scoped`, {
     method: "POST",
-    headers: { ...headers(jwt), "content-type": "application/json" },
+    headers: basic(app.clientId, app.clientSecret),
     body: JSON.stringify({
+      access_token: accessToken,
+      target: scope.owner,
       repositories: [scope.repository],
       ...(scope.readOnly ? { permissions: { contents: "read", metadata: "read", pull_requests: "read" } } : {})
     })
@@ -162,11 +182,9 @@ export const mintInstallationToken = async (
   }
   if (!response.ok) return { kind: "failed", reason: `GitHub HTTP ${response.status}` };
   const body: unknown = await response.json().catch(() => undefined);
-  const expiresAt = isObject(body) && typeof body.expires_at === "string" ? Date.parse(body.expires_at) : Number.NaN;
-  if (!isObject(body) || !nonEmptyString(body.token) || !Number.isFinite(expiresAt)) {
-    return { kind: "failed", reason: "unexpected GitHub response" };
-  }
-  return { kind: "ok", token: body.token, expiresAt };
+  if (!isObject(body) || !nonEmptyString(body.token)) return { kind: "failed", reason: "unexpected GitHub response" };
+  const expiresAt = typeof body.expires_at === "string" ? Date.parse(body.expires_at) : Number.NaN;
+  return { kind: "ok", token: body.token, ...(Number.isFinite(expiresAt) ? { expiresAt } : {}) };
 };
 
 export const accountId = async (userToken: string, login: string, fetchFn: FetchFn): Promise<number | undefined> => {
@@ -193,13 +211,7 @@ export const revokeUserToken = async (
 ): Promise<Revocation> => {
   const response = await upstream(fetchFn, `${GITHUB_API}/applications/${encodeURIComponent(clientId)}/token`, {
     method: "DELETE",
-    headers: {
-      accept: "application/vnd.github+json",
-      authorization: `Basic ${btoa(`${clientId}:${clientSecret}`)}`,
-      "content-type": "application/json",
-      "user-agent": "zeron-vault",
-      "x-github-api-version": "2022-11-28"
-    },
+    headers: basic(clientId, clientSecret),
     body: JSON.stringify({ access_token: accessToken })
   });
   if (!response) return "retry";

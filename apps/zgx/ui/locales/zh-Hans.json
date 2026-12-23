@@ -1232,7 +1232,7 @@
         "label": "在提交中注明 Pacific",
         "terms": "共同作者 署名 机器人 提交消息 co-author coauthor attribution bot commit message",
         "cloud": "Cloud 始终启用",
-        "on": "智能体的提交会将 zeronsh[bot] 添加为共同作者"
+        "on": "智能体的提交归你所有，Pacific 为共同作者，并附上对话链接"
       },
       "keep_running": {
         "label": "退出后让 Pacific 继续运行",
