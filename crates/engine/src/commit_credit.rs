@@ -16,6 +16,21 @@ pub const TRAILER: &str =
 pub const SESSION_ENV: &str = "PACIFIC_SESSION_URL";
 const SESSION_TRAILER: &str = "Pacific-Session";
 
+/// The lines agents credit themselves with (an extended regular expression, any case). Commits are
+/// the person's and Pacific's. A name counts only alone or before a model's, and an address only when
+/// it is an agent's, so a person called Claude keeps their credit.
+const AGENT_CREDIT: &str = concat!(
+    r"^co-authored-by:[[:space:]]*(",
+    r"claude([[:space:]]+(code|opus|sonnet|haiku|fable|[0-9])[^<]*)?",
+    r"|(openai[[:space:]]+)?(codex|gpt-[0-9])[^<]*",
+    r"|(google[[:space:]]+)?(antigravity|gemini)([[:space:]]+(cli|agent|code|pro|flash|[0-9])[^<]*)?",
+    r"|cursor([[:space:]]+agent)?|(github[[:space:]]+)?copilot|opencode|amp|devin",
+    r")[[:space:]]*<",
+    r"|^co-authored-by:.*<(no-?reply|codex|claude|antigravity|cursoragent)",
+    r"@(anthropic|openai|google|antigravity|cursor|ampcode|opencode)\.[a-z.]+>",
+    r"|^[^[:alnum:]]*generated (with|by) \[?(claude code|codex|antigravity)",
+);
+
 const HOOKS: &[&str] = &[
     "applypatch-msg",
     "pre-applypatch",
@@ -164,7 +179,7 @@ fn wrapper_script() -> String {
     format!(
         r#"#!/bin/sh
 # Pacific: run this repository's own hook, then credit Pacific in the commit
-# and link the conversation it was made in. Written by the engine (commit_credit.rs); safe to delete.
+# (and no agent) and link the conversation it was made in. Written by the engine (commit_credit.rs); safe to delete.
 name=$(basename "$0")
 here=$(cd "$(dirname "$0")" && pwd -P)
 common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
@@ -186,6 +201,10 @@ if [ -x "$original" ] && [ "$(cd "$dir" 2>/dev/null && pwd -P)" != "$here" ]; th
     fi
 fi
 if [ "$name" = commit-msg ] && [ -n "$1" ]; then
+    kept="$1.pacific"
+    grep -viE '{AGENT_CREDIT}' "$1" >"$kept" 2>/dev/null
+    [ -s "$kept" ] && cat "$kept" >"$1"
+    rm -f "$kept"
     set -- "$1" --trailer "{TRAILER}"
     if [ -n "${SESSION_ENV}" ]; then
         set -- "$@" --trailer "{SESSION_TRAILER}: ${SESSION_ENV}"
@@ -318,6 +337,43 @@ mod tests {
             .success()
         );
         assert!(!message(repo.path()).contains("Pacific"));
+    }
+
+    #[test]
+    fn agents_take_no_credit_and_people_keep_theirs() {
+        let data = tempfile::tempdir().unwrap();
+        let repo = tempfile::tempdir().unwrap();
+        git(repo.path(), &BTreeMap::new(), &["init", "-q"]);
+        let mut env = BTreeMap::new();
+        CommitCredit::open(data.path(), false).apply(None, &mut env);
+        let commit = |text: &str| {
+            let out = git(repo.path(), &env, &["commit", "-q", "--allow-empty", "-m", text]);
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            message(repo.path()).trim().to_string()
+        };
+        for agent in [
+            "Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>",
+            "Co-Authored-By: Claude <noreply@anthropic.com>",
+            "co-authored-by: Codex <noreply@openai.com>",
+            "Co-authored-by: OpenAI Codex <codex@openai.com>",
+            "Co-authored-by: GPT-5.5 Codex <199175422+chatgpt-codex-connector[bot]@users.noreply.github.com>",
+            "Co-authored-by: Antigravity <antigravity@google.com>",
+            "Co-authored-by: Gemini CLI <gemini-cli@google.com>",
+            "Co-authored-by: Cursor <cursoragent@cursor.com>",
+            "\u{1f916} Generated with [Claude Code](https://claude.com/claude-code)",
+        ] {
+            assert_eq!(commit(&format!("Add a thing\n\nWhy.\n\n{agent}")), format!("Add a thing\n\nWhy.\n\n{TRAILER}"), "{agent}");
+        }
+        for person in [
+            "Co-authored-by: Claude Dupont <claude@example.fr>",
+            "Co-authored-by: Ada <ada@openai.com>",
+            "Co-authored-by: Devin Smith <1+devin@users.noreply.github.com>",
+        ] {
+            let said = commit(&format!("Add a thing\n\n{person}\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>"));
+            assert_eq!(said, format!("Add a thing\n\n{person}\n{TRAILER}"));
+        }
+        let told = "Say who\n\nThe docs mention Claude and Codex, and Co-authored-by lines.";
+        assert_eq!(commit(told), format!("{told}\n\n{TRAILER}"));
     }
 
     #[test]
