@@ -1398,10 +1398,10 @@ export function PullRequestDetailView(props: PullRequestDetailViewProps) {
     postAs() === "bot" ? undefined : (effectiveGithubLogin() ?? undefined);
 
   const effectiveIdentityLabel = () => {
-    if (postAs() === "bot") return "pacific-agent[bot]";
+    if (postAs() === "bot") return "pacific-by-rika-labs[bot]";
     const login = effectiveGithubLogin();
     if (login) return `@${login}`;
-    return "pacific-agent[bot]";
+    return "pacific-by-rika-labs[bot]";
   };
 
   const handleLaunchReview = async (force = false) => {
@@ -2164,7 +2164,7 @@ export function PullRequestDetailView(props: PullRequestDetailViewProps) {
                                 }}
                                 onClick={() => setPostAs("bot")}
                               >
-                                pacific-agent[bot]
+                                pacific-by-rika-labs[bot]
                               </button>
                             </Show>
                           </div>

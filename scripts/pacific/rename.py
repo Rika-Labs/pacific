@@ -51,8 +51,8 @@ SWAPS = [
     (r"Ζеrοn", "Расific"),
     (r'"(  )?ZER( )?"', r'"\1PAC\2"'),
     (r"3920131753", "1892623571"),  # the card's hash of the name
-    (r"\d+\+zeronsh\[bot\]", "368352825+pacific-agent[bot]"),
-    (r"zeronsh(\[bot\]|%5Bbot%5D)", r"pacific-agent\1"),
+    (r"\d+\+zeronsh\[bot\]", "368352825+pacific-by-rika-labs[bot]"),
+    (r"zeronsh(\[bot\]|%5Bbot%5D)", r"pacific-by-rika-labs\1"),
     (r"(?i)zeronsh/(?:zeron|comet)\b", "rika-labs/pacific"),
     (r"(?i)zeronsh", "rika-labs"),
     (r"sh\.zeron\b", "sh.rikalabs.pacific"),

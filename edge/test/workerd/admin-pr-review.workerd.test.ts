@@ -5874,12 +5874,12 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
         commit_id: "head222222222222222222222222222222222222"
       })
     });
-    const botIdRes = await resolveGitHubBotIdentity("ghs_test_bot", "pacific-agent[bot]");
+    const botIdRes = await resolveGitHubBotIdentity("ghs_test_bot", "pacific-by-rika-labs[bot]");
     expect(botIdRes.ok).toBe(true);
     const rejectedMarker = await findGitHubPullReviewByMarker("ghs_test_bot", "rika-labs/pacific", 42, spoofMarker, {
       expectedCommitId: "head222222222222222222222222222222222222",
       expectedAuthorId: botIdRes.ok ? botIdRes.id : -1,
-      expectedAuthorLogin: "pacific-agent[bot]",
+      expectedAuthorLogin: "pacific-by-rika-labs[bot]",
       requireBotAuthor: true
     });
     expect(rejectedMarker.ok).toBe(true);
@@ -6582,7 +6582,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
                 .prepare(
                   `INSERT OR REPLACE INTO admin_pr_comments
                      (id, repo, pr_number, github_comment_id, kind, author_login, author_avatar, body, review_state, html_url, posted_via_admin, created_at, updated_at)
-                   VALUES (?, 'rika-labs/pacific', 42, ?, 'review', 'pacific-agent[bot]', NULL, 'Edited on GitHub after POST', 'COMMENTED', ?, 0, ?, ?)`
+                   VALUES (?, 'rika-labs/pacific', 42, ?, 'review', 'pacific-by-rika-labs[bot]', NULL, 'Edited on GitHub after POST', 'COMMENTED', ?, 0, ?, ?)`
                 )
                 .bind(
                   capturedCommentId,
@@ -6685,7 +6685,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
       .first<{ status: string; posted_review_id: string | null; posted_by: string | null }>();
     expect(receiptRow?.status).toBe("completed");
     expect(receiptRow?.posted_review_id).toBeTruthy();
-    expect(receiptRow?.posted_by).toBe("pacific-agent[bot]");
+    expect(receiptRow?.posted_by).toBe("pacific-by-rika-labs[bot]");
   });
 
   it("hardening v9: rejects unverified off-diff rebase findings, retries pre-dispatch carry timeouts, binds cancel to PR, deduplicates carry by target revision, syncs ChatGPT pool authMethod, and bounds webhook reads", async () => {
@@ -7737,7 +7737,7 @@ describe("PR Review Dashboard, Settings, ChatGPT & GitHub Connections, PrReviewe
           errorMessage: null,
           postedToGithubAt: now - 1000, // OLDER auto-post tuple!
           postedReviewId: "777001",
-          postedBy: "pacific-agent[bot]",
+          postedBy: "pacific-by-rika-labs[bot]",
           startedAt: now - 10_000,
           completedAt: now - 1000,
           lastHeartbeatAt: now,

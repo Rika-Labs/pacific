@@ -4666,7 +4666,7 @@ export class PrReviewer extends DurableObject<Env> {
     state.resolved = resolved;
 
     if (payload.autoPostReviews && !state.postedReviewId) {
-      await this.addStep(state, "posting", "Posting formatted review to GitHub as pacific-agent[bot]");
+      await this.addStep(state, "posting", "Posting formatted review to GitHub as pacific-by-rika-labs[bot]");
       const reviewMarker = `<!-- pacific-review-id:${payload.reviewId} -->`;
       const md = `${formatGitHubReviewMarkdown({
         grade: graded.grade,
@@ -4724,7 +4724,7 @@ export class PrReviewer extends DurableObject<Env> {
         // deciding whether to dispatch a new submission.
         const reviewedHeadShaForLookup = checkpoint.pr?.headSha || state.headSha;
         if (checkpoint.postAttempted) {
-          const botIdentity = await resolveGitHubBotIdentity(freshWriteTok.token, "pacific-agent[bot]");
+          const botIdentity = await resolveGitHubBotIdentity(freshWriteTok.token, "pacific-by-rika-labs[bot]");
           if (!botIdentity.ok) {
             throw new Error(`HTTP 503 verifying bot identity for review reconciliation: ${botIdentity.error}`);
           }
@@ -4815,7 +4815,7 @@ export class PrReviewer extends DurableObject<Env> {
               const effectiveEvent = posted.effectiveEvent ?? reviewEvent;
               state.postedToGithubAt = postedNow;
               state.postedReviewId = String(posted.id);
-              state.postedBy = posted.login || "pacific-agent[bot]";
+              state.postedBy = posted.login || "pacific-by-rika-labs[bot]";
               this.writeSqlJson("current", state);
               const fallbackNotes: string[] = [];
               if (posted.fallbackWithoutInline) fallbackNotes.push("summary only");
@@ -4840,7 +4840,7 @@ export class PrReviewer extends DurableObject<Env> {
                     payload.repo,
                     payload.prNumber,
                     posted.id,
-                    posted.login || "pacific-agent[bot]",
+                    posted.login || "pacific-by-rika-labs[bot]",
                     posted.avatarUrl,
                     md,
                     effectiveEvent,

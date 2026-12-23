@@ -10,7 +10,7 @@ use crate::EngineError;
 /// The GitHub App's own account, so GitHub shows its icon. It can't be named just "pacific" there:
 /// that is someone's login.
 pub const TRAILER: &str =
-    "Co-authored-by: Pacific <368352825+pacific-agent[bot]@users.noreply.github.com>";
+    "Co-authored-by: Pacific <368352825+pacific-by-rika-labs[bot]@users.noreply.github.com>";
 
 /// The conversation a commit was made in, for the hook to link.
 pub const SESSION_ENV: &str = "PACIFIC_SESSION_URL";

@@ -408,7 +408,7 @@ export const getBotTokenForRepo = async (
       try {
         const res = await env.VAULT.adminGithubBotToken(options);
         if (res.ok) {
-          return { ok: true, token: res.value.token, expiresAt: res.value.expiresAt, identityLabel: "pacific-agent[bot]" };
+          return { ok: true, token: res.value.token, expiresAt: res.value.expiresAt, identityLabel: "pacific-by-rika-labs[bot]" };
         }
         return { ok: false, error: res.message };
       } catch (err) {
@@ -487,7 +487,7 @@ export const getBotTokenForRepo = async (
         expectedRepoId
       });
       if (res.ok) {
-        return { ok: true, token: res.value.token, expiresAt: res.value.expiresAt, identityLabel: "pacific-agent[bot]" };
+        return { ok: true, token: res.value.token, expiresAt: res.value.expiresAt, identityLabel: "pacific-by-rika-labs[bot]" };
       }
       // Fail closed if Vault rejected ownership proof!
       if (res.status === 403 || res.error === "forbidden") {
@@ -1866,7 +1866,7 @@ export const postGitHubInlineComment = async (
 
 export const resolveGitHubBotIdentity = async (
   token: string,
-  botLogin = "pacific-agent[bot]"
+  botLogin = "pacific-by-rika-labs[bot]"
 ): Promise<
   | { readonly ok: true; readonly id: number; readonly login: string }
   | { readonly ok: false; readonly error: string }
@@ -2307,5 +2307,5 @@ export const resolveCommentPostingToken = async (
   }
   const bot = await getBotTokenForRepo(env, { repo, permissions: "write" });
   if (!bot.ok) return { ok: false, error: bot.error };
-  return { ok: true, token: bot.token, identity: "bot", label: bot.identityLabel ?? "pacific-agent[bot]" };
+  return { ok: true, token: bot.token, identity: "bot", label: bot.identityLabel ?? "pacific-by-rika-labs[bot]" };
 };

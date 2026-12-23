@@ -680,11 +680,11 @@ export const createAdminReviewFake = () => {
 
     if (
       request.method === "GET" &&
-      (p === "/users/pacific-agent[bot]" || p === "/users/pacific-agent%5Bbot%5D" || p === "/users/rika-labs%5bbot%5d")
+      (p === "/users/pacific-by-rika-labs[bot]" || p === "/users/pacific-by-rika-labs%5Bbot%5D" || p === "/users/rika-labs%5bbot%5d")
     ) {
       return json({
         id: 101,
-        login: "pacific-agent[bot]",
+        login: "pacific-by-rika-labs[bot]",
         type: "Bot",
         avatar_url: "https://avatars.githubusercontent.com/u/101?v=4"
       });
@@ -707,7 +707,7 @@ export const createAdminReviewFake = () => {
         submitted_at: new Date().toISOString(),
         user: {
           id: user ? 202 : 101,
-          login: user?.login ?? "pacific-agent[bot]",
+          login: user?.login ?? "pacific-by-rika-labs[bot]",
           type: user ? "User" : "Bot",
           avatar_url: user?.avatar ?? "https://avatars.githubusercontent.com/u/101?v=4"
         }
@@ -830,7 +830,7 @@ export const createAdminReviewFake = () => {
     if (request.method === "POST" && p === "/repos/rika-labs/pacific/issues/42/comments") {
       const b = (body ?? {}) as { body?: string };
       const user = resolveUserFromAuth(request.headers.get("authorization") ?? "");
-      const login = user?.login ?? "pacific-agent[bot]";
+      const login = user?.login ?? "pacific-by-rika-labs[bot]";
       const created = {
         id: nextCommentId++,
         html_url: `https://github.com/rika-labs/pacific/pull/42#issuecomment-${nextCommentId}`,
@@ -846,7 +846,7 @@ export const createAdminReviewFake = () => {
     if (request.method === "POST" && p === "/repos/rika-labs/pacific/pulls/42/comments") {
       const b = (body ?? {}) as { body?: string; path?: string; line?: number; side?: string };
       const user = resolveUserFromAuth(request.headers.get("authorization") ?? "");
-      const login = user?.login ?? "pacific-agent[bot]";
+      const login = user?.login ?? "pacific-by-rika-labs[bot]";
       const created = {
         id: nextCommentId++,
         html_url: `https://github.com/rika-labs/pacific/pull/42#discussion_r${nextCommentId}`,
@@ -879,7 +879,7 @@ export const createAdminReviewFake = () => {
         }
       }
       const user = resolveUserFromAuth(request.headers.get("authorization") ?? "");
-      const login = user?.login ?? "pacific-agent[bot]";
+      const login = user?.login ?? "pacific-by-rika-labs[bot]";
       const id = nextReviewId++;
       const created = {
         id,

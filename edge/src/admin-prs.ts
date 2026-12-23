@@ -1977,7 +1977,7 @@ export const tryCarryReviewAcrossRebaseService = async (
       } else if (reconcileOnly) {
         const botIdentity = await resolveGitHubBotIdentity(
           writeTok.token,
-          writeTok.identityLabel || "pacific-agent[bot]"
+          writeTok.identityLabel || "pacific-by-rika-labs[bot]"
         );
         if (!botIdentity.ok) {
           steps.push({
@@ -2120,7 +2120,7 @@ export const tryCarryReviewAcrossRebaseService = async (
           if (posted.ok) {
             postedToGithubAt = nowMs;
             postedReviewId = String(posted.id);
-            postedBy = posted.login || "pacific-agent[bot]";
+            postedBy = posted.login || "pacific-by-rika-labs[bot]";
             steps.push({
               ts: nowMs,
               stage: "posting",
