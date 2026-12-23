@@ -73,7 +73,7 @@ function M.add(page: Page)
 end
 
 local TITLE_H = 38
-local EXTRAS_BEFORE = "Zeron"
+local EXTRAS_BEFORE = "Pacific"
 
 M.add {
 	id = "archived",

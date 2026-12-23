@@ -211,7 +211,7 @@ end
 
 function M.summary(a: About): string
 	local lines = {
-		`Zeron engine: {a.engine_version or "not connected"}`,
+		`Pacific engine: {a.engine_version or "not connected"}`,
 	}
 	if a.engine_build then
 		table.insert(lines, `Engine build: {a.engine_build}`)
@@ -248,7 +248,7 @@ function M.view(): Node
 		ds.Settings.Section {
 			ds.Settings.Group {
 				row("version", {
-					label = "Zeron",
+					label = "Pacific",
 					description = function(): string
 						return M.build(M.now:get().engine_build) or ui.t("settings.about.version.description"):get()
 					end,

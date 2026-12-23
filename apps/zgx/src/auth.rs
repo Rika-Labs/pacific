@@ -19,8 +19,8 @@ const STAGING: Env = Env {
 };
 const PRODUCTION: Env = Env {
     name: "production",
-    edge: "https://edge.zeron.sh",
-    client: "client_01KWD0EAKZKD50YCQJNYSRE4BY",
+    edge: "https://pacific.rikalabs.sh",
+    client: "client_01M9NPT5RAYH0TWQHCF679TCN4",
     port: 27641,
 };
 
@@ -102,10 +102,10 @@ mod endpoint_tests {
             let at = endpoint_with(vars);
             assert_eq!(
                 (at.name, at.edge.as_str(), at.client.as_str(), at.port),
-                ("production", "https://edge.zeron.sh", "client_01KWD0EAKZKD50YCQJNYSRE4BY", 27641)
+                ("production", "https://pacific.rikalabs.sh", "client_01M9NPT5RAYH0TWQHCF679TCN4", 27641)
             );
         }
-        assert_eq!(endpoint().edge, "https://edge.zeron.sh");
+        assert_eq!(endpoint().edge, "https://pacific.rikalabs.sh");
     }
 
     #[cfg(not(feature = "beta"))]

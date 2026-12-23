@@ -19,7 +19,7 @@ const MAX_DESCRIPTION: usize = 200;
 pub const TTL: Duration = Duration::from_secs(6 * 60 * 60);
 const RETRY: Duration = Duration::from_secs(30 * 60);
 const TIMEOUT: Duration = Duration::from_secs(10);
-const DEFAULT_EDGE: &str = "https://edge.zeron.sh";
+const DEFAULT_EDGE: &str = "https://pacific.rikalabs.sh";
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]

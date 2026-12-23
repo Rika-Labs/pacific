@@ -401,7 +401,7 @@ impl SessionsEngine {
             .scratch_root
             .get()
             .cloned()
-            .unwrap_or_else(|| crate::repos::home_dir().join(".zeron").join("scratch"))
+            .unwrap_or_else(|| crate::repos::home_dir().join(zeron_proto::HOME_FOLDER).join("scratch"))
     }
 
     fn watch_lease(&self, chat_id: String, generation: u64) {

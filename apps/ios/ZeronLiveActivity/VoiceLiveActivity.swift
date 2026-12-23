@@ -71,7 +71,7 @@ struct VoiceLiveActivity: Widget {
 }
 
 private enum Stage {
-    static let url = URL(string: "zeron://voice")
+    static let url = URL(string: "pacific://voice")
 }
 
 private struct LockScreenCall: View {

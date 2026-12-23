@@ -159,7 +159,7 @@ fn install_restart(host: &ScriptHost) {
     host.async_action("engine.restart", |_| { let allowed = crate::plugins::preview::refuse("engine.restart"); async move { allowed?;
         let engine = engine::get();
         let Some(config) = engine.config() else {
-            return Err("Zeron isn't available here".into());
+            return Err("Pacific isn't available here".into());
         };
         let Some(rpc) = engine.current() else {
             return Err("offline".into());

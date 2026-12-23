@@ -2,14 +2,14 @@ import AuthenticationServices
 import UIKit
 
 enum Endpoints {
-    static let edgeURL = URL(string: "https://edge.zeron.sh")!
+    static let edgeURL = URL(string: "https://pacific.rikalabs.sh")!
     static var workosClientId: String {
         #if DEBUG
         if let id = debugOverride("-workos", key: "debugWorkosClientId") { return id }
         #endif
-        return "client_01KWD0EAKZKD50YCQJNYSRE4BY"
+        return "client_01M9NPT5RAYH0TWQHCF679TCN4"
     }
-    static let callbackScheme = "zeron"
+    static let callbackScheme = "pacific"
 
     #if DEBUG
     static func debugOverride(_ flag: String, key: String) -> String? {
@@ -66,7 +66,7 @@ final class SignInViewController: UIViewController {
             mark.heightAnchor.constraint(equalToConstant: 53),
         ])
         let title = UILabel()
-        title.text = "Welcome to Zeron"
+        title.text = "Welcome to Pacific"
         title.font = Fonts.ui(.sansSemibold, 30)
         title.textColor = Palette.text
         title.textAlignment = .center
@@ -121,7 +121,7 @@ final class WorkOSSignIn: NSObject, ASWebAuthenticationPresentationContextProvid
                 if let error = error as? ASWebAuthenticationSessionError, error.code == .canceledLogin {
                     return cont.resume(returning: nil)
                 }
-                cont.resume(returning: url ?? URL(string: "zeron://callback?failed=1"))
+                cont.resume(returning: url ?? URL(string: "pacific://callback?failed=1"))
             }
             s.presentationContextProvider = self
             s.prefersEphemeralWebBrowserSession = false

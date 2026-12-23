@@ -1355,7 +1355,7 @@ impl SessionsEngine {
             .scratch_root
             .get()
             .cloned()
-            .unwrap_or_else(|| crate::repos::home_dir().join(".zeron").join("scratch"));
+            .unwrap_or_else(|| crate::repos::home_dir().join(zeron_proto::HOME_FOLDER).join("scratch"));
         request.cwd = crate::repos::resolve_chat_cwd(&request.cwd, &scratch_root)
             .map_err(EngineError::Other)?;
         zeron_proto::invocation::validate_harness_invocations(&request.prompt, harness_id)

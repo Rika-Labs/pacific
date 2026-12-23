@@ -34,7 +34,7 @@ enum Access {
     Refused(String),
 }
 const REFUSED: &str =
-    "Allow Zeron microphone access in System Settings → Privacy & Security → Microphone.";
+    "Allow Pacific microphone access in System Settings → Privacy & Security → Microphone.";
 
 fn access() -> Access {
     #[cfg(target_os = "macos")]
@@ -50,7 +50,7 @@ fn access() -> Access {
             unsafe { zeron_request_microphone_then(answered, context) };
             return Access::Asked(answer);
         }
-        -2 => return Access::Refused("Microphone access requires a packaged Zeron app.".into()),
+        -2 => return Access::Refused("Microphone access requires a packaged Pacific app.".into()),
         _ => return Access::Refused(REFUSED.into()),
     }
     Access::Granted
@@ -193,7 +193,7 @@ impl Service {
         let models_dir = self
             .models
             .as_ref()
-            .ok_or("Zeron's data folder isn't known")?;
+            .ok_or("Pacific's data folder isn't known")?;
         let id = match args["model"].as_str().filter(|id| !id.is_empty()) {
             Some(id) => {
                 zeron_voice::models()
@@ -216,7 +216,7 @@ impl Service {
         let models = self
             .models
             .as_ref()
-            .ok_or("Zeron's data folder isn't known")?;
+            .ok_or("Pacific's data folder isn't known")?;
         let list: Vec<Json> = zeron_voice::models()
             .into_iter()
             .map(|m| {

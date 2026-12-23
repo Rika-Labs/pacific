@@ -279,7 +279,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if cfg!(feature = "beta") {
         application = application
-            .application_id("sh.zeron.app")?
+            .application_id("sh.rikalabs.pacific")?
             .on_application_event(|event, _| {
                 if let zgx_desktop::ApplicationEvent::OpenUrls(urls) = event {
                     for url in urls {
@@ -1002,7 +1002,7 @@ fn run_menu_command(host: &ScriptHost, id: &str) {
 
 fn intro_window() -> WindowOptions {
     WindowOptions {
-        title: "Zeron".into(),
+        title: "Pacific".into(),
         transparent: true,
         decorations: false,
         resizable: false,
@@ -1019,7 +1019,7 @@ fn zeron_glass() -> Glass {
 
 fn zeron_window(width: f64, height: f64) -> WindowOptions {
     WindowOptions {
-        title: "Zeron".into(),
+        title: "Pacific".into(),
         width,
         height,
         decorations: cfg!(target_os = "macos"),
@@ -1428,7 +1428,7 @@ fn linux_engine_helper_starts_within(
 
     if !linux_engine_helper_valid(resource_root) {
         return Err(format!(
-            "Zeron {} couldn't find an executable zeron-engine helper next to this executable. Reinstall Zeron and try again.",
+            "Pacific {} couldn't find an executable zeron-engine helper next to this executable. Reinstall Pacific and try again.",
             about::APP_VERSION
         ));
     }
@@ -1596,12 +1596,12 @@ fn missing_bundled_ui_message() -> String {
             .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
             .unwrap_or_else(|| "zeron.exe".into());
         format!(
-            "Zeron {version} couldn't find its packaged interface files (beta\\{version}\\ui) next to {exe_name}.\n\nIf you downloaded the ZIP archive, extract all files before running zeron.exe. Otherwise, install Zeron using the Windows installer (zeron-{version}-windows-{}-setup.exe).",
+            "Pacific {version} couldn't find its packaged interface files (beta\\{version}\\ui) next to {exe_name}.\n\nIf you downloaded the ZIP archive, extract all files before running zeron.exe. Otherwise, install Pacific using the Windows installer (zeron-{version}-windows-{}-setup.exe).",
             std::env::consts::ARCH
         )
     } else {
         format!(
-            "Zeron {version} couldn't find its packaged interface files next to this executable. Reinstall Zeron and try again."
+            "Pacific {version} couldn't find its packaged interface files next to this executable. Reinstall Pacific and try again."
         )
     }
 }

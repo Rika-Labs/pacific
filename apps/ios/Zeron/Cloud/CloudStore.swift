@@ -320,14 +320,14 @@ final class ProviderSignIn: NSObject, ASWebAuthenticationPresentationContextProv
     private var session: ASWebAuthenticationSession?
     private weak var anchor: UIView?
 
-    static let doneURL = "zeron://signed-in"
+    static let doneURL = "pacific://signed-in"
 
     func run(_ agent: CloudStore.Agent, client: CoreClient, from view: UIView) async throws {
         anchor = view
         let start = try await client.providerLoginStart(provider: agent.login, doneUrl: Self.doneURL)
         guard let url = URL(string: start.url) else { throw CoreError.Internal(message: "Bad sign-in link") }
         let cancelled: Bool = await withCheckedContinuation { cont in
-            let s = ASWebAuthenticationSession(url: url, callback: .customScheme("zeron")) { _, error in
+            let s = ASWebAuthenticationSession(url: url, callback: .customScheme("pacific")) { _, error in
                 let wasCancelled = (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin
                 cont.resume(returning: wasCancelled)
             }

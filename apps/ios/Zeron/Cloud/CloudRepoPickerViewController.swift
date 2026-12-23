@@ -82,7 +82,7 @@ final class CloudRepoPickerViewController: UITableViewController, UISearchResult
         let connected = cloud.githubConnected
         let stack = UIStackView(arrangedSubviews: [
             CloudUI.tile(image: CloudUI.githubMark, side: 52),
-            CloudUI.header(connected ? "No repositories" : "Connect GitHub", connected ? "Cloud reaches the repositories the Zeron GitHub App is installed on." : "Cloud projects are GitHub repositories. Connect GitHub to pick one.", alignment: .center),
+            CloudUI.header(connected ? "No repositories" : "Connect GitHub", connected ? "Cloud reaches the repositories the Pacific GitHub App is installed on." : "Cloud projects are GitHub repositories. Connect GitHub to pick one.", alignment: .center),
         ])
         stack.axis = .vertical
         stack.alignment = .center

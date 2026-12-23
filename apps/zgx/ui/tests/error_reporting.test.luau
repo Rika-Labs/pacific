@@ -32,7 +32,7 @@ test("error reporting defaults on, toggles off, and reverts if saving fails", fu
 	local switch = `{PAGE} >> role:switch "{LABEL}"`
 	expect(asked(app, "errors.get")).to_be(true)
 	expect(app:tree(switch)).never.to_contain("unchecked")
-	expect(shows(app, PAGE, "Automatically send scrubbed crash and error reports to Zeron")).to_be(true)
+	expect(shows(app, PAGE, "Automatically send scrubbed crash and error reports to Pacific")).to_be(true)
 	app:click(switch)
 	app:frames(10)
 	expect(asked(app, "errors.set")).to_be(true)

@@ -1,9 +1,14 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-const PRODUCTION_DATA: &[&str] = &[".zeron", ".comet-native"];
+const PRODUCTION_DATA: &[&str] = &[".pacific", ".zeron", ".comet-native"];
 
-const PRODUCTION_PORTS: &[u16] = &[zeron_cli::DEFAULT_IPC_PORT, 27655];
+const PRODUCTION_PORTS: &[u16] = &[zeron_cli::DEFAULT_IPC_PORT, 27654, 27655];
+
+/// The official Zeron's engine ports and data folders. Pacific never uses them, even when it's
+/// opened from a shell or an agent inside Zeron and inherits its ZERON_IPC_PORT / ZERON_DATA_DIR.
+const OFFICIAL_PORTS: &[u16] = &[27654, 27655];
+const OFFICIAL_DATA: &[&str] = &[".zeron", ".comet-native"];
 
 fn production_dirs(var: &impl Fn(&str) -> Option<String>, home: &Path) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = PRODUCTION_DATA.iter().map(|dir| home.join(dir)).collect();
@@ -105,6 +110,14 @@ impl Config {
             "HOME" => Some(home.as_os_str().to_owned()),
             key => var(key).map(Into::into),
         });
+        let official = OFFICIAL_PORTS.contains(&port) || OFFICIAL_DATA.iter().any(|dir| same_dir(&data_dir, &home.join(dir)));
+        let (port, data_dir) = if cfg!(target_os = "macos") && official {
+            eprintln!("zeron-zgx: engine: ignoring the official Zeron's port {port} / data {}", data_dir.display());
+            let own = zeron_cli::paths::resolve_data_dir(|key| (key == "HOME").then(|| home.as_os_str().to_owned()));
+            (zeron_cli::DEFAULT_IPC_PORT, own)
+        } else {
+            (port, data_dir)
+        };
         if port == STAGING_PORT {
             return Err(format!("port {STAGING_PORT} is the staging engine's"));
         }
@@ -414,7 +427,10 @@ mod tests {
         let home = Path::new("/Users/someone");
         let prod = crate::auth::production();
         let beta = config_of(&[], home, Some(&exe), &prod.edge).unwrap();
-        assert_eq!((beta.port, beta.data_dir.clone()), (27654, home.join(".zeron")));
+        assert_eq!((beta.port, beta.data_dir.clone()), (27664, home.join(".pacific")));
+        let inherited = [("ZERON_IPC_PORT", "27654"), ("ZERON_DATA_DIR", "/Users/someone/.zeron")];
+        let own = config_of(&inherited, home, Some(&exe), &prod.edge).unwrap();
+        assert_eq!((own.port, own.data_dir), (27664, home.join(".pacific")), "never the official Zeron's");
         assert_eq!(beta.startable(), Some(macos.join("Zeron Engine").as_path()));
         assert_eq!((beta.edge.as_str(), beta.client.as_str(), beta.callback_port), (prod.edge.as_str(), prod.client.as_str(), 27641));
         assert!(beta.follows_bundle());

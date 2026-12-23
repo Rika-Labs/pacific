@@ -24,7 +24,8 @@ fi
 CARGO_DIRS="$HOME/.cargo/bin"
 if FOUND="$(command -v cargo)"; then CARGO_DIRS="$(dirname "$FOUND"):$CARGO_DIRS"; fi
 KEEP=()
-for name in CARGO_HOME RUSTUP_HOME; do
+# DEVELOPER_DIR: without it xcrun falls back to xcode-select, which may be the Command Line Tools.
+for name in CARGO_HOME RUSTUP_HOME DEVELOPER_DIR; do
   if [[ -n "${!name:-}" ]]; then KEEP+=("$name=${!name}"); fi
 done
 run_cargo() {

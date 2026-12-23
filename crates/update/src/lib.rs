@@ -2467,7 +2467,7 @@ pub fn running_as_installed_service() -> bool {
         return true;
     }
     if cfg!(target_os = "macos") {
-        std::env::var("XPC_SERVICE_NAME").is_ok_and(|label| label == "sh.zeron.app")
+        std::env::var("XPC_SERVICE_NAME").is_ok_and(|label| label == "sh.rikalabs.pacific")
     } else if cfg!(target_os = "linux") {
         std::fs::read_to_string("/proc/self/cgroup")
             .is_ok_and(|cgroups| in_zeron_service_cgroup(&cgroups))
@@ -2554,7 +2554,7 @@ pub fn restart_service() -> anyhow::Result<()> {
         let uid = String::from_utf8_lossy(&output.stdout).trim().to_string();
         run(
             "launchctl",
-            &["kickstart", "-k", &format!("gui/{uid}/sh.zeron.app")],
+            &["kickstart", "-k", &format!("gui/{uid}/sh.rikalabs.pacific")],
         )
     } else {
         ask_systemd_to_restart(&service_unit())
@@ -2889,10 +2889,10 @@ fn auto_update_enabled() -> bool {
         .unwrap_or(false)
 }
 
+/// Pacific is built and installed from this repository (scripts/pacific), not from a release
+/// feed, so the desktop app only updates itself when asked to.
 pub fn desktop_auto_update_enabled() -> bool {
-    std::env::var("ZERON_AUTO_UPDATE")
-        .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "no"))
-        .unwrap_or(true)
+    auto_update_enabled()
 }
 
 pub type QuiescentCheck = Arc<dyn Fn() -> bool + Send + Sync>;

@@ -1,0 +1,25 @@
+{
+  // Pacific's credential vault: upstream's wrangler.jsonc under our name and account.
+  // No routes; only pacific-edge's service binding reaches it.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "pacific-vault",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-07-01",
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  "account_id": "fdf49c834717d675717353f8d0ef502b",
+  "workers_dev": false,
+  "preview_urls": false,
+  "durable_objects": {
+    "bindings": [
+      { "name": "VAULT_DEVICES", "class_name": "VaultDevices" },
+      { "name": "VAULT_ACCOUNTS", "class_name": "VaultAccount" },
+      { "name": "VAULT_CONNECTIONS", "class_name": "VaultConnections" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["VaultDevices", "VaultAccount"] },
+    { "tag": "v2", "new_sqlite_classes": ["VaultConnections"] }
+  ],
+  "triggers": { "crons": ["0 6 * * *"] },
+  "observability": { "enabled": true }
+}

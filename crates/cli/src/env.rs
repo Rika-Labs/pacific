@@ -1,6 +1,6 @@
-pub const DEFAULT_EDGE_URL: &str = "https://edge.zeron.sh";
+pub const DEFAULT_EDGE_URL: &str = "https://pacific.rikalabs.sh";
 
-pub const DEFAULT_WORKOS_CLIENT_ID: &str = "client_01KWD0EAKZKD50YCQJNYSRE4BY";
+pub const DEFAULT_WORKOS_CLIENT_ID: &str = "client_01M9NPT5RAYH0TWQHCF679TCN4";
 
 pub fn edge_url_from_env() -> String {
     std::env::var("ZERON_EDGE_URL")
@@ -26,4 +26,4 @@ pub fn ipc_port_from(value: Option<&str>) -> u16 {
     value.and_then(|p| p.parse().ok()).unwrap_or(DEFAULT_IPC_PORT)
 }
 
-pub const DEFAULT_IPC_PORT: u16 = 27654;
+pub const DEFAULT_IPC_PORT: u16 = 27664;

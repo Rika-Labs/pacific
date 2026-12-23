@@ -14,7 +14,7 @@ pub fn workspace_locator_of(scope: &str, identity: &str) -> String {
 
 pub fn conversation_link(chat_id: &str, workspace: &str) -> String {
     format!(
-        "zeron://open/chat/{}?workspace={}",
+        "pacific://open/chat/{}?workspace={}",
         encode_component(chat_id),
         encode_component(workspace)
     )
@@ -22,7 +22,7 @@ pub fn conversation_link(chat_id: &str, workspace: &str) -> String {
 
 pub fn parse_conversation_link(url: &str) -> Result<ConversationDeepLink, &'static str> {
     let rest = url
-        .strip_prefix("zeron://open/chat/")
+        .strip_prefix("pacific://open/chat/")
         .ok_or("not a Zeron conversation link")?;
     let (chat_id, query) = rest.split_once('?').ok_or("missing workspace locator")?;
     if chat_id.is_empty() || chat_id.contains('/') {
@@ -90,8 +90,8 @@ mod tests {
     #[test]
     fn malformed_or_foreign_links_are_rejected() {
         assert!(parse_conversation_link("https://example.com").is_err());
-        assert!(parse_conversation_link("zeron://open/chat/id").is_err());
-        assert!(parse_conversation_link("zeron://open/chat/%GG?workspace=x").is_err());
+        assert!(parse_conversation_link("pacific://open/chat/id").is_err());
+        assert!(parse_conversation_link("pacific://open/chat/%GG?workspace=x").is_err());
     }
 
     #[test]

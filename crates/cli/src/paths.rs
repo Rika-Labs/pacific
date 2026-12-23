@@ -25,6 +25,10 @@ pub fn resolve_data_dir(mut env: impl FnMut(&str) -> Option<OsString>) -> PathBu
     #[cfg(not(windows))]
     {
         let home = PathBuf::from(env("HOME").expect("HOME not set"));
+        // Pacific: its own folder on a Mac, beside the official Zeron's (zeron_proto::HOME_FOLDER).
+        if cfg!(target_os = "macos") {
+            return home.join(".pacific");
+        }
         let dir = home.join(".zeron");
         if !dir.exists() {
             let old = home.join(".comet-native");

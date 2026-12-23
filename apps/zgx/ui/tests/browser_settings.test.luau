@@ -68,7 +68,7 @@ test("Browser settings: history lists, filters, and lets one page go in place", 
 	local app = settings("History")
 	seed(app)
 	expect(app:wait(`{PAGE} >> "Quick Start – React"`, { timeout_ms = 5000 })).to_be(true)
-	expect(shows(app, PAGE, "Zeron")).to_be(true)
+	expect(shows(app, PAGE, "Pacific")).to_be(true)
 	expect(shows(app, PAGE, "Example Domain")).to_be(true)
 	expect(shows(app, PAGE, "3 pages kept.")).to_be(true)
 	expect(shows(app, PAGE, "Today")).to_be(true)
@@ -82,7 +82,7 @@ test("Browser settings: history lists, filters, and lets one page go in place", 
 	expect(shows(app, PAGE, "No pages match.")).to_be(true)
 	app:set_state("settings_browser_history_query", "")
 	app:frames(20)
-	local zeron = node(app, PAGE, "Zeron")
+	local zeron = node(app, PAGE, "Pacific")
 	expect(zeron).never.to_be_nil()
 	local remove = `{PAGE} >> role:button "Remove Example Domain from history"`
 	expect(app:tree(remove)).to_contain("hidden")
@@ -92,7 +92,7 @@ test("Browser settings: history lists, filters, and lets one page go in place", 
 	app:click(remove)
 	app:frames(20)
 	expect(shows(app, PAGE, "Example Domain")).to_be(false)
-	expect(node(app, PAGE, "Zeron")).to_be(zeron)
+	expect(node(app, PAGE, "Pacific")).to_be(zeron)
 	local kept = (app:state("browser_history") :: any)[ADA]
 	expect(#kept).to_be(2)
 end)

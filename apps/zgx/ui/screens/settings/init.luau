@@ -70,7 +70,7 @@ settings.add {
 	id = about.ID,
 	title = about.TITLE,
 	icon = "info-square",
-	group = "Zeron",
+	group = "Pacific",
 	view = about.view,
 }
 

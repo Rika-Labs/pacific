@@ -1,0 +1,94 @@
+{
+  // Pacific: our own copy of the whole backend, deployed the way upstream deploys theirs
+  // (wrangler; vault first, then this). A file of its own, like wrangler.chat2test.jsonc, so
+  // upstream's wrangler.jsonc never conflicts: after merging upstream, carry over any new
+  // binding, migration, cron or var. Deploy with scripts/pacific/deploy.sh.
+  //
+  // Left out: Stripe (billing reads as unavailable) and the zeron.sh routes.
+  // NOTE: Durable Object storage belongs to the script name. Never rename the worker.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "pacific-edge",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-07-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "account_id": "fdf49c834717d675717353f8d0ef502b",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "pacific.rikalabs.sh", "custom_domain": true }],
+  "rules": [{ "type": "Text", "globs": ["**/*.sh"], "fallthrough": true }],
+  "assets": {
+    "directory": "public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/admin", "/admin/*"]
+  },
+  "browser": { "binding": "BROWSER" },
+  "alias": { "loro-crdt": "loro-crdt/base64" },
+  "durable_objects": {
+    "bindings": [
+      { "name": "SESSION_ROOMS", "class_name": "SessionRoom" },
+      { "name": "DEVICE_ROOMS", "class_name": "DeviceRoom" },
+      { "name": "PREVIEW_ROOMS", "class_name": "PreviewRoom" },
+      { "name": "REGISTRY_ROOMS", "class_name": "RegistryRoom" },
+      { "name": "CHAT_ROOMS", "class_name": "ChatRoom" },
+      { "name": "CLOUD_ACCOUNTS", "class_name": "CloudAccount" },
+      { "name": "CLOUD_INDEX", "class_name": "CloudIndex" },
+      { "name": "USER_DIRECTORY", "class_name": "UserDirectory" },
+      { "name": "PR_REVIEWERS", "class_name": "PrReviewer" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["SessionRoom", "DeviceRoom"] },
+    { "tag": "v2", "new_sqlite_classes": ["RegistryRoom"] },
+    { "tag": "v3", "new_sqlite_classes": ["ChatRoom"] },
+    { "tag": "v4", "new_sqlite_classes": ["PreviewRoom"] },
+    { "tag": "v5", "new_sqlite_classes": ["CloudAccount", "CloudIndex"] },
+    { "tag": "v6", "new_sqlite_classes": ["UserDirectory"] },
+    { "tag": "v7", "new_sqlite_classes": ["PrReviewer"] }
+  ],
+  "workflows": [
+    { "name": "pacific-cloud-provision", "binding": "CLOUD_PROVISION", "class_name": "ProvisionWorkflow" },
+    { "name": "pacific-cloud-wake", "binding": "CLOUD_WAKE", "class_name": "WakeWorkflow" },
+    { "name": "pacific-cloud-sleep", "binding": "CLOUD_SLEEP", "class_name": "SleepWorkflow" },
+    { "name": "pacific-cloud-delete", "binding": "CLOUD_DELETE", "class_name": "DeleteWorkflow" },
+    { "name": "pacific-account-purge", "binding": "ACCOUNT_PURGE", "class_name": "AccountPurgeWorkflow" }
+  ],
+  "services": [{ "binding": "VAULT", "service": "pacific-vault", "entrypoint": "VaultApi" }],
+  "triggers": { "crons": ["17 * * * *"] },
+  "ratelimits": [
+    { "name": "CARD_READS", "namespace_id": "2001", "simple": { "limit": 60, "period": 60 } },
+    { "name": "ERROR_INGEST", "namespace_id": "2003", "simple": { "limit": 60, "period": 60 } }
+  ],
+  "d1_databases": [
+    {
+      "binding": "ERRORS_DB",
+      "database_name": "pacific-errors",
+      "database_id": "f9b3413a-73aa-407e-8eaf-deea104228f0",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [
+    { "binding": "BLOBS", "bucket_name": "pacific-blobs" },
+    { "binding": "RELEASES", "bucket_name": "pacific-releases" },
+    { "binding": "CARD_IMAGES", "bucket_name": "pacific-card-images" }
+  ],
+  "vars": {
+    "WORKOS_CLIENT_ID": "client_01M9NPT5RAYH0TWQHCF679TCN4",
+    "AUTH_MODE": "workos",
+    "CHAT_RELAY_LAYER": "1",
+    "SANDBOX_PROVIDER": "boat",
+    "BOAT_API_BASE": "https://boat.dev/api/v1",
+    // Boat's trial needs auto-stop (at most 7200); a busy session extends it.
+    "CLOUD_TTL_SECONDS": "7200",
+    "CLOUD_IDLE_MINUTES": "10",
+    // Upstream's hosted cap is 5 awake and 50 in all. These guard against runaways only.
+    "CLOUD_MAX_AWAKE": "50",
+    "CLOUD_MAX_SESSIONS": "1000",
+    "CLOUD_MACHINE": "small",
+    // We pay Boat directly, so the built-in credits are set too high to run out.
+    "CLOUD_STARTING_CREDITS": "1000000000",
+    "CLOUD_CREDIT_SECONDS": "30",
+    "CLOUD_CREDIT_RATE_FROM": "2026-11-20",
+    "CLOUD_EDGE_URL": "https://pacific.rikalabs.sh"
+  },
+  "observability": { "enabled": true }
+}

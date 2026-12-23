@@ -80,7 +80,7 @@ final class CloudSettingsViewController: UIViewController, UICollectionViewDeleg
         let footerReg = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(elementKind: UICollectionView.elementKindSectionFooter) { [weak self] view, _, path in
             var c = UIListContentConfiguration.groupedFooter()
             switch self?.dataSource.snapshot().sectionIdentifiers[path.section] {
-            case "GitHub": c.text = "Cloud agents clone and push to the repositories the Zeron GitHub App is installed on."
+            case "GitHub": c.text = "Cloud agents clone and push to the repositories the Pacific GitHub App is installed on."
             default: c.text = nil
             }
             view.contentConfiguration = c
@@ -162,7 +162,7 @@ final class CloudSettingsViewController: UIViewController, UICollectionViewDeleg
     }
 
     private func githubActions(from source: UIView?) {
-        let sheet = UIAlertController(title: cloud.githubAccount.map { "@\($0)" }, message: "Cloud reaches the repositories the Zeron GitHub App is installed on.", preferredStyle: .actionSheet)
+        let sheet = UIAlertController(title: cloud.githubAccount.map { "@\($0)" }, message: "Cloud reaches the repositories the Pacific GitHub App is installed on.", preferredStyle: .actionSheet)
         if let url = cloud.vault?.githubInstallUrl.flatMap(URL.init(string:)) {
             sheet.addAction(UIAlertAction(title: "Choose Repositories on GitHub", style: .default) { [weak self] _ in
                 self?.present(SFSafariViewController(url: url), animated: true)

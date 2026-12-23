@@ -72,7 +72,7 @@ fn adapters_root_with(
                 })
             })
     } else {
-        value("HOME").map(|home| home.join(".zeron").join("adapters"))
+        value("HOME").map(|home| home.join(zeron_proto::HOME_FOLDER).join("adapters"))
     }
 }
 

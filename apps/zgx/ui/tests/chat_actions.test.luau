@@ -182,7 +182,7 @@ test("@ lists the session's files as it's typed, and a pick lands in the draft",
 	expect(app:text('role:textbox "Message"')).to_contain("chat.rs")
 end)
 
-test("an @ pick goes out as Zeron's file mention", function()
+test("an @ pick goes out as Pacific's file mention", function()
 	local app = mount("chat_fixture.luau")
 	app:resize(900, 700)
 	open(app, "s2")
@@ -688,7 +688,7 @@ test("a dropped GIF or HEIC is a file chip, with no script error", function()
 	expect(app:error()).to_be(nil)
 end)
 
-test("review comments go with the message as Zeron's block", function()
+test("review comments go with the message as Pacific's block", function()
 	local app = mount("chat_fixture.luau")
 	app:resize(900, 700)
 	open(app, "s2")
