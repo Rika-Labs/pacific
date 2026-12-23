@@ -122,7 +122,7 @@ do
 	end
 	ui.command {
 		id = "child_chats",
-		title = "s2 has child chats: two a Zeron chat started, one the person did",
+		title = "s2 has child chats: two a Pacific chat started, one the person did",
 		run = function()
 			local now = table.clone(sessions.now:peek() :: any)
 			local children = table.clone(now.children or {})
@@ -1830,7 +1830,7 @@ ui.command {
 	end,
 }
 sessions_stub.link = function(id: string): any
-	return settled(`zeron://open/chat/{id}?workspace=w1`)
+	return settled(`pacific://open/chat/{id}?workspace=w1`)
 end
 local files_stub = (require :: any)("@app/screens/files/api")
 files_stub.reveal = function(target: any, path: string): any

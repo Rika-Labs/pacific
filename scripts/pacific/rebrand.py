@@ -21,6 +21,7 @@ SHOWN = [
     "apps/zgx/ui/ds/locale_en.luau",
     "apps/zgx/ui/ds/look.luau",
     "apps/zgx/ui/tests/*.luau",
+    "apps/zgx/ui/*_fixture.luau",
     "apps/zgx/src/appshots/*.rs",
     "apps/zgx/src/dictation.rs",
     "apps/zgx/src/engine_update.rs",
@@ -33,6 +34,8 @@ SHOWN = [
     "apps/ios/Zeron/*.swift",
     "apps/ios/ZeronLiveActivity/*.swift",
 ]
+# Its "Zeron" is a web page in a made-up history.
+LEFT = {"apps/zgx/ui/tests/browser_settings.test.luau"}
 # Notes to developers, not words on screen.
 SKIP_LINE = re.compile(r"^\s*(--|//)|eprintln!|ui\.raw\(|https?://")
 
@@ -41,7 +44,7 @@ def main():
     files = subprocess.run(["git", "ls-files", "--", *SHOWN], cwd=ROOT, capture_output=True, text=True, check=True)
     changed = 0
     for rel in files.stdout.split("\n"):
-        if not rel:
+        if not rel or rel in LEFT:
             continue
         path = ROOT / rel
         before = path.read_text(encoding="utf-8")
