@@ -11,14 +11,14 @@ committed attachment paths, author/timestamps, an optional hold-until-turn-end
 policy and an optional delivery gate. Real move operations preserve row identity
 and converge across devices without delete-and-insert duplicates.
 
-Clients can enqueue and reorder through their local document. Only the chat host
+Clients can enqueue and reorder through their local document. Only the thread host
 may deliver, remove or grant an edit lease. Desktop routes these actions with
 `targetDeviceId`; iOS uses the host's relay. `WatchQueue` sends whole-list snapshots.
 Failed or unacknowledged mutations trigger a fresh authoritative projection.
 
 ## Delivery
 
-The host drains after document changes and session status changes. A per-chat
+The host drains after document changes and session status changes. A per-thread
 mutex serializes drains, explicit delivery, removal and protected edits.
 
 | State | Automatic delivery |
@@ -87,4 +87,4 @@ numbers. Older hosts retain the existing command-send path.
   attachment text, action acknowledgements and keyboard submission. Run with
   the iOS Xcode test suite on macOS.
 
-Failed automatic dispatch pauses the queue before restoring its head, so the restore cannot trigger another delivery attempt. Fix the host configuration or connection, then explicitly send a queued row or a new prompt to resume. New queued turns use the current chat configuration.
+Failed automatic dispatch pauses the queue before restoring its head, so the restore cannot trigger another delivery attempt. Fix the host configuration or connection, then explicitly send a queued row or a new prompt to resume. New queued turns use the current thread configuration.

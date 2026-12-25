@@ -4,7 +4,7 @@ local billing = require("@account/billing")
 local github = require("@account/github")
 
 local calls = ui.state("cloud_stub_calls", {} :: { string })
-local Held = require("@app/screens/chat/held")
+local Held = require("@app/screens/thread/held")
 Held.all:set({})
 local function log(entry: string)
 	calls:push(entry)
@@ -146,7 +146,7 @@ c.ask_sessions = function(): any
 	return answer(if session_now:peek() then { session_now:peek() } else {})
 end
 c.ask_wake = function(args: any): any
-	log(`cloud.wake:{args.chat}:{args.machine or "-"}`)
+	log(`cloud.wake:{args.thread}:{args.machine or "-"}`)
 	if refuse_wake:peek() then
 		refuse_wake:set(false)
 		return settled(nil, "disk_too_small")
@@ -165,7 +165,7 @@ c.ask_wake = function(args: any): any
 	return answer(s)
 end
 c.ask_sleep = function(args: any): any
-	log(`cloud.sleep:{args.chat}`)
+	log(`cloud.sleep:{args.thread}`)
 	if fail:peek() then
 		return answer(nil)
 	end
@@ -175,7 +175,7 @@ c.ask_sleep = function(args: any): any
 	return answer(s)
 end
 c.ask_retry = function(args: any): any
-	log(`cloud.retry:{args.chat}:{args.machine or "-"}`)
+	log(`cloud.retry:{args.thread}:{args.machine or "-"}`)
 	if fail:peek() then
 		return answer(nil)
 	end
@@ -200,8 +200,8 @@ c.ask_set_reach = function(reach: string): any
 	chosen_reach:set(reach)
 	return answer(status())
 end
-c.ask_set_session_reach = function(chat: string, reach: string): any
-	log(`cloud.set_session_reach:{chat}:{reach}`)
+c.ask_set_session_reach = function(thread: string, reach: string): any
+	log(`cloud.set_session_reach:{thread}:{reach}`)
 	if refuse_reach:peek() then
 		return settled(nil, "failed")
 	end
@@ -470,14 +470,14 @@ ui.command {
 }
 local function age_held(days: number)
 	local all = {}
-	for chat, list in Held.all:peek() do
+	for thread, list in Held.all:peek() do
 		local aged = {}
 		for _, e in list do
 			local x = table.clone(e)
 			x.at -= days * 86400
 			table.insert(aged, x)
 		end
-		all[chat] = aged
+		all[thread] = aged
 	end
 	Held.all:set(all)
 end
@@ -502,11 +502,11 @@ ui.command {
 		refuse_wake:set(true)
 	end,
 }
-local chat_id, device_id = "s2", "cloud-s2"
+local thread_id, device_id = "s2", "cloud-s2"
 local RESTORED_AT = os.time() - 3600
 local function session_of(fields: { [string]: any }): any
 	local s: { [string]: any } = {
-		chat = chat_id,
+		thread = thread_id,
 		device = device_id,
 		state = "sleeping",
 		space = "atlas",
@@ -545,7 +545,7 @@ local CASES: { [string]: () -> any } = {
 for name, make in CASES do
 	ui.command {
 		id = `cloud_stub.session.{name}`,
-		title = `The chat's Cloud session: {name}`,
+		title = `The thread's Cloud session: {name}`,
 		run = function()
 			session_now:set(make())
 			cloud.load_sessions(true)

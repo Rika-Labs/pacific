@@ -29,7 +29,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import uniffi.pacific_core.AuthCallback
 import uniffi.pacific_core.AuthOrg
-import uniffi.pacific_core.ChatConfig
+import uniffi.pacific_core.ThreadConfig
 import uniffi.pacific_core.ClientEvent
 import uniffi.pacific_core.ClientListener
 import uniffi.pacific_core.Connectivity
@@ -39,6 +39,7 @@ import uniffi.pacific_core.Credentials
 import uniffi.pacific_core.DemoFixture
 import uniffi.pacific_core.DemoOptions
 import uniffi.pacific_core.NewSession
+import uniffi.pacific_core.NewSpace
 import uniffi.pacific_core.SandboxLevel
 import uniffi.pacific_core.SendRequest
 import uniffi.pacific_core.BusyPolicy
@@ -390,8 +391,8 @@ class AppModel(private val app: Application) {
     private fun handle(event: ClientEvent) {
         when (event) {
             is ClientEvent.WorkspaceChanged -> scheduleRefresh()
-            is ClientEvent.SessionChanged -> _sessionEvents.tryEmit(event.chatId)
-            is ClientEvent.ComposerChanged -> _sessionEvents.tryEmit(event.chatId)
+            is ClientEvent.SessionChanged -> _sessionEvents.tryEmit(event.threadId)
+            is ClientEvent.ComposerChanged -> _sessionEvents.tryEmit(event.threadId)
             is ClientEvent.ConnectivityChanged -> _connectivity.value = event.connectivity
             is ClientEvent.AuthRefreshed -> credentials.updateTokens(event.tokens)
             is ClientEvent.AuthExpired -> signOutLocally(forget = false)
@@ -410,7 +411,7 @@ class AppModel(private val app: Application) {
     fun refreshWorkspace() {
         val client = _client.value ?: return
         _workspace.value = client.workspace()
-        sweepFreshSideChats()
+        sweepFreshSideThreads()
     }
 
     private var inForeground = true
@@ -547,13 +548,16 @@ class AppModel(private val app: Application) {
 
     val terminals = TerminalStore(app) { _client.value }
 
-    fun sideChats(chatId: String): List<SessionRow> =
-        sh.rikalabs.pacific.android.ui.sideChatsOf(_client.value?.childSessions(chatId).orEmpty())
+    fun sideThreads(threadId: String): List<SessionRow> =
+        sh.rikalabs.pacific.android.ui.sideThreadsOf(_client.value?.childSessions(threadId).orEmpty())
 
-    fun interruptChat(chatId: String) {
+    fun spaceThreads(spaceId: String): List<SessionRow> =
+        _client.value?.spaceThreads(spaceId).orEmpty().filter { !it.archived }
+
+    fun interruptThread(threadId: String) {
         val client = _client.value ?: return
         try {
-            val handle = client.session(chatId) ?: client.openSession(chatId)
+            val handle = client.session(threadId) ?: client.openSession(threadId)
             try {
                 handle.interrupt()
             } finally {
@@ -565,75 +569,75 @@ class AppModel(private val app: Application) {
         }
     }
 
-    fun sessionSubagents(chatId: String): List<uniffi.pacific_core.SubagentRow> {
+    fun sessionSubagents(threadId: String): List<uniffi.pacific_core.SubagentRow> {
         val client = _client.value ?: return emptyList()
-        if ("--sub--" in chatId) return emptyList()
-        val handle = client.session(chatId) ?: runCatching { client.openSession(chatId) }.getOrNull()
+        if ("--sub--" in threadId) return emptyList()
+        val handle = client.session(threadId) ?: runCatching { client.openSession(threadId) }.getOrNull()
         return handle?.subagents().orEmpty()
     }
 
-    private var freshSideChats: Set<String> = settings.getStringSet("freshSideChats", emptySet())!!.toSet()
+    private var freshSideThreads: Set<String> = settings.getStringSet("freshSideChats", emptySet())!!.toSet()
         set(value) {
             field = value
             settings.edit().putStringSet("freshSideChats", value).apply()
         }
 
-    fun isFreshSideChat(id: String) = id in freshSideChats
-    fun forgetFreshSideChat(id: String) { freshSideChats = freshSideChats - id }
+    fun isFreshSideThread(id: String) = id in freshSideThreads
+    fun forgetFreshSideThread(id: String) { freshSideThreads = freshSideThreads - id }
 
-    val openChats = HashSet<String>()
+    val openThreads = HashSet<String>()
 
-    private fun sweepFreshSideChats() {
-        if (freshSideChats.isEmpty()) return
+    private fun sweepFreshSideThreads() {
+        if (freshSideThreads.isEmpty()) return
         val now = System.currentTimeMillis()
-        for (id in freshSideChats) {
+        for (id in freshSideThreads) {
             val row = row(id) ?: continue
             if (row.preview != null) {
-                forgetFreshSideChat(id)
-            } else if (id !in openChats && now - row.createdAtMs > 60_000) {
-                forgetFreshSideChat(id)
+                forgetFreshSideThread(id)
+            } else if (id !in openThreads && now - row.createdAtMs > 60_000) {
+                forgetFreshSideThread(id)
                 delete(id)
             }
         }
     }
 
-    fun createSideChat(parentId: String): String? = try {
-        _client.value?.createSideChat(parentId)?.also {
-            freshSideChats = freshSideChats + it
+    fun createSideThread(parentId: String): String? = try {
+        _client.value?.createSideThread(parentId)?.also {
+            freshSideThreads = freshSideThreads + it
             refreshWorkspace()
         }
     } catch (e: Exception) {
-        Log.w("Pacific", "side chat failed", e)
+        Log.w("Pacific", "side thread failed", e)
         null
     }
 
-    suspend fun forkSideChat(sourceId: String): String {
+    suspend fun forkSideThread(sourceId: String): String {
         val client = _client.value ?: throw uniffi.pacific_core.CoreException.Closed()
-        return client.forkSideChat(sourceId).also { refreshWorkspace() }
+        return client.forkSideThread(sourceId).also { refreshWorkspace() }
     }
 
     val composerSinks = HashMap<String, (String) -> Unit>()
 
-    fun appendToComposer(chatId: String, text: String) {
-        composerSinks[chatId]?.let { return it(text) }
-        val draft = drafts.load(chatId)
-        drafts.save(chatId, if (draft.isEmpty()) text else draft + "\n" + text)
+    fun appendToComposer(threadId: String, text: String) {
+        composerSinks[threadId]?.let { return it(text) }
+        val draft = drafts.load(threadId)
+        drafts.save(threadId, if (draft.isEmpty()) text else draft + "\n" + text)
     }
 
-    private var unsentCloudChat: Pair<String, String>? = null
+    private var unsentCloudThread: Pair<String, String>? = null
 
     suspend fun createCloudSession(draft: NewSessionDraft, text: String, attachments: List<uniffi.pacific_core.OutgoingAttachment>): String {
         val client = _client.value ?: throw uniffi.pacific_core.CoreException.Closed()
         val spaceId = draft.projectId ?: throw uniffi.pacific_core.CoreException.InvalidArgument("Choose a project")
-        val config = ChatConfig(draft.harness, draft.model, draft.effort, emptyMap(), SandboxLevel.WORKSPACE_WRITE)
+        val config = ThreadConfig(draft.harness, draft.model, draft.effort, emptyMap(), SandboxLevel.WORKSPACE_WRITE)
         val key = "$spaceId|${draft.branch.orEmpty()}|${draft.harness}|${draft.model.orEmpty()}"
-        val chatId = unsentCloudChat?.takeIf { it.first == key && client.sessionRow(it.second) != null }?.second
-            ?: client.createCloudSession(spaceId, config, draft.branch, null).also { unsentCloudChat = key to it }
-        client.openSession(chatId).send(SendRequest(text, attachments, null, BusyPolicy.QUEUE))
-        unsentCloudChat = null
+        val threadId = unsentCloudThread?.takeIf { it.first == key && client.sessionRow(it.second) != null }?.second
+            ?: client.createCloudSession(spaceId, config, draft.branch, null).also { unsentCloudThread = key to it }
+        client.openSession(threadId).send(SendRequest(text, attachments, null, BusyPolicy.QUEUE))
+        unsentCloudThread = null
         noteDeliveryActivity()
         refreshWorkspace()
-        return chatId
+        return threadId
     }
 
     fun createSession(draft: NewSessionDraft, text: String, attachments: List<uniffi.pacific_core.OutgoingAttachment> = emptyList()): String? {
@@ -643,18 +647,45 @@ class AppModel(private val app: Application) {
             draft.hostId != null -> SessionTarget.Projectless(draft.hostId)
             else -> return null
         }
-        val config = ChatConfig(draft.harness, draft.model, draft.effort, emptyMap(), SandboxLevel.WORKSPACE_WRITE)
+        val config = ThreadConfig(draft.harness, draft.model, draft.effort, emptyMap(), SandboxLevel.WORKSPACE_WRITE)
         return try {
-            val chatId = client.createSession(NewSession(target, config, if (draft.worktree) null else draft.branch, null, null))
-            val handle = client.openSession(chatId)
+            val threadId = client.createSession(NewSession(target, config, if (draft.worktree) null else draft.branch, null, null))
+            val handle = client.openSession(threadId)
             val project = _workspace.value?.projects?.firstOrNull { it.id == draft.projectId }
             val worktree = if (draft.worktree && project != null) WorktreeSpec(project.path, draft.branch ?: "HEAD", project.id) else null
             handle.send(SendRequest(text, attachments, worktree, BusyPolicy.QUEUE))
             noteDeliveryActivity()
             refreshWorkspace()
-            chatId
+            threadId
         } catch (e: Exception) {
             Log.w("Pacific", "create session failed", e)
+            null
+        }
+    }
+
+    fun createSpace(
+        name: String,
+        goal: String?,
+        projectId: String?,
+        hostId: String?,
+        harness: String,
+        model: String?,
+        effort: String?,
+    ): String? {
+        val client = _client.value ?: return null
+        val target = when {
+            projectId != null -> SessionTarget.Project(projectId)
+            hostId != null -> SessionTarget.Projectless(hostId)
+            else -> return null
+        }
+        val config = ThreadConfig(harness, model, effort, emptyMap(), SandboxLevel.WORKSPACE_WRITE)
+        return try {
+            val id = client.createSpace(NewSpace(target, name, goal?.takeIf { it.isNotBlank() }, config))
+            noteDeliveryActivity()
+            refreshWorkspace()
+            id
+        } catch (e: Exception) {
+            Log.w("Pacific", "create space failed", e)
             null
         }
     }

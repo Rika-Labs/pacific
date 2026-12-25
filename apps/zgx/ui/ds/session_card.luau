@@ -71,7 +71,7 @@ return function(props: Props): Node
 			end),
 			ui.show(function(): boolean
 				return read(props.waiting) ~= nil
-			end, line("side-chat", function(): string
+			end, line("side-thread", function(): string
 				return read(props.waiting) or ""
 			end)),
 			ui.show(function(): boolean

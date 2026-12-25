@@ -1,9 +1,9 @@
 pub mod attachment_store;
 pub mod budget;
-pub mod chat_client;
-pub mod chat_export;
-pub mod chat_relay;
-pub mod chat_frames;
+pub mod thread_client;
+pub mod thread_export;
+pub mod thread_relay;
+pub mod thread_frames;
 pub mod dial;
 mod held_sends;
 pub mod net_path;
@@ -15,8 +15,8 @@ mod sync_jobs;
 mod types;
 pub mod wake;
 
-pub use chat_client::{
-    ChatClient, ChatDocSink, ChatEvent, ChatStatsSnapshot, ChatTuning, CheckpointFetcher,
+pub use thread_client::{
+    ThreadClient, ThreadDocSink, ThreadEvent, ThreadStatsSnapshot, ThreadTuning, CheckpointFetcher,
 };
 pub use registry::{
     ReconnectState, RegistryClient, RegistryEvent, RegistryTransport, RegistryTuning,

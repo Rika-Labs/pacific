@@ -101,32 +101,33 @@ final class NewSessionViewController: UIViewController, UIGestureRecognizerDeleg
         dismissTap.delegate = self
         view.addGestureRecognizer(dismissTap)
         view.backgroundColor = Palette.background
-        title = "New Session"
+        title = embedded ? "" : "New Thread"
         if !embedded {
             navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
                 self?.dismiss(animated: true)
             })
         }
 
-        mark.image = BrandMarks.image(for: draft.harness, side: 34)
-        mark.tintColor = Palette.text
+        mark.image = BrandMarks.image(for: draft.harness, side: 28)
+        mark.tintColor = Palette.secondary
+        mark.alpha = 0.85
         mark.contentMode = .center
         hero.text = "What are we building?"
         hero.numberOfLines = 2
-        hero.font = Fonts.ui(.sansSemibold, 22)
-        hero.textColor = Palette.text
+        hero.font = Fonts.ui(.sansMedium, 22)
+        hero.textColor = Palette.text.withAlphaComponent(0.92)
         hero.textAlignment = .center
         heroStack.addArrangedSubview(mark)
         heroStack.addArrangedSubview(hero)
         heroStack.axis = .vertical
-        heroStack.spacing = 14
+        heroStack.spacing = 12
         heroStack.alignment = .center
         heroStack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(wallpaper)
         view.addSubview(heroStack)
 
         composer.translatesAutoresizingMaskIntoConstraints = false
-        composer.placeholder = "Describe the task"
+        composer.placeholder = "Write a prompt…"
         composer.chipsAlwaysVisible = true
         composer.attachMenu = { [weak self] in
             guard let self else { return UIMenu() }
@@ -237,6 +238,10 @@ final class NewSessionViewController: UIViewController, UIGestureRecognizerDeleg
         if focusOnAppear { composer.becomeFirstResponder() }
     }
 
+    func focusComposer() {
+        composer.becomeFirstResponder()
+    }
+
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
         composerRest?.constant = -composerRestGap
@@ -307,7 +312,7 @@ final class NewSessionViewController: UIViewController, UIGestureRecognizerDeleg
             "branch": { [weak self] in self?.branchMenu() },
             "effort": { [weak self] in self?.effortMenu() },
         ]
-        mark.image = BrandMarks.image(for: draft.harness, side: 34)
+        mark.image = BrandMarks.image(for: draft.harness, side: 28)
     }
 
     private func projectMenu() -> UIMenu {
@@ -492,8 +497,8 @@ final class NewSessionViewController: UIViewController, UIGestureRecognizerDeleg
             createOnCloud(text: text, images: images)
             return false
         }
-        guard let chatId = app.createSession(draft: draft, text: text, images: images) else {
-            let alert = UIAlertController(title: "Couldn't start the session", message: "Choose a project or a host that can run it.", preferredStyle: .alert)
+        guard let threadId = app.createSession(draft: draft, text: text, images: images) else {
+            let alert = UIAlertController(title: "Couldn't start the thread", message: "Choose a project or a host that can run it.", preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "OK", style: .default))
             present(alert, animated: true)
             return false
@@ -502,7 +507,7 @@ final class NewSessionViewController: UIViewController, UIGestureRecognizerDeleg
         PushNotifications.shared.askAfterFirstSession()
         app.newSessionText = ""
         app.newSessionImages = []
-        onCreated(chatId, DraftHandoff.capture(from: self, composer: composer, text: text))
+        onCreated(threadId, DraftHandoff.capture(from: self, composer: composer, text: text))
         return true
     }
 }
@@ -524,7 +529,7 @@ extension NewSessionViewController {
                 hud.removeFromSuperview()
             }
             do {
-                let chatId = try await self.app.createCloudSession(draft: self.draft, text: text, images: images)
+                let threadId = try await self.app.createCloudSession(draft: self.draft, text: text, images: images)
                 self.markCreated()
                 PushNotifications.shared.askAfterFirstSession()
                 self.app.newSessionText = ""
@@ -532,7 +537,7 @@ extension NewSessionViewController {
                 let handoff = DraftHandoff.capture(from: self, composer: self.composer, text: text)
                 self.composer.text = ""
                 self.composer.images = []
-                self.onCreatedHandler(chatId, handoff)
+                self.onCreatedHandler(threadId, handoff)
             } catch where CloudRoutes.isOutOfCredits(error) {
                 CloudRoutes.showOutOfCredits(app: self.app, from: self, above: self.composer)
             } catch {

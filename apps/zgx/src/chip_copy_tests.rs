@@ -2,7 +2,7 @@ use zgx_script::{ScriptHost, testing::TestApp};
 
 #[test]
 fn copying_a_sent_message_with_chips_copies_the_names_alone() {
-    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui/chat_fixture.luau");
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui/thread_fixture.luau");
     let mut app = TestApp::new(|runtime| ScriptHost::new(runtime, path));
     app.ui.scene.borrow_mut().resize(900., 700.);
     app.frames(30);
@@ -14,16 +14,16 @@ fn copying_a_sent_message_with_chips_copies_the_names_alone() {
     let prompt = app.target("#lu1").expect("the prompt with mentions");
     assert!(app.ui.select_all_text(prompt), "its text selects");
     let copied = app.ui.selected_text();
-    assert!(copied.contains("chat.rs") && copied.contains("Long chat"), "the names are copied: {copied:?}");
+    assert!(copied.contains("thread.rs") && copied.contains("Long thread"), "the names are copied: {copied:?}");
     assert!(!copied.contains('\u{2009}'), "no thin spaces: {copied:?}");
-    assert!(copied.contains("Look at chat.rs please, as in Long chat,"), "the words read as written: {copied:?}");
+    assert!(copied.contains("Look at thread.rs please, as in Long thread,"), "the words read as written: {copied:?}");
 }
 
 #[test]
 fn inline_chip_icon_well_has_equal_spacing_around_all_sides() {
     use zgx::scene::NodeKind;
 
-    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui/chat_fixture.luau");
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui/thread_fixture.luau");
     let mut app = TestApp::new(|runtime| ScriptHost::new(runtime, path));
     app.ui.scene.borrow_mut().resize(900., 700.);
     app.frames(30);

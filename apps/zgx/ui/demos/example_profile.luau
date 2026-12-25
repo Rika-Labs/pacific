@@ -142,7 +142,7 @@ return {
 							ds.Settings.Group {
 								ds.Settings.Row {
 									label = "Photo",
-									description = "Shows beside your chats and comments.",
+									description = "Shows beside your threads and comments.",
 									lead = ds.Avatar { seed = "mara", size = 40 },
 									control = ds.Button { "Change", tone = "secondary", size = "sm" },
 								},
@@ -216,7 +216,7 @@ return {
 						},
 						ds.Settings.Section {
 							ds.Settings.Group {
-								ds.Settings.Row { label = "Delete account", description = "Your chats stay with your team. This can't be undone.", danger = true, on_click = function() deleting:set(true) end },
+								ds.Settings.Row { label = "Delete account", description = "Your threads stay with your team. This can't be undone.", danger = true, on_click = function() deleting:set(true) end },
 							},
 						},
 					}

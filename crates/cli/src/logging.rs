@@ -610,7 +610,7 @@ mod error_capture_filter_tests {
     fn preserves_real_pacific_engine_and_preview_error_targets() {
         for target in [
             "pacific_engine::doc_host",
-            "pacific_sync::chat_client",
+            "pacific_sync::thread_client",
             "pacific_preview::peer",
             "pacific_preview::service",
             "pacific_engine::workspace_search",

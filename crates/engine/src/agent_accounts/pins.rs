@@ -18,8 +18,8 @@ pub(super) const PINS_FILE: &str = "pins.json";
 pub type PinHook = Arc<dyn Fn(HarnessId, String) -> BoxFuture<'static, Option<String>> + Send + Sync>;
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct ChatPin {
-    pub chat: String,
+pub struct ThreadPin {
+    pub thread: String,
     pub harness: HarnessId,
     pub account: String,
     pub since: i64,
@@ -34,8 +34,9 @@ struct PinEntry {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct PinState {
+    #[serde(rename = "chats")]
     #[serde(default)]
-    chats: HashMap<String, HashMap<HarnessId, PinEntry>>,
+    threads: HashMap<String, HashMap<HarnessId, PinEntry>>,
 }
 
 impl PinState {
@@ -46,8 +47,8 @@ impl PinState {
             .unwrap_or_default()
     }
 
-    fn entry(&self, harness: HarnessId, chat: &str) -> Option<&PinEntry> {
-        self.chats.get(chat)?.get(&harness)
+    fn entry(&self, harness: HarnessId, thread: &str) -> Option<&PinEntry> {
+        self.threads.get(thread)?.get(&harness)
     }
 }
 
@@ -71,7 +72,7 @@ impl AgentAccounts {
         let Ok(root) = self.inner.config.private_root() else { return };
         let Ok(bytes) = serde_json::to_vec_pretty(state) else { return };
         if let Err(err) = write_file_atomic(&root.join(PINS_FILE), &bytes, false) {
-            tracing::warn!(error = %err, "could not save the chat pins");
+            tracing::warn!(error = %err, "could not save the thread pins");
         }
     }
 
@@ -95,14 +96,14 @@ impl AgentAccounts {
         }
     }
 
-    pub fn pins(&self) -> Vec<ChatPin> {
-        let mut pins: Vec<ChatPin> = lock(&self.inner.pins)
-            .chats
+    pub fn pins(&self) -> Vec<ThreadPin> {
+        let mut pins: Vec<ThreadPin> = lock(&self.inner.pins)
+            .threads
             .iter()
-            .flat_map(|(chat, by_harness)| {
+            .flat_map(|(thread, by_harness)| {
                 by_harness.iter().filter_map(move |(harness, entry)| {
-                    Some(ChatPin {
-                        chat: chat.clone(),
+                    Some(ThreadPin {
+                        thread: thread.clone(),
                         harness: *harness,
                         account: entry.account.clone()?,
                         since: entry.since,
@@ -110,14 +111,14 @@ impl AgentAccounts {
                 })
             })
             .collect();
-        pins.sort_by(|a, b| (a.since, &a.chat).cmp(&(b.since, &b.chat)));
+        pins.sort_by(|a, b| (a.since, &a.thread).cmp(&(b.since, &b.thread)));
         pins
     }
 
-    pub fn set_pin(&self, harness: HarnessId, chat: &str, account: Option<&str>) {
+    pub fn set_pin(&self, harness: HarnessId, thread: &str, account: Option<&str>) {
         let now = now_ms();
         let mut state = lock(&self.inner.pins);
-        let by_harness = state.chats.entry(chat.to_owned()).or_default();
+        let by_harness = state.threads.entry(thread.to_owned()).or_default();
         match account {
             Some(account) => {
                 by_harness.insert(harness, PinEntry { account: Some(account.to_owned()), since: now });
@@ -128,7 +129,7 @@ impl AgentAccounts {
                 }
             }
         }
-        state.chats.retain(|_, by| {
+        state.threads.retain(|_, by| {
             by.retain(|_, e| e.account.is_some() || now - e.since < CLEARED_KEPT_MS);
             !by.is_empty()
         });
@@ -137,13 +138,13 @@ impl AgentAccounts {
         self.persist_pins(&snapshot);
     }
 
-    async fn pin_for_run(&self, harness: HarnessId, chat: &str) -> Option<String> {
-        let existing = lock(&self.inner.pins).entry(harness, chat).cloned();
+    async fn pin_for_run(&self, harness: HarnessId, thread: &str) -> Option<String> {
+        let existing = lock(&self.inner.pins).entry(harness, thread).cloned();
         if let Some(entry) = existing {
             return entry.account;
         }
         let hook = lock(&self.inner.pin_hook).clone()?;
-        hook(harness, chat.to_owned()).await
+        hook(harness, thread.to_owned()).await
     }
 
     pub(crate) async fn pin_run(&self, harness: HarnessId, account: &str) -> Result<Option<PinRun>, String> {
@@ -155,7 +156,7 @@ impl AgentAccounts {
                 }
                 let oauth = slot.credentials.get("claudeAiOauth").cloned().unwrap_or_default();
                 let who = slot.profile.email.clone();
-                let signed_out = || format!("{who} needs signing in again (Settings → Accounts), or pin this chat to another account");
+                let signed_out = || format!("{who} needs signing in again (Settings → Accounts), or pin this thread to another account");
                 let mut token = str_field(&oauth, "accessToken").ok_or_else(signed_out)?;
                 let expires = oauth.get("expiresAt").and_then(|v| v.as_i64()).unwrap_or(0);
                 if expires - now_ms() < CLAUDE_REFRESH_MARGIN.as_millis() as i64 {
@@ -189,12 +190,12 @@ impl crate::registry::RunEnvironment for PinRunEnvironment {
     async fn prepare(
         &self,
         harness: HarnessId,
-        chat_id: Option<&str>,
+        thread_id: Option<&str>,
         request: &mut pacific_proto::RunRequest,
     ) -> Result<(), String> {
         if pinnable(harness)
-            && let Some(chat) = chat_id
-            && let Some(account) = self.0.pin_for_run(harness, chat).await
+            && let Some(thread) = thread_id
+            && let Some(account) = self.0.pin_for_run(harness, thread).await
             && let Some(run) = self.0.pin_run(harness, &account).await?
         {
             for (key, value) in run.env {
@@ -209,13 +210,13 @@ impl crate::registry::RunEnvironment for PinRunEnvironment {
             request.env.insert("ANTHROPIC_API_KEY".into(), key);
             request.env.insert("ANTHROPIC_BASE_URL".into(), str_field(&slot.credentials, "baseUrl").unwrap_or_else(|| "https://api.anthropic.com".into()));
         }
-        MuseRunEnvironment(self.0.clone()).prepare(harness, chat_id, request).await
+        MuseRunEnvironment(self.0.clone()).prepare(harness, thread_id, request).await
     }
 
-    async fn credential(&self, harness: HarnessId, chat_id: Option<&str>) -> Option<String> {
-        let pinned = chat_id
+    async fn credential(&self, harness: HarnessId, thread_id: Option<&str>) -> Option<String> {
+        let pinned = thread_id
             .filter(|_| pinnable(harness))
-            .and_then(|chat| lock(&self.0.inner.pins).entry(harness, chat).cloned());
+            .and_then(|thread| lock(&self.0.inner.pins).entry(harness, thread).cloned());
         if let Some(entry) = pinned {
             let run = match entry.account {
                 Some(account) => self.0.pin_run(harness, &account).await.ok().flatten(),
@@ -231,7 +232,7 @@ impl crate::registry::RunEnvironment for PinRunEnvironment {
         if harness == HarnessId::ClaudeCode && let Some(slot) = self.0.claude_key() {
             return Some(slot.id);
         }
-        MuseRunEnvironment(self.0.clone()).credential(harness, chat_id).await
+        MuseRunEnvironment(self.0.clone()).credential(harness, thread_id).await
     }
 
     async fn record_usage(

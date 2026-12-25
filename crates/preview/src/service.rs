@@ -153,7 +153,7 @@ type StreamServices = Arc<Mutex<Vec<(String, Arc<dyn Connector>)>>>;
 
 #[derive(Clone, Default)]
 pub struct Scope {
-    pub chats: Vec<(String, PathBuf)>,
+    pub threads: Vec<(String, PathBuf)>,
     pub terminals: HashMap<String, String>,
     pub reserved_ports: HashSet<u16>,
     pub live: bool,
@@ -165,23 +165,23 @@ fn candidates(
     origins: &mut discovery::Origins,
 ) -> Option<(Vec<(PathBuf, discovery::Listener)>, Activity)> {
     let Scope {
-        chats,
+        threads,
         terminals,
         reserved_ports,
         live,
     } = scope;
     let mut canonical = HashMap::new();
-    let chats: HashMap<String, PathBuf> = chats
+    let threads: HashMap<String, PathBuf> = threads
         .into_iter()
-        .filter_map(|(chat, cwd)| {
+        .filter_map(|(thread, cwd)| {
             let cwd = canonical
                 .entry(cwd.clone())
                 .or_insert_with(|| cwd.canonicalize().ok())
                 .clone()?;
-            Some((chat, cwd))
+            Some((thread, cwd))
         })
         .collect();
-    let mut roots: Vec<PathBuf> = chats
+    let mut roots: Vec<PathBuf> = threads
         .values()
         .cloned()
         .collect::<std::collections::BTreeSet<_>>()
@@ -192,8 +192,8 @@ fn candidates(
     }
     roots.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
     let accept = |origin: &str| match origin.split_once(':') {
-        Some(("chat", chat)) => chats.contains_key(chat),
-        Some(("terminal", terminal)) => terminals.get(terminal).is_some_and(|chat| chats.contains_key(chat)),
+        Some(("chat", thread)) => threads.contains_key(thread),
+        Some(("terminal", terminal)) => terminals.get(terminal).is_some_and(|thread| threads.contains_key(thread)),
         _ => false,
     };
     let owned = discovery::owned(origins, &accept)?;
@@ -224,17 +224,17 @@ fn candidates(
                     && !l.signing_in
             })
             .filter_map(|mut listener| {
-                let chat = match listener.origin.as_deref()?.split_once(':')? {
-                    ("chat", chat) => chat.to_owned(),
+                let thread = match listener.origin.as_deref()?.split_once(':')? {
+                    ("chat", thread) => thread.to_owned(),
                     ("terminal", terminal) => terminals.get(terminal)?.clone(),
                     _ => return None,
                 };
-                let chat_root = chats.get(&chat)?;
-                listener.chat_id = Some(chat);
+                let thread_root = threads.get(&thread)?;
+                listener.thread_id = Some(thread);
                 let root = roots
                     .iter()
                     .find(|root| listener.belongs_to(root))
-                    .unwrap_or(chat_root)
+                    .unwrap_or(thread_root)
                     .clone();
                 Some((root, listener))
             })
@@ -592,7 +592,7 @@ mod tests {
             address: ([127, 0, 0, 1], port).into(),
             pacific_owned: true,
             origin: Some("chat:chat".into()),
-            chat_id: Some("chat".into()),
+            thread_id: Some("chat".into()),
             signing_in: false,
             test_run: false,
         }
@@ -674,11 +674,11 @@ mod tests {
     }
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]
-    fn a_chats_server_is_found_and_nothing_alive_parks_the_scan() {
+    fn a_threads_server_is_found_and_nothing_alive_parks_the_scan() {
         let folder = tempfile::tempdir().unwrap();
-        let chat = format!("idle-test-{}", std::process::id());
+        let thread = format!("idle-test-{}", std::process::id());
         let scope = |live| Scope {
-            chats: vec![(chat.clone(), folder.path().to_path_buf())],
+            threads: vec![(thread.clone(), folder.path().to_path_buf())],
             terminals: HashMap::new(),
             reserved_ports: HashSet::new(),
             live,
@@ -686,7 +686,7 @@ mod tests {
         let mut origins = discovery::Origins::default();
         let (found, active) = candidates(scope(false), &mut origins).unwrap();
         assert!(found.is_empty());
-        assert!(!active.active(), "nothing of this chat runs: nothing to scan for");
+        assert!(!active.active(), "nothing of this thread runs: nothing to scan for");
         let (_, active) = candidates(scope(true), &mut origins).unwrap();
         assert!(active.active(), "a live run keeps the cadence before its process exists");
 
@@ -703,7 +703,7 @@ mod tests {
                 "import socket,sys,time\ns=socket.socket()\ns.bind(('127.0.0.1',0))\ns.listen()\nprint(s.getsockname()[1],flush=True)\ntime.sleep(60)",
             ])
             .current_dir(folder.path())
-            .env(pacific_proto::ORIGIN_ENV, pacific_proto::chat_origin(&chat))
+            .env(pacific_proto::ORIGIN_ENV, pacific_proto::thread_origin(&thread))
             .stdout(std::process::Stdio::piped())
             .spawn()
             .unwrap();
@@ -713,14 +713,14 @@ mod tests {
         std::io::BufRead::read_line(&mut std::io::BufReader::new(stdout), &mut line).unwrap();
         let port: u16 = line.trim().parse().unwrap();
         let (found, active) = candidates(scope(false), &mut origins).unwrap();
-        assert!(active.active() && !active.live, "a process the chat started is alive");
+        assert!(active.active() && !active.live, "a process the thread started is alive");
         let (_, again) = candidates(scope(false), &mut origins).unwrap();
         assert_eq!(again, active, "the same process, listening the same: unchanged");
         assert!(
             found.iter().any(|(_, l)| l.address.port() == port
                 && l.pid == server.0.id()
-                && l.chat_id.as_deref() == Some(chat.as_str())),
-            "the chat's server is listed: {:?}",
+                && l.thread_id.as_deref() == Some(thread.as_str())),
+            "the thread's server is listed: {:?}",
             found.iter().map(|(_, l)| (l.pid, l.address)).collect::<Vec<_>>()
         );
         drop(server);
@@ -731,9 +731,9 @@ mod tests {
     #[test]
     fn a_test_runs_fixture_server_is_never_a_candidate() {
         let folder = tempfile::tempdir().unwrap();
-        let chat = format!("fixture-test-{}", std::process::id());
+        let thread = format!("fixture-test-{}", std::process::id());
         let scope = || Scope {
-            chats: vec![(chat.clone(), folder.path().to_path_buf())],
+            threads: vec![(thread.clone(), folder.path().to_path_buf())],
             terminals: HashMap::new(),
             reserved_ports: HashSet::new(),
             live: true,
@@ -758,7 +758,7 @@ mod tests {
                     "import socket,sys\ns=socket.socket()\ns.bind(('127.0.0.1',0))\ns.listen()\nprint(s.getsockname()[1],flush=True)\nsys.stdin.read()",
                 )
                 .current_dir(folder.path())
-                .env(pacific_proto::ORIGIN_ENV, pacific_proto::chat_origin(&chat))
+                .env(pacific_proto::ORIGIN_ENV, pacific_proto::thread_origin(&thread))
                 .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::piped())
                 .spawn()

@@ -1,6 +1,6 @@
 local ds = require("@ds")
 ds.setup()
-local D = require("@app/screens/chat/dictation")
+local D = require("@app/screens/thread/dictation")
 local prefs = require("@app/screens/settings/prefs")
 prefs.dictation:set(true)
 local draft = ui.state("dictation_notes", "")

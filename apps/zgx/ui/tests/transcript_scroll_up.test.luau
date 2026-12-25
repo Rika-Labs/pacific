@@ -39,7 +39,7 @@ local function settle(app: any)
 end
 
 local function open(command: string): any
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(960, 700)
 	app:frames(20)
 	app:command(command)
@@ -71,25 +71,25 @@ local function scroll_up_through(app: any, dy: number, mouse: boolean?)
 end
 
 for _, case in { { name = "a trackpad's small steps", dy = 8 }, { name = "a trackpad's steps", dy = 24 }, { name = "a flick", dy = 80 } } do
-	test(`a long chat scrolled up from its end passes through every message: {case.name}`, function()
-		local app = open("long_chat")
+	test(`a long thread scrolled up from its end passes through every message: {case.name}`, function()
+		local app = open("long_thread")
 		scroll_up_through(app, case.dy)
 	end)
 end
 
-test("a long chat scrolled up from its end passes through every message: a mouse wheel", function()
-	local app = open("long_chat")
+test("a long thread scrolled up from its end passes through every message: a mouse wheel", function()
+	local app = open("long_thread")
 	scroll_up_through(app, 1, true)
 end)
 
-test("a long chat scrolled up from its end after a turn sent here passes through every message", function()
-	local app = open("long_chat_sent")
+test("a long thread scrolled up from its end after a turn sent here passes through every message", function()
+	local app = open("long_thread_sent")
 	app:type("role:textbox", "three and one sounds like the most optional option")
 	app:key("Enter")
 	app:frames(40)
 	settle(app)
 	for _ = 1, 140 do
-		app:command("long_chat_streams")
+		app:command("long_thread_streams")
 		app:frames(2)
 	end
 	settle(app)

@@ -17,7 +17,7 @@ pub struct Listener {
     pub address: SocketAddr,
     pub pacific_owned: bool,
     pub origin: Option<String>,
-    pub chat_id: Option<String>,
+    pub thread_id: Option<String>,
     pub signing_in: bool,
     pub test_run: bool,
 }
@@ -667,7 +667,7 @@ fn linux_listeners(origins: &mut Origins, only: Option<&HashSet<u32>>) -> Option
                 address,
                 pacific_owned: false,
                 origin: None,
-                chat_id: None,
+                thread_id: None,
                 signing_in: false,
                 test_run: false,
             });
@@ -819,7 +819,7 @@ fn macos_listeners(
                 address,
                 pacific_owned: false,
                 origin: None,
-                chat_id: None,
+                thread_id: None,
                 signing_in: false,
                 test_run: false,
             });
@@ -1020,7 +1020,7 @@ fn lsof_listeners(origins: &mut Origins) -> Option<Vec<Listener>> {
                 address,
                 pacific_owned: false,
                 origin: None,
-                chat_id: None,
+                thread_id: None,
                 signing_in: false,
                 test_run: false,
             });
@@ -1274,7 +1274,7 @@ mod tests {
             address: "127.0.0.1:3000".parse().unwrap(),
             pacific_owned: true,
             origin: Some("chat:chat".into()),
-            chat_id: Some("chat".into()),
+            thread_id: Some("chat".into()),
             signing_in: false,
             test_run: false,
         };
@@ -1452,7 +1452,7 @@ mod tests {
             address: "127.0.0.1:3000".parse().unwrap(),
             pacific_owned: false,
             origin: None,
-            chat_id: None,
+            thread_id: None,
             signing_in: false,
             test_run: false,
         }

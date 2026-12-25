@@ -1,4 +1,4 @@
-local store = require("@app/screens/chat/store")
+local store = require("@app/screens/thread/store")
 
 local function long(n: number): { any }
 	local out = {}

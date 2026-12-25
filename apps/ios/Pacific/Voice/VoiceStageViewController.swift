@@ -199,7 +199,7 @@ final class VoiceStageViewController: UIViewController {
         dot.backgroundColor = !voice.active ? Palette.tertiary : awaiting ? Palette.warning : voice.muted ? Palette.tertiary : Palette.success
         clock.text = voice.elapsedText ?? "–:––"
         host.text = voice.hostName
-        transcript.isHidden = state?.chatId == nil
+        transcript.isHidden = state?.threadId == nil
         badge.isHidden = transcript.isHidden || !awaiting
         transcript.accessibilityLabel = awaiting ? "Answer Codex in the transcript" : "Open the voice transcript"
 
@@ -236,9 +236,9 @@ final class VoiceStageViewController: UIViewController {
     }
 
     private func openTranscript() {
-        guard let chatId = voice.state?.chatId else { return }
+        guard let threadId = voice.state?.threadId else { return }
         let router = self.router
-        dismiss(animated: true) { router?.openSession(chatId) }
+        dismiss(animated: true) { router?.openSession(threadId) }
     }
 
     private func retryCall() {

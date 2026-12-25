@@ -164,44 +164,44 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = DocsStore::open(dir.path()).unwrap();
         for n in 0..80 {
-            let id = format!("chat-{n:03}");
+            let id = format!("thread-{n:03}");
             store.schedule_sync_job(&id, "viewer-delivery").unwrap();
             store
-                .enqueue_chat_update(&id, &format!("batch-{n}"), b"bytes")
+                .enqueue_thread_update(&id, &format!("batch-{n}"), b"bytes")
                 .unwrap();
         }
         store
-            .acknowledge_chat_update("chat-000", "batch-0")
+            .acknowledge_thread_update("thread-000", "batch-0")
             .unwrap();
         drop(store);
         let store = DocsStore::open(dir.path()).unwrap();
         let first = store.pending_viewer_deliveries("", 100).unwrap();
         assert_eq!(first.len(), 64);
-        assert_eq!(first[0], "chat-000", "ACKed rows still owe a wake");
+        assert_eq!(first[0], "thread-000", "ACKed rows still owe a wake");
         let last = store
             .pending_viewer_deliveries(first.last().unwrap(), 100)
             .unwrap();
         assert_eq!(last.len(), 16);
         let old = store
-            .sync_job_version("chat-000", "viewer-delivery")
+            .sync_job_version("thread-000", "viewer-delivery")
             .unwrap()
             .unwrap();
         store
-            .schedule_sync_job("chat-000", "viewer-delivery")
+            .schedule_sync_job("thread-000", "viewer-delivery")
             .unwrap();
         store
-            .complete_sync_job("chat-000", "viewer-delivery", old)
+            .complete_sync_job("thread-000", "viewer-delivery", old)
             .unwrap();
         assert!(
             store
-                .sync_job_version("chat-000", "viewer-delivery")
+                .sync_job_version("thread-000", "viewer-delivery")
                 .unwrap()
                 .is_some()
         );
-        store.delete_snapshot("chat-000").unwrap();
+        store.delete_snapshot("thread-000").unwrap();
         assert_eq!(
             store.pending_viewer_deliveries("", 1).unwrap(),
-            vec!["chat-001"]
+            vec!["thread-001"]
         );
     }
 
@@ -255,13 +255,13 @@ mod tests {
             let store = DocsStore::open(dir.path()).unwrap();
             for n in 0..300 {
                 store
-                    .schedule_sync_job(&format!("chat-{n:04}"), "wake")
+                    .schedule_sync_job(&format!("thread-{n:04}"), "wake")
                     .unwrap();
             }
             store
-                .enqueue_chat_update("outgoing", "batch", b"durable")
+                .enqueue_thread_update("outgoing", "batch", b"durable")
                 .unwrap();
-            store.reject_chat_update("outgoing", "batch").unwrap();
+            store.reject_thread_update("outgoing", "batch").unwrap();
         }
         let store = DocsStore::open(dir.path()).unwrap();
         let mut after = String::new();
@@ -276,21 +276,21 @@ mod tests {
         }
         assert_eq!(total, 301);
         let old = store
-            .sync_job_version("chat-0000", "wake")
+            .sync_job_version("thread-0000", "wake")
             .unwrap()
             .unwrap();
-        store.schedule_sync_job("chat-0000", "wake").unwrap();
-        store.complete_sync_job("chat-0000", "wake", old).unwrap();
+        store.schedule_sync_job("thread-0000", "wake").unwrap();
+        store.complete_sync_job("thread-0000", "wake", old).unwrap();
         assert_eq!(
-            store.sync_job_version("chat-0000", "wake").unwrap(),
+            store.sync_job_version("thread-0000", "wake").unwrap(),
             Some(301)
         );
-        store.complete_sync_job("chat-0000", "wake", 301).unwrap();
-        assert_eq!(store.sync_job_version("chat-0000", "wake").unwrap(), None);
-        store.schedule_sync_job("chat-0000", "wake").unwrap();
-        store.complete_sync_job("chat-0000", "wake", 301).unwrap();
+        store.complete_sync_job("thread-0000", "wake", 301).unwrap();
+        assert_eq!(store.sync_job_version("thread-0000", "wake").unwrap(), None);
+        store.schedule_sync_job("thread-0000", "wake").unwrap();
+        store.complete_sync_job("thread-0000", "wake", 301).unwrap();
         assert_eq!(
-            store.sync_job_version("chat-0000", "wake").unwrap(),
+            store.sync_job_version("thread-0000", "wake").unwrap(),
             Some(302)
         );
     }

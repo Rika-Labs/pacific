@@ -79,19 +79,19 @@ import uniffi.pacific_core.SubagentState
 import uniffi.pacific_core.TerminalPhase
 import uniffi.pacific_core.UserInputAnswer
 
-enum class CompanionSection(val title: String) { Agents("Agents"), SideChats("Side chats"), Terminals("Terminals") }
+enum class CompanionSection(val title: String) { Agents("Agents"), SideThreads("Side threads"), Terminals("Terminals") }
 
 @Stable
-class Companions(val agents: List<SubagentRow>, val sideChats: List<SessionRow>, val terminals: List<TerminalTab>) {
+class Companions(val agents: List<SubagentRow>, val sideThreads: List<SessionRow>, val terminals: List<TerminalTab>) {
     val runningAgents: Int get() = agents.count { it.state == SubagentState.RUNNING }
     val askingAgents: Int get() = agents.count { it.asks }
     val liveTerminals: Int get() = terminals.count { it.isLive }
-    val isEmpty: Boolean get() = agents.isEmpty() && sideChats.isEmpty() && terminals.isEmpty()
+    val isEmpty: Boolean get() = agents.isEmpty() && sideThreads.isEmpty() && terminals.isEmpty()
 }
 
-val SubagentRow.isDelegated: Boolean get() = chatId != null
+val SubagentRow.isDelegated: Boolean get() = threadId != null
 
-internal fun sideChatsOf(children: List<SessionRow>): List<SessionRow> = children.filter { !it.archived && !it.delegated }
+internal fun sideThreadsOf(children: List<SessionRow>): List<SessionRow> = children.filter { !it.archived && !it.delegated }
 
 internal fun orderedAgents(agents: List<SubagentRow>): List<SubagentRow> {
     val (delegated, native) = agents.partition { it.isDelegated }
@@ -111,18 +111,22 @@ internal fun answersInPlace(input: InputRequest): Boolean =
     !input.isApproval && input.questions.size == 1 && input.questions[0].let { !it.multiSelect && it.options.size in 1..5 }
 
 @Composable
-fun rememberCompanions(model: AppModel, chatId: String, includeSideChats: Boolean = true): Companions {
-    fun load() = Companions(
-        model.sessionSubagents(chatId),
-        if (includeSideChats) model.sideChats(chatId) else emptyList(),
-        model.terminals.tabs(chatId),
-    )
-    var value by remember(chatId) { mutableStateOf(load()) }
-    LaunchedEffect(chatId, includeSideChats) {
+fun rememberCompanions(model: AppModel, threadId: String, includeSideThreads: Boolean = true): Companions {
+    fun load(): Companions {
+        val isSpace = model.row(threadId)?.isSpace == true
+        val threads = if (!includeSideThreads) emptyList() else if (isSpace) model.spaceThreads(threadId) else model.sideThreads(threadId)
+        return Companions(
+            model.sessionSubagents(threadId),
+            threads,
+            model.terminals.tabs(threadId),
+        )
+    }
+    var value by remember(threadId) { mutableStateOf(load()) }
+    LaunchedEffect(threadId, includeSideThreads) {
         val dirty = Channel<Unit>(Channel.CONFLATED)
-        launch { model.sessionEvents.collect { if (it == chatId) dirty.trySend(Unit) } }
+        launch { model.sessionEvents.collect { if (it == threadId) dirty.trySend(Unit) } }
         launch { model.workspace.collect { dirty.trySend(Unit) } }
-        launch { model.terminals.changes.collect { if (it == chatId) dirty.trySend(Unit) } }
+        launch { model.terminals.changes.collect { if (it == threadId) dirty.trySend(Unit) } }
         for (unit in dirty) {
             value = load()
             delay(250)
@@ -158,8 +162,8 @@ fun CompanionStrip(c: Companions, onTap: (CompanionSection) -> Unit, modifier: M
                 ) { tap(CompanionSection.Agents) }
             }
         }
-        AnimatedVisibility(c.sideChats.isNotEmpty(), enter = fadeIn() + expandHorizontally(), exit = fadeOut() + shrinkHorizontally()) {
-            CompanionChip(ZIcons.SideChats, "${c.sideChats.size}", "${c.sideChats.size} side chats") { tap(CompanionSection.SideChats) }
+        AnimatedVisibility(c.sideThreads.isNotEmpty(), enter = fadeIn() + expandHorizontally(), exit = fadeOut() + shrinkHorizontally()) {
+            CompanionChip(ZIcons.SideThreads, "${c.sideThreads.size}", "${c.sideThreads.size} side threads") { tap(CompanionSection.SideThreads) }
         }
         AnimatedVisibility(c.terminals.isNotEmpty(), enter = fadeIn() + expandHorizontally(), exit = fadeOut() + shrinkHorizontally()) {
             CompanionChip(ZIcons.Terminal, "${c.terminals.size}", "${c.terminals.size} terminals", dot = if (c.liveTerminals > 0) successColor() else null) { tap(CompanionSection.Terminals) }
@@ -203,19 +207,19 @@ private fun CompanionChip(@DrawableRes icon: Int?, text: String, label: String, 
 @Composable
 fun CompanionsSheet(
     model: AppModel,
-    chatId: String,
+    threadId: String,
     title: String,
     initialSection: CompanionSection?,
     onDismiss: () -> Unit,
     onOpenSubagent: (SubagentRow) -> Unit,
-    onOpenSideChat: (String) -> Unit,
+    onOpenSideThread: (String) -> Unit,
     onOpenTerminal: (TerminalTab?) -> Unit,
 ) {
     val sheet = rememberModalBottomSheetState()
     val scope = rememberCoroutineScope()
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
         CompanionsContent(
-            model, chatId, title, initialSection,
+            model, threadId, title, initialSection,
             dismissThen = { run ->
                 scope.launch { sheet.hide() }.invokeOnCompletion {
                     onDismiss()
@@ -223,7 +227,7 @@ fun CompanionsSheet(
                 }
             },
             onOpenSubagent = onOpenSubagent,
-            onOpenSideChat = onOpenSideChat,
+            onOpenSideThread = onOpenSideThread,
             onOpenTerminal = onOpenTerminal,
         )
     }
@@ -233,17 +237,17 @@ fun CompanionsSheet(
 @Composable
 fun CompanionsContent(
     model: AppModel,
-    chatId: String,
+    threadId: String,
     title: String,
     initialSection: CompanionSection?,
     dismissThen: (() -> Unit) -> Unit,
     onOpenSubagent: (SubagentRow) -> Unit,
-    onOpenSideChat: (String) -> Unit,
+    onOpenSideThread: (String) -> Unit,
     onOpenTerminal: (TerminalTab?) -> Unit,
     modifier: Modifier = Modifier,
     showTitle: Boolean = true,
 ) {
-    val c = rememberCompanions(model, chatId)
+    val c = rememberCompanions(model, threadId)
     val scope = rememberCoroutineScope()
     val view = LocalView.current
     var forking by remember { mutableStateOf(false) }
@@ -254,18 +258,18 @@ fun CompanionsContent(
             now = System.currentTimeMillis()
         }
     }
-    fun newSideChat() {
-        val id = model.createSideChat(chatId) ?: return model.toast("Couldn't start a side chat")
-        dismissThen { onOpenSideChat(id) }
+    fun newSideThread() {
+        val id = model.createSideThread(threadId) ?: return model.toast("Couldn't start a side thread")
+        dismissThen { onOpenSideThread(id) }
     }
     fun fork() {
         if (forking) return
         forking = true
         scope.launch {
             try {
-                val id = model.forkSideChat(chatId)
+                val id = model.forkSideThread(threadId)
                 view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                dismissThen { onOpenSideChat(id) }
+                dismissThen { onOpenSideThread(id) }
             } catch (e: Exception) {
                 model.toast(forkError(e))
             } finally {
@@ -275,11 +279,11 @@ fun CompanionsContent(
     }
 
     val agents = remember(c.agents) { orderedAgents(c.agents) }
-    val asks = rememberChildAsks(model, remember(c.agents) { c.agents.filter { it.asks }.mapNotNull { it.chatId } })
-    val segments = remember(agents, asks.keys) { agents.flatMap { a -> if (a.chatId in asks) listOf(a to false, a to true) else listOf(a to false) } }
+    val asks = rememberChildAsks(model, remember(c.agents) { c.agents.filter { it.asks }.mapNotNull { it.threadId } })
+    val segments = remember(agents, asks.keys) { agents.flatMap { a -> if (a.threadId in asks) listOf(a to false, a to true) else listOf(a to false) } }
     fun openAgent(a: SubagentRow) {
-        val chat = a.chatId
-        if (chat != null) dismissThen { onOpenSideChat(chat) } else if (a.docId != null) dismissThen { onOpenSubagent(a) }
+        val thread = a.threadId
+        if (thread != null) dismissThen { onOpenSideThread(thread) } else if (a.docId != null) dismissThen { onOpenSubagent(a) }
     }
     val list = rememberLazyListState()
     LaunchedEffect(initialSection) {
@@ -288,8 +292,8 @@ fun CompanionsContent(
         val sides = first + if (segments.isNotEmpty()) segments.size + 1 else 0
         val index = when (section) {
             CompanionSection.Agents -> first
-            CompanionSection.SideChats -> sides
-            CompanionSection.Terminals -> sides + 1 + if (c.sideChats.isEmpty()) 3 else c.sideChats.size
+            CompanionSection.SideThreads -> sides
+            CompanionSection.Terminals -> sides + 1 + if (c.sideThreads.isEmpty()) 3 else c.sideThreads.size
         }
         delay(150)
         list.animateScrollToItem(index.coerceAtLeast(0))
@@ -306,36 +310,36 @@ fun CompanionsContent(
             if (segments.isNotEmpty()) {
                 header(CompanionSection.Agents)
                 itemsIndexed(segments, key = { _, (a, ask) -> (if (ask) "ask/" else "agent/") + a.id }) { i, (a, ask) ->
-                    val chat = a.chatId
+                    val thread = a.threadId
                     when {
-                        ask && chat != null -> asks[chat]?.let { AskCard(it, i, segments.size, Modifier.animateItem()) { openAgent(a) } }
-                        chat != null -> DelegatedRow(a, asks[chat]?.input, i, segments.size, now, Modifier.animateItem(), onStop = { model.interruptChat(chat) }) { openAgent(a) }
+                        ask && thread != null -> asks[thread]?.let { AskCard(it, i, segments.size, Modifier.animateItem()) { openAgent(a) } }
+                        thread != null -> DelegatedRow(a, asks[thread]?.input, i, segments.size, now, Modifier.animateItem(), onStop = { model.interruptThread(thread) }) { openAgent(a) }
                         else -> AgentRow(a, i, segments.size, now, Modifier.animateItem()) { onOpen -> if (onOpen) openAgent(a) }
                     }
                 }
             }
-            header(CompanionSection.SideChats) {
+            header(CompanionSection.SideThreads) {
                 var menu by remember { mutableStateOf(false) }
                 Box {
-                    TonalCircleButton(ZIcons.Plus, "Add side chat", onClick = { menu = true }, size = 36.dp)
+                    TonalCircleButton(ZIcons.Plus, "Add side thread", onClick = { menu = true }, size = 36.dp)
                     ActionMenu(
                         menu,
                         { menu = false },
                         listOf(
-                            MenuAction("New side chat", ZIcons.SideChats) { newSideChat() },
-                            MenuAction("Fork this chat", ZIcons.Fork) { fork() },
+                            MenuAction("New side thread", ZIcons.SideThreads) { newSideThread() },
+                            MenuAction("Fork this thread", ZIcons.Fork) { fork() },
                         ),
                     )
                 }
             }
-            if (c.sideChats.isEmpty()) {
+            if (c.sideThreads.isEmpty()) {
                 empty("side-empty", "Ask something on the side without derailing the main thread.")
-                item("side-new") { ActionRow(ZIcons.SideChats, "New side chat", 0, 2, Modifier.animateItem()) { newSideChat() } }
-                item("side-fork") { ActionRow(ZIcons.Fork, if (forking) "Forking…" else "Fork this chat", 1, 2, Modifier.animateItem(), busy = forking) { fork() } }
+                item("side-new") { ActionRow(ZIcons.SideThreads, "New side thread", 0, 2, Modifier.animateItem()) { newSideThread() } }
+                item("side-fork") { ActionRow(ZIcons.Fork, if (forking) "Forking…" else "Fork this thread", 1, 2, Modifier.animateItem(), busy = forking) { fork() } }
             } else {
-                itemsIndexed(c.sideChats, key = { _, r -> "side/${r.id}" }) { i, row ->
-                    Swipeable(ZIcons.Archive, "Archive", Modifier.animateItem(), onSwipe = { model.archive(row.id) }, index = i, count = c.sideChats.size) {
-                        SideChatRow(row, i, c.sideChats.size) { dismissThen { onOpenSideChat(row.id) } }
+                itemsIndexed(c.sideThreads, key = { _, r -> "side/${r.id}" }) { i, row ->
+                    Swipeable(ZIcons.Archive, "Archive", Modifier.animateItem(), onSwipe = { model.archive(row.id) }, index = i, count = c.sideThreads.size) {
+                        SideThreadRow(row, i, c.sideThreads.size) { dismissThen { onOpenSideThread(row.id) } }
                     }
                 }
             }
@@ -343,7 +347,7 @@ fun CompanionsContent(
                 TonalCircleButton(ZIcons.Plus, "New terminal", onClick = { dismissThen { onOpenTerminal(null) } }, size = 36.dp)
             }
             if (c.terminals.isEmpty()) {
-                empty("term-empty", "A shell on this session's computer, in its folder.")
+                empty("term-empty", "A shell on this thread's computer, in its folder.")
                 item("term-new") { ActionRow(ZIcons.Terminal, "New terminal", 0, 1, Modifier.animateItem()) { dismissThen { onOpenTerminal(null) } } }
             } else {
                 itemsIndexed(c.terminals, key = { _, t -> "term/${t.ref.id}" }) { i, tab ->
@@ -359,7 +363,7 @@ fun CompanionsContent(
 fun forkError(e: Exception): String = when (e) {
     is CoreException.HostUnavailable -> "Its computer isn't reachable right now"
     is CoreException.Unsupported -> "Its computer needs a newer Pacific to fork"
-    else -> "Couldn't fork this chat"
+    else -> "Couldn't fork this thread"
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -445,7 +449,7 @@ fun CompanionsSubtitle(c: Companions) {
         when {
             asking > 0 -> if (asking == 1) "A subagent needs you" else "$asking subagents need you"
             running > 0 -> "$running agent${if (running == 1) "" else "s"} working"
-            else -> "Agents, side chats & terminals"
+            else -> "Agents, side threads & terminals"
         },
         style = MaterialTheme.typography.bodyMedium,
         color = when {
@@ -460,7 +464,7 @@ fun CompanionsSubtitle(c: Companions) {
 fun attentionContainer(): Color = warningColor().copy(alpha = if (sh.rikalabs.pacific.android.design.LocalDarkTheme.current) 0.18f else 0.13f)
 
 @Stable
-class ChildAsk(val chatId: String, private val handle: SessionHandle) {
+class ChildAsk(val threadId: String, private val handle: SessionHandle) {
     var input by mutableStateOf(runCatching { handle.composer().openInput }.getOrNull())
         private set
 
@@ -473,18 +477,18 @@ class ChildAsk(val chatId: String, private val handle: SessionHandle) {
 }
 
 @Composable
-fun rememberChildAsks(model: AppModel, chatIds: List<String>): Map<String, ChildAsk> {
+fun rememberChildAsks(model: AppModel, threadIds: List<String>): Map<String, ChildAsk> {
     val client by model.client.collectAsState()
     val core = client ?: return emptyMap()
     val out = LinkedHashMap<String, ChildAsk>()
-    for (id in chatIds) key(id) {
+    for (id in threadIds) key(id) {
         val handle = remember(core) { runCatching { core.session(id) ?: core.openSession(id) }.getOrNull() }
         if (handle != null) {
             val ask = remember(handle) { ChildAsk(id, handle) }
             DisposableEffect(handle) {
                 onDispose {
                     handle.close()
-                    if (id !in model.openChats) runCatching { core.closeSession(id) }
+                    if (id !in model.openThreads) runCatching { core.closeSession(id) }
                 }
             }
             LaunchedEffect(handle) {
@@ -600,7 +604,7 @@ private fun AskCard(ask: ChildAsk, index: Int, count: Int, modifier: Modifier, o
             if (input == null || q == null) {
                 Text("Needs you", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    androidx.compose.material3.TextButton(onClick = onOpen) { Text("Answer in its chat") }
+                    androidx.compose.material3.TextButton(onClick = onOpen) { Text("Answer in its thread") }
                 }
             } else if (input.isApproval) {
                 val command = askCommand(q.question)
@@ -639,7 +643,7 @@ private fun AskCard(ask: ChildAsk, index: Int, count: Int, modifier: Modifier, o
                             }
                         }
                     }
-                    androidx.compose.material3.TextButton(onClick = onOpen, enabled = held == null) { Text("Answer in its chat") }
+                    androidx.compose.material3.TextButton(onClick = onOpen, enabled = held == null) { Text("Answer in its thread") }
                 }
             }
         }
@@ -660,7 +664,7 @@ private val ASK_INSET = 76.dp
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun SideChatRow(row: SessionRow, index: Int, count: Int, onClick: () -> Unit) {
+private fun SideThreadRow(row: SessionRow, index: Int, count: Int, onClick: () -> Unit) {
     SegmentedListItem(
         onClick = onClick,
         shapes = segmentedShapes(index, count),
@@ -670,7 +674,7 @@ private fun SideChatRow(row: SessionRow, index: Int, count: Int, onClick: () -> 
         trailingContent = { StatusLabel(row) },
     ) {
         Text(
-            if (row.hasTitle) row.title else "Side chat",
+            if (row.hasTitle) row.title else "Side thread",
             style = if (row.unseen) MaterialTheme.typography.titleMediumEmphasized else MaterialTheme.typography.titleMedium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

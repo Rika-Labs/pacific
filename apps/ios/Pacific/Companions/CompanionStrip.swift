@@ -5,11 +5,11 @@ final class CompanionStrip: UIView {
         var agents = 0
         var runningAgents = 0
         var askingAgents = 0
-        var sideChats = 0
+        var sideThreads = 0
         var terminals = 0
         var liveTerminals = 0
 
-        var isEmpty: Bool { agents == 0 && sideChats == 0 && terminals == 0 }
+        var isEmpty: Bool { agents == 0 && sideThreads == 0 && terminals == 0 }
     }
 
     var onTap: ((CompanionsViewController.Section) -> Void)?
@@ -31,7 +31,7 @@ final class CompanionStrip: UIView {
             stack.leadingAnchor.constraint(equalTo: leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
-        for (chip, section, id) in [(agents, CompanionsViewController.Section.agents, "chip-agents"), (sides, .sideChats, "chip-side-chats"), (terminals, .terminals, "chip-terminals")] {
+        for (chip, section, id) in [(agents, CompanionsViewController.Section.agents, "chip-agents"), (sides, .sideThreads, "chip-side-threads"), (terminals, .terminals, "chip-terminals")] {
             chip.addAction(UIAction { [weak self] _ in
                 UISelectionFeedbackGenerator().selectionChanged()
                 self?.onTap?(section)
@@ -56,8 +56,8 @@ final class CompanionStrip: UIView {
         } else {
             agents.configure(glyph: nil, symbol: "tool-bot", text: "\(s.agents)", label: "\(s.agents) subagents")
         }
-        sides.isHidden = s.sideChats == 0
-        sides.configure(glyph: nil, symbol: "bubble.left.and.bubble.right", text: "\(s.sideChats)", label: "\(s.sideChats) side chats")
+        sides.isHidden = s.sideThreads == 0
+        sides.configure(glyph: nil, symbol: "bubble.left.and.bubble.right", text: "\(s.sideThreads)", label: "\(s.sideThreads) side threads")
         terminals.isHidden = s.terminals == 0
         terminals.configure(
             glyph: s.liveTerminals > 0 ? .dot(StatusTone.done) : nil,

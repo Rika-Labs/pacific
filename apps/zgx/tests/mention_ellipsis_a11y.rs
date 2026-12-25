@@ -72,11 +72,11 @@ fn verify_text_lines(scene: &Scene, root: NodeId) -> (usize, usize) {
 fn mention_launcher_projects_text_lines_without_panicking() {
     let text_services = TextServices::new();
     let mut app =
-        TestApp::new(|runtime| ScriptHost::new(runtime, ui_dir().join("chat_fixture.luau")));
+        TestApp::new(|runtime| ScriptHost::new(runtime, ui_dir().join("thread_fixture.luau")));
     text_services.install(&mut app.ui.scene.borrow_mut());
     app.ui.scene.borrow_mut().resize(640., 720.);
     app.frames(20);
-    assert_eq!(app.error(), None, "chat_fixture failed on mount");
+    assert_eq!(app.error(), None, "thread_fixture failed on mount");
     assert!(app.host.run_command("go_s2"));
     assert!(app.host.run_command("drop_pictures"));
     app.frames(30);

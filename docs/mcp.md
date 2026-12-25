@@ -14,19 +14,19 @@ the stdio tool-server subset is tiny, so no SDK dependency was taken.
 ## Identity
 
 The engine can inject this server into a harness's MCP config with the
-originating chat in the environment:
+originating thread in the environment:
 
 | Variable                | Meaning                                                  |
 | ----------------------- | -------------------------------------------------------- |
 | `PACIFIC_IPC_PORT`        | Engine to proxy (default 27654).                         |
 | `PACIFIC_IPC_TOKEN_FILE`  | The engine's IPC bearer file (see below).                |
-| `PACIFIC_CHAT_ID`         | The chat whose agent spawned this server.                |
-| `PACIFIC_DEVICE_ID`       | That chat's host device.                                 |
+| `PACIFIC_CHAT_ID`         | The thread whose agent spawned this server.                |
+| `PACIFIC_DEVICE_ID`       | That thread's host device.                                 |
 | `PACIFIC_SIDE_CHATS_ONLY` | `1`: the agent has no subagent tools of its own (below). |
 
 `PACIFIC_SIDE_CHATS_ONLY=1`: the host device turned the provider's native
 subagents off (Settings → Providers), so `initialize` tells the agent to
-delegate with `create_chats`. Never set for a chat that has a parent, nor
+delegate with `create_threads`. Never set for a thread that has a parent, nor
 for one whose host doesn't know its parent yet.
 
 ### IPC authentication
@@ -51,48 +51,48 @@ read with `ps`. A client run against a different data dir (e.g. a viewport on
 a daemon's port) sets `PACIFIC_IPC_TOKEN_FILE` to the daemon's file.
 
 When `PACIFIC_CHAT_ID` is set, every `send_message` is prefixed with a
-`[Message from Pacific chat <title> (<id8>) …]` line so the receiving agent and the
+`[Message from Pacific thread <title> (<id8>) …]` line so the receiving agent and the
 human reading that transcript can tell an agent-to-agent message from a typed
-one, and the server refuses to message its own chat. The transcript renders
-this routing header as “Message from **chat name**”, keeping the full routing
+one, and the server refuses to message its own thread. The transcript renders
+this routing header as “Message from **thread name**”, keeping the full routing
 instructions in the stored prompt for agents.
 
 ### Parent links
 
-`create_chat` and each request in `create_chats` accept `kind`:
+`create_thread` and each request in `create_threads` accept `kind`:
 
 | Input | Placement |
 | --- | --- |
-| `kind: "chat"` | Standalone session, visible in the left **Sessions** sidebar; no `parentChatId` is written. |
-| `kind: "side"` | Child of the explicit `parent` or origin chat. Requires one of those. |
+| `kind: "standalone"` | Standalone session, visible in the left **Sessions** sidebar; no `parentChatId` is written. |
+| `kind: "side"` | Child of the explicit `parent` or origin thread. Requires one of those. |
 | Kind omitted, origin or parent supplied | Child, preserving the previous default. |
 | Kind omitted, no origin or parent | Standalone, preserving terminal usage. |
 
-`kind: "chat"` with a nonempty `parent`, `kind: "side"` without an origin/parent,
+`kind: "standalone"` with a nonempty `parent`, `kind: "side"` without an origin/parent,
 and unknown kinds fail before any writes. Empty `parent` uses the default.
-The creation result includes the effective `kind`, `chatId`, `deviceId`,
+The creation result includes the effective `kind`, `threadId`, `deviceId`,
 `project` and `parentChatId`. Kind is derived from the parent; it is not persisted.
 
-Children record `Chat.parent_chat_id` (proto) ⇄ `parentChatId` on the registry
-row (`Mutate createChat { parentChatId? }`). Any chat may delegate to any provider.
-Delegation is one level deep: a chat that has a parent creates no chats at all,
-and a new chat's parent (the origin, or an explicit `parent`) must be top-level.
+Children record `Thread.parent_thread_id` (proto) ⇄ `parentChatId` on the registry
+row (`Mutate createChat { parentChatId? }`). Any thread may delegate to any provider.
+Delegation is one level deep: a thread that has a parent creates no threads at all,
+and a new thread's parent (the origin, or an explicit `parent`) must be top-level.
 Standalone sessions have no parent.
 
 `cloud: true` runs the child on a Cloud machine of its own (Codex or Claude
-Code), cloning the project's GitHub repository; from a Cloud chat, the parent's
-repository. Without it, a child of a Cloud chat shares the parent's machine. A
-Cloud machine starts children only for the chat it runs, and sees and manages
+Code), cloning the project's GitHub repository; from a Cloud thread, the parent's
+repository. Without it, a child of a Cloud thread shares the parent's machine. A
+Cloud machine starts children only for the thread it runs, and sees and manages
 only those children (docs/design/cloud-device.md, "Delegation").
 
 For children, `parent` (id, prefix, or title) overrides the origin (`PACIFIC_CHAT_ID`).
-`list_chats { parent }` returns children, and chat summaries carry `parentChatId`.
+`list_threads { parent }` returns children, and thread summaries carry `parentChatId`.
 Rows from older engines read as parentless; a dangling parent id is tolerated.
 
-The left sidebar hides chats that have a parent: `AppState::visible_chats`
+The left sidebar hides threads that have a parent: `AppState::visible_threads`
 (the Sessions list, project tabs, jump slots) and the Archived section both
-require `parent_chat_id == None`. Children remain addressable by id, deep
-link, and every MCP tool; `list_chats { parent }` is how an orchestrator
+require `parent_thread_id == None`. Children remain addressable by id, deep
+link, and every MCP tool; `list_threads { parent }` is how an orchestrator
 finds them.
 
 ### Injection
@@ -128,54 +128,56 @@ lost the bind) gets no Pacific tools rather than a dead server.
 
 ### Forks and the session card
 
-`ForkSideChat { chatId, sourceChatId, parentChatId? }` copies a chat's
-history through its latest completed response into a new chat and appends
+`ForkSideChat { chatId, sourceChatId, parentChatId? }` copies a thread's
+history through its latest completed response into a new thread and appends
 a `fork` part (a system entry: `sourceChatId`, `sourceTitle`) as the seam;
-the transcript draws it as "This chat was forked from <title>". The copy
+the transcript draws it as "This thread was forked from <title>". The copy
 settles what only the source's runtime could finish: open questions copy
 answered, and a spawn chip still `running` in the source copies `failed`
 (its `subagentRef` intact). `parentChatId` defaults to the source; a side
-chat's own fork button passes its parent so the copy lists as a sibling. The lanes card, under the session card, draws
-a chat as a main line with its **side chats** (its children: forks and
+thread's own fork button passes its parent so the copy lists as a sibling. The lanes card, under the session card, draws
+a thread as a main line with its **side threads** (its children: forks and
 `kind: "side"` spawns) and **subagents** (its spawn chips) branching off it,
 and opens either in the right pane.
 
 ## Tools
 
-Chat status uses the same shared derivation as the sidebar, including OSC 7501
-reports from chat-owned terminals. `status` is `working`, `waiting` (on what
+Thread status uses the same shared derivation as the sidebar, including OSC 7501
+reports from thread-owned terminals. `status` is `working`, `waiting` (on what
 will wake it: `waitingOn`), `awaitingInput`, `completed` (an unseen result), `errored`, or `idle`; `sessionStatus` retains the
 native execution state. `statusStale` distinguishes expired live reports, and
 `terminalActivity` identifies a terminal's input reason or result. Native waits
 can return `interrupted`; a lost host is never interpreted as successful
 completion. See [agent and terminal status](program-status.md).
 
-Chats are referenced by full id, a unique id prefix, or an exact title.
+Threads are referenced by full id, a unique id prefix, or an exact title.
 Projects by id, path, display name, or unique path suffix. Devices by id or
 name (default: the local engine's device).
 
 | Tool               | Engine calls                                              |
 | ------------------ | --------------------------------------------------------- |
-| `whoami`           | `LocalDevice`, `EngineInfo`, origin chat summary          |
+| `whoami`           | `LocalDevice`, `EngineInfo`, origin thread summary          |
 | `list_devices`     | `WatchDevices` snapshot                                   |
 | `list_projects`    | `WatchSpaces` snapshot                                    |
 | `list_harnesses`   | `ListHarnesses` + `ListAgentAccounts` (`targetDeviceId?`) |
 | `list_models`      | `ListModels {harness, targetDeviceId?}`                                    |
-| `list_chats`       | `WatchChats` + `WatchSessions` snapshots (status merged)  |
-| `get_chat`         | above + `WatchDocMessages` opening frame (pending input)  |
-| `create_chat`      | `Mutate createChat` (+ `renameChat`; optional first send) |
-| `create_chats`     | Concurrent `create_chat` requests with per-request results |
+| `list_threads`       | `WatchThreads` + `WatchSessions` snapshots (status merged)  |
+| `get_thread`         | above + `WatchDocMessages` opening frame (pending input)  |
+| `create_thread`      | `Mutate createChat` (+ `renameChat`; optional first send) |
+| `create_threads`     | Concurrent `create_thread` requests with per-request results |
 | `send_messages`    | Concurrent `send_message` requests with per-request results |
-| `read_chat`        | `WatchDocMessages` opening `reset` frame, rendered        |
+| `read_thread`        | `WatchDocMessages` opening `reset` frame, rendered        |
 | `send_message`     | `QueueCommand` Run / Steer, or `QueueMessage`             |
-| `wait_for_turn`    | `WatchSessions` until the chat settles                    |
-| `interrupt_chat`   | `QueueCommand` Interrupt                                  |
+| `wait_for_turn`    | `WatchSessions` until the thread settles                    |
+| `interrupt_thread`   | `QueueCommand` Interrupt                                  |
 | `respond_to_input` | `QueueCommand` RespondInput                               |
-| `archive_chat`     | `Mutate setChatArchived`                                  |
+| `archive_thread`     | `Mutate setChatArchived`                                  |
 | `task_status`      | `ListDelegatedTasks` (background delegation only)          |
 | `cancel_task`      | `UpdateDelegatedTask cancel` (background delegation only)  |
-| `show_visual`      | `PublishVisual {chatId, title, script, assets}` (origin chat only; pass `guide: true` for the full Luau API reference) |
-| `show_image`       | `PublishImage {chatId, name, data}` (origin chat only; the file base64, read by the MCP server from the agent's cwd) |
+| `show_visual`      | `PublishVisual {chatId, title, script, assets}` (origin thread only; pass `guide: true` for the full Luau API reference) |
+| `show_image`       | `PublishImage {chatId, name, data}` (origin thread only; the file base64, read by the MCP server from the agent's cwd) |
+| `reply`            | `Reply {chatId, text}` (a space only; the message the person sees) |
+| `stay_silent`      | `StaySilent {chatId, reason?}` (a space only; ends the turn without one) |
 | `mcp_tools`        | Engine-hosted `McpClientPool` discovery: list/search tools or fetch one tool's full `inputSchema` (fallback when shell CLI isn't used) |
 | `mcp_call`         | Execute one tool on a connected external MCP server through `McpClientPool` |
 
@@ -183,7 +185,7 @@ Watch streams are the engine's only read surface (there is no one-shot "get
 transcript" RPC); a snapshot is "subscribe, take the first item, drop" — drop
 cancels server-side, exactly what the sidebar does on attach.
 
-`send_message` mode `auto` starts idle chats and steers working chats through
+`send_message` mode `auto` starts idle threads and steers working threads through
 their live mailbox without interrupting tools or child processes. Providers
 consume it at their next supported input boundary. Only explicit `queue` mode
 creates a held queue row. `awaitingInput` refuses and points at
@@ -215,7 +217,7 @@ alone cannot distinguish real steering from serial responses inside one run.
 `wait_for_turn` after a send is edge-triggered on the `Session` row captured
 before the send: it returns on a new `last_completed_turn`, an
 `awaitingInput`/`errored` stamp newer than the baseline, or a working→idle
-edge. A brand-new chat has no session row until the host picks the run up, so
+edge. A brand-new thread has no session row until the host picks the run up, so
 the wait keeps waiting in that case rather than reporting the unstarted run as
 done (this was the one bug the first live run found).
 
@@ -223,7 +225,7 @@ done (this was the one bug the first live run found).
 
 `show_visual` is listed only when `PACIFIC_CHAT_ID` is set: it shows an
 interactive visual (chart, table, dashboard, diagram, simulation, 3D view)
-inline in the calling chat, above the agent's final reply. A visual is a Luau
+inline in the calling thread, above the agent's final reply. A visual is a Luau
 script, not a web page. The script builds its data and state once and returns a
 view function; the view returns a tree of `ui.*` nodes (rows, columns, grids,
 text, stats, tables, charts, tabs, toggles, sliders, buttons, links, 2D
@@ -254,7 +256,7 @@ camera, named float inputs bound to the script's state, `iNoise`, and up to four
 Shadertoy-style buffer passes read as `iChannel0`-`3`, with feedback from their
 own previous frame); `pacific_visual::shader` wraps each pass in a GLSL 4.50
 program and validates it with naga, so a compile error reaches the agent with
-its pass and line. A shader composites onto the chat by `blend` (`alpha`,
+its pass and line. A shader composites onto the thread by `blend` (`alpha`,
 `light` for emitted light where black is clear, or `opaque`) with optional
 bloom, so it never sits in a black box.
 
@@ -262,7 +264,7 @@ The engine runs every script before showing it (`pacific_visual::check`: setup,
 the first render, every canvas and scene draw, then each tab, toggle, slider
 end, and button once) and returns the first error with its line, so the agent
 fixes it before the reader sees anything. A passing script is stored in uploads
-(`{id}-visual.luau`) and a `visual` doc part is folded into the chat's live turn
+(`{id}-visual.luau`) and a `visual` doc part is folded into the thread's live turn
 through the run's engine event channel; with no live turn on this device the
 call fails and nothing is stored. The doc carries only the path and title, so
 clients read the script with `ReadAttachmentChunk` like any attachment; old
@@ -281,7 +283,7 @@ without rerunning the script.
 ### Image replies
 
 `show_image {path}` is listed under the same condition: it shows an image file
-(a screenshot, a rendered PNG) inline in the calling chat as the same `image`
+(a screenshot, a rendered PNG) inline in the calling thread as the same `image`
 doc part Codex's generated images use, so every client already renders it
 (the desktop's image row with its lightbox, iOS's image row). The MCP server
 reads the file from the agent's working directory with the agent's own access
@@ -295,7 +297,7 @@ original path, and the image stays viewable after the source file changes or
 is deleted. Codex rarely finds `show_image` (it defers MCP tools behind its
 tool search) and answers "show me" with `![alt](/abs/path.png)`, the way its
 own app displays local files; the transcript draws such an image in place,
-from the chat's own folder only and never copied (see
+from the thread's own folder only and never copied (see
 [image-preview.md](image-preview.md#images-in-agent-replies)). Nothing tells
 an agent about that: the tool description and server instructions name only
 `show_image`, and no harness prompt changes.
@@ -329,8 +331,8 @@ list_devices {}
 list_projects { device: "<device-id>" }
 list_harnesses { device: "<device-id>" }
 list_models { device: "<device-id>", harness: "codex" }
-create_chat {
-  kind: "chat",
+create_thread {
+  kind: "standalone",
   device: "<device-id>",
   project: "<project-id>",
   harness: "codex",
@@ -344,26 +346,26 @@ create_chat {
 Without a project (the host uses its home directory unless `cwd` is given):
 
 ```json
-{"kind":"chat", "device":"<device-id>", "harness":"codex", "prompt":"Reply with pong", "wait":true}
+{"kind":"standalone", "device":"<device-id>", "harness":"codex", "prompt":"Reply with pong", "wait":true}
 ```
 
-A mixed `create_chats` batch, with an origin chat or explicit top-level parent:
+A mixed `create_threads` batch, with an origin thread or explicit top-level parent:
 
 ```json
 {
   "requests": [
-    {"kind":"chat", "device":"<device-id>", "project":"<project-id>", "title":"Feature", "prompt":"Implement the feature"},
-    {"kind":"side", "parent":"<parent-chat-id>", "project":"<project-id>", "prompt":"Review the API"}
+    {"kind":"standalone", "device":"<device-id>", "project":"<project-id>", "title":"Feature", "prompt":"Implement the feature"},
+    {"kind":"side", "parent":"<parent-thread-id>", "project":"<project-id>", "prompt":"Review the API"}
   ]
 }
 ```
 
-The first prompt and later sends use durable chat commands drained by the host.
-Transcript reads target the chat's host; session status comes from the shared
+The first prompt and later sends use durable thread commands drained by the host.
+Transcript reads target the thread's host; session status comes from the shared
 registry. Sends remember the session and existing message ids on the MCP connection before
 sending, so a subsequent `wait_for_turn` after `wait:false` waits for that send,
 even before a session row appears. A separate MCP server has no send baseline
-and reports the chat's current posture. Creation records the send time before dispatching its first
+and reports the thread's current posture. Creation records the send time before dispatching its first
 prompt. If completion arrives before the transcript, the wait allows the new
 assistant response to arrive within the **same timeout**. A previous response
 is never substituted for a missing response to a new send. An unfinished
@@ -372,7 +374,7 @@ transcript or missing response at the deadline returns `timedOut`.
 ## Delegating across providers
 
 The `pacific` server is injected into every real harness (table above), and
-`create_chat` takes any `harness`, so every provider agent can hand work to any
+`create_thread` takes any `harness`, so every provider agent can hand work to any
 other: Claude Code → Codex and the reverse, or to Cursor, OpenCode, and so on.
 `list_harnesses` marks each provider:
 
@@ -380,45 +382,45 @@ other: Claude Code → Codex and the reverse, or to Cursor, OpenCode, and so on.
 - `signedIn` — whether a login for it is present on the selected host
   (`ListAgentAccounts`), or `null` when that could not be determined.
 - `connected` — available and not known to be signed out. This is what a
-  delegating agent should choose from; `create_chat` without a `harness` also
+  delegating agent should choose from; `create_thread` without a `harness` also
   prefers a connected provider (claude-code first).
 
 `signedIn` is advisory: credential detection does not see every source (an API
 key in the environment, say), so only an explicit `false` counts against a
-provider. `create_chat` still creates the chat but returns a `warning` when the
+provider. `create_thread` still creates the thread but returns a `warning` when the
 chosen provider looks signed out, rather than refusing.
 
-## Switching a chat's provider
+## Switching a thread's provider
 
-A chat is not tied to the provider it started on. Picking another provider in
+A thread is not tied to the provider it started on. Picking another provider in
 the composer (or `Mutate setChatConfig` with a different `harness`) moves the
 conversation between turns; it is refused while a turn is running.
 
 - A harness-native resume id only means something to the harness that minted
-  it, so the chat row stores which one that was
-  (`Chat.harness_session_harness`). `resume_for` turns away an id owned by a
+  it, so the thread row stores which one that was
+  (`Thread.harness_session_harness`). `resume_for` turns away an id owned by a
   different harness; rows from before the tag are attributed from the run
   journal on first use.
 - On the first run after a switch the host writes a `switch` part (a system
   entry: `from`, `to` display names) into the transcript, sets the session doc's
   `providerSwitched` flag, and hands the new provider's fresh session the prior
-  conversation once (`Inner::fork_history_prompt`, the side-chat bootstrap,
+  conversation once (`Inner::fork_history_prompt`, the side-thread bootstrap,
   generalised). That replay is capped (about 80k characters, newest messages
-  win; long messages and tool output are clipped), so a long chat continues
+  win; long messages and tool output are clipped), so a long thread continues
   with its recent context and a note that earlier messages were omitted.
 - Later turns on the new provider resume its own session natively; switching
   back starts a fresh session there and replays again.
 
 ## Delegating in the background
 
-Where the host has it on (Settings → General, on for new installations), a subagent's `create_chat` and `send_message`
+Where the host has it on (Settings → General, on for new installations), a subagent's `create_thread` and `send_message`
 return a `taskId` at once (`mode: "wait"` blocks), the parent ends its turn into Waiting, and the engine wakes it with
-the results. An agent then works with its own children; other chats need `peer: true`. See
+the results. An agent then works with its own children; other threads need `peer: true`. See
 [Delegating in the background](delegation.md). What follows describes it off.
 
-## Parallel side chats
+## Parallel side threads
 
-Use `create_chats` with a `requests` array to launch independent workers in
+Use `create_threads` with a `requests` array to launch independent workers in
 one tool call, including when the harness executes its tool calls sequentially:
 
 ```json
@@ -430,21 +432,21 @@ one tool call, including when the harness executes its tool calls sequentially:
 }
 ```
 
-Use `send_messages` with the same envelope for existing chats; each item uses
+Use `send_messages` with the same envelope for existing threads; each item uses
 `send_message` arguments. Both accept 1–32 requests, run them concurrently,
 and return `results` in input order with `index`, `isError`, and either `result`
 or `error`. A failed request does not cancel or roll back successful requests.
 Each request defaults to `wait: false`; explicit waits also run concurrently.
-Only batch independent work, not ordered messages to the same chat.
+Only batch independent work, not ordered messages to the same thread.
 
-When using individual tools, launch **all** chats/messages with `wait: false`
+When using individual tools, launch **all** threads/messages with `wait: false`
 first, then collect replies with `wait_for_turn`. Waiting on each individual
 launch before issuing the next serializes work at the caller, even though
-both the MCP transport and engine support concurrent chat runs.
+both the MCP transport and engine support concurrent thread runs.
 
 ## CLI-first tools, 2-tool sandboxed bridge & external MCP pool
 
-By default, Pacific runs **CLI-first** (`RunRequest.mcp = None`) instead of injecting 58 `mcp__pacific__*` tool schemas (~45 KB / ~12,000+ tokens) and per-chat MCP connections into every agent:
+By default, Pacific runs **CLI-first** (`RunRequest.mcp = None`) instead of injecting 58 `mcp__pacific__*` tool schemas (~45 KB / ~12,000+ tokens) and per-thread MCP connections into every agent:
 
 - **Run-scoped stateless CLI (`PACIFIC_RUN_FILE`)**: every agent run receives `PACIFIC_RUN_FILE` pointing to a `0600` JSON file (`{"url":"http://127.0.0.1:<port>/mcp","token":"<run-token>"}`) inside a private `0700` per-engine directory (revoked and unlinked when the run's `Grant` drops; the env var name intentionally omits `KEY`/`SECRET`/`TOKEN` so Codex's default shell env policy preserves it), plus `{data_dir}/bin` on `PATH` so `pacific` resolves to the running engine binary. Fast-path std-only subcommands (`crates/mcp/src/cli.rs`) short-circuit before clap/tokio/engine setup (~2–3 ms startup, zero persistent child processes):
   - `pacific tool list [--search <query>] [--json]`
@@ -458,7 +460,7 @@ By default, Pacific runs **CLI-first** (`RunRequest.mcp = None`) instead of inje
 - **2-tool compact MCP bridge for sandboxed Codex**: macOS Seatbelt blocks loopback TCP in Codex `Auto` / `AutoAcceptEdits` / `Supervised` modes (`access != FullAccess`). For those sandboxed Codex runs only, Pacific attaches its loopback MCP server in `compact_bridge` mode, exposing **only 2 tiny tools** (~1.2 KB total instead of 58 tools / ~45 KB):
   - `pacific_discover { kind?: "pacific"|"mcp", server?, search?, tool?, refresh? }`
   - `pacific_call { kind?: "pacific"|"mcp", server?, tool, arguments? }`
-  Switching a parked Codex chat between `FullAccess` (CLI-only) and sandboxed modes (2-tool bridge) replaces the parked runtime automatically.
+  Switching a parked Codex thread between `FullAccess` (CLI-only) and sandboxed modes (2-tool bridge) replaces the parked runtime automatically.
 - **One shared upstream client per external MCP server (`McpClientPool`)**: managed external MCP servers (Linear, Slack, Notion, Sentry, custom HTTP/SSE servers, and local stdio servers in **Settings → MCP**) are owned by one engine-hosted `McpClientPool` (`crates/engine/src/mcp_servers/pool.rs`):
   - Persistent Streamable HTTP connection pool with `Mcp-Session-Id` + `MCP-Protocol-Version` tracking, transparent `404` expired-session recovery, and generation-aware single-flight `401` OAuth refresh.
   - Legacy SSE (`GET` stream + same-origin `event: endpoint` POST) and lazily spawned local stdio child processes reaped by a deadline-driven, zero-idle-CPU reaper.
@@ -472,20 +474,20 @@ By default, Pacific runs **CLI-first** (`RunRequest.mcp = None`) instead of inje
 ```sh
 BIN=target/debug/pacific
 { echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}'
-  echo '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_chats","arguments":{"limit":5}}}'
+  echo '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_threads","arguments":{"limit":5}}}'
   sleep 5; } | PACIFIC_IPC_PORT=27655 PACIFIC_DATA_DIR=/path/to/that/engine/data $BIN mcp
 ```
 
-`create_chat` with `"prompt": "Reply with exactly the word pong", "wait": true`
+`create_thread` with `"prompt": "Reply with exactly the word pong", "wait": true`
 against a live daemon returns the assistant's `pong` in a few seconds; archive
-the chat afterwards with `archive_chat`. Unit tests (`cargo test -p pacific-mcp`)
+the thread afterwards with `archive_thread`. Unit tests (`cargo test -p pacific-mcp`)
 drive the whole tool set against an in-memory stub `RpcService`.
 
 An isolated stdio instance is available with
 `cargo run -p pacific-engine --example mcp_standalone_smoke`. It provides a temporary
 project, an origin coordinator and a scripted `codex` adapter (`smoke-1`) returning
-`pong`. Discover its ids with the list tools, create `kind: "chat"` with a prompt
-and `wait: true`, then check `read_chat`, `send_message` and a mixed batch. The
+`pong`. Discover its ids with the list tools, create `kind: "standalone"` with a prompt
+and `wait: true`, then check `read_thread`, `send_message` and a mixed batch. The
 profile is removed on exit. This checks MCP dispatch and engine execution without
 changing your running app's sessions or requiring provider credentials.
 

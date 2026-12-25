@@ -7,42 +7,19 @@ local Icon = require("@ds/icon")
 local Tile = require("@ds/tile")
 local Tooltip = require("@ds/tooltip")
 local sessions = require("@account/sessions")
+local SessionRow = require("@ds/session_row")
+local spaces = require("@account/spaces")
+local SpacePanel = require("@app/screens/spaces/panel")
 local route = require("@app/screens/shell/route")
 local boundary = require("@app/screens/shell/boundary")
-local store = require("@app/screens/chat/store")
-local Dock = require("@app/screens/chat/dock")
+local store = require("@app/screens/thread/store")
 local api = require("@app/screens/panel/home_api")
 local Previews = require("@app/screens/panel/previews")
 local lanes_seen = require("@app/screens/panel/lanes_seen")
 
 local M = {}
 
-type Live = { letters: { [string]: () -> () }, showing: () -> boolean, pass: (letter: string) -> () }
-local live: Live? = nil
-
 local passed = ui.state("panel_home_key", { key = "", n = 0 } :: { key: string, n: number })
-
-function M.key(e: any): boolean
-	local now = live
-	if not now or e.editing or e.cmd or e.ctrl or e.alt or e.meta or e["repeat"] then
-		return false
-	end
-	local k = e.key
-	if type(k) ~= "string" or #k ~= 1 or not string.match(k, "%a") then
-		return false
-	end
-	if not now.showing() then
-		return false
-	end
-	local letter = string.upper(k)
-	local run = now.letters[letter]
-	if run then
-		run()
-		return true
-	end
-	now.pass(letter)
-	return false
-end
 
 local sidebar_view = ui.shared("sidebar.view", {} :: { [string]: any })
 local folds = ui.persist("panel_home_folds", {} :: { [string]: boolean })
@@ -65,11 +42,11 @@ local function trim(s: string?): string
 	return string.match(s or "", "^%s*(.-)%s*$") or ""
 end
 
-local function chat_of(id: string?): sessions.Chat?
+local function thread_of(id: string?): sessions.Thread?
 	if not id then
 		return nil
 	end
-	for _, c in sessions.now:get().chats do
+	for _, c in sessions.now:get().threads do
 		if c.id == id then
 			return c
 		end
@@ -111,38 +88,43 @@ local function device_icon(d: sessions.Device?): Icon.Name
 	return "monitor"
 end
 
-export type Props = {
+export type MenuProps = {
 	key: string,
 	session: string?,
 	open_kind: (kind: string) -> (),
+	new_side_thread: ((session: string, at: { project: string?, device: string? }?) -> ())?,
+	fork: ((session: string) -> ())?,
+	close: () -> (),
+}
+
+export type Props = {
+	key: string,
+	session: string?,
 	open_plugin_tab: (session: string, tab: { [string]: any }) -> (),
 	open_action: (title: string, run: { [string]: any }) -> (),
-	new_side_chat: ((session: string, at: { project: string?, device: string? }?) -> ())?,
-	fork: ((session: string) -> ())?,
+	new_side_thread: ((session: string, at: { project: string?, device: string? }?) -> ())?,
 	side: ((session: string) -> { any })?,
 	subagents: (() -> { any })?,
 	open_side: ((session: string, child: any) -> ())?,
 	open_subagent: ((session: string, sub: any) -> ())?,
 	open_url: ((session: string, url: string) -> ())?,
 	showing: () -> boolean,
-	keys_on: (() -> boolean)?,
-	above: number?,
 }
 
 local function info(sid: string): Node
-	local function chat(): sessions.Chat?
-		return chat_of(sid)
+	local function thread(): sessions.Thread?
+		return thread_of(sid)
 	end
 	local function device(): sessions.Device?
-		local c = chat()
+		local c = thread()
 		return if c then device_of(c.device) else nil
 	end
 	local function project(): sessions.Project?
-		local c = chat()
+		local c = thread()
 		return if c then project_of(c.project) else nil
 	end
 	local function branch(): string
-		local c = chat()
+		local c = thread()
 		return trim(if c then c.branch else nil)
 	end
 	local function away(): boolean
@@ -152,7 +134,7 @@ local function info(sid: string): Node
 
 	local branch_info = ui.state(`panel_home_branch.{sid}`, nil :: any)
 	ui.effect(function()
-		local c = chat()
+		local c = thread()
 		local now = if c and branch() ~= "" then { session = sid } else nil
 		local was = branch_info:peek()
 		if ui.json.encode(was) ~= ui.json.encode(now) then
@@ -164,6 +146,29 @@ local function info(sid: string): Node
 		id = "panel-home-info",
 		w_full = true,
 		gap = "$pacific.list.gap",
+		ui.show(function(): boolean
+			return spaces.of(thread()) ~= nil
+		end, PanelHome.Row {
+			id = "panel-home-space",
+			lead = SessionRow.space(function(): string
+				local s = spaces.of(thread())
+				return if s then route.hue(s.id) else "gray"
+			end),
+			label = function(): string
+				local s = spaces.of(thread())
+				return if s then s.title else ""
+			end,
+			name = function(): string
+				local s = spaces.of(thread())
+				return locale.s("panel.home.space", { name = if s then s.title else "" })
+			end,
+			on_click = function()
+				local s = spaces.of(thread())
+				if s then
+					route.open_session(s.id)
+				end
+			end,
+		}),
 		PanelHome.Row {
 			id = "panel-home-device",
 			lead = ui.presence(function(): string
@@ -253,7 +258,7 @@ end
 
 local function actions(props: Props, sid: string): Node
 	local function context(): { space: string, device: string, slot: string }?
-		local c = chat_of(sid)
+		local c = thread_of(sid)
 		if not c then
 			return nil
 		end
@@ -369,7 +374,7 @@ local function actions(props: Props, sid: string): Node
 		if not c or not s or s.state ~= "ready" then
 			return
 		end
-		props.open_action(a.name, { space = c.space, device = c.device, chat = sid, action = a.id })
+		props.open_action(a.name, { space = c.space, device = c.device, thread = sid, action = a.id })
 	end
 
 	local list = ui.computed(function(): { any }
@@ -772,7 +777,7 @@ local function lanes(props: Props, sid: string): Node
 	end
 	local side = ui.computed(function(): { any }
 		local out = {}
-		local parent = chat_of(sid)
+		local parent = thread_of(sid)
 		local project = if parent then parent.project else nil
 		for _, c in (if props.side then props.side(sid) else {}) do
 			table.insert(out, {
@@ -794,7 +799,7 @@ local function lanes(props: Props, sid: string): Node
 		if not s or s.id ~= sid or not props.subagents then
 			return {}
 		end
-		local parent = chat_of(sid)
+		local parent = thread_of(sid)
 		local harness = if parent then parent.agent else nil
 		local project = project_data(if parent then parent.project else nil)
 		local device = device_data(if parent then parent.device else nil)
@@ -864,11 +869,11 @@ local function lanes(props: Props, sid: string): Node
 		}
 	end
 	local function new_in(groups: { any })
-		local new_side = props.new_side_chat
+		local new_side = props.new_side_thread
 		if not new_side then
 			return
 		end
-		local parent = chat_of(sid)
+		local parent = thread_of(sid)
 		local project: string? = if parent then parent.project else nil
 		local device: string? = nil
 		for _, g in groups do
@@ -932,7 +937,7 @@ local function lanes(props: Props, sid: string): Node
 					end
 					else nil,
 				options = if lanes_part then lanes_options :: any else nil,
-				on_new = if id == "panel-home-side" and props.new_side_chat then new_in :: any else nil,
+				on_new = if id == "panel-home-side" and props.new_side_thread then new_in :: any else nil,
 				new_label = new_label :: any,
 			}
 		)
@@ -1031,7 +1036,7 @@ local function lanes(props: Props, sid: string): Node
 				},
 			}),
 		},
-		part("panel-home-side", "panel-home-side-list", "panel.home.side_chats", "side", function(): { any }
+		part("panel-home-side", "panel-home-side-list", "panel.home.side_threads", "side", function(): { any }
 			return side:get()
 		end, function(l: any): string
 			return locale.s("panel.home.open_side", { title = l.title })
@@ -1080,90 +1085,97 @@ function M.port_menu(url: string, open: () -> ()): { any }
 end
 
 function M.subagent_menu(open: () -> ()): { any }
-	return { { label = locale.s("common.open"), icon = "side-chat", on_select = open } }
+	return { { label = locale.s("common.open"), icon = "side-thread", on_select = open } }
 end
 
 type Choice = { id: string, icon: Icon.Name, label: string, key: string, run: () -> () }
 
-M.Page = ui.component(function(props: Props): Node
+M.Menu = ui.component(function(props: MenuProps): Node
 	local sid = props.session
+	local function kind(which: string): () -> ()
+		return function()
+			props.open_kind(which)
+		end
+	end
 	local choices: { Choice } = {
-		{ id = "panel-open-browser", icon = "global", label = "panel.empty.browser", key = "B", run = function()
-			props.open_kind("browser")
-		end },
-		{ id = "panel-open-files", icon = "folder-with-files", label = "panel.empty.files", key = "F", run = function()
-			props.open_kind("files")
-		end },
-		{ id = "panel-open-terminal", icon = "terminal", label = "panel.empty.terminal", key = "T", run = function()
-			props.open_kind("terminal")
-		end },
+		{ id = "panel-open-browser", icon = "global", label = "panel.empty.browser", key = "B", run = kind("browser") },
+		{ id = "panel-open-files", icon = "folder-with-files", label = "panel.empty.files", key = "F", run = kind("files") },
+		{ id = "panel-open-terminal", icon = "terminal", label = "panel.empty.terminal", key = "T", run = kind("terminal") },
 	}
 	if props.key == "no-project" then
 		table.remove(choices, 2)
 	end
-	if sid and props.new_side_chat and props.fork then
-		local new_side, fork = props.new_side_chat, props.fork
-		table.insert(choices, { id = "panel-open-side-chat", icon = "side-chat", label = "panel.empty.side_chat", key = "S", run = function()
-			new_side(sid)
-		end })
-		table.insert(choices, { id = "panel-open-fork", icon = "git-branch", label = "panel.empty.fork", key = "K", run = function()
-			fork(sid)
-		end })
+	if sid then
+		if props.new_side_thread and props.fork then
+			local new_side, fork = props.new_side_thread, props.fork
+			table.insert(choices, { id = "panel-open-side-thread", icon = "side-thread", label = "panel.empty.side_thread", key = "S", run = function()
+				new_side(sid)
+			end })
+			table.insert(choices, { id = "panel-open-fork", icon = "git-branch", label = "panel.empty.fork", key = "K", run = function()
+				fork(sid)
+			end })
+		end
+		table.insert(choices, 1, { id = "panel-open-overview", icon = "widget", label = "panel.tab.overview", key = "O", run = kind("overview") })
 	end
 	local letters: { [string]: () -> () } = {}
 	local rows: { Node } = {}
 	for _, c in choices do
-		letters[c.key] = c.run
-		table.insert(rows, PanelHome.Choice { id = c.id, icon = c.icon, label = locale.t(c.label), key = c.key, on_click = c.run })
-	end
-	local mine: Live = {
-		letters = letters,
-		showing = props.keys_on or props.showing,
-		pass = function(letter: string)
-			passed:set({ key = letter, n = passed:peek().n + 1 })
-		end,
-	}
-	live = mine
-	ui.on_cleanup(function()
-		if live == mine then
-			live = nil
+		local function run()
+			props.close()
+			c.run()
 		end
-	end)
-
-	local parts: { Node } = {}
-	if sid then
-		table.insert(parts, info(sid))
-		table.insert(parts, actions(props, sid))
+		letters[c.key] = run
+		table.insert(rows, PanelHome.Choice { id = c.id, icon = c.icon, label = locale.t(c.label), key = c.key, on_click = run })
 	end
-	table.insert(
-		parts,
+	return ui.column {
+		id = "panel-menu",
+		w_full = true,
+		p = "$space.1",
+		focusable = true,
+		focus = { outline = 0 },
+		provide = { session = sid, panel_key = passed },
+		on_mount = function(el: any)
+			el:focus()
+		end,
+		on_key = function(e: any): boolean?
+			local k = e.key
+			if e.cmd or e.ctrl or e.alt or e.meta or e["repeat"] or type(k) ~= "string" or not string.match(k, "^%a$") then
+				return nil
+			end
+			local letter = string.upper(k)
+			local run = letters[letter]
+			if run then
+				run()
+			else
+				passed:set({ key = letter, n = passed:peek().n + 1 })
+			end
+			return true
+		end,
 		ui.column {
-			id = "panel-home-open",
+			hook = "panel.empty",
 			w_full = true,
 			gap = "$pacific.list.gap",
-			PanelHome.Heading { label = locale.t("panel.home.open") },
-			ui.column {
-				hook = "panel.empty",
-				w_full = true,
-				gap = "$pacific.list.gap",
-				table.unpack(rows),
-			},
-		}
-	)
-	if sid then
-		table.insert(parts, lanes(props, sid))
+			table.unpack(rows),
+		},
+	}
+end)
+
+M.Page = ui.component(function(props: Props): Node
+	local sid = props.session
+	local function is_space(): boolean
+		return spaces.is(spaces.get(sid))
+	end
+	local function parts(): Node
+		local col: { [any]: any } = { w_full = true, gap = "$space.5" }
+		if sid then
+			table.insert(col, info(sid))
+			table.insert(col, actions(props, sid))
+			table.insert(col, lanes(props, sid))
+		end
+		return ui.column(col)
 	end
 
-	local view = ui.ref()
-	local block = ui.ref()
-	local room = ui.use_state(0)
-	local lift = (props.above or 0) / 2 - Dock.hero_offset()
-	local function under(): number
-		local spare = room:get() - (block.height or 0)
-		return ui.raw(math.clamp(2 * lift, 0, math.max(spare, 0)), "the composer's lift, as room under the block")
-	end
 	return ui.scroll {
-		ref = view,
 		id = "panel-empty",
 		role = "group",
 		label = locale.t("panel.home.label"),
@@ -1173,29 +1185,25 @@ M.Page = ui.component(function(props: Props): Node
 		overscroll = "contain",
 		fade = { 24, 24 },
 		fade_overflow = true,
-		provide = { session = sid, panel_key = passed },
-		on_resize = function(size: { w: number, h: number })
-			if math.abs(room:peek() - size.h) >= 0.5 then
-				room:set(size.h)
-			end
-		end,
+		provide = { session = sid },
 		ui.column {
 			w_full = true,
-			min_h = function(): number
-				return room:get()
-			end,
-			justify = "center",
 			items = "center",
-			pb = under,
 			ui.column {
 				id = "panel-home-block",
-				ref = block,
 				w_full = true,
 				max_w = ui.theme.get("pacific.form.list") :: number?,
 				px = "$space.4",
-				py = "$space.6",
-				gap = "$space.5",
-				table.unpack(parts),
+				pt = "$space.4",
+				pb = "$space.6",
+				ui.presence(function(): string
+					return if is_space() then "space" else "thread"
+				end, function(kind: string): Node
+					if kind == "space" and sid then
+						return SpacePanel.Page { space = sid, showing = props.showing }
+					end
+					return parts()
+				end, { w_full = true }),
 			},
 		},
 	}

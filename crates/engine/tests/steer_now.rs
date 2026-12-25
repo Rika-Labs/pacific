@@ -15,7 +15,7 @@ use pacific_proto::{
     SessionStatus, SteeringMode, ToolCall,
 };
 
-const CHAT: &str = "chat-steer-now";
+const THREAD: &str = "thread-steer-now";
 
 #[derive(Default)]
 struct Ledger {
@@ -241,7 +241,7 @@ fn request(prompt: &str) -> RunRequest {
 }
 
 fn status(core: &EngineCore) -> Option<SessionStatus> {
-    core.sessions.session_status(CHAT).map(|s| s.status)
+    core.sessions.session_status(THREAD).map(|s| s.status)
 }
 
 async fn wait_for(mut predicate: impl FnMut() -> bool, what: &str) {
@@ -263,7 +263,7 @@ fn steer(rig: &Rig, prompt: &str, id: &str) {
     rig.core
         .doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Steer {
                 prompt: prompt.into(),
                 message_id: Some(id.into()),
@@ -275,7 +275,7 @@ fn steer(rig: &Rig, prompt: &str, id: &str) {
 async fn running_a_command(rig: &Rig) -> TurnControl {
     rig.core
         .sessions
-        .dispatch(CHAT, HarnessId::Mock, request("tool: run the suite"), None)
+        .dispatch(THREAD, HarnessId::Mock, request("tool: run the suite"), None)
         .await
         .unwrap();
     wait_for(
@@ -293,7 +293,7 @@ async fn a_steer_during_a_command_is_read_at_once_and_keeps_the_runtime() {
     let rig = rig(true);
     let turn = running_a_command(&rig).await;
     wait_for(
-        || rig.core.sessions.steer_stops_tool(CHAT),
+        || rig.core.sessions.steer_stops_tool(THREAD),
         "the command to be open",
     )
     .await;
@@ -320,7 +320,7 @@ async fn a_steer_during_a_command_is_read_at_once_and_keeps_the_runtime() {
         "the same runtime"
     );
     assert!(turn.background_live(), "its background work still runs");
-    let doc = rig.core.doc_host.open(CHAT).unwrap();
+    let doc = rig.core.doc_host.open(THREAD).unwrap();
     let entries = doc.doc().read_entries().unwrap();
     assert!(
         entries
@@ -341,13 +341,13 @@ async fn steers_waiting_for_the_command_go_again_first() {
     let rig = rig(true);
     let _turn = running_a_command(&rig).await;
     wait_for(
-        || rig.core.sessions.steer_stops_tool(CHAT),
+        || rig.core.sessions.steer_stops_tool(THREAD),
         "the command to be open",
     )
     .await;
     rig.core
         .sessions
-        .steer(CHAT, "first: earlier thought", Some("m-1".into()))
+        .steer(THREAD, "first: earlier thought", Some("m-1".into()))
         .await
         .unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -385,7 +385,7 @@ async fn an_agent_that_has_not_opted_in_reads_the_steer_after_the_command() {
     let rig = rig(false);
     let _turn = running_a_command(&rig).await;
     tokio::time::sleep(Duration::from_millis(50)).await;
-    assert!(!rig.core.sessions.steer_stops_tool(CHAT));
+    assert!(!rig.core.sessions.steer_stops_tool(THREAD));
     steer(&rig, "when you can", "m-late");
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(read(&rig).len(), 1, "it waits for the command");
@@ -405,7 +405,7 @@ async fn a_steer_with_no_command_running_stops_nothing() {
     let rig = rig(true);
     let _turn = running_a_command(&rig).await;
     wait_for(
-        || rig.core.sessions.steer_stops_tool(CHAT),
+        || rig.core.sessions.steer_stops_tool(THREAD),
         "the command to be open",
     )
     .await;
@@ -416,7 +416,7 @@ async fn a_steer_with_no_command_running_stops_nothing() {
     )
     .await;
     assert!(
-        !rig.core.sessions.steer_stops_tool(CHAT),
+        !rig.core.sessions.steer_stops_tool(THREAD),
         "nothing open, nothing to stop"
     );
     steer(&rig, "and then", "m-after");
@@ -427,11 +427,11 @@ async fn a_steer_with_no_command_running_stops_nothing() {
 }
 
 #[tokio::test]
-async fn a_message_from_another_chat_never_stops_the_command() {
+async fn a_message_from_another_thread_never_stops_the_command() {
     let rig = rig(true);
     let turn = running_a_command(&rig).await;
     wait_for(
-        || rig.core.sessions.steer_stops_tool(CHAT),
+        || rig.core.sessions.steer_stops_tool(THREAD),
         "the command to be open",
     )
     .await;
@@ -459,7 +459,7 @@ async fn a_message_from_another_chat_never_stops_the_command() {
     assert_eq!(rig.ledger.stops.load(Ordering::SeqCst), 0);
     assert_eq!(rig.ledger.kills.load(Ordering::SeqCst), 0);
     assert!(turn.background_live(), "its background work still runs");
-    let doc = rig.core.doc_host.open(CHAT).unwrap();
+    let doc = rig.core.doc_host.open(THREAD).unwrap();
     let entries = doc.doc().read_entries().unwrap();
     assert!(
         !entries
@@ -533,7 +533,7 @@ impl Harness for UnsolicitedCancelAgent {
                 .lock()
                 .unwrap()
                 .as_ref()
-                .and_then(|dh| dh.open(CHAT).ok())
+                .and_then(|dh| dh.open(THREAD).ok())
                 .and_then(|h| h.doc().read_entries().ok())
                 .is_some_and(|entries| {
                     entries
@@ -583,14 +583,14 @@ async fn steer_writes_user_message_first_and_unsolicited_interrupted_preserves_s
     *doc_holder.lock().unwrap() = Some(core.doc_host.clone());
     let cwd = dir.path().to_str().unwrap().to_owned();
     core.workspace
-        .create_space(CHAT, &core.device_id, &cwd, None, false)
+        .create_space(THREAD, &core.device_id, &cwd, None, false)
         .unwrap();
     core.workspace
-        .create_chat(CHAT, Some(CHAT), None, None, None)
+        .create_thread(THREAD, Some(THREAD), None, None, None)
         .unwrap();
     core.doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Run {
                 message_id: "opening".into(),
                 request: RunRequest {
@@ -625,7 +625,7 @@ async fn steer_writes_user_message_first_and_unsolicited_interrupted_preserves_s
     .await;
     tokio::time::sleep(Duration::from_millis(50)).await;
     core.sessions
-        .steer(CHAT, "keep going", Some("m-order".into()))
+        .steer(THREAD, "keep going", Some("m-order".into()))
         .await
         .unwrap();
     wait_for(
@@ -639,7 +639,7 @@ async fn steer_writes_user_message_first_and_unsolicited_interrupted_preserves_s
     );
     let entries = core
         .doc_host
-        .open(CHAT)
+        .open(THREAD)
         .unwrap()
         .doc()
         .read_entries()
@@ -823,14 +823,14 @@ async fn background_tool_result_after_steer_persists_to_opening_segment_and_idle
     .unwrap();
     let cwd = dir.path().to_str().unwrap().to_owned();
     core.workspace
-        .create_space(CHAT, &core.device_id, &cwd, None, false)
+        .create_space(THREAD, &core.device_id, &cwd, None, false)
         .unwrap();
     core.workspace
-        .create_chat(CHAT, Some(CHAT), None, None, None)
+        .create_thread(THREAD, Some(THREAD), None, None, None)
         .unwrap();
     core.doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Run {
                 message_id: "u1".into(),
                 request: RunRequest {
@@ -866,7 +866,7 @@ async fn background_tool_result_after_steer_persists_to_opening_segment_and_idle
     .await;
     tokio::time::sleep(Duration::from_millis(50)).await;
     core.sessions
-        .steer(CHAT, "do two things", Some("u2".into()))
+        .steer(THREAD, "do two things", Some("u2".into()))
         .await
         .unwrap();
     tokio::time::sleep(Duration::from_millis(80)).await;
@@ -880,7 +880,7 @@ async fn background_tool_result_after_steer_persists_to_opening_segment_and_idle
 
     let entries = core
         .doc_host
-        .open(CHAT)
+        .open(THREAD)
         .unwrap()
         .doc()
         .read_entries()
@@ -930,11 +930,11 @@ async fn background_tool_result_after_steer_persists_to_opening_segment_and_idle
 
     // Part 2: stop_turn() while idle returns false and must not poison a subsequent turn's steer.
     assert!(
-        !core.sessions.stop_turn(CHAT).await.unwrap(),
+        !core.sessions.stop_turn(THREAD).await.unwrap(),
         "idle stop_turn must return false"
     );
     core.sessions
-        .steer(CHAT, "start turn 2", Some("u3".into()))
+        .steer(THREAD, "start turn 2", Some("u3".into()))
         .await
         .unwrap();
     wait_for(
@@ -944,7 +944,7 @@ async fn background_tool_result_after_steer_persists_to_opening_segment_and_idle
     .await;
     tokio::time::sleep(Duration::from_millis(50)).await;
     core.sessions
-        .steer(CHAT, "after-idle-stop", Some("u4".into()))
+        .steer(THREAD, "after-idle-stop", Some("u4".into()))
         .await
         .unwrap();
     wait_for(
@@ -1097,14 +1097,14 @@ async fn stop_turn_generation_scoping_preserves_next_turn_and_steers() {
     let core = EngineCore::assemble(dir.path(), Arc::new(registry), HarnessId::Mock, None).unwrap();
 
     core.sessions
-        .dispatch(CHAT, HarnessId::Mock, request("turn 1"), Some("u1".into()))
+        .dispatch(THREAD, HarnessId::Mock, request("turn 1"), Some("u1".into()))
         .await
         .unwrap();
     wait_for(|| status(&core) == Some(SessionStatus::Idle), "turn 1 idle").await;
 
     // Start turn 2.
     core.sessions
-        .steer(CHAT, "turn 2", Some("u2".into()))
+        .steer(THREAD, "turn 2", Some("u2".into()))
         .await
         .unwrap();
     tokio::time::timeout(Duration::from_secs(5), turn2_started.notified())
@@ -1253,23 +1253,23 @@ async fn carried_over_exec_tool_result_publishes_and_persists_output() {
     .unwrap();
     let cwd = dir.path().to_str().unwrap().to_owned();
     core.workspace
-        .create_space(CHAT, &core.device_id, &cwd, None, false)
+        .create_space(THREAD, &core.device_id, &cwd, None, false)
         .unwrap();
     core.workspace
-        .create_chat(CHAT, Some(CHAT), None, None, None)
+        .create_thread(THREAD, Some(THREAD), None, None, None)
         .unwrap();
 
-    // Subscribe to the live chat event hub BEFORE starting the run.
-    let (_replay, mut live_rx) = core.sessions.subscribe(CHAT, 0).unwrap();
+    // Subscribe to the live thread event hub BEFORE starting the run.
+    let (_replay, mut live_rx) = core.sessions.subscribe(THREAD, 0).unwrap();
 
     core.sessions
-        .dispatch(CHAT, HarnessId::Mock, request("start"), Some("u1".into()))
+        .dispatch(THREAD, HarnessId::Mock, request("start"), Some("u1".into()))
         .await
         .unwrap();
     wait_for(|| status(&core) == Some(SessionStatus::Working), "working").await;
     tokio::time::sleep(Duration::from_millis(50)).await;
     core.sessions
-        .steer(CHAT, "steer while secret exec open", Some("u2".into()))
+        .steer(THREAD, "steer while secret exec open", Some("u2".into()))
         .await
         .unwrap();
     tokio::time::sleep(Duration::from_millis(60)).await;
@@ -1302,7 +1302,7 @@ async fn carried_over_exec_tool_result_publishes_and_persists_output() {
     );
     let entries = core
         .doc_host
-        .open(CHAT)
+        .open(THREAD)
         .unwrap()
         .doc()
         .read_entries()
@@ -1493,21 +1493,21 @@ async fn background_tool_results_route_after_replacement_prompt_done() {
     .unwrap();
     let cwd = dir.path().to_str().unwrap().to_owned();
     core.workspace
-        .create_space(CHAT, &core.device_id, &cwd, None, false)
+        .create_space(THREAD, &core.device_id, &cwd, None, false)
         .unwrap();
     core.workspace
-        .create_chat(CHAT, Some(CHAT), None, None, None)
+        .create_thread(THREAD, Some(THREAD), None, None, None)
         .unwrap();
 
     core.sessions
-        .dispatch(CHAT, HarnessId::Mock, request("turn 1"), Some("u1".into()))
+        .dispatch(THREAD, HarnessId::Mock, request("turn 1"), Some("u1".into()))
         .await
         .unwrap();
     wait_for(|| status(&core) == Some(SessionStatus::Working), "turn 1 working").await;
     tokio::time::sleep(Duration::from_millis(50)).await;
 
     core.sessions
-        .steer(CHAT, "turn 2", Some("u2".into()))
+        .steer(THREAD, "turn 2", Some("u2".into()))
         .await
         .unwrap();
     wait_for(
@@ -1521,7 +1521,7 @@ async fn background_tool_results_route_after_replacement_prompt_done() {
     wait_for(
         || {
             core.doc_host
-                .open(CHAT)
+                .open(THREAD)
                 .ok()
                 .and_then(|h| h.doc().read_entries().ok())
                 .is_some_and(|entries| {
@@ -1546,7 +1546,7 @@ async fn background_tool_results_route_after_replacement_prompt_done() {
 
     // Now start turn 3 and complete bg-b during turn 3!
     core.sessions
-        .steer(CHAT, "turn 3", Some("u3".into()))
+        .steer(THREAD, "turn 3", Some("u3".into()))
         .await
         .unwrap();
     wait_for(|| status(&core) == Some(SessionStatus::Working), "turn 3 working").await;
@@ -1556,7 +1556,7 @@ async fn background_tool_results_route_after_replacement_prompt_done() {
 
     let entries = core
         .doc_host
-        .open(CHAT)
+        .open(THREAD)
         .unwrap()
         .doc()
         .read_entries()
@@ -1702,10 +1702,10 @@ async fn steer_racing_teardown_never_loses_or_duplicates_message() {
     .unwrap();
     let cwd = dir.path().to_str().unwrap().to_owned();
     core.workspace
-        .create_space(CHAT, &core.device_id, &cwd, None, false)
+        .create_space(THREAD, &core.device_id, &cwd, None, false)
         .unwrap();
     core.workspace
-        .create_chat(CHAT, Some(CHAT), None, None, None)
+        .create_thread(THREAD, Some(THREAD), None, None, None)
         .unwrap();
 
     for i in 0..12 {
@@ -1713,13 +1713,13 @@ async fn steer_racing_teardown_never_loses_or_duplicates_message() {
         let race = format!("race-{i}");
         let race_id = format!("u-race-{i}");
         core.sessions
-            .dispatch(CHAT, HarnessId::Mock, request(&seed), Some(format!("u-seed-{i}")))
+            .dispatch(THREAD, HarnessId::Mock, request(&seed), Some(format!("u-seed-{i}")))
             .await
             .unwrap();
         // Race dispatch right against the seed run's teardown window.
         tokio::time::sleep(Duration::from_millis((i % 4) as u64)).await;
         core.sessions
-            .dispatch(CHAT, HarnessId::Mock, request(&race), Some(race_id.clone()))
+            .dispatch(THREAD, HarnessId::Mock, request(&race), Some(race_id.clone()))
             .await
             .unwrap();
         wait_for(
@@ -1732,7 +1732,7 @@ async fn steer_racing_teardown_never_loses_or_duplicates_message() {
         .await;
         let entries = core
             .doc_host
-            .open(CHAT)
+            .open(THREAD)
             .unwrap()
             .doc()
             .read_entries()
@@ -1887,15 +1887,15 @@ async fn stop_turn_never_cancels_preserved_post_stop_turn_input_request() {
     .unwrap();
     let cwd = dir.path().to_str().unwrap().to_owned();
     core.workspace
-        .create_space(CHAT, &core.device_id, &cwd, None, false)
+        .create_space(THREAD, &core.device_id, &cwd, None, false)
         .unwrap();
     core.workspace
-        .create_chat(CHAT, Some(CHAT), None, None, None)
+        .create_thread(THREAD, Some(THREAD), None, None, None)
         .unwrap();
 
-    let (_replay, mut live_rx) = core.sessions.subscribe(CHAT, 0).unwrap();
+    let (_replay, mut live_rx) = core.sessions.subscribe(THREAD, 0).unwrap();
     core.sessions
-        .dispatch(CHAT, HarnessId::Mock, request("turn 1"), Some("u1".into()))
+        .dispatch(THREAD, HarnessId::Mock, request("turn 1"), Some("u1".into()))
         .await
         .unwrap();
     tokio::time::timeout(Duration::from_secs(4), q1_registered.notified())
@@ -1910,7 +1910,7 @@ async fn stop_turn_never_cancels_preserved_post_stop_turn_input_request() {
     // Issue Stop(1) concurrently; once the harness sees Stop(1), route a post-Stop gen-2 steer
     // and let turn 1 settle so gen 2 starts immediately and registers Q2!
     let sessions_stop = core.sessions.clone();
-    let stop_task = tokio::spawn(async move { sessions_stop.stop_turn(CHAT).await.unwrap() });
+    let stop_task = tokio::spawn(async move { sessions_stop.stop_turn(THREAD).await.unwrap() });
     tokio::time::timeout(Duration::from_secs(4), stop_seen.notified())
         .await
         .expect("harness observed Stop(1)");
@@ -1919,7 +1919,7 @@ async fn stop_turn_never_cancels_preserved_post_stop_turn_input_request() {
         "turn 1 input Q1 must be cancelled by Stop(1)"
     );
     core.sessions
-        .steer(CHAT, "turn 2 after stop", Some("u2".into()))
+        .steer(THREAD, "turn 2 after stop", Some("u2".into()))
         .await
         .unwrap();
     release_done1.notify_one();
@@ -1945,7 +1945,7 @@ async fn stop_turn_never_cancels_preserved_post_stop_turn_input_request() {
     assert!(
         core.sessions
             .respond_input(
-                CHAT,
+                THREAD,
                 &q2_request_id,
                 vec![pacific_proto::UserInputAnswer {
                     question_id: "q2".into(),

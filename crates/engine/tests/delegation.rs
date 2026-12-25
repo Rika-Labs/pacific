@@ -13,18 +13,19 @@ use pacific_doc::{MessagePart, MessageRole, SessionCommandPayload, SessionMessag
 use pacific_engine::delegation::Timing;
 use pacific_engine::{EngineCore, HarnessRegistry};
 use pacific_harness::{Harness, HarnessError, RunControls};
-use pacific_proto::delegation::wake_notice;
+use pacific_proto::delegation::{is_opening, wake_notice};
 use pacific_proto::{
-    AccessMode, AgentEvent, ChatConfig, ChildKind, DelegatedStatus, DelegatedTaskView, DeliveryState, DoneStatus,
+    AccessMode, AgentEvent, ThreadConfig, ThreadRole, ChildKind, Coordination, DelegatedStatus, DelegatedTaskView, DeliveryState, DoneStatus,
     HarnessId, Model, NativeTurnOutcome, ReasoningLevel, RunRequest, SandboxLevel, Session, SessionStatus,
     SteeringMode, UserInputAnswer, UserInputQuestion, WaitingKind, WakeKind, WakeNotice,
 };
-use pacific_rpc::methods;
+use pacific_rpc::{RpcService as _, methods};
 
 #[derive(Default)]
 struct Stage {
     gates: Mutex<HashMap<String, watch::Sender<bool>>>,
     prompts: Mutex<Vec<String>>,
+    told: Mutex<Vec<(String, String)>>,
 }
 
 impl Stage {
@@ -137,6 +138,8 @@ impl Harness for Scripted {
     ) -> Result<BoxStream<'static, Result<AgentEvent, HarnessError>>, HarnessError> {
         let (tx, rx) = mpsc::channel(16);
         let (stage, persistent) = (self.stage.clone(), self.persistent);
+        let told = request.system_instructions.clone().unwrap_or_default();
+        stage.told.lock().unwrap().push((request.prompt.clone(), told));
         tokio::spawn(async move {
             if !play(&stage, &request.prompt, &tx, &mut controls).await || !persistent {
                 return;
@@ -204,8 +207,8 @@ fn assemble(dir: &Path, stage: &Arc<Stage>, parent_persistent: bool) -> EngineCo
     core
 }
 
-fn config(harness: HarnessId) -> ChatConfig {
-    ChatConfig {
+fn config(harness: HarnessId) -> ThreadConfig {
+    ThreadConfig {
         harness,
         model: None,
         reasoning: None,
@@ -248,7 +251,7 @@ impl Rig {
         let stage = Arc::new(Stage::default());
         let core = assemble(dir, &stage, parent_persistent);
         core.workspace
-            .create_chat(
+            .create_thread(
                 "parent",
                 None,
                 Some(&core.device_id),
@@ -265,7 +268,7 @@ impl Rig {
         let log = seen.clone();
         tokio::spawn(async move {
             while rows.changed().await.is_ok() {
-                if let Some(row) = rows.borrow_and_update().iter().find(|s| s.chat_id == "parent") {
+                if let Some(row) = rows.borrow_and_update().iter().find(|s| s.thread_id == "parent") {
                     log.lock().unwrap().push(row.clone());
                 }
             }
@@ -276,7 +279,7 @@ impl Rig {
     fn child(&self, id: &str, harness: HarnessId, device: &str) {
         self.core
             .workspace
-            .create_chat_hosted(
+            .create_thread_hosted(
                 id,
                 None,
                 Some(device),
@@ -289,12 +292,12 @@ impl Rig {
             .unwrap();
     }
 
-    fn send(&self, chat: &str, harness: HarnessId, prompt: &str) -> String {
+    fn send(&self, thread: &str, harness: HarnessId, prompt: &str) -> String {
         let message_id = uuid::Uuid::new_v4().to_string();
         self.core
             .doc_host
             .queue_command(
-                chat,
+                thread,
                 SessionCommandPayload::Run {
                     request: run_request(harness, prompt),
                     message_id: message_id.clone(),
@@ -346,12 +349,12 @@ impl Rig {
         self.core.sessions.session_status("parent").expect("the parent has a row")
     }
 
-    fn status_of(&self, chat: &str) -> Option<SessionStatus> {
-        self.core.sessions.session_status(chat).map(|s| s.status)
+    fn status_of(&self, thread: &str) -> Option<SessionStatus> {
+        self.core.sessions.session_status(thread).map(|s| s.status)
     }
 
-    fn entries(&self, chat: &str) -> Vec<SessionMessageEntry> {
-        self.core.doc_host.open(chat).unwrap().doc().read_entries().unwrap()
+    fn entries(&self, thread: &str) -> Vec<SessionMessageEntry> {
+        self.core.doc_host.open(thread).unwrap().doc().read_entries().unwrap()
     }
 
     fn wakes(&self) -> Vec<(WakeNotice, String)> {
@@ -359,7 +362,7 @@ impl Rig {
             .iter()
             .filter(|e| e.role == MessageRole::User)
             .filter_map(|e| match &e.parts[0] {
-                MessagePart::Text { text, .. } => wake_notice(text).map(|(n, body)| (n, body.to_owned())),
+                MessagePart::Text { text, .. } => wake_notice(text).filter(|(n, _)| !n.opening).map(|(n, body)| (n, body.to_owned())),
                 _ => None,
             })
             .collect()
@@ -424,8 +427,8 @@ async fn a_fan_out_parks_the_parent_and_one_wake_brings_every_result() {
         let row = rig.row();
         let on = &row.waiting.as_ref().unwrap().on;
         assert_eq!(on.len(), 2);
-        assert!(on.iter().all(|w| w.kind == WaitingKind::SubagentChat));
-        assert_eq!(on[0].child_chat_id.as_deref(), Some("a"));
+        assert!(on.iter().all(|w| w.kind == WaitingKind::SubagentThread));
+        assert_eq!(on[0].child_thread_id.as_deref(), Some("a"));
         assert_eq!(on[0].device_id.as_deref(), Some(rig.core.device_id.as_str()));
         assert_eq!(on[0].harness, Some(HarnessId::Codex));
         rig.until("both run", |r| {
@@ -461,7 +464,7 @@ async fn a_fan_out_parks_the_parent_and_one_wake_brings_every_result() {
             assert!(row.last_completed_turn.is_none(), "{row:?}");
         }
         assert!(
-            rig.core.workspace.chat("parent").unwrap().unwrap().last_message_preview.is_none_or(|p| !p.contains("delegated")),
+            rig.core.workspace.thread("parent").unwrap().unwrap().last_message_preview.is_none_or(|p| !p.contains("delegated")),
             "a wake is no preview"
         );
         rig.core.shutdown().await;
@@ -574,14 +577,14 @@ async fn archiving_the_parent_stops_its_children() {
     rig.delegate("a", HarnessId::Codex, "hold a", "always").await;
     rig.until("a works", |r| r.status_of("a") == Some(SessionStatus::Working)).await;
     rig.parent_parked().await;
-    rig.core.workspace.set_chat_archived("parent", true).unwrap();
+    rig.core.workspace.set_thread_archived("parent", true).unwrap();
     rig.until("a is stopped", |r| r.status_of("a") == Some(SessionStatus::Idle)).await;
     rig.until("nothing is waited on", |r| r.row().waiting.is_none()).await;
     assert!(rig.wakes().is_empty());
     rig.core.shutdown().await;
 }
 
-fn remote_row(chat: &str, completed: Option<&str>, status: SessionStatus) -> Session {
+fn remote_row(thread: &str, completed: Option<&str>, status: SessionStatus) -> Session {
     let now = chrono::Utc::now();
     Session {
         last_turn_outcome: completed.map(|_| NativeTurnOutcome {
@@ -591,7 +594,7 @@ fn remote_row(chat: &str, completed: Option<&str>, status: SessionStatus) -> Ses
         }),
         terminal_activity: None,
         last_completed_turn: completed.map(str::to_owned),
-        chat_id: chat.into(),
+        thread_id: thread.into(),
         device_id: "other-device".into(),
         status,
         started_at: None,
@@ -626,7 +629,7 @@ async fn a_wait_on_another_device_survives_a_restart_and_a_quiet_spell() {
             .sessions
             .session_status("parent")
             .and_then(|s| s.waiting)
-            .is_some_and(|w| w.on.len() == 1 && w.on[0].child_chat_id.as_deref() == Some("far"))
+            .is_some_and(|w| w.on.len() == 1 && w.on[0].child_thread_id.as_deref() == Some("far"))
     })
     .await;
     let mut quiet = remote_row("far", None, SessionStatus::Working);
@@ -643,7 +646,7 @@ async fn a_wait_on_another_device_survives_a_restart_and_a_quiet_spell() {
     let (notice, body) = rig.wakes().remove(0);
     assert_eq!(notice.tasks[0].device_id, "other-device");
     assert_eq!(notice.tasks[0].status, DelegatedStatus::Completed);
-    assert!(body.contains("read_chat"), "{body}");
+    assert!(body.contains("read_thread"), "{body}");
     rig.core.shutdown().await;
 }
 
@@ -723,7 +726,7 @@ async fn a_childs_question_wakes_the_parent() {
     rig.until("the parent is asked", |r| r.wakes().len() == 1).await;
     let (notice, body) = rig.wakes().remove(0);
     assert_eq!(notice.kind, WakeKind::Question);
-    assert_eq!(notice.tasks[0].chat_id, "a");
+    assert_eq!(notice.tasks[0].thread_id, "a");
     assert!(body.contains("Which branch?") && body.contains("main | next") && body.contains("request="), "{body}");
     rig.until("it waits on", |r| {
         let row = r.row();
@@ -801,6 +804,191 @@ async fn acknowledged_and_cancelled_tasks_release_the_parent_without_a_wake() {
     )
     .await
     .unwrap_err();
+    rig.core.shutdown().await;
+}
+
+async fn space_rig(dir: &Path, goal: &str) -> Rig {
+    let stage = Arc::new(Stage::default());
+    let core = assemble(dir, &stage, true);
+    core.workspace
+        .create_coordinated_thread(
+            "parent",
+            None,
+            Some(&core.device_id),
+            None,
+            Some(config(HarnessId::Mock)),
+            Some(std::env::temp_dir().display().to_string()),
+            None,
+            None,
+            Coordination {
+                role: Some(ThreadRole::Coordinator),
+                goal: Some(goal.into()),
+                coordinator_id: None,
+            },
+        )
+        .unwrap();
+    let rig = Rig::watch(core, stage);
+    rig.finished().await;
+    rig
+}
+
+impl Rig {
+    async fn start_thread(&self, id: &str, harness: HarnessId) {
+        self.rpc(
+            methods::MUTATE,
+            json!({
+                "op": "createChat", "chatId": id, "deviceId": self.core.device_id, "coordinatorId": "parent",
+                "cwd": std::env::temp_dir().display().to_string(), "config": config(harness),
+            }),
+        )
+        .await
+        .unwrap();
+    }
+
+    fn told(&self, prompt: &str) -> String {
+        let told = self.stage.told.lock().unwrap();
+        told.iter().rev().find(|(p, _)| p == prompt).map(|(_, told)| told.clone()).unwrap_or_default()
+    }
+
+    fn thread(&self, id: &str) -> pacific_proto::Thread {
+        self.core.workspace.thread(id).unwrap().unwrap()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_space_finishes_its_turn_while_threads_work_and_each_result_wakes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let rig = space_rig(dir.path(), "Ship the importer").await;
+    rig.start_thread("a", HarnessId::Codex).await;
+    rig.start_thread("b", HarnessId::Opencode).await;
+    rig.parent_working().await;
+    rig.delegate("a", HarnessId::Codex, "hold a", "always").await;
+    rig.delegate("b", HarnessId::Opencode, "hold b", "always").await;
+    rig.until("both run", |r| {
+        r.status_of("a") == Some(SessionStatus::Working) && r.status_of("b") == Some(SessionStatus::Working)
+    })
+    .await;
+    rig.stage.open("main");
+    rig.finished().await;
+    assert!(rig.row().waiting.is_none(), "a space isn't held by its threads");
+    let opening = rig.stage.told.lock().unwrap()[0].clone();
+    assert!(is_opening(&opening.0), "{opening:?}");
+    assert!(opening.1.contains("Ship the importer") && opening.1.contains("coordinate a space"));
+    assert!(rig.told("hold a").contains("one thread of a space") && rig.told("hold a").contains("Ship the importer"));
+
+    rig.stage.open("a");
+    rig.until("the first result wakes it", |r| r.wakes().len() == 1).await;
+    let (notice, body) = rig.wakes().remove(0);
+    assert_eq!((notice.tasks.len(), notice.open), (1, 1));
+    assert!(body.contains("1 thread reported") && body.contains("result a"), "{body}");
+    assert!(body.contains("The space's goal: Ship the importer"), "{body}");
+
+    rig.rpc(methods::MUTATE, json!({ "op": "setChatGoal", "chatId": "parent", "goal": "Ship the exporter" })).await.unwrap();
+    rig.stage.open("b");
+    rig.until("the second result wakes it", |r| r.wakes().len() == 2).await;
+    assert!(rig.wakes()[1].1.contains("The space's goal: Ship the exporter"));
+    rig.core.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stopping_a_space_leaves_its_threads_and_archiving_it_ends_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let rig = space_rig(dir.path(), "Ship it").await;
+    for thread in ["a", "b"] {
+        rig.start_thread(thread, HarnessId::Codex).await;
+    }
+    rig.parent_working().await;
+    rig.delegate("a", HarnessId::Codex, "hold a", "always").await;
+    rig.until("a works", |r| r.status_of("a") == Some(SessionStatus::Working)).await;
+    rig.core.doc_host.queue_command("parent", SessionCommandPayload::Interrupt {}).unwrap();
+    rig.until("the space stopped", |r| r.status_of("parent") == Some(SessionStatus::Idle)).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(rig.status_of("a"), Some(SessionStatus::Working));
+    assert!(rig.tasks().await[0].task.is_open());
+
+    rig.rpc(methods::MUTATE, json!({ "op": "setChatArchived", "chatId": "parent", "archived": true })).await.unwrap();
+    rig.until("a stops", |r| r.status_of("a") != Some(SessionStatus::Working)).await;
+    assert!(["parent", "a", "b"].iter().all(|id| rig.thread(id).archived && rig.thread(id).archived_at.is_some()));
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(rig.wakes().is_empty(), "an archived space isn't woken: {:?}", rig.wakes());
+
+    rig.rpc(methods::MUTATE, json!({ "op": "setChatArchived", "chatId": "parent", "archived": false })).await.unwrap();
+    assert!(!rig.thread("parent").archived && rig.thread("a").archived, "only the space comes back");
+    rig.core.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleting_a_space_leaves_its_threads_as_threads_of_their_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let rig = space_rig(dir.path(), "Ship it").await;
+    rig.start_thread("a", HarnessId::Codex).await;
+    rig.parent_working().await;
+    rig.delegate("a", HarnessId::Codex, "hold a", "always").await;
+    rig.until("a works", |r| r.status_of("a") == Some(SessionStatus::Working)).await;
+    rig.rpc(methods::MUTATE, json!({ "op": "deleteChat", "chatId": "parent" })).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(rig.status_of("a"), Some(SessionStatus::Working), "its work goes on");
+    assert!(!rig.thread("a").archived);
+    rig.stage.open("a");
+    rig.until("a finishes", |r| r.status_of("a") == Some(SessionStatus::Idle)).await;
+    rig.send("a", HarnessId::Codex, "and now");
+    rig.until("a answers", |r| r.stage.prompts.lock().unwrap().iter().any(|p| p == "and now")).await;
+    rig.core.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_thread_whose_worktree_cant_be_made_is_reported_as_failed() {
+    let dir = tempfile::tempdir().unwrap();
+    let rig = space_rig(dir.path(), "Ship it").await;
+    rig.start_thread("a", HarnessId::Codex).await;
+    let message_id = "brief".to_owned();
+    rig.rpc(
+        methods::REGISTER_DELEGATED_TASK,
+        json!({ "chatId": "parent", "childChatId": "a", "messageId": message_id, "title": "a" }),
+    )
+    .await
+    .unwrap();
+    let mut request = run_request(HarnessId::Codex, "go");
+    request.worktree = Some(pacific_proto::WorktreeSpec {
+        repo_path: dir.path().join("nowhere").display().to_string(),
+        base: "HEAD".into(),
+        branch: None,
+        space_id: None,
+    });
+    rig.core.doc_host.queue_command("a", SessionCommandPayload::Run { request, message_id }).unwrap();
+    rig.until("the space hears of it", |r| r.wakes().len() == 1).await;
+    let (notice, body) = rig.wakes().remove(0);
+    assert_eq!(notice.tasks[0].status, DelegatedStatus::Failed, "{body}");
+    rig.core.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_a_space_has_threads_and_only_the_person_makes_a_space() {
+    let dir = tempfile::tempdir().unwrap();
+    let rig = Rig::new(dir.path(), true);
+    let create = |more: Value| {
+        let mut params = json!({ "op": "createChat", "chatId": "x", "deviceId": rig.core.device_id, "config": config(HarnessId::Mock) });
+        params.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        params
+    };
+    for refused in [
+        json!({ "coordinatorId": "parent" }),
+        json!({ "coordinatorId": "nobody" }),
+        json!({ "role": "coordinator", "parentChatId": "parent" }),
+    ] {
+        rig.rpc(methods::MUTATE, create(refused)).await.unwrap_err();
+    }
+    let as_agent = |thread: &str, params: Value| {
+        let agent = pacific_rpc::Caller::Agent { thread: Some(thread.into()) };
+        let service = rig.core.rpc_service();
+        async move { pacific_rpc::with_caller(agent, service.handle(methods::MUTATE, params)).await.map(drop) }
+    };
+    as_agent("parent", create(json!({ "role": "coordinator" }))).await.unwrap_err();
+    rig.rpc(methods::MUTATE, create(json!({ "chatId": "space", "role": "coordinator", "goal": " Ship " }))).await.unwrap();
+    assert_eq!(rig.thread("space").goal.as_deref(), Some("Ship"));
+    as_agent("parent", create(json!({ "coordinatorId": "space" }))).await.unwrap_err();
+    as_agent("space", create(json!({ "chatId": "mine", "coordinatorId": "space" }))).await.unwrap();
+    assert!(rig.thread("mine").is_thread_of("space"));
     rig.core.shutdown().await;
 }
 

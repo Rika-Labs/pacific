@@ -105,7 +105,7 @@ return {
 				ds.Dialog {
 					open = removing,
 					title = "Remove Priya Raman?",
-					body = "They lose access to Halcyon Labs at once. Chats they started stay with the team.",
+					body = "They lose access to Halcyon Labs at once. Threads they started stay with the team.",
 					tone = "danger",
 					confirm = { label = "Remove" },
 				},

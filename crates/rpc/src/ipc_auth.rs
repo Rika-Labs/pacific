@@ -5,7 +5,7 @@ pub const TOKEN_FILE_NAME: &str = "ipc-token";
 pub const TOKEN_ENV: &str = "PACIFIC_IPC_TOKEN";
 pub const TOKEN_FILE_ENV: &str = "PACIFIC_IPC_TOKEN_FILE";
 pub const AGENT_TOKEN_FILE_NAME: &str = "ipc-token-agent";
-pub const CHAT_HEADER: &str = "x-pacific-chat";
+pub const THREAD_HEADER: &str = "x-pacific-chat";
 
 pub fn token_path(data_dir: &Path) -> PathBuf {
     data_dir.join(TOKEN_FILE_NAME)

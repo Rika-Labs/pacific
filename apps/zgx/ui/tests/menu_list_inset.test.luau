@@ -4,8 +4,8 @@ local function settle(app: any)
 	app:frames(30)
 end
 
-local function chat(): any
-	local app = mount("chat_fixture.luau")
+local function thread(): any
+	local app = mount("thread_fixture.luau")
 	app:resize(1000, 900)
 	app:command("go_s2")
 	settle(app)
@@ -68,7 +68,7 @@ local function even(app: any, case: string)
 end
 
 test("the @ launcher's list: as much room over the first line as under the last, one row, three, a full list, none", function()
-	local app = chat()
+	local app = thread()
 	app:command("drop_pictures")
 	settle(app)
 	app:type(BOX, "@")
@@ -84,7 +84,7 @@ test("the @ launcher's list: as much room over the first line as under the last,
 	settle(app)
 	expect(app:has("#mention-empty")).to_be(true)
 	even(app, "empty")
-	app:fill(BOX, "@chat.rs")
+	app:fill(BOX, "@thread.rs")
 	settle(app)
 	app:key("Tab")
 	settle(app)
@@ -92,7 +92,7 @@ test("the @ launcher's list: as much room over the first line as under the last,
 end)
 
 test("the / and $ lists: the same, their heading first", function()
-	local app = chat()
+	local app = thread()
 	app:type(BOX, "/")
 	settle(app)
 	even(app, "/ full")
@@ -122,7 +122,7 @@ local function edges(tree: string, needle: string): (number?, number?)
 end
 
 test("the launcher's bands line up: the trigger, the tabs, the headings, the tiles and the keys start on one edge; the count and the ↵ end on one", function()
-	local app = chat()
+	local app = thread()
 	app:command("drop_pictures")
 	settle(app)
 	app:type(BOX, "@")
@@ -132,7 +132,7 @@ test("the launcher's bands line up: the trigger, the tabs, the headings, the til
 	local tab = edges(tree, 'tab "All"') :: number
 	local heading = edges(tree, 'text "Files"') :: number
 	local up = edges(tree, `img "{key_label(tree, "Up Arrow", "Up")}"`) :: number
-	local option = edges(tree, 'option "chat.rs"') :: number
+	local option = edges(tree, 'option "thread.rs"') :: number
 	expect(`tab pill {tab - panel}`).to_be(`tab pill {option - panel}`)
 	expect(`heading {heading - panel}`).to_be(`heading {up - panel}`)
 	local at, at_end = edges(tree, 'text "@"')
@@ -143,14 +143,14 @@ test("the launcher's bands line up: the trigger, the tabs, the headings, the til
 	local _, count_end = edges(tree, " results")
 	local _, key_end = edges(tree, enter)
 	expect(`count ends {count_end}`).to_be(`count ends {key_end}`)
-	expect(tree).to_contain('text "Search files, chats, attachments"')
+	expect(tree).to_contain('text "Search files, threads, attachments"')
 	local hint = edges(tree, "Search files") :: number
-	local name = edges(tree, 'text "chat"') :: number
+	local name = edges(tree, 'text "thread"') :: number
 	expect(`hint at {hint}`).to_be(`hint at {name}`)
 end)
 
 test("a long file name is cut before its extension, never clipped; a narrow window narrows the panel to its least", function()
-	local app = chat()
+	local app = thread()
 	app:command("attach_odd")
 	settle(app)
 	app:type(BOX, "@very")
@@ -185,7 +185,7 @@ local function centred(what: string, y: number, h: number, mid: number)
 end
 
 test("the launcher's top, its tabs and its keys are each centred on their band's middle", function()
-	local app = chat()
+	local app = thread()
 	app:type(BOX, "@")
 	settle(app)
 	local tree = app:tree("#mention-launcher")
@@ -194,7 +194,7 @@ test("the launcher's top, its tabs and its keys are each centred on their band's
 	local row = 28
 	local mid = top + inset + row / 2
 	local _, ay, _, ah = find(tree, 'text "@"')
-	local _, hy, _, hh = find(tree, 'text "Search files, chats, attachments"')
+	local _, hy, _, hh = find(tree, 'text "Search files, threads, attachments"')
 	local _, cy, _, ch = find(tree, " results")
 	centred("@", ay, ah, mid)
 	centred("hint", hy, hh, mid)

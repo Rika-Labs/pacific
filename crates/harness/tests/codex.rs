@@ -2379,13 +2379,13 @@ async fn idle_voice_runtime_has_no_initial_turn_and_preserves_mcp() {
 }
 
 #[tokio::test]
-async fn a_side_chats_only_thread_starts_without_agent_tools() {
+async fn a_side_threads_only_thread_starts_without_agent_tools() {
     let fixture =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-codex-voice.py");
     let driver = CodexHarness::new()
         .with_executable(fixture)
         .with_graces(Duration::from_millis(10), Duration::from_millis(100));
-    for side_chats_only in [false, true] {
+    for side_threads_only in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         let mut req = request("delegate this");
         req.cwd = dir.path().display().to_string();
@@ -2396,9 +2396,9 @@ async fn a_side_chats_only_thread_starts_without_agent_tools() {
             env: Default::default(),
             http: None,
         };
-        if side_chats_only {
+        if side_threads_only {
             server.env.insert(
-                pacific_proto::McpServer::SIDE_CHATS_ONLY_ENV.into(),
+                pacific_proto::McpServer::SIDE_THREADS_ONLY_ENV.into(),
                 "1".into(),
             );
         }
@@ -2431,7 +2431,7 @@ async fn a_side_chats_only_thread_starts_without_agent_tools() {
         ] {
             assert_eq!(
                 config.get(key) == Some(&serde_json::Value::Bool(false)),
-                side_chats_only,
+                side_threads_only,
                 "{key}: {config}"
             );
         }
@@ -2798,9 +2798,9 @@ async fn a_warm_start_is_taken_by_its_run() {
     req.env.insert("FAKE_LAUNCH_LOG".into(), log.path().to_string_lossy().into_owned());
     let mut early = req.clone();
     early.prompt.clear();
-    harness.prewarm("chat-w#1", early).await.expect("prewarms");
+    harness.prewarm("thread-w#1", early).await.expect("prewarms");
     warm_until("the warm launch", || launches(log.path()).len() == 1).await;
-    let events = warm_run(&harness, "chat-w#1", req).await;
+    let events = warm_run(&harness, "thread-w#1", req).await;
     assert!(events.iter().any(|e| matches!(e, AgentEvent::Done { status: DoneStatus::Completed, .. })), "{events:?}");
     assert_eq!(launches(log.path()).len(), 1, "the warm process ran it");
 }
@@ -2821,9 +2821,9 @@ async fn a_warm_start_launched_otherwise_is_not_used() {
                 early.env.insert("GH_TOKEN".into(), "another".into());
             }
         }
-        harness.prewarm("chat-x#1", early).await.expect("prewarms");
+        harness.prewarm("thread-x#1", early).await.expect("prewarms");
         warm_until("the warm launch", || launches(log.path()).len() == 1).await;
-        warm_run(&harness, "chat-x#1", req).await;
+        warm_run(&harness, "thread-x#1", req).await;
         let pids = launches(log.path());
         assert_eq!(pids.len(), 2, "{what}: a fresh launch ran it");
         warm_until(&format!("{what}: the unused one ends"), || !warm_alive(pids[0])).await;
@@ -2837,8 +2837,8 @@ async fn a_discarded_warm_start_is_ended() {
     let mut req = request("");
     req.cwd = "/tmp".into();
     req.env.insert("FAKE_LAUNCH_LOG".into(), log.path().to_string_lossy().into_owned());
-    harness.prewarm("chat-y#1", req).await.expect("prewarms");
+    harness.prewarm("thread-y#1", req).await.expect("prewarms");
     warm_until("the warm launch", || launches(log.path()).len() == 1).await;
-    harness.discard_warm("chat-y#1").await;
+    harness.discard_warm("thread-y#1").await;
     assert!(!warm_alive(launches(log.path())[0]));
 }

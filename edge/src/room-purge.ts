@@ -3,7 +3,7 @@
 // `wipeRoom` drops every row, blob and alarm the object holds and leaves only
 // a `purge_marker` table: a timestamp with no personal data. Rooms check
 // `isPurged` before serving anything, so a device that still holds a valid
-// access token for a deleted account can't write its chats back in.
+// access token for a deleted account can't write its threads back in.
 
 export const PURGE_PATH = "/purge";
 export const PURGE_INVENTORY_PATH = "/purge-inventory";

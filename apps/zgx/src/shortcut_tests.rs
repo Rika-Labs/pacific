@@ -7,6 +7,8 @@ use zgx::{
 use zgx_desktop::MenuAction;
 use zgx_script::{ScriptHost, Value, testing::TestApp};
 
+use crate::sides::Sides;
+
 struct Window {
     app: TestApp,
     closed: Rc<std::cell::Cell<bool>>,
@@ -136,11 +138,14 @@ fn the_shortcuts_reach_their_commands_from_any_focus() {
     let mut w = mount();
     w.app.click("#shell-sidebar >> role:button \"Fix the build\"");
     w.app.frames(20);
-    w.app.click("#titlebar >> role:button \"Panel\"");
-    w.app.frames(40);
+    w.app.click("role:button \"New Tab\"");
+    w.app.frames(20);
     w.app.click("#panel-open-files");
     w.app.frames(40);
+    w.app.click("#titlebar-split");
+    w.app.frames(40);
     let session = w.route();
+    let split = |w: &mut Window| w.app.find("role:slider \"Resize sides\"").is_some();
     let mut wrong = Vec::new();
     for at in [Focus::Nothing, Focus::Composer, Focus::Sidebar, Focus::Editor] {
         let mut press = |w: &mut Window, keys: &str, id: &str, again: bool, what: &dyn Fn(&mut Window) -> bool| {
@@ -162,14 +167,14 @@ fn the_shortcuts_reach_their_commands_from_any_focus() {
         press(&mut w, "cmd+,", "shell.settings", false, &|w| w.route().starts_with("/settings"));
         w.app.key(zgx::input::Key::Escape);
         w.app.frames(20);
-        press(&mut w, "cmd+r", "shell.toggle_files", false, &|w| w.app.bounds("#shell-files").width == 0.);
-        press(&mut w, "cmd+r", "shell.toggle_files", true, &|w| w.app.bounds("#shell-files").width > 0.);
+        press(&mut w, "cmd+r", "shell.toggle_files", false, &|w| !split(w));
+        press(&mut w, "cmd+r", "shell.toggle_files", true, &|w| split(w));
         if !matches!(at, Focus::Editor) {
             press(&mut w, "ctrl+tab", "shell.next_session", false, &|w| w.route() != session);
             press(&mut w, "ctrl+shift+tab", "shell.previous_session", true, &|w| w.route() == session);
         }
         let (back, forward) = if cfg!(target_os = "macos") { ("cmd+[", "cmd+]") } else { ("alt+arrowleft", "alt+arrowright") };
-        press(&mut w, "cmd+n", "shell.new_chat", false, &|w| w.route() == "/");
+        press(&mut w, "cmd+n", "shell.new_thread", false, &|w| w.route() == "/");
         press(&mut w, back, "router.back", true, &|w| w.route() == session);
         press(&mut w, forward, "router.forward", true, &|w| w.route() == "/");
         press(&mut w, back, "router.back", true, &|w| w.route() == session);
@@ -178,7 +183,7 @@ fn the_shortcuts_reach_their_commands_from_any_focus() {
 }
 
 #[test]
-fn keys_typed_right_after_command_n_land_in_the_new_chat_in_its_first_frame() {
+fn keys_typed_right_after_command_n_land_in_the_new_thread_in_its_first_frame() {
     let field = "#chat-composer >> role:textbox";
     let draft = |w: &mut Window| -> String {
         let node = w.app.find(field).expect("the composer's field");
@@ -204,18 +209,18 @@ fn keys_typed_right_after_command_n_land_in_the_new_chat_in_its_first_frame() {
         w.heard.borrow_mut().clear();
         w.app.keys("cmd+n");
         let heard: Vec<String> = w.heard.borrow_mut().drain(..).collect();
-        assert_eq!(heard, ["shell.new_chat"], "{at:?}: ⌘N reached the new chat");
-        assert!(w.app.host.run_command("shell.new_chat"));
+        assert_eq!(heard, ["shell.new_thread"], "{at:?}: ⌘N reached the new thread");
+        assert!(w.app.host.run_command("shell.new_thread"));
         if !matches!(at, Focus::Composer) {
             w.app.frame();
         }
         w.app.ui.dispatch(InputEvent::Text("ad".into()));
         w.app.settle();
         w.app.frame();
-        assert_eq!(w.route(), "/", "{at:?}: a new chat");
-        assert!(w.app.find("#chat-session").is_none(), "{at:?}: the session's page is gone in the first frame");
-        assert!(w.app.find("#chat-home").is_some(), "{at:?}: the new chat's page shows in the first frame");
-        assert_eq!(draft(&mut w), "ad", "{at:?}: the keys are the new chat's draft");
+        assert_eq!(w.route(), "/", "{at:?}: a new thread");
+        assert!(w.app.find("#thread-session").is_none(), "{at:?}: the session's page is gone in the first frame");
+        assert!(w.app.find("#thread-home").is_some(), "{at:?}: the new thread's page shows in the first frame");
+        assert_eq!(draft(&mut w), "ad", "{at:?}: the keys are the new thread's draft");
         let first = composer(&mut w);
         w.app.frames(30);
         let rest = composer(&mut w);
@@ -275,41 +280,43 @@ fn the_mouse_side_buttons_step_the_history() {
         w.app.ui.dispatch(InputEvent::PointerUp { x, y, button: PointerButton::Other(n) });
         w.app.frames(30);
     };
-    side(&mut w, 4, "#shell-chats");
+    side(&mut w, 4, "#shell-threads");
     assert_eq!(w.route(), session, "X1 didn't go back");
-    side(&mut w, 5, "#shell-chats");
+    side(&mut w, 5, "#shell-threads");
     assert_eq!(w.route(), "/", "X2 didn't go forward");
     side(&mut w, 4, "#shell-sidebar");
     assert_eq!(w.route(), session, "X1 over the sidebar didn't go back");
 }
 
 #[test]
-fn command_w_closes_the_visible_panels_tab_then_the_chats_tab_then_the_window() {
+fn command_w_closes_the_visible_panels_tab_then_the_threads_tab_then_the_window() {
     for at in [Focus::Nothing, Focus::Composer, Focus::Sidebar, Focus::Editor] {
         let mut w = mount();
         w.app.click("#shell-sidebar >> role:button \"Fix the build\"");
         w.app.frames(20);
-        w.app.click("#titlebar >> role:button \"Panel\"");
-        w.app.frames(40);
+        w.app.click("role:button \"New Tab\"");
+        w.app.frames(20);
         w.app.click("#panel-open-files");
         w.app.frames(40);
-        assert!(w.app.find("#panel-strip >> role:tab").is_some());
+        w.app.click("#titlebar-split");
+        w.app.frames(40);
+        assert_eq!(w.app.tab_count(), 1);
         let session = w.route();
 
         focus(&mut w, at);
         assert_eq!(w.press("cmd+w").as_deref(), Some("shell.close"));
         w.app.frames(30);
-        assert!(w.app.find("#panel-strip >> role:tab").is_none(), "{at:?}: tab left open");
+        assert_eq!(w.app.tab_count(), 0, "{at:?}: tab left open");
         assert!(!w.closed.get(), "{at:?}: window closed with the tab");
-        assert_eq!(w.route(), session, "{at:?}: chat changed");
+        assert_eq!(w.route(), session, "{at:?}: thread changed");
 
         assert_eq!(w.press("cmd+w").as_deref(), Some("shell.close"));
         w.app.frames(30);
-        assert!(!w.closed.get(), "{at:?}: window closed with a chat open");
-        assert_eq!(w.route(), "/", "{at:?}: the chat's tab stayed");
+        assert!(!w.closed.get(), "{at:?}: window closed with a thread open");
+        assert_eq!(w.route(), "/", "{at:?}: the thread's tab stayed");
 
         assert_eq!(w.press("cmd+w").as_deref(), Some("shell.close"));
-        assert!(w.closed.get(), "{at:?}: no chat, and the window stayed");
+        assert!(w.closed.get(), "{at:?}: no thread, and the window stayed");
     }
 }
 
@@ -318,22 +325,27 @@ fn command_w_leaves_a_hidden_panels_tabs_intact() {
     let mut w = mount();
     w.app.click("#shell-sidebar >> role:button \"Fix the build\"");
     w.app.frames(20);
-    w.app.click("#titlebar >> role:button \"Panel\"");
-    w.app.frames(40);
+    w.app.click("role:button \"New Tab\"");
+    w.app.frames(20);
     w.app.click("#panel-open-files");
     w.app.frames(40);
-    let tabs = |w: &mut Window| w.app.find("#panel-strip >> role:tab").is_some();
+    w.app.click("#titlebar-split");
+    w.app.frames(40);
+    let tabs = |w: &mut Window| w.app.tab_count() == 1;
     assert!(tabs(&mut w), "the panel has a tab");
+    w.app.click("#titlebar-split");
+    w.app.frames(40);
+    w.app.click("#session-tabs >> role:tab \"Fix the build\"");
+    w.app.frames(40);
     focus(&mut w, Focus::Composer);
-    assert_eq!(w.press("cmd+r").as_deref(), Some("shell.toggle_files"));
-    assert_eq!(w.app.bounds("#shell-files").width, 0.);
+    assert_eq!(w.app.side().width, 0.);
     assert_eq!(w.press("cmd+w").as_deref(), Some("shell.close"));
     w.app.frames(30);
-    assert!(!w.closed.get(), "⌘W with a hidden panel closed the window, with a chat open");
-    assert_eq!(w.route(), "/", "⌘W with a hidden panel didn't close the chat's tab");
+    assert!(!w.closed.get(), "⌘W with a hidden panel closed the window, with a thread open");
+    assert_eq!(w.route(), "/", "⌘W with a hidden panel didn't close the thread's tab");
     w.app.click("#shell-sidebar >> role:button \"Fix the build\"");
     w.app.frames(40);
-    if w.app.bounds("#shell-files").width == 0. {
+    if w.app.side().width == 0. {
         w.press("cmd+r");
         w.app.frames(40);
     }
@@ -395,7 +407,7 @@ fn the_next_previous_and_archive_shortcuts() {
     let mut w = mount();
     let order = ["a1", "a2", "a3", "b1", "b2"];
     assert_eq!(w.press("ctrl+tab").as_deref(), Some("shell.next_session"));
-    assert_eq!(w.route(), "/session/a1", "from a new chat, ⌃Tab opens the first");
+    assert_eq!(w.route(), "/session/a1", "from a new thread, ⌃Tab opens the first");
     for id in &order[1..] {
         w.press("ctrl+tab");
         assert_eq!(w.route(), format!("/session/{id}"));
@@ -406,9 +418,9 @@ fn the_next_previous_and_archive_shortcuts() {
     assert_eq!(w.route(), "/session/b2", "before the first, round to the last");
     w.press("cmd+n");
     w.press("ctrl+shift+tab");
-    assert_eq!(w.route(), "/session/b2", "from a new chat, ⌃⇧Tab opens the last");
+    assert_eq!(w.route(), "/session/b2", "from a new thread, ⌃⇧Tab opens the last");
     assert_eq!(w.press("cmd+shift+a").as_deref(), Some("shell.archive"));
-    assert_eq!(w.route(), "/", "the session archived, a new chat");
+    assert_eq!(w.route(), "/", "the session archived, a new thread");
     w.press("cmd+1");
     assert_eq!(w.route(), "/session/a1");
     w.press("cmd+shift+a");
@@ -421,7 +433,7 @@ fn command_e_and_j_toggle_the_panels_files_and_terminal() {
     let mut w = mount();
     w.app.click("#shell-sidebar >> role:button \"Fix the build\"");
     w.app.frames(20);
-    let open = |w: &mut Window| w.app.bounds("#shell-files").width > 0.;
+    let open = |w: &mut Window| w.app.side().width > 0.;
     let tabs = |w: &mut Window, name: &str| w.app.tree().matches(&format!(" tab \"{name}\"")).count();
     let front = |w: &mut Window| -> Option<String> {
         let shows = |w: &mut Window, target: &str| {
@@ -431,7 +443,7 @@ fn command_e_and_j_toggle_the_panels_files_and_terminal() {
             let scene = w.app.ui.scene.borrow();
             found.into_iter().any(|id| scene.layout_visible(id) && scene.bounds(id).width > 0.)
         };
-        if !shows(w, "#panel") {
+        if !shows(w, ".panel-pane") {
             None
         } else if shows(w, "#files-pane") {
             Some("Files".into())
@@ -489,7 +501,7 @@ fn command_slash_survives_a_swapped_composer() {
             eprintln!("{}: {failure}", outcome.name);
         }
     })
-    .expect("chat tests load");
+    .expect("thread tests load");
     assert_eq!(report.outcomes.len(), 1, "{report:?}");
     assert_eq!(report.failed(), 0, "{report:?}");
 }

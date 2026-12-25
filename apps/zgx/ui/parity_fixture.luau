@@ -2,11 +2,11 @@ ui.theme.strict("warn")
 local ds = require("@ds")
 ds.setup()
 require("./cloud_stub")
-local store = require("@app/screens/chat/store")
+local store = require("@app/screens/thread/store")
 local route = require("@app/screens/shell/route")
-local chat = require("@app/screens/chat")
-local lanes = require("@app/screens/chat/lanes")
-local LaneTab = require("@app/screens/chat/lane_tab")
+local thread = require("@app/screens/thread")
+local lanes = require("@app/screens/thread/lanes")
+local LaneTab = require("@app/screens/thread/lane_tab")
 local sessions = require("@account/sessions")
 
 local W = 640
@@ -36,9 +36,9 @@ sessions.now:set({
 	here = "d",
 	devices = { { id = "d", name = "Mac", platform = "macos", here = true } },
 	projects = { { id = "p1", name = "atlas", device = "d", path = "/proj", git = true } },
-	chats = { { id = "chat-1", title = "Parent", project = "p1", device = "d", branch = "main", cwd = "/proj", updated = NOW, created = NOW - 3600 } },
+	threads = { { id = "thread-1", title = "Parent", project = "p1", device = "d", branch = "main", cwd = "/proj", updated = NOW, created = NOW - 3600 } },
 	archived = {},
-	children = { ["chat-1"] = { { id = "side-1", parent = "chat-1", title = "Side", device = "d", updated = NOW, created = NOW - 60 } } },
+	children = { ["thread-1"] = { { id = "side-1", parent = "thread-1", title = "Side", device = "d", updated = NOW, created = NOW - 60 } } },
 	places = { pinned = {}, sections = {} },
 	places_ready = true,
 } :: any)
@@ -52,9 +52,9 @@ end
 
 local stub = store :: any
 stub.open = function(id: string?)
-	if id == "chat-1" and not (store.session:peek() and (store.session:peek() :: any).id == "chat-1") then
+	if id == "thread-1" and not (store.session:peek() and (store.session:peek() :: any).id == "thread-1") then
 		store.messages:set(conversation())
-		store.session:set(record("chat-1"))
+		store.session:set(record("thread-1"))
 	end
 end
 local stub_lanes = lanes :: any
@@ -76,7 +76,7 @@ local function settled(): any
 	}
 end
 stub.send = function(req: any): any
-	local list = if req.session == "chat-1" then store.messages else lanes.view("tab1").messages
+	local list = if req.session == "thread-1" then store.messages else lanes.view("tab1").messages
 	local now = table.clone(list:peek())
 	local n = #now
 	local here = false
@@ -109,7 +109,7 @@ stub.refs = function(): any
 	}
 end
 
-route.open_session("chat-1")
+route.open_session("thread-1")
 
 return ui.row {
 	w_full = true,
@@ -124,9 +124,9 @@ return ui.row {
 			w_full = true,
 			h_full = true,
 			pt = ui.raw(BAND, "the title bar's height"),
-			chat.Session("chat-1"),
+			thread.Session("thread-1"),
 		},
-		chat.Composer(),
+		thread.Composer(),
 	},
 	ui.column {
 		id = "parity-lane",
@@ -134,6 +134,6 @@ return ui.row {
 		h_full = true,
 		shrink = 0,
 		pt = ui.raw(BAND, "the panel's tab strip"),
-		LaneTab.Tab { tab = { id = "tab1", kind = "side_chat", chat = "side-1", title = "Side" } },
+		LaneTab.Tab { tab = { id = "tab1", kind = "side_thread", thread = "side-1", title = "Side" } },
 	},
 }

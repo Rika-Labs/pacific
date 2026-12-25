@@ -13,7 +13,7 @@ use pacific_proto::{
     SessionStatus, SteeringMode,
 };
 
-const CHAT: &str = "chat-self-quiesce";
+const THREAD: &str = "thread-self-quiesce";
 const QUIESCE_MS: u64 = 600_000;
 const SELF_QUIESCE_MS: u64 = 400;
 
@@ -177,7 +177,7 @@ fn assemble(main_prompt: &str) -> Rig {
 }
 
 fn status(core: &EngineCore) -> Option<SessionStatus> {
-    core.sessions.session_status(CHAT).map(|s| s.status)
+    core.sessions.session_status(THREAD).map(|s| s.status)
 }
 
 async fn wait_for<F>(mut predicate: F, what: &str)
@@ -199,7 +199,7 @@ async fn self_continued_turn_parks_on_the_short_window() {
     let rig = assemble("watch the build");
     rig.core
         .sessions
-        .dispatch(CHAT, HarnessId::Mock, run_request("watch the build"), None)
+        .dispatch(THREAD, HarnessId::Mock, run_request("watch the build"), None)
         .await
         .expect("dispatch");
 
@@ -237,7 +237,7 @@ async fn steered_turn_keeps_the_normal_window() {
     rig.core
         .sessions
         .dispatch(
-            CHAT,
+            THREAD,
             HarnessId::Mock,
             run_request("watch the build again"),
             None,
@@ -264,7 +264,7 @@ async fn steered_turn_keeps_the_normal_window() {
 
     rig.core
         .sessions
-        .steer(CHAT, "and then?", None)
+        .steer(THREAD, "and then?", None)
         .await
         .expect("steer accepted");
     wait_for(

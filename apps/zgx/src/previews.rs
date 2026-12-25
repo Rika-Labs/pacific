@@ -11,7 +11,7 @@ use crate::engine::{
 #[derive(Default)]
 struct Previews {
     shared: RefCell<Vec<Shared>>,
-    chat: RefCell<Option<String>>,
+    thread: RefCell<Option<String>>,
     watch: RefCell<Option<Watch>>,
     listening: std::cell::Cell<bool>,
 }
@@ -27,43 +27,43 @@ pub fn install(host: &ScriptHost) {
         let weak = Rc::downgrade(&p);
         engine::get().on_connect(move |rpc| {
             let Some(p) = weak.upgrade() else { return };
-            let chat = p.chat.borrow().clone();
-            if let Some(chat) = chat {
-                p.start(rpc, chat);
+            let thread = p.thread.borrow().clone();
+            if let Some(thread) = thread {
+                p.start(rpc, thread);
             }
         });
     }
     let me = p.clone();
     host.action("previews.watch", move |arg| {
-        let chat = arg.field("chatId").map(crate::auth::text).unwrap_or_default();
-        if chat.is_empty() {
+        let thread = arg.field("chatId").map(crate::auth::text).unwrap_or_default();
+        if thread.is_empty() {
             return;
         }
-        if me.chat.borrow().as_deref() == Some(chat.as_str()) && me.watch.borrow().is_some() {
+        if me.thread.borrow().as_deref() == Some(thread.as_str()) && me.watch.borrow().is_some() {
             return;
         }
-        *me.chat.borrow_mut() = Some(chat.clone());
+        *me.thread.borrow_mut() = Some(thread.clone());
         match engine::get().current() {
-            Some(rpc) => me.start(&rpc, chat),
-            None => me.publish(waiting(&chat)),
+            Some(rpc) => me.start(&rpc, thread),
+            None => me.publish(waiting(&thread)),
         }
     });
     let me = p.clone();
     host.action("previews.unwatch", move |_| {
-        *me.chat.borrow_mut() = None;
+        *me.thread.borrow_mut() = None;
         *me.watch.borrow_mut() = None;
         me.publish(Value::Nil);
     });
 }
 
 impl Previews {
-    fn start(&self, rpc: &Rpc, chat: String) {
-        self.publish(waiting(&chat));
+    fn start(&self, rpc: &Rpc, thread: String) {
+        self.publish(waiting(&thread));
         let weak = PREVIEWS.with(Rc::downgrade);
-        let watched = chat.clone();
-        let watch = rpc.watch("WatchPreviews", json!({ "chatId": chat }), move |item| {
+        let watched = thread.clone();
+        let watch = rpc.watch("WatchPreviews", json!({ "chatId": thread }), move |item| {
             if let Some(p) = weak.upgrade() {
-                if p.chat.borrow().as_deref() == Some(watched.as_str()) {
+                if p.thread.borrow().as_deref() == Some(watched.as_str()) {
                     p.publish(snapshot(&watched, &item));
                 }
             }
@@ -78,15 +78,15 @@ impl Previews {
     }
 }
 
-fn waiting(chat: &str) -> Value {
+fn waiting(thread: &str) -> Value {
     Value::record([
-        ("chat", Value::from(chat)),
+        ("thread", Value::from(thread)),
         ("ready", Value::Bool(false)),
         ("services", Value::List(Vec::<Value>::new().into())),
     ])
 }
 
-fn snapshot(chat: &str, item: &Json) -> Value {
+fn snapshot(thread: &str, item: &Json) -> Value {
     let proxy_port = item["proxyPort"].as_u64().unwrap_or(0);
     let services: Vec<Value> = item["services"]
         .as_array()
@@ -132,7 +132,7 @@ fn snapshot(chat: &str, item: &Json) -> Value {
         })
         .collect();
     let mut fields = vec![
-        ("chat", Value::from(chat)),
+        ("thread", Value::from(thread)),
         ("ready", Value::Bool(true)),
         (
             "remote",

@@ -1,7 +1,4 @@
 {
-  "page": {
-    "pulls": "Pull requests"
-  },
   "command": {
     "refresh": "Refresh pull requests"
   },
@@ -26,48 +23,6 @@
   "people": {
     "someone": "someone",
     "you": "You"
-  },
-  "board": {
-    "title": "Pull requests",
-    "refresh": "Refresh",
-    "project": "Project",
-    "choose_project": "Choose a project",
-    "search_projects": "Search projects…",
-    "hint": "Open pull requests in a project's repository on GitHub.",
-    "filter": "Filter",
-    "filters": {
-      "authored": "Authored",
-      "reviewing": "Reviewing",
-      "all": "All"
-    },
-    "search": "Search pull requests",
-    "status": {
-      "draft": "Draft",
-      "changes": "Changes requested",
-      "conflicts": "Merge conflicts",
-      "approved": "Approved",
-      "ci_failing": "CI failing",
-      "ci_pending": "CI pending",
-      "ci_passed": "CI passed"
-    },
-    "empty": {
-      "authored_title": "No pull requests authored by you",
-      "authored_body": "Your open pull requests in this repository will appear here.",
-      "reviewing_title": "No reviews requested",
-      "reviewing_body": "Pull requests waiting for your review will appear here.",
-      "all_title": "No open pull requests",
-      "all_body": "This repository has no open pull requests. New ones will appear here.",
-      "nomatch_title": "Nothing matches “{q}”",
-      "nomatch_body": "Try another word, or another filter.",
-      "choose_title": "Choose a project",
-      "choose_body": "Choose a project to see its pull requests.",
-      "norepo_title": "No repository on GitHub",
-      "norepo_body": "No GitHub repository was found for this project's folder on this computer."
-    },
-    "failed_title": "Couldn't load pull requests",
-    "try_again": "Try again",
-    "load_more": "Load more",
-    "count": "{shown} of {total}"
   },
   "checks": {
     "not_reported": "Not reported",
@@ -202,7 +157,7 @@
       "rebase": "Rebase and merge",
       "rebase_body": "The commits replayed onto {base}, one by one.",
       "delete_branch": "Delete the branch after",
-      "delete_branch_body": "{branch} goes from GitHub. Its chats keep their history.",
+      "delete_branch_body": "{branch} goes from GitHub. Its threads keep their history.",
       "merging": "Merging…",
       "merge_pr": "Merge pull request",
       "branch_kept": "{branch} couldn't be deleted: {why}.",

@@ -12,13 +12,13 @@ const PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const LATEST_PROTOCOL: &str = "2025-06-18";
 
 const INSTRUCTIONS: &str = "\
-Pacific runs coding agents in chats, each on a device and optionally in a project there. \
-These tools find devices, projects, harnesses, models and chats; create chats to delegate \
+Pacific runs coding agents in threads, each on a device and optionally in a project there. \
+These tools find devices, projects, harnesses, models and threads; create threads to delegate \
 work to, on any connected provider (not only your own); and message, wait on, read and \
 answer them, on any of the person's devices. `run_command` runs shell commands on any online \
-device as your own shell tool does here. Chats are named by id, unique id prefix, or exact \
+device as your own shell tool does here. Threads are named by id, unique id prefix, or exact \
 title; `whoami` gives yours. \
-For parallel work, start every chat before waiting on any: `create_chats` or `send_messages` \
+For parallel work, start every thread before waiting on any: `create_threads` or `send_messages` \
 (or `wait: false`, then `wait_for_turn`).\n\
 \n\
 Where `show_visual` is offered and a chart, table, diagram, dashboard, or 3D view would say \
@@ -29,23 +29,30 @@ const WAITS_ON_BACKGROUND: &str = "\n\n\
 Before ending a turn while background work you'll come back to is still running (tests, a \
 build), call `wait_on_background` with its task id; never for a dev server or a watcher.";
 
-const PARALLEL: &str = "For parallel work, start every chat before waiting on any: `create_chats` or `send_messages` \
+const PARALLEL: &str = "For parallel work, start every thread before waiting on any: `create_threads` or `send_messages` \
 (or `wait: false`, then `wait_for_turn`).";
-const DELEGATES: &str = "Work you delegate runs in the background: put a whole task in `create_chat`'s (or, for several \
-at once, `create_chats`') `prompt`, carry on, and when there is nothing else to do, end your turn. Your chat reads as \
+const DELEGATES: &str = "Work you delegate runs in the background: put a whole task in `create_thread`'s (or, for several \
+at once, `create_threads`') `prompt`, carry on, and when there is nothing else to do, end your turn. Your thread reads as \
 waiting and Pacific wakes you with the results in one message; don't wait for them or poll. Work with your own child \
-chats. Start a standalone chat, or act on a chat that isn't your child (`peer: true`), only when the person asks or \
+threads. Start a standalone thread, or act on a thread that isn't your child (`peer: true`), only when the person asks or \
 there is no other way.";
-const DELEGATE: &str = "Another chat delegated this work to you: your final reply goes back to it as your result, by \
-itself, so make that reply complete, and don't message the other chat to report. Ask a question only if you can't go on.";
+const COORDINATES: &str = "Only your `reply` and `react` tools reach the person: spaces don't show a thinking indicator, so \
+answer what they write with `reply` or react with `react` (any fitting Unicode emoji, e.g. 👍, 🙌, 👀, 🫡) for short \
+acknowledgments or to signal you're on it; otherwise reply only when something changed for them, or end the turn with \
+`stay_silent`. Start threads with `create_thread` (or, for several at once, `create_threads`), the whole brief \
+in `prompt`. They run in the background: carry on, and when there is nothing else to do, end your turn. Pacific wakes \
+you with their results in one message; don't wait for them or poll. Work with your own threads. Start a thread outside \
+the space, or act on one that isn't your thread (`peer: true`), only when the person asks or there is no other way.";
+const DELEGATE: &str = "Another thread delegated this work to you: your final reply goes back to it as your result, by \
+itself, so make that reply complete, and don't message the other thread to report. Ask a question only if you can't go on.";
 
-const SIDE_CHATS_ONLY: &str = "\n\n\
+const SIDE_THREADS_ONLY: &str = "\n\n\
 Your own subagent tools are turned off in Pacific's settings: where you would start a \
-subagent, delegate through Pacific chats instead, with `create_chats` (or `create_chat`).";
+subagent, delegate through Pacific threads instead, with `create_threads` (or `create_thread`).";
 
 pub fn cli_instructions(
     waits: bool,
-    side_chats_only: bool,
+    side_threads_only: bool,
     delegation: crate::Delegation,
     external_servers: &[String],
     sandboxed_bridge: bool,
@@ -54,37 +61,37 @@ pub fn cli_instructions(
     let mut out = if sandboxed_bridge {
         if allow_external_pool_calls {
             String::from(
-                "You are running in a Pacific chat (your sandboxed shell cannot reach Pacific's loopback endpoint directly). \
-                 Use the two Pacific MCP tools `pacific_discover` and `pacific_call` for Pacific tools (chats, devices, projects, remote commands, visuals, images, themes, plugins) and connected external MCP servers:\n\
+                "You are running in a Pacific thread (your sandboxed shell cannot reach Pacific's loopback endpoint directly). \
+                 Use the two Pacific MCP tools `pacific_discover` and `pacific_call` for Pacific tools (threads, devices, projects, remote commands, visuals, images, themes, plugins) and connected external MCP servers:\n\
                  - `pacific_discover` with `{ \"kind\": \"pacific\", \"search\"?, \"tool\"? }` — list Pacific tools or fetch one tool's full schema (fetch `show_visual` before using it)\n\
-                 - `pacific_call` with `{ \"kind\": \"pacific\", \"tool\": \"<name>\", \"arguments\": {...} }` — run a Pacific tool as this chat (e.g. `{\"tool\":\"whoami\"}`)\n\
+                 - `pacific_call` with `{ \"kind\": \"pacific\", \"tool\": \"<name>\", \"arguments\": {...} }` — run a Pacific tool as this thread (e.g. `{\"tool\":\"whoami\"}`)\n\
                  - `pacific_discover` / `pacific_call` with `{ \"kind\": \"mcp\", \"server\"?, \"tool\"?, \"arguments\"? }` — discover and call external MCP server tools\n\
-                 Chats are named by id, unique id prefix, or exact title; `whoami` gives yours. \
+                 Threads are named by id, unique id prefix, or exact title; `whoami` gives yours. \
                  Show charts, tables, diagrams, dashboards, or 3D views with `show_visual` (inspect its schema first) and image files with `show_image`, before your final reply. \
                  The legacy `pacific` MCP tools (`mcp__pacific__*`) have been replaced by `pacific_discover` and `pacific_call` above — the server has not disconnected.",
             )
         } else {
             String::from(
-                "You are running in a Pacific chat (your sandboxed shell cannot reach Pacific's loopback endpoint directly). \
-                 Use the two Pacific MCP tools `pacific_discover` and `pacific_call` for Pacific's own tools (chats, devices, projects, remote commands, visuals, images, themes, plugins):\n\
+                "You are running in a Pacific thread (your sandboxed shell cannot reach Pacific's loopback endpoint directly). \
+                 Use the two Pacific MCP tools `pacific_discover` and `pacific_call` for Pacific's own tools (threads, devices, projects, remote commands, visuals, images, themes, plugins):\n\
                  - `pacific_discover` with `{ \"kind\": \"pacific\", \"search\"?, \"tool\"? }` — list Pacific tools or fetch one tool's full schema (fetch `show_visual` before using it)\n\
-                 - `pacific_call` with `{ \"kind\": \"pacific\", \"tool\": \"<name>\", \"arguments\": {...} }` — run a Pacific tool as this chat (e.g. `{\"tool\":\"whoami\"}`)\n\
+                 - `pacific_call` with `{ \"kind\": \"pacific\", \"tool\": \"<name>\", \"arguments\": {...} }` — run a Pacific tool as this thread (e.g. `{\"tool\":\"whoami\"}`)\n\
                  Connected external MCP servers are attached directly as approval-gated MCP tools — call those tools directly rather than through `pacific_call`.\n\
-                 Chats are named by id, unique id prefix, or exact title; `whoami` gives yours. \
+                 Threads are named by id, unique id prefix, or exact title; `whoami` gives yours. \
                  Show charts, tables, diagrams, dashboards, or 3D views with `show_visual` (inspect its schema first) and image files with `show_image`, before your final reply. \
                  The legacy `pacific` MCP tools (`mcp__pacific__*`) have been replaced by `pacific_discover` and `pacific_call` above — the server has not disconnected.",
             )
         }
     } else {
         String::from(
-            "You are running in a Pacific chat. Use the `pacific` CLI in your shell for Pacific tools (chats, devices, projects, remote commands, visuals, images, themes, plugins) and connected external MCP servers — fast and stateless, automatically authenticated as this chat:\n\
+            "You are running in a Pacific thread. Use the `pacific` CLI in your shell for Pacific tools (threads, devices, projects, remote commands, visuals, images, themes, plugins) and connected external MCP servers — fast and stateless, automatically authenticated as this thread:\n\
              - `pacific tool list [--search <q>]` — list available Pacific tools\n\
              - `pacific tool schema <name>` — inspect a tool's full schema and guide (run before `show_visual`)\n\
              - `pacific tool call <name> --stdin` (preferred for prompts, messages, scripts, or sensitive payloads via heredoc/pipe) or `pacific tool call <name> '<json>'` for tiny calls (e.g. `pacific tool call whoami`)\n\
              - `pacific mcp servers` / `pacific mcp tools [server] [--search <q>]` / `pacific mcp schema <server> <tool>` / `pacific mcp call <server> <tool> --stdin` — discover and call external MCP server tools\n\
-             Chats are named by id, unique id prefix, or exact title; `whoami` gives yours. \
+             Threads are named by id, unique id prefix, or exact title; `whoami` gives yours. \
              Show charts, tables, diagrams, dashboards, or 3D views with `show_visual` (inspect its schema first) and image files with `show_image`, before your final reply. \
-             The legacy `pacific` MCP server (`mcp__pacific__*` tools) has been replaced by the `pacific` CLI above — it has not disconnected. If earlier turns in this chat called `pacific` MCP tools, run `pacific tool ...` or `pacific mcp ...` in your shell instead.",
+             The legacy `pacific` MCP server (`mcp__pacific__*` tools) has been replaced by the `pacific` CLI above — it has not disconnected. If earlier turns in this thread called `pacific` MCP tools, run `pacific tool ...` or `pacific mcp ...` in your shell instead.",
         )
     };
     if !external_servers.is_empty() {
@@ -94,9 +101,13 @@ pub fn cli_instructions(
     }
     match delegation {
         crate::Delegation::Off => {}
-        crate::Delegation::Parent => {
+        crate::Delegation::Parent | crate::Delegation::SpaceThread => {
             out.push_str("\n\n");
             out.push_str(DELEGATES);
+        }
+        crate::Delegation::Coordinator => {
+            out.push_str("\n\n");
+            out.push_str(COORDINATES);
         }
         crate::Delegation::Child => {
             out.push_str("\n\n");
@@ -110,17 +121,17 @@ pub fn cli_instructions(
         } else {
             out.push_str(" (`pacific tool call wait_on_background '{\"task_ids\":[...]}'`)");
         }
-        out.push_str(" so this chat reads as waiting rather than finished; never for a dev server or a watcher.");
+        out.push_str(" so this thread reads as waiting rather than finished; never for a dev server or a watcher.");
     }
-    if side_chats_only {
-        out.push_str(SIDE_CHATS_ONLY);
+    if side_threads_only {
+        out.push_str(SIDE_THREADS_ONLY);
     }
     out
 }
 
 pub(crate) fn instructions_for_mode(
     waits: bool,
-    side_chats_only: bool,
+    side_threads_only: bool,
     delegation: crate::Delegation,
     external_servers: &[String],
     compact_bridge: bool,
@@ -129,7 +140,7 @@ pub(crate) fn instructions_for_mode(
     if compact_bridge {
         cli_instructions(
             waits,
-            side_chats_only,
+            side_threads_only,
             delegation,
             external_servers,
             true,
@@ -137,32 +148,33 @@ pub(crate) fn instructions_for_mode(
         )
         .into()
     } else if allow_external_pool_calls {
-        instructions(waits, side_chats_only, delegation, external_servers)
+        instructions(waits, side_threads_only, delegation, external_servers)
     } else {
-        instructions(waits, side_chats_only, delegation, &[])
+        instructions(waits, side_threads_only, delegation, &[])
     }
 }
 
 pub(crate) fn instructions(
     waits: bool,
-    side_chats_only: bool,
+    side_threads_only: bool,
     delegation: crate::Delegation,
     external_servers: &[String],
 ) -> std::borrow::Cow<'static, str> {
     let parallel = match delegation {
         crate::Delegation::Off => PARALLEL,
-        crate::Delegation::Parent => DELEGATES,
+        crate::Delegation::Parent | crate::Delegation::SpaceThread => DELEGATES,
+        crate::Delegation::Coordinator => COORDINATES,
         crate::Delegation::Child => DELEGATE,
     };
     if !waits
-        && !side_chats_only
+        && !side_threads_only
         && delegation == crate::Delegation::Off
         && external_servers.is_empty()
     {
         return INSTRUCTIONS.into();
     }
     let waits = if waits { WAITS_ON_BACKGROUND } else { "" };
-    let side_chats = if side_chats_only { SIDE_CHATS_ONLY } else { "" };
+    let side_threads = if side_threads_only { SIDE_THREADS_ONLY } else { "" };
     let external = if external_servers.is_empty() {
         String::new()
     } else {
@@ -176,7 +188,7 @@ pub(crate) fn instructions(
         )
     };
     let base = INSTRUCTIONS.replace(PARALLEL, parallel);
-    format!("{base}{waits}{side_chats}{external}").into()
+    format!("{base}{waits}{side_threads}{external}").into()
 }
 
 const PROGRESS_EVERY: Duration = Duration::from_secs(30);
@@ -394,7 +406,7 @@ pub(crate) async fn handle_request_with_context(
                     },
                     "instructions": instructions_for_mode(
                         tools.waits_on_background(),
-                        tools.side_chats_only(),
+                        tools.side_threads_only(),
                         tools.delegation(),
                         &tools.external_server_names(),
                         tools.is_compact_bridge(),
@@ -686,11 +698,11 @@ mod tests {
     }
 
     #[test]
-    fn side_chats_only_instructions_add_the_delegation_rule() {
+    fn side_threads_only_instructions_add_the_delegation_rule() {
         assert_eq!(instructions(false, false, crate::Delegation::Off, &[]), INSTRUCTIONS);
-        let side_chats = instructions(false, true, crate::Delegation::Off, &[]);
-        assert!(side_chats.starts_with(INSTRUCTIONS));
-        assert!(side_chats.ends_with("with `create_chats` (or `create_chat`)."));
+        let side_threads = instructions(false, true, crate::Delegation::Off, &[]);
+        assert!(side_threads.starts_with(INSTRUCTIONS));
+        assert!(side_threads.ends_with("with `create_threads` (or `create_thread`)."));
     }
 
     #[test]
@@ -772,7 +784,7 @@ mod tests {
         assert!(waits.contains("call `wait_on_background`"));
         let both = instructions(true, true, crate::Delegation::Off, &[]);
         assert!(both.contains("call `wait_on_background`"));
-        assert!(both.ends_with("with `create_chats` (or `create_chat`)."));
+        assert!(both.ends_with("with `create_threads` (or `create_thread`)."));
         let with_ext = instructions(false, false, crate::Delegation::Off, &["linear".into(), "slack".into()]);
         assert!(with_ext.contains("Connected external MCP servers: linear, slack."));
         assert!(with_ext.contains("pacific mcp tools"));

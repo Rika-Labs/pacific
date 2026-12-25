@@ -68,7 +68,7 @@ impl WorkspaceStore {
             WorkspaceState {
                 devices: vec![],
                 spaces: vec![],
-                chats: vec![],
+                threads: vec![],
                 sessions: vec![],
             }
         }));
@@ -81,12 +81,12 @@ impl WorkspaceStore {
         (state, prefs)
     }
 
-    pub(crate) fn chat(&self, chat_id: &str) -> Option<pacific_proto::Chat> {
+    pub(crate) fn thread(&self, thread_id: &str) -> Option<pacific_proto::Thread> {
         self.state()
             .0
-            .chats
+            .threads
             .iter()
-            .find(|c| c.id == chat_id)
+            .find(|c| c.id == thread_id)
             .cloned()
     }
 

@@ -1,18 +1,18 @@
-# Relay layer (chat generation 3)
+# Relay layer (thread generation 3)
 
 Status: design, with a first implementation behind flags that default off. See
 [What's built](#whats-built) for exactly which parts exist. Rows-per-push figures are in the PR for
-`ChatRoom: write only the row on push`.
+`ThreadRoom: write only the row on push`.
 
 ## The goal
 
-Today every update to a chat is stored in that chat's Durable Object (DO). The
+Today every update to a thread is stored in that thread's Durable Object (DO). The
 owner has decided:
 
-- The relay just relays. Chats hosted on a user's own device aren't stored on
+- The relay just relays. Threads hosted on a user's own device aren't stored on
   the server.
-- Cloud-hosted chats do store, so a chat can be loaded while its machine sleeps.
-- No backups for non-Cloud chats. With a laptop off, other devices see only what
+- Cloud-hosted threads do store, so a thread can be loaded while its machine sleeps.
+- No backups for non-Cloud threads. With a laptop off, other devices see only what
   they already synced.
 - The sidebar stays stored, with less churn.
 - The DO relays and holds the offline queue. Direct peer-to-peer links are parked: see
@@ -22,7 +22,7 @@ owner has decided:
 
 ## The idea in one paragraph
 
-**Delivery stops being a guarantee and becomes a hint.** A chat's ops reach other
+**Delivery stops being a guarantee and becomes a hint.** A thread's ops reach other
 devices through the DO's relay or the stored queue.
 Neither has to be reliable, because Loro imports are idempotent and devices
 compare version vectors (VVs) to find and fetch whatever they missed. Loss, reorder
@@ -41,7 +41,7 @@ it.
 
 ## Local-first
 
-**Every client keeps storing chats locally. A device can load any chat it has loaded
+**Every client keeps storing threads locally. A device can load any thread it has loaded
 before, up to what it has stored, with no network and with the host offline.** This
 holds on generation 3 exactly as it does on generation 2: what changes is who else has a
 copy, not whether this device keeps its own.
@@ -51,22 +51,22 @@ copy, not whether this device keeps its own.
   to its local store within about a second.
 - That gap is closed for what only came by relay. Nothing on the edge can give those ops
   back, so each one is also written to a local journal (`chat_inbox`) as it's imported, and
-  replayed when the chat next opens. A row in the journal is retired only once a later save
+  replayed when the thread next opens. A row in the journal is retired only once a later save
   covers it, so a crash or power loss right after a frame arrives loses nothing.
 - A local change goes to the durable outbox first, as it always has. With no network, a sent
   message waits there and goes out on reconnect.
-- A chat this device has never loaded, with its host offline, has nothing to show unless the
-  room holds a checkpoint. That isn't data loss, and the app says so: "This chat lives on another
+- A thread this device has never loaded, with its host offline, has nothing to show unless the
+  room holds a checkpoint. That isn't data loss, and the app says so: "This thread lives on another
   device", with no spinner. Being caught up with a room that stores nothing doesn't count as
   loaded.
 
 ## Protocol
 
-Frames extend the chat2 codec (`chat-frames.ts`, `chat_frames.rs`). The DO still
+Frames extend the chat2 codec (`thread-frames.ts`, `thread_frames.rs`). The DO still
 never parses a payload.
 
 A client that wants the new layer adds `relay: 1` to `hello`, and says what it knows:
-`gen: 3` if its chat row is on generation 3, and `relaying: 1` if it's the host and
+`gen: 3` if its thread row is on generation 3, and `relaying: 1` if it's the host and
 relaying. A DO with the flag on answers with `relay: 1` and `legacyPeers: n` in `state`,
 plus `relayDirty: 1` while it [remembers relaying](#the-rooms-memory-of-relaying). A DO with
 the flag off ignores these, so the client stays on stored rows for that session. With the
@@ -89,11 +89,11 @@ Queue rows reach sockets as `relay` frames that also carry `queued` and `batchId
 
 ### Reaching a host that isn't in the room
 
-An idle host closes its chat socket, so a peer's `announce` can't reach it, and neither can
+An idle host closes its thread socket, so a peer's `announce` can't reach it, and neither can
 the `legacyPeer` signal. So a reader arriving (`hello` carrying a `hostDevice` hint) with the
 host absent queues the same durable wake a sent message does, at most once a minute per
-room. Only for a chat in the relay era: its `hello` said `gen: 3`, or the room remembers
-relaying. A stored chat's readers read rows and need no host, so the edge flag alone wakes
+room. Only for a thread in the relay era: its `hello` said `gen: 3`, or the room remembers
+relaying. A stored thread's readers read rows and need no host, so the edge flag alone wakes
 nobody. A host keeps its socket for 15 s after a peer's last frame, so a peer
 it just woke isn't cut off mid-sync.
 
@@ -142,7 +142,7 @@ the host away the reader stays where it is, which matches the product decision.
 - A `relay` frame that parks on missing history schedules a `syncReq` to its sender
   750 ms later, which lets a late frame arrive first.
 - After a local change a device announces at +2 s and again at +30 s, then goes
-  quiet. A lost tail recovers in about 2 s, and an idle chat sends nothing, so idle
+  quiet. A lost tail recovers in about 2 s, and an idle thread sends nothing, so idle
   DOs still hibernate.
 - Every reconnect sends `announce{hello}`.
 - Sync is symmetric. A host that lost ops in a crash gets them back from whichever
@@ -165,7 +165,7 @@ the old log stays a valid, quiet log, and deletes can't touch existing rows.
    imported the early copy imports it again as a no-op.
 3. The host imports it, saves its snapshot, and only then sends `delivered`. A crash
    in between redelivers the row, and importing it again is a no-op.
-4. The DO deletes the row, but only for the device the registry says hosts the chat. A
+4. The DO deletes the row, but only for the device the registry says hosts the thread. A
    device's own idea of who hosts isn't enough: one that hasn't heard of a move could
    confirm a row the new host still needs, and that device might not come back. So the DO
    asks `RegistryRoom` (`/chat-host`), each time, and without an answer it keeps the row
@@ -186,7 +186,7 @@ to keep the row reachable:
 - When the edge flag is off and a room still has the table, the same happens on the next `hello`
   or read, under the same condition, and the table is dropped. That check is one schema read per
   object lifetime, and a room that never had the layer does nothing else.
-- A device only queues if the chat's host advertises `chat-relay-v1`. A host back on an older build
+- A device only queues if the thread's host advertises `chat-relay-v1`. A host back on an older build
   keeps the generation it wrote, but its device row stops saying it can read the queue.
 
 A network that blocks WebSockets uses `POST /rows`, the stored path every client
@@ -207,21 +207,21 @@ A Cloud host's socket stays open and its handle stays in memory until its checkp
 A failed checkpoint backs off from 2 s to 5 minutes, because each try is a full export and upload.
 
 These checkpoints pass `atFloor=1`, so the DO uses its own current floor and they prune
-nothing. A device opening a sleeping Cloud chat gets the checkpoint from the DO, and
+nothing. A device opening a sleeping Cloud thread gets the checkpoint from the DO, and
 a message sent to it queues and wakes it, the same as any offline host.
 
-Device-hosted chats post no checkpoints in generation 3 unless an old client needs
+Device-hosted threads post no checkpoints in generation 3 unless an old client needs
 one, and they stop needing the nightly backup, since their rooms stop changing.
 
 ### Only a checkpoint that moves forward
 
 A checkpoint can be all the room holds, so while the layer is on no checkpoint can replace it
 with less, relay-era or not: an ordinary one, from a device that isn't the host or from an older
-build, is behind the host's as often as not. On generation 3 only the chat's host posts one at
+build, is behind the host's as often as not. On generation 3 only the thread's host posts one at
 all. A host posts one only after this process has seen its doc catch up with the room. The DO
 refuses one with an empty version over an existing checkpoint, or one whose version doesn't
 include the stored one (`409 stale`, after which the host reads what the room has). A version vector is the
-only thing the DO decodes, and only to compare. A chat over the size limit gets a `413`, stops
+only thing the DO decodes, and only to compare. A thread over the size limit gets a `413`, stops
 being retried against the sleep gate, and logs: refusing to sleep would only keep the machine
 billing, and no checkpoint will ever land.
 
@@ -243,27 +243,27 @@ hasn't helped; shipped builds can't change, which is why the room has to do this
 
 ## Who decides the generation
 
-`roomGen` on the chat row decides it, and **only the chat's host writes it**. It's an
+`roomGen` on the thread row decides it, and **only the thread's host writes it**. It's an
 LWW field the registry already syncs, and every client reads it as `>= 2`, so 3 means
 "chat2" to anything old.
 
 The host may set 3 when all of these hold:
 
 - the engine runs the layer and the DO answered `relay: 1`;
-- the chat's snapshot is known to be under 24 MiB: the larger of what was loaded and what the
-  last save wrote. A chat opened from disk is known from its load; one with neither waits. A checkpoint has to be able to bring any reader up
-  to date, and the room takes at most 32 MiB. A chat that grows past 24 MiB goes back to stored
+- the thread's snapshot is known to be under 24 MiB: the larger of what was loaded and what the
+  last save wrote. A thread opened from disk is known from its load; one with neither waits. A checkpoint has to be able to bring any reader up
+  to date, and the room takes at most 32 MiB. A thread that grows past 24 MiB goes back to stored
   rows while there's still room for its heal.
 
-**Other devices don't hold a chat back.** A client without the layer may be on the account, offline
-or active. It's invisible to it either way: it reads `roomGen` as `>= 2`, and when it opens a chat
+**Other devices don't hold a thread back.** A client without the layer may be on the account, offline
+or active. It's invisible to it either way: it reads `roomGen` as `>= 2`, and when it opens a thread
 the room tells the host, and the host stores for as long as it's there (see
 [Downgrade](#downgrade-and-the-one-rule-that-makes-it-safe)). That reader sees what it always has, a
-checkpoint and rows. So storage is paid per chat, only while an old client has that chat open, and
+checkpoint and rows. So storage is paid per thread, only while an old client has that thread open, and
 it ends by itself as old versions go away.
 
 Rejected: holding a whole account on stored rows while any device without the layer had been seen in
-14 days. One old app kept every chat storing, and a rollout had to wait out the window. Also rejected:
+14 days. One old app kept every thread storing, and a rollout had to wait out the window. Also rejected:
 having the room number relayed frames as rows for old readers, with nothing stored. The room can't
 read a frame's dependencies, so it can't promise an old reader a row it can apply, and a shipped
 reader that gets one it can't redials and re-downloads the checkpoint in a loop (see
@@ -272,7 +272,7 @@ reader that gets one it can't redials and re-downloads the checkpoint in a loop 
 `chat-relay-v1` in a device row says the host reads the queue, which is what a sender checks before
 using it.
 
-The host re-evaluates on join and every 10 s while the chat is open. Other devices just
+The host re-evaluates on join and every 10 s while the thread is open. Other devices just
 follow `roomGen`. A viewer with a stale value still
 behaves safely either way, because the host reads rows and queue alike and
 re-publishes queue rows while it's storing.
@@ -287,13 +287,13 @@ then relays again, with `roomGen` still 3. **It always switches in this order:**
 2. Post a checkpoint exported after that point, at the current floor so it prunes nothing.
    It covers everything relayed so far.
 3. Keep retrying until the checkpoint lands.
-4. Only then, if the reason was a chat too big to relay, write `roomGen: 2`.
+4. Only then, if the reason was a thread too big to relay, write `roomGen: 2`.
 
 Reversing steps 1 and 2 would be a bug: commits in the gap would be in neither the
 checkpoint nor the rows, and rows after them would park on every old reader. A host owes
-this checkpoint whenever it isn't relaying a chat on generation 3, even right after a
+this checkpoint whenever it isn't relaying a thread on generation 3, even right after a
 restart, because a restarted host can't know what it relayed before. Step 4 comes last so
-that a crash leaves the chat on 3 and the next start owes the same checkpoint.
+that a crash leaves the thread on 3 and the next start owes the same checkpoint.
 
 A room that hasn't answered can't start a downgrade. Between sessions a host keeps the
 room's last answer, or a host offline for a day would upload a day of commits as stored rows
@@ -313,9 +313,9 @@ of the host's announces with `legacyPeer` while such a reader is connected.
 | Stage | Old client's experience |
 |---|---|
 | Edge flag off, or client flag off | Nothing changes. Byte-identical. |
-| Flag on, chat at generation 2 | Nothing changes. New clients add `relay: 1`, and the host stores as before. |
-| Flip to 3 with an old client on the account | It reads `roomGen` as `>= 2`. If it opens the chat, the host stores while it's there. |
-| Old client comes back to a generation 3 chat | Its `hello` or `GET /rows` makes the DO send `legacyPeer`, and wakes a host that isn't in the room (from `hello` only: an old HTTP read carries no host hint). The registry also tells every host, so chats move back as they're opened. The host posts a current checkpoint and stores while the old reader stays, plus 10 minutes. The DO then closes the old socket so it rejoins and reads the checkpoint. |
+| Flag on, thread at generation 2 | Nothing changes. New clients add `relay: 1`, and the host stores as before. |
+| Flip to 3 with an old client on the account | It reads `roomGen` as `>= 2`. If it opens the thread, the host stores while it's there. |
+| Old client comes back to a generation 3 thread | Its `hello` or `GET /rows` makes the DO send `legacyPeer`, and wakes a host that isn't in the room (from `hello` only: an old HTTP read carries no host hint). The registry also tells every host, so threads move back as they're opened. The host posts a current checkpoint and stores while the old reader stays, plus 10 minutes. The DO then closes the old socket so it rejoins and reads the checkpoint. |
 | Same, but the host is offline | It sees the last checkpoint, frozen, and stays quiet: the room holds back the queue so no row can park. It catches up when the host returns. This matches the product decision. |
 | Old client sends a message | `push` is stored and relayed, and the wake goes out. The host imports it. This always worked and still does. |
 | New client on a network without WebSockets | Treated like an old reader: its fallback `GET /rows` carries `fallback=1`. |
@@ -330,7 +330,7 @@ said `relay: 1`.
 
 There's no migration, and nothing is deleted. Existing rows and checkpoints stay where
 they are, keep seeding late joiners, and are served to anyone who asks. A flip writes
-one chat row. Once a chat is on 3 its log simply stops growing. Removing old rows is a
+one thread row. Once a thread is on 3 its log simply stops growing. Removing old rows is a
 separate, later decision with its own review.
 
 ## Failure modes
@@ -343,18 +343,18 @@ separate, later decision with its own review.
 | Host crashes mid-stream | Relayed commits stay in its local outbox until a saved snapshot covers them. Any left at restart go up as stored rows and read back, as they do today. Viewers holding newer ops serve them back through symmetric sync. |
 | Host offline, viewer sends | Queued and acked. The wake waits for the host. Other devices see it through the queue. |
 | Host offline, fresh device | Sees the last checkpoint if any, plus the queue. Accepted by product decision. |
-| Host offline and device-hosted chat with no checkpoint | An empty chat until the host returns, on a device that has never loaded it. A device that has keeps what it has: see [Local-first](#local-first). |
+| Host offline and device-hosted thread with no checkpoint | An empty thread until the host returns, on a device that has never loaded it. A device that has keeps what it has: see [Local-first](#local-first). |
 | Room unreachable | Local-first as today. Sync resumes on reconnect. |
 | Viewer's `delivered` is lost | The row is redelivered next join. Import is a no-op. |
-| Chat moves to a new host | The new host reads the queue and acks. Sync is symmetric, so it also collects what the old host published. |
+| Thread moves to a new host | The new host reads the queue and acks. Sync is symmetric, so it also collects what the old host published. |
 | Edge flag turned off while hosts are in relay mode | `state` loses `relay`, the host follows the downgrade rule, and queued rows move into `rows` once its heal lands. |
-| A checkpoint keeps failing | Retried with backoff. Until it lands, old readers stay behind, a downgrade can't finish and a Cloud machine won't sleep. A chat too big to checkpoint is the exception: it doesn't hold the socket or the sleep, and logs. A snapshot over the room's 32 MiB isn't sent at all (the room only refuses it after receiving all of it), and once the room has refused a chat's checkpoint as too big its relay checkpoints stop. Flips stop at 24 MiB so this should only be reachable by one huge update. |
+| A checkpoint keeps failing | Retried with backoff. Until it lands, old readers stay behind, a downgrade can't finish and a Cloud machine won't sleep. A thread too big to checkpoint is the exception: it doesn't hold the socket or the sleep, and logs. A snapshot over the room's 32 MiB isn't sent at all (the room only refuses it after receiving all of it), and once the room has refused a thread's checkpoint as too big its relay checkpoints stop. Flips stop at 24 MiB so this should only be reachable by one huge update. |
 | Oversized update | The existing row cap and rejection path still apply to stored paths. A `relay` or `syncData` frame over the cap is refused by the runtime; VV sync re-fragments it. |
 
 ## Latency
 
 Everything goes through the DO, so a send pays device → DO → host, and the reply host → DO →
-device. Measured with real engines (2026-11-07): a Mac on a home network viewing a chat hosted on
+device. Measured with real engines (2026-11-07): a Mac on a home network viewing a thread hosted on
 a server in another region, mock agent, both on a test worker, p50:
 
 | | Before | After |
@@ -394,13 +394,13 @@ addresses differ.
 
 ## Sidebar churn
 
-Not implemented here. RegistryRoom has the same per-batch bookkeeping ChatRoom had
+Not implemented here. RegistryRoom has the same per-batch bookkeeping ThreadRoom had
 (`seq`, `pushOutcomes`, `backupDirty`), so the same fix applies: derive or defer them. An
 update also rewrites the `rows_seq` index. That's the cheap, safe first step.
 
 Moving fields to live-only frames is riskier, for these reasons:
 
-- `lastMessagePreview` and `lastMessageAt` sort the sidebar and mark unseen chats, and a
+- `lastMessagePreview` and `lastMessageAt` sort the sidebar and mark unseen threads, and a
   device must see them on reconnect, so they can't be purely live. They can be written at
   turn end instead of on every change, with a live frame for the in-between.
 - Session status flips drive push notifications in `RegistryRoom` (`notificationFor`).
@@ -420,38 +420,38 @@ Still needed, in this order:
 1. The owner's own devices with the flags on for a day of real work.
 2. Airplane mode and laptop sleep on a real laptop, which these runs simulated on servers.
 3. The 1.2 Mbps and 2 KiB/s profiles from `docs/transport-reliability.md` for a late joiner of a
-   large chat over the relay, with no HTTP checkpoint to fall back on.
-4. Real iOS and Android builds from the App Store against a generation 3 chat. The iOS
+   large thread over the relay, with no HTTP checkpoint to fall back on.
+4. Real iOS and Android builds from the App Store against a generation 3 thread. The iOS
    simulator has been run with the code from `main`; Android hasn't.
 
 ## Rollout
 
 1. Ship the code. Every engine and app runs the layer, and with the edge switch off a room offers it to
    nobody, so everything stays on stored rows exactly as before.
-2. Set `CHAT_RELAY_LAYER` to the owner's user id on staging, then production. Their chats move to
+2. Set `CHAT_RELAY_LAYER` to the owner's user id on staging, then production. Their threads move to
    generation 3 as their hosts open them.
 3. Add testers' ids, then `1` for everyone.
 4. Only after the fleet has settled, consider removing old rows and backups for
-   device-hosted chats.
+   device-hosted threads.
 
 ## Rollback
 
 The order matters. A host on generation 3 has relayed ops nothing else stores, and a host on a build
 that can't heal will never store them.
 
-1. Turn the edge switch off, or take the user off its list. Each host, as it opens a chat, sees the room no longer offers the layer,
-   stores a heal, and moves the chat back. Queued rows go into `rows` when that heal lands.
-2. Wait. A chat only heals when its host opens it, and there's no sweep, so give it as long as devices
-   take to come back. `GET /chat2/{id}/stats` shows `relayDirty` and `relayQueue` for a chat.
+1. Turn the edge switch off, or take the user off its list. Each host, as it opens a thread, sees the room no longer offers the layer,
+   stores a heal, and moves the thread back. Queued rows go into `rows` when that heal lands.
+2. Wait. A thread only heals when its host opens it, and there's no sweep, so give it as long as devices
+   take to come back. `GET /chat2/{id}/stats` shows `relayDirty` and `relayQueue` for a thread.
 3. `PACIFIC_RELAY_LAYER=0` turns the layer off in one engine, as a kill switch. A build from this PR on with it
-   off still owes a heal for a chat it hosts on generation 3, and moves it back after. That's the only thing
-   the off path does, and an account that never ran the layer has no such chat.
-4. **Never go below this PR's edge code while a room may hold a queue or a chat may be unhealed.** Older
+   off still owes a heal for a thread it hosts on generation 3, and moves it back after. That's the only thing
+   the off path does, and an account that never ran the layer has no such thread.
+4. **Never go below this PR's edge code while a room may hold a queue or a thread may be unhealed.** Older
    edge code can't read the queue, and those senders have retired their outboxes. Keep it deployed for at
    least 14 days after step 1.
 5. An engine can go back further than that, one device at a time: an app downgrade. A host on an older
    build can't heal, so the room would keep what's queued for good. Instead, when a device without the
-   layer joins and the registry says it hosts the chat, the room moves the queue into rows for it: the
+   layer joins and the registry says it hosts the thread, the room moves the queue into rows for it: the
    host holds every op those messages depend on. Its next stored rows still park on old readers until
    it upgrades and heals, as they would have anyway.
 
@@ -460,14 +460,14 @@ that can't heal will never store them.
 Behind `CHAT_RELAY_LAYER` on the edge: `1` for everyone, or a comma-separated list of user ids. It
 defaults off. Engines run the layer against every edge unless `PACIFIC_RELAY_LAYER` is set to anything but `1`,
 and follow what the room answers: a room that doesn't offer it (an edge without this code, or with its switch off)
-leaves every chat on stored rows, exactly as before (`relay_layer_on` in `crates/engine/src/doc_host/relay.rs`).
+leaves every thread on stored rows, exactly as before (`relay_layer_on` in `crates/engine/src/doc_host/relay.rs`).
 
 **Built and tested:**
 
-- The room's relay frames, offline queue and old-client signals (`edge/src/chat-room.ts`, `chat-relay.ts`).
-- The relay task: version exchange, resumable transfers, parked rows (`crates/sync/src/chat_relay.rs`,
-  `chat_client.rs`).
-- The host's side: moving a chat between generations, the downgrade rule, the outbox rules
+- The room's relay frames, offline queue and old-client signals (`edge/src/thread-room.ts`, `thread-relay.ts`).
+- The relay task: version exchange, resumable transfers, parked rows (`crates/sync/src/thread_relay.rs`,
+  `thread_client.rs`).
+- The host's side: moving a thread between generations, the downgrade rule, the outbox rules
   (`crates/engine/src/doc_host/relay.rs`, `crates/proto/src/relay_gen.rs`).
 
 **Built, but only covered by reading and unit-level tests:**
@@ -477,15 +477,15 @@ leaves every chat on stored rows, exactly as before (`relay_layer_on` in `crates
 **Not built:**
 
 - Sidebar churn.
-- Removing old rows, or backups for device-hosted chats. The nightly backup still runs for a room whose
+- Removing old rows, or backups for device-hosted threads. The nightly backup still runs for a room whose
   rows change, which a generation 3 room's mostly don't.
-- A sweep that re-evaluates chats that aren't open. Each host evaluates a chat when it opens it.
+- A sweep that re-evaluates threads that aren't open. Each host evaluates a thread when it opens it.
 
 **Known limits:**
 
-- A device that opens a chat for the first time writes two metadata ops of its own (`SessionDoc::init`),
+- A device that opens a thread for the first time writes two metadata ops of its own (`SessionDoc::init`),
   which go out as one queue row. It doesn't wake a sleeping Cloud machine (checked for 150 s), and the
   host imports it as a no-op when it next wakes. On generation 2 the same open stores one row.
 
-- A viewer on a chat whose host has no socket and no wake route stays where it is.
+- A viewer on a thread whose host has no socket and no wake route stays where it is.
 - An old client reading only over HTTP doesn't wake an absent host: its read carries no host hint.

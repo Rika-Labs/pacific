@@ -323,7 +323,7 @@ fn keep_wallpaper(path: &str, dir: &std::path::Path, screen: Option<(u32, u32)>)
         (bytes, w, h, ext) = (png, nw, nh, "png".to_string());
     }
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or_default();
-    let target = dir.join(format!("new-chat-{stamp:x}-{}.{ext}", std::process::id()));
+    let target = dir.join(format!("new-thread-{stamp:x}-{}.{ext}", std::process::id()));
     let temp = target.with_extension(format!("{ext}.tmp"));
     if std::fs::write(&temp, &bytes).and_then(|()| std::fs::rename(&temp, &target)).is_err() {
         let _ = std::fs::remove_file(&temp);

@@ -18,12 +18,12 @@ const statusTag = (d: AccountDeletion): string =>
 const reportSummary = (r: Record<string, number> | null): string => {
   if (!r) return "";
   const parts = [
-    `${r.chats ?? 0} chats`,
+    `${r.chats ?? 0} threads`,
     `${r.devices ?? 0} devices`,
     `${r.orgs ?? 0} orgs`,
     `${r.blobs ?? 0} files`,
   ];
-  if (r.chatsSkipped) parts.push(`${r.chatsSkipped} foreign chats skipped`);
+  if (r.chatsSkipped) parts.push(`${r.chatsSkipped} foreign threads skipped`);
   if (r.vaultPendingRevocations) parts.push(`${r.vaultPendingRevocations} GitHub revocations retrying`);
   if (r.cloudSessionsLeft) parts.push(`${r.cloudSessionsLeft} cloud machines still stopping`);
   return parts.join(" · ");
@@ -165,7 +165,7 @@ export function UsersPage(props: UsersPageProps) {
 
                 <dl class="users-facts">
                   <div>
-                    <dt>Chats</dt>
+                    <dt>Threads</dt>
                     <dd>{f().inventory.chats}</dd>
                   </div>
                   <div>
@@ -206,7 +206,7 @@ export function UsersPage(props: UsersPageProps) {
                   <p>
                     This follows the privacy policy. Their sign-in is revoked at once. Then
                     we purge their profile, username, avatar and organization memberships;
-                    their chats, projects, devices, attachments, error reports and backups;
+                    their threads, projects, devices, attachments, error reports and backups;
                     their connected agent, GitHub and MCP credentials (GitHub tokens are
                     revoked); and their Cloud machines. Billing records are kept as tax law
                     requires. This can't be undone.

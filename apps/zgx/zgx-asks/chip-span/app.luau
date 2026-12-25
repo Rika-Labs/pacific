@@ -11,10 +11,10 @@ return ui.column {
 	bg = "#2a2a2a",
 	w_full = true,
 	h_full = true,
-	line { "chat.rs", underline = false, bg = "#ffffff22", radius = 5, padding = { 4, 2 }, on_click = function() end },
-	line { "chat.rs", bg = "#ffffff22", radius = 5, padding = { 4, 2 }, icon = { code = dot, size = 14, gap = 4 } },
+	line { "thread.rs", underline = false, bg = "#ffffff22", radius = 5, padding = { 4, 2 }, on_click = function() end },
+	line { "thread.rs", bg = "#ffffff22", radius = 5, padding = { 4, 2 }, icon = { code = dot, size = 14, gap = 4 } },
 	line {
-		"chat.rs",
+		"thread.rs",
 		bg = "#ffffff22",
 		radius = 5,
 		padding = { 4, 2 },

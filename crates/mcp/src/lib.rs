@@ -1,4 +1,5 @@
 pub mod cli;
+mod coordinator;
 pub mod http;
 mod jsonrpc;
 pub mod pool;
@@ -7,6 +8,7 @@ mod tools;
 mod transcript;
 mod pacific;
 
+pub use coordinator::{coordinator_instructions, thread_instructions};
 pub use http::{ExternalMcpProxy, ExternalProxyRequest, ExternalProxyResponse};
 pub use jsonrpc::{cli_instructions, serve_stdio};
 pub use pool::{

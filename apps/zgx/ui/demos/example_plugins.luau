@@ -13,7 +13,7 @@ local enabled = {
 }
 
 local INSTALLED = {
-	{ id = "linear", name = "Linear", by = "Pacific", hue = "indigo", version = "2.4.1", about = "Read issues and move them along from a chat." },
+	{ id = "linear", name = "Linear", by = "Pacific", hue = "indigo", version = "2.4.1", about = "Read issues and move them along from a thread." },
 	{ id = "sentry", name = "Sentry", by = "Functional Software", hue = "rose", version = "1.9.0", update = "1.10.0", about = "Pull a stack trace and its release into the conversation." },
 	{ id = "postgres", name = "Postgres", by = "Pacific", hue = "sky", version = "0.8.3", about = "Let agents read a schema and run read-only queries." },
 	{ id = "playwright", name = "Playwright", by = "Microsoft", hue = "emerald", version = "3.2.0", about = "Drive a browser to check what an agent built." },
@@ -21,7 +21,7 @@ local INSTALLED = {
 local CATALOG = {
 	{ id = "figma", name = "Figma", by = "Figma, Inc.", hue = "orange", version = "1.2.0", about = "Read frames and variables from a design file." },
 	{ id = "slack", name = "Slack", by = "Salesforce", hue = "purple", version = "4.0.2", about = "Hear when an agent needs you, where you already are." },
-	{ id = "datadog", name = "Datadog", by = "Datadog, Inc.", hue = "violet", version = "0.5.1", about = "Bring a monitor's graph and its logs into a chat." },
+	{ id = "datadog", name = "Datadog", by = "Datadog, Inc.", hue = "violet", version = "0.5.1", about = "Bring a monitor's graph and its logs into a thread." },
 }
 
 local function matches(p: any): boolean

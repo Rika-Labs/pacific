@@ -376,7 +376,7 @@ test("Shortcuts lists the shell's shortcuts under their groups, each with its ke
 	if shows(app, PAGE, "No shortcuts yet") then
 		return
 	end
-	for _, title in { "New chat", "Search", "Settings" } do
+	for _, title in { "New thread", "Search", "Settings" } do
 		expect(shows(app, PAGE, title)).to_be(true)
 	end
 	expect(shows(app, PAGE, "Sessions")).to_be(true)
@@ -415,7 +415,7 @@ test("the interface text size scales the window's text and lines, at once and ba
 	expect(height()).to_be(before)
 end)
 
-test("a new chat's picture: chosen, kept, named, removed; its effect said, and gone with it", function()
+test("a new thread's picture: chosen, kept, named, removed; its effect said, and gone with it", function()
 	local app = open("Appearance")
 	app:resize(1200, 1800)
 	app:set_state("shell_wallpaper", "none")
@@ -930,7 +930,7 @@ test("your photo shows at both sidebars' feet once chosen, and goes when removed
 	expect(string.find(photo.avatar, "/auth/avatars/", 1, true)).never.to_be_nil()
 	expect((app:state("account_photo_files") :: any)[photo.avatar]).to_be("assets/favicons/pacific.png")
 	expect(app:tree(foot)).to_contain("img")
-	app:click(`{NAV} >> role:button "Back to chats"`)
+	app:click(`{NAV} >> role:button "Back to threads"`)
 	app:frames(30)
 	expect(app:tree('#shell-sidebar >> role:button "Ada"')).to_contain("img")
 	app:command("shell.settings")
@@ -958,7 +958,7 @@ end)
 test("the pages are one tab list: the open one selected, the arrows between them; the search's hint reads as one", function()
 	local app = open("Members")
 	expect(app:has(`{NAV} >> role:tablist "Settings pages"`)).to_be(true)
-	expect(app:has(`{NAV} >> role:button "Back to chats"`)).to_be(true)
+	expect(app:has(`{NAV} >> role:button "Back to threads"`)).to_be(true)
 	app:click(`{NAV} >> role:textbox "Search settings"`)
 	app:key("Tab")
 	app:frames(4)
@@ -1016,9 +1016,9 @@ local function box_of(app: any, scope: string, part: string): { x: number, y: nu
 	return nil
 end
 
-local NEW_CHAT = "#appearance-new-chat"
+local NEW_THREAD = "#appearance-new-thread"
 local function inline(app: any, label: string, control: string)
-	local words, ctl = box_of(app, NEW_CHAT, `text "{label}"`), box_of(app, NEW_CHAT, control)
+	local words, ctl = box_of(app, NEW_THREAD, `text "{label}"`), box_of(app, NEW_THREAD, control)
 	expect(words ~= nil and ctl ~= nil).to_be(true)
 	local w, c = words :: any, ctl :: any
 	expect(c.x > w.x + 300).to_be(true)
@@ -1031,25 +1031,25 @@ test("the wallpaper's rows stand inline in one card, a hairline only between the
 	app:set_state("shell_wallpaper", "none")
 	app:set_state("shell_wallpaper_image", nil)
 	app:frames(10)
-	expect(app:count(`{NEW_CHAT} >> .settings-rule`)).to_be(0)
+	expect(app:count(`{NEW_THREAD} >> .settings-rule`)).to_be(0)
 	inline(app, "Wallpaper", `button "Wallpaper"`)
 	app:set_state("shell_wallpaper", "image")
 	app:frames(10)
-	expect(app:count(`{NEW_CHAT} >> .settings-rule`)).to_be(2)
+	expect(app:count(`{NEW_THREAD} >> .settings-rule`)).to_be(2)
 	inline(app, "Wallpaper", `button "Wallpaper"`)
 	inline(app, "No image chosen", `button "Choose Image"`)
 	for _, effect in { "none", "dither" } do
 		app:set_state("shell_wallpaper_image", { path = "assets/favicons/pacific.png", name = "pacific.png", w = 512, h = 512, x = 0.5, y = 0.5, zoom = 1 })
 		app:set_state("shell_wallpaper_effect", effect)
 		app:frames(10)
-		expect(app:count(`{NEW_CHAT} >> .settings-rule`)).to_be(2)
+		expect(app:count(`{NEW_THREAD} >> .settings-rule`)).to_be(2)
 		inline(app, "Wallpaper", `button "Wallpaper"`)
 		inline(app, "pacific.png", `button "Replace"`)
 		inline(app, "Effect", `button "Effect"`)
 	end
-	expect(shows(app, NEW_CHAT, "Rebuilds the artwork with a dithered")).to_be(true)
+	expect(shows(app, NEW_THREAD, "Rebuilds the artwork with a dithered")).to_be(true)
 	app:set_state("shell_wallpaper", "none")
 	app:frames(10)
-	expect(app:count(`{NEW_CHAT} >> .settings-rule`)).to_be(0)
+	expect(app:count(`{NEW_THREAD} >> .settings-rule`)).to_be(0)
 	expect(app:state("shell_wallpaper_image")).never.to_be_nil()
 end)

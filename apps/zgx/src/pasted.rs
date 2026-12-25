@@ -8,7 +8,7 @@ use zgx::platform::PlatformService;
 use zgx_script::{ScriptHost, Value};
 
 pub fn install(host: &ScriptHost, platform: Rc<RefCell<Option<PlatformService>>>) {
-    host.async_action("chat.paste_image", move |_| {
+    host.async_action("thread.paste_image", move |_| {
         let platform = platform.clone();
         async move {
             let service = platform.borrow().clone().ok_or("No clipboard here")?;

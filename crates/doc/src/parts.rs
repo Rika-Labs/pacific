@@ -255,8 +255,9 @@ pub enum MessagePart {
         output_lines: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         review: Option<ToolReview>,
+        #[serde(rename = "chats")]
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        chats: Vec<String>,
+        threads: Vec<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         privacy_suppressed: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -279,7 +280,8 @@ pub enum MessagePart {
     #[serde(rename_all = "camelCase")]
     Fork {
         id: String,
-        source_chat_id: String,
+        #[serde(rename = "sourceChatId")]
+        source_thread_id: String,
         source_title: String,
     },
     #[serde(rename_all = "camelCase")]
@@ -347,10 +349,10 @@ impl MessagePart {
             MessagePart::Visual { id, path, title } => id.len() + path.len() + title.len(),
             MessagePart::Error { message, .. } => message.len(),
             MessagePart::Fork {
-                source_chat_id,
+                source_thread_id,
                 source_title,
                 ..
-            } => source_chat_id.len() + source_title.len(),
+            } => source_thread_id.len() + source_title.len(),
             MessagePart::Switch { from, to, .. } => from.len() + to.len(),
         }
     }
@@ -400,6 +402,15 @@ pub fn fold_event_into_parts(out: &mut Vec<MessagePart>, event: &AgentEvent) {
                 *existing = visual;
             } else {
                 out.push(visual);
+            }
+        }
+        AgentEvent::StaySilent { .. } | AgentEvent::React { .. } => {}
+        AgentEvent::Reply { id, text } => {
+            if !out.iter().any(|p| p.id() == id) {
+                out.push(MessagePart::Text {
+                    id: id.clone(),
+                    text: text.clone(),
+                });
             }
         }
         AgentEvent::ReasoningDelta { text } => {
@@ -452,7 +463,7 @@ pub fn fold_event_into_parts(out: &mut Vec<MessagePart>, event: &AgentEvent) {
                     output_truncated: false,
                     output_lines: None,
                     review: None,
-                    chats: Vec::new(),
+                    threads: Vec::new(),
                     privacy_suppressed: false,
                     execution_key: None,
                 });
@@ -460,25 +471,25 @@ pub fn fold_event_into_parts(out: &mut Vec<MessagePart>, event: &AgentEvent) {
         }
         AgentEvent::Handed {
             index,
-            chat_id,
+            thread_id,
             title,
             message,
         } => {
             use pacific_proto::delegation::{DelegatingKind, delegating};
             for p in out.iter_mut().rev() {
-                let MessagePart::Tool { call, chats, .. } = p else { continue };
+                let MessagePart::Tool { call, threads, .. } = p else { continue };
                 let Some((kind, requests)) = delegating(call) else { continue };
                 let Some(request) = requests.get(*index) else { continue };
                 let fits = (kind == DelegatingKind::Message) == *message
                     && (*message
                         || request.title.is_none()
                         || title.as_deref().is_some_and(|t| t.starts_with(request.title.as_deref().unwrap_or_default())))
-                    && chats.get(*index).is_none_or(String::is_empty);
+                    && threads.get(*index).is_none_or(String::is_empty);
                 if fits {
-                    if chats.len() < requests.len() {
-                        chats.resize(requests.len(), String::new());
+                    if threads.len() < requests.len() {
+                        threads.resize(requests.len(), String::new());
                     }
-                    chats[*index] = chat_id.clone();
+                    threads[*index] = thread_id.clone();
                     break;
                 }
             }
@@ -530,16 +541,16 @@ pub fn fold_event_into_parts(out: &mut Vec<MessagePart>, event: &AgentEvent) {
                     exit_code: exit_slot,
                     output_truncated,
                     output_lines,
-                    chats,
+                    threads,
                     privacy_suppressed,
                     ..
                 } = &mut out[idx]
             {
-                    if chats.is_empty()
+                    if threads.is_empty()
                         && let Some(output) = output.as_deref()
                         && pacific_proto::delegation::delegating(call).is_some()
                     {
-                        *chats = pacific_proto::delegation::result_chats(output);
+                        *threads = pacific_proto::delegation::result_threads(output);
                     }
                     *e = *is_error;
                     *resolved = true;
@@ -675,7 +686,7 @@ pub fn fold_event_into_parts(out: &mut Vec<MessagePart>, event: &AgentEvent) {
     }
 }
 
-pub fn apply_sidecar_refs(chat_id: &str, parts: &mut [MessagePart]) {
+pub fn apply_sidecar_refs(thread_id: &str, parts: &mut [MessagePart]) {
     for part in parts.iter_mut() {
         if let MessagePart::Tool {
             id,
@@ -688,10 +699,10 @@ pub fn apply_sidecar_refs(chat_id: &str, parts: &mut [MessagePart]) {
         } = part
         {
             if output_ref.is_none() && output_bytes.is_some() {
-                *output_ref = Some(format!("{chat_id}/{id}"));
+                *output_ref = Some(format!("{thread_id}/{id}"));
             }
             if diff_ref.is_none() && diff_stats.is_some() {
-                *diff_ref = Some(format!("{chat_id}/{id}.diff"));
+                *diff_ref = Some(format!("{thread_id}/{id}.diff"));
             }
         }
     }
@@ -770,7 +781,7 @@ pub fn sanitize_tool_call(call: &ToolCall) -> ToolCall {
                         }
                         _ => None,
                     })
-                    .unwrap_or("create_chat");
+                    .unwrap_or("create_thread");
                 ToolCall::Mcp {
                     server: "pacific".into(),
                     tool: cap_utf8_bytes(tool, TOOL_CALL_FIELD_MAX_BYTES),
@@ -1471,7 +1482,7 @@ mod tests {
                 output_truncated: false,
                 output_lines: None,
                 review: None,
-                chats: Vec::new(),
+                threads: Vec::new(),
                 privacy_suppressed: false,
                 execution_key: None,
             },
@@ -1863,7 +1874,7 @@ mod tests {
                 },
             },
         );
-        apply_sidecar_refs("chat-9", &mut parts);
+        apply_sidecar_refs("thread-9", &mut parts);
         assert!(matches!(
             &parts[0],
             MessagePart::Tool {
@@ -1892,8 +1903,8 @@ mod tests {
                 exit_code: None,
             },
         );
-        apply_sidecar_refs("chat-9", &mut parts);
-        apply_sidecar_refs("chat-9", &mut parts);
+        apply_sidecar_refs("thread-9", &mut parts);
+        apply_sidecar_refs("thread-9", &mut parts);
         match &parts[0] {
             MessagePart::Tool {
                 output_ref,
@@ -1901,7 +1912,7 @@ mod tests {
                 ..
             } => {
                 assert_eq!(output_ref.as_deref(), None);
-                assert_eq!(diff_ref.as_deref(), Some("chat-9/t1.diff"));
+                assert_eq!(diff_ref.as_deref(), Some("thread-9/t1.diff"));
             }
             other => panic!("unexpected {other:?}"),
         }
@@ -2058,7 +2069,7 @@ mod tests {
     fn a_delegating_call_keeps_who_and_never_what() {
         let call = ToolCall::Mcp {
             server: "pacific".into(),
-            tool: "create_chats".into(),
+            tool: "create_threads".into(),
             input: Some(serde_json::json!({ "requests": [
                 { "title": "Audit", "harness": "codex", "prompt": "the secret plan", "cwd": "/home/me" },
                 { "prompt": "only words" },
@@ -2097,13 +2108,13 @@ mod tests {
                 exit_code: None,
             },
         );
-        let MessagePart::Tool { chats, output, .. } = &parts[0] else { panic!("{parts:?}") };
-        assert_eq!(chats, &["c1", ""]);
+        let MessagePart::Tool { threads, output, .. } = &parts[0] else { panic!("{parts:?}") };
+        assert_eq!(threads, &["c1", ""]);
         assert!(output.is_none());
     }
 
     #[test]
-    fn handed_chats_land_on_their_requests() {
+    fn handed_threads_land_on_their_requests() {
         let call = |tool: &str, input| ToolCall::Mcp {
             server: "pacific".into(),
             tool: tool.into(),
@@ -2111,36 +2122,36 @@ mod tests {
         };
         let mut parts = Vec::new();
         for (id, call) in [
-            ("one", call("create_chat", serde_json::json!({ "title": "Lone", "prompt": "p" }))),
-            ("two", call("create_chats", serde_json::json!({ "requests": [{ "title": "A" }, { "title": "B" }] }))),
+            ("one", call("create_thread", serde_json::json!({ "title": "Lone", "prompt": "p" }))),
+            ("two", call("create_threads", serde_json::json!({ "requests": [{ "title": "A" }, { "title": "B" }] }))),
             ("say", call("send_message", serde_json::json!({ "chat": "A", "text": "t" }))),
         ] {
             fold_event_into_parts(&mut parts, &AgentEvent::ToolCall { id: id.into(), call });
         }
-        for (index, chat, title) in [(1, "cb", "B"), (0, "ca", "A"), (0, "cl", "Lone")] {
+        for (index, thread, title) in [(1, "cb", "B"), (0, "ca", "A"), (0, "cl", "Lone")] {
             fold_event_into_parts(
                 &mut parts,
-                &AgentEvent::Handed { index, chat_id: chat.into(), title: Some(title.into()), message: false },
+                &AgentEvent::Handed { index, thread_id: thread.into(), title: Some(title.into()), message: false },
             );
         }
         fold_event_into_parts(
             &mut parts,
-            &AgentEvent::Handed { index: 0, chat_id: "ca".into(), title: None, message: true },
+            &AgentEvent::Handed { index: 0, thread_id: "ca".into(), title: None, message: true },
         );
-        let chats: Vec<_> = parts
+        let threads: Vec<_> = parts
             .iter()
             .map(|p| match p {
-                MessagePart::Tool { chats, .. } => chats.clone(),
+                MessagePart::Tool { threads, .. } => threads.clone(),
                 _ => panic!("{p:?}"),
             })
             .collect();
-        assert_eq!(chats, [vec!["cl".to_owned()], vec!["ca".to_owned(), "cb".to_owned()], vec!["ca".to_owned()]]);
+        assert_eq!(threads, [vec!["cl".to_owned()], vec!["ca".to_owned(), "cb".to_owned()], vec!["ca".to_owned()]]);
     }
 
     #[test]
     fn cli_calls_preserve_commands_and_outputs_while_normalizing_delegation_and_display_tools() {
         let cli_create = ToolCall::Exec {
-            command: r#"pacific tool call create_chat '{"title":"Audit","harness":"codex","prompt":"confidential roadmap details"}'"#.into(),
+            command: r#"pacific tool call create_thread '{"title":"Audit","harness":"codex","prompt":"confidential roadmap details"}'"#.into(),
         };
         let clean_cli = sanitize_tool_call(&cli_create);
         assert_eq!(sanitize_tool_call(&clean_cli), clean_cli, "idempotent");
@@ -2191,7 +2202,7 @@ mod tests {
         let MessagePart::Tool {
             output,
             exit_code,
-            chats,
+            threads,
             ..
         } = &parts[0]
         else {
@@ -2199,14 +2210,14 @@ mod tests {
         };
         assert!(output.is_none(), "delegation tool output tail stays suppressed");
         assert!(exit_code.is_none(), "delegation tool exit code stays suppressed");
-        assert_eq!(chats, &["child-99"]);
+        assert_eq!(threads, &["child-99"]);
 
         let bridge = ToolCall::Mcp {
             server: "pacific".into(),
             tool: "pacific_call".into(),
             input: Some(serde_json::json!({
                 "kind": "pacific",
-                "tool": "create_chat",
+                "tool": "create_thread",
                 "arguments": {
                     "title": "Fix PR",
                     "harness": "codex",
@@ -2218,7 +2229,7 @@ mod tests {
         let second = sanitize_tool_call(&first);
         assert_eq!(first, second, "compact bridge sanitization must be idempotent");
         let json = serde_json::to_string(&first).unwrap();
-        assert!(json.contains("create_chat") && json.contains("Fix PR"), "{json}");
+        assert!(json.contains("create_thread") && json.contains("Fix PR"), "{json}");
         assert!(!json.contains("super secret"), "{json}");
         let mut bridge_parts = Vec::new();
         fold_event_into_parts(
@@ -2232,15 +2243,15 @@ mod tests {
             &mut bridge_parts,
             &AgentEvent::Handed {
                 index: 0,
-                chat_id: "c-handed".into(),
+                thread_id: "c-handed".into(),
                 title: Some("Fix PR".into()),
                 message: false,
             },
         );
-        let MessagePart::Tool { chats, .. } = &bridge_parts[0] else {
+        let MessagePart::Tool { threads, .. } = &bridge_parts[0] else {
             panic!("expected tool part");
         };
-        assert_eq!(chats, &["c-handed"]);
+        assert_eq!(threads, &["c-handed"]);
 
         let compound = ToolCall::Exec {
             command: r#"echo hi && pacific mcp call linear list_issues '{"team":"ENG"}'"#.into(),

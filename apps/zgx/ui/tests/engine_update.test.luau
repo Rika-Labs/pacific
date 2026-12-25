@@ -36,7 +36,7 @@ end)
 
 test("stale, this app's and busy: offered, restarted only when asked", function()
 	local app = open()
-	app:set_state("test_engine_chats", { { id = "c1", title = "Working", device = "mac", status = "working", updated = 1, created = 1 } })
+	app:set_state("test_engine_threads", { { id = "c1", title = "Working", device = "mac", status = "working", updated = 1, created = 1 } })
 	app:frames(5)
 	app:set_state("engine.update", { stale = true, ours = true })
 	expect(app:wait('role:button "Restart to update"', { timeout_ms = 15000 })).to_be(true)

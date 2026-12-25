@@ -6,10 +6,12 @@ local toast = require("@ds/toast")
 local prefs = require("@app/screens/settings/prefs")
 local search = require("@app/screens/settings/search")
 local visits = require("@app/screens/settings/visits")
-local chat = require("@app/screens/chat/store")
+local thread = require("@app/screens/thread/store")
 local language = require("@app/screens/language")
 
 local M = {}
+
+local has_panel = (require("@app/screens/shell/view") :: any).panels ~= nil
 
 M.ID = "general"
 M.TITLE = "General"
@@ -19,10 +21,9 @@ search.index(M.ID, ui.t("settings.general.title"), ui.t("settings.general.terms"
 	{ key = "send_with", title = ui.t("settings.general.send_with.label"), terms = ui.t("settings.general.send_with.terms") },
 	{ key = "compact_mode", title = ui.t("settings.general.compact_mode.label"), terms = ui.t("settings.general.compact_mode.terms") },
 	{ key = "escape_stops", title = ui.t("settings.general.escape_stops.label"), terms = ui.t("settings.general.escape_stops.terms") },
-	{ key = "close_panel", title = ui.t("settings.general.close_panel.label"), terms = ui.t("settings.general.close_panel.terms") },
 	{ key = "keep_running", title = ui.t("settings.general.keep_running.label"), terms = ui.t("settings.general.keep_running.terms") },
 	{ key = "hide_emails", title = ui.t("settings.general.hide_emails.label"), section = ui.t("settings.general.privacy"), terms = ui.t("settings.general.hide_emails.terms") },
-	{ key = "keep_chats_local", title = ui.t("settings.general.keep_chats_local.label"), section = ui.t("settings.general.privacy"), terms = ui.t("settings.general.keep_chats_local.terms") },
+	{ key = "keep_threads_local", title = ui.t("settings.general.keep_threads_local.label"), section = ui.t("settings.general.privacy"), terms = ui.t("settings.general.keep_threads_local.terms") },
 	{ key = "error_reporting", title = ui.t("settings.general.error_reporting.label"), section = ui.t("settings.general.privacy"), terms = ui.t("settings.general.error_reporting.terms") },
 	{ key = "thread_naming", title = ui.t("settings.general.thread_naming.label"), terms = ui.t("settings.general.thread_naming.terms") },
 	{ key = "worktrees", title = ui.t("settings.general.worktrees.label"), section = ui.t("settings.general.git"), terms = ui.t("settings.general.worktrees.terms") },
@@ -66,14 +67,14 @@ local function load(name: string, method: string, into: State<any>)
 	end)
 end
 
-local keep_local = ui.state("settings_keep_chats_local", nil :: boolean?)
+local keep_local = ui.state("settings_keep_threads_local", nil :: boolean?)
 type ErrorReporting = { enabled: boolean, envDisabled: boolean? }
 local error_reporting = ui.state("settings_error_reporting", nil :: ErrorReporting?)
 
 local function set_keep_local(on: boolean)
 	local before = keep_local:peek()
 	keep_local:set(on)
-	host.call("account.keep_chats_local", on):after(function() end, function(err: any)
+	host.call("account.keep_threads_local", on):after(function() end, function(err: any)
 		keep_local:set(before)
 		toast.show { title = ui.t("settings.engine.couldnt_save"):get(), body = says(err.message):get(), tone = "danger" }
 	end)
@@ -93,7 +94,7 @@ local function set_error_reporting(on: boolean)
 end
 
 local function load_all()
-	host.call("account.keeps_chats_local"):after(function(on: any)
+	host.call("account.keeps_threads_local"):after(function(on: any)
 		keep_local:set(on == true)
 	end, function() end)
 	host.call("errors.get"):after(function(v: any)
@@ -162,7 +163,7 @@ end
 local function naming(): Node
 	local function options(): { any }
 		local out: { any } = { { value = AUTO, label = ui.t("settings.general.thread_naming.session_agent"):get() } }
-		local catalog = chat.catalog:get()
+		local catalog = thread.catalog:get()
 		if catalog.state ~= "ready" then
 			return out
 		end
@@ -230,8 +231,8 @@ end
 function M.view(): Node
 	visits.once("general", function()
 		load_all()
-		if chat.catalog:peek().state ~= "ready" then
-			chat.load_catalog()
+		if thread.catalog:peek().state ~= "ready" then
+			thread.load_catalog()
 		end
 	end)
 	return ds.Settings.Page {
@@ -269,11 +270,6 @@ function M.view(): Node
 					description = ui.t("settings.general.escape_stops.description"),
 					control = ds.Switch { value = prefs.escape_stops, label = ui.t("settings.general.escape_stops.label") },
 				}),
-				row("close_panel", {
-					label = ui.t("settings.general.close_panel.label"),
-					description = ui.t("settings.general.close_panel.description"),
-					control = ds.Switch { value = prefs.close_panel_with_last_tab, label = ui.t("settings.general.close_panel.label") },
-				}),
 				row("keep_running", {
 					label = ui.t("settings.general.keep_running.label"),
 					description = function()
@@ -294,6 +290,13 @@ function M.view(): Node
 						return background:get() == nil
 					end),
 				}),
+				if has_panel
+					then row("close_panel", {
+						label = ui.t("settings.general.close_panel.label"),
+						description = ui.t("settings.general.close_panel.description"),
+						control = ds.Switch { value = prefs.close_panel_with_last_tab, label = ui.t("settings.general.close_panel.label") },
+					})
+					else nil,
 			},
 		},
 		ds.Settings.Section {
@@ -304,10 +307,10 @@ function M.view(): Node
 					description = ui.t("settings.general.hide_emails.description"),
 					control = ds.Switch { value = prefs.hide_emails, label = ui.t("settings.general.hide_emails.label") },
 				}),
-				row("keep_chats_local", {
-					label = ui.t("settings.general.keep_chats_local.label"),
-					description = ui.t("settings.general.keep_chats_local.description"),
-					control = engine_switch(ui.t("settings.general.keep_chats_local.label"), function(): boolean?
+				row("keep_threads_local", {
+					label = ui.t("settings.general.keep_threads_local.label"),
+					description = ui.t("settings.general.keep_threads_local.description"),
+					control = engine_switch(ui.t("settings.general.keep_threads_local.label"), function(): boolean?
 						return keep_local:get()
 					end, set_keep_local),
 				}),

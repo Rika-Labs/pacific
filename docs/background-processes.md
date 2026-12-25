@@ -3,7 +3,7 @@
 Agents start processes and move on: a dev server, a test watcher, a `tail -f`.
 They keep running after the turn that started them, and until now the only
 sign was a transcript chip saying "running in background". The composer now
-carries a **Background** tray listing what the chat's agent still runs, for how
+carries a **Background** tray listing what the thread's agent still runs, for how
 long, with each process's latest output and its own Stop.
 
 Screenshots: [`docs/screenshots/background-processes/`](screenshots/background-processes/).
@@ -13,7 +13,7 @@ Screenshots: [`docs/screenshots/background-processes/`](screenshots/background-p
 The runtime is the authority. Each driver publishes its agent's whole set on
 `TurnControl` (`set_background_processes`), never a delta, and says where each
 process's output can be read (`OutputSource`). The engine watches that set and
-mirrors it on the chat's session row (`Session::background_tasks`), so every
+mirrors it on the thread's session row (`Session::background_tasks`), so every
 device sees it, opened or not. The row's 15 s live heartbeat keeps it fresh for
 as long as the runtime lives; `view::background_tasks` treats a row past
 `SESSION_STALE_MS` as an engine that took its processes with it. When the run
@@ -25,7 +25,7 @@ ends, the list is cleared.
 | Codex | `commandExecution` items still open after their turn ended | `item.command`, without the login-shell wrapper (`/usr/bin/zsh -lc '…'`) | `item/commandExecution/outputDelta`, kept as the last 16 KB per open command (no longer opted out at `initialize`) | `thread/backgroundTerminals/terminate {threadId, processId}`, then the command's `item/completed` (or the existing prune) removes it |
 | Mock | `PACIFIC_MOCK_BACKGROUND=1` | three scripted processes | each prints its script once, a line every 1.6 s | honored after 250 ms |
 
-Other harnesses publish nothing, and the tray stays hidden for their chats.
+Other harnesses publish nothing, and the tray stays hidden for their threads.
 
 Claude reports background agents in the same roster; they are subagents, shown
 by their spawn chips, and stay out of this list (they still count toward
@@ -42,7 +42,7 @@ whole line.
 
 ### RPC
 
-Both are relay-forwardable and addressed to the chat's host:
+Both are relay-forwardable and addressed to the thread's host:
 
 - `StopBackgroundTask {chatId, taskId}` → `{stopping}`. `false` when no live
   runtime lists the process (it ended meanwhile). A process leaves the list only
@@ -51,9 +51,9 @@ Both are relay-forwardable and addressed to the chat's host:
   truncated}`, or `null` when it is not listed.
 
 Hosts and engines that answer them advertise `background-tasks-v1`. A viewport
-offers Stop and output only when the chat's host *and* its own engine (which
+offers Stop and output only when the thread's host *and* its own engine (which
 forwards the request) do; otherwise the rows only say what runs. Older peers
-never publish the field, so their chats show no tray at all.
+never publish the field, so their threads show no tray at all.
 
 ## Behaviour
 
@@ -71,7 +71,7 @@ below it.
   output not shown" marks a cut; "No output yet" an empty one.
 - **Stopping**: the row dims and reads `Stopping…` until the next session row
   drops it. A failed request shows "Couldn't stop that process" under the list.
-- **State** (open flag, open row, stops in flight) is per chat, in memory for
+- **State** (open flag, open row, stops in flight) is per thread, in memory for
   the app run, like the todo tray's.
 - **Accessibility**: the header, rows and Stop are buttons with `aria_label`,
   tab stops and a focus ring; Stop has a tooltip.
@@ -80,7 +80,7 @@ below it.
 
 A collapsed tray costs no frames: there is no animation (the dot is still),
 and its 1 s tick (clocks, plus re-reading the open output) runs only while it is
-expanded and stops when it collapses, empties or the chat changes. Session-row
+expanded and stops when it collapses, empties or the thread changes. Session-row
 writes happen when the set changes, plus the heartbeat the live runtime already
 sends.
 
@@ -99,5 +99,5 @@ Live: `PACIFIC_HARNESS=mock PACIFIC_MOCK_BACKGROUND=1` fills the tray.
 ## Not done
 
 - Mobile (iOS/Android) tray.
-- MCP `get_chat`/`list_chats` don't report background processes yet.
+- MCP `get_thread`/`list_threads` don't report background processes yet.
 - Other harnesses (OpenCode, ACP agents, Cursor, Pi) don't report theirs.

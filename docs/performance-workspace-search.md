@@ -7,11 +7,11 @@ One engine-side index, [`fff-search`](https://crates.io/crates/fff-search)
 | --- | --- | --- | --- |
 | Composer `@` | `SearchFiles` | `nucleo-matcher` over a walk cached for 10 s | fff names (files and folders) |
 | File tree search | `SearchWorkspaceFiles` | a full disk walk per query | fff names; "show ignored" still walks |
-| cmd+K Files | `SearchWorkspaceFiles` | — | fff names, focused chat's folder |
+| cmd+K Files | `SearchWorkspaceFiles` | — | fff names, focused thread's folder |
 | cmd+K In Files | `SearchWorkspaceContent` (new) | — | fff plain-text grep, smart case |
 
 `WarmWorkspaceSearch` (new) lets the UI start an index before the first query.
-Both new methods are forwardable, so remote chats search on their host. Older
+Both new methods are forwardable, so remote threads search on their host. Older
 hosts answer `UnknownMethod`: warm-ups are skipped silently and the palette's
 In Files section explains that the device needs an update.
 
@@ -34,10 +34,10 @@ returns:
 - At most 7 live indexes (`MAX_LIVE`); creating an eighth evicts the least
   recently used. Each index runs its own file watcher, so the cap also bounds
   inotify instances.
-- The UI warms the focused chat's index once, when the chat gains focus. There
-  is no heartbeat or pinning: a focused chat left without searches for 15
+- The UI warms the focused thread's index once, when the thread gains focus. There
+  is no heartbeat or pinning: a focused thread left without searches for 15
   minutes loses its index and the next search (or refocus) rebuilds it.
-- An index a chat warmed survives `release_unless_warmed`, which the
+- An index a thread warmed survives `release_unless_warmed`, which the
   new-project folder picker calls on the home index when it closes.
 - Each index caps its cached file contents at 16 MB (`CACHE_BUDGET_BYTES`);
   fff would otherwise size it up to 512 MB.
@@ -54,7 +54,7 @@ installed.
 The host's home is never given to fff. After a scan, fff opens every file up
 to 10 MB to tell text from binary, so indexing home downloaded every
 cloud-only file under it (OneDrive on Windows, iCloud Drive and File Provider
-folders on macOS; reported against 0.2.111). Home, which chats from before
+folders on macOS; reported against 0.2.111). Home, which threads from before
 scratch folders and the new-project folder search still use, gets a
 names-only walk instead (`crates/engine/src/home_index.rs`):
 
@@ -71,9 +71,9 @@ names-only walk instead (`crates/engine/src/home_index.rs`):
   `release_unless_warmed` work as for fff indexes.
 - No content search: `SearchWorkspaceContent` on home answers no matches.
 
-New projectless chats don't run in home at all: each gets its own folder,
+New projectless threads don't run in home at all: each gets its own folder,
 `~/.pacific/scratch/<date>-<id>` (`pacific_proto::projectless`), created by the
-host when it first runs or browses the chat.
+host when it first runs or browses the thread.
 
 ## Measurements
 
@@ -141,7 +141,7 @@ build CPU from ~2.0 s to ~0.9 s.
   and modification-time boosts. The top results are better; a long tail of
   weak matches fills the tree's 200 slots where the old substring ranking
   returned fewer rows.
-- An empty `@` query lists the chat's featured paths first, then recently
+- An empty `@` query lists the thread's featured paths first, then recently
   changed files (it used to list the shallowest paths).
 - Dotfiles are indexed inside git repositories only; in a plain folder fff
   skips them. `.git` is never indexed.

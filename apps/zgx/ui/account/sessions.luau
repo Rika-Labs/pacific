@@ -1,6 +1,6 @@
 local M = {}
 
-export type Chat = {
+export type Thread = {
 	id: string,
 	title: string,
 	project: string?,
@@ -15,8 +15,8 @@ export type Chat = {
 	model: string?,
 	harness_session: string?,
 	running_subagents: number?,
-	side_chats: number?,
-	working_side_chats: number?,
+	side_threads: number?,
+	working_side_threads: number?,
 	waiting: { WaitingOn }?,
 	waiting_since: number?,
 	working_since: number?,
@@ -24,8 +24,14 @@ export type Chat = {
 	woke: number?,
 	turn: string?,
 	turn_fresh: boolean?,
+	role: string?,
+	goal: string?,
+	space: string?,
+	archived_at: number?,
+	artifacts: { Artifact }?,
 }
-export type WaitingOn = { id: string, kind: string, label: string, chat: string?, device: string?, harness_name: string?, since: number? }
+export type Artifact = { id: string, title: string, at: number? }
+export type WaitingOn = { id: string, kind: string, label: string, thread: string?, device: string?, harness_name: string?, since: number? }
 export type Child = {
 	id: string,
 	parent: string,
@@ -51,8 +57,8 @@ export type Now = {
 	here: string?,
 	devices: { Device },
 	projects: { Project },
-	chats: { Chat },
-	archived: { Chat },
+	threads: { Thread },
+	archived: { Thread },
 	children: { [string]: { Child } }?,
 	places: Places,
 	places_ready: boolean,
@@ -63,7 +69,7 @@ M.now = ui.shared("sessions", {
 	state = "loading",
 	devices = {},
 	projects = {},
-	chats = {},
+	threads = {},
 	archived = {},
 	places = { pinned = {}, sections = {} },
 	places_ready = false,
@@ -84,7 +90,7 @@ end)
 M.state = ui.computed(function(): string
 	return M.now:get().state
 end)
-M.archived = ui.computed(function(): { Chat }
+M.archived = ui.computed(function(): { Thread }
 	return M.now:get().archived or {}
 end)
 M.connection = ui.computed(function(): string?
@@ -114,7 +120,7 @@ function M.ran_on(c: { [string]: any }): string?
 	local now = M.now:get()
 	local home: string? = nil
 	if c.parent then
-		for _, p in now.chats do
+		for _, p in now.threads do
 			if p.id == c.parent then
 				home = p.device
 				break
@@ -194,11 +200,11 @@ function M.sleep(id: string, until_at: number?): any
 end
 
 function M.stop(id: string): any
-	return ui.call("chat.interrupt", id)
+	return ui.call("thread.interrupt", id)
 end
 
 function M.stop_waiting(id: string): any
-	return ui.call("chat.stop_waiting", id)
+	return ui.call("thread.stop_waiting", id)
 end
 
 function M.place(places: Places)

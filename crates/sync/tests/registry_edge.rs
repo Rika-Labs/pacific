@@ -3,18 +3,18 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use pacific_doc::RegistryDoc;
-use pacific_proto::{Chat, Session, SessionStatus};
+use pacific_proto::{Thread, Session, SessionStatus};
 use pacific_sync::RegistryClient;
 
 fn ts(ms: i64) -> DateTime<Utc> {
     DateTime::from_timestamp_millis(ms).unwrap_or(DateTime::UNIX_EPOCH)
 }
 
-fn chat(id: &str, device_id: &str) -> Chat {
-    Chat {
+fn thread(id: &str, device_id: &str) -> Thread {
+    Thread {
         id: id.into(),
         device_id: device_id.into(),
-        title: Some("live chat".into()),
+        title: Some("live thread".into()),
         archived: false,
         cwd: Some("/tmp".into()),
         branch: None,
@@ -27,12 +27,18 @@ fn chat(id: &str, device_id: &str) -> Chat {
         harness_session_id: None,
         harness_session_cwd: None,
         harness_session_harness: None,
-        parent_chat_id: None,
+        parent_thread_id: None,
         child_kind: None,
         space_id: None,
         last_seen_at: None,
         room_gen: None,
         sleep: None,
+        role: None,
+        goal: None,
+        coordinator_id: None,
+        archived_at: None,
+        artifacts: Vec::new(),
+        opening: false,
     }
 }
 
@@ -66,14 +72,14 @@ async fn two_rust_clients_converge_through_a_real_registry_do() {
 
     {
         let mut doc = doc_a.lock().unwrap();
-        doc.upsert_chat(&chat("chat-live", "dev-live-a")).unwrap();
+        doc.upsert_thread(&thread("thread-live", "dev-live-a")).unwrap();
         doc.upsert_session(&Session {
             last_completed_turn: None,
             last_turn_outcome: None,
             terminal_activity: None,
             running_subagents: 0,
             background_tasks: Vec::new(),
-            chat_id: "chat-live".into(),
+            thread_id: "thread-live".into(),
             device_id: "dev-live-a".into(),
             status: SessionStatus::Working,
             started_at: Some(ts(3_000)),
@@ -94,20 +100,20 @@ async fn two_rust_clients_converge_through_a_real_registry_do() {
         .expect("b connects to the real DO");
     wait_until(|| {
         let doc = doc_b.lock().unwrap();
-        doc.read_chats().unwrap().len() == 1 && doc.read_sessions().unwrap().len() == 1
+        doc.read_threads().unwrap().len() == 1 && doc.read_sessions().unwrap().len() == 1
     })
     .await;
 
     {
         let mut doc = doc_b.lock().unwrap();
-        assert!(doc.rename_chat("chat-live", "renamed via DO").unwrap());
+        assert!(doc.rename_thread("thread-live", "renamed via DO").unwrap());
     }
     client_b.nudge();
     wait_until(|| {
         doc_a
             .lock()
             .unwrap()
-            .chat("chat-live")
+            .thread("thread-live")
             .unwrap()
             .is_some_and(|c| c.title.as_deref() == Some("renamed via DO"))
     })
@@ -117,12 +123,12 @@ async fn two_rust_clients_converge_through_a_real_registry_do() {
         doc_a
             .lock()
             .unwrap()
-            .rename_chat("chat-live", "A wins?")
+            .rename_thread("thread-live", "A wins?")
             .unwrap();
         doc_b
             .lock()
             .unwrap()
-            .rename_chat("chat-live", "B wins?")
+            .rename_thread("thread-live", "B wins?")
             .unwrap();
     }
     client_a.nudge();
@@ -135,14 +141,14 @@ async fn two_rust_clients_converge_through_a_real_registry_do() {
         let a = doc_a
             .lock()
             .unwrap()
-            .chat("chat-live")
+            .thread("thread-live")
             .unwrap()
             .unwrap()
             .title;
         let b = doc_b
             .lock()
             .unwrap()
-            .chat("chat-live")
+            .thread("thread-live")
             .unwrap()
             .unwrap()
             .title;
@@ -172,7 +178,7 @@ async fn cursor_delta_and_churn_stay_bounded_on_a_real_do() {
     let doc = Arc::new(Mutex::new(RegistryDoc::new("dev-churn")));
     {
         let mut d = doc.lock().unwrap();
-        d.upsert_chat(&chat("chat-churn", "dev-churn")).unwrap();
+        d.upsert_thread(&thread("thread-churn", "dev-churn")).unwrap();
     }
     let client = RegistryClient::connect(&url, doc.clone(), "dev-churn")
         .await
@@ -189,7 +195,7 @@ async fn cursor_delta_and_churn_stay_bounded_on_a_real_do() {
                 terminal_activity: None,
                 running_subagents: 0,
                 background_tasks: Vec::new(),
-                chat_id: "chat-churn".into(),
+                thread_id: "thread-churn".into(),
                 device_id: "dev-churn".into(),
                 status: if i % 2 == 0 {
                     SessionStatus::Working
@@ -219,7 +225,7 @@ async fn cursor_delta_and_churn_stay_bounded_on_a_real_do() {
         .expect("b connects");
     wait_until(|| {
         let d = doc_b.lock().unwrap();
-        d.read_chats().unwrap().len() == 1 && d.read_sessions().unwrap().len() == 1
+        d.read_threads().unwrap().len() == 1 && d.read_sessions().unwrap().len() == 1
     })
     .await;
     assert!(doc_b.lock().unwrap().cursor() >= cursor);

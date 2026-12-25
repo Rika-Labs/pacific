@@ -19,7 +19,7 @@ use pacific_doc::{
 use pacific_proto::{ConversationSourceContext, HarnessId, UserInputAnswer, UserInputQuestion};
 use pacific_sync::DocsStore;
 
-use crate::chat2_checkpoint::{CheckpointPost, chat2_checkpoint_parts, post_chat2_checkpoint};
+use crate::thread2_checkpoint::{CheckpointPost, thread2_checkpoint_parts, post_thread2_checkpoint};
 use crate::http_error::describe_http_error;
 use crate::project_actions::{
     ProjectActionSetupHandoff, ProjectActionsStore, launch_project_setup_action,
@@ -215,6 +215,7 @@ fn sidecar_tombstone_body(part_id: &str, content_type: &str) -> Vec<u8> {
             status: Some(pacific_doc::MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         };
         serde_json::to_vec(&vec![entry])
             .unwrap_or_else(|_| b"[]".to_vec())
@@ -291,7 +292,7 @@ struct DocHostInner {
     #[cfg(test)]
     remote_wake_scans: AtomicUsize,
     tasks: TaskTracker,
-    handles: Mutex<HashMap<String, Arc<ChatDocHandle>>>,
+    handles: Mutex<HashMap<String, Arc<ThreadDocHandle>>>,
     document_loads: AtomicU64,
     focus_clock: AtomicU64,
     opening: Mutex<()>,
@@ -319,7 +320,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Whether the chat has moved on from `turn_id`, the last message `entry` was sent after: someone
+/// Whether the thread has moved on from `turn_id`, the last message `entry` was sent after: someone
 /// has written since. A prompt sent before `entry` that only landed after it isn't moving on, and
 /// neither is the agent's own reply; a Stop sent after both still stops what they started.
 fn turn_is_past(
@@ -389,20 +390,20 @@ const CONNECTIVITY_SETTLE_TICKS: u32 = 3;
 
 fn connectivity_healthy(posture: &pacific_proto::Connectivity) -> bool {
     use pacific_proto::ConnectivityState as S;
-    matches!(posture.state, S::Connected | S::Disabled) && posture.chats.iter().all(|chat| chat.connected)
+    matches!(posture.state, S::Connected | S::Disabled) && posture.threads.iter().all(|thread| thread.connected)
 }
 
 enum GraceKey<'a> {
     OsPath,
     Registry,
-    Chat(&'a str),
+    Thread(&'a str),
 }
 
 #[derive(Default)]
 struct DegradeGrace {
     os_path: Option<std::time::Instant>,
     registry: Option<std::time::Instant>,
-    chats: HashMap<String, std::time::Instant>,
+    threads: HashMap<String, std::time::Instant>,
 }
 
 impl DegradeGrace {
@@ -410,13 +411,13 @@ impl DegradeGrace {
         let slot: &mut Option<std::time::Instant> = match key {
             GraceKey::OsPath => &mut self.os_path,
             GraceKey::Registry => &mut self.registry,
-            GraceKey::Chat(id) => {
-                if raw && !self.chats.contains_key(id) {
-                    self.chats.insert(id.to_string(), now);
+            GraceKey::Thread(id) => {
+                if raw && !self.threads.contains_key(id) {
+                    self.threads.insert(id.to_string(), now);
                 }
-                match self.chats.get_mut(id) {
+                match self.threads.get_mut(id) {
                     Some(_) if !raw => {
-                        self.chats.remove(id);
+                        self.threads.remove(id);
                         return false;
                     }
                     Some(since) => return now.duration_since(*since) >= DEGRADE_GRACE,
@@ -433,26 +434,26 @@ impl DegradeGrace {
     }
 
     fn timing(&self) -> bool {
-        self.os_path.is_some() || self.registry.is_some() || !self.chats.is_empty()
+        self.os_path.is_some() || self.registry.is_some() || !self.threads.is_empty()
     }
 
-    fn retain_chats(&mut self, keep: impl Fn(&str) -> bool) {
-        self.chats.retain(|id, _| keep(id));
+    fn retain_threads(&mut self, keep: impl Fn(&str) -> bool) {
+        self.threads.retain(|id, _| keep(id));
     }
 }
 
-struct ChatConnectionSnapshot {
+struct ThreadConnectionSnapshot {
     sync_started: bool,
     sync_requested: bool,
-    stats: Option<pacific_sync::ChatStatsSnapshot>,
+    stats: Option<pacific_sync::ThreadStatsSnapshot>,
     delivery_live: bool,
 }
 
-impl ChatConnectionSnapshot {
-    fn read(handle: &ChatDocHandle) -> Self {
+impl ThreadConnectionSnapshot {
+    fn read(handle: &ThreadDocHandle) -> Self {
         let sync_started = handle.sync_started.load(Ordering::Acquire);
         let sync_requested = handle.sync_requested.load(Ordering::Acquire);
-        let client = lock(&handle.chat2);
+        let client = lock(&handle.thread2);
         Self {
             sync_started,
             sync_requested,
@@ -585,8 +586,8 @@ pub struct TranscriptSnapshot {
     pub replay_baseline: Arc<pacific_doc::TranscriptBaseline>,
 }
 
-pub struct ChatDocHandle {
-    chat_id: String,
+pub struct ThreadDocHandle {
+    thread_id: String,
     device_id: String,
     doc: Arc<SessionDoc>,
     sync_kick: Arc<tokio::sync::Notify>,
@@ -613,7 +614,7 @@ pub struct ChatDocHandle {
     room_gen: u32,
     checkpointing: Arc<AtomicBool>,
     retired: AtomicBool,
-    chat2: Mutex<Option<pacific_sync::ChatClient>>,
+    thread2: Mutex<Option<pacific_sync::ThreadClient>>,
     sync_started: AtomicBool,
     sync_requested: AtomicBool,
     sync_background: AtomicBool,
@@ -625,16 +626,16 @@ pub struct ChatDocHandle {
     wake_durable_mark: AtomicU64,
     sync_cancel: Mutex<CancellationToken>,
     writers: Arc<AtomicUsize>,
-    pub(crate) persistence: Option<Arc<crate::chat_persistence::ChatPersistence>>,
-    chat2_pending_local: Mutex<Vec<PendingLocalUpdate>>,
+    pub(crate) persistence: Option<Arc<crate::thread_persistence::ThreadPersistence>>,
+    thread2_pending_local: Mutex<Vec<PendingLocalUpdate>>,
     relay_import_publish: Mutex<RelayImportPublishState>,
     publication_failed: AtomicBool,
     checkpoint_barrier: AtomicBool,
     checkpoint_barrier_lock: Mutex<()>,
     barrier_wake: Arc<tokio::sync::Notify>,
     checkpoint_too_large_vv: Mutex<Option<loro::VersionVector>>,
-    chat2_local_sub: Mutex<Option<loro::Subscription>>,
-    relay: Mutex<Option<Arc<relay::ChatRelayState>>>,
+    thread2_local_sub: Mutex<Option<loro::Subscription>>,
+    relay: Mutex<Option<Arc<relay::ThreadRelayState>>>,
     reopen: Mutex<ReopenRefresh>,
     sync_caught_up_logged: AtomicBool,
     _sub: loro::Subscription,
@@ -643,11 +644,11 @@ pub struct ChatDocHandle {
 #[derive(Default)]
 struct RelayImportPublishState {
     in_flight: usize,
-    deferred: Vec<crate::chat2_host::CappedExport>,
+    deferred: Vec<crate::thread2_host::CappedExport>,
 }
 
 pub(crate) struct RelayImportPublishGuard {
-    handle: Arc<ChatDocHandle>,
+    handle: Arc<ThreadDocHandle>,
     store: Arc<DocsStore>,
 }
 
@@ -744,7 +745,7 @@ async fn changed<T>(rx: &mut Option<watch::Receiver<T>>) -> Option<Result<(), wa
     }
 }
 
-impl Drop for ChatDocHandle {
+impl Drop for ThreadDocHandle {
     fn drop(&mut self) {
         lock(&self.sync_cancel).cancel();
         self.unwatch_cancel.cancel();
@@ -768,7 +769,7 @@ pub(crate) fn latest_switch(
     None
 }
 
-impl ChatDocHandle {
+impl ThreadDocHandle {
     pub(crate) fn uploadable_updates(&self, pending: Vec<(String, Vec<u8>)>) -> Vec<(String, Vec<u8>)> {
         match &*lock(&self.relay) {
             Some(state) => state.uploadable(pending),
@@ -840,7 +841,7 @@ impl ChatDocHandle {
     ) -> Result<(), String> {
         let _barrier = lock(&self.checkpoint_barrier_lock);
         store
-            .reject_chat_update(&self.chat_id, batch_id)
+            .reject_thread_update(&self.thread_id, batch_id)
             .map_err(|e| e.to_string())?;
         self.checkpoint_barrier.store(true, Ordering::Release);
         self.barrier_wake.notify_one();
@@ -852,7 +853,7 @@ impl ChatDocHandle {
             return;
         }
         let _barrier = lock(&self.checkpoint_barrier_lock);
-        let mut pending = lock(&self.chat2_pending_local);
+        let mut pending = lock(&self.thread2_pending_local);
         let mut parked: Vec<PendingLocalUpdate> = updates
             .into_iter()
             .map(|(batch_id, bytes)| PendingLocalUpdate {
@@ -876,12 +877,12 @@ impl ChatDocHandle {
         _barrier: &std::sync::MutexGuard<'_, ()>,
     ) -> Result<(Vec<(String, Vec<u8>)>, bool), String> {
         let (updates, promoted_oversized) =
-            crate::chat2_host::select_uploadable_prefix_in_store(store, &self.chat_id)?;
+            crate::thread2_host::select_uploadable_prefix_in_store(store, &self.thread_id)?;
         let still_blocked = promoted_oversized
             || store
-                .has_rejected_chat_updates(&self.chat_id)
+                .has_rejected_thread_updates(&self.thread_id)
                 .unwrap_or(true)
-            || lock(&self.chat2_pending_local)
+            || lock(&self.thread2_pending_local)
                 .iter()
                 .any(|entry| entry.kind == PendingLocalKind::Checkpoint);
         self.checkpoint_barrier
@@ -901,7 +902,7 @@ impl ChatDocHandle {
     }
 
     pub(crate) fn release_checkpoint_barrier(&self, store: &DocsStore) {
-        let client_guard = lock(&self.chat2);
+        let client_guard = lock(&self.thread2);
         let relay_state = lock(&self.relay).clone();
         self.release_checkpoint_barrier_with_client(
             store,
@@ -913,8 +914,8 @@ impl ChatDocHandle {
     fn release_checkpoint_barrier_with_client(
         &self,
         store: &DocsStore,
-        client: Option<&pacific_sync::ChatClient>,
-        relay_state: Option<&Arc<relay::ChatRelayState>>,
+        client: Option<&pacific_sync::ThreadClient>,
+        relay_state: Option<&Arc<relay::ThreadRelayState>>,
     ) -> bool {
         loop {
             let epoch_before = client.map(|c| c.rejection_epoch());
@@ -938,8 +939,8 @@ impl ChatDocHandle {
                 None => pending,
             };
             match client.enqueue_replay_prefix(epoch_before.unwrap_or(0), uploadable) {
-                pacific_sync::chat_client::EnqueueReplayResult::Enqueued
-                | pacific_sync::chat_client::EnqueueReplayResult::Deferred => {
+                pacific_sync::thread_client::EnqueueReplayResult::Enqueued
+                | pacific_sync::thread_client::EnqueueReplayResult::Deferred => {
                     if promoted_oversized {
                         if let Some(state) = relay_state {
                             state.publish_oversized_local(&[]);
@@ -948,7 +949,7 @@ impl ChatDocHandle {
                     }
                     return promoted_oversized;
                 }
-                pacific_sync::chat_client::EnqueueReplayResult::StaleEpoch => continue,
+                pacific_sync::thread_client::EnqueueReplayResult::StaleEpoch => continue,
             }
         }
     }
@@ -958,7 +959,7 @@ impl ChatDocHandle {
         let mut kick_pending = false;
         {
             let _barrier = lock(&self.checkpoint_barrier_lock);
-            let mut failed = lock(&self.chat2_pending_local);
+            let mut failed = lock(&self.thread2_pending_local);
             let mut idx = 0;
             while idx < failed.len() {
                 let covered = failed[idx].kind == PendingLocalKind::Checkpoint
@@ -978,12 +979,12 @@ impl ChatDocHandle {
                 kick_pending = true;
             }
             drop(failed);
-            if let Ok(rejected) = store.rejected_chat_updates(&self.chat_id) {
+            if let Ok(rejected) = store.rejected_thread_updates(&self.thread_id) {
                 for (batch_id, bytes) in rejected {
                     let covered = loro::LoroDoc::decode_import_blob_meta(&bytes, true)
                         .ok()
                         .is_some_and(|meta| vv.includes_vv(&meta.partial_end_vv));
-                    if covered && store.acknowledge_chat_update(&self.chat_id, &batch_id).is_ok() {
+                    if covered && store.acknowledge_thread_update(&self.thread_id, &batch_id).is_ok() {
                         retired = true;
                     }
                 }
@@ -1005,7 +1006,7 @@ impl ChatDocHandle {
         {
             let _barrier = lock(&self.checkpoint_barrier_lock);
             for batch_id in batch_ids {
-                match store.acknowledge_chat_update(&self.chat_id, batch_id) {
+                match store.acknowledge_thread_update(&self.thread_id, batch_id) {
                     Ok(()) => retired_any = true,
                     Err(err) => {
                         tracing::warn!(%err, "chat2: checkpoint obligation retirement failed; will retry");
@@ -1022,7 +1023,7 @@ impl ChatDocHandle {
         if chunks.is_empty() {
             return;
         }
-        let client_guard = lock(&self.chat2);
+        let client_guard = lock(&self.thread2);
         let Some(client) = &*client_guard else {
             return;
         };
@@ -1035,7 +1036,7 @@ impl ChatDocHandle {
             .map(|bytes| (uuid::Uuid::new_v4().to_string(), bytes))
             .collect();
         if self.publication_failed.load(Ordering::Acquire) {
-            let mut pending = lock(&self.chat2_pending_local);
+            let mut pending = lock(&self.thread2_pending_local);
             for (batch_id, bytes) in batches {
                 pending.push(PendingLocalUpdate {
                     batch_id,
@@ -1048,7 +1049,7 @@ impl ChatDocHandle {
             self.sync_kick.notify_one();
             return;
         }
-        match store.enqueue_chat_updates(&self.chat_id, &batches) {
+        match store.enqueue_thread_updates(&self.thread_id, &batches) {
             Ok(()) => {
                 let epoch_before = client.rejection_epoch();
                 let blocked = {
@@ -1057,7 +1058,7 @@ impl ChatDocHandle {
                 };
                 if !blocked
                     && client.enqueue_replay_prefix(epoch_before, batches)
-                        == pacific_sync::chat_client::EnqueueReplayResult::StaleEpoch
+                        == pacific_sync::thread_client::EnqueueReplayResult::StaleEpoch
                 {
                     self.release_checkpoint_barrier_with_client(
                         store,
@@ -1067,7 +1068,7 @@ impl ChatDocHandle {
                 }
             }
             Err(err) => {
-                let mut pending = lock(&self.chat2_pending_local);
+                let mut pending = lock(&self.thread2_pending_local);
                 for (batch_id, bytes) in batches {
                     pending.push(PendingLocalUpdate {
                         batch_id,
@@ -1078,7 +1079,7 @@ impl ChatDocHandle {
                 self.publication_failed.store(true, Ordering::Release);
                 drop(pending);
                 self.sync_kick.notify_one();
-                tracing::error!(chat = %self.chat_id, %err, "chat2: durable outbox write failed");
+                tracing::error!(thread = %self.thread_id, %err, "chat2: durable outbox write failed");
             }
         }
     }
@@ -1086,12 +1087,12 @@ impl ChatDocHandle {
     pub(crate) fn flush_pending_local_with_client(
         &self,
         store: &DocsStore,
-        client: Option<&pacific_sync::ChatClient>,
-        relay_state: Option<&Arc<relay::ChatRelayState>>,
+        client: Option<&pacific_sync::ThreadClient>,
+        relay_state: Option<&Arc<relay::ThreadRelayState>>,
     ) {
         let persisted = {
             let _barrier = lock(&self.checkpoint_barrier_lock);
-            let mut failed = lock(&self.chat2_pending_local);
+            let mut failed = lock(&self.thread2_pending_local);
             if failed.is_empty() {
                 self.publication_failed.store(false, Ordering::Release);
                 return;
@@ -1107,7 +1108,7 @@ impl ChatDocHandle {
                 })
                 .collect();
             if store
-                .enqueue_chat_outbox_entries(&self.chat_id, &entries)
+                .enqueue_thread_outbox_entries(&self.thread_id, &entries)
                 .is_err()
             {
                 return;
@@ -1169,12 +1170,12 @@ impl ChatDocHandle {
     fn publish_local_export(
         &self,
         store: &DocsStore,
-        exported: crate::chat2_host::CappedExport,
+        exported: crate::thread2_host::CappedExport,
     ) {
-        let client_guard = lock(&self.chat2);
+        let client_guard = lock(&self.thread2);
         let relay_state = lock(&self.relay).clone();
         match exported {
-            crate::chat2_host::CappedExport::Chunks(chunks) => {
+            crate::thread2_host::CappedExport::Chunks(chunks) => {
                 if self.publication_failed.load(Ordering::Acquire) {
                     self.flush_pending_local_with_client(
                         store,
@@ -1187,7 +1188,7 @@ impl ChatDocHandle {
                     .map(|bytes| (uuid::Uuid::new_v4().to_string(), bytes))
                     .collect();
                 if self.publication_failed.load(Ordering::Acquire) {
-                    let mut pending = lock(&self.chat2_pending_local);
+                    let mut pending = lock(&self.thread2_pending_local);
                     for (batch_id, bytes) in batches {
                         pending.push(PendingLocalUpdate {
                             batch_id,
@@ -1199,7 +1200,7 @@ impl ChatDocHandle {
                     drop(pending);
                     self.sync_kick.notify_one();
                 } else {
-                    match store.enqueue_chat_updates(&self.chat_id, &batches) {
+                    match store.enqueue_thread_updates(&self.thread_id, &batches) {
                         Ok(()) => {
                             let epoch_before = client_guard
                                 .as_ref()
@@ -1224,7 +1225,7 @@ impl ChatDocHandle {
                                 && client.enqueue_replay_prefix(
                                     epoch_before.unwrap_or(0),
                                     live_batches,
-                                ) == pacific_sync::chat_client::EnqueueReplayResult::StaleEpoch
+                                ) == pacific_sync::thread_client::EnqueueReplayResult::StaleEpoch
                             {
                                 self.release_checkpoint_barrier_with_client(
                                     store,
@@ -1234,7 +1235,7 @@ impl ChatDocHandle {
                             }
                         }
                         Err(err) => {
-                            let mut pending = lock(&self.chat2_pending_local);
+                            let mut pending = lock(&self.thread2_pending_local);
                             for (batch_id, bytes) in batches {
                                 pending.push(PendingLocalUpdate {
                                     batch_id,
@@ -1245,14 +1246,14 @@ impl ChatDocHandle {
                             self.publication_failed.store(true, Ordering::Release);
                             drop(pending);
                             self.sync_kick.notify_one();
-                            tracing::error!(chat = %self.chat_id, %err, "chat2: durable outbox write failed");
+                            tracing::error!(thread = %self.thread_id, %err, "chat2: durable outbox write failed");
                         }
                     }
                 }
             }
-            crate::chat2_host::CappedExport::NeedsCheckpoint { blob } => {
+            crate::thread2_host::CappedExport::NeedsCheckpoint { blob } => {
                 tracing::warn!(
-                    chat = %self.chat_id,
+                    thread = %self.thread_id,
                     bytes = blob.len(),
                     "chat2: indivisible local update exceeds row cap; routing to checkpoint recovery"
                 );
@@ -1267,7 +1268,7 @@ impl ChatDocHandle {
     }
 
     pub(crate) fn enqueue_checkpoint_obligation(&self, store: &DocsStore, blob: Vec<u8>) {
-        let client_guard = lock(&self.chat2);
+        let client_guard = lock(&self.thread2);
         let relay_state = lock(&self.relay).clone();
         self.enqueue_checkpoint_obligation_with_client(
             store,
@@ -1280,8 +1281,8 @@ impl ChatDocHandle {
     pub(crate) fn enqueue_checkpoint_obligation_with_client(
         &self,
         store: &DocsStore,
-        client_guard: &Option<pacific_sync::ChatClient>,
-        relay_state: Option<&Arc<relay::ChatRelayState>>,
+        client_guard: &Option<pacific_sync::ThreadClient>,
+        relay_state: Option<&Arc<relay::ThreadRelayState>>,
         blob: Vec<u8>,
     ) {
         if self.publication_failed.load(Ordering::Acquire) {
@@ -1292,7 +1293,7 @@ impl ChatDocHandle {
             let _barrier = lock(&self.checkpoint_barrier_lock);
             self.checkpoint_barrier.store(true, Ordering::Release);
             self.barrier_wake.notify_one();
-            let mut pending = lock(&self.chat2_pending_local);
+            let mut pending = lock(&self.thread2_pending_local);
             if !pending.is_empty() {
                 pending.push(PendingLocalUpdate {
                     batch_id,
@@ -1303,10 +1304,10 @@ impl ChatDocHandle {
                 (false, true)
             } else {
                 drop(pending);
-                match store.enqueue_rejected_chat_update(&self.chat_id, &batch_id, &blob) {
+                match store.enqueue_rejected_thread_update(&self.thread_id, &batch_id, &blob) {
                     Ok(()) => (true, false),
                     Err(err) => {
-                        let mut pending = lock(&self.chat2_pending_local);
+                        let mut pending = lock(&self.thread2_pending_local);
                         pending.push(PendingLocalUpdate {
                             batch_id,
                             bytes: blob.clone(),
@@ -1315,7 +1316,7 @@ impl ChatDocHandle {
                         self.publication_failed.store(true, Ordering::Release);
                         drop(pending);
                         tracing::error!(
-                            chat = %self.chat_id,
+                            thread = %self.thread_id,
                             %err,
                             "chat2: durable checkpoint obligation write failed"
                         );
@@ -1377,8 +1378,8 @@ impl ChatDocHandle {
             || self.writers.load(Ordering::Acquire) > 0
     }
 
-    pub fn chat_id(&self) -> &str {
-        &self.chat_id
+    pub fn thread_id(&self) -> &str {
+        &self.thread_id
     }
 
     pub(crate) fn commit_voice(
@@ -1414,8 +1415,8 @@ impl ChatDocHandle {
 
     pub fn watch_messages(&self) -> watch::Receiver<TranscriptSnapshot> {
         self.touch();
-        if let Some(chat2) = lock(&self.chat2).as_ref() {
-            chat2.probe();
+        if let Some(thread2) = lock(&self.thread2).as_ref() {
+            thread2.probe();
         }
         let _import = lock(&self.transcript_import);
         let rx = {
@@ -1496,7 +1497,7 @@ impl ChatDocHandle {
                 });
             }
             Err(err) => {
-                tracing::warn!(chat = %self.chat_id, error = %err, "queue read failed");
+                tracing::warn!(thread = %self.thread_id, error = %err, "queue read failed");
             }
         }
     }
@@ -1506,7 +1507,7 @@ impl ChatDocHandle {
     }
 
     pub fn connected(&self) -> bool {
-        lock(&self.chat2).is_some()
+        lock(&self.thread2).is_some()
     }
 
     pub fn write_user_message(
@@ -1530,6 +1531,7 @@ impl ChatDocHandle {
             status: Some(MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         })
     }
 
@@ -1575,6 +1577,7 @@ impl ChatDocHandle {
             status: Some(MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         })?;
         self.doc.mark_provider_switched()?;
         Ok(true)
@@ -1606,7 +1609,7 @@ impl ChatDocHandle {
             {
                 let part_id = format!("{}-recovery", entry.id);
                 if let Err(err) = self.doc.append_error_part(&entry.id, &part_id, note) {
-                    tracing::warn!(chat = %self.chat_id, error = %err, "recovery note append failed");
+                    tracing::warn!(thread = %self.thread_id, error = %err, "recovery note append failed");
                 }
                 stamped.push((entry.id.clone(), entry.created_at));
             }
@@ -1631,6 +1634,7 @@ impl ChatDocHandle {
             status: Some(MessageStatus::Aborted),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         })?;
         self.doc
             .append_error_part(&id, &format!("{id}-note"), note)?;
@@ -1656,7 +1660,7 @@ impl ChatDocHandle {
                 });
             }
             Err(err) => {
-                tracing::warn!(chat = %self.chat_id, error = %err, "transcript read failed");
+                tracing::warn!(thread = %self.thread_id, error = %err, "transcript read failed");
             }
         }
     }
@@ -1831,7 +1835,7 @@ impl DocHost {
             self.lift_quiesce();
             return Err(why);
         }
-        if let Err(why) = self.checkpoint_relayed_chats_for_sleep().await {
+        if let Err(why) = self.checkpoint_relayed_threads_for_sleep().await {
             self.lift_quiesce();
             return Err(why);
         }
@@ -1867,7 +1871,7 @@ impl DocHost {
         }
     }
 
-    async fn settle_rolled_back_turn(&self, weak: Weak<ChatDocHandle>) {
+    async fn settle_rolled_back_turn(&self, weak: Weak<ThreadDocHandle>) {
         const CATCH_UP_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
         let deadline = tokio::time::Instant::now() + CATCH_UP_WAIT;
         let handle = loop {
@@ -1875,7 +1879,7 @@ impl DocHost {
                 return;
             };
             let caught_up = self.inner.config.edge.is_none()
-                || lock(&handle.chat2).as_ref().is_some_and(|c| c.caught_up());
+                || lock(&handle.thread2).as_ref().is_some_and(|c| c.caught_up());
             if caught_up {
                 break handle;
             }
@@ -1888,9 +1892,9 @@ impl DocHost {
         let Some(sessions) = self.sessions() else {
             return;
         };
-        if !self.is_host(&handle.chat_id)
-            || sessions.has_run(&handle.chat_id)
-            || sessions.reviving(&handle.chat_id)
+        if !self.is_host(&handle.thread_id)
+            || sessions.has_run(&handle.thread_id)
+            || sessions.reviving(&handle.thread_id)
         {
             return;
         }
@@ -1906,12 +1910,12 @@ impl DocHost {
         let stamped = match handle.mark_abandoned_streams(ROLLED_BACK_NOTE) {
             Ok(stamped) => stamped,
             Err(err) => {
-                tracing::warn!(chat = %handle.chat_id, error = %err, "settling a lost turn failed");
+                tracing::warn!(thread = %handle.thread_id, error = %err, "settling a lost turn failed");
                 return;
             }
         };
         if !stamped.is_empty() {
-            tracing::warn!(chat = %handle.chat_id, "a turn was lost with this machine's disk");
+            tracing::warn!(thread = %handle.thread_id, "a turn was lost with this machine's disk");
             return;
         }
         let Ok(entries) = handle.doc.read_entries_shared() else {
@@ -1926,9 +1930,9 @@ impl DocHost {
                 && !is_processed(&c.id)
         });
         if lost {
-            tracing::warn!(chat = %handle.chat_id, "a turn was lost with this machine's disk");
+            tracing::warn!(thread = %handle.thread_id, "a turn was lost with this machine's disk");
             if let Err(err) = handle.note_turn_failure(&last.id, ROLLED_BACK_NOTE) {
-                tracing::warn!(chat = %handle.chat_id, error = %err, "noting a lost turn failed");
+                tracing::warn!(thread = %handle.thread_id, error = %err, "noting a lost turn failed");
             }
         }
     }
@@ -1937,7 +1941,7 @@ impl DocHost {
         let handles: Vec<_> = lock(&self.inner.handles).values().cloned().collect();
         let is_processed = |id: &str| self.inner.store.is_processed(id).unwrap_or(false);
         handles.iter().any(|handle| {
-            self.is_host(&handle.chat_id)
+            self.is_host(&handle.thread_id)
                 && handle.doc.read_commands().is_ok_and(|commands| {
                     commands
                         .iter()
@@ -1983,7 +1987,7 @@ impl DocHost {
         self.inner.tasks.wait().await;
         let clients: Vec<_> = lock(&self.inner.handles)
             .values()
-            .filter_map(|handle| lock(&handle.chat2).take())
+            .filter_map(|handle| lock(&handle.thread2).take())
             .collect();
         futures::future::join_all(clients.into_iter().map(|client| client.shutdown())).await;
         let host = self.clone();
@@ -2041,11 +2045,11 @@ impl DocHost {
         self.kick_drains();
     }
 
-    fn thaw_recovered_queue(&self, handle: &ChatDocHandle, sessions: &SessionsEngine) {
+    fn thaw_recovered_queue(&self, handle: &ThreadDocHandle, sessions: &SessionsEngine) {
         if !handle.queue_frozen_by_recovery.load(Ordering::Acquire)
             || !pacific_proto::is_cloud_device(&self.inner.config.device_id, "")
             || !self.inner.boot_recovery_finished.load(Ordering::Acquire)
-            || sessions.revival_pending(&handle.chat_id)
+            || sessions.revival_pending(&handle.thread_id)
         {
             return;
         }
@@ -2055,7 +2059,7 @@ impl DocHost {
     }
 
     pub fn kick_drains(&self) {
-        let handles: Vec<Arc<ChatDocHandle>> =
+        let handles: Vec<Arc<ThreadDocHandle>> =
             lock(&self.inner.handles).values().cloned().collect();
         for handle in handles {
             let host = self.clone();
@@ -2067,10 +2071,10 @@ impl DocHost {
     }
 
     pub fn set_workspace(&self, workspace: WorkspaceHost) {
-        let chats = workspace.watch_chats();
+        let threads = workspace.watch_threads();
         if self.inner.workspace.set(workspace).is_ok() {
             self.inner.workspace_wired.notify_one();
-            self.spawn_cutover_watcher(chats);
+            self.spawn_cutover_watcher(threads);
             self.spawn_migration_sweep();
             self.kick_sync();
             self.inner.remote_wake_kick.notify_one();
@@ -2089,30 +2093,30 @@ impl DocHost {
                     return;
                 };
                 let Some(ws) = host.workspace() else { continue };
-                let chats: Vec<pacific_proto::Chat> = ws.watch_chats().borrow().clone();
+                let threads: Vec<pacific_proto::Thread> = ws.watch_threads().borrow().clone();
                 let device = host.inner.config.device_id.clone();
                 let now = now_ms();
-                let candidate = chats.into_iter().find(|c| {
+                let candidate = threads.into_iter().find(|c| {
                     c.device_id == device
                         && c.room_gen.unwrap_or(1) < 2
                         && !attempted
                             .get(&c.id)
                             .is_some_and(|t| now - *t <= RETRY_GAP_MS)
                 });
-                let Some(chat) = candidate else { continue };
-                attempted.insert(chat.id.clone(), now);
-                let cached = lock(&host.inner.handles).get(&chat.id).cloned();
+                let Some(thread) = candidate else { continue };
+                attempted.insert(thread.id.clone(), now);
+                let cached = lock(&host.inner.handles).get(&thread.id).cloned();
                 match cached {
                     Some(handle) => {
                         if handle.room_gen < 2 && !handle.retired.load(Ordering::Relaxed) {
-                            tracing::debug!(chat = %chat.id, "migration sweep: arming seed on warm s2 chat");
-                            host.spawn_chat2_seed_when_quiet(edge, &chat.id, &handle);
+                            tracing::debug!(thread = %thread.id, "migration sweep: arming seed on warm s2 thread");
+                            host.spawn_thread2_seed_when_quiet(edge, &thread.id, &handle);
                         }
                     }
                     None => {
-                        tracing::debug!(chat = %chat.id, "migration sweep: opening cold s2 chat to seed");
-                        if let Err(err) = host.open(&chat.id) {
-                            tracing::warn!(chat = %chat.id, error = %err, "migration sweep open failed");
+                        tracing::debug!(thread = %thread.id, "migration sweep: opening cold s2 thread to seed");
+                        if let Err(err) = host.open(&thread.id) {
+                            tracing::warn!(thread = %thread.id, error = %err, "migration sweep open failed");
                         }
                     }
                 }
@@ -2120,14 +2124,14 @@ impl DocHost {
         });
     }
 
-    fn spawn_cutover_watcher(&self, mut chats: watch::Receiver<Vec<pacific_proto::Chat>>) {
+    fn spawn_cutover_watcher(&self, mut threads: watch::Receiver<Vec<pacific_proto::Thread>>) {
         let host = self.clone();
         self.spawn_worker(async move {
             loop {
-                if chats.changed().await.is_err() {
+                if threads.changed().await.is_err() {
                     return;
                 }
-                let flipped: Vec<String> = chats
+                let flipped: Vec<String> = threads
                     .borrow_and_update()
                     .iter()
                     .filter(|c| c.room_gen.unwrap_or(1) >= 2)
@@ -2137,11 +2141,11 @@ impl DocHost {
                     continue;
                 }
                 let mut dropped: Vec<String> = Vec::new();
-                let mut stuck_live: Vec<(String, Arc<ChatDocHandle>)> = Vec::new();
+                let mut stuck_live: Vec<(String, Arc<ThreadDocHandle>)> = Vec::new();
                 {
                     let mut handles = lock(&host.inner.handles);
-                    for chat_id in flipped {
-                        let Some(handle) = handles.get(&chat_id) else {
+                    for thread_id in flipped {
+                        let Some(handle) = handles.get(&thread_id) else {
                             continue;
                         };
                         if handle.room_gen >= 2 {
@@ -2149,31 +2153,31 @@ impl DocHost {
                         }
                         let live_writer = Arc::strong_count(&handle.doc) > 1;
                         if live_writer {
-                            stuck_live.push((chat_id, handle.clone()));
+                            stuck_live.push((thread_id, handle.clone()));
                             continue;
                         }
                         handle.retired.store(true, Ordering::Relaxed);
-                        handles.remove(&chat_id);
-                        tracing::info!(chat = %chat_id,
+                        handles.remove(&thread_id);
+                        tracing::info!(thread = %thread_id,
                             "s2 handle dropped on chat2 cutover; watchers resubscribe onto the new room");
-                        dropped.push(chat_id);
+                        dropped.push(thread_id);
                     }
                 }
-                for (chat_id, handle) in stuck_live {
-                    if host.is_host(&chat_id)
+                for (thread_id, handle) in stuck_live {
+                    if host.is_host(&thread_id)
                         && let Some(edge) = host.inner.config.edge.clone()
                     {
-                        host.spawn_chat2_seed_when_quiet(edge, &chat_id, &handle);
+                        host.spawn_thread2_seed_when_quiet(edge, &thread_id, &handle);
                     }
                 }
-                for chat_id in dropped {
-                    if !host.is_host(&chat_id) {
+                for thread_id in dropped {
+                    if !host.is_host(&thread_id) {
                         continue;
                     }
-                    match host.open(&chat_id) {
-                        Ok(_) => tracing::info!(chat = %chat_id,
+                    match host.open(&thread_id) {
+                        Ok(_) => tracing::info!(thread = %thread_id,
                             "reopened as chat2 after cutover drop (host, pending work possible)"),
-                        Err(err) => tracing::warn!(chat = %chat_id, error = %err,
+                        Err(err) => tracing::warn!(thread = %thread_id, error = %err,
                             "chat2 reopen after cutover drop failed"),
                     }
                 }
@@ -2189,15 +2193,15 @@ impl DocHost {
         &self.inner.config.device_id
     }
 
-    pub fn open(&self, chat_id: &str) -> Result<Arc<ChatDocHandle>, EngineError> {
-        let handle = self.open_local(chat_id)?;
+    pub fn open(&self, thread_id: &str) -> Result<Arc<ThreadDocHandle>, EngineError> {
+        let handle = self.open_local(thread_id)?;
         Self::note_reopen(&handle);
         self.activate_sync(&handle);
         Ok(handle)
     }
 
-    pub fn focus_chat(&self, chat_id: &str) -> Result<(), EngineError> {
-        let handle = self.open_local(chat_id)?;
+    pub fn focus_thread(&self, thread_id: &str) -> Result<(), EngineError> {
+        let handle = self.open_local(thread_id)?;
         let focus = self.inner.focus_clock.fetch_add(1, Ordering::AcqRel) + 1;
         handle.last_focus.fetch_max(focus, Ordering::AcqRel);
         Self::note_reopen(&handle);
@@ -2205,11 +2209,11 @@ impl DocHost {
         Ok(())
     }
 
-    fn note_reopen(handle: &ChatDocHandle) {
+    fn note_reopen(handle: &ThreadDocHandle) {
         lock(&handle.reopen).opened = now_ms();
     }
 
-    fn serve_reopen(&self, handle: &ChatDocHandle) -> bool {
+    fn serve_reopen(&self, handle: &ThreadDocHandle) -> bool {
         let (opened, pending) = {
             let reopen = lock(&handle.reopen);
             (reopen.opened, reopen.pending.is_some())
@@ -2217,12 +2221,12 @@ impl DocHost {
         if opened == 0 && !pending {
             return false;
         }
-        if !pending && self.is_host(&handle.chat_id) {
+        if !pending && self.is_host(&handle.thread_id) {
             lock(&handle.reopen).opened = 0;
             return false;
         }
         let relay = lock(&handle.relay).clone();
-        let client = lock(&handle.chat2);
+        let client = lock(&handle.thread2);
         let mut reopen = lock(&handle.reopen);
         let opened = std::mem::take(&mut reopen.opened);
         let Some(client) = client.as_ref() else {
@@ -2241,7 +2245,7 @@ impl DocHost {
                 .filter(|_| client.relay_room())
                 .map(|state| state.relay.ask_host());
             reopen.pending = Some(PendingRefresh { catch_up, host, since: now });
-            tracing::info!(chat = %handle.chat_id, asks_host = host.is_some(),
+            tracing::info!(thread = %handle.thread_id, asks_host = host.is_some(),
                 "chat2 reopened while connected; asking the room for anything missed");
         }
         let Some(pending) = reopen.pending else {
@@ -2254,7 +2258,7 @@ impl DocHost {
         let elapsed_ms = now - pending.since;
         if caught_up && answered {
             reopen.pending = None;
-            tracing::info!(chat = %handle.chat_id, elapsed_ms, host_asked = pending.host.is_some(),
+            tracing::info!(thread = %handle.thread_id, elapsed_ms, host_asked = pending.host.is_some(),
                 "chat2 reopen: caught up");
             return false;
         }
@@ -2263,34 +2267,34 @@ impl DocHost {
         }
         reopen.pending = None;
         if caught_up {
-            tracing::info!(chat = %handle.chat_id, elapsed_ms,
+            tracing::info!(thread = %handle.thread_id, elapsed_ms,
                 "chat2 reopen: rows caught up; the host hasn't answered yet");
         } else {
-            tracing::info!(chat = %handle.chat_id, elapsed_ms,
+            tracing::info!(thread = %handle.thread_id, elapsed_ms,
                 "chat2 reopen: catch-up didn't finish; redialing");
             client.redial();
         }
         false
     }
 
-    pub fn open_local(&self, chat_id: &str) -> Result<Arc<ChatDocHandle>, EngineError> {
-        if chat_id.is_empty() {
-            return Err(EngineError::Other("a chat needs an id".into()));
+    pub fn open_local(&self, thread_id: &str) -> Result<Arc<ThreadDocHandle>, EngineError> {
+        if thread_id.is_empty() {
+            return Err(EngineError::Other("a thread needs an id".into()));
         }
-        let chat_row = self
+        let thread_row = self
             .workspace()
-            .and_then(|w| w.chat(chat_id).ok().flatten());
-        let registry_gen = match chat_row.as_ref() {
+            .and_then(|w| w.thread(thread_id).ok().flatten());
+        let registry_gen = match thread_row.as_ref() {
             Some(row) => row.room_gen.unwrap_or(1),
             None => 2,
         };
         {
             let mut handles = lock(&self.inner.handles);
-            if let Some(handle) = handles.get(chat_id) {
+            if let Some(handle) = handles.get(thread_id) {
                 let stale = registry_gen >= 2 && handle.room_gen < 2;
                 if (stale || handle.retired.load(Ordering::Relaxed)) && !self.pinned(handle) {
                     handle.retired.store(true, Ordering::Relaxed);
-                    handles.remove(chat_id);
+                    handles.remove(thread_id);
                 } else {
                     handle.touch();
                     return Ok(handle.clone());
@@ -2298,19 +2302,19 @@ impl DocHost {
             }
         }
         let opening = lock(&self.inner.opening);
-        if let Some(handle) = lock(&self.inner.handles).get(chat_id) {
+        if let Some(handle) = lock(&self.inner.handles).get(thread_id) {
             handle.touch();
             return Ok(handle.clone());
         }
         self.inner.document_loads.fetch_add(1, Ordering::Relaxed);
-        let stored = self.inner.store.load_snapshot_with_cursor(chat_id)?;
+        let stored = self.inner.store.load_snapshot_with_cursor(thread_id)?;
         let stored_epoch = stored.as_ref().map(|(_, _, e)| *e).unwrap_or(0);
-        let room_gen = if stored_epoch >= crate::chat2_host::CHAT2_DOC_EPOCH {
+        let room_gen = if stored_epoch >= crate::thread2_host::THREAD2_DOC_EPOCH {
             if registry_gen < 2
                 && let Some(ws) = self.workspace()
             {
-                let _ = ws.set_chat_room_gen(chat_id, 2);
-                tracing::info!(chat = %chat_id,
+                let _ = ws.set_thread_room_gen(thread_id, 2);
+                tracing::info!(thread = %thread_id,
                     "completed interrupted chat2 flip (local epoch 2, registry said s2)");
             }
             2
@@ -2318,24 +2322,24 @@ impl DocHost {
             registry_gen
         };
         let deferred_adoption = room_gen >= 2
-            && stored_epoch < crate::chat2_host::CHAT2_DOC_EPOCH
+            && stored_epoch < crate::thread2_host::THREAD2_DOC_EPOCH
             && self.inner.config.edge.is_none()
             && stored.is_some();
         let mut snapshot_len = 0usize;
-        let mut chat2_cursor = 0u64;
+        let mut thread2_cursor = 0u64;
         let mut requeue_commands: Vec<SessionCommandEntry> = Vec::new();
         let doc = if room_gen >= 2 {
             match stored {
-                Some((bytes, cursor, epoch)) if epoch >= crate::chat2_host::CHAT2_DOC_EPOCH => {
+                Some((bytes, cursor, epoch)) if epoch >= crate::thread2_host::THREAD2_DOC_EPOCH => {
                     snapshot_len = bytes.len();
-                    chat2_cursor = cursor;
+                    thread2_cursor = cursor;
                     let raw = loro::LoroDoc::new();
                     raw.import(&bytes)
                         .map_err(|e| EngineError::Other(format!("snapshot import failed: {e}")))?;
                     SessionDoc::from_doc(raw)
                 }
                 Some((bytes, _cursor, epoch)) if self.inner.config.edge.is_none() => {
-                    tracing::info!(chat = %chat_id, old_epoch = epoch,
+                    tracing::info!(thread = %thread_id, old_epoch = epoch,
                         "chat2 adopt deferred (no edge configured)");
                     snapshot_len = bytes.len();
                     let raw = loro::LoroDoc::new();
@@ -2344,9 +2348,9 @@ impl DocHost {
                     SessionDoc::from_doc(raw)
                 }
                 Some((bytes, _cursor, epoch)) => {
-                    tracing::info!(chat = %chat_id, old_epoch = epoch,
+                    tracing::info!(thread = %thread_id, old_epoch = epoch,
                         "chat2 adopt: discarding pre-chat2 local doc (rollback copy kept)");
-                    let rollback_id = format!("{chat_id}.pre-chat2");
+                    let rollback_id = format!("{thread_id}.pre-chat2");
                     if matches!(self.inner.store.load_snapshot(&rollback_id), Ok(None)) {
                         let _ = self.inner.store.save_snapshot(&rollback_id, &bytes);
                     }
@@ -2365,16 +2369,16 @@ impl DocHost {
                                 .collect();
                         }
                     }
-                    SessionDoc::init(chat_id)?
+                    SessionDoc::init(thread_id)?
                 }
                 None => {
-                    let doc = SessionDoc::init(chat_id)?;
+                    let doc = SessionDoc::init(thread_id)?;
                     if let Ok(snapshot) = doc.export_snapshot() {
                         let _ = self.inner.store.save_snapshot_with_cursor(
-                            chat_id,
+                            thread_id,
                             &snapshot,
                             0,
-                            crate::chat2_host::CHAT2_DOC_EPOCH,
+                            crate::thread2_host::THREAD2_DOC_EPOCH,
                         );
                     }
                     doc
@@ -2389,29 +2393,29 @@ impl DocHost {
                         .map_err(|e| EngineError::Other(format!("snapshot import failed: {e}")))?;
                     SessionDoc::from_doc(raw)
                 }
-                None => SessionDoc::init(chat_id)?,
+                None => SessionDoc::init(thread_id)?,
             }
         };
         let mut parked_retirement: Option<(String, i64)> = None;
         if room_gen >= 2 {
-            for (_, bytes) in self.inner.store.pending_chat_updates(chat_id)? {
+            for (_, bytes) in self.inner.store.pending_thread_updates(thread_id)? {
                 doc.import(&bytes)
                     .map_err(|e| EngineError::Other(e.to_string()))?;
             }
-            let (received, _) = self.inner.store.pending_chat_inbox(chat_id)?;
+            let (received, _) = self.inner.store.pending_thread_inbox(thread_id)?;
             for bytes in received {
                 if let Err(err) = doc.import(&bytes) {
-                    tracing::warn!(chat = %chat_id, error = %err, "chat relay: couldn't replay a kept update");
+                    tracing::warn!(thread = %thread_id, error = %err, "thread relay: couldn't replay a kept update");
                 }
             }
-            let parked_key = crate::chat2_host::parked_inbox(chat_id);
-            let (parked, newest) = self.inner.store.pending_chat_inbox(&parked_key)?;
+            let parked_key = crate::thread2_host::parked_inbox(thread_id);
+            let (parked, newest) = self.inner.store.pending_thread_inbox(&parked_key)?;
             if !parked.is_empty() {
                 let mut waiting = false;
                 for bytes in &parked {
                     match doc.import(bytes) {
                         Ok(status) => waiting |= status.pending.is_some(),
-                        Err(err) => tracing::warn!(chat = %chat_id, error = %err, "chat relay: couldn't replay a parked update"),
+                        Err(err) => tracing::warn!(thread = %thread_id, error = %err, "thread relay: couldn't replay a parked update"),
                     }
                 }
                 if !waiting {
@@ -2421,11 +2425,11 @@ impl DocHost {
         }
         let doc = Arc::new(doc);
         let persistence = (room_gen >= 2 && !deferred_adoption).then(|| {
-            crate::chat_persistence::ChatPersistence::new(
+            crate::thread_persistence::ThreadPersistence::new(
                 &doc,
                 self.inner.store.clone(),
-                chat_id.to_string(),
-                chat2_cursor,
+                thread_id.to_string(),
+                thread2_cursor,
             )
         });
         if let Some((parked_key, newest)) = parked_retirement {
@@ -2434,10 +2438,10 @@ impl DocHost {
                     persistence.dirty(true);
                     persistence.flush_sync();
                     if persistence.is_clean() {
-                        self.inner.store.retire_chat_inbox(&parked_key, newest)?;
+                        self.inner.store.retire_thread_inbox(&parked_key, newest)?;
                     }
                 }
-                None => tracing::info!(chat = %chat_id, "parked updates replayed; kept until a chat2 save holds them"),
+                None => tracing::info!(thread = %thread_id, "parked updates replayed; kept until a chat2 save holds them"),
             }
         }
         let changed_persistence = persistence.clone();
@@ -2468,8 +2472,8 @@ impl DocHost {
         let (queue_tx, _) = watch::channel(initial_queue);
 
         doc.set_keep_read_cache(false);
-        let handle = Arc::new(ChatDocHandle {
-            chat_id: chat_id.to_string(),
+        let handle = Arc::new(ThreadDocHandle {
+            thread_id: thread_id.to_string(),
             device_id: self.inner.config.device_id.clone(),
             doc: doc.clone(),
             sync_kick: self.inner.sync_kick.clone(),
@@ -2496,7 +2500,7 @@ impl DocHost {
             room_gen,
             retired: AtomicBool::new(false),
             checkpointing: Arc::new(AtomicBool::new(false)),
-            chat2: Mutex::new(None),
+            thread2: Mutex::new(None),
             sync_started: AtomicBool::new(false),
             sync_requested: AtomicBool::new(false),
             sync_background: AtomicBool::new(false),
@@ -2509,7 +2513,7 @@ impl DocHost {
             sync_cancel: Mutex::new(CancellationToken::new()),
             writers: Arc::new(AtomicUsize::new(0)),
             persistence,
-            chat2_pending_local: Mutex::new(Vec::new()),
+            thread2_pending_local: Mutex::new(Vec::new()),
             relay_import_publish: Mutex::new(RelayImportPublishState::default()),
             publication_failed: AtomicBool::new(false),
             checkpoint_barrier: AtomicBool::new(
@@ -2518,13 +2522,13 @@ impl DocHost {
                     && self
                         .inner
                         .store
-                        .has_rejected_chat_updates(chat_id)
+                        .has_rejected_thread_updates(thread_id)
                         .unwrap_or(false),
             ),
             checkpoint_barrier_lock: Mutex::new(()),
             barrier_wake: Arc::new(tokio::sync::Notify::new()),
             checkpoint_too_large_vv: Mutex::new(None),
-            chat2_local_sub: Mutex::new(None),
+            thread2_local_sub: Mutex::new(None),
             relay: Mutex::new(None),
             reopen: Mutex::new(ReopenRefresh::default()),
             sync_caught_up_logged: AtomicBool::new(false),
@@ -2534,29 +2538,29 @@ impl DocHost {
 
         if self.inner.config.edge.is_some() {
             if room_gen >= 2 {
-                if !self.inner.store.chat_outbox_initialized(chat_id)? {
-                    match crate::chat2_host::publication_updates(doc.doc())
+                if !self.inner.store.thread_outbox_initialized(thread_id)? {
+                    match crate::thread2_host::publication_updates(doc.doc())
                         .map_err(EngineError::Other)?
                     {
-                        crate::chat2_host::CappedExport::Chunks(updates) => {
-                            self.inner.store.initialize_chat_outbox(chat_id, &updates)?;
+                        crate::thread2_host::CappedExport::Chunks(updates) => {
+                            self.inner.store.initialize_thread_outbox(thread_id, &updates)?;
                         }
-                        crate::chat2_host::CappedExport::NeedsCheckpoint { blob } => {
+                        crate::thread2_host::CappedExport::NeedsCheckpoint { blob } => {
                             tracing::warn!(
-                                chat = %chat_id,
+                                thread = %thread_id,
                                 bytes = blob.len(),
                                 "chat2: initial publication contains indivisible oversized op; scheduling checkpoint recovery"
                             );
                             self.inner
                                 .store
-                                .initialize_chat_outbox_rejected(chat_id, &blob)?;
+                                .initialize_thread_outbox_rejected(thread_id, &blob)?;
                             handle.note_checkpoint_barrier();
                         }
                     }
                 }
                 let weak_push = Arc::downgrade(&handle);
                 let publication_store = self.inner.store.clone();
-                let own_order = Mutex::new(crate::chat2_host::OwnOpsOrder::new(doc.doc()));
+                let own_order = Mutex::new(crate::thread2_host::OwnOpsOrder::new(doc.doc()));
                 let sub = doc
                     .doc()
                     .subscribe_local_update(Box::new(move |bytes: &Vec<u8>| {
@@ -2576,28 +2580,28 @@ impl DocHost {
                         }
                         true
                     }));
-                *lock(&handle.chat2_local_sub) = Some(sub);
+                *lock(&handle.thread2_local_sub) = Some(sub);
                 for command in &requeue_commands {
                     let _ = doc.queue_command(command);
                 }
             }
         }
-        lock(&self.inner.handles).insert(chat_id.to_string(), handle.clone());
+        lock(&self.inner.handles).insert(thread_id.to_string(), handle.clone());
         drop(opening);
         self.kick_sync();
-        self.spawn_worker(chat_task(self.clone(), Arc::downgrade(&handle), changed_rx));
+        self.spawn_worker(thread_task(self.clone(), Arc::downgrade(&handle), changed_rx));
         self.evict_over_budget();
         Ok(handle)
     }
 
-    pub fn enqueue_wakeup(&self, chat_id: &str) -> Result<(), EngineError> {
+    pub fn enqueue_wakeup(&self, thread_id: &str) -> Result<(), EngineError> {
         self.inner
             .store
-            .schedule_sync_job(chat_id, if chat_id == "*" { "reconcile" } else { "wake" })?;
+            .schedule_sync_job(thread_id, if thread_id == "*" { "reconcile" } else { "wake" })?;
         Ok(())
     }
 
-    pub fn activate_sync(&self, handle: &Arc<ChatDocHandle>) {
+    pub fn activate_sync(&self, handle: &Arc<ThreadDocHandle>) {
         handle.sync_background.store(false, Ordering::Release);
         if !handle.sync_started.load(Ordering::Acquire) {
             let _ = handle.sync_wait_since.compare_exchange(
@@ -2620,14 +2624,14 @@ impl DocHost {
 
     fn prepare_sync_admission(
         &self,
-        handle: &ChatDocHandle,
+        handle: &ThreadDocHandle,
         wake_version: Option<i64>,
     ) -> Result<Option<SyncAdmission>, EngineError> {
         if handle.room_gen >= 2 {
             return Ok(Some(SyncAdmission::Join));
         }
         let row = match self.workspace() {
-            Some(workspace) => workspace.chat(&handle.chat_id)?,
+            Some(workspace) => workspace.thread(&handle.thread_id)?,
             None => None,
         };
         match row {
@@ -2639,7 +2643,7 @@ impl DocHost {
                 if let Some(version) = wake_version {
                     self.inner
                         .store
-                        .complete_sync_job(&handle.chat_id, "wake", version)?;
+                        .complete_sync_job(&handle.thread_id, "wake", version)?;
                 }
                 handle.sync_requested.store(false, Ordering::Release);
                 Ok(None)
@@ -2650,14 +2654,14 @@ impl DocHost {
 
     fn prepare_stored_sync_admission(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         wake_version: Option<i64>,
     ) -> Result<Option<SyncAdmission>, EngineError> {
-        if self.inner.store.snapshot_epoch(chat_id)? >= crate::chat2_host::CHAT2_DOC_EPOCH {
+        if self.inner.store.snapshot_epoch(thread_id)? >= crate::thread2_host::THREAD2_DOC_EPOCH {
             return Ok(Some(SyncAdmission::Join));
         }
         let row = match self.workspace() {
-            Some(ws) => ws.chat(chat_id)?,
+            Some(ws) => ws.thread(thread_id)?,
             None => None,
         };
         match row {
@@ -2670,7 +2674,7 @@ impl DocHost {
                 if let Some(version) = wake_version {
                     self.inner
                         .store
-                        .complete_sync_job(chat_id, "wake", version)?;
+                        .complete_sync_job(thread_id, "wake", version)?;
                 }
                 Ok(None)
             }
@@ -2685,7 +2689,7 @@ impl DocHost {
         let mut socket_contention = pacific_sync::budget::shared().watch_socket_contention();
         self.spawn_worker(async move {
             use futures::{StreamExt, stream::FuturesUnordered};
-            let mut registry_chats: Option<watch::Receiver<Vec<pacific_proto::Chat>>> = None;
+            let mut registry_threads: Option<watch::Receiver<Vec<pacific_proto::Thread>>> = None;
             let mut registry_synced: Option<watch::Receiver<bool>> = None;
             let mut busy = true;
             let mut last_pass: Option<tokio::time::Instant> = None;
@@ -2718,12 +2722,12 @@ impl DocHost {
                             }
                         }
                         Ok(()) = socket_contention.changed() => {}
-                        Some(Ok(())) = changed(&mut registry_chats) => {}
+                        Some(Ok(())) = changed(&mut registry_threads) => {}
                         Some(Ok(())) = changed(&mut registry_synced) => {}
                         Some(result) = stopping.next(), if !stopping.is_empty() => {
                             match result {
                                 Ok(id) => { stopping_ids.remove(&id); }
-                                Err(error) => tracing::error!(%error, "chat sync teardown failed"),
+                                Err(error) => tracing::error!(%error, "thread sync teardown failed"),
                             }
                             busy = true;
                             continue;
@@ -2743,12 +2747,12 @@ impl DocHost {
                 #[cfg(test)]
                 host.inner.scheduler_passes.fetch_add(1, Ordering::Relaxed);
                 if let Some(ws) = host.workspace() {
-                    if registry_chats.is_none() {
-                        registry_chats = Some(ws.watch_chats());
+                    if registry_threads.is_none() {
+                        registry_threads = Some(ws.watch_threads());
                         registry_synced = Some(ws.watch_registry_synced());
                     }
                 }
-                for rx in [&mut registry_chats].into_iter().flatten() {
+                for rx in [&mut registry_threads].into_iter().flatten() {
                     rx.borrow_and_update();
                 }
                 for rx in [&mut registry_synced].into_iter().flatten() {
@@ -2768,7 +2772,7 @@ impl DocHost {
                         if let Ok(Some((version, cursor))) = progress
                         {
                             let mut ids: Vec<_> = ws
-                                .watch_chats()
+                                .watch_threads()
                                 .borrow()
                                 .iter()
                                 .filter(|c| {
@@ -2787,7 +2791,7 @@ impl DocHost {
                     if !handle.publication_failed.load(Ordering::Acquire) {
                         continue;
                     }
-                    let client_guard = lock(&handle.chat2);
+                    let client_guard = lock(&handle.thread2);
                     let relay_state = lock(&handle.relay).clone();
                     handle.flush_pending_local_with_client(
                         &host.inner.store,
@@ -2814,14 +2818,14 @@ impl DocHost {
                 let mut candidates: Vec<_> = handles.iter()
                     .filter(|h| h.sync_requested.load(Ordering::Acquire)
                         && !h.sync_started.load(Ordering::Acquire)
-                        && !stopping_ids.contains(&h.chat_id))
-                    .map(|h| (h.chat_id.clone(), Some(h.clone()))).collect();
+                        && !stopping_ids.contains(&h.thread_id))
+                    .map(|h| (h.thread_id.clone(), Some(h.clone()))).collect();
                 if disk_healthy {
                     for id in durable {
                         disk_cursor = id.clone();
-                        if candidates.iter().any(|(chat, _)| chat == &id)
+                        if candidates.iter().any(|(thread, _)| thread == &id)
                             || stopping_ids.contains(&id)
-                            || handles.iter().any(|h| h.chat_id == id && h.sync_started.load(Ordering::Acquire))
+                            || handles.iter().any(|h| h.thread_id == id && h.sync_started.load(Ordering::Acquire))
                         {
                             continue;
                         }
@@ -2832,8 +2836,8 @@ impl DocHost {
                     disk_cursor.clear();
                 }
                 if let Some((id, _)) = &handoff {
-                    if !candidates.iter().any(|(chat, _)| chat == id) {
-                        candidates.push((id.clone(), handles.iter().find(|h| &h.chat_id == id).cloned()));
+                    if !candidates.iter().any(|(thread, _)| thread == id) {
+                        candidates.push((id.clone(), handles.iter().find(|h| &h.thread_id == id).cloned()));
                     }
                 }
                 let mut waiting = Vec::new();
@@ -2841,7 +2845,7 @@ impl DocHost {
                     let wake_version = match host.inner.store.sync_job_version(&id, "wake") {
                         Ok(version) => version,
                         Err(error) => {
-                            tracing::warn!(chat = %id, %error, "sync admission deferred: wake read failed");
+                            tracing::warn!(thread = %id, %error, "sync admission deferred: wake read failed");
                             busy = true;
                             continue;
                         }
@@ -2854,18 +2858,18 @@ impl DocHost {
                         Ok(Some(_)) => waiting.push((id, handle, wake_version)),
                         Ok(None) => {},
                         Err(error) => {
-                            tracing::warn!(chat = %id, %error, "sync admission eligibility deferred");
+                            tracing::warn!(thread = %id, %error, "sync admission eligibility deferred");
                             busy = true;
                         }
                     }
                 }
-                if handoff.as_ref().is_some_and(|(id, _)| !waiting.iter().any(|(chat, _, _)| chat == id)) {
+                if handoff.as_ref().is_some_and(|(id, _)| !waiting.iter().any(|(thread, _, _)| thread == id)) {
                     handoff = None;
                 }
                 let mut unsettled = false;
                 for handle in &handles {
                     if !handle.sync_started.load(Ordering::Acquire)
-                        || stopping_ids.contains(&handle.chat_id)
+                        || stopping_ids.contains(&handle.thread_id)
                     {
                         continue;
                     }
@@ -2875,11 +2879,11 @@ impl DocHost {
                     let pending_wake = host
                         .inner
                         .store
-                        .sync_job_version(&handle.chat_id, "wake")
+                        .sync_job_version(&handle.thread_id, "wake")
                         .ok()
                         .flatten();
                     if let Some(version) = pending_wake.filter(|v| *v != captured) {
-                        if let Some(client) = lock(&handle.chat2).as_ref() {
+                        if let Some(client) = lock(&handle.thread2).as_ref() {
                             let ticket = client.request_catch_up();
                             handle.sync_wake_ticket.store(ticket, Ordering::Release);
                             handle.sync_wake_version.store(version, Ordering::Release);
@@ -2889,18 +2893,18 @@ impl DocHost {
                     }
                     let wake_read_complete = captured != 0
                         && pending_wake == Some(captured)
-                        && lock(&handle.chat2).as_ref().is_some_and(|c|
+                        && lock(&handle.thread2).as_ref().is_some_and(|c|
                             c.catch_up_completed(handle.sync_wake_ticket.load(Ordering::Acquire)));
                     if wake_read_complete && host.wakeup_is_durable(handle)
                     {
                         let _ =
                             host.inner
                                 .store
-                                .complete_sync_job(&handle.chat_id, "wake", captured);
+                                .complete_sync_job(&handle.thread_id, "wake", captured);
                     }
-                    let caught_up = lock(&handle.chat2).as_ref().is_some_and(|c| c.caught_up());
+                    let caught_up = lock(&handle.thread2).as_ref().is_some_and(|c| c.caught_up());
                     if caught_up && !handle.sync_caught_up_logged.swap(true, Ordering::AcqRel) {
-                        tracing::info!(chat = %handle.chat_id,
+                        tracing::info!(thread = %handle.thread_id,
                             elapsed_ms = now_ms() - handle.sync_last_started.load(Ordering::Acquire),
                             "chat2 client caught up");
                     }
@@ -2912,18 +2916,18 @@ impl DocHost {
                         && !host
                             .inner
                             .store
-                            .has_pending_chat_updates(&handle.chat_id)
+                            .has_pending_thread_updates(&handle.thread_id)
                             .unwrap_or(true);
                     if idle {
                         handle.sync_requested.store(false, Ordering::Release);
-                        stopping_ids.insert(handle.chat_id.clone());
+                        stopping_ids.insert(handle.thread_id.clone());
                         stopping.push(host.inner.tasks.spawn(host.stop_sync_owned(handle.clone())));
                     } else if !(caught_up && pending_wake.is_none() && handle.sync_protected()) {
                         unsettled = true;
                     }
                 }
                 let running = handles.iter().filter(|h|
-                    h.sync_started.load(Ordering::Acquire) || stopping_ids.contains(&h.chat_id)
+                    h.sync_started.load(Ordering::Acquire) || stopping_ids.contains(&h.thread_id)
                 ).count();
                 let available = ACTIVE_SYNC_CAP.saturating_sub(running);
                 let now = now_ms();
@@ -2969,9 +2973,9 @@ impl DocHost {
                         }
                         let protected = h.sync_protected();
                         let focus = h.last_focus.load(Ordering::Acquire);
-                        let caught_up = lock(&h.chat2).as_ref().is_some_and(|c| c.caught_up());
+                        let caught_up = lock(&h.thread2).as_ref().is_some_and(|c| c.caught_up());
                         if !contended && !caught_up { continue; }
-                        let pending = host.inner.store.has_pending_chat_updates(&h.chat_id).unwrap_or(true);
+                        let pending = host.inner.store.has_pending_thread_updates(&h.thread_id).unwrap_or(true);
                         let age = now - h.sync_last_started.load(Ordering::Acquire);
                         let service_complete = (caught_up && age >= SYNC_QUANTUM_MS) || age >= SYNC_CATCH_UP_QUANTUM_MS;
                         let eligible = if !protected {
@@ -2987,14 +2991,14 @@ impl DocHost {
                         }
                     }
                     victims.sort_by_key(|(protected, writer, focus, started, h, _, _)|
-                        (*protected, *writer, *focus, *started, h.chat_id.clone()));
+                        (*protected, *writer, *focus, *started, h.thread_id.clone()));
                     if let Some((protected, _, _, _, handle, caught_up, pending)) = victims.into_iter().next() {
                         let unfinished = protected || !caught_up || pending
-                            || host.inner.store.sync_job_version(&handle.chat_id, "wake").map_or(true, |v| v.is_some());
+                            || host.inner.store.sync_job_version(&handle.thread_id, "wake").map_or(true, |v| v.is_some());
                         handle.sync_requested.store(unfinished, Ordering::Release);
                         handle.sync_wait_since.store(now, Ordering::Release);
                         handoff = winner.map(|id| (id, fair));
-                        stopping_ids.insert(handle.chat_id.clone());
+                        stopping_ids.insert(handle.thread_id.clone());
                         stopping.push(host.inner.tasks.spawn(host.stop_sync_owned(handle)));
                     }
                 }
@@ -3013,7 +3017,7 @@ impl DocHost {
                             if focus > h.sync_focus_served.load(Ordering::Acquire) { focus } else { 0 }
                         });
                         (
-                            handoff.as_ref().map(|(chat, _)| chat) != Some(id),
+                            handoff.as_ref().map(|(thread, _)| thread) != Some(id),
                             if turn % 4 == 0 { protected } else { !protected },
                             std::cmp::Reverse(if turn % 4 == 0 { 0 } else { focus }),
                             h.as_ref().map_or(0, |h| h.sync_last_started.load(Ordering::Acquire)),
@@ -3030,7 +3034,7 @@ impl DocHost {
                                 h
                             }
                             Err(error) => {
-                                tracing::warn!(chat = %id, %error, "durable sync work deferred");
+                                tracing::warn!(thread = %id, %error, "durable sync work deferred");
                                 busy = true;
                                 continue;
                             }
@@ -3040,7 +3044,7 @@ impl DocHost {
                         Ok(Some(action)) => action,
                         Ok(None) => continue,
                         Err(error) => {
-                            tracing::warn!(chat = %id, %error, "sync admission recheck failed");
+                            tracing::warn!(thread = %id, %error, "sync admission recheck failed");
                             busy = true;
                             continue;
                         }
@@ -3049,8 +3053,8 @@ impl DocHost {
                         continue;
                     }
                     admitted += 1;
-                    let fair_turn = handoff.as_ref().is_some_and(|(chat, fair)| chat == &id && *fair);
-                    if handoff.as_ref().is_some_and(|(chat, _)| chat == &id) {
+                    let fair_turn = handoff.as_ref().is_some_and(|(thread, fair)| thread == &id && *fair);
+                    if handoff.as_ref().is_some_and(|(thread, _)| thread == &id) {
                         handoff = None;
                     }
                     handle.sync_wait_since.store(0, Ordering::Release);
@@ -3065,10 +3069,10 @@ impl DocHost {
                     match action {
                         SyncAdmission::Join => {
                             let cursor = handle.persistence.as_ref().map_or(0, |p| p.cursor());
-                            host.spawn_chat2_join(edge.clone(), &handle, cursor);
+                            host.spawn_thread2_join(edge.clone(), &handle, cursor);
                         }
                         SyncAdmission::Seed => {
-                            host.spawn_chat2_seed_when_quiet(edge.clone(), &handle.chat_id, &handle);
+                            host.spawn_thread2_seed_when_quiet(edge.clone(), &handle.thread_id, &handle);
                         }
                     }
                 }
@@ -3086,31 +3090,31 @@ impl DocHost {
 
     fn stop_sync_owned(
         &self,
-        handle: Arc<ChatDocHandle>,
+        handle: Arc<ThreadDocHandle>,
     ) -> impl std::future::Future<Output = String> + Send + 'static {
         let host = self.clone();
         async move {
             host.stop_sync(&handle).await;
-            handle.chat_id.clone()
+            handle.thread_id.clone()
         }
     }
 
-    async fn stop_sync(&self, handle: &ChatDocHandle) {
+    async fn stop_sync(&self, handle: &ThreadDocHandle) {
         lock(&handle.sync_cancel).cancel();
-        let client = lock(&handle.chat2).take();
+        let client = lock(&handle.thread2).take();
         if let Some(client) = client {
             client.shutdown().await;
         }
         handle.sync_started.store(false, Ordering::Release);
     }
 
-    fn wakeup_is_durable(&self, handle: &ChatDocHandle) -> bool {
+    fn wakeup_is_durable(&self, handle: &ThreadDocHandle) -> bool {
         #[cfg(test)]
         self.inner.wake_checks.fetch_add(1, Ordering::Relaxed);
         if handle.publication_failed.load(Ordering::Acquire) {
             return false;
         }
-        if self.is_host(&handle.chat_id) {
+        if self.is_host(&handle.thread_id) {
             let Ok(commands) = handle.doc.read_commands() else {
                 return false;
             };
@@ -3144,7 +3148,7 @@ impl DocHost {
         });
     }
 
-    fn spawn_chat2_join(&self, edge: EdgeConfig, handle: &Arc<ChatDocHandle>, cursor: u64) {
+    fn spawn_thread2_join(&self, edge: EdgeConfig, handle: &Arc<ThreadDocHandle>, cursor: u64) {
         let cancel = CancellationToken::new();
         *lock(&handle.sync_cancel) = cancel.clone();
         let priority = if handle.sync_background.load(Ordering::Acquire) {
@@ -3152,7 +3156,7 @@ impl DocHost {
         } else {
             pacific_sync::budget::Priority::Interactive
         };
-        let chat = handle.chat_id.clone();
+        let thread = handle.thread_id.clone();
         let doc = handle.doc.clone();
         let store = self.inner.store.clone();
         let http = self.inner.http.clone();
@@ -3161,20 +3165,20 @@ impl DocHost {
         let host = self.clone();
         let mut token_changes = edge.token_changes();
         self.spawn_sync_worker(cancel.clone(), async move {
-            let sink = Arc::new(crate::chat2_host::EngineChatSink::for_handle(
+            let sink = Arc::new(crate::thread2_host::EngineThreadSink::for_handle(
                 &doc,
                 store,
-                chat.clone(),
+                thread.clone(),
                 weak.clone(),
             ));
             drop(doc);
-            let fetcher = Arc::new(crate::chat2_host::EdgeCheckpointFetcher::new(
+            let fetcher = Arc::new(crate::thread2_host::EdgeCheckpointFetcher::new(
                 http,
                 edge.clone(),
-                chat.clone(),
+                thread.clone(),
             ).with_priority(priority));
-            let remote_host = host.remote_host_for(&chat);
-            let url = edge.room_url_with_host(format!("/chat2/{chat}/ws"), remote_host.clone());
+            let remote_host = host.remote_host_for(&thread);
+            let url = edge.room_url_with_host(format!("/chat2/{thread}/ws"), remote_host.clone());
             let relay_state = relay::relay_layer_enabled()
                 .then(|| host.relay_state_for(&weak, &device, sink.clone()))
                 .flatten();
@@ -3186,15 +3190,15 @@ impl DocHost {
                 if weak.upgrade().is_none() {
                     return;
                 }
-                let transport = Arc::new(crate::chat2_host::EdgeChatTransport::new(
+                let transport = Arc::new(crate::thread2_host::EdgeThreadTransport::new(
                     host.inner.http.clone(),
                     edge.clone(),
-                    chat.clone(),
+                    thread.clone(),
                     device.clone(),
                 ).with_host_device(remote_host.clone()).with_priority(priority).with_relay(relay.is_some()));
                 let dial = tokio::time::timeout(
                     std::time::Duration::from_secs(60),
-                    pacific_sync::ChatClient::connect_via_relay(
+                    pacific_sync::ThreadClient::connect_via_relay(
                         url.clone(),
                         sink.clone(),
                         fetcher.clone(),
@@ -3216,7 +3220,7 @@ impl DocHost {
                         let mut events = client.events();
                         let mut lifecycle_events = client.events();
                         {
-                            let mut client_slot = lock(&handle.chat2);
+                            let mut client_slot = lock(&handle.thread2);
                             if host.inner.edge_disconnected.load(Ordering::Acquire) || cancel.is_cancelled() { return; }
                             *client_slot = Some(client);
                             let client_ref = client_slot.as_ref().unwrap();
@@ -3239,7 +3243,7 @@ impl DocHost {
                                 }
                             }
                         }
-                        tracing::info!(chat = %chat, "chat2 client admitted (catch-up pending)");
+                        tracing::info!(thread = %thread, "chat2 client admitted (catch-up pending)");
                         match relay_state.clone() {
                             Some(state) => host.spawn_relay_maintenance(&handle, state, cancel.clone()),
                             None => host.spawn_rollback_heal(&handle, cancel.clone()),
@@ -3284,35 +3288,35 @@ impl DocHost {
                                 {
                                     continue;
                                 }
-                                let known = lock(&handle.chat2).as_ref().is_some_and(|c| c.stats().server_known);
+                                let known = lock(&handle.thread2).as_ref().is_some_and(|c| c.stats().server_known);
                                 if !known {
                                     continue;
                                 }
                                 if !checkpoint_host
                                     .inner
                                     .store
-                                    .has_rejected_chat_updates(&handle.chat_id)
+                                    .has_rejected_thread_updates(&handle.thread_id)
                                     .unwrap_or(false)
                                 {
                                     handle.release_checkpoint_barrier(&checkpoint_host.inner.store);
                                     continue;
                                 }
                                 if checkpoint_host.can_post_checkpoint(&handle, "durable-rejection") {
-                                    checkpoint_host.spawn_chat2_checkpoint(&handle, "durable-rejection");
+                                    checkpoint_host.spawn_thread2_checkpoint(&handle, "durable-rejection");
                                 } else {
                                     checkpoint_host.poll_host_checkpoint_for_rejection(&handle).await;
                                 }
                             }
                         });
 
-                        if host.is_host(&chat) {
+                        if host.is_host(&thread) {
                             let host = host.clone();
                             let weak = weak.clone();
                             host.clone().spawn_sync_worker(cancel.clone(), async move {
                                 for _ in 0..40u32 {
                                     tokio::time::sleep(std::time::Duration::from_secs(3)).await;
                                     let Some(handle) = weak.upgrade() else { return };
-                                    let known = lock(&handle.chat2)
+                                    let known = lock(&handle.thread2)
                                         .as_ref()
                                         .is_some_and(|c| c.stats().server_known);
                                     if known {
@@ -3320,7 +3324,7 @@ impl DocHost {
                                     }
                                 }
                                 let Some(handle) = weak.upgrade() else { return };
-                                let no_checkpoint = lock(&handle.chat2)
+                                let no_checkpoint = lock(&handle.thread2)
                                     .as_ref()
                                     .is_some_and(|c| c.stats().server_known && c.stats().checkpoint_size == 0);
                                 let has_content = handle
@@ -3329,34 +3333,34 @@ impl DocHost {
                                     .map(|e| !e.is_empty())
                                     .unwrap_or(false);
                                 let relayed = lock(&handle.relay).is_some()
-                                    && host.workspace().and_then(|ws| ws.chat(&handle.chat_id).ok().flatten())
-                                        .is_some_and(|chat| chat.room_gen.unwrap_or(1) >= pacific_proto::relay_gen::RELAY_ROOM_GEN);
+                                    && host.workspace().and_then(|ws| ws.thread(&handle.thread_id).ok().flatten())
+                                        .is_some_and(|thread| thread.room_gen.unwrap_or(1) >= pacific_proto::relay_gen::RELAY_ROOM_GEN);
                                 if no_checkpoint && has_content && !relayed {
-                                    tracing::info!(chat = %handle.chat_id,
+                                    tracing::info!(thread = %handle.thread_id,
                                         "chat2 room has rows but no checkpoint; posting bootstrap checkpoint");
-                                    host.spawn_chat2_checkpoint(&handle, "bootstrap");
+                                    host.spawn_thread2_checkpoint(&handle, "bootstrap");
                                 }
                             });
                         }
                         {
                             let host = host.clone();
                             let weak = weak.clone();
-                            let chat = chat.clone();
-                            let is_host = host.is_host(&chat);
+                            let thread = thread.clone();
+                            let is_host = host.is_host(&thread);
                             host.clone().spawn_sync_worker(cancel.clone(), async move {
-                                use pacific_sync::chat_client::ChatEvent;
+                                use pacific_sync::thread_client::ThreadEvent;
                                 loop {
                                     match events.recv().await {
-                                        Ok(ChatEvent::ServerReset) if is_host => {
+                                        Ok(ThreadEvent::ServerReset) if is_host => {
                                             let Some(handle) = weak.upgrade() else { return };
-                                            tracing::warn!(chat = %chat, "chat2 room reset; posting seed checkpoint");
-                                            host.spawn_chat2_checkpoint(&handle, "server-reset");
+                                            tracing::warn!(thread = %thread, "chat2 room reset; posting seed checkpoint");
+                                            host.spawn_thread2_checkpoint(&handle, "server-reset");
                                         }
-                                        Ok(ChatEvent::PushRejected) => {
+                                        Ok(ThreadEvent::PushRejected) => {
                                             let Some(handle) = weak.upgrade() else { return };
                                             if host.can_post_checkpoint(&handle, "push-rejected") {
-                                                tracing::warn!(chat = %chat, "chat2 push rejected; compensating via checkpoint");
-                                                host.spawn_chat2_checkpoint(&handle, "push-rejected");
+                                                tracing::warn!(thread = %thread, "chat2 push rejected; compensating via checkpoint");
+                                                host.spawn_thread2_checkpoint(&handle, "push-rejected");
                                             }
                                         }
                                         Ok(_) => {}
@@ -3379,9 +3383,9 @@ impl DocHost {
                                 _ = crate::workspace_host::token_changed(&mut token_changes) => {
                                     if matches!(edge.bearer().await, Err(pacific_rpc::TokenError::SignedOut)) {
                                         if let Some(handle) = weak.upgrade() {
-                                            lock(&handle.chat2).take();
+                                            lock(&handle.thread2).take();
                                         }
-                                        tracing::info!(chat = %chat,
+                                        tracing::info!(thread = %thread,
                                             "chat2 credentials removed; leaving room");
                                         return;
                                     }
@@ -3390,12 +3394,12 @@ impl DocHost {
                         }
                     }
                     Ok(Err(err)) => {
-                        tracing::warn!(chat = %chat, error = %err,
+                        tracing::warn!(thread = %thread, error = %err,
                             backoff_ms = backoff.as_millis() as u64,
                             "chat2 join failed; retrying");
                     }
                     Err(_) => {
-                        tracing::warn!(chat = %chat,
+                        tracing::warn!(thread = %thread,
                             backoff_ms = backoff.as_millis() as u64,
                             "chat2 join timed out; retrying");
                     }
@@ -3419,19 +3423,19 @@ impl DocHost {
         });
     }
 
-    fn spawn_chat2_seed_when_quiet(
+    fn spawn_thread2_seed_when_quiet(
         &self,
         edge: EdgeConfig,
-        chat_id: &str,
-        handle: &Arc<ChatDocHandle>,
+        thread_id: &str,
+        handle: &Arc<ThreadDocHandle>,
     ) {
         const TICK: std::time::Duration = std::time::Duration::from_millis(500);
         const QUIET_TICKS: u32 = 4;
-        if !lock(&self.inner.seed_waiting).insert(chat_id.to_string()) {
+        if !lock(&self.inner.seed_waiting).insert(thread_id.to_string()) {
             return;
         }
         let host = self.clone();
-        let chat = chat_id.to_string();
+        let thread = thread_id.to_string();
         let weak = Arc::downgrade(handle);
         self.spawn_worker(async move {
             async {
@@ -3449,7 +3453,7 @@ impl DocHost {
                         if quiet >= QUIET_TICKS {
                             let doc = handle.doc.clone();
                             drop(handle);
-                            host.spawn_chat2_seed(edge, &chat, doc);
+                            host.spawn_thread2_seed(edge, &thread, doc);
                             return;
                         }
                     } else {
@@ -3459,38 +3463,38 @@ impl DocHost {
                 }
             }
             .await;
-            lock(&host.inner.seed_waiting).remove(&chat);
+            lock(&host.inner.seed_waiting).remove(&thread);
         });
     }
 
-    fn spawn_chat2_seed(&self, edge: EdgeConfig, chat_id: &str, doc: Arc<SessionDoc>) {
+    fn spawn_thread2_seed(&self, edge: EdgeConfig, thread_id: &str, doc: Arc<SessionDoc>) {
         {
             let mut seeding = lock(&self.inner.seeding);
-            if !seeding.insert(chat_id.to_string()) {
+            if !seeding.insert(thread_id.to_string()) {
                 return;
             }
         }
         let host = self.clone();
-        let chat = chat_id.to_string();
+        let thread = thread_id.to_string();
         self.spawn_worker(async move {
-            let outcome = host.seed_chat2(&edge, &chat, doc).await;
-            lock(&host.inner.seeding).remove(&chat);
+            let outcome = host.seed_thread2(&edge, &thread, doc).await;
+            lock(&host.inner.seeding).remove(&thread);
             match outcome {
                 Ok(()) => {
-                    tracing::info!(chat = %chat, "chat2 seeded; registry flipped to roomGen 2");
+                    tracing::info!(thread = %thread, "chat2 seeded; registry flipped to roomGen 2");
                 }
                 Err(err) => {
-                    tracing::warn!(chat = %chat, error = %err,
-                        "chat2 seed failed; chat stays on s2 (retries next open)");
+                    tracing::warn!(thread = %thread, error = %err,
+                        "chat2 seed failed; thread stays on s2 (retries next open)");
                 }
             }
         });
     }
 
-    async fn seed_chat2(
+    async fn seed_thread2(
         &self,
         edge: &EdgeConfig,
-        chat_id: &str,
+        thread_id: &str,
         doc: Arc<SessionDoc>,
     ) -> Result<(), String> {
         use base64::Engine as _;
@@ -3498,7 +3502,7 @@ impl DocHost {
         let rebuilt = pacific_doc::rebuild::rebuild_thin_doc(&doc).map_err(|e| e.to_string())?;
         drop(doc);
         if !rebuilt.sidecar.is_empty() {
-            tracing::info!(chat = %chat_id, payloads = rebuilt.sidecar.len(),
+            tracing::info!(thread = %thread_id, payloads = rebuilt.sidecar.len(),
                 "chat2 seed: sidecar parked; outputs stay local");
         }
         let snapshot = rebuilt.doc.export_snapshot().map_err(|e| e.to_string())?;
@@ -3507,7 +3511,7 @@ impl DocHost {
         let url = format!(
             "{}/chat2/{}/checkpoint?seqCovered=0",
             edge.url.trim_end_matches('/'),
-            chat_id
+            thread_id
         );
         let _permit = pacific_sync::budget::shared()
             .http(pacific_sync::budget::Priority::Background)
@@ -3531,39 +3535,39 @@ impl DocHost {
         }
         {
             let handles = lock(&self.inner.handles);
-            if let Some(handle) = handles.get(chat_id) {
+            if let Some(handle) = handles.get(thread_id) {
                 if self.seed_blocked(handle) {
-                    return Err("chat became active mid-seed; aborted before flip".into());
+                    return Err("thread became active mid-seed; aborted before flip".into());
                 }
                 if handle.doc.doc().oplog_vv().encode() != vv_at_rebuild {
                     return Err("doc advanced mid-seed; aborted before flip".into());
                 }
             }
         }
-        let rollback_id = format!("{chat_id}.pre-chat2");
+        let rollback_id = format!("{thread_id}.pre-chat2");
         if matches!(self.inner.store.load_snapshot(&rollback_id), Ok(None))
-            && let Ok(Some(old)) = self.inner.store.load_snapshot(chat_id)
+            && let Ok(Some(old)) = self.inner.store.load_snapshot(thread_id)
         {
             let _ = self.inner.store.save_snapshot(&rollback_id, &old);
         }
         self.inner
             .store
-            .save_snapshot_with_cursor(chat_id, &snapshot, 0, crate::chat2_host::CHAT2_DOC_EPOCH)
+            .save_snapshot_with_cursor(thread_id, &snapshot, 0, crate::thread2_host::THREAD2_DOC_EPOCH)
             .map_err(|e| e.to_string())?;
         let flipped = self
             .workspace()
             .ok_or("no workspace host")?
-            .set_chat_room_gen(chat_id, 2)
+            .set_thread_room_gen(thread_id, 2)
             .map_err(|e| e.to_string())?;
         if !flipped {
-            return Err("chat row vanished during seed".into());
+            return Err("thread row vanished during seed".into());
         }
         let dropped = {
             let mut handles = lock(&self.inner.handles);
-            if let Some(handle) = handles.get(chat_id) {
+            if let Some(handle) = handles.get(thread_id) {
                 handle.retired.store(true, Ordering::Relaxed);
                 if Arc::strong_count(&handle.doc) == 1 {
-                    handles.remove(chat_id);
+                    handles.remove(thread_id);
                     true
                 } else {
                     false
@@ -3572,7 +3576,7 @@ impl DocHost {
                 false
             }
         };
-        tracing::info!(chat = %chat_id, handle_dropped = dropped, "chat2 seed complete");
+        tracing::info!(thread = %thread_id, handle_dropped = dropped, "chat2 seed complete");
         Ok(())
     }
 
@@ -3581,24 +3585,24 @@ impl DocHost {
         self.spawn_worker(async move {
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
             let Some(ws) = host.workspace() else { return };
-            let chats: Vec<pacific_proto::Chat> = ws.watch_chats().borrow().clone();
-            for chat in chats {
-                if chat.device_id != host.inner.config.device_id {
+            let threads: Vec<pacific_proto::Thread> = ws.watch_threads().borrow().clone();
+            for thread in threads {
+                if thread.device_id != host.inner.config.device_id {
                     continue;
                 }
-                if chat.room_gen.unwrap_or(1) < 2 {
+                if thread.room_gen.unwrap_or(1) < 2 {
                     continue;
                 }
-                let journal = journals_dir.join(format!("{}.jsonl", chat.id));
+                let journal = journals_dir.join(format!("{}.jsonl", thread.id));
                 let journaled = std::fs::metadata(&journal)
                     .map(|m| m.len() > 0)
                     .unwrap_or(false);
                 if !journaled {
                     continue;
                 }
-                if let Err(err) = host.salvage_chat_transcript(&chat.id).await {
-                    let _ = host.inner.store.schedule_sync_job(&chat.id, "recovery");
-                    tracing::warn!(chat = %chat.id, error = %err, "transcript salvage failed");
+                if let Err(err) = host.salvage_thread_transcript(&thread.id).await {
+                    let _ = host.inner.store.schedule_sync_job(&thread.id, "recovery");
+                    tracing::warn!(thread = %thread.id, error = %err, "transcript salvage failed");
                 }
             }
             let mut after = String::new();
@@ -3624,43 +3628,43 @@ impl DocHost {
                     .store
                     .pending_sync_jobs("recovery", &after, 1)
                     .unwrap_or_default();
-                let Some(chat) = jobs.into_iter().next() else {
+                let Some(thread) = jobs.into_iter().next() else {
                     after.clear();
                     continue;
                 };
-                after = chat.clone();
+                after = thread.clone();
                 let version = host
                     .inner
                     .store
-                    .sync_job_version(&chat, "recovery")
+                    .sync_job_version(&thread, "recovery")
                     .ok()
                     .flatten();
-                if host.salvage_chat_transcript(&chat).await.is_ok() {
+                if host.salvage_thread_transcript(&thread).await.is_ok() {
                     if let Some(version) = version {
                         let _ = host
                             .inner
                             .store
-                            .complete_sync_job(&chat, "recovery", version);
+                            .complete_sync_job(&thread, "recovery", version);
                     }
                 }
             }
         });
     }
 
-    async fn salvage_chat_transcript(&self, chat_id: &str) -> Result<(), String> {
+    async fn salvage_thread_transcript(&self, thread_id: &str) -> Result<(), String> {
         let stored = self
             .inner
             .store
-            .load_snapshot_with_cursor(chat_id)
+            .load_snapshot_with_cursor(thread_id)
             .map_err(|e| e.to_string())?;
         if let Some((bytes, _, epoch)) = &stored {
-            if *epoch >= crate::chat2_host::CHAT2_DOC_EPOCH || self.inner.config.edge.is_none() {
+            if *epoch >= crate::thread2_host::THREAD2_DOC_EPOCH || self.inner.config.edge.is_none() {
                 let raw = loro::LoroDoc::new();
                 raw.import(bytes).map_err(|e| e.to_string())?;
                 for (_, update) in self
                     .inner
                     .store
-                    .pending_chat_updates(chat_id)
+                    .pending_thread_updates(thread_id)
                     .map_err(|e| e.to_string())?
                 {
                     raw.import(&update).map_err(|e| e.to_string())?;
@@ -3674,7 +3678,7 @@ impl DocHost {
                 }
             }
         }
-        let rollback_id = format!("{chat_id}.pre-chat2");
+        let rollback_id = format!("{thread_id}.pre-chat2");
         let source = self
             .inner
             .store
@@ -3682,7 +3686,7 @@ impl DocHost {
             .map_err(|e| e.to_string())?
             .or_else(|| {
                 stored
-                    .filter(|(_, _, epoch)| *epoch < crate::chat2_host::CHAT2_DOC_EPOCH)
+                    .filter(|(_, _, epoch)| *epoch < crate::thread2_host::THREAD2_DOC_EPOCH)
                     .map(|(bytes, _, _)| bytes)
             });
         let Some(bytes) = source else { return Ok(()) };
@@ -3694,11 +3698,11 @@ impl DocHost {
         if entries.is_empty() {
             return Ok(());
         }
-        let handle = self.open(chat_id).map_err(|e| e.to_string())?;
+        let handle = self.open(thread_id).map_err(|e| e.to_string())?;
         if self.inner.config.edge.is_some() {
             tokio::time::timeout(std::time::Duration::from_secs(90), async {
                 loop {
-                    if lock(&handle.chat2).as_ref().is_some_and(|c| c.caught_up()) {
+                    if lock(&handle.thread2).as_ref().is_some_and(|c| c.caught_up()) {
                         break;
                     }
                     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
@@ -3735,26 +3739,26 @@ impl DocHost {
                 .push_message(entry)
                 .map_err(|e| e.to_string())?;
         }
-        tracing::info!(chat = %chat_id, entries = entries.len(),
+        tracing::info!(thread = %thread_id, entries = entries.len(),
             "transcript salvaged into chat2 lineage");
         Ok(())
     }
 
-    async fn chat2_maintenance(&self, handle: &Arc<ChatDocHandle>) {
+    async fn thread2_maintenance(&self, handle: &Arc<ThreadDocHandle>) {
         if handle.retired.load(Ordering::Relaxed) {
             return;
         }
         if lock(&handle.relay).as_ref().is_some_and(|state| state.relaying()) {
             return;
         }
-        let stats = match &*lock(&handle.chat2) {
+        let stats = match &*lock(&handle.thread2) {
             Some(client) => client.stats(),
             None => return,
         };
         let Some(edge) = self.inner.config.edge.clone() else {
             return;
         };
-        let chat_id = handle.chat_id.clone();
+        let thread_id = handle.thread_id.clone();
         let doc = handle.doc.clone();
         let body = tokio::task::spawn_blocking(move || {
             let tail =
@@ -3767,7 +3771,7 @@ impl DocHost {
         if let Some(body) = body {
             let http = self.inner.http.clone();
             let edge_tail = edge.clone();
-            let chat = chat_id.clone();
+            let thread = thread_id.clone();
             self.spawn_worker(async move {
                 let Ok(bearer) = edge_tail.bearer().await else {
                     return;
@@ -3775,7 +3779,7 @@ impl DocHost {
                 let url = format!(
                     "{}/chat2/{}/tail",
                     edge_tail.url.trim_end_matches('/'),
-                    chat
+                    thread
                 );
                 let Ok(_permit) = pacific_sync::budget::shared()
                     .http(pacific_sync::budget::Priority::Background)
@@ -3799,23 +3803,23 @@ impl DocHost {
         if !threshold_checkpoint_due(stats.row_bytes, stats.row_count, snapshot as u64) {
             return;
         }
-        self.spawn_chat2_checkpoint(handle, "threshold");
+        self.spawn_thread2_checkpoint(handle, "threshold");
     }
 
-    fn can_post_checkpoint(&self, handle: &ChatDocHandle, reason: &str) -> bool {
+    fn can_post_checkpoint(&self, handle: &ThreadDocHandle, reason: &str) -> bool {
         if let Some(workspace) = self.workspace()
-            && let Ok(Some(chat)) = workspace.chat(&handle.chat_id)
+            && let Ok(Some(thread)) = workspace.thread(&handle.thread_id)
         {
             return relay::posts_checkpoint(
                 reason,
-                chat.room_gen.unwrap_or(1),
-                workspace.is_host(&handle.chat_id),
+                thread.room_gen.unwrap_or(1),
+                workspace.is_host(&handle.thread_id),
             );
         }
         true
     }
 
-    async fn poll_host_checkpoint_for_rejection(&self, handle: &Arc<ChatDocHandle>) {
+    async fn poll_host_checkpoint_for_rejection(&self, handle: &Arc<ThreadDocHandle>) {
         if self.inner.edge_disconnected.load(Ordering::Acquire) {
             return;
         }
@@ -3825,16 +3829,16 @@ impl DocHost {
         if let Some(state) = lock(&handle.relay).clone() {
             state.publish_oversized_local(&[]);
         }
-        let after = lock(&handle.chat2)
+        let after = lock(&handle.thread2)
             .as_ref()
             .map_or(0, |client| client.stats().head_seq);
         let Ok(bearer) = edge.bearer().await else {
             return;
         };
-        let Some(frontier) = crate::chat2_checkpoint::fetch_chat2_checkpoint_frontier(
+        let Some(frontier) = crate::thread2_checkpoint::fetch_thread2_checkpoint_frontier(
             &self.inner.http,
             &edge.url,
-            &handle.chat_id,
+            &handle.thread_id,
             &bearer,
             after,
         )
@@ -3849,7 +3853,7 @@ impl DocHost {
         }
     }
 
-    fn spawn_chat2_checkpoint(&self, handle: &Arc<ChatDocHandle>, reason: &'static str) {
+    fn spawn_thread2_checkpoint(&self, handle: &Arc<ThreadDocHandle>, reason: &'static str) {
         if self.inner.edge_disconnected.load(Ordering::Acquire) {
             return;
         }
@@ -3867,12 +3871,12 @@ impl DocHost {
         let relay_state = lock(&handle.relay).clone();
         let relay_era = reason.starts_with("relay-")
             || relay_state.as_ref().is_some_and(|state| state.relaying());
-        let (stats, client_caught_up) = match &*lock(&handle.chat2) {
+        let (stats, client_caught_up) = match &*lock(&handle.thread2) {
             Some(client) => (client.stats(), client.caught_up()),
             None if relay_era => (Default::default(), false),
             None => return,
         };
-        let chat_id = handle.chat_id.clone();
+        let thread_id = handle.thread_id.clone();
         if relay_era
             && let Some(state) = &relay_state
         {
@@ -3907,17 +3911,17 @@ impl DocHost {
                 && let Some(version) = state.heal_claim()
                 && let Ok(bearer) = edge.bearer().await
             {
-                let answer = crate::chat2_checkpoint::post_heal_claim(&http, &edge.url, &chat_id, &bearer, &version.encode()).await;
+                let answer = crate::thread2_checkpoint::post_heal_claim(&http, &edge.url, &thread_id, &bearer, &version.encode()).await;
                 state.heal_claim_answered(answer, mode_epoch);
-                if answer == crate::chat2_checkpoint::HealClaim::Healed {
-                    tracing::info!(chat = %chat_id, "chat2 heal: the room's checkpoint already covers it; nothing sent");
+                if answer == crate::thread2_checkpoint::HealClaim::Healed {
+                    tracing::info!(thread = %thread_id, "chat2 heal: the room's checkpoint already covers it; nothing sent");
                     return;
                 }
             }
             let store = publication_store.clone();
-            let chat = chat_id.clone();
+            let thread = thread_id.clone();
             let prepared = tokio::task::spawn_blocking(move || {
-                let rejected = store.rejected_chat_updates(&chat).unwrap_or_default();
+                let rejected = store.rejected_thread_updates(&thread).unwrap_or_default();
                 let snapshot = snapshot_doc.export_snapshot().ok()?;
                 let frontier = loro::LoroDoc::decode_import_blob_meta(&snapshot, true).ok()?.partial_end_vv.encode();
                 let vv = loro::VersionVector::decode(&frontier).ok()?;
@@ -3931,7 +3935,7 @@ impl DocHost {
                 return;
             };
             if !checkpoint_fits(snapshot.len()) {
-                tracing::warn!(chat = %chat_id, bytes = snapshot.len(), reason, "chat2 checkpoint too big for the room; not sent");
+                tracing::warn!(thread = %thread_id, bytes = snapshot.len(), reason, "chat2 checkpoint too big for the room; not sent");
                 if let Some(handle) = weak_note.upgrade()
                     && let Ok(version) = loro::VersionVector::decode(&frontier)
                 {
@@ -3970,10 +3974,10 @@ impl DocHost {
             };
             let size = snapshot.len() as u64;
             let frontier_sent = frontier.clone();
-            let parts = chat2_checkpoint_parts(snapshot.len());
-            match post_chat2_checkpoint(&http, &edge.url, &chat_id, &bearer, seq_covered, &frontier, &commit_flags, snapshot).await {
+            let parts = thread2_checkpoint_parts(snapshot.len());
+            match post_thread2_checkpoint(&http, &edge.url, &thread_id, &bearer, seq_covered, &frontier, &commit_flags, snapshot).await {
                 Ok(()) => {
-                    tracing::info!(chat = %chat_id, seq_covered, reason, size, parts, "chat2 checkpoint posted");
+                    tracing::info!(thread = %thread_id, seq_covered, reason, size, parts, "chat2 checkpoint posted");
                     if let Some(handle) = weak_note.upgrade() {
                         handle.clear_checkpoint_too_large();
                     }
@@ -3983,7 +3987,7 @@ impl DocHost {
                         state.checkpoint_landed(version, reason, mode_epoch);
                     }
                     if relay_state.is_none() && reason == relay::HEAL_REASON {
-                        relay_host.finish_rollback_heal(&chat_id);
+                        relay_host.finish_rollback_heal(&thread_id);
                     }
                     if !covered_rejections.is_empty() {
                         if let Some(handle) = weak_note.upgrade() {
@@ -3994,7 +3998,7 @@ impl DocHost {
                         } else {
                             for batch_id in &covered_rejections {
                                 if let Err(err) =
-                                    publication_store.acknowledge_chat_update(&chat_id, batch_id)
+                                    publication_store.acknowledge_thread_update(&thread_id, batch_id)
                                 {
                                     tracing::warn!(%err, "chat2: checkpoint obligation retirement failed; will retry");
                                 }
@@ -4004,13 +4008,13 @@ impl DocHost {
 
                     if !at_floor
                         && let Some(handle) = weak_note.upgrade()
-                        && let Some(client) = &*lock(&handle.chat2)
+                        && let Some(client) = &*lock(&handle.thread2)
                     {
                         client.note_checkpoint(seq_covered, size);
                     }
                 }
                 Err(CheckpointPost::Rejected(status, body)) => {
-                    tracing::warn!(chat = %chat_id, status, %body, size, parts, "chat2 checkpoint rejected");
+                    tracing::warn!(thread = %thread_id, status, %body, size, parts, "chat2 checkpoint rejected");
                     if status == 413
                         && let Some(handle) = weak_note.upgrade()
                         && let Ok(version) = loro::VersionVector::decode(&frontier_sent)
@@ -4020,7 +4024,7 @@ impl DocHost {
                     if status == 409
                         && relay_state.is_none()
                         && let Some(handle) = weak_note.upgrade()
-                        && let Some(client) = &*lock(&handle.chat2)
+                        && let Some(client) = &*lock(&handle.thread2)
                     {
                         client.refresh_checkpoint();
                     }
@@ -4030,7 +4034,7 @@ impl DocHost {
                     }
                 }
                 Err(CheckpointPost::Failed(err)) => {
-                    tracing::warn!(chat = %chat_id, error = %err, size, parts, "chat2 checkpoint POST failed");
+                    tracing::warn!(thread = %thread_id, error = %err, size, parts, "chat2 checkpoint POST failed");
                     if let Some(state) = &relay_state {
                         state.checkpoint_failed();
                     }
@@ -4045,11 +4049,11 @@ impl DocHost {
             let handles = lock(&self.inner.handles);
             handles
                 .values()
-                .map(|h| (h.last_access.load(Ordering::Relaxed), h.chat_id.clone()))
+                .map(|h| (h.last_access.load(Ordering::Relaxed), h.thread_id.clone()))
                 .collect()
         };
         by_age.sort_unstable();
-        for (_, chat_id) in by_age {
+        for (_, thread_id) in by_age {
             let (count, estimate) = {
                 let handles = lock(&self.inner.handles);
                 (
@@ -4065,16 +4069,16 @@ impl DocHost {
             }
             let evicted = {
                 let mut handles = lock(&self.inner.handles);
-                match handles.get(&chat_id) {
+                match handles.get(&thread_id) {
                     Some(handle) if !self.pinned(handle) && Arc::strong_count(handle) == 1 => {
-                        handles.remove(&chat_id)
+                        handles.remove(&thread_id)
                     }
                     _ => None,
                 }
             };
             if let Some(handle) = evicted {
                 self.save_snapshot_compacted(&handle);
-                tracing::debug!(chat = %handle.chat_id, "doc evicted (LRU)");
+                tracing::debug!(thread = %handle.thread_id, "doc evicted (LRU)");
             }
         }
         let handles = lock(&self.inner.handles);
@@ -4083,11 +4087,11 @@ impl DocHost {
                 > pacific_doc::DOC_LRU_BYTE_BUDGET
     }
 
-    fn seed_blocked(&self, handle: &Arc<ChatDocHandle>) -> bool {
+    fn seed_blocked(&self, handle: &Arc<ThreadDocHandle>) -> bool {
         if Arc::strong_count(&handle.doc) > 1 {
             return true;
         }
-        if self.is_host(&handle.chat_id) {
+        if self.is_host(&handle.thread_id) {
             let is_processed = |id: &str| self.inner.store.is_processed(id).unwrap_or(false);
             match handle.doc.read_commands() {
                 Ok(commands) => commands
@@ -4100,7 +4104,7 @@ impl DocHost {
         }
     }
 
-    fn pinned(&self, handle: &Arc<ChatDocHandle>) -> bool {
+    fn pinned(&self, handle: &Arc<ThreadDocHandle>) -> bool {
         if handle.sync_started.load(Ordering::Acquire) {
             return true;
         }
@@ -4116,7 +4120,7 @@ impl DocHost {
         if Arc::strong_count(&handle.doc) > 1 {
             return true;
         }
-        if self.is_host(&handle.chat_id) {
+        if self.is_host(&handle.thread_id) {
             let is_processed = |id: &str| self.inner.store.is_processed(id).unwrap_or(false);
             match handle.doc.read_commands() {
                 Ok(commands) => commands
@@ -4129,12 +4133,12 @@ impl DocHost {
         }
     }
 
-    pub fn probe_open_chats(&self) {
-        let handles: Vec<Arc<ChatDocHandle>> =
+    pub fn probe_open_threads(&self) {
+        let handles: Vec<Arc<ThreadDocHandle>> =
             lock(&self.inner.handles).values().cloned().collect();
         for handle in handles {
-            if let Some(chat2) = lock(&handle.chat2).as_ref() {
-                chat2.probe();
+            if let Some(thread2) = lock(&handle.thread2).as_ref() {
+                thread2.probe();
             }
         }
     }
@@ -4240,30 +4244,30 @@ impl DocHost {
     }
 
     fn compute_connectivity(&self) -> pacific_proto::Connectivity {
-        use pacific_proto::{ChatConnectivity, Connectivity, ConnectivityState};
+        use pacific_proto::{ThreadConnectivity, Connectivity, ConnectivityState};
         let workspace = self.workspace();
         if !self.edge_expected() {
             return Connectivity::default();
         }
         let now = std::time::Instant::now();
-        let mut handles: Vec<Arc<ChatDocHandle>> =
+        let mut handles: Vec<Arc<ThreadDocHandle>> =
             lock(&self.inner.handles).values().cloned().collect();
-        handles.sort_by(|a, b| a.chat_id.cmp(&b.chat_id));
+        handles.sort_by(|a, b| a.thread_id.cmp(&b.thread_id));
         let mut grace = lock(&self.inner.connectivity_grace);
-        grace.retain_chats(|id| handles.iter().any(|handle| handle.chat_id == id));
-        let chats = handles
+        grace.retain_threads(|id| handles.iter().any(|handle| handle.thread_id == id));
+        let threads = handles
             .into_iter()
             .map(|handle| {
-                let snapshot = ChatConnectionSnapshot::read(&handle);
+                let snapshot = ThreadConnectionSnapshot::read(&handle);
                 let stats = snapshot.stats.unwrap_or_default();
                 let connected = !grace.degraded(
-                    GraceKey::Chat(&handle.chat_id),
+                    GraceKey::Thread(&handle.thread_id),
                     snapshot.sync_expected() && !stats.connected,
                     now,
                 );
-                ChatConnectivity {
-                    sync_state: self.chat_sync_state_for_handle(&handle, &snapshot),
-                    chat_id: handle.chat_id.clone(),
+                ThreadConnectivity {
+                    sync_state: self.thread_sync_state_for_handle(&handle, &snapshot),
+                    thread_id: handle.thread_id.clone(),
                     connected,
                     delivery_live: snapshot.delivery_live,
                     pending_pushes: stats.pending_pushes,
@@ -4298,26 +4302,26 @@ impl DocHost {
             state,
             retry_at_ms,
             last_failure,
-            chats,
+            threads,
         }
     }
 
-    pub fn chat_sync_state(&self, chat_id: &str) -> pacific_proto::ChatSyncState {
-        use pacific_proto::ChatSyncState as S;
-        let handle = lock(&self.inner.handles).get(chat_id).cloned();
+    pub fn thread_sync_state(&self, thread_id: &str) -> pacific_proto::ThreadSyncState {
+        use pacific_proto::ThreadSyncState as S;
+        let handle = lock(&self.inner.handles).get(thread_id).cloned();
         let Some(handle) = handle else {
             return S::Local;
         };
-        let snapshot = ChatConnectionSnapshot::read(&handle);
-        self.chat_sync_state_for_handle(&handle, &snapshot)
+        let snapshot = ThreadConnectionSnapshot::read(&handle);
+        self.thread_sync_state_for_handle(&handle, &snapshot)
     }
 
-    fn chat_sync_state_for_handle(
+    fn thread_sync_state_for_handle(
         &self,
-        handle: &ChatDocHandle,
-        snapshot: &ChatConnectionSnapshot,
-    ) -> pacific_proto::ChatSyncState {
-        use pacific_proto::ChatSyncState as S;
+        handle: &ThreadDocHandle,
+        snapshot: &ThreadConnectionSnapshot,
+    ) -> pacific_proto::ThreadSyncState {
+        use pacific_proto::ThreadSyncState as S;
         if handle.publication_failed.load(Ordering::Acquire) {
             return S::StorageError;
         }
@@ -4386,15 +4390,15 @@ impl DocHost {
         })
     }
 
-    pub fn sync_statuses(&self) -> Vec<(String, Option<pacific_sync::ChatStatsSnapshot>)> {
-        let handles: Vec<Arc<ChatDocHandle>> =
+    pub fn sync_statuses(&self) -> Vec<(String, Option<pacific_sync::ThreadStatsSnapshot>)> {
+        let handles: Vec<Arc<ThreadDocHandle>> =
             lock(&self.inner.handles).values().cloned().collect();
-        let mut rows: Vec<(String, Option<pacific_sync::ChatStatsSnapshot>)> = handles
+        let mut rows: Vec<(String, Option<pacific_sync::ThreadStatsSnapshot>)> = handles
             .iter()
             .map(|h| {
                 (
-                    h.chat_id.clone(),
-                    lock(&h.chat2).as_ref().map(|client| client.stats()),
+                    h.thread_id.clone(),
+                    lock(&h.thread2).as_ref().map(|client| client.stats()),
                 )
             })
             .collect();
@@ -4402,24 +4406,24 @@ impl DocHost {
         rows
     }
 
-    pub fn purge_chat(&self, chat_id: &str) {
-        let removed = lock(&self.inner.handles).remove(chat_id);
+    pub fn purge_thread(&self, thread_id: &str) {
+        let removed = lock(&self.inner.handles).remove(thread_id);
         drop(removed);
-        if let Err(err) = self.inner.store.delete_snapshot(chat_id) {
-            tracing::warn!(chat = %chat_id, error = %err, "snapshot delete failed");
+        if let Err(err) = self.inner.store.delete_snapshot(thread_id) {
+            tracing::warn!(thread = %thread_id, error = %err, "snapshot delete failed");
         }
     }
 
     pub fn queue_command(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         payload: SessionCommandPayload,
     ) -> Result<String, EngineError> {
-        self.queue_command_with_transfers(chat_id, payload, Vec::new())
+        self.queue_command_with_transfers(thread_id, payload, Vec::new())
     }
 
-    pub(crate) fn pending_input(&self, chat_id: &str) -> Result<Option<String>, EngineError> {
-        let handle = self.open(chat_id)?;
+    pub(crate) fn pending_input(&self, thread_id: &str) -> Result<Option<String>, EngineError> {
+        let handle = self.open(thread_id)?;
         let entries = handle.doc.read_entries_shared()?;
         Ok(entries.iter().rev().flat_map(|e| e.parts.iter().rev()).find_map(|part| match part {
             pacific_doc::MessagePart::Input { request_id, resolved: false, .. } => Some(request_id.clone()),
@@ -4427,25 +4431,25 @@ impl DocHost {
         }))
     }
 
-    pub(crate) fn mark_sent_by(&self, chat_id: &str, id: &str, by: serde_json::Value) -> Result<(), EngineError> {
-        self.open(chat_id)?.doc.mark_sent_by(id, by)?;
+    pub(crate) fn mark_sent_by(&self, thread_id: &str, id: &str, by: serde_json::Value) -> Result<(), EngineError> {
+        self.open(thread_id)?.doc.mark_sent_by(id, by)?;
         Ok(())
     }
 
     pub fn queue_command_with_transfers(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         payload: SessionCommandPayload,
         transfers: Vec<crate::uploads::AttachmentTransfer>,
     ) -> Result<String, EngineError> {
-        tracing::debug!(target: "first_word", chat = %chat_id, "queue command");
-        let handle = self.open(chat_id)?;
+        tracing::debug!(target: "first_word", thread = %thread_id, "queue command");
+        let handle = self.open(thread_id)?;
         if matches!(
             payload,
             SessionCommandPayload::Run { .. } | SessionCommandPayload::Steer { .. }
-        ) && let Some(id) = self.hold_if_needed(chat_id, &payload, &transfers)?
+        ) && let Some(id) = self.hold_if_needed(thread_id, &payload, &transfers)?
         {
-            self.unarchive_on_send(chat_id);
+            self.unarchive_on_send(thread_id);
             return Ok(id);
         }
         let id = new_id();
@@ -4464,27 +4468,27 @@ impl DocHost {
             issued_by: self.inner.config.device_id.clone(),
             issued_at: now,
             based_on,
-            expires_at: Some(now + self.command_ttl(chat_id)),
+            expires_at: Some(now + self.command_ttl(thread_id)),
             status: SessionCommandStatus::Pending,
             resolution: None,
         };
         handle.doc.queue_command(&entry)?;
         if is_message {
-            self.unarchive_on_send(chat_id);
+            self.unarchive_on_send(thread_id);
         }
-        self.nudge_remote_host(chat_id);
-        self.spawn_command_delivery(chat_id, entry, transfers);
+        self.nudge_remote_host(thread_id);
+        self.spawn_command_delivery(thread_id, entry, transfers);
         Ok(id)
     }
 
-    fn unarchive_on_send(&self, chat_id: &str) {
+    fn unarchive_on_send(&self, thread_id: &str) {
         let Some(workspace) = self.workspace() else {
             return;
         };
-        match workspace.chat(chat_id) {
-            Ok(Some(chat)) if chat.archived => {
-                if let Err(err) = workspace.set_chat_archived(chat_id, false) {
-                    tracing::warn!(chat = %chat_id, error = %err, "unarchive on send failed");
+        match workspace.thread(thread_id) {
+            Ok(Some(thread)) if thread.archived => {
+                if let Err(err) = workspace.set_thread_archived(thread_id, false) {
+                    tracing::warn!(thread = %thread_id, error = %err, "unarchive on send failed");
                 }
             }
             _ => {}
@@ -4493,22 +4497,22 @@ impl DocHost {
 
     pub fn queue_message(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         text: &str,
         attachments: Vec<String>,
     ) -> Result<String, EngineError> {
-        self.queue_message_with_behavior(chat_id, text, attachments, false)
+        self.queue_message_with_behavior(thread_id, text, attachments, false)
     }
 
     pub fn queue_message_with_behavior(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         text: &str,
         attachments: Vec<String>,
         hold_for_turn_end: bool,
     ) -> Result<String, EngineError> {
         self.queue_message_with_transfers(
-            chat_id,
+            thread_id,
             text,
             attachments,
             hold_for_turn_end,
@@ -4518,14 +4522,14 @@ impl DocHost {
 
     pub fn queue_message_with_transfers(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         text: &str,
         attachments: Vec<String>,
         hold_for_turn_end: bool,
         transfers: Vec<crate::uploads::AttachmentTransfer>,
     ) -> Result<String, EngineError> {
         self.queue_message_with_config(
-            chat_id,
+            thread_id,
             text,
             attachments,
             hold_for_turn_end,
@@ -4536,14 +4540,14 @@ impl DocHost {
 
     pub fn queue_message_with_config(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         text: &str,
         attachments: Vec<String>,
         hold_for_turn_end: bool,
         transfers: Vec<crate::uploads::AttachmentTransfer>,
-        config: Option<pacific_proto::ChatConfig>,
+        config: Option<pacific_proto::ThreadConfig>,
     ) -> Result<String, EngineError> {
-        let handle = self.open(chat_id)?;
+        let handle = self.open(thread_id)?;
         let id = new_id();
         let item = QueuedMessage {
             id: id.clone(),
@@ -4556,25 +4560,25 @@ impl DocHost {
             delivery_gate: None,
             config,
         };
-        if self.hold_row_if_needed(chat_id, &item, &transfers)? {
-            self.unarchive_on_send(chat_id);
+        if self.hold_row_if_needed(thread_id, &item, &transfers)? {
+            self.unarchive_on_send(thread_id);
             return Ok(id);
         }
         handle.doc.push_queued(&item)?;
         handle.publish_queue();
-        self.spawn_row_transfers(chat_id, transfers);
-        self.unarchive_on_send(chat_id);
-        self.nudge_remote_host(chat_id);
+        self.spawn_row_transfers(thread_id, transfers);
+        self.unarchive_on_send(thread_id);
+        self.nudge_remote_host(thread_id);
         Ok(id)
     }
 
     pub fn update_queued_message(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         id: &str,
         text: &str,
     ) -> Result<bool, EngineError> {
-        let handle = self.open(chat_id)?;
+        let handle = self.open(thread_id)?;
         let changed = handle.doc.set_queued_text(id, text, now_ms())?;
         if changed {
             handle.publish_queue();
@@ -4584,11 +4588,11 @@ impl DocHost {
 
     pub fn move_queued_message(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         id: &str,
         to_index: usize,
     ) -> Result<bool, EngineError> {
-        let handle = self.open(chat_id)?;
+        let handle = self.open(thread_id)?;
         let changed = handle.doc.move_queued(id, to_index)?;
         if changed {
             handle.publish_queue();
@@ -4598,16 +4602,16 @@ impl DocHost {
 
     pub async fn remove_queued_message(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         id: &str,
     ) -> Result<bool, EngineError> {
-        if !self.is_host(chat_id) {
+        if !self.is_host(thread_id) {
             return Err(EngineError::Other(format!(
-                "device {} does not host chat {chat_id}",
+                "device {} does not host thread {thread_id}",
                 self.inner.config.device_id
             )));
         }
-        let handle = self.open(chat_id)?;
+        let handle = self.open(thread_id)?;
         let _drain = handle.drain_lock.lock().await;
         let removed = handle.doc.remove_queued(id)?;
         if removed {
@@ -4618,18 +4622,18 @@ impl DocHost {
 
     pub async fn begin_queued_message_edit(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         id: &str,
         owner_device_id: &str,
         owner_instance_id: &str,
     ) -> Result<BeginQueueEditOutcome, EngineError> {
-        if !self.is_host(chat_id) {
+        if !self.is_host(thread_id) {
             return Err(EngineError::Other(format!(
-                "device {} does not host chat {chat_id}",
+                "device {} does not host thread {thread_id}",
                 self.inner.config.device_id
             )));
         }
-        let handle = self.open(chat_id)?;
+        let handle = self.open(thread_id)?;
         let _drain = handle.drain_lock.lock().await;
         let now = now_ms();
         let Some(item) = handle
@@ -4683,17 +4687,17 @@ impl DocHost {
 
     pub async fn renew_queued_message_edit(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         id: &str,
         lease_id: &str,
     ) -> Result<RenewQueueEditOutcome, EngineError> {
-        if !self.is_host(chat_id) {
+        if !self.is_host(thread_id) {
             return Err(EngineError::Other(format!(
-                "device {} does not host chat {chat_id}",
+                "device {} does not host thread {thread_id}",
                 self.inner.config.device_id
             )));
         }
-        let handle = self.open(chat_id)?;
+        let handle = self.open(thread_id)?;
         let _drain = handle.drain_lock.lock().await;
         let now = now_ms();
         let Some(item) = handle
@@ -4755,7 +4759,7 @@ impl DocHost {
 
     pub async fn finish_queued_message_edit(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         id: &str,
         lease_id: &str,
         action: FinishQueueEditAction,
@@ -4763,7 +4767,7 @@ impl DocHost {
         expected_text_hash: Option<&str>,
     ) -> Result<FinishQueueEditOutcome, EngineError> {
         self.finish_queued_message_edit_with_attachments(
-            chat_id,
+            thread_id,
             id,
             lease_id,
             action,
@@ -4776,7 +4780,7 @@ impl DocHost {
 
     pub async fn finish_queued_message_edit_with_attachments(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         id: &str,
         lease_id: &str,
         action: FinishQueueEditAction,
@@ -4784,9 +4788,9 @@ impl DocHost {
         expected_text_hash: Option<&str>,
         attachments: Option<&[String]>,
     ) -> Result<FinishQueueEditOutcome, EngineError> {
-        if !self.is_host(chat_id) {
+        if !self.is_host(thread_id) {
             return Err(EngineError::Other(format!(
-                "device {} does not host chat {chat_id}",
+                "device {} does not host thread {thread_id}",
                 self.inner.config.device_id
             )));
         }
@@ -4797,7 +4801,7 @@ impl DocHost {
                 "commit requires text and expectedTextHash".into(),
             ));
         }
-        let handle = self.open(chat_id)?;
+        let handle = self.open(thread_id)?;
         let outcome = {
             let _drain = handle.drain_lock.lock().await;
             let Some(item) = handle
@@ -4866,7 +4870,7 @@ impl DocHost {
         Ok(outcome)
     }
 
-    fn arm_existing_queue_edit_expiries(&self, handle: &Arc<ChatDocHandle>) {
+    fn arm_existing_queue_edit_expiries(&self, handle: &Arc<ThreadDocHandle>) {
         let Ok(queue) = handle.doc.read_queue() else {
             return;
         };
@@ -4884,7 +4888,7 @@ impl DocHost {
 
     fn arm_queue_edit_expiry(
         &self,
-        handle: &Arc<ChatDocHandle>,
+        handle: &Arc<ThreadDocHandle>,
         id: &str,
         lease_id: &str,
         expires_at_ms: i64,
@@ -4903,7 +4907,7 @@ impl DocHost {
 
     async fn expire_queued_message_edit(
         &self,
-        handle: &Arc<ChatDocHandle>,
+        handle: &Arc<ThreadDocHandle>,
         id: &str,
         lease_id: &str,
         scheduled_expires_at_ms: i64,
@@ -4952,14 +4956,14 @@ impl DocHost {
         }
     }
 
-    pub async fn send_queued_now(&self, chat_id: &str, id: &str) -> Result<bool, EngineError> {
-        if !self.is_host(chat_id) {
+    pub async fn send_queued_now(&self, thread_id: &str, id: &str) -> Result<bool, EngineError> {
+        if !self.is_host(thread_id) {
             return Err(EngineError::Other(format!(
-                "device {} does not host chat {chat_id}",
+                "device {} does not host thread {thread_id}",
                 self.inner.config.device_id
             )));
         }
-        let handle = self.open(chat_id)?;
+        let handle = self.open(thread_id)?;
         let _drain = handle.drain_lock.lock().await;
         let Some(candidate) = handle
             .doc
@@ -4993,14 +4997,14 @@ impl DocHost {
         Ok(true)
     }
 
-    pub async fn steer_queued_now(&self, chat_id: &str, id: &str) -> Result<bool, EngineError> {
-        if !self.is_host(chat_id) {
+    pub async fn steer_queued_now(&self, thread_id: &str, id: &str) -> Result<bool, EngineError> {
+        if !self.is_host(thread_id) {
             return Err(EngineError::Other(format!(
-                "device {} does not host chat {chat_id}",
+                "device {} does not host thread {thread_id}",
                 self.inner.config.device_id
             )));
         }
-        let handle = self.open(chat_id)?;
+        let handle = self.open(thread_id)?;
         let _drain = handle.drain_lock.lock().await;
         let Some(candidate) = handle
             .doc
@@ -5021,11 +5025,11 @@ impl DocHost {
             ));
         }
         if self.sessions().is_some_and(|sessions| {
-            sessions.defers_to_turn_end(chat_id, None)
+            sessions.defers_to_turn_end(thread_id, None)
                 || candidate
                     .config
                     .as_ref()
-                    .is_some_and(|cfg| !sessions.live_run_matches_config(chat_id, cfg))
+                    .is_some_and(|cfg| !sessions.live_run_matches_config(thread_id, cfg))
         }) {
             let Some(item) = handle.doc.take_queued(id)? else {
                 return Ok(false);
@@ -5053,14 +5057,14 @@ impl DocHost {
         Ok(true)
     }
 
-    pub async fn drain_queue(&self, handle: &Arc<ChatDocHandle>) {
+    pub async fn drain_queue(&self, handle: &Arc<ThreadDocHandle>) {
         let Some(_dispatch) = self.dispatch_guard() else {
             return;
         };
         let Some(sessions) = self.sessions() else {
             return;
         };
-        if !self.is_host(&handle.chat_id) {
+        if !self.is_host(&handle.thread_id) {
             return;
         }
         let _drain = handle.drain_lock.lock().await;
@@ -5102,28 +5106,28 @@ impl DocHost {
                 Some(QueueDeliveryGate::ReviewRequired { .. }) => return,
                 None => {}
             }
-            if sessions.turn_in_flight(&handle.chat_id) {
+            if sessions.turn_in_flight(&handle.thread_id) {
                 return;
             }
-            if sessions.holds_background_work(&handle.chat_id) {
+            if sessions.holds_background_work(&handle.thread_id) {
                 let effective_cfg = head.config.clone().or_else(|| {
                     self.workspace()
-                        .and_then(|ws| ws.chat_config(&handle.chat_id))
+                        .and_then(|ws| ws.thread_config(&handle.thread_id))
                 });
                 if let Some(cfg) = effective_cfg
-                    && sessions.config_requires_transport_restart(&handle.chat_id, cfg.harness, cfg.access)
+                    && sessions.config_requires_transport_restart(&handle.thread_id, cfg.harness, cfg.access)
                 {
                     return;
                 }
             }
             let missing = self.missing_row_attachments(&head);
             if !missing.is_empty() {
-                self.fetch_from_store(&handle.chat_id, &missing);
+                self.fetch_from_store(&handle.thread_id, &missing);
                 if self.row_bytes_lost(&head, &missing) && self.fail_queued_row(handle, &head) {
                     self.forget_store_looks(&missing);
                     continue;
                 }
-                tracing::info!(chat = %handle.chat_id, row = %head.id,
+                tracing::info!(thread = %handle.thread_id, row = %head.id,
                     "queued row held: attachment bytes in transit");
                 self.arm_attachment_wait(handle);
                 return;
@@ -5135,7 +5139,7 @@ impl DocHost {
             lock(&handle.steered_rows).retain(|row| row != &item.id);
             handle.publish_queue();
             if let Err(err) = self.dispatch_queued(handle, &item, send).await {
-                tracing::warn!(chat = %handle.chat_id, error = %err, "queued send failed");
+                tracing::warn!(thread = %handle.thread_id, error = %err, "queued send failed");
                 handle.queue_paused.store(true, Ordering::Release);
                 let _ = handle.doc.insert_queued(0, &item);
                 handle.publish_queue();
@@ -5146,7 +5150,7 @@ impl DocHost {
 
     pub(crate) async fn deliver_wake(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         message_id: &str,
         text: &str,
     ) -> Result<bool, EngineError> {
@@ -5156,12 +5160,12 @@ impl DocHost {
         let Some(sessions) = self.sessions() else {
             return Ok(false);
         };
-        if !self.is_host(chat_id) {
-            return Err(EngineError::Other(format!("this device no longer hosts chat {chat_id}")));
+        if !self.is_host(thread_id) {
+            return Err(EngineError::Other(format!("this device no longer hosts thread {thread_id}")));
         }
-        let handle = self.open(chat_id)?;
+        let handle = self.open(thread_id)?;
         let _drain = handle.drain_lock.lock().await;
-        if sessions.turn_in_flight(chat_id) {
+        if sessions.turn_in_flight(thread_id) {
             return Ok(false);
         }
         let item = QueuedMessage::new(message_id, text, self.inner.config.device_id.clone());
@@ -5172,12 +5176,12 @@ impl DocHost {
     async fn await_earlier_prompts(
         &self,
         sessions: &SessionsEngine,
-        handle: &Arc<ChatDocHandle>,
+        handle: &Arc<ThreadDocHandle>,
         stop_id: &str,
     ) {
         let started = tokio::time::Instant::now();
         loop {
-            let bound = if sessions.turn_in_flight(&handle.chat_id) {
+            let bound = if sessions.turn_in_flight(&handle.thread_id) {
                 std::time::Duration::from_secs(2)
             } else {
                 std::time::Duration::from_secs(15)
@@ -5205,7 +5209,7 @@ impl DocHost {
         }
     }
 
-    async fn await_earlier_controls(&self, handle: &Arc<ChatDocHandle>, prompt_id: &str) {
+    async fn await_earlier_controls(&self, handle: &Arc<ThreadDocHandle>, prompt_id: &str) {
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
         while tokio::time::Instant::now() < deadline {
             let Ok(commands) = handle.doc.read_commands() else {
@@ -5235,22 +5239,22 @@ impl DocHost {
     async fn interrupt_and_pause_queue(
         &self,
         sessions: &SessionsEngine,
-        handle: &Arc<ChatDocHandle>,
+        handle: &Arc<ThreadDocHandle>,
     ) -> Result<bool, EngineError> {
         let _drain = handle.drain_lock.lock().await;
-        let delegated = sessions.stop_delegated(&handle.chat_id);
+        let delegated = sessions.stop_delegated(&handle.thread_id);
         for child in &delegated {
             crate::delegation::interrupt(self, child);
         }
-        if !sessions.turn_in_flight(&handle.chat_id)
-            && !sessions.holds_background_work(&handle.chat_id)
+        if !sessions.turn_in_flight(&handle.thread_id)
+            && !sessions.holds_background_work(&handle.thread_id)
         {
             return Ok(!delegated.is_empty());
         }
         handle.queue_frozen_by_recovery.store(false, Ordering::Release);
         handle.queue_paused.store(true, Ordering::Release);
         self.cancel_held_sends(handle);
-        match sessions.interrupt(&handle.chat_id).await {
+        match sessions.interrupt(&handle.thread_id).await {
             Ok(true) => Ok(true),
             Ok(false) => {
                 handle.queue_paused.store(false, Ordering::Release);
@@ -5263,7 +5267,7 @@ impl DocHost {
         }
     }
 
-    fn cancel_held_sends(&self, handle: &Arc<ChatDocHandle>) {
+    fn cancel_held_sends(&self, handle: &Arc<ThreadDocHandle>) {
         lock(&handle.held_sends).clear();
         lock(&handle.steered_rows).clear();
         handle.publish_queue();
@@ -5271,14 +5275,14 @@ impl DocHost {
 
     async fn dispatch_queued(
         &self,
-        handle: &Arc<ChatDocHandle>,
+        handle: &Arc<ThreadDocHandle>,
         item: &QueuedMessage,
         send: QueueSend,
     ) -> Result<(), EngineError> {
         let Some(sessions) = self.sessions() else {
             return Err(EngineError::Other("sessions engine not wired".into()));
         };
-        let chat_id = &handle.chat_id;
+        let thread_id = &handle.thread_id;
         let message_id = item.id.clone();
         if !self.missing_row_attachments(item).is_empty() {
             return Err(EngineError::Other(
@@ -5297,11 +5301,11 @@ impl DocHost {
             && item
                 .config
                 .as_ref()
-                .is_none_or(|cfg| sessions.live_run_matches_config(chat_id, cfg))
+                .is_none_or(|cfg| sessions.live_run_matches_config(thread_id, cfg))
         {
             match sessions
                 .steer_now(
-                    chat_id,
+                    thread_id,
                     &prompt,
                     attachments.clone(),
                     Some(message_id.clone()),
@@ -5318,12 +5322,12 @@ impl DocHost {
                 SteerOutcome::NotSteerable => {}
             }
         }
-        if send == QueueSend::Interrupt && sessions.turn_in_flight(chat_id) {
-            sessions.stop_turn(chat_id).await?;
+        if send == QueueSend::Interrupt && sessions.turn_in_flight(thread_id) {
+            sessions.stop_turn(thread_id).await?;
         }
-        let previous = sessions.last_request(chat_id);
+        let previous = sessions.last_request(thread_id);
         let request = held.or_else(|| {
-            self.request_from_chat_row(chat_id, &prompt)
+            self.request_from_thread_row(thread_id, &prompt)
                 .map(|mut current| {
                     if let Some(previous) = &previous {
                         current.auto_approve = previous.auto_approve;
@@ -5347,37 +5351,37 @@ impl DocHost {
         request.prompt = prompt;
         request.resume = None;
         request.attachments = attachments;
-        let harness = self.harness_for_request(chat_id, &request);
-        self.dispatch_with_source_context(&sessions, chat_id, harness, request, Some(message_id))
+        let harness = self.harness_for_request(thread_id, &request);
+        self.dispatch_with_source_context(&sessions, thread_id, harness, request, Some(message_id))
             .await?;
         if let Some(cfg) = &item.config
             && let Some(ws) = self.workspace()
         {
-            let mut updated = ws.chat_config(chat_id).unwrap_or_else(|| cfg.clone());
+            let mut updated = ws.thread_config(thread_id).unwrap_or_else(|| cfg.clone());
             updated.harness = cfg.harness;
             updated.model = cfg.model.clone();
             updated.reasoning = cfg.reasoning;
             updated.model_options = cfg.model_options.clone();
-            if let Err(err) = ws.set_chat_config(chat_id, &updated) {
-                tracing::warn!(chat = %chat_id, error = %err, "queued row chat config update failed");
+            if let Err(err) = ws.set_thread_config(thread_id, &updated) {
+                tracing::warn!(thread = %thread_id, error = %err, "queued row thread config update failed");
             }
         }
         Ok(())
     }
 
-    fn nudge_remote_host(&self, chat_id: &str) {
-        if self.inner.config.edge.is_none() || self.remote_host_for(chat_id).is_none() {
+    fn nudge_remote_host(&self, thread_id: &str) {
+        if self.inner.config.edge.is_none() || self.remote_host_for(thread_id).is_none() {
             return;
         }
-        if let Err(err) = self.inner.store.schedule_sync_job(chat_id, "remote-wake") {
-            tracing::warn!(chat = %chat_id, %err, "remote host wake persistence failed");
+        if let Err(err) = self.inner.store.schedule_sync_job(thread_id, "remote-wake") {
+            tracing::warn!(thread = %thread_id, %err, "remote host wake persistence failed");
         }
     }
 
-    fn remote_host_for(&self, chat_id: &str) -> Option<String> {
+    fn remote_host_for(&self, thread_id: &str) -> Option<String> {
         let workspace = self.workspace()?;
-        let host_device = match workspace.chat(chat_id) {
-            Ok(Some(chat)) => chat.device_id,
+        let host_device = match workspace.thread(thread_id) {
+            Ok(Some(thread)) => thread.device_id,
             _ => return None,
         };
         (host_device != self.inner.config.device_id).then_some(host_device)
@@ -5385,7 +5389,7 @@ impl DocHost {
 
     fn spawn_command_delivery(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         entry: SessionCommandEntry,
         transfers: Vec<crate::uploads::AttachmentTransfer>,
     ) {
@@ -5393,12 +5397,12 @@ impl DocHost {
             return;
         };
         let host = self.clone();
-        let chat = chat_id.to_string();
+        let thread = thread_id.to_string();
         self.spawn_worker_on(&runtime, async move {
-            let Some(target) = host.remote_host_for(&chat) else {
+            let Some(target) = host.remote_host_for(&thread) else {
                 return;
             };
-            if !transfers.is_empty() && !host.deliver_attachments(&chat, &transfers).await {
+            if !transfers.is_empty() && !host.deliver_attachments(&thread, &transfers).await {
                 return;
             }
             let mut wake = pacific_sync::wake::subscribe();
@@ -5406,30 +5410,30 @@ impl DocHost {
             let give_up = tokio::time::Instant::now() + RELAY_GIVE_UP;
             let grace_end = tokio::time::Instant::now() + ROWS_GRACE;
             while tokio::time::Instant::now() < grace_end {
-                if host.rows_flushed(&chat) {
+                if host.rows_flushed(&thread) {
                     return;
                 }
                 tokio::time::sleep(ROWS_POLL).await;
             }
             let mut backoff = RELAY_BACKOFF_BASE;
             loop {
-                if host.rows_flushed(&chat) {
+                if host.rows_flushed(&thread) {
                     return;
                 }
-                match host.relay_command(&target, &chat, &entry).await {
+                match host.relay_command(&target, &thread, &entry).await {
                     Ok(outcome) => {
-                        tracing::info!(chat = %chat, device = %target, command = %entry.id,
+                        tracing::info!(thread = %thread, device = %target, command = %entry.id,
                             outcome, "command delivered via peer relay");
                         return;
                     }
                     Err(err) => {
-                        tracing::warn!(chat = %chat, device = %target, error = %err,
+                        tracing::warn!(thread = %thread, device = %target, error = %err,
                             backoff_ms = backoff.as_millis() as u64,
                             "peer-relay delivery retrying");
                     }
                 }
                 if tokio::time::Instant::now() >= give_up {
-                    tracing::warn!(chat = %chat, command = %entry.id,
+                    tracing::warn!(thread = %thread, command = %entry.id,
                         "peer-relay delivery gave up; command remains queued in the doc");
                     return;
                 }
@@ -5447,7 +5451,7 @@ impl DocHost {
 
     async fn deliver_attachments(
         &self,
-        chat: &str,
+        thread: &str,
         transfers: &[crate::uploads::AttachmentTransfer],
     ) -> bool {
         let mut wake = pacific_sync::wake::subscribe();
@@ -5455,29 +5459,29 @@ impl DocHost {
         let mut backoff = TRANSFER_BACKOFF_BASE;
         let deadline = tokio::time::Instant::now() + ATTACHMENT_WAIT_MAX;
         loop {
-            let Some(target) = self.remote_host_for(chat) else {
+            let Some(target) = self.remote_host_for(thread) else {
                 return true;
             };
             match self.push_attachments(&target, transfers).await {
                 Ok(()) => {
-                    tracing::info!(chat = %chat, device = %target,
+                    tracing::info!(thread = %thread, device = %target,
                         count = transfers.len(), "queued attachments delivered");
-                    self.nudge_remote_host(chat);
+                    self.nudge_remote_host(thread);
                     return true;
                 }
                 Err(TransferError::Permanent(err)) => {
-                    tracing::warn!(chat = %chat, device = %target, error = %err,
+                    tracing::warn!(thread = %thread, device = %target, error = %err,
                         "queued attachment transfer failed permanently");
                     return false;
                 }
                 Err(TransferError::Transient(err)) => {
-                    tracing::warn!(chat = %chat, device = %target, error = %err,
+                    tracing::warn!(thread = %thread, device = %target, error = %err,
                         backoff_ms = backoff.as_millis() as u64,
                         "queued attachment transfer retrying");
                 }
             }
             if tokio::time::Instant::now() >= deadline {
-                tracing::warn!(chat = %chat, "queued attachment transfer gave up (wait cap)");
+                tracing::warn!(thread = %thread, "queued attachment transfer gave up (wait cap)");
                 return false;
             }
             while wake.try_recv().is_ok() {}
@@ -5491,17 +5495,17 @@ impl DocHost {
         }
     }
 
-    fn rows_flushed(&self, chat_id: &str) -> bool {
-        let handle = lock(&self.inner.handles).get(chat_id).cloned();
+    fn rows_flushed(&self, thread_id: &str) -> bool {
+        let handle = lock(&self.inner.handles).get(thread_id).cloned();
         handle
-            .and_then(|h| lock(&h.chat2).as_ref().map(|c| c.stats()))
+            .and_then(|h| lock(&h.thread2).as_ref().map(|c| c.stats()))
             .is_some_and(|s| s.connected && s.pending_pushes == 0)
     }
 
     async fn relay_command(
         &self,
         target: &str,
-        chat_id: &str,
+        thread_id: &str,
         entry: &SessionCommandEntry,
     ) -> Result<&'static str, String> {
         let supported = self
@@ -5524,7 +5528,7 @@ impl DocHost {
             .client(target)
             .await
             .map_err(|e| format!("peer link: {e}"))?;
-        let params = serde_json::json!({ "chatId": chat_id, "entry": entry });
+        let params = serde_json::json!({ "chatId": thread_id, "entry": entry });
         let call = client.call(pacific_rpc::methods::RELAY_COMMAND, params);
         match tokio::time::timeout(RELAY_CALL_TIMEOUT, call).await {
             Err(_) => {
@@ -5546,32 +5550,32 @@ impl DocHost {
         }
     }
 
-    pub fn retry_delivery(&self, chat_id: &str) -> Result<(), EngineError> {
-        self.retry_delivery_within(chat_id, 0)
+    pub fn retry_delivery(&self, thread_id: &str) -> Result<(), EngineError> {
+        self.retry_delivery_within(thread_id, 0)
     }
 
-    pub fn restart_waiting_clocks(&self, chat_id: &str) -> Result<(), EngineError> {
+    pub fn restart_waiting_clocks(&self, thread_id: &str) -> Result<(), EngineError> {
         let known = self
             .workspace()
-            .and_then(|w| w.chat(chat_id).ok().flatten())
+            .and_then(|w| w.thread(thread_id).ok().flatten())
             .is_some();
         if !known {
             return Ok(());
         }
-        self.retry_delivery_within(chat_id, WAKE_BOOT_MARGIN_MS)
+        self.retry_delivery_within(thread_id, WAKE_BOOT_MARGIN_MS)
     }
 
-    fn retry_delivery_within(&self, chat_id: &str, ending_within: i64) -> Result<(), EngineError> {
-        let handle = self.open(chat_id)?;
-        if let Some(chat2) = lock(&handle.chat2).as_ref() {
-            chat2.redial();
+    fn retry_delivery_within(&self, thread_id: &str, ending_within: i64) -> Result<(), EngineError> {
+        let handle = self.open(thread_id)?;
+        if let Some(thread2) = lock(&handle.thread2).as_ref() {
+            thread2.redial();
         }
-        let held_messages = self.held_message_ids(chat_id);
+        let held_messages = self.held_message_ids(thread_id);
         if held_messages.is_empty() {
-            self.nudge_remote_host(chat_id);
+            self.nudge_remote_host(thread_id);
         }
-        self.retry_held_sends(chat_id)?;
-        let peer_transfers = self.peer_transfers_needed(chat_id);
+        self.retry_held_sends(thread_id)?;
+        let peer_transfers = self.peer_transfers_needed(thread_id);
         let commands = handle.doc.read_commands()?;
         let ends_by = now_ms() + ending_within;
         let ending = |c: &SessionCommandEntry| {
@@ -5592,7 +5596,7 @@ impl DocHost {
             } else {
                 Vec::new()
             };
-            self.spawn_command_delivery(chat_id, entry, transfers);
+            self.spawn_command_delivery(thread_id, entry, transfers);
         }
         let messages = handle.doc.read_entries_shared().unwrap_or_default();
         let message_landed = |mid: &str| messages.iter().any(|m| m.id == mid);
@@ -5672,18 +5676,18 @@ impl DocHost {
                     turn_id: Some(m.id.clone()),
                     frontier: None,
                 }),
-                expires_at: Some(now + self.command_ttl(chat_id)),
+                expires_at: Some(now + self.command_ttl(thread_id)),
                 status: SessionCommandStatus::Pending,
                 resolution: None,
             };
-            tracing::info!(chat = %chat_id, old = %old.id, new = %reissue.id,
+            tracing::info!(thread = %thread_id, old = %old.id, new = %reissue.id,
                 "retry re-issues a dead send attempt");
             let transfers = command_transfers(&reissue);
-            if self.hold_reissue(chat_id, &reissue, &transfers)? {
+            if self.hold_reissue(thread_id, &reissue, &transfers)? {
                 continue;
             }
             handle.doc.queue_command(&reissue)?;
-            self.spawn_command_delivery(chat_id, reissue, transfers);
+            self.spawn_command_delivery(thread_id, reissue, transfers);
         }
         if tokio::runtime::Handle::try_current().is_ok() {
             let host = self.clone();
@@ -5695,13 +5699,13 @@ impl DocHost {
 
     pub async fn ingest_relayed_command(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         entry: SessionCommandEntry,
     ) -> Result<&'static str, EngineError> {
-        let handle = self.open(chat_id)?;
+        let handle = self.open(thread_id)?;
         let missing = self.missing_attachments(&entry);
         if !missing.is_empty() {
-            self.fetch_from_store(chat_id, &missing);
+            self.fetch_from_store(thread_id, &missing);
             return Err(EngineError::Other("attachments not landed yet".into()));
         }
         let sessions = self
@@ -5839,17 +5843,17 @@ impl DocHost {
         Ok(())
     }
 
-    pub fn upload_tool_sidecar(&self, chat_id: &str, payload: pacific_doc::SidecarPayload) {
-        self.enqueue_tool_sidecar(chat_id, payload, false);
+    pub fn upload_tool_sidecar(&self, thread_id: &str, payload: pacific_doc::SidecarPayload) {
+        self.enqueue_tool_sidecar(thread_id, payload, false);
     }
 
-    pub fn upload_tool_sidecar_durable(&self, chat_id: &str, payload: pacific_doc::SidecarPayload) {
-        self.enqueue_tool_sidecar(chat_id, payload, true);
+    pub fn upload_tool_sidecar_durable(&self, thread_id: &str, payload: pacific_doc::SidecarPayload) {
+        self.enqueue_tool_sidecar(thread_id, payload, true);
     }
 
     fn enqueue_tool_sidecar(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         payload: pacific_doc::SidecarPayload,
         durable: bool,
     ) {
@@ -5859,7 +5863,7 @@ impl DocHost {
         let mut items: Vec<(String, String, &'static str, Vec<u8>)> = Vec::new();
         if let Some(output) = payload.output {
             items.push((
-                format!("{chat_id}/{}", payload.part_id),
+                format!("{thread_id}/{}", payload.part_id),
                 payload.part_id.clone(),
                 "text/plain; charset=utf-8",
                 output.into_bytes(),
@@ -5870,7 +5874,7 @@ impl DocHost {
         {
             let diff_part = format!("{}.diff", payload.part_id);
             items.push((
-                format!("{chat_id}/{diff_part}"),
+                format!("{thread_id}/{diff_part}"),
                 diff_part,
                 "application/json",
                 json,
@@ -5884,7 +5888,7 @@ impl DocHost {
             };
             let rev = match self.inner.store.next_sidecar_rev(
                 &blob_key,
-                chat_id,
+                thread_id,
                 &part_id,
                 content_type,
                 durable.then_some(body.as_slice()),
@@ -5898,7 +5902,7 @@ impl DocHost {
             let url = format!(
                 "{}/blob/{}/{}",
                 edge.url.trim_end_matches('/'),
-                chat_id,
+                thread_id,
                 encode_part_segment(&part_id)
             );
             self.enqueue_sidecar_item(
@@ -5937,7 +5941,7 @@ impl DocHost {
             let url = format!(
                 "{}/blob/{}/{}",
                 edge.url.trim_end_matches('/'),
-                row.chat_id,
+                row.thread_id,
                 encode_part_segment(&row.part_id)
             );
             self.enqueue_sidecar_item(
@@ -6172,10 +6176,10 @@ impl DocHost {
     }
 
     pub async fn fetch_tool_blob(&self, blob_ref: &str) -> Result<String, EngineError> {
-        let valid = blob_ref.split_once('/').is_some_and(|(chat, part)| {
-            !chat.is_empty()
-                && chat.len() <= 128
-                && chat
+        let valid = blob_ref.split_once('/').is_some_and(|(thread, part)| {
+            !thread.is_empty()
+                && thread.len() <= 128
+                && thread
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
                 && !part.is_empty()
@@ -6191,11 +6195,11 @@ impl DocHost {
             return Err(EngineError::Other("offline: no edge configured".into()));
         };
         let bearer = edge.bearer().await?;
-        let (chat, part) = blob_ref.split_once('/').expect("validated above");
+        let (thread, part) = blob_ref.split_once('/').expect("validated above");
         let url = format!(
             "{}/blob/{}/{}",
             edge.url.trim_end_matches('/'),
-            chat,
+            thread,
             encode_part_segment(part)
         );
         let res = self
@@ -6222,30 +6226,30 @@ impl DocHost {
         })
     }
 
-    fn is_host(&self, chat_id: &str) -> bool {
-        self.workspace().is_none_or(|ws| ws.is_host(chat_id))
+    fn is_host(&self, thread_id: &str) -> bool {
+        self.workspace().is_none_or(|ws| ws.is_host(thread_id))
     }
 
-    pub(crate) fn harness_for(&self, chat_id: &str) -> HarnessId {
+    pub(crate) fn harness_for(&self, thread_id: &str) -> HarnessId {
         self.workspace()
-            .and_then(|ws| ws.chat_config(chat_id))
+            .and_then(|ws| ws.thread_config(thread_id))
             .map(|config| config.harness)
             .unwrap_or(self.inner.config.default_harness)
     }
 
     pub(crate) fn harness_for_request(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         request: &pacific_proto::RunRequest,
     ) -> HarnessId {
-        request.harness.unwrap_or_else(|| self.harness_for(chat_id))
+        request.harness.unwrap_or_else(|| self.harness_for(thread_id))
     }
 
-    pub async fn drain_commands(&self, handle: &Arc<ChatDocHandle>) {
+    pub async fn drain_commands(&self, handle: &Arc<ThreadDocHandle>) {
         self.drain_command_kind(handle, false).await;
     }
 
-    async fn drain_command_kind(&self, handle: &Arc<ChatDocHandle>, controls_only: bool) {
+    async fn drain_command_kind(&self, handle: &Arc<ThreadDocHandle>, controls_only: bool) {
         let _dispatch = if controls_only {
             None
         } else {
@@ -6257,7 +6261,7 @@ impl DocHost {
         let Some(sessions) = self.sessions() else {
             return;
         };
-        if !self.is_host(&handle.chat_id) {
+        if !self.is_host(&handle.thread_id) {
             return;
         }
         let mut prompt_guard = if controls_only {
@@ -6270,7 +6274,7 @@ impl DocHost {
             let commands = match handle.doc.read_commands() {
                 Ok(commands) => commands,
                 Err(err) => {
-                    tracing::warn!(chat = %handle.chat_id, error = %err, "command read failed");
+                    tracing::warn!(thread = %handle.thread_id, error = %err, "command read failed");
                     return;
                 }
             };
@@ -6288,7 +6292,7 @@ impl DocHost {
                     && !lock(&self.inner.executing).contains(&c.id)
                     && still_pending(&c.id)
                 {
-                    tracing::warn!(chat = %handle.chat_id, command = %c.id,
+                    tracing::warn!(thread = %handle.thread_id, command = %c.id,
                         "command consumed but never resolved (crash mid-execute?); rejecting");
                     self.resolve_command(
                         handle,
@@ -6336,11 +6340,11 @@ impl DocHost {
             if matches!(disposition, CommandDisposition::Execute) {
                 let missing = self.missing_attachments(&entry);
                 if !missing.is_empty() {
-                    self.fetch_from_store(&handle.chat_id, &missing);
+                    self.fetch_from_store(&handle.thread_id, &missing);
                     if now_ms().saturating_sub(entry.issued_at) < ATTACHMENT_WAIT_MAX_MS
                         || self.bytes_on_their_way(&missing)
                     {
-                        tracing::info!(chat = %handle.chat_id, command = %entry.id,
+                        tracing::info!(thread = %handle.thread_id, command = %entry.id,
                             missing = missing.len(), "command deferred: attachment bytes in transit");
                         self.arm_attachment_wait(handle);
                         return;
@@ -6350,12 +6354,12 @@ impl DocHost {
                         continue;
                     }
                     if let Err(err) = self.inner.store.mark_processed(&entry.id) {
-                        tracing::error!(chat = %handle.chat_id, error = %err,
+                        tracing::error!(thread = %handle.thread_id, error = %err,
                             "processed-ledger write failed; halting drain");
                         lock(&self.inner.executing).remove(&entry.id);
                         return;
                     }
-                    tracing::warn!(chat = %handle.chat_id, command = %entry.id,
+                    tracing::warn!(thread = %handle.thread_id, command = %entry.id,
                         "command rejected: attachments never arrived");
                     self.forget_store_looks(&missing);
                     self.resolve_command(
@@ -6373,7 +6377,7 @@ impl DocHost {
                 continue;
             }
             if let Err(err) = self.inner.store.mark_processed(&entry.id) {
-                tracing::error!(chat = %handle.chat_id, error = %err, "processed-ledger write failed; halting drain");
+                tracing::error!(thread = %handle.thread_id, error = %err, "processed-ledger write failed; halting drain");
                 lock(&self.inner.executing).remove(&entry.id);
                 return;
             }
@@ -6393,7 +6397,7 @@ impl DocHost {
                         SessionCommandPayload::Run { .. } | SessionCommandPayload::Steer { .. }
                     ) {
                         crate::wake_trace::mark_command(entry.issued_at);
-                        tracing::debug!(target: "first_word", chat = %handle.chat_id, "drain picked the run");
+                        tracing::debug!(target: "first_word", thread = %handle.thread_id, "drain picked the run");
                         self.await_earlier_controls(handle, &entry.id).await;
                     }
                     let (status, resolution) = match self.execute(&sessions, handle, &entry).await {
@@ -6401,6 +6405,11 @@ impl DocHost {
                         Err(err) => (SessionCommandStatus::Rejected, Some(err.to_string())),
                     };
                     self.resolve_command(handle, &entry.id, status, resolution.as_deref());
+                    if status == SessionCommandStatus::Rejected
+                        && matches!(&entry.payload, SessionCommandPayload::Run { request, .. } if request.worktree.is_some())
+                    {
+                        sessions.failed_to_start(&handle.thread_id);
+                    }
                 }
             }
             lock(&self.inner.executing).remove(&entry.id);
@@ -6429,9 +6438,9 @@ impl DocHost {
             .collect()
     }
 
-    fn arm_attachment_wait(&self, handle: &Arc<ChatDocHandle>) {
-        let chat = handle.chat_id.clone();
-        if !lock(&self.inner.drain_waiting).insert(chat.clone()) {
+    fn arm_attachment_wait(&self, handle: &Arc<ThreadDocHandle>) {
+        let thread = handle.thread_id.clone();
+        if !lock(&self.inner.drain_waiting).insert(thread.clone()) {
             return;
         }
         let weak = Arc::downgrade(handle);
@@ -6450,11 +6459,11 @@ impl DocHost {
                     break;
                 }
             }
-            lock(&host.inner.drain_waiting).remove(&chat);
+            lock(&host.inner.drain_waiting).remove(&thread);
         });
     }
 
-    fn awaiting_attachments(&self, handle: &Arc<ChatDocHandle>) -> bool {
+    fn awaiting_attachments(&self, handle: &Arc<ThreadDocHandle>) -> bool {
         let commands = handle.doc.read_commands().unwrap_or_default();
         let command_waiting = commands.iter().any(|c| {
             c.status == SessionCommandStatus::Pending
@@ -6532,7 +6541,7 @@ impl DocHost {
 
     fn resolve_command(
         &self,
-        handle: &ChatDocHandle,
+        handle: &ThreadDocHandle,
         command_id: &str,
         status: SessionCommandStatus,
         resolution: Option<&str>,
@@ -6542,7 +6551,7 @@ impl DocHost {
             .set_command_status(command_id, status, resolution)
         {
             tracing::warn!(
-                chat = %handle.chat_id,
+                thread = %handle.thread_id,
                 command = %command_id,
                 error = %err,
                 "command outcome write failed"
@@ -6552,7 +6561,7 @@ impl DocHost {
 
     fn cancelled_by_stop(
         &self,
-        handle: &Arc<ChatDocHandle>,
+        handle: &Arc<ThreadDocHandle>,
         entry: &SessionCommandEntry,
     ) -> Option<String> {
         let message_id = match &entry.payload {
@@ -6572,10 +6581,10 @@ impl DocHost {
     async fn execute(
         &self,
         sessions: &SessionsEngine,
-        handle: &Arc<ChatDocHandle>,
+        handle: &Arc<ThreadDocHandle>,
         entry: &SessionCommandEntry,
     ) -> Result<(SessionCommandStatus, Option<String>), EngineError> {
-        let chat_id = &handle.chat_id;
+        let thread_id = &handle.thread_id;
         if let Some(message_id) = self.cancelled_by_stop(handle, entry) {
             let (prompt, attachments) = match &entry.payload {
                 SessionCommandPayload::Run { request, .. } => {
@@ -6597,11 +6606,11 @@ impl DocHost {
             };
             let queued = handle.doc.read_queue().is_ok_and(|q| q.iter().any(|r| r.id == row.id));
             if !queued && let Err(err) = handle.doc.insert_queued(0, &row) {
-                tracing::warn!(chat = %chat_id, error = %err, "message cancelled by a Stop not kept in the queue");
+                tracing::warn!(thread = %thread_id, error = %err, "message cancelled by a Stop not kept in the queue");
             }
             handle.queue_paused.store(true, Ordering::Release);
             handle.publish_queue();
-            tracing::info!(chat = %chat_id, "prompt sent before a Stop that has acted: held in the queue");
+            tracing::info!(thread = %thread_id, "prompt sent before a Stop that has acted: held in the queue");
             return Ok((
                 SessionCommandStatus::Applied,
                 Some("cancelled by the Stop sent after it".into()),
@@ -6624,28 +6633,28 @@ impl DocHost {
                 let worktree_spec = request.worktree.take();
                 let fresh_worktree = match &worktree_spec {
                     Some(spec) => {
-                        let (cwd, fresh) = self.materialize_worktree(chat_id, &spec).await?;
+                        let (cwd, fresh) = self.materialize_worktree(thread_id, &spec).await?;
                         request.cwd = cwd;
                         fresh
                     }
                     None => None,
                 };
                 if let Some(ws) = self.workspace() {
-                    ws.claim_chat(chat_id, Some(&request.cwd))?;
+                    ws.claim_thread(thread_id, Some(&request.cwd))?;
                     if pacific_proto::projectless::is_home_cwd(&request.cwd)
-                        && let Ok(Some(chat)) = ws.chat(chat_id)
-                        && let Some(cwd) = chat.cwd.filter(|cwd| {
-                            chat.space_id.is_none() && pacific_proto::projectless::is_scratch_cwd(cwd)
+                        && let Ok(Some(thread)) = ws.thread(thread_id)
+                        && let Some(cwd) = thread.cwd.filter(|cwd| {
+                            thread.space_id.is_none() && pacific_proto::projectless::is_scratch_cwd(cwd)
                         })
                     {
                         request.cwd = cwd;
                     }
                     if let Some(wt) = &fresh_worktree {
-                        if let Err(err) = ws.set_chat_cwd(chat_id, &wt.path) {
-                            tracing::warn!(chat = %chat_id, error = %err, "worktree cwd stamp failed");
+                        if let Err(err) = ws.set_thread_cwd(thread_id, &wt.path) {
+                            tracing::warn!(thread = %thread_id, error = %err, "worktree cwd stamp failed");
                         }
-                        if let Err(err) = ws.set_chat_branch(chat_id, &wt.branch) {
-                            tracing::warn!(chat = %chat_id, error = %err, "worktree branch stamp failed");
+                        if let Err(err) = ws.set_thread_branch(thread_id, &wt.branch) {
+                            tracing::warn!(thread = %thread_id, error = %err, "worktree branch stamp failed");
                         }
                     }
                 }
@@ -6654,20 +6663,20 @@ impl DocHost {
                 {
                     self.complete_worktree_setup_handoff(
                         &entry.id,
-                        chat_id,
+                        thread_id,
                         spec,
                         fresh_worktree.as_ref(),
                     );
                 }
-                let harness = self.harness_for_request(chat_id, &request);
-                let chat_config = self.workspace().and_then(|ws| ws.chat_config(chat_id));
-                if let Some(config) = &chat_config {
-                    request.inherit_chat_config(harness, config);
+                let harness = self.harness_for_request(thread_id, &request);
+                let thread_config = self.workspace().and_then(|ws| ws.thread_config(thread_id));
+                if let Some(config) = &thread_config {
+                    request.inherit_thread_config(harness, config);
                 }
                 if let Some(ws) = self.workspace()
-                    && chat_config.is_none()
+                    && thread_config.is_none()
                 {
-                    let config = pacific_proto::ChatConfig {
+                    let config = pacific_proto::ThreadConfig {
                         harness,
                         model: request.model.clone(),
                         reasoning: request.reasoning,
@@ -6678,19 +6687,19 @@ impl DocHost {
                         access: request.access,
                         plan: request.plan,
                     };
-                    if let Err(err) = ws.set_chat_config(chat_id, &config) {
-                        tracing::warn!(chat = %chat_id, error = %err, "run-config backfill failed");
+                    if let Err(err) = ws.set_thread_config(thread_id, &config) {
+                        tracing::warn!(thread = %thread_id, error = %err, "run-config backfill failed");
                     }
                 }
-                let other_provider = sessions.live_harness(chat_id).is_some_and(|live| live != harness);
+                let other_provider = sessions.live_harness(thread_id).is_some_and(|live| live != harness);
                 let sent_before_turn = sessions
-                    .turn_started_ms(chat_id)
+                    .turn_started_ms(thread_id)
                     .is_some_and(|started| entry.issued_at < started)
                     && self.live_turn_sent_earlier(handle, entry, message_id);
                 if other_provider
                     || sent_before_turn
-                    || sessions.transport_restart_blocked_by_busy(chat_id, harness, &request)
-                    || sessions.defers_to_turn_end(chat_id, Some((harness, &request)))
+                    || sessions.transport_restart_blocked_by_busy(thread_id, harness, &request)
+                    || sessions.defers_to_turn_end(thread_id, Some((harness, &request)))
                 {
                     self.hold_until_turn_end(
                         handle,
@@ -6705,17 +6714,17 @@ impl DocHost {
                         Some("held until the turn ends".into()),
                     ));
                 }
-                sessions.note_provider_switch(chat_id, harness, handle, Some(message_id));
+                sessions.note_provider_switch(thread_id, harness, handle, Some(message_id));
                 if let Err(err) = handle.write_user_message(
                     message_id,
                     &request.prompt,
                     entry.issued_at.min(now_ms()),
                 ) {
-                    tracing::warn!(chat = %chat_id, error = %err, "canonical user-message write failed");
+                    tracing::warn!(thread = %thread_id, error = %err, "canonical user-message write failed");
                 }
                 self.dispatch_with_source_context(
                     sessions,
-                    chat_id,
+                    thread_id,
                     harness,
                     request,
                     Some(message_id.clone()),
@@ -6754,7 +6763,7 @@ impl DocHost {
                             _ => None,
                         })
                         .collect();
-                    sessions.cancel_sent_messages(&handle.chat_id, earlier);
+                    sessions.cancel_sent_messages(&handle.thread_id, earlier);
                 }
                 self.interrupt_and_pause_queue(sessions, handle).await?;
                 Ok((SessionCommandStatus::Applied, None))
@@ -6763,7 +6772,7 @@ impl DocHost {
                 request_id,
                 answers,
             } => {
-                if sessions.respond_input(chat_id, request_id, answers.clone())? {
+                if sessions.respond_input(thread_id, request_id, answers.clone())? {
                     return Ok((SessionCommandStatus::Applied, None));
                 }
                 let questions = handle.doc.read_entries_shared().ok().and_then(|entries| {
@@ -6797,8 +6806,8 @@ impl DocHost {
                     ));
                 }
                 let request = sessions
-                    .last_request(chat_id)
-                    .or_else(|| self.request_from_chat_row(chat_id, ""));
+                    .last_request(thread_id)
+                    .or_else(|| self.request_from_thread_row(thread_id, ""));
                 let Some(mut request) = request else {
                     return Ok((
                         SessionCommandStatus::Rejected,
@@ -6809,11 +6818,11 @@ impl DocHost {
                 request.resume = None;
                 request.attachments = Vec::new();
                 if let Err(err) = handle.doc.resolve_input(request_id, answers) {
-                    tracing::warn!(chat = %chat_id, request = %request_id, error = %err,
+                    tracing::warn!(thread = %thread_id, request = %request_id, error = %err,
                         "orphaned input resolve failed");
                 }
-                let harness = self.harness_for_request(chat_id, &request);
-                self.dispatch_with_source_context(sessions, chat_id, harness, request, None)
+                let harness = self.harness_for_request(thread_id, &request);
+                self.dispatch_with_source_context(sessions, thread_id, harness, request, None)
                     .await?;
                 Ok((
                     SessionCommandStatus::Applied,
@@ -6825,7 +6834,7 @@ impl DocHost {
 
     fn live_turn_sent_earlier(
         &self,
-        handle: &Arc<ChatDocHandle>,
+        handle: &Arc<ThreadDocHandle>,
         entry: &SessionCommandEntry,
         message_id: &str,
     ) -> bool {
@@ -6852,7 +6861,7 @@ impl DocHost {
 
     fn hold_until_turn_end(
         &self,
-        handle: &Arc<ChatDocHandle>,
+        handle: &Arc<ThreadDocHandle>,
         message_id: &str,
         prompt: &str,
         issued_at: i64,
@@ -6891,17 +6900,17 @@ impl DocHost {
     async fn deliver_prompt(
         &self,
         sessions: &SessionsEngine,
-        handle: &Arc<ChatDocHandle>,
+        handle: &Arc<ThreadDocHandle>,
         prompt: &str,
         message_id: Option<String>,
         issued_at: i64,
     ) -> Result<(SessionCommandStatus, Option<String>), EngineError> {
-        let chat_id = &handle.chat_id;
+        let thread_id = &handle.thread_id;
         let prompt = self.resolve_prompt_attachments(prompt);
         let unsteerable_turn =
-            sessions.turn_in_flight(chat_id) && !sessions.live_run_steerable(chat_id);
+            sessions.turn_in_flight(thread_id) && !sessions.live_run_steerable(thread_id);
         if !prompt.trim().is_empty()
-            && (unsteerable_turn || sessions.defers_to_turn_end(chat_id, None))
+            && (unsteerable_turn || sessions.defers_to_turn_end(thread_id, None))
         {
             let id = message_id.unwrap_or_else(new_id);
             self.hold_until_turn_end(handle, &id, &prompt, issued_at, true, None)?;
@@ -6910,15 +6919,15 @@ impl DocHost {
                 Some("held until the turn ends".into()),
             ));
         }
-        if !sessions.live_run_update_pending(chat_id)
+        if !sessions.live_run_update_pending(thread_id)
             && let Some(message_id) = message_id.as_deref()
             && let Err(err) =
                 handle.write_user_message(message_id, &prompt, issued_at.min(now_ms()))
         {
-            tracing::warn!(chat = %chat_id, error = %err, "canonical user-message write failed");
+            tracing::warn!(thread = %thread_id, error = %err, "canonical user-message write failed");
         }
         match sessions
-            .steer_now(chat_id, &prompt, Vec::new(), message_id.clone(), issued_at)
+            .steer_now(thread_id, &prompt, Vec::new(), message_id.clone(), issued_at)
             .await?
         {
             SteerOutcome::Accepted => {
@@ -6930,8 +6939,8 @@ impl DocHost {
                     handle.write_user_message(message_id, &prompt, issued_at.min(now_ms()))?;
                 }
                 let request = sessions
-                    .last_request(chat_id)
-                    .or_else(|| self.request_from_chat_row(chat_id, &prompt));
+                    .last_request(thread_id)
+                    .or_else(|| self.request_from_thread_row(thread_id, &prompt));
                 let Some(mut request) = request else {
                     return Ok((
                         SessionCommandStatus::Rejected,
@@ -6941,8 +6950,8 @@ impl DocHost {
                 request.prompt = prompt;
                 request.resume = None;
                 request.attachments = Vec::new();
-                let harness = self.harness_for_request(chat_id, &request);
-                self.dispatch_with_source_context(sessions, chat_id, harness, request, message_id)
+                let harness = self.harness_for_request(thread_id, &request);
+                self.dispatch_with_source_context(sessions, thread_id, harness, request, message_id)
                     .await?;
                 handle.queue_paused.store(false, Ordering::Release);
                 Ok((
@@ -6986,43 +6995,43 @@ impl DocHost {
     pub(crate) async fn dispatch_with_source_context(
         &self,
         sessions: &SessionsEngine,
-        chat_id: &str,
+        thread_id: &str,
         harness: HarnessId,
         request: pacific_proto::RunRequest,
         message_id: Option<String>,
     ) -> Result<String, EngineError> {
         if self.workspace().is_some() {
             let host = self.clone();
-            let chat_id = chat_id.to_owned();
+            let thread_id = thread_id.to_owned();
             let cwd = request.cwd.clone();
             self.spawn_worker(async move {
                 if let Some(workspace) = host.workspace()
                     && let Some(context) = host.capture_source_context(&cwd).await
-                    && let Err(err) = workspace.set_chat_source_context(&chat_id, &context)
+                    && let Err(err) = workspace.set_thread_source_context(&thread_id, &context)
                 {
-                    tracing::warn!(chat = %chat_id, error = %err, "conversation source stamp failed");
+                    tracing::warn!(thread = %thread_id, error = %err, "conversation source stamp failed");
                 }
-                tracing::debug!(target: "first_word", chat = %chat_id, "source context: stamped");
+                tracing::debug!(target: "first_word", thread = %thread_id, "source context: stamped");
             });
         }
         sessions
-            .dispatch(chat_id, harness, request, message_id)
+            .dispatch(thread_id, harness, request, message_id)
             .await
     }
 
     async fn materialize_worktree(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         spec: &pacific_proto::WorktreeSpec,
     ) -> Result<(String, Option<pacific_proto::Worktree>), EngineError> {
         if let Some(ws) = self.workspace()
-            && let Ok(Some(chat)) = ws.chat(chat_id)
-            && let Some(cwd) = chat.cwd
+            && let Ok(Some(thread)) = ws.thread(thread_id)
+            && let Some(cwd) = thread.cwd
             && crate::workspace_host::linked_worktree_root(std::path::Path::new(&cwd)).is_some_and(
                 |root| same_file::is_same_file(&root, &spec.repo_path).unwrap_or(false),
             )
         {
-            tracing::info!(chat = %chat_id, cwd = %cwd, "worktree spec: reusing the chat's existing worktree");
+            tracing::info!(thread = %thread_id, cwd = %cwd, "worktree spec: reusing the thread's existing worktree");
             return Ok((cwd, None));
         }
         let repos = self
@@ -7031,10 +7040,10 @@ impl DocHost {
             .get()
             .ok_or_else(|| EngineError::Other("repos engine not wired".into()))?;
         let worktree = repos
-            .create_worktree(std::path::Path::new(&spec.repo_path), &spec.base)
+            .create_worktree_on(std::path::Path::new(&spec.repo_path), &spec.base, spec.branch.as_deref())
             .await?;
         tracing::info!(
-            chat = %chat_id,
+            thread = %thread_id,
             path = %worktree.path,
             branch = %worktree.branch,
             "worktree materialized for run"
@@ -7045,7 +7054,7 @@ impl DocHost {
     fn complete_worktree_setup_handoff(
         &self,
         command_id: &str,
-        chat_id: &str,
+        thread_id: &str,
         spec: &pacific_proto::WorktreeSpec,
         fresh_worktree: Option<&pacific_proto::Worktree>,
     ) {
@@ -7071,9 +7080,9 @@ impl DocHost {
             },
         };
         if let Some(run) = &outcome.setup_action {
-            let _ = terminals.associate_chat(&run.terminal.id, chat_id);
+            let _ = terminals.associate_thread(&run.terminal.id, thread_id);
         }
-        project_actions.complete_setup_handoff(command_id, chat_id, outcome);
+        project_actions.complete_setup_handoff(command_id, thread_id, outcome);
     }
 
     fn resolve_and_launch_worktree_setup(
@@ -7121,20 +7130,20 @@ impl DocHost {
         })
     }
 
-    pub(crate) fn request_from_chat_row(
+    pub(crate) fn request_from_thread_row(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         prompt: &str,
     ) -> Option<pacific_proto::RunRequest> {
         let workspace = self.workspace()?;
-        let chat = match workspace.chat(chat_id) {
-            Ok(chat) => chat?,
+        let thread = match workspace.thread(thread_id) {
+            Ok(thread) => thread?,
             Err(err) => {
-                tracing::warn!(chat = %chat_id, error = %err, "workspace chat read failed");
+                tracing::warn!(thread = %thread_id, error = %err, "workspace thread read failed");
                 return None;
             }
         };
-        let config = chat.config;
+        let config = thread.config;
         Some(pacific_proto::RunRequest {
             mcp: None,
             prompt: prompt.to_string(),
@@ -7145,7 +7154,7 @@ impl DocHost {
                 .as_ref()
                 .map(|c| c.model_options.clone())
                 .unwrap_or_default(),
-            cwd: chat.cwd.unwrap_or_default(),
+            cwd: thread.cwd.unwrap_or_default(),
             sandbox: config
                 .as_ref()
                 .map(|c| c.sandbox)
@@ -7165,19 +7174,19 @@ impl DocHost {
         })
     }
 
-    fn save_snapshot(&self, handle: &ChatDocHandle) {
+    fn save_snapshot(&self, handle: &ThreadDocHandle) {
         self.persist(handle, false);
     }
 
-    fn save_snapshot_compacted(&self, handle: &ChatDocHandle) {
+    fn save_snapshot_compacted(&self, handle: &ThreadDocHandle) {
         self.persist(handle, true);
     }
 
-    fn persist(&self, handle: &ChatDocHandle, compact: bool) {
+    fn persist(&self, handle: &ThreadDocHandle, compact: bool) {
         if handle.retired.load(Ordering::Relaxed) {
             let thin_on_disk = matches!(
-                self.inner.store.snapshot_epoch(&handle.chat_id),
-                Ok(epoch) if epoch >= crate::chat2_host::CHAT2_DOC_EPOCH
+                self.inner.store.snapshot_epoch(&handle.thread_id),
+                Ok(epoch) if epoch >= crate::thread2_host::THREAD2_DOC_EPOCH
             );
             if thin_on_disk {
                 return;
@@ -7194,19 +7203,19 @@ impl DocHost {
         match handle.doc.export_snapshot() {
             Ok(bytes) => {
                 handle.snapshot_bytes.store(bytes.len(), Ordering::Relaxed);
-                if let Err(err) = self.inner.store.save_snapshot(&handle.chat_id, &bytes) {
-                    tracing::warn!(chat = %handle.chat_id, error = %err, "snapshot save failed");
+                if let Err(err) = self.inner.store.save_snapshot(&handle.thread_id, &bytes) {
+                    tracing::warn!(thread = %handle.thread_id, error = %err, "snapshot save failed");
                 }
             }
             Err(err) => {
-                tracing::warn!(chat = %handle.chat_id, error = %err, "snapshot export failed");
+                tracing::warn!(thread = %handle.thread_id, error = %err, "snapshot export failed");
             }
         }
     }
 
-    pub(crate) fn persist_fork(&self, handle: &ChatDocHandle) -> Result<(), EngineError> {
+    pub(crate) fn persist_fork(&self, handle: &ThreadDocHandle) -> Result<(), EngineError> {
         let bytes = handle.doc.export_snapshot()?;
-        self.inner.store.save_snapshot(&handle.chat_id, &bytes)?;
+        self.inner.store.save_snapshot(&handle.thread_id, &bytes)?;
         handle.snapshot_bytes.store(bytes.len(), Ordering::Relaxed);
         Ok(())
     }
@@ -7236,7 +7245,7 @@ impl DocHost {
         self.inner.edge_disconnected.store(true, Ordering::Release);
         let handles: Vec<_> = lock(&self.inner.handles).values().cloned().collect();
         for handle in handles {
-            lock(&handle.chat2).take();
+            lock(&handle.thread2).take();
         }
     }
 }
@@ -7257,7 +7266,7 @@ mod threshold_checkpoint_tests {
     const MB: u64 = 1024 * 1024;
 
     #[test]
-    fn small_chats_keep_the_original_bound() {
+    fn small_threads_keep_the_original_bound() {
         for snapshot in [0, 100 * 1024, 4 * MB, 8 * MB] {
             assert!(!due(512 * 1024, 200, snapshot));
             assert!(due(512 * 1024 + 1, 0, snapshot));
@@ -7266,7 +7275,7 @@ mod threshold_checkpoint_tests {
     }
 
     #[test]
-    fn a_big_chat_waits_for_rows_worth_its_upload() {
+    fn a_big_thread_waits_for_rows_worth_its_upload() {
         let whale = 47 * MB;
         assert!(!due(100 * 1024, 201, whale));
         assert!(!due(2 * MB, 752, whale));
@@ -7352,6 +7361,7 @@ mod transfer_progress_tests {
                     status: None,
                     continuation_of: None,
                     duration_ms: None,
+                    reactions: Vec::new(),
                 })
                 .unwrap();
         }
@@ -7387,7 +7397,7 @@ mod transfer_progress_tests {
         eprintln!("watched whale: attach {attach:?}, a commit {commit:?}");
         assert!(
             commit * 5 < attach,
-            "a commit ({commit:?}) should cost far less than reading the whole chat ({attach:?})"
+            "a commit ({commit:?}) should cost far less than reading the whole thread ({attach:?})"
         );
         let published: Vec<_> = rx.borrow().entries.iter().map(|e| (**e).clone()).collect();
         assert_eq!(handle.doc().read_entries_whole().unwrap(), published);
@@ -7411,6 +7421,7 @@ mod transfer_progress_tests {
                     status: None,
                     continuation_of: None,
                     duration_ms: None,
+                    reactions: Vec::new(),
                 })
                 .unwrap();
         }
@@ -7452,6 +7463,7 @@ mod transfer_progress_tests {
                     status: None,
                     continuation_of: None,
                     duration_ms: None,
+                    reactions: Vec::new(),
                 })
                 .unwrap();
         }
@@ -7626,10 +7638,10 @@ mod degrade_grace_tests {
     fn blips_shorter_than_the_grace_never_report() {
         let mut g = DegradeGrace::default();
         let t0 = Instant::now();
-        assert!(!g.degraded(GraceKey::Chat("c1"), true, t0));
-        assert!(!g.degraded(GraceKey::Chat("c1"), true, t0 + Duration::from_millis(300)));
-        assert!(!g.degraded(GraceKey::Chat("c1"), false, t0 + Duration::from_millis(600)));
-        assert!(!g.degraded(GraceKey::Chat("c1"), true, t0 + Duration::from_secs(10)));
+        assert!(!g.degraded(GraceKey::Thread("c1"), true, t0));
+        assert!(!g.degraded(GraceKey::Thread("c1"), true, t0 + Duration::from_millis(300)));
+        assert!(!g.degraded(GraceKey::Thread("c1"), false, t0 + Duration::from_millis(600)));
+        assert!(!g.degraded(GraceKey::Thread("c1"), true, t0 + Duration::from_secs(10)));
     }
 
     #[test]
@@ -7644,22 +7656,22 @@ mod degrade_grace_tests {
     }
 
     #[test]
-    fn sources_are_independent_and_closed_chats_are_dropped() {
+    fn sources_are_independent_and_closed_threads_are_dropped() {
         let mut g = DegradeGrace::default();
         let t0 = Instant::now();
-        assert!(!g.degraded(GraceKey::Chat("gone"), true, t0));
+        assert!(!g.degraded(GraceKey::Thread("gone"), true, t0));
         assert!(!g.degraded(GraceKey::OsPath, true, t0));
-        g.retain_chats(|id| id != "gone");
-        assert!(g.chats.is_empty());
+        g.retain_threads(|id| id != "gone");
+        assert!(g.threads.is_empty());
         assert!(g.degraded(GraceKey::OsPath, true, t0 + DEGRADE_GRACE));
     }
 
     #[tokio::test]
-    async fn dormant_chat_clears_old_degradation_before_reconnection() {
+    async fn dormant_thread_clears_old_degradation_before_reconnection() {
         use super::{DocHost, DocHostConfig, EdgeConfig, lock};
         use std::sync::Arc;
         use std::sync::atomic::Ordering;
-        use pacific_proto::{ChatSyncState, HarnessId};
+        use pacific_proto::{ThreadSyncState, HarnessId};
 
         let dir = tempfile::tempdir().unwrap();
         let host = DocHost::new(
@@ -7672,36 +7684,36 @@ mod degrade_grace_tests {
         );
         let handle = host.open_local("dormant").unwrap();
         lock(&host.inner.connectivity_grace)
-            .chats
+            .threads
             .insert("dormant".into(), Instant::now() - DEGRADE_GRACE * 2);
 
         let dormant = host.compute_connectivity();
-        assert_eq!(dormant.chats[0].sync_state, ChatSyncState::Local);
-        assert!(dormant.chats[0].connected);
-        assert!(!dormant.chats[0].delivery_live);
+        assert_eq!(dormant.threads[0].sync_state, ThreadSyncState::Local);
+        assert!(dormant.threads[0].connected);
+        assert!(!dormant.threads[0].delivery_live);
         assert!(
             !lock(&host.inner.connectivity_grace)
-                .chats
+                .threads
                 .contains_key("dormant")
         );
 
         handle.sync_requested.store(true, Ordering::Release);
         let waking = host.compute_connectivity();
-        assert_eq!(waking.chats[0].sync_state, ChatSyncState::Waiting);
-        assert!(waking.chats[0].connected);
-        assert!(!waking.chats[0].delivery_live);
+        assert_eq!(waking.threads[0].sync_state, ThreadSyncState::Waiting);
+        assert!(waking.threads[0].connected);
+        assert!(!waking.threads[0].delivery_live);
 
         lock(&host.inner.connectivity_grace)
-            .chats
+            .threads
             .insert("dormant".into(), Instant::now() - DEGRADE_GRACE);
-        assert!(!host.compute_connectivity().chats[0].connected);
+        assert!(!host.compute_connectivity().threads[0].connected);
 
         handle.sync_started.store(true, Ordering::Release);
         handle.sync_requested.store(false, Ordering::Release);
         let active = host.compute_connectivity();
-        assert_eq!(active.chats[0].sync_state, ChatSyncState::Connecting);
-        assert!(!active.chats[0].connected);
-        assert!(!active.chats[0].delivery_live);
+        assert_eq!(active.threads[0].sync_state, ThreadSyncState::Connecting);
+        assert!(!active.threads[0].connected);
+        assert!(!active.threads[0].delivery_live);
         host.shutdown_workers().await;
     }
 }
@@ -7751,7 +7763,7 @@ mod queued_message_prompt_tests {
 const ROLLED_BACK_NOTE: &str =
     "The Cloud machine stopped during this turn and lost its place. Send a message to continue.";
 
-async fn chat_task(host: DocHost, weak: Weak<ChatDocHandle>, mut changed_rx: watch::Receiver<u64>) {
+async fn thread_task(host: DocHost, weak: Weak<ThreadDocHandle>, mut changed_rx: watch::Receiver<u64>) {
     let control_host = host.clone();
     let control_weak = weak.clone();
     let mut control_changes = changed_rx.clone();
@@ -7805,7 +7817,7 @@ async fn chat_task(host: DocHost, weak: Weak<ChatDocHandle>, mut changed_rx: wat
                 save_deadline = None;
                 let Some(handle) = weak.upgrade() else { break };
                 if handle.persistence.is_none() { host.save_snapshot(&handle); }
-                host.chat2_maintenance(&handle).await;
+                host.thread2_maintenance(&handle).await;
                 host.evict_over_budget();
             }
         }
@@ -7846,7 +7858,7 @@ mod publication_eviction_tests {
         host.flush_all();
         assert_eq!(deltas(), 0, "a clean stop left deltas behind");
         for handle in &handles {
-            let (bytes, _, _) = store.load_snapshot_with_cursor(&handle.chat_id).unwrap().unwrap();
+            let (bytes, _, _) = store.load_snapshot_with_cursor(&handle.thread_id).unwrap().unwrap();
             let loaded = loro::LoroDoc::new();
             loaded.import(&bytes).unwrap();
             assert_eq!(loaded.get_deep_value(), handle.doc.doc().get_deep_value());
@@ -7931,7 +7943,7 @@ mod publication_eviction_tests {
             }
         })
         .await
-        .expect("a streaming chat's wake still retires");
+        .expect("a streaming thread's wake still retires");
         assert!(persistence.saves() - before <= 2);
         host.shutdown_workers().await;
     }
@@ -7962,8 +7974,8 @@ mod publication_eviction_tests {
         let other = host.open("waiting-for-storage").unwrap();
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         assert_eq!(
-            host.chat_sync_state("failed"),
-            pacific_proto::ChatSyncState::StorageError
+            host.thread_sync_state("failed"),
+            pacific_proto::ThreadSyncState::StorageError
         );
         assert!(!other.sync_started.load(Ordering::Acquire));
         assert!(host.pinned(&handle));
@@ -7978,7 +7990,7 @@ mod publication_eviction_tests {
         })
         .await
         .unwrap();
-        assert!(lock(&handle.chat2_pending_local).is_empty());
+        assert!(lock(&handle.thread2_pending_local).is_empty());
         host.shutdown_workers().await;
         let reopened = DocHost::new(
             store,
@@ -8016,7 +8028,7 @@ mod publication_eviction_tests {
         );
         let handle = host.open_local("failed-big").unwrap();
         let ordinary_before = store
-            .pending_non_rejected_chat_updates("failed-big")
+            .pending_non_rejected_thread_updates("failed-big")
             .unwrap()
             .len();
         let db = rusqlite::Connection::open(dir.path().join("docs.sqlite3")).unwrap();
@@ -8042,12 +8054,12 @@ mod publication_eviction_tests {
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         assert!(handle.publication_failed.load(Ordering::Acquire));
         assert!(
-            lock(&handle.chat2_pending_local)
+            lock(&handle.thread2_pending_local)
                 .iter()
                 .any(|entry| entry.kind == PendingLocalKind::Checkpoint),
             "failed checkpoint obligation must be retained for scheduler retry"
         );
-        assert!(store.rejected_chat_updates("failed-big").unwrap().is_empty());
+        assert!(store.rejected_thread_updates("failed-big").unwrap().is_empty());
 
         db.execute_batch("DROP TRIGGER injected_checkpoint_failure;")
             .unwrap();
@@ -8059,16 +8071,16 @@ mod publication_eviction_tests {
         .await
         .unwrap();
 
-        assert!(lock(&handle.chat2_pending_local).is_empty());
+        assert!(lock(&handle.thread2_pending_local).is_empty());
         assert_eq!(
             store
-                .pending_non_rejected_chat_updates("failed-big")
+                .pending_non_rejected_thread_updates("failed-big")
                 .unwrap()
                 .len(),
             ordinary_before,
             "checkpoint obligation must never be retried as an ordinary row"
         );
-        assert_eq!(store.rejected_chat_updates("failed-big").unwrap().len(), 1);
+        assert_eq!(store.rejected_thread_updates("failed-big").unwrap().len(), 1);
         host.shutdown_workers().await;
     }
 
@@ -8087,7 +8099,7 @@ mod publication_eviction_tests {
         );
         let handle = host.open_local("failed-relay").unwrap();
         let ordinary_before = store
-            .pending_non_rejected_chat_updates("failed-relay")
+            .pending_non_rejected_thread_updates("failed-relay")
             .unwrap()
             .len();
         let db = rusqlite::Connection::open(dir.path().join("docs.sqlite3")).unwrap();
@@ -8101,11 +8113,11 @@ mod publication_eviction_tests {
 
         assert!(handle.publication_failed.load(Ordering::Acquire));
         assert!(
-            lock(&handle.chat2_pending_local)
+            lock(&handle.thread2_pending_local)
                 .iter()
                 .any(|entry| entry.kind == PendingLocalKind::Checkpoint)
         );
-        assert!(store.rejected_chat_updates("failed-relay").unwrap().is_empty());
+        assert!(store.rejected_thread_updates("failed-relay").unwrap().is_empty());
 
         db.execute_batch("DROP TRIGGER injected_relay_checkpoint_failure;")
             .unwrap();
@@ -8117,16 +8129,16 @@ mod publication_eviction_tests {
         .await
         .unwrap();
 
-        assert!(lock(&handle.chat2_pending_local).is_empty());
+        assert!(lock(&handle.thread2_pending_local).is_empty());
         assert_eq!(
             store
-                .pending_non_rejected_chat_updates("failed-relay")
+                .pending_non_rejected_thread_updates("failed-relay")
                 .unwrap()
                 .len(),
             ordinary_before
         );
         assert_eq!(
-            store.rejected_chat_updates("failed-relay").unwrap().len(),
+            store.rejected_thread_updates("failed-relay").unwrap().len(),
             1
         );
         host.shutdown_workers().await;
@@ -8147,7 +8159,7 @@ mod publication_eviction_tests {
         );
         let handle = host.open_local("atomic-split").unwrap();
         let baseline = store
-            .pending_non_rejected_chat_updates("atomic-split")
+            .pending_non_rejected_thread_updates("atomic-split")
             .unwrap()
             .len();
 
@@ -8184,14 +8196,14 @@ mod publication_eviction_tests {
         assert!(handle.publication_failed.load(Ordering::Acquire));
         assert_eq!(
             store
-                .pending_non_rejected_chat_updates("atomic-split")
+                .pending_non_rejected_thread_updates("atomic-split")
                 .unwrap()
                 .len(),
             baseline,
             "failed multi-chunk commit must not leave a partial subset in chat_outbox"
         );
         assert!(
-            lock(&handle.chat2_pending_local).len() >= 2,
+            lock(&handle.thread2_pending_local).len() >= 2,
             "all chunks of the failed commit must be retained for retry"
         );
 
@@ -8204,14 +8216,14 @@ mod publication_eviction_tests {
         .await
         .unwrap();
 
-        assert!(lock(&handle.chat2_pending_local).is_empty());
+        assert!(lock(&handle.thread2_pending_local).is_empty());
         let rows = store
-            .pending_non_rejected_chat_updates("atomic-split")
+            .pending_non_rejected_thread_updates("atomic-split")
             .unwrap();
         assert!(rows.len() >= baseline + 2);
         let restored = loro::LoroDoc::new();
         for (_, bytes) in rows {
-            assert!(bytes.len() <= pacific_sync::chat_client::MAX_PUSH_BYTES);
+            assert!(bytes.len() <= pacific_sync::thread_client::MAX_PUSH_BYTES);
             restored.import(&bytes).unwrap();
         }
         let restored_map = restored.get_map("parts");
@@ -8289,14 +8301,14 @@ mod publication_eviction_tests {
         handle.doc.doc().commit();
 
         assert!(handle.publication_failed.load(Ordering::Acquire));
-        assert_eq!(lock(&handle.chat2_pending_local).len(), 2);
+        assert_eq!(lock(&handle.thread2_pending_local).len(), 2);
 
         handle.retire_covered_rejections(&store, &cp_vv);
         assert!(
             handle.publication_failed.load(Ordering::Acquire),
             "retiring covered checkpoint must keep publication_failed set while failed local entry remains"
         );
-        assert_eq!(lock(&handle.chat2_pending_local).len(), 1);
+        assert_eq!(lock(&handle.thread2_pending_local).len(), 1);
 
         db.execute_batch("DROP TRIGGER fail_flag_sync;").unwrap();
         tokio::time::timeout(std::time::Duration::from_secs(3), async {
@@ -8306,8 +8318,8 @@ mod publication_eviction_tests {
         })
         .await
         .expect("remaining failed local entry should flush once SQLite recovers");
-        assert!(lock(&handle.chat2_pending_local).is_empty());
-        assert!(!store.pending_non_rejected_chat_updates("flag-sync").unwrap().is_empty());
+        assert!(lock(&handle.thread2_pending_local).is_empty());
+        assert!(!store.pending_non_rejected_thread_updates("flag-sync").unwrap().is_empty());
 
         host.shutdown_workers().await;
     }
@@ -8341,7 +8353,7 @@ mod publication_eviction_tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn opening_many_chats_bounds_active_clients() {
+    async fn opening_many_threads_bounds_active_clients() {
         let _budget_guard = SYNC_TEST_LOCK.lock().await;
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(DocsStore::open(dir.path()).unwrap());
@@ -8354,7 +8366,7 @@ mod publication_eviction_tests {
             },
         );
         for i in 0..300 {
-            host.open(&format!("chat-{i}")).unwrap();
+            host.open(&format!("thread-{i}")).unwrap();
         }
         tokio::time::sleep(std::time::Duration::from_millis(600)).await;
         let running = lock(&host.inner.handles)
@@ -8390,9 +8402,9 @@ mod publication_eviction_tests {
             .unwrap();
         handle.doc.doc().commit();
         assert!(!handle.sync_started.load(Ordering::Acquire));
-        assert!(lock(&handle.chat2).is_none());
-        assert!(!store.pending_chat_updates("local").unwrap().is_empty());
-        assert!(lock(&handle.chat2_pending_local).is_empty());
+        assert!(lock(&handle.thread2).is_none());
+        assert!(!store.pending_thread_updates("local").unwrap().is_empty());
+        assert!(lock(&handle.thread2_pending_local).is_empty());
         let same = host.open("local").unwrap();
         assert!(Arc::ptr_eq(&handle, &same));
         assert!(handle.sync_requested.load(Ordering::Acquire));
@@ -8413,10 +8425,10 @@ mod publication_eviction_tests {
             },
         );
         let handle = host.open_local("relay-import-defer").unwrap();
-        for (id, _) in store.pending_chat_updates("relay-import-defer").unwrap() {
-            store.acknowledge_chat_update("relay-import-defer", &id).unwrap();
+        for (id, _) in store.pending_thread_updates("relay-import-defer").unwrap() {
+            store.acknowledge_thread_update("relay-import-defer", &id).unwrap();
         }
-        assert!(store.pending_chat_updates("relay-import-defer").unwrap().is_empty());
+        assert!(store.pending_thread_updates("relay-import-defer").unwrap().is_empty());
 
         let guard = handle.begin_relay_import_publish(store.clone());
 
@@ -8436,7 +8448,7 @@ mod publication_eviction_tests {
         handle.doc.doc().commit();
 
         assert!(
-            store.pending_chat_updates("relay-import-defer").unwrap().is_empty(),
+            store.pending_thread_updates("relay-import-defer").unwrap().is_empty(),
             "dependent local row must wait until relay import registers recovery"
         );
 
@@ -8446,18 +8458,18 @@ mod publication_eviction_tests {
         assert!(handle.has_checkpoint_barrier());
         assert!(
             store
-                .pending_uploadable_chat_updates("relay-import-defer")
+                .pending_uploadable_thread_updates("relay-import-defer")
                 .unwrap()
                 .is_empty(),
             "rejected obligation must precede dependent local row in outbox"
         );
         assert_eq!(
-            store.rejected_chat_updates("relay-import-defer").unwrap().len(),
+            store.rejected_thread_updates("relay-import-defer").unwrap().len(),
             1
         );
         assert_eq!(
             store
-                .pending_non_rejected_chat_updates("relay-import-defer")
+                .pending_non_rejected_thread_updates("relay-import-defer")
                 .unwrap()
                 .len(),
             1
@@ -8466,7 +8478,7 @@ mod publication_eviction_tests {
     }
 
     #[tokio::test]
-    async fn a_chat_without_an_id_is_never_opened() {
+    async fn a_thread_without_an_id_is_never_opened() {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(DocsStore::open(dir.path()).unwrap());
         let host = DocHost::new(
@@ -8486,7 +8498,7 @@ mod publication_eviction_tests {
     }
 
     #[tokio::test]
-    async fn salvage_inspection_does_not_open_healthy_or_unrecoverable_chats() {
+    async fn salvage_inspection_does_not_open_healthy_or_unrecoverable_threads() {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(DocsStore::open(dir.path()).unwrap());
         let host = DocHost::new(
@@ -8508,9 +8520,9 @@ mod publication_eviction_tests {
             store
                 .save_snapshot_with_cursor(&id, &doc.export_snapshot().unwrap(), 0, 2)
                 .unwrap();
-            host.salvage_chat_transcript(&id).await.unwrap();
+            host.salvage_thread_transcript(&id).await.unwrap();
         }
-        host.salvage_chat_transcript("no-recovery-source")
+        host.salvage_thread_transcript("no-recovery-source")
             .await
             .unwrap();
         assert!(lock(&host.inner.handles).is_empty());
@@ -8518,7 +8530,7 @@ mod publication_eviction_tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn only_a_watched_chat_keeps_its_read_cache() {
+    async fn only_a_watched_thread_keeps_its_read_cache() {
         let _budget_guard = SYNC_TEST_LOCK.lock().await;
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(DocsStore::open(dir.path()).unwrap());
@@ -8526,7 +8538,7 @@ mod publication_eviction_tests {
             store,
             DocHostConfig { device_id: "here".into(), default_harness: HarnessId::Mock, edge: None },
         );
-        let handles: Vec<_> = (0..12).map(|i| host.open(&format!("chat-{i}")).unwrap()).collect();
+        let handles: Vec<_> = (0..12).map(|i| host.open(&format!("thread-{i}")).unwrap()).collect();
         for handle in &handles {
             for m in 0..100 {
                 handle.write_user_message(&format!("m{m}"), &"words ".repeat(40), m).unwrap();
@@ -8539,14 +8551,14 @@ mod publication_eviction_tests {
             handle.publish_messages_if_watched();
             assert_eq!(handle.doc().read_entries().unwrap().len(), 101);
         }
-        assert_eq!(handles[0].doc().entries_cached(), 101, "the watched chat keeps its entries");
+        assert_eq!(handles[0].doc().entries_cached(), 101, "the watched thread keeps its entries");
         let watched = handles[0].doc().cached_bytes();
         assert!(watched > 100 * 240, "its entries' bytes are counted: {watched}");
         for handle in &handles[1..] {
-            assert_eq!(handle.doc().entries_cached(), 0, "an unwatched chat keeps no entries");
+            assert_eq!(handle.doc().entries_cached(), 0, "an unwatched thread keeps no entries");
         }
         let floor = handles[1].resident_estimate();
-        assert!(handles[0].resident_estimate() >= floor + watched, "the budget counts the watched chat's cache");
+        assert!(handles[0].resident_estimate() >= floor + watched, "the budget counts the watched thread's cache");
         drop(watch);
         handles[0].write_user_message("after", "a change", 600).unwrap();
         handles[0].publish_messages_if_watched();
@@ -8556,7 +8568,7 @@ mod publication_eviction_tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn an_evicted_chat_frees_its_doc_and_read_cache() {
+    async fn an_evicted_thread_frees_its_doc_and_read_cache() {
         let _budget_guard = SYNC_TEST_LOCK.lock().await;
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(DocsStore::open(dir.path()).unwrap());
@@ -8574,7 +8586,7 @@ mod publication_eviction_tests {
         drop(watch);
         handle.write_user_message("unwatched", "words", 999).unwrap();
         handle.publish_messages_if_watched();
-        assert_eq!(handle.doc().entries_cached(), 0, "an unwatched chat keeps no second copy");
+        assert_eq!(handle.doc().entries_cached(), 0, "an unwatched thread keeps no second copy");
         let doc = Arc::downgrade(&handle.doc_arc());
         drop(handle);
         for i in 0..WARM_DOC_CAP {
@@ -8591,7 +8603,7 @@ mod publication_eviction_tests {
             }
         })
         .await
-        .expect("the evicted chat's doc (and its read cache) is freed");
+        .expect("the evicted thread's doc (and its read cache) is freed");
         host.shutdown_workers().await;
     }
 
@@ -8617,13 +8629,13 @@ mod publication_eviction_tests {
             .unwrap();
         handle.doc.doc().commit();
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            while lock(&handle.chat2).is_none() {
+            while lock(&handle.thread2).is_none() {
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
         })
         .await
         .unwrap();
-        assert!(lock(&handle.chat2).as_ref().unwrap().stats().pending_pushes > 0);
+        assert!(lock(&handle.thread2).as_ref().unwrap().stats().pending_pushes > 0);
         for i in 0..WARM_DOC_CAP {
             host.open(&format!("other-{i}")).unwrap();
         }
@@ -8637,13 +8649,13 @@ mod publication_eviction_tests {
         host.open("overflow").unwrap();
         host.evict_over_budget();
         assert!(!lock(&host.inner.handles).contains_key("evicted"));
-        let before = store.pending_chat_updates("evicted").unwrap();
+        let before = store.pending_thread_updates("evicted").unwrap();
         let reopened = host.open("evicted").unwrap();
         assert_eq!(
             reopened.doc.doc().get_text("body").to_string(),
             "unacknowledged cleanup"
         );
-        assert_eq!(store.pending_chat_updates("evicted").unwrap(), before);
+        assert_eq!(store.pending_thread_updates("evicted").unwrap(), before);
         drop(reopened);
         host.shutdown_workers().await;
     }

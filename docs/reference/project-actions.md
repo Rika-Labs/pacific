@@ -1,6 +1,6 @@
 # Project Actions
 
-Project Actions are named shell commands attached to a project. They can be run from the selected chat's title bar, and one saved Action can optionally run when Pacific creates a new worktree.
+Project Actions are named shell commands attached to a project. They can be run from the selected thread's title bar, and one saved Action can optionally run when Pacific creates a new worktree.
 
 ## Trust and storage
 
@@ -39,11 +39,11 @@ The owning engine generates a stable slug id of at most 96 bytes and adds a dete
 
 Every invocation opens a fresh managed terminal. On Unix, Pacific stores the exact saved command in a private temporary script on the owning device and sends a short instruction to source it in the user's interactive login shell. This preserves long lines and multiline commands across shell initialization without passing them through the terminal's limited input-line buffer. The script is removed when the shell exits or the terminal is closed. Windows retains direct command submission to its native terminal, which does not use the Unix canonical line buffer. Pacific does not wrap the command in `sh -c` or reuse a terminal whose foreground state is unknown.
 
-The owning engine validates that the Space, Chat, and checkout belong to the same local project before opening the PTY. A manual run uses the chat checkout as its working directory and injects:
+The owning engine validates that the Space, Thread, and checkout belong to the same local project before opening the PTY. A manual run uses the thread checkout as its working directory and injects:
 
 ```text
 PACIFIC_PROJECT_ROOT=<canonical project root>
-PACIFIC_WORKTREE_PATH=<canonical chat worktree, only outside the main checkout>
+PACIFIC_WORKTREE_PATH=<canonical thread worktree, only outside the main checkout>
 ```
 
 The terminal output is replayable, so output produced before the desktop subscribes is still displayed. Subscribe, resize, write, and close requests retain the terminal's owning `targetDeviceId`.
@@ -60,7 +60,7 @@ The queue reply is not held open while the host creates the worktree. Desktop po
 
 Direct `CreateWorktree` callers, including iOS, retain the same host-side setup behavior and receive the optional setup terminal in the RPC outcome.
 
-Desktop attaches the returned terminal to the bottom terminal drawer of the newly minted chat, even if another chat becomes selected while the request is in flight. Manual Actions use the same bottom drawer. iOS starts setup through the same host-side RPC but does not add a terminal surface in this release.
+Desktop attaches the returned terminal to the bottom terminal drawer of the newly minted thread, even if another thread becomes selected while the request is in flight. Manual Actions use the same bottom drawer. iOS starts setup through the same host-side RPC but does not add a terminal surface in this release.
 
 A failure to open or initialize the setup terminal is returned as `setupError`. The worktree remains available and the first agent turn continues; desktop presents the error as a non-blocking notice.
 

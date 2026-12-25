@@ -102,7 +102,7 @@ describe("error telemetry D1 + FTS5 + admin.pacific.rikalabs.sh", () => {
         platform: "macos",
         arch: "aarch64",
         screen: "chat",
-        breadcrumbs: [{ at: Date.now() - 500, category: "nav", message: "opened chat /Users/alice/repo" }],
+        breadcrumbs: [{ at: Date.now() - 500, category: "nav", message: "opened thread /Users/alice/repo" }],
         context: { thread: "main", note: "Bearer supersecrettoken123456" }
       })
     });
@@ -980,8 +980,8 @@ describe("error telemetry D1 + FTS5 + admin.pacific.rikalabs.sh", () => {
 
     // 13. DO storage-reset error on GET /chat2/:id/rows must NOT retry automatically
     //     or advertise replay (because /rows runs legacy-read/wake/stale-queue mutations),
-    //     while still grouping distinct chat UUIDs + Cloudflare reference ids into ONE warning.
-    for (const [chatId, ref] of [
+    //     while still grouping distinct thread UUIDs + Cloudflare reference ids into ONE warning.
+    for (const [threadId, ref] of [
       ["4d5f03a9-e6db-411e-93d0-0e631c6f2810", "9aejfa3bhph00pk3qjlgp587"],
       ["6820c08d-6362-4f45-8c0b-cd8624801a8f", "fil2jka9dgiie71t7n45sgib"]
     ] as const) {
@@ -1003,7 +1003,7 @@ describe("error telemetry D1 + FTS5 + admin.pacific.rikalabs.sh", () => {
         }
       } as unknown as Env;
       const res = await worker.fetch(
-        new Request(`https://edge.pacific.rikalabs.sh/chat2/${chatId}/rows`, { headers: devAuthHeader }),
+        new Request(`https://edge.pacific.rikalabs.sh/chat2/${threadId}/rows`, { headers: devAuthHeader }),
         testEnv,
         ctx
       );
@@ -1014,7 +1014,7 @@ describe("error telemetry D1 + FTS5 + admin.pacific.rikalabs.sh", () => {
       expect(await res.json()).toEqual({ error: "unavailable" });
     }
 
-    // 13b. Read-only chat endpoints (e.g. GET /chat2/:id/stats) still retry once on a
+    // 13b. Read-only thread endpoints (e.g. GET /chat2/:id/stats) still retry once on a
     //      transient DO disconnect and recover cleanly.
     {
       const { ctx, flush } = makeCtx();
@@ -1052,8 +1052,8 @@ describe("error telemetry D1 + FTS5 + admin.pacific.rikalabs.sh", () => {
 
     // 14. Cloudflare opaque DO "internal error; reference = <id>" on GET /chat2/:id/rows
     //     is NOT retried (mutating read), returns 503 unavailable without Retry-After,
-    //     and collapses across root + subagent chat IDs and base36 reference ids into ONE grouped warning.
-    for (const [chatId, ref] of [
+    //     and collapses across root + subagent thread IDs and base36 reference ids into ONE grouped warning.
+    for (const [threadId, ref] of [
       ["4d5f03a9-e6db-411e-93d0-0e631c6f2810", "kkq31m69kpt8cqtu254t4qv7"],
       [
         "c0efd061-f914-4c73-a10d-fcdda477f1d5--sub--toolu_01WqKXj6NKLMR5twWDMqBbEH",
@@ -1076,7 +1076,7 @@ describe("error telemetry D1 + FTS5 + admin.pacific.rikalabs.sh", () => {
         }
       } as unknown as Env;
       const res = await worker.fetch(
-        new Request(`https://edge.pacific.rikalabs.sh/chat2/${chatId}/rows`, { headers: devAuthHeader }),
+        new Request(`https://edge.pacific.rikalabs.sh/chat2/${threadId}/rows`, { headers: devAuthHeader }),
         testEnv,
         ctx
       );
@@ -1100,7 +1100,7 @@ describe("error telemetry D1 + FTS5 + admin.pacific.rikalabs.sh", () => {
           get: () => ({
             fetch: async () => {
               fetchCalls += 1;
-              throw new Error("unexpected chat room bug");
+              throw new Error("unexpected thread room bug");
             }
           })
         }
@@ -1355,22 +1355,22 @@ describe("error telemetry D1 + FTS5 + admin.pacific.rikalabs.sh", () => {
     const orgRelease = byFp.get("worker_error|edge|POST /auth/orgs|Error: Network connection lost.");
     expect(orgRelease?.severity).toBe("warning");
     expect(orgRelease?.eventCount).toBe(1);
-    // DO storage-reset on GET /chat2/:id/rows grouped across chat UUIDs + reference ids into ONE warning (eventCount 2):
-    const chatRowsReset = byFp.get(
+    // DO storage-reset on GET /chat2/:id/rows grouped across thread UUIDs + reference ids into ONE warning (eventCount 2):
+    const threadRowsReset = byFp.get(
       "worker_error|edge|GET /chat2/:id/rows|Error: Internal error in Durable Object storage caused object to be reset; reference = <ref>"
     );
-    expect(chatRowsReset?.severity).toBe("warning");
-    expect(chatRowsReset?.eventCount).toBe(2);
+    expect(threadRowsReset?.severity).toBe("warning");
+    expect(threadRowsReset?.eventCount).toBe(2);
     // Cloudflare opaque DO internal error on GET /chat2/:id/rows grouped across root + subagent IDs + refs into ONE warning (eventCount 2):
-    const chatRowsInternal = byFp.get(
+    const threadRowsInternal = byFp.get(
       "worker_error|edge|GET /chat2/:id/rows|CloudflareInternalDurableObjectError: internal error; reference = <ref>"
     );
-    expect(chatRowsInternal?.severity).toBe("warning");
-    expect(chatRowsInternal?.eventCount).toBe(2);
+    expect(threadRowsInternal?.severity).toBe("warning");
+    expect(threadRowsInternal?.eventCount).toBe(2);
     // Genuine Pacific DO application bug on GET /chat2/:id/stats stays severity=error (eventCount 1):
-    const chatStatsBug = byFp.get("worker_error|edge|GET /chat2/:id/stats|Error: unexpected chat room bug");
-    expect(chatStatsBug?.severity).toBe("error");
-    expect(chatStatsBug?.eventCount).toBe(1);
+    const threadStatsBug = byFp.get("worker_error|edge|GET /chat2/:id/stats|Error: unexpected thread room bug");
+    expect(threadStatsBug?.severity).toBe("error");
+    expect(threadStatsBug?.eventCount).toBe(1);
     // PUT /auth/me/images preserves primary R2 upload failure as error and records rollback DO disconnect separately as warning:
     const imagePutErr = byFp.get("worker_error|edge|PUT /auth/me/images|Error: R2 image upload failed");
     expect(imagePutErr?.severity).toBe("error");
@@ -1697,7 +1697,7 @@ describe("error telemetry D1 + FTS5 + admin.pacific.rikalabs.sh", () => {
     };
     const devAuthHeader = { authorization: "Bearer user_1@org_1" };
 
-    for (const chatId of [
+    for (const threadId of [
       "4d5f03a9-e6db-411e-93d0-0e631c6f2810",
       "6820c08d-6362-4f45-8c0b-cd8624801a8f"
     ]) {
@@ -1720,7 +1720,7 @@ describe("error telemetry D1 + FTS5 + admin.pacific.rikalabs.sh", () => {
         }
       } as unknown as Env;
       const res = await worker.fetch(
-        new Request(`https://edge.pacific.rikalabs.sh/chat2/${chatId}/rows?device=phone&batchId=b1`, {
+        new Request(`https://edge.pacific.rikalabs.sh/chat2/${threadId}/rows?device=phone&batchId=b1`, {
           method: "POST",
           headers: devAuthHeader,
           body: new Uint8Array([1, 2, 3])
@@ -1773,11 +1773,11 @@ describe("error telemetry D1 + FTS5 + admin.pacific.rikalabs.sh", () => {
       issues: { eventCount: number; severity: string; fingerprint: string }[];
     };
     const byFp = new Map(list.issues.map((i) => [i.fingerprint, i]));
-    const chatOverload = byFp.get(
+    const threadOverload = byFp.get(
       "worker_error|edge|POST /chat2/:id/rows|Error: Durable Object is overloaded. Requests queued for too long."
     );
-    expect(chatOverload?.severity).toBe("warning");
-    expect(chatOverload?.eventCount).toBe(2);
+    expect(threadOverload?.severity).toBe("warning");
+    expect(threadOverload?.eventCount).toBe(2);
     const statusOverload = byFp.get(
       "worker_error|edge|GET /device/cloud-:id/status|Error: Durable Object is overloaded. Requests queued for too long."
     );

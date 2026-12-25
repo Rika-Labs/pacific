@@ -53,12 +53,12 @@ fn mid(b: Rect) -> f32 {
     b.y + b.height / 2.
 }
 
-const TOGGLE: &str = "#titlebar >> role:button \"Toggle sidebar\"";
-const BACK: &str = "#titlebar >> role:button \"Back\"";
-const FORWARD: &str = "#titlebar >> role:button \"Forward\"";
-const PANEL: &str = "#titlebar >> role:button \"Panel\"";
+const TOGGLE: &str = "role:button \"Toggle sidebar\"";
+const NEW: &str = "#titlebar >> role:button \"New thread\"";
+const SEARCH: &str = "#titlebar >> role:button \"Search\"";
+const PANEL: &str = "#titlebar-split";
 const VIEW: &str = "role:button \"Sidebar view options\"";
-const TAB: &str = "#session-tabs >> role:tab";
+const TAB: &str = "#session-tabs >> role:tab \"Fix the build\"";
 
 fn press(app: &mut TestApp, x: f32, y: f32) -> Option<WindowGesture> {
     let _ = app.ui.take_window_gesture();
@@ -73,7 +73,7 @@ fn press(app: &mut TestApp, x: f32, y: f32) -> Option<WindowGesture> {
 }
 
 fn on_line(app: &mut TestApp, line: f32, when: &str) {
-    for target in [TOGGLE, BACK, FORWARD, PANEL, VIEW] {
+    for target in [TOGGLE, NEW, SEARCH, PANEL, VIEW] {
         if app.find(target).is_none() {
             continue;
         }
@@ -91,7 +91,7 @@ fn beside_windows_caption_buttons_pacifics_controls_start_at_the_left_on_their_l
     let caption = W - 138.;
     let toggle = app.bounds(TOGGLE);
     assert_eq!(toggle.x, 10., "the toggle {toggle:?}");
-    on_line(&mut app, 16., "a new chat");
+    on_line(&mut app, 16., "a new thread");
 
     app.click("#shell-sidebar >> role:button \"Fix the build\"");
     app.frames(30);
@@ -103,13 +103,13 @@ fn beside_windows_caption_buttons_pacifics_controls_start_at_the_left_on_their_l
 
     app.click(TOGGLE);
     app.frames(40);
-    let (tab, forward) = (app.bounds(TAB), app.bounds(FORWARD));
-    assert!(tab.x >= forward.x + forward.width, "the tab {tab:?} under the controls (Forward {forward:?})");
+    let (tab, search) = (app.bounds(TAB), app.bounds(SEARCH));
+    assert!(tab.x >= search.x + search.width, "the tab {tab:?} under the controls (Search {search:?})");
     on_line(&mut app, 16., "collapsed");
 
     for x in [60., 400., 700., caption - 60.] {
         let mut boxes = Vec::new();
-        for t in [TOGGLE, BACK, FORWARD, PANEL, TAB] {
+        for t in [TOGGLE, NEW, SEARCH, PANEL, TAB] {
             if app.find(t).is_some() {
                 boxes.push(app.bounds(t));
             }
@@ -132,10 +132,10 @@ fn the_panels_strip_clears_windows_caption_buttons_on_their_line() {
     app.frames(40);
     let strip = app.bounds("#panel-strip");
     assert!(strip.width > 0., "the panel's strip {strip:?}");
-    assert!(strip.y >= 32., "the panel's strip {strip:?} under the caption buttons");
-    let expand = app.bounds("#panel-expand");
-    assert!((mid(expand) - 16.).abs() <= 0.5, "Expand {expand:?} off the caption buttons' line");
-    assert!(expand.x + expand.width <= W - 138., "Expand {expand:?} under the caption buttons");
+    assert!((mid(strip) - 16.).abs() <= 0.5, "the panel's strip {strip:?} off the caption buttons' line");
+    let toggle = app.bounds(PANEL);
+    assert!(strip.x + strip.width <= toggle.x, "the panel's strip {strip:?} runs under the split toggle {toggle:?}");
+    assert!(toggle.x + toggle.width <= W - 138., "the split toggle {toggle:?} under the caption buttons");
     let tab = app.bounds(TAB);
     assert!(tab.x + tab.width <= W - 138., "a tab {tab:?} under the caption buttons");
     assert!((mid(tab) - 16.).abs() <= 0.5, "a tab {tab:?} off the caption buttons' line");
@@ -146,7 +146,7 @@ fn beside_gnomes_buttons_at_the_right_the_line_stays_and_the_toggle_starts_at_th
     let mut app = mount(gnome(W));
     let toggle = app.bounds(TOGGLE);
     assert_eq!(toggle.x, 10., "the toggle {toggle:?}");
-    on_line(&mut app, BAR_LINE, "a new chat");
+    on_line(&mut app, BAR_LINE, "a new thread");
     app.click("#shell-sidebar >> role:button \"Fix the build\"");
     app.frames(30);
     let panel = app.bounds(PANEL);
@@ -164,8 +164,8 @@ fn beside_the_traffic_lights_nothing_moves() {
         on_line(&mut app, MAC_LINE, when);
         app.click(TOGGLE);
         app.frames(40);
-        let (tab, forward) = (app.bounds(TAB), app.bounds(FORWARD));
-        assert!((tab.x - (forward.x + forward.width + 8.)).abs() <= 1., "{when}: the tab {tab:?} (Forward {forward:?})");
+        let (tab, search) = (app.bounds(TAB), app.bounds(SEARCH));
+        assert!((tab.x - (search.x + search.width + 8.)).abs() <= 1., "{when}: the tab {tab:?} (Search {search:?})");
         assert!((mid(tab) - MAC_LINE).abs() <= 0.5, "{when}: the tab {tab:?} isn't on the line");
     }
 }
@@ -265,7 +265,7 @@ fn every_menu_item_is_in_the_command_palette() {
     let field = "#palette-search";
     app.click("#shell-sidebar >> role:button \"Tidy the tests\"");
     app.frames(30);
-    let own = ["shell.new_chat", "shell.new_project", "shell.archive", "shell.toggle_sidebar", "shell.settings", "shell.reload", "shell.reload_interface"];
+    let own = ["shell.new_thread", "shell.new_project", "shell.archive", "shell.toggle_sidebar", "shell.settings", "shell.reload", "shell.reload_interface"];
     for item in &items {
         let (id, title) = (text(item, "id"), text(item, "title"));
         let app_s = id.starts_with("shell.") || id.starts_with("panel.") || id.starts_with("pacific.") || id.contains('/');

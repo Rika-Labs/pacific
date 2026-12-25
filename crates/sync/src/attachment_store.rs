@@ -87,7 +87,7 @@ impl HeldPayload {
 #[derive(Debug, Clone, PartialEq)]
 pub struct HeldSend {
     pub id: String,
-    pub chat_id: String,
+    pub thread_id: String,
     pub payload: HeldPayload,
     pub created_at: i64,
     pub failure: Option<String>,
@@ -115,9 +115,9 @@ pub enum Fetched {
     Absent,
 }
 
-pub fn blob_url(edge: &str, chat_id: &str, upload_id: &str) -> String {
+pub fn blob_url(edge: &str, thread_id: &str, upload_id: &str) -> String {
     format!(
-        "{}/blob/{chat_id}/attachments/{upload_id}",
+        "{}/blob/{thread_id}/attachments/{upload_id}",
         edge.trim_end_matches('/')
     )
 }
@@ -290,7 +290,7 @@ mod tests {
     }
 
     #[test]
-    fn urls_name_the_chat_and_upload() {
+    fn urls_name_the_thread_and_upload() {
         assert_eq!(
             blob_url("https://edge.test/", "c1", "u1"),
             "https://edge.test/blob/c1/attachments/u1"

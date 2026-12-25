@@ -1,0 +1,112 @@
+<!doctype html><meta charset="utf-8">
+<!-- Design mockups for docs/plans/2026-12-24-spaces.md. Render with ./render.sh; ?s=<screen> picks one. -->
+<style>
+@font-face{font-family:Geist;src:url(../../../assets/fonts/Geist.ttf);font-weight:400}
+@font-face{font-family:Geist;src:url(../../../assets/fonts/Geist-Medium.ttf);font-weight:500}
+@font-face{font-family:Geist;src:url(../../../assets/fonts/Geist-SemiBold.ttf);font-weight:600}
+@font-face{font-family:GeistMono;src:url(../../../assets/fonts/GeistMono.ttf)}
+:root{--t:#ececee;--m:#a0a0a7;--f:#75757c;--line:#2a2a2d;--card:#171718;--up:#212123;--sel:#303033;--ac:#ad98fe;--ok:#5dc496;--warn:#e9a64b;--bad:#f9837b}
+*{box-sizing:border-box;margin:0}
+body{background:#0c0c0d;color:var(--t);font:400 13px/20px Geist;width:1440px;height:900px;overflow:hidden;-webkit-font-smoothing:antialiased}
+.r{display:flex;align-items:center;gap:8px}.c{display:flex;flex-direction:column}.g{flex:1;min-width:0}
+.m{color:var(--m)}.f{color:var(--f)}.s{font-size:12px;line-height:18px}.x{font-size:11px;line-height:16px}.b{font-weight:500}.bb{font-weight:600}
+.ac{color:var(--ac)}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}.claude{color:#d97757}
+.ell{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+i{display:inline-flex;width:16px;height:16px;flex:none;background:currentColor;-webkit-mask:var(--i) center/contain no-repeat}
+i.s14{width:14px;height:14px}i.s12{width:12px;height:12px}i.s20{width:20px;height:20px}
+.bar{height:42px;padding:0 14px;gap:12px}.dot{width:12px;height:12px;border-radius:9px}
+.tab{height:28px;padding:0 10px;border-radius:8px;background:var(--sel);font-weight:500}.tab.off{background:none;color:var(--f)}
+.main{height:858px;display:flex;gap:6px;padding:0 6px 6px}
+.pane{background:var(--card);border-radius:10px;overflow:hidden;position:relative}
+.side{width:268px;padding:8px}.nav{height:32px;padding:0 8px;border-radius:7px}.nav.on{background:var(--sel)}
+.sec{height:28px;padding:0 8px;margin-top:12px;color:var(--f);font-size:12px;font-weight:500}
+.tile{width:18px;height:18px;border-radius:5px;background:#33304a;color:#c6bbfe;font-size:10px;font-weight:600;display:grid;place-items:center;flex:none}
+.chat{flex:1;display:flex;flex-direction:column}.head{height:48px;padding:0 18px;border-bottom:1px solid var(--line)}
+.col{width:640px;margin:0 auto}
+.said{background:#29292b;border-radius:14px;padding:10px 15px;margin-left:auto;max-width:500px;font-size:14px;line-height:22px;width:fit-content}
+.say{font-size:14px;line-height:22px}
+.ring{width:14px;height:14px;border-radius:9px;border:2px dotted var(--ac);flex:none}.q{width:14px;height:14px;border-radius:9px;border:1.5px solid var(--f);flex:none}
+.tree{border-left:1px solid var(--line);margin-left:6px;padding-left:14px}.tree .r{height:30px}
+.comp{border:1px solid #333336;background:#1c1c1e;border-radius:22px;padding:8px}
+.btn{height:28px;padding:0 12px;border-radius:14px;font-weight:500;font-size:12px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.pri{background:#ececee;color:#111}.sec2{background:#2c2c2f}.gh{color:var(--m)}
+.round{width:28px;height:28px;border-radius:14px;display:grid;place-items:center;background:#ececee;color:#111;flex:none}
+.right{width:404px;display:flex;flex-direction:column}
+.grp{padding:14px 16px 4px;font-size:12px;font-weight:500;color:var(--m);display:flex;gap:7px}
+.th{padding:8px 10px;margin:0 6px;border-radius:8px}.th.on{background:var(--up)}
+.pr{font:500 11px/16px GeistMono;padding:2px 6px;border-radius:5px;background:#17302a;color:var(--ok)}
+.code{font:12px/18px GeistMono;background:#0f0f10;border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.fld{border:1px solid #333336;background:#121213;border-radius:9px;padding:8px 11px}.lab{font-size:12px;font-weight:500;margin-bottom:6px}
+.chip{height:26px;padding:0 9px;border-radius:7px;background:#29292b;display:inline-flex;align-items:center;gap:6px;font-size:12px}
+.segm{display:flex;background:#0f0f10;border-radius:9px;padding:3px}.segm>*{flex:1;text-align:center;padding:4px 10px;border-radius:7px;font-size:12px;font-weight:500;color:var(--m);white-space:nowrap}.segm>.on{background:#303033;color:var(--t)}
+.row{padding:13px 0;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:16px}
+.sw{width:30px;height:18px;border-radius:9px;background:var(--ac);padding:2px}.sw:after{content:"";display:block;width:14px;height:14px;border-radius:9px;background:#fff;margin-left:12px}
+span:has(>i:only-child){display:inline-flex;align-items:center;justify-content:center}
+
+.orb{width:16px;height:16px;flex:none}
+.hr{flex:1;height:1px;background:var(--line)}
+.gh2{display:flex;align-items:center;gap:8px;padding:16px 16px 5px;font-size:13px;color:var(--m);font-weight:500}
+.t2{display:flex;gap:10px;padding:6px 16px;align-items:flex-start}.t2>i,.t2>.ring{margin-top:3px}
+.ref{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 7px;border-radius:6px;background:#29292b;font-weight:500;font-size:13px;vertical-align:middle}
+.frow{display:flex;gap:40px;padding:22px 0;border-bottom:1px solid var(--line)}.frow>.l{width:220px;flex:none}
+.leg{width:8px;height:8px;border-radius:2px;display:inline-block}
+.link{color:var(--m);padding:6px 16px 6px 40px;font-size:13px}
+</style><body><script>
+const I=(n,c='')=>`<i class="${c}" style="--i:url(../../../assets/icons/${n}.svg)"></i>`
+const cl=I('claude-mark','s14 claude'),cx=I('openai-mark','s14'),cu=I('cursor-mark','s14'),ring='<span class="ring"></span>'
+const orb=c=>`<svg class="orb" viewBox="0 0 16 16" fill="none" stroke="${c}" stroke-width="1.4"><circle cx="8" cy="8" r="2.2"/><path d="M13.6 5.6A6.1 6.1 0 1 1 10.4 2.4"/><circle cx="12.6" cy="3.4" r="1" fill="${c}"/></svg>`
+const V='#ad98fe',G='#5dc496',O='#f4925e',B='#74acfe'
+const lights='<span class="dot" style="background:#ff5f57"></span><span class="dot" style="background:#febc2e"></span><span class="dot" style="background:#28c840"></span>'
+const bar=`<div class="bar r">${lights}<span class="f r">${I('arrow-left')}${I('arrow-right')}</span><span class="tab r">${orb(V)}Appshots on Linux</span><span class="tab off r">${cx}Fix flaky relay test</span><span class="f">${I('plus','s14')}</span></div>`
+const srow=(m,t,r,on='')=>`<div class="nav r ${on}">${m}<span class="g ell b">${t}</span>${r}</div>`
+const side=st=>`<div class="pane side"><div class="nav r b">${I('plus')}<span class="g">New chat</span><span class="x f">⌘N</span></div><div class="nav r">${I('magnifer')}<span class="g">Search</span><span class="x f">⌘K</span></div><div class="nav r">${I('pull-request')}Pull requests</div>
+<div class="sec r"><span class="g">Spaces</span>${I('plus','s14')}</div>
+${srow(orb(V),'Appshots on Linux',st,'on')}${srow(orb(G),'Crash inbox',ring)}${srow(orb(O),'Docs rewrite','<span class="x f">2d</span>')}
+<div class="sec">Activity</div>
+${srow(cx,'Fix flaky relay test','<span class="x f">4m</span>')}${srow(cl,'Theme import errors',I('check','s14 ok'))}${srow(cu,'Tidy sidebar tokens','<span class="x f">1h</span>')}
+<div class="r" style="position:absolute;bottom:12px;left:16px;right:16px"><span style="width:20px;height:20px;border-radius:10px;background:linear-gradient(135deg,#c191f6,#7584f4)"></span><span class="b g">Local</span><span class="f">${I('settings')}</span></div></div>`
+const comp=`<div class="comp r"><span class="round" style="background:#303033;color:#ddd">${I('plus')}</span><span class="g f" style="font-size:14px">Ask anything, @ to mention…</span><span class="m">${I('microphone')}</span><span class="round">${I('arrow-up')}</span></div><div class="r s m" style="padding:8px 14px 12px">${I('folder','s14')} pacific<span class="g"></span>${cl} Opus 5.6 <span class="f">High</span></div>`
+const ref=(m,t)=>`<span class="ref">${m}${t}</span>`
+const tr=(s,t,d)=>`<div class="r">${s}<span class="b">${t}</span><span class="f s">${d}</span></div>`
+const convo=`<div class="pane chat"><div class="g" style="overflow:hidden;padding-top:26px"><div class="col c" style="gap:18px">
+<div class="said">Build the Linux backends next: X11, Wayland through the portal, and window text. Use Codex for the portal.</div>
+<div class="say">The shared capture model has landed, so all three can run side by side. They touch different files. The portal thread is on Codex, as you asked; the others use Opus.</div>
+<div><div class="s m" style="margin-bottom:4px">Started 3 threads · 2 working · 1 needs you</div><div class="tree">
+${tr(ring,'Capture X11 windows','Claude · linux-box')}${tr(I('danger-triangle','s14 warn'),'Capture through the Wayland portal','<span class="warn">Needs approval</span> · Codex · linux-box')}${tr(ring,'Read text with AT-SPI','Claude · Cloud')}</div></div>
+<div class="said">The shortcut should be configurable too</div>
+<div class="say">I passed that to ${ref(cl,'Capture X11 windows')}, which already owns the shortcut code. The portal thread will follow the same setting.</div>
+<div class="say"><span class="b">The settings page is ready for you.</span> ${ref(cl,'Settings page for Linux')} opened <span class="pr">#1932</span> and its checks pass. It reuses the Mac page and hides the permission steps Linux doesn’t have.</div>
+<div class="say">One decision is yours: should Appshots ask for portal permission at first launch, or the first time you use it? I’d ask on first use.</div>
+</div></div><div class="col">${comp}</div></div>`
+const chart=(on,w=404)=>{const n=30,W=w-150,bw=W/n,ship=on?{9:1,12:2,15:1,17:3,20:1,22:2,25:1,27:2,29:1}:{},open=[0,0,0,0,0,0,2,3,4,4,5,6,4,5,5,4,5,2,3,4,3,5,3,4,5,4,4,3,3,4];const y=v=>46-v*7
+return `<div class="r" style="padding:14px 16px 6px;gap:14px;align-items:flex-end"><svg width="${W}" height="50" style="flex:1">${on?`<path d="M0 46 ${open.map((v,i)=>`L${i*bw+bw/2} ${y(v)}`).join(' ')} L${W} 46Z" fill="#ffffff0a"/>${Object.entries(ship).map(([i,v])=>`<rect x="${i*bw+1}" y="${46-v*11}" width="${bw-2}" height="${v*11}" rx="1.5" fill="#3f8f6d"/>`).join('')}<path d="M${open.map((v,i)=>`${i*bw+bw/2} ${y(v)}`).join(' L')}" fill="none" stroke="#a0a0a7" stroke-width="1.4"/>`:''}<path d="M0 46.5H${W}" stroke="#2a2a2d"/></svg>
+<div class="x m" style="width:84px"><div><span class="leg" style="background:#3f8f6d"></span> <b class="b ok">${on?14:0}</b> shipped</div><div><span class="leg" style="background:#48484c"></span> <b class="b">${on?2:0}</b> archived</div><div><span class="leg" style="background:#a0a0a7;height:2px;margin-bottom:3px"></span> <b class="b">${on?4:0}</b> open</div></div></div>`}
+const gh=(t,n='',c='')=>`<div class="gh2"><span class="${c}">${t}</span><span class="f">${I('alt-arrow-down','s12')}</span><span class="hr"></span><span class="f">${n}</span></div>`
+const t2=(m,t,d,r='',c='f')=>`<div class="t2">${m}<div class="g"><div class="b ell">${t}</div><div class="s ${c} ell">${d}</div></div>${r}</div>`
+const art=(t,a)=>`<div class="t2"><span class="f" style="margin-top:2px">${I('document','s14')}</span><span class="g ell">${t}</span><span class="x f">${a}</span></div>`
+const title=`<div class="r" style="padding:16px 16px 0"><span class="bb g" style="font-size:15px">Appshots on Linux</span><span class="m">${I('more-horizontal')}</span></div><div class="m" style="padding:3px 16px 0">Capture any window on X11 and Wayland, as good as on the Mac.</div>`
+const groups=`${gh('Needs you',1,'warn')}${t2(cx,'Capture through the Wayland portal','Wants to run sudo apt install on linux-box','','warn')}
+${gh('Working',2)}${t2(ring,'Capture X11 windows','Fixing windows that are partly off screen')}${t2(ring,'Read text with AT-SPI','Matching the Mac’s depth and size limits')}
+${gh('Open',1)}${t2(cl,'Settings page for Linux','Ready for review, checks pass','<span class="pr">#1932</span>')}
+${gh('Archived',16)}${t2(cl,'Share the capture model','Merged; Mac and Linux builds pass','<span class="pr" style="background:#2c2440;color:#ad98fe">#1928</span>')}${t2(cu,'Compare portal libraries','Picked ashpd over raw D-Bus')}`
+const arts=`${gh('Artifacts',7)}${art('Linux capture support by desktop','20m')}${art('Appshots build ledger','1h')}${art('Portal permission flow','3h')}<div class="link">Show all 7</div>`
+const panel=`<div class="pane right">${title}${chart(1)}${groups}<div class="link">Show all 16</div>${arts}</div>`
+const fresh=`<div class="pane right">${title}${chart(0)}<div class="g c" style="align-items:center;justify-content:center;gap:4px;padding-bottom:120px"><span class="b">No threads yet</span><span class="s f">Say what you want done and the space will start them.</span></div></div>`
+const blank=`<div class="pane chat"><div class="g c" style="align-items:center;justify-content:center;gap:8px"><svg width="34" height="34" viewBox="0 0 16 16" fill="none" stroke="${V}" stroke-width="1"><circle cx="8" cy="8" r="2.2"/><path d="M13.6 5.6A6.1 6.1 0 1 1 10.4 2.4"/><circle cx="12.6" cy="3.4" r=".9" fill="${V}"/></svg><span class="bb" style="font-size:18px;padding-top:6px">Appshots on Linux</span><span class="m">Give it work. It starts threads, keeps them on course and tells you what matters.</span></div><div class="col">${comp}</div></div>`
+const frow=(l,o,d,c,last='')=>`<div class="frow" style="${last}"><div class="l"><div class="b" style="font-size:14px">${l}${o?' <span class="f" style="font-weight:400">(optional)</span>':''}</div><div class="s m" style="padding-top:3px">${d}</div></div><div class="g">${c}</div></div>`
+const pick=(m,t)=>`<div class="fld r" style="padding:10px 12px">${m}<span class="g">${t}</span><span class="f">${I('alt-arrow-down','s14')}</span></div>`
+const create=`<div class="bar r">${lights}<span class="m" style="margin-left:6px">${I('arrow-left')}</span><span class="m">Spaces</span><span class="f">/</span><span class="b">Create</span><span class="g"></span><span class="m">${I('close')}</span></div>
+<div class="main"><div style="width:440px;padding:36px 34px"><div class="bb" style="font-size:18px;line-height:26px">What’s this space for?</div><div class="m" style="font-size:14px;line-height:22px;padding-top:6px">Give it a name and say what the work is for. You can change any of it later.</div></div>
+<div class="pane g" style="display:grid;place-items:center"><div style="width:720px;border:1px solid var(--line);border-radius:16px;padding:8px 28px 24px">
+${frow('Name',0,'Shown in the sidebar and at the top of the space.','<div class="fld" style="padding:10px 12px;border-color:#ad98fe">Appshots on Linux</div>')}
+${frow('Goal',1,'What the work is for. The space keeps its threads pointed at it.',`<div class="fld" style="height:104px;padding:10px 12px;position:relative">Capture any window on X11 and Wayland, as good as on the Mac.<span class="m" style="position:absolute;right:10px;bottom:9px">${I('microphone')}</span></div>`)}
+${frow('Project',1,'Where its threads work.',pick(I('folder'),'pacific'))}
+${frow('Model',0,'Runs the space. Threads use it too, unless you ask for another.',pick(cl,'Opus 5.6 <span class="f">· High</span>'),'border:0')}
+<div class="r" style="justify-content:flex-end"><span class="btn pri" style="height:32px;border-radius:16px;padding:0 14px;font-size:13px">Create space ${I('return','s14')}</span></div></div></div></div>`
+const phone=x=>`<div style="width:390px;height:844px;background:#0b0b0c;border-radius:46px;border:8px solid #2a2a2d;overflow:hidden;display:flex;flex-direction:column;font-size:15px"><div class="bb" style="padding:16px 30px 8px">9:41</div>${x}</div>`
+const ph=(l,r)=>`<div class="r" style="padding:8px 20px 10px"><span class="m">${l}</span><span class="g bb" style="font-size:17px;text-align:center">Appshots on Linux</span><span class="m">${r}</span></div>`
+const pcomp=`<div style="padding:8px 14px 26px;margin-top:auto"><div class="comp r"><span class="g f" style="font-size:16px;padding-left:10px">Ask anything…</span><span class="m">${I('microphone','s20')}</span><span class="round" style="width:34px;height:34px;border-radius:17px">${I('arrow-up')}</span></div></div>`
+const phones=`<div class="r" style="height:900px;justify-content:center;gap:56px">${phone(ph(I('arrow-left','s20'),I('list','s20'))+`<div class="c" style="padding:12px 18px;gap:16px;font-size:16px;line-height:24px"><div class="said" style="font-size:16px;max-width:290px">The shortcut should be configurable too</div><div>I passed that to ${ref(cl,'Capture X11 windows')}, which already owns the shortcut code.</div><div><span class="b">The settings page is ready for you.</span> ${ref(cl,'Settings page for Linux')} opened <span class="pr">#1932</span> and its checks pass.</div><div>One decision is yours: should Appshots ask for portal permission at first launch, or the first time you use it? I’d ask on first use.</div></div>`+pcomp)}${phone(ph(I('arrow-left','s20'),I('more-horizontal','s20'))+`<div class="m" style="padding:0 16px;font-size:14px">Capture any window on X11 and Wayland, as good as on the Mac.</div>`+chart(1,374)+groups+gh('Artifacts',7)+art('Linux capture support by desktop','20m')+art('Appshots build ledger','1h'))}</div>`
+const w=(a,b,c)=>bar+`<div class="main">${side(a)}${b}${c}</div>`
+document.body.innerHTML={create,new:w('',blank,fresh),space:w('<span class="warn x b">1</span>'+ring,convo,panel),phone:phones}[new URLSearchParams(location.search).get('s')||'space']
+</script>

@@ -99,13 +99,14 @@ private data class TextSheet(val title: String, val text: String, val mono: Bool
 @Composable
 fun SessionScreen(
     model: AppModel,
-    chatId: String,
+    threadId: String,
     onBack: () -> Unit,
+    onOpenDrawer: (() -> Unit)? = null,
     onOpenVoice: () -> Unit = {},
     onVoiceSettings: () -> Unit = {},
-    onOpenSideChat: (String) -> Unit = {},
-    onOpenChat: (String) -> Unit = {},
-    onOpenTerminal: (chatId: String, terminalId: String?) -> Unit = { _, _ -> },
+    onOpenSideThread: (String) -> Unit = {},
+    onOpenThread: (String) -> Unit = {},
+    onOpenTerminal: (threadId: String, terminalId: String?) -> Unit = { _, _ -> },
     onOpenSubagent: (parentId: String, docId: String, title: String, running: Boolean) -> Unit = { _, _, _, _ -> },
     openCompanion: String? = null,
     sendOnOpen: String? = null,
@@ -115,55 +116,55 @@ fun SessionScreen(
 ) {
     val client by model.client.collectAsState()
     val core = client ?: return
-    val handle: SessionHandle = remember(chatId) { runCatching { core.openSession(chatId) }.getOrNull() } ?: run {
-        LaunchedEffect(chatId) {
-            model.toast("Couldn't open session. Try again.")
+    val handle: SessionHandle = remember(threadId) { runCatching { core.openSession(threadId) }.getOrNull() } ?: run {
+        LaunchedEffect(threadId) {
+            model.toast("Couldn't open thread. Try again.")
             onBack()
         }
         return
     }
-    val transcript = remember(chatId) { TranscriptState() }
+    val transcript = remember(threadId) { TranscriptState() }
     val density = LocalDensity.current.density
-    DisposableEffect(chatId) {
-        transcript.engine.attach(core, chatId)
-        model.row(chatId)?.deviceId?.let { transcript.setVisualSource(core, it, maxOf(2f, density)) }
+    DisposableEffect(threadId) {
+        transcript.engine.attach(core, threadId)
+        model.row(threadId)?.deviceId?.let { transcript.setVisualSource(core, it, maxOf(2f, density)) }
         handle.setViewAttached(true)
-        model.markSeen(chatId)
-        model.openChats.add(chatId)
+        model.markSeen(threadId)
+        model.openThreads.add(threadId)
         onDispose {
-            model.openChats.remove(chatId)
+            model.openThreads.remove(threadId)
             handle.setViewAttached(false)
             transcript.close()
-            model.markSeen(chatId)
+            model.markSeen(threadId)
             val unused = runCatching { handle.transcriptStatus().let { it.entryCount == 0u && it.pendingCount == 0u } && handle.composer().queue.isEmpty() }.getOrDefault(false)
-            if (model.isFreshSideChat(chatId) && unused && model.drafts.load(chatId).isEmpty() && model.row(chatId)?.preview == null) {
-                model.forgetFreshSideChat(chatId)
-                model.delete(chatId)
+            if (model.isFreshSideThread(threadId) && unused && model.drafts.load(threadId).isEmpty() && model.row(threadId)?.preview == null) {
+                model.forgetFreshSideThread(threadId)
+                model.delete(threadId)
             }
         }
     }
 
-    var composer by remember(chatId) { mutableStateOf(handle.composer()) }
+    var composer by remember(threadId) { mutableStateOf(handle.composer()) }
     val workspace by model.workspace.collectAsState()
     val connectivity by model.connectivity.collectAsState()
-    LaunchedEffect(chatId) {
+    LaunchedEffect(threadId) {
         composer = handle.composer()
-        model.sessionEvents.collect { if (it == chatId) composer = handle.composer() }
+        model.sessionEvents.collect { if (it == threadId) composer = handle.composer() }
     }
-    LaunchedEffect(chatId) { model.workspace.collect { runCatching { transcript.engine.workspaceChanged() } } }
-    LaunchedEffect(chatId) {
+    LaunchedEffect(threadId) { model.workspace.collect { runCatching { transcript.engine.workspaceChanged() } } }
+    LaunchedEffect(threadId) {
         val text = sendOnOpen ?: return@LaunchedEffect
         runCatching { handle.send(uniffi.pacific_core.SendRequest(text, emptyList(), null, uniffi.pacific_core.BusyPolicy.QUEUE)) }
         model.noteDeliveryActivity()
     }
     LaunchedEffect(composer.transferProgress) { transcript.uploadProgress = composer.transferProgress }
-    val row = remember(workspace, chatId) { model.row(chatId) }
+    val row = remember(workspace, threadId) { model.row(threadId) }
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var sheet by remember { mutableStateOf<TextSheet?>(null) }
     var viewing by remember { mutableStateOf<ImageBitmap?>(null) }
-    val actions = remember(chatId) {
+    val actions = remember(threadId) {
         suspend fun load(ref: String): ImageBitmap? {
             val device = handle.composer().host.deviceId
             return runCatching {
@@ -178,75 +179,80 @@ fun SessionScreen(
                 when (uri.scheme) {
                     "http", "https" -> CustomTabsIntent.Builder().build().launchUrl(context, uri)
                     "pacific-preview" -> uri.getQueryParameter("ref")?.let(open)
-                    "pacific-chat" -> uri.getQueryParameter("id")?.takeIf { it != chatId }?.let(onOpenChat)
+                    "pacific-chat" -> uri.getQueryParameter("id")?.takeIf { it != threadId }?.let(onOpenThread)
                     else -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
                 }
             },
             loadImage = ::load,
             showText = { title, text, mono -> sheet = TextSheet(title, text, mono) },
             openImage = open,
-            openSubagent = { doc, title, running -> onOpenSubagent(chatId, doc, title, running) },
-            act = { action -> if (action == "sign-in") signInTarget(model, chatId)?.let { onOpenAccounts(it, true) } },
+            openSubagent = { doc, title, running -> onOpenSubagent(threadId, doc, title, running) },
+            act = { action -> if (action == "sign-in") signInTarget(model, threadId)?.let { onOpenAccounts(it, true) } },
         )
     }
-    val draft = remember(chatId) { ComposerModel(model.drafts.load(chatId)) }
-    DisposableEffect(chatId) {
-        model.composerSinks[chatId] = { text ->
+    val draft = remember(threadId) { ComposerModel(model.drafts.load(threadId)) }
+    DisposableEffect(threadId) {
+        model.composerSinks[threadId] = { text ->
             val current = draft.text
             draft.setText(if (current.isEmpty()) text else current + (if (current.endsWith("\n")) "" else "\n") + text)
-            model.drafts.save(chatId, draft.text)
+            model.drafts.save(threadId, draft.text)
         }
-        onDispose { model.composerSinks.remove(chatId) }
+        onDispose { model.composerSinks.remove(threadId) }
     }
 
-    val parentId = row?.parentChatId
-    val openPicker = remember(chatId) { openCompanion == "model-picker" }
+    val parentId = row?.parentThreadId
+    val openPicker = remember(threadId) { openCompanion == "model-picker" }
     val isCloud = row?.isCloud == true
     val cloudOutOfCredits = isCloud && model.cloud.outOfCredits
     var nudges by remember { mutableIntStateOf(0) }
     LaunchedEffect(isCloud) { if (isCloud && model.cloud.info == null) model.cloud.refresh() }
-    val companions = rememberCompanions(model, chatId, includeSideChats = parentId == null)
+    val companions = rememberCompanions(model, threadId, includeSideThreads = parentId == null)
     var companionsSheet by remember { mutableStateOf<CompanionSection?>(null) }
     var showCompanions by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     val view = androidx.compose.ui.platform.LocalView.current
-    fun newSideChat() {
-        val id = model.createSideChat(parentId ?: chatId) ?: return model.toast("Couldn't start a side chat")
-        onOpenSideChat(id)
+    fun newSideThread() {
+        val id = model.createSideThread(parentId ?: threadId) ?: return model.toast("Couldn't start a side thread")
+        onOpenSideThread(id)
     }
     fun fork() {
         model.toast("Forking…")
         scope.launch {
             try {
-                val id = model.forkSideChat(chatId)
+                val id = model.forkSideThread(threadId)
                 view.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM)
-                onOpenSideChat(id)
+                onOpenSideThread(id)
             } catch (e: Exception) {
                 model.toast(forkError(e))
             }
         }
     }
-    fun openTerminal() = onOpenTerminal(chatId, model.terminals.tabs(chatId).firstOrNull { it.isLive }?.ref?.id)
-    LaunchedEffect(chatId) {
+    fun openTerminal() = onOpenTerminal(threadId, model.terminals.tabs(threadId).firstOrNull { it.isLive }?.ref?.id)
+    LaunchedEffect(threadId) {
         val which = openCompanion ?: return@LaunchedEffect
         delay(800)
         when {
             which == "companions" -> onShowCompanions?.invoke(null) ?: run { showCompanions = true }
-            which == "terminal" -> onOpenTerminal(chatId, null)
-            which.startsWith("side-chat:") -> onOpenSideChat(which.removePrefix("side-chat:"))
+            which == "terminal" -> onOpenTerminal(threadId, null)
+            which.startsWith("side-thread:") -> onOpenSideThread(which.removePrefix("side-thread:"))
             which.startsWith("subagent:") -> {
                 val tool = which.removePrefix("subagent:")
-                model.sessionSubagents(chatId).firstOrNull { it.id == tool || it.docId?.endsWith(tool) == true }?.let { a ->
-                    a.chatId?.let(onOpenSideChat) ?: a.docId?.let { onOpenSubagent(chatId, it, a.title, a.state == uniffi.pacific_core.SubagentState.RUNNING) }
+                model.sessionSubagents(threadId).firstOrNull { it.id == tool || it.docId?.endsWith(tool) == true }?.let { a ->
+                    a.threadId?.let(onOpenSideThread) ?: a.docId?.let { onOpenSubagent(threadId, it, a.title, a.state == uniffi.pacific_core.SubagentState.RUNNING) }
                 }
             }
         }
     }
 
+    val isSpace = row?.isSpace == true
     val project = row?.project?.name ?: "No project"
     val parentTitle = remember(workspace, parentId) { parentId?.let { model.row(it)?.title } }
     val headerTitle = if (parentId != null) childHeading(row) else composer.title
-    val subtitle = parentTitle ?: composer.host.name?.let { "$project @ $it" } ?: project
+    val subtitle = when {
+        parentTitle != null -> parentTitle
+        isSpace -> row?.project?.name?.let { "Space · $it" } ?: "Space"
+        else -> composer.host.name?.let { "$project @ $it" } ?: project
+    }
     var overflow by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
 
@@ -265,7 +271,11 @@ fun SessionScreen(
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TonalCircleButton(ZIcons.Back, "Back", onClick = onBack, container = MaterialTheme.colorScheme.surfaceContainerHighest)
+                if (onOpenDrawer != null) {
+                    TonalCircleButton(ZIcons.Menu, "Threads and Spaces", onClick = onOpenDrawer, container = MaterialTheme.colorScheme.surfaceContainerHighest)
+                } else {
+                    TonalCircleButton(ZIcons.Back, "Back", onClick = onBack, container = MaterialTheme.colorScheme.surfaceContainerHighest)
+                }
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(headerTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMediumEmphasized)
                     Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -283,7 +293,7 @@ fun SessionScreen(
                         }
                     },
                 ) {
-                    TonalCircleButton(ZIcons.Companions, "Agents, side chats and terminals", onClick = { onShowCompanions?.invoke(null) ?: run { showCompanions = true } }, container = MaterialTheme.colorScheme.surfaceContainerHighest)
+                    TonalCircleButton(ZIcons.Companions, "Agents, side threads and terminals", onClick = { onShowCompanions?.invoke(null) ?: run { showCompanions = true } }, container = MaterialTheme.colorScheme.surfaceContainerHighest)
                 }
                 androidx.compose.foundation.layout.Spacer(Modifier.size(8.dp))
                 Box {
@@ -293,16 +303,16 @@ fun SessionScreen(
                         { overflow = false },
                         listOf(
                             listOf(
-                                MenuAction("New side chat", ZIcons.SideChats) { newSideChat() },
-                                MenuAction("Fork into side chat", ZIcons.Fork) { fork() },
+                                MenuAction("New side thread", ZIcons.SideThreads) { newSideThread() },
+                                MenuAction("Fork into side thread", ZIcons.Fork) { fork() },
                                 MenuAction("Terminal", ZIcons.Terminal) { openTerminal() },
                             ),
                             listOfNotNull(
-                                row?.let { r -> MenuAction(if (r.pinned) "Unpin" else "Pin", ZIcons.Pin) { model.setPinned(chatId, !r.pinned) } },
+                                row?.takeIf { !it.isSpace }?.let { r -> MenuAction(if (r.pinned) "Unpin" else "Pin", ZIcons.Pin) { model.setPinned(threadId, !r.pinned) } },
                                 MenuAction("Copy transcript", ZIcons.Copy) { transcript.frame?.let { clipboard.setText(AnnotatedString(it.plainText())) } },
                                 row?.let {
                                     MenuAction("Archive", ZIcons.Archive) {
-                                        model.archive(chatId)
+                                        model.archive(threadId)
                                         onBack()
                                     }
                                 },
@@ -358,7 +368,7 @@ fun SessionScreen(
                     CloudCreditsNotice(nudges, onAddCredits = onOpenBilling)
                 }
                 Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) { Banner(composer, connectivity?.state, onRetry = { runCatching { handle.retryDelivery() } }, cloud = if (isCloud) model.cloud else null, chatId = chatId, deviceId = row?.deviceId) }
+                    Box(Modifier.weight(1f)) { Banner(composer, connectivity?.state, onRetry = { runCatching { handle.retryDelivery() } }, cloud = if (isCloud) model.cloud else null, threadId = threadId, deviceId = row?.deviceId) }
                     CompanionStrip(companions, onTap = { section -> onShowCompanions?.invoke(section) ?: run { companionsSheet = section; showCompanions = true } }, modifier = if (companions.isEmpty) Modifier else Modifier.padding(vertical = 6.dp))
                 }
                 val input = composer.openInput
@@ -379,25 +389,26 @@ fun SessionScreen(
     if (showCompanions) {
         CompanionsSheet(
             model,
-            chatId,
+            threadId,
             title = if (parentId != null) childHeading(row) else composer.title,
             initialSection = companionsSheet,
             onDismiss = {
                 showCompanions = false
                 companionsSheet = null
             },
-            onOpenSubagent = { a -> a.docId?.let { onOpenSubagent(chatId, it, a.title, a.state == uniffi.pacific_core.SubagentState.RUNNING) } },
-            onOpenSideChat = onOpenSideChat,
-            onOpenTerminal = { tab -> onOpenTerminal(chatId, tab?.ref?.id) },
+            onOpenSubagent = { a -> a.docId?.let { onOpenSubagent(threadId, it, a.title, a.state == uniffi.pacific_core.SubagentState.RUNNING) } },
+            onOpenSideThread = onOpenSideThread,
+            onOpenTerminal = { tab -> onOpenTerminal(threadId, tab?.ref?.id) },
         )
     }
 
     if (confirmDelete) {
-        val name = row?.takeIf { it.hasTitle }?.title ?: "New session"
+        val noun = if (isSpace) "space" else "thread"
+        val name = row?.takeIf { it.hasTitle }?.title ?: if (isSpace) "Space" else "New thread"
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { confirmDelete = false },
             icon = { ZIcon(ZIcons.Delete, null) },
-            title = { Text("Delete session?") },
+            title = { Text("Delete $noun?") },
             text = {
                 Text(
                     if (row?.isCloud == true) "\u201C$name\u201D and its Cloud machine will be permanently deleted, with anything not pushed from it. This can\u2019t be undone."
@@ -407,7 +418,7 @@ fun SessionScreen(
             confirmButton = {
                 androidx.compose.material3.TextButton(onClick = {
                     confirmDelete = false
-                    model.delete(chatId)
+                    model.delete(threadId)
                     onBack()
                 }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
             },
@@ -433,12 +444,12 @@ fun SessionScreen(
     }
 }
 
-internal fun childHeading(row: uniffi.pacific_core.SessionRow?): String = if (row?.delegated == true) "Subagent" else "Side chat"
+internal fun childHeading(row: uniffi.pacific_core.SessionRow?): String = if (row?.delegated == true) "Subagent" else "Side thread"
 
 private val FADE = 44.dp
 
 @Composable
-private fun Banner(c: ComposerState, connectivity: ConnectivityState?, onRetry: () -> Unit, cloud: sh.rikalabs.pacific.android.core.CloudStore? = null, chatId: String = "", deviceId: String? = null) {
+private fun Banner(c: ComposerState, connectivity: ConnectivityState?, onRetry: () -> Unit, cloud: sh.rikalabs.pacific.android.core.CloudStore? = null, threadId: String = "", deviceId: String? = null) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val retryAt = c.room.retryAtMs
     if (!c.room.connected && retryAt != null) {
@@ -452,7 +463,7 @@ private fun Banner(c: ComposerState, connectivity: ConnectivityState?, onRetry: 
     if (cloud != null && c.sendState == SendState.FAILED) {
         LaunchedEffect(Unit) { cloud.refreshSessions() }
         if (cloud.outOfCredits) return
-        cloud.sessionError(chatId, deviceId)?.let { return StatusBanner("Cloud machine: $it", "Retry" to onRetry) }
+        cloud.sessionError(threadId, deviceId)?.let { return StatusBanner("Cloud machine: $it", "Retry" to onRetry) }
     }
     val text = bannerText(c.sendState, c.host.name, isCloud = cloud != null, connectivity, c.room.connected, retryAt, now) ?: return
     StatusBanner(text, if (c.sendState == SendState.FAILED) "Retry" to onRetry else null)
@@ -478,8 +489,8 @@ internal fun bannerText(
 internal enum class EmptyNotice(val text: String, val working: Boolean) {
     Syncing("Syncing…", true),
     Reconnecting("Reconnecting…", true),
-    Offline("Offline — this chat loads when you're back online", false),
-    HostAway("This chat lives on another device — it loads when that device is back online", false);
+    Offline("Offline — this thread loads when you're back online", false),
+    HostAway("This thread lives on another device — it loads when that device is back online", false);
 
     companion object {
         fun of(load: TranscriptLoad): EmptyNotice? = when (load) {
@@ -514,8 +525,8 @@ private fun EmptyTranscriptNotice(notice: EmptyNotice) {
     }
 }
 
-fun signInTarget(model: AppModel, chatId: String): AccountsTarget? {
-    val row = model.row(chatId) ?: return null
+fun signInTarget(model: AppModel, threadId: String): AccountsTarget? {
+    val row = model.row(threadId) ?: return null
     val harness = row.harness ?: "claude-code"
     if (row.isCloud) return sh.rikalabs.pacific.android.core.CloudStore.agents.firstOrNull { it.harness == harness }?.let { AccountsTarget.Cloud(it) }
     val label = row.harnessLabel ?: uniffi.pacific_core.agentLoginRules(harness).name.ifEmpty { harness }

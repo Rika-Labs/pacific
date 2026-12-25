@@ -156,7 +156,7 @@ mod tests {
         assert_eq!(Origin::of(&Caller::Peer { device: Some("laptop".into()) }), Some(Origin::Peer("laptop".into())));
         assert_eq!(Origin::of(&Caller::Peer { device: None }), None);
         assert_eq!(Origin::of(&Caller::Peer { device: Some(String::new()) }), None);
-        assert_eq!(Origin::of(&Caller::Agent { chat: Some("c".into()) }), None);
+        assert_eq!(Origin::of(&Caller::Agent { thread: Some("c".into()) }), None);
     }
 
     #[test]

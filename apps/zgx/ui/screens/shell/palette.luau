@@ -37,7 +37,7 @@ local function session_items(): { Item }
 		pinned[id] = true
 	end
 	local out: { Item } = {}
-	local function add(c: sessions.Chat, archived: boolean)
+	local function add(c: sessions.Thread, archived: boolean)
 		local p = if c.project then projects[c.project] else nil
 		table.insert(out, {
 			id = `session:{c.id}`,
@@ -71,7 +71,7 @@ local function session_items(): { Item }
 				else nil,
 		})
 	end
-	for _, c in now.chats do
+	for _, c in now.threads do
 		add(c, false)
 	end
 	for _, c in now.archived or {} do
@@ -83,7 +83,7 @@ end
 local function projects_page(): any
 	return {
 		id = "projects",
-		title = locale.s("shell.palette.new_chat_in"),
+		title = locale.s("shell.palette.new_thread_in"),
 		placeholder = locale.s("shell.palette.search_projects"),
 		items = function(): { Item }
 			local out: { Item } = {}
@@ -99,7 +99,7 @@ local function projects_page(): any
 					keywords = p.path,
 					verb = locale.s("shell.palette.start"),
 					run = function()
-						route.new_chat(p.id)
+						route.new_thread(p.id)
 					end,
 				})
 			end
@@ -110,7 +110,7 @@ local function projects_page(): any
 				icon = "chat-round-line",
 				verb = locale.s("shell.palette.start"),
 				run = function()
-					route.new_chat("none")
+					route.new_thread("none")
 				end,
 			})
 			return out
@@ -208,7 +208,7 @@ end
 
 local menu_commands = ui.shared("app.menu_commands", {} :: { any })
 local LISTED: { [string]: boolean } = {
-	["shell.new_chat"] = true,
+	["shell.new_thread"] = true,
 	["shell.new_project"] = true,
 	["shell.archive"] = true,
 	["shell.toggle_sidebar"] = true,
@@ -383,16 +383,16 @@ local function root(): { Item }
 	local out: { Item } = {
 		{
 			id = "a-new",
-			label = locale.s("shell.palette.new_chat"),
+			label = locale.s("shell.palette.new_thread"),
 			section = locale.s("shell.palette.actions"),
 			icon = "pen-new-square",
 			shortcut = "cmd+n",
 			keywords = "session start",
 			run = function()
-				route.new_chat()
+				route.new_thread()
 			end,
 		},
-		{ id = "a-new-in", label = locale.s("shell.palette.new_chat_in"), section = locale.s("shell.palette.actions"), icon = "folder", keywords = "project session start", page = projects_page },
+		{ id = "a-new-in", label = locale.s("shell.palette.new_thread_in"), section = locale.s("shell.palette.actions"), icon = "folder", keywords = "project session start", page = projects_page },
 		{
 			id = "a-project",
 			label = locale.s("shell.palette.new_project"),
@@ -419,7 +419,7 @@ local function root(): { Item }
 	local open = route.current:get()
 	if open.name == "session" and open.session then
 		local id = open.session :: string
-		for _, c in sessions.now:get().chats do
+		for _, c in sessions.now:get().threads do
 			if c.id == id and c.status ~= "working" then
 				table.insert(out, {
 					id = "a-archive",

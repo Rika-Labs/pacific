@@ -22,10 +22,10 @@ pub struct ThinRebuild {
 }
 
 pub fn rebuild_thin_doc(source: &SessionDoc) -> Result<ThinRebuild, DocError> {
-    let chat_id = source
-        .chat_id()
+    let thread_id = source
+        .thread_id()
         .ok_or_else(|| DocError::Schema("source doc has no chatId".into()))?;
-    let thin = SessionDoc::init(&chat_id)?;
+    let thin = SessionDoc::init(&thread_id)?;
     thin.doc()
         .get_map("meta")
         .insert("epoch", THIN_DOC_EPOCH as i64)?;
@@ -38,7 +38,7 @@ pub fn rebuild_thin_doc(source: &SessionDoc) -> Result<ThinRebuild, DocError> {
     let entry_count = entries.len();
     for mut entry in entries {
         for part in entry.parts.iter_mut() {
-            if let Some(payload) = strip_part(&chat_id, part) {
+            if let Some(payload) = strip_part(&thread_id, part) {
                 sidecar.push(payload);
             }
         }
@@ -62,7 +62,7 @@ pub fn rebuild_thin_doc(source: &SessionDoc) -> Result<ThinRebuild, DocError> {
     })
 }
 
-fn strip_part(chat_id: &str, part: &mut MessagePart) -> Option<SidecarPayload> {
+fn strip_part(thread_id: &str, part: &mut MessagePart) -> Option<SidecarPayload> {
     if let MessagePart::Error { message, .. } = part {
         if message.len() > ERROR_MESSAGE_MAX_BYTES {
             *message = cap_utf8_bytes(message, ERROR_MESSAGE_MAX_BYTES);
@@ -165,7 +165,7 @@ fn strip_part(chat_id: &str, part: &mut MessagePart) -> Option<SidecarPayload> {
                 Some(redacted) => {
                     *output = summarize_tool_output(&redacted);
                     *output_bytes = Some(redacted.len() as u64);
-                    *output_ref = Some(format!("{chat_id}/{id}"));
+                    *output_ref = Some(format!("{thread_id}/{id}"));
                     payload.output = Some(redacted);
                 }
             }
@@ -174,7 +174,7 @@ fn strip_part(chat_id: &str, part: &mut MessagePart) -> Option<SidecarPayload> {
         } else {
             *output = summarize_tool_output(&full);
             *output_bytes = Some(full.len() as u64);
-            *output_ref = Some(format!("{chat_id}/{id}"));
+            *output_ref = Some(format!("{thread_id}/{id}"));
             payload.output = Some(full);
         }
     } else if !orig_delegating
@@ -204,7 +204,7 @@ fn strip_part(chat_id: &str, part: &mut MessagePart) -> Option<SidecarPayload> {
     if let Some(full) = diff.take() {
         *diff_stats = Some(vec![diff_stat(&full)]);
         if diff_ref.is_none() {
-            *diff_ref = Some(format!("{chat_id}/{id}.diff"));
+            *diff_ref = Some(format!("{thread_id}/{id}.diff"));
         }
         payload.diff = Some(full);
     }
@@ -268,7 +268,7 @@ mod tests {
                     output_truncated: false,
                     output_lines: None,
                     review: None,
-                    chats: Vec::new(),
+                    threads: Vec::new(),
                     privacy_suppressed: false,
                     execution_key: None,
                 },
@@ -278,6 +278,7 @@ mod tests {
             status: Some(MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         }
     }
 
@@ -296,7 +297,7 @@ mod tests {
 
     #[test]
     fn rebuild_strips_fat_parts_and_owes_them_to_the_sidecar() {
-        let source = SessionDoc::init("chat-w").unwrap();
+        let source = SessionDoc::init("thread-w").unwrap();
         source.push_message(&fat_entry("m1")).unwrap();
         source
             .queue_command(&command("c1", SessionCommandStatus::Pending))
@@ -336,10 +337,10 @@ mod tests {
                         .map(|l| format!("{l}…"))
                         .as_deref()
                 );
-                assert_eq!(output_ref.as_deref(), Some("chat-w/m1-tool"));
+                assert_eq!(output_ref.as_deref(), Some("thread-w/m1-tool"));
                 assert_eq!(*output_bytes, Some(fat_output().len() as u64));
                 assert!(diff.is_none());
-                assert_eq!(diff_ref.as_deref(), Some("chat-w/m1-tool.diff"));
+                assert_eq!(diff_ref.as_deref(), Some("thread-w/m1-tool.diff"));
                 let stats = diff_stats.as_ref().unwrap();
                 assert_eq!((stats[0].additions, stats[0].deletions), (2, 1));
             }
@@ -358,7 +359,7 @@ mod tests {
 
     #[test]
     fn rebuilding_a_thin_doc_is_a_no_op_strip() {
-        let source = SessionDoc::init("chat-w").unwrap();
+        let source = SessionDoc::init("thread-w").unwrap();
         source.push_message(&fat_entry("m1")).unwrap();
         let first = rebuild_thin_doc(&source).unwrap();
         let second = rebuild_thin_doc(&first.doc).unwrap();
@@ -374,7 +375,7 @@ mod tests {
 
     #[test]
     fn rebuild_sanitizes_heavy_non_private_tool_calls() {
-        let source = SessionDoc::init("chat-heavy").unwrap();
+        let source = SessionDoc::init("thread-heavy").unwrap();
         source
             .push_message(&SessionMessageEntry {
                 id: "m1".into(),
@@ -401,7 +402,7 @@ mod tests {
                     output_truncated: false,
                     output_lines: None,
                     review: None,
-                    chats: Vec::new(),
+                    threads: Vec::new(),
                     privacy_suppressed: false,
                     execution_key: None,
                 }],
@@ -410,6 +411,7 @@ mod tests {
                 status: Some(MessageStatus::Complete),
                 continuation_of: None,
                 duration_ms: None,
+                reactions: Vec::new(),
             })
             .unwrap();
         let rebuilt = rebuild_thin_doc(&source).unwrap();
@@ -426,7 +428,7 @@ mod tests {
 
     #[test]
     fn rebuild_sanitizes_wrapped_pacific_cli_calls_and_drops_their_output() {
-        let source = SessionDoc::init("chat-priv").unwrap();
+        let source = SessionDoc::init("thread-priv").unwrap();
         source
             .push_message(&SessionMessageEntry {
                 id: "m1".into(),
@@ -450,7 +452,7 @@ mod tests {
                     }),
                     output_ref: None,
                     output_bytes: Some(18),
-                    diff_ref: Some("chat-wrap/t-wrap.diff".into()),
+                    diff_ref: Some("thread-wrap/t-wrap.diff".into()),
                     diff_stats: None,
                     subagent_ref: None,
                     subagent_status: None,
@@ -460,7 +462,7 @@ mod tests {
                     output_truncated: false,
                     output_lines: Some(1),
                     review: None,
-                    chats: Vec::new(),
+                    threads: Vec::new(),
                     privacy_suppressed: false,
                     execution_key: None,
                 }],
@@ -469,6 +471,7 @@ mod tests {
                 status: Some(MessageStatus::Complete),
                 duration_ms: None,
                 continuation_of: None,
+                reactions: Vec::new(),
             })
             .unwrap();
         let rebuilt = rebuild_thin_doc(&source).unwrap();
@@ -502,7 +505,7 @@ mod tests {
 
     #[test]
     fn rebuild_redacts_opaque_wrapper_when_privacy_suppressed_is_persisted() {
-        let source = SessionDoc::init("chat-priv-opaque").unwrap();
+        let source = SessionDoc::init("thread-priv-opaque").unwrap();
         source
             .push_message(&SessionMessageEntry {
                 id: "m1".into(),
@@ -536,7 +539,7 @@ mod tests {
                     output_truncated: false,
                     output_lines: Some(1),
                     review: None,
-                    chats: Vec::new(),
+                    threads: Vec::new(),
                     privacy_suppressed: true,
                     execution_key: None,
                 }],
@@ -545,6 +548,7 @@ mod tests {
                 status: Some(MessageStatus::Complete),
                 duration_ms: None,
                 continuation_of: None,
+                reactions: Vec::new(),
             })
             .unwrap();
 
@@ -618,7 +622,7 @@ mod tests {
                         output_truncated: false,
                         output_lines: Some(2),
                         review: None,
-                        chats: Vec::new(),
+                        threads: Vec::new(),
                         privacy_suppressed: false,
                         execution_key: None,
                     },
@@ -643,7 +647,7 @@ mod tests {
                         output_truncated: false,
                         output_lines: Some(1),
                         review: None,
-                        chats: Vec::new(),
+                        threads: Vec::new(),
                         privacy_suppressed: false,
                         execution_key: None,
                     },
@@ -668,7 +672,7 @@ mod tests {
                         output_truncated: true,
                         output_lines: Some(20),
                         review: None,
-                        chats: Vec::new(),
+                        threads: Vec::new(),
                         privacy_suppressed: false,
                         execution_key: None,
                     },
@@ -678,6 +682,7 @@ mod tests {
                 status: Some(MessageStatus::Complete),
                 duration_ms: None,
                 continuation_of: None,
+                reactions: Vec::new(),
             })
             .unwrap();
 

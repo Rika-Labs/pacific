@@ -10,16 +10,18 @@ local function eventually(app: any, ok: () -> boolean, ms: number?): boolean
 end
 
 local function panel_open(app: any, id: string): boolean
-	return ((app:state("shell_panel_open") :: any) or {})[id] == true
+	local s = ((app:state("panel_sessions") :: any) or {})[`thread:{id}`]
+	return s ~= nil and s.active ~= nil
 end
 
 local function panel_width(app: any): number
-	for line in app:tree("#shell"):gmatch("[^\n]+") do
-		if line:find(" #shell-files", 1, true) then
-			return tonumber(line:match(" %-?%d+,%-?%d+ (%d+)x%d+")) or 0
+	local most = 0
+	for line in app:tree("#shell-files"):gmatch("[^\n]+") do
+		if line:find(" #panel-pane-", 1, true) and not line:find(" hidden", 1, true) then
+			most = math.max(most, tonumber(line:match(" %-?%d+,%-?%d+ (%d+)x%d+")) or 0)
 		end
 	end
-	return 0
+	return most
 end
 
 local function box(app: any, id: string): { x: number, y: number, w: number, h: number }?
@@ -34,61 +36,66 @@ local function box(app: any, id: string): { x: number, y: number, w: number, h: 
 	return nil
 end
 
-local function show_chat(app: any, title: string)
+local function show_thread(app: any, title: string)
 	app:click(`#shell-sidebar >> role:button "{title}"`)
 	app:frames(20)
 end
 
-local function open_files_tab(app: any)
-	app:click('#titlebar >> role:button "Panel"')
-	expect(app:wait("#panel-open-files", { timeout_ms = 15000 })).to_be(true)
-	local last = -1
-	expect(eventually(app, function(): boolean
-		app:frames(5)
-		local w = panel_width(app)
-		local still = w > 300 and w == last
-		last = w
-		return still
-	end)).to_be(true)
-	app:click("#panel-open-files")
-	expect(app:wait("#panel-strip >> role:tab", { timeout_ms = 15000 })).to_be(true)
+local function toggle(app: any)
+	app:click("#titlebar-split")
+	app:frames(60)
+end
+
+local function open_kind(app: any, kind: string)
+	app:click('role:button "New Tab"')
+	expect(app:wait(`#panel-open-{kind}`, { timeout_ms = 15000 })).to_be(true)
+	app:click(`#panel-open-{kind}`)
+	expect(app:wait(".panel-tab", { timeout_ms = 15000 })).to_be(true)
 	app:frames(30)
 end
 
-test("Find from the chat opens chat Find when a hidden browser has Find open", function()
+local function open_files_tab(app: any)
+	open_kind(app, "files")
+	expect(panel_width(app) > 700).to_be(true)
+end
+
+local function open_files_beside(app: any)
+	open_files_tab(app)
+	toggle(app)
+	expect(panel_width(app) > 300 and panel_width(app) < 700).to_be(true)
+end
+
+test("Find from the thread opens thread Find when a hidden browser has Find open", function()
 	local app = mount("shell_fixture.luau")
 	app:resize(1200, 800)
 	app:frames(30)
-	show_chat(app, "Fix the build")
-	app:click('#titlebar >> role:button "Panel"')
-	app:frames(60)
-	app:click("#panel-open-browser")
-	app:click("#panel-strip >> role:tab")
+	show_thread(app, "Fix the build")
+	open_kind(app, "browser")
+	app:click(".panel-tab")
 	app:command("shell.find")
 	expect(app:wait('role:textbox "Find in page"')).to_be(true)
-	app:click('#titlebar >> role:button "Panel"')
+	app:click("#session-tab-a1")
 	app:frames(60)
 	expect(panel_width(app)).to_be(0)
 	app:click('role:textbox "Message"')
 	app:command("shell.find")
 	app:frames(20)
-	expect(app:state("chat.find.shown")).to_be(true)
+	expect(app:state("thread.find.shown")).to_be(true)
 end)
 
-test("closing a chat's last tab closes its panel, easing shut; other chats keep theirs; reopened, its empty page, a little over the middle", function()
+test("closing a thread's last tab goes back to the thread, a split tab easing shut; other threads keep theirs", function()
 	local app = mount("shell_fixture.luau")
 	app:resize(1200, 800)
 	app:frames(30)
 	expect(app:error()).to_be_nil()
-	show_chat(app, "Write the docs")
-	open_files_tab(app)
-	show_chat(app, "Fix the build")
-	open_files_tab(app)
+	show_thread(app, "Write the docs")
+	open_files_beside(app)
+	show_thread(app, "Fix the build")
+	open_files_beside(app)
 	expect(panel_open(app, "a1")).to_be(true)
 	expect(panel_open(app, "a2")).to_be(true)
 	local open_w = panel_width(app)
-	expect(open_w > 300).to_be(true)
-	app:click("#panel-strip >> role:tab")
+	app:click(".panel-tab")
 	app:key("cmd+w")
 	expect(eventually(app, function(): boolean
 		return not panel_open(app, "a1")
@@ -101,30 +108,13 @@ test("closing a chat's last tab closes its panel, easing shut; other chats keep 
 		return panel_width(app) == 0
 	end)).to_be(true)
 	expect(panel_open(app, "a2")).to_be(true)
-	show_chat(app, "Write the docs")
+	show_thread(app, "Write the docs")
 	expect(eventually(app, function(): boolean
 		app:frames(5)
-		return panel_width(app) == open_w and app:has("#panel-strip >> role:tab")
+		return panel_width(app) == open_w and app:has(".panel-tab")
 	end)).to_be(true)
-	show_chat(app, "Fix the build")
-	app:click('#titlebar >> role:button "Panel"')
-	expect(app:wait("#panel-empty", { timeout_ms = 15000 })).to_be(true)
-	expect(app:has("#panel-strip >> role:tab")).to_be(false)
-	expect(eventually(app, function(): boolean
-		app:frames(5)
-		local page, block = box(app, "panel-empty"), box(app, "panel-home-block")
-		if not page or not block or block.h <= 0 or block.h >= page.h then
-			return false
-		end
-		local over, under = block.y - page.y, (page.y + page.h) - (block.y + block.h)
-		return over > 24 and under - over > 48
-	end)).to_be(true)
-	app:resize(1200, 360)
-	expect(eventually(app, function(): boolean
-		app:frames(5)
-		local page, block = box(app, "panel-empty"), box(app, "panel-home-block")
-		return page ~= nil and block ~= nil and block.h > page.h and block.y == page.y
-	end)).to_be(true)
+	show_thread(app, "Fix the build")
+	expect(app:has(".panel-tab")).to_be(false)
 end)
 
 local function focused(app: any): string
@@ -141,79 +131,65 @@ local function tab_reaches_panel(app: any, n: number): boolean
 		app:key("Tab")
 		app:frames(4)
 		local line = focused(app)
-		if line:find("Panel tabs", 1, true) or line:find("panel-open-files", 1, true) or line:find("Open files", 1, true) then
+		if line:find("#panel-tab-", 1, true) or line:find("Resize sides", 1, true) then
 			return true
 		end
 	end
 	return false
 end
 
-test("a closed panel leaves nothing to Tab to: its tabs and choices come back as it opens", function()
+test("a closed tab leaves nothing to Tab to: it comes back as it opens", function()
 	local app = mount("shell_fixture.luau")
 	app:resize(1200, 800)
 	app:frames(30)
-	show_chat(app, "Fix the build")
+	show_thread(app, "Fix the build")
 	expect(panel_open(app, "a1")).to_be(false)
-	expect(eventually(app, function(): boolean
-		app:frames(5)
-		return panel_width(app) == 0
-	end)).to_be(true)
+	expect(panel_width(app)).to_be(0)
 	expect(tab_reaches_panel(app, 60)).to_be(false)
-	app:click('#titlebar >> role:button "Panel"')
-	expect(app:wait("#panel-open-files", { timeout_ms = 15000 })).to_be(true)
-	expect(app:has("#panel-strip")).to_be(true)
-	app:frames(60)
+	toggle(app)
 	expect(tab_reaches_panel(app, 80)).to_be(true)
-	app:click('#titlebar >> role:button "Panel"')
-	expect(eventually(app, function(): boolean
-		app:frames(5)
-		return panel_width(app) == 0
-	end)).to_be(true)
-	expect(tab_reaches_panel(app, 60)).to_be(false)
+	app:key("Escape")
+	app:click("#session-tab-a1")
+	toggle(app)
+	expect(panel_width(app)).to_be(0)
 end)
 
 local function home_made(app: any): boolean
 	return app:tree("#shell", { all = true }):find("#panel-home-block", 1, true) ~= nil
 end
 
-test("a shut panel makes no home for the chats switched to; opened, its home is there at once", function()
+test("a thread switched to makes no overview until it's opened, then has it at once", function()
 	local app = mount("shell_fixture.luau")
 	app:resize(1200, 800)
 	app:frames(30)
-	show_chat(app, "Fix the build")
-	expect(panel_open(app, "a1")).to_be(false)
-	expect(eventually(app, function(): boolean
-		app:frames(5)
-		return panel_width(app) == 0
-	end)).to_be(true)
+	show_thread(app, "Fix the build")
 	expect(home_made(app)).to_be(false)
-	show_chat(app, "Write the docs")
+	show_thread(app, "Write the docs")
 	expect(home_made(app)).to_be(false)
-	app:click('#titlebar >> role:button "Panel"')
+	app:click("#titlebar-split")
 	app:frames(1)
 	expect(home_made(app)).to_be(true)
 	expect(app:wait("#panel-empty", { timeout_ms = 15000 })).to_be(true)
-	app:click('#titlebar >> role:button "Panel"')
+	app:click("#titlebar-split")
 	expect(eventually(app, function(): boolean
 		app:frames(5)
 		return panel_width(app) == 0 and not home_made(app)
 	end)).to_be(true)
 end)
 
-test("closing a chat's last tab, the panel shuts on what it showed: no frame of its home", function()
+test("closing a thread's last tab, the panel shuts on what it showed: no frame of its home", function()
 	local app = mount("shell_fixture.luau")
 	app:resize(1200, 800)
 	app:frames(30)
-	show_chat(app, "Fix the build")
-	open_files_tab(app)
+	show_thread(app, "Fix the build")
+	open_files_beside(app)
 	expect(app:has("#files-pane")).to_be(true)
-	app:click("#panel-strip >> role:tab")
+	app:click(".panel-tab")
 	app:key("cmd+w")
 	local seen = 0
 	for _ = 1, 120 do
 		app:frames(1)
-		local p = box(app, "panel")
-		if not p or p.w == 0 then
+		if panel_width(app) == 0 then
 			break
 		end
 		seen += 1
@@ -221,27 +197,23 @@ test("closing a chat's last tab, the panel shuts on what it showed: no frame of 
 		expect(app:has("#files-pane")).to_be(true)
 	end
 	expect(seen > 3).to_be(true)
-	app:click('#titlebar >> role:button "Panel"')
-	expect(app:wait("#panel-empty", { timeout_ms = 15000 })).to_be(true)
-	expect(app:has("#panel-strip >> role:tab")).to_be(false)
+	expect(app:has(".panel-tab")).to_be(false)
 end)
 
 test("the last terminal keeps its state while the panel eases shut", function()
 	local app = mount("shell_fixture.luau")
 	app:resize(1200, 800)
 	app:frames(30)
-	show_chat(app, "Fix the build")
-	app:click('#titlebar >> role:button "Panel"')
-	expect(app:wait("#panel-open-terminal", { timeout_ms = 15000 })).to_be(true)
-	app:click("#panel-open-terminal")
+	show_thread(app, "Fix the build")
+	open_kind(app, "terminal")
 	expect(eventually(app, function(): boolean
-		local s = app:state("panel_sessions")["chat:a1"]
+		local s = app:state("panel_sessions")["thread:a1"]
 		return s ~= nil and s.tabs[1] ~= nil and s.tabs[1].terminal ~= nil
 	end)).to_be(true)
-	app:frames(30)
+	toggle(app)
 	local open_w = panel_width(app)
-	local terminal = app:state("panel_sessions")["chat:a1"].tabs[1].terminal
-	app:click("#panel-strip >> role:tab")
+	local terminal = app:state("panel_sessions")["thread:a1"].tabs[1].terminal
+	app:click(".panel-tab")
 	app:key("cmd+w")
 	local mid = open_w
 	for _ = 1, 120 do
@@ -252,45 +224,14 @@ test("the last terminal keeps its state while the panel eases shut", function()
 		end
 	end
 	expect(mid > 0 and mid < open_w).to_be(true)
-	local tabs = app:state("panel_sessions")["chat:a1"].tabs
-	expect(#tabs).to_be(1)
-	expect(tabs[1].terminal).to_be(terminal)
+	local tabs = app:state("panel_sessions")["thread:a1"].tabs
+	expect(#tabs).to_be(0)
+	expect(terminal).never.to_be_nil()
+	expect(app:has("#panel-pane-tab1")).to_be(true)
 	expect(eventually(app, function(): boolean
 		app:frames(5)
-		return panel_width(app) == 0 and #app:state("panel_sessions")["chat:a1"].tabs == 0
+		return panel_width(app) == 0 and not app:has("#panel-pane-tab1")
 	end)).to_be(true)
-end)
-
-local function middle(app: any, id: string): number?
-	local b = box(app, id)
-	return if b and b.h > 0 then b.y + b.h / 2 else nil
-end
-
-test("the panel's home stands level with a new chat's composer, its rows no wider than a list's", function()
-	local app = mount("shell_fixture.luau")
-	for _, size in { { 1100, 760 }, { 1440, 900 }, { 2560, 1440 } } do
-		app:resize(size[1], size[2])
-		app:frames(30)
-		app:command("shell.new_chat")
-		app:frames(30)
-		if not app:has("#panel-home-block") or (box(app, "panel-home-block") :: any).w == 0 then
-			app:click('#titlebar >> role:button "Panel"')
-		end
-		expect(eventually(app, function(): boolean
-			app:frames(5)
-			local home, composer = middle(app, "panel-home-block"), middle(app, "chat-composer-dock")
-			return home ~= nil and composer ~= nil and math.abs(home - composer) <= 1
-		end)).to_be(true)
-		local panel, block = box(app, "panel-empty") :: any, box(app, "panel-home-block") :: any
-		local row = box(app, "panel-open-browser") :: any
-		expect(block.w <= 480).to_be(true)
-		expect(math.abs((block.x - panel.x) - ((panel.x + panel.w) - (block.x + block.w))) <= 1).to_be(true)
-		expect(row.w).to_be(block.w - 32)
-		if size[1] == 2560 then
-			expect(block.w).to_be(480)
-			expect(panel.w > 700).to_be(true)
-		end
-	end
 end)
 
 local function tree_w(app: any): number
@@ -306,7 +247,7 @@ test("Files with no file and its tree put away shows the tree, never an empty fi
 	local app = mount("shell_fixture.luau")
 	app:resize(1440, 900)
 	app:frames(30)
-	show_chat(app, "Fix the build")
+	show_thread(app, "Fix the build")
 	open_files_tab(app)
 	expect(tree_w(app) > 200).to_be(true)
 	app:click('#files-pane >> role:button "Toggle File Tree"')
@@ -327,8 +268,8 @@ test("switching the panel's tabs, Files or not, and its tree in or out, never mo
 		local app = mount("shell_fixture.luau")
 		app:resize(size[1], size[2])
 		app:frames(30)
-		show_chat(app, "Fix the build")
-		open_files_tab(app)
+		show_thread(app, "Fix the build")
+		open_files_beside(app)
 		local w = panel_width(app)
 		expect(w > 300).to_be(true)
 		local function held(what: string, act: () -> ())
@@ -338,13 +279,11 @@ test("switching the panel's tabs, Files or not, and its tree in or out, never mo
 				expect(`{size[1]}, {what}, frame {f}: {panel_width(app)}`).to_be(`{size[1]}, {what}, frame {f}: {w}`)
 			end
 		end
-		held("a Browser tab", function()
-			app:click('#panel-strip >> role:button "New Tab"')
-			app:frames(2)
-			app:click("#panel-open-browser")
-		end)
+		open_kind(app, "browser")
+		app:click("#titlebar-split")
+		app:frames(60)
 		held("back to Files", function()
-			app:click('#panel-strip >> role:tab "Files"')
+			app:click('#session-tabs >> role:tab "Files"')
 		end)
 		held("its tree toggled", function()
 			app:click('#files-pane >> role:button "Toggle File Tree"')

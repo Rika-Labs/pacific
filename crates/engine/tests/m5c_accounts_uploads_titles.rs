@@ -845,7 +845,7 @@ async fn uploads_chunk_commit_readback_and_jail() {
 }
 
 #[tokio::test]
-async fn titling_e2e_names_chat_and_renames_worktree_branch() {
+async fn titling_e2e_names_thread_and_renames_worktree_branch() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let repo_dir = tmp.path().join("repo");
     init_repo(&repo_dir).await;
@@ -873,7 +873,7 @@ async fn titling_e2e_names_chat_and_renames_worktree_branch() {
             },
         ],
     );
-    let chat_id = "chat-title-1";
+    let thread_id = "thread-title-1";
     core.workspace
         .create_space(
             "space-title",
@@ -884,16 +884,16 @@ async fn titling_e2e_names_chat_and_renames_worktree_branch() {
         )
         .expect("create space");
     core.workspace
-        .create_chat(
-            chat_id,
+        .create_thread(
+            thread_id,
             Some("space-title"),
             None,
             None,
             Some(worktree.path.clone()),
         )
-        .expect("create chat");
+        .expect("create thread");
     core.workspace
-        .set_chat_branch(chat_id, &worktree.branch)
+        .set_thread_branch(thread_id, &worktree.branch)
         .expect("set branch");
 
     let request = pacific_proto::RunRequest {
@@ -919,20 +919,20 @@ async fn titling_e2e_names_chat_and_renames_worktree_branch() {
         disable_native_subagents: false,
     };
     core.sessions
-        .dispatch(chat_id, HarnessId::Mock, request, None)
+        .dispatch(thread_id, HarnessId::Mock, request, None)
         .await
         .expect("dispatch");
 
-    let chat = wait_for("chat title", || {
+    let thread = wait_for("thread title", || {
         core.workspace
-            .chat(chat_id)
+            .thread(thread_id)
             .ok()
             .flatten()
             .filter(|c| c.title.as_deref().is_some_and(|t| !t.is_empty()))
     })
     .await;
-    assert_eq!(chat.title.as_deref(), Some("Fix Login Flow"));
-    assert_eq!(chat.branch.as_deref(), Some("pacific/fix-login-flow"));
+    assert_eq!(thread.title.as_deref(), Some("Fix Login Flow"));
+    assert_eq!(thread.branch.as_deref(), Some("pacific/fix-login-flow"));
     let head = tokio::process::Command::new("git")
         .args(["branch", "--show-current"])
         .current_dir(&worktree.path)
@@ -945,7 +945,7 @@ async fn titling_e2e_names_chat_and_renames_worktree_branch() {
     );
 
     core.workspace
-        .rename_chat(chat_id, "My Custom Name")
+        .rename_thread(thread_id, "My Custom Name")
         .expect("rename");
     let request = pacific_proto::RunRequest {
         mcp: None,
@@ -970,12 +970,12 @@ async fn titling_e2e_names_chat_and_renames_worktree_branch() {
         disable_native_subagents: false,
     };
     core.sessions
-        .dispatch(chat_id, HarnessId::Mock, request, None)
+        .dispatch(thread_id, HarnessId::Mock, request, None)
         .await
         .expect("second dispatch");
     tokio::time::sleep(Duration::from_millis(400)).await;
-    let chat = core.workspace.chat(chat_id).expect("chat").expect("row");
-    assert_eq!(chat.title.as_deref(), Some("My Custom Name"));
+    let thread = core.workspace.thread(thread_id).expect("chat").expect("row");
+    assert_eq!(thread.title.as_deref(), Some("My Custom Name"));
     core.shutdown().await;
 }
 

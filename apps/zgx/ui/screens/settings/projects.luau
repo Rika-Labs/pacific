@@ -65,11 +65,11 @@ ui.effect(function()
 	end
 end)
 
-local function sessions_in(id: string): ({ sessions.Chat }, { sessions.Chat })
-	local all: { sessions.Chat } = {}
-	local running: { sessions.Chat } = {}
+local function sessions_in(id: string): ({ sessions.Thread }, { sessions.Thread })
+	local all: { sessions.Thread } = {}
+	local running: { sessions.Thread } = {}
 	local now = sessions.now:get()
-	for _, list in { now.chats, now.archived or {} } do
+	for _, list in { now.threads, now.archived or {} } do
 		for _, c in list do
 			if c.project == id then
 				table.insert(all, c)
@@ -85,7 +85,7 @@ end
 local counts = ui.computed(function(): { [string]: number }
 	local out: { [string]: number } = {}
 	local now = sessions.now:get()
-	for _, list in { now.chats, now.archived or {} } do
+	for _, list in { now.threads, now.archived or {} } do
 		for _, c in list do
 			if c.project then
 				out[c.project] = (out[c.project] or 0) + 1
@@ -223,9 +223,9 @@ local function why(err: any): string
 	return ui.t("settings.devices.try_later"):get()
 end
 
-local function sessions_of(members: { sessions.Project }): ({ sessions.Chat }, { sessions.Chat })
-	local all: { sessions.Chat } = {}
-	local running: { sessions.Chat } = {}
+local function sessions_of(members: { sessions.Project }): ({ sessions.Thread }, { sessions.Thread })
+	local all: { sessions.Thread } = {}
+	local running: { sessions.Thread } = {}
 	for _, m in members do
 		local a, r = sessions_in(m.id)
 		table.move(a, 1, #a, #all + 1, all)

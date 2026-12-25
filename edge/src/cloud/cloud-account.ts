@@ -347,7 +347,7 @@ interface SessionRecord {
 }
 
 const ACCOUNT_KEY = "account";
-const REACH_IS_THE_PERSONS = "Only you can change what a Cloud chat reaches.";
+const REACH_IS_THE_PERSONS = "Only you can change what a Cloud thread reaches.";
 const REACH_PUSH_TRIES = 5;
 const RETIRED_DEVICES_KEPT = 8;
 const CREDIT_CHECK_MS = 5 * 60_000;
@@ -368,7 +368,7 @@ const EXPIRY_RETRY_MS = 60 * 60_000;
 const EXPIRY_NO_ROOM_MS = 15 * 60_000;
 const REFRESHES_PER_PASS = 2;
 const DATA_EXPIRED_MESSAGE =
-  "This machine's files were deleted after it slept for too long. The chat is safe; start a fresh machine to carry on.";
+  "This machine's files were deleted after it slept for too long. The thread is safe; start a fresh machine to carry on.";
 const FULL_NAME_RE = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 const CLOUD_PROJECTS_ROOT = "/home/user";
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
@@ -759,9 +759,9 @@ export class CloudAccount extends DurableObject<Env> {
     if (s.state === "sleeping" || (s.state === "error" && !s.pendingDelete)) this.markReady(s, now);
   }
 
-  private async makeRoomFor(chatId: string): Promise<boolean> {
+  private async makeRoomFor(threadId: string): Promise<boolean> {
     const now = Date.now();
-    const plan = planEviction([...this.sessions.values()], chatId, this.maxAwake(), now);
+    const plan = planEviction([...this.sessions.values()], threadId, this.maxAwake(), now);
     if (plan === undefined) return false;
     for (const evict of plan) {
       const s = this.sessions.get(evict);
@@ -806,20 +806,20 @@ export class CloudAccount extends DurableObject<Env> {
     return this.okAccount();
   }
 
-  async setSessionReach(caller: CloudCaller, chatId: string, reach: RunnerReach): Promise<CloudResult<CloudSessionView>> {
+  async setSessionReach(caller: CloudCaller, threadId: string, reach: RunnerReach): Promise<CloudResult<CloudSessionView>> {
     if (caller.deviceId !== undefined) return fail(403, "forbidden", REACH_IS_THE_PERSONS);
-    const s = this.session(caller, chatId);
+    const s = this.session(caller, threadId);
     if ("ok" in s) return s;
-    if (s.pendingDelete || s.state === "deleting") return fail(409, "deleting", "That Cloud chat is being deleted.");
+    if (s.pendingDelete || s.state === "deleting") return fail(409, "deleting", "That Cloud thread is being deleted.");
     const run = this.reachChanges.then(async (): Promise<CloudResult<CloudSessionView>> => {
       const applied = await this.pushReach(s.deviceId, reach);
-      if (applied === "failed") return fail(503, "unavailable", "Couldn't change what this Cloud chat reaches; try again.");
-      if (this.sessions.get(chatId) === s) {
+      if (applied === "failed") return fail(503, "unavailable", "Couldn't change what this Cloud thread reaches; try again.");
+      if (this.sessions.get(threadId) === s) {
         s.reach = reach;
         await this.saveSession(s);
       }
       if (applied === "pending") {
-        return fail(503, "unavailable", "This Cloud chat is isolated, but some of its connections are still open; try again.");
+        return fail(503, "unavailable", "This Cloud thread is isolated, but some of its connections are still open; try again.");
       }
       return this.okSession(s);
     });
@@ -970,28 +970,28 @@ export class CloudAccount extends DurableObject<Env> {
 
   async createSession(
     caller: CloudCaller,
-    chatId: string,
+    threadId: string,
     spaceId: string,
     repo: RepoInput,
     edgeUrl: string,
     baseBranch?: string,
-    parentChatId?: string,
+    parentThreadId?: string,
     reach: RunnerReach = this.acct.reach ?? "devices"
   ): Promise<CloudResult<CloudSessionView>> {
     const off = this.accountOf(caller);
     if (off) return off;
-    if (caller.deviceId !== undefined && parentChatId === undefined) {
-      return fail(403, "forbidden", "A Cloud machine starts only sessions for the chat it hosts.");
+    if (caller.deviceId !== undefined && parentThreadId === undefined) {
+      return fail(403, "forbidden", "A Cloud machine starts only sessions for the thread it hosts.");
     }
-    if (!ID_RE.test(chatId)) return fail(400, "bad_request", "Malformed chatId.");
+    if (!ID_RE.test(threadId)) return fail(400, "bad_request", "Malformed chatId.");
     if (!ID_RE.test(spaceId)) return fail(400, "bad_request", "Malformed spaceId.");
     if (baseBranch !== undefined && !isBranch(baseBranch)) return fail(400, "bad_request", "Malformed branch.");
-    const existing = this.sessions.get(chatId);
+    const existing = this.sessions.get(threadId);
     if (existing) return this.okSession(existing);
     if (this.isOut()) return this.outOfCredits();
     const live = [...this.sessions.values()].filter((x) => x.state !== "deleting").length;
     if (live >= this.maxSessions()) {
-      return fail(429, "too_many_sessions", `You have ${live} Cloud chats. Delete some to start another.`);
+      return fail(429, "too_many_sessions", `You have ${live} Cloud threads. Delete some to start another.`);
     }
     const name = typeof repo?.fullName === "string" ? repo.fullName.split("/")[1] : undefined;
     const root = (this.env.CLOUD_PROJECTS_ROOT ?? CLOUD_PROJECTS_ROOT).replace(/\/+$/, "");
@@ -1012,11 +1012,11 @@ export class CloudAccount extends DurableObject<Env> {
     if (!this.workflowsBound() || !sandboxProvider(this.env, providerName)) {
       return fail(503, "unavailable", "Cloud is not available on this server.");
     }
-    if (!(await this.makeRoomFor(chatId))) return this.tooManyAwake();
-    if (this.sessions.has(chatId)) return this.okSession(this.sessions.get(chatId)!);
+    if (!(await this.makeRoomFor(threadId))) return this.tooManyAwake();
+    if (this.sessions.has(threadId)) return this.okSession(this.sessions.get(threadId)!);
     const now = Date.now();
     const s: SessionRecord = {
-      chatId,
+      chatId: threadId,
       spaceId,
       repo: { fullName: repo.fullName, cloneUrl: repo.cloneUrl, defaultBranch: repo.defaultBranch, path },
       ...(baseBranch !== undefined ? { baseBranch } : {}),
@@ -1028,19 +1028,19 @@ export class CloudAccount extends DurableObject<Env> {
       activeRuns: 0,
       clients: 0,
       lastTtlExtendAt: now,
-      ...(parentChatId !== undefined ? { parentChatId } : {}),
+      ...(parentThreadId !== undefined ? { parentChatId: parentThreadId } : {}),
       reach
     };
-    this.sessions.set(chatId, s);
-    this.byDevice.set(s.deviceId, chatId);
+    this.sessions.set(threadId, s);
+    this.byDevice.set(s.deviceId, threadId);
     if (reach === "isolated" && (await this.pushReach(s.deviceId, reach)) !== "applied") {
-      if (this.sessions.get(chatId) === s) this.sessions.delete(chatId);
+      if (this.sessions.get(threadId) === s) this.sessions.delete(threadId);
       this.byDevice.delete(s.deviceId);
-      return fail(503, "unavailable", "Couldn't start an isolated Cloud chat; try again.");
+      return fail(503, "unavailable", "Couldn't start an isolated Cloud thread; try again.");
     }
     await this.claimDeviceRoom(s.deviceId, caller.userId);
     if (this.isOut()) {
-      if (this.sessions.get(chatId) === s) this.sessions.delete(chatId);
+      if (this.sessions.get(threadId) === s) this.sessions.delete(threadId);
       this.byDevice.delete(s.deviceId);
       return this.outOfCredits();
     }
@@ -1093,7 +1093,7 @@ export class CloudAccount extends DurableObject<Env> {
         return;
       }
       if (host === null || host === undefined) {
-        this.ledger("delete", s, { detail: "its chat is gone" });
+        this.ledger("delete", s, { detail: "its thread is gone" });
         await this.beginDelete(caller, s);
       }
     }
@@ -1101,8 +1101,8 @@ export class CloudAccount extends DurableObject<Env> {
 
   async createChildSession(
     caller: CloudCaller,
-    chatId: string,
-    parentChatId: string,
+    threadId: string,
+    parentThreadId: string,
     edgeUrl: string,
     branch?: string,
     config?: Record<string, unknown>,
@@ -1111,48 +1111,48 @@ export class CloudAccount extends DurableObject<Env> {
     const off = this.accountOf(caller);
     if (off) return off;
     const parentOfCaller = caller.deviceId === undefined ? undefined : this.byDevice.get(caller.deviceId);
-    if (parentOfCaller === undefined || parentOfCaller !== parentChatId) {
-      return fail(403, "forbidden", "A Cloud machine starts sessions only for the chat it hosts.");
+    if (parentOfCaller === undefined || parentOfCaller !== parentThreadId) {
+      return fail(403, "forbidden", "A Cloud machine starts sessions only for the thread it hosts.");
     }
-    const parent = this.sessions.get(parentChatId);
-    if (!parent) return fail(404, "unknown_session", "No Cloud session for the parent chat.");
+    const parent = this.sessions.get(parentThreadId);
+    if (!parent) return fail(404, "unknown_session", "No Cloud session for the parent thread.");
     if (parent.parentChatId !== undefined) {
-      return fail(403, "too_deep", "A delegated chat can't start chats of its own.");
+      return fail(403, "too_deep", "A delegated thread can't start threads of its own.");
     }
-    const existing = this.sessions.get(chatId);
-    if (existing && existing.parentChatId !== parentChatId) {
-      return fail(409, "conflict", "That chat already has a Cloud session.");
+    const existing = this.sessions.get(threadId);
+    if (existing && existing.parentChatId !== parentThreadId) {
+      return fail(409, "conflict", "That thread already has a Cloud session.");
     }
     if (!existing) {
-      const taken = await this.chatIdTaken(chatId);
-      if (taken === undefined) return fail(503, "unavailable", "Couldn't check the chat id; try again.");
-      if (taken) return fail(409, "conflict", "That chat id is already in use.");
+      const taken = await this.threadIdTaken(threadId);
+      if (taken === undefined) return fail(503, "unavailable", "Couldn't check the thread id; try again.");
+      if (taken) return fail(409, "conflict", "That thread id is already in use.");
     }
     const started = existing
       ? this.okSession(existing)
       : await this.createSession(
           caller,
-          chatId,
+          threadId,
           parent.spaceId,
           { fullName: parent.repo.fullName, cloneUrl: parent.repo.cloneUrl, defaultBranch: parent.repo.defaultBranch },
           edgeUrl,
           branch ?? parent.baseBranch,
-          parentChatId,
+          parentThreadId,
           parent.reach ?? "devices"
         );
     if (!started.ok) return started;
-    const s = this.sessions.get(chatId);
-    if (s) await this.writeChildChatRow(s, config, branch ?? parent.baseBranch, childKind ?? "subagent");
+    const s = this.sessions.get(threadId);
+    if (s) await this.writeChildThreadRow(s, config, branch ?? parent.baseBranch, childKind ?? "subagent");
     return started;
   }
 
-  private async chatIdTaken(chatId: string): Promise<boolean | undefined> {
+  private async threadIdTaken(threadId: string): Promise<boolean | undefined> {
     const { orgId, userId } = this.acct;
     if (!orgId || !userId) return undefined;
     const room = this.env.REGISTRY_ROOMS.get(this.env.REGISTRY_ROOMS.idFromName(`reg1/${orgId}/${userId}`));
     try {
       const res = await room.fetch(
-        new Request(`https://registry/chat-host?chat=${encodeURIComponent(chatId)}`, { headers: { [AUTH_USER_HEADER]: userId } })
+        new Request(`https://registry/chat-host?chat=${encodeURIComponent(threadId)}`, { headers: { [AUTH_USER_HEADER]: userId } })
       );
       if (!res.ok) return undefined;
       return ((await res.json()) as { known?: unknown }).known === true;
@@ -1161,7 +1161,7 @@ export class CloudAccount extends DurableObject<Env> {
     }
   }
 
-  private async writeChildChatRow(
+  private async writeChildThreadRow(
     s: SessionRecord,
     config: Record<string, unknown> | undefined,
     branch: string | undefined,
@@ -1173,13 +1173,13 @@ export class CloudAccount extends DurableObject<Env> {
     const headers = { [AUTH_USER_HEADER]: userId };
     const host = await room.fetch(new Request(`https://registry/chat-host?chat=${encodeURIComponent(s.chatId)}`, { headers }));
     if (!host.ok) {
-      console.warn("cloud: reading a delegate's chat row failed", s.chatId, host.status);
+      console.warn("cloud: reading a delegate's thread row failed", s.chatId, host.status);
       return;
     }
     const row = (await host.json()) as { deviceId?: unknown; known?: unknown };
     if (row.deviceId === s.deviceId) return;
     if (row.known === true) {
-      console.warn("cloud: not writing a delegate's row over an existing chat", s.chatId);
+      console.warn("cloud: not writing a delegate's row over an existing thread", s.chatId);
       return;
     }
     const set: Record<string, unknown> = {
@@ -1205,7 +1205,7 @@ export class CloudAccount extends DurableObject<Env> {
         })
       })
     );
-    if (!push.ok) console.warn("cloud: writing a delegate's chat row failed", s.chatId, push.status);
+    if (!push.ok) console.warn("cloud: writing a delegate's thread row failed", s.chatId, push.status);
   }
 
   private async sweepStaleDevices(): Promise<void> {
@@ -1296,8 +1296,8 @@ export class CloudAccount extends DurableObject<Env> {
 
   private lifecycleParams(s: SessionRecord): Omit<LifecycleParams, "generation"> | undefined {
     const { orgId, userId } = this.acct;
-    const { chatId, deviceId, provider, sandboxId } = s;
-    return orgId && userId && provider && sandboxId ? { orgId, userId, chatId, deviceId, provider, sandboxId } : undefined;
+    const { chatId: threadId, deviceId, provider, sandboxId } = s;
+    return orgId && userId && provider && sandboxId ? { orgId, userId, chatId: threadId, deviceId, provider, sandboxId } : undefined;
   }
 
   private async beginWake(s: SessionRecord): Promise<CloudResult<CloudSessionView>> {
@@ -1339,10 +1339,10 @@ export class CloudAccount extends DurableObject<Env> {
     return this.startWorkflow<LifecycleParams>(s, "sleep", (generation) => ({ ...params, generation, ...(force ? { force } : {}) }));
   }
 
-  private session(caller: CloudCaller, chatId: string): SessionRecord | CloudResult<never> {
+  private session(caller: CloudCaller, threadId: string): SessionRecord | CloudResult<never> {
     if (this.acct.orgId !== undefined && !this.matches(caller)) return fail(403, "forbidden", "Not your Cloud.");
-    const s = this.sessions.get(chatId);
-    if (!s) return fail(404, "unknown_session", "No Cloud session for that chat.");
+    const s = this.sessions.get(threadId);
+    if (!s) return fail(404, "unknown_session", "No Cloud session for that thread.");
     if (caller.deviceId !== undefined) {
       const parent = this.byDevice.get(caller.deviceId);
       if (parent === undefined || s.parentChatId !== parent) {
@@ -1354,10 +1354,10 @@ export class CloudAccount extends DurableObject<Env> {
 
   async wakeSession(
     caller: CloudCaller,
-    chatId: string,
+    threadId: string,
     options: { readonly machine?: SandboxMachine; readonly wake?: boolean } = {}
   ): Promise<CloudResult<CloudSessionView>> {
-    const s = this.session(caller, chatId);
+    const s = this.session(caller, threadId);
     if ("ok" in s) return s;
     const { machine } = options;
     if (machine && caller.deviceId !== undefined) {
@@ -1403,15 +1403,15 @@ export class CloudAccount extends DurableObject<Env> {
     return this.okSession(s);
   }
 
-  async retrySession(caller: CloudCaller, chatId: string, edgeUrl: string, machine?: SandboxMachine): Promise<CloudResult<CloudSessionView>> {
-    const s = this.session(caller, chatId);
+  async retrySession(caller: CloudCaller, threadId: string, edgeUrl: string, machine?: SandboxMachine): Promise<CloudResult<CloudSessionView>> {
+    const s = this.session(caller, threadId);
     if ("ok" in s) return s;
     if (s.state === "data_expired") {
       if (caller.deviceId !== undefined) return fail(403, "forbidden", "A Cloud machine can't start a fresh machine.");
       return this.beginFresh(caller, s, edgeUrl, machine);
     }
     if (s.state === "error" && !s.runnerKey && !s.pendingDelete) return this.beginProvision(caller, s, edgeUrl);
-    return this.wakeSession(caller, chatId, machine ? { machine } : {});
+    return this.wakeSession(caller, threadId, machine ? { machine } : {});
   }
 
   private async beginFresh(
@@ -1447,8 +1447,8 @@ export class CloudAccount extends DurableObject<Env> {
     return this.beginProvision(caller, s, edgeUrl);
   }
 
-  async sleepSession(caller: CloudCaller, chatId: string): Promise<CloudResult<CloudSessionView>> {
-    const s = this.session(caller, chatId);
+  async sleepSession(caller: CloudCaller, threadId: string): Promise<CloudResult<CloudSessionView>> {
+    const s = this.session(caller, threadId);
     if ("ok" in s) return s;
     if (s.pendingDelete) return this.okSession(s);
     if (s.state === "ready" || (s.state === "error" && s.runnerKey)) return this.beginSleep(s, "user");
@@ -1459,8 +1459,8 @@ export class CloudAccount extends DurableObject<Env> {
     return this.okSession(s);
   }
 
-  async deleteSession(caller: CloudCaller, chatId: string): Promise<CloudResult<CloudSessionView>> {
-    const s = this.session(caller, chatId);
+  async deleteSession(caller: CloudCaller, threadId: string): Promise<CloudResult<CloudSessionView>> {
+    const s = this.session(caller, threadId);
     if ("ok" in s) return s;
     return this.beginDelete(caller, s);
   }
@@ -1525,8 +1525,8 @@ export class CloudAccount extends DurableObject<Env> {
   }
 
   async autoWake(caller: CloudCaller, deviceId: string, edgeUrl?: string): Promise<boolean> {
-    const chatId = this.byDevice.get(deviceId);
-    const s = chatId ? this.sessions.get(chatId) : undefined;
+    const threadId = this.byDevice.get(deviceId);
+    const s = threadId ? this.sessions.get(threadId) : undefined;
     if (!s || !this.matches(caller) || s.pendingDelete || s.state === "deleting") return false;
     if (caller.deviceId !== undefined) {
       const from = this.sessionByDevice(caller.deviceId);
@@ -1581,8 +1581,8 @@ export class CloudAccount extends DurableObject<Env> {
   }
 
   private sessionByDevice(deviceId: string): SessionRecord | undefined {
-    const chatId = this.byDevice.get(deviceId);
-    return chatId ? this.sessions.get(chatId) : undefined;
+    const threadId = this.byDevice.get(deviceId);
+    return threadId ? this.sessions.get(threadId) : undefined;
   }
 
   async enroll(req: EnrollRequest): Promise<CloudResult<{ ok: true }>> {
@@ -2274,8 +2274,8 @@ export class CloudAccount extends DurableObject<Env> {
     return { applied: true };
   }
 
-  private current(chatId: string, generation: number): SessionRecord | undefined {
-    const s = this.sessions.get(chatId);
+  private current(threadId: string, generation: number): SessionRecord | undefined {
+    const s = this.sessions.get(threadId);
     return s && s.generation === generation ? s : undefined;
   }
 
@@ -2291,20 +2291,20 @@ export class CloudAccount extends DurableObject<Env> {
   }
 
   async wfSandboxCreated(
-    chatId: string,
+    threadId: string,
     generation: number,
     provider: string,
     sandboxId: string,
     type: string,
     createdAt: number
   ): Promise<boolean> {
-    const s = this.current(chatId, generation);
+    const s = this.current(threadId, generation);
     if (!s) return false;
     s.provider = provider;
     s.sandboxId = sandboxId;
     s.machine = machineName(type);
     s.pendingMachine = undefined;
-    recordSandbox(this.sql(), { provider, sandboxId, type, createdAt, chatId });
+    recordSandbox(this.sql(), { provider, sandboxId, type, createdAt, chatId: threadId });
     this.ledger("create", s, { type });
     this.scheduleReconcile();
     this.register();
@@ -2313,28 +2313,28 @@ export class CloudAccount extends DurableObject<Env> {
     return true;
   }
 
-  wfEnrolled(chatId: string, generation: number): boolean {
-    return Boolean(this.current(chatId, generation)?.runnerKey);
+  wfEnrolled(threadId: string, generation: number): boolean {
+    return Boolean(this.current(threadId, generation)?.runnerKey);
   }
 
-  wfOnline(chatId: string, generation: number): boolean {
-    const s = this.current(chatId, generation);
+  wfOnline(threadId: string, generation: number): boolean {
+    const s = this.current(threadId, generation);
     return Boolean(s) && !s!.awaitingOnline;
   }
 
-  async wfSlowWake(chatId: string, generation: number, reason: string): Promise<number> {
+  async wfSlowWake(threadId: string, generation: number, reason: string): Promise<number> {
     const now = Date.now();
-    const s = this.current(chatId, generation);
+    const s = this.current(threadId, generation);
     if (!s) return now;
     s.wakeStage = { stage: "slow", at: now };
     this.ledger("wake_slow", s, { detail: reason });
-    console.info(JSON.stringify({ event: "cloud.wake_slow", chatId, reason }));
+    console.info(JSON.stringify({ event: "cloud.wake_slow", chatId: threadId, reason }));
     await this.saveSession(s);
     return now;
   }
 
-  async wfReady(chatId: string, generation: number, stages?: WakeStages): Promise<boolean> {
-    const s = this.current(chatId, generation);
+  async wfReady(threadId: string, generation: number, stages?: WakeStages): Promise<boolean> {
+    const s = this.current(threadId, generation);
     if (!s) return false;
     if (stages && s.wakeTrace) {
       s.wakeTrace.stages = stages;
@@ -2356,8 +2356,8 @@ export class CloudAccount extends DurableObject<Env> {
     return true;
   }
 
-  async wfResumedOn(chatId: string, generation: number, machine: SandboxMachine): Promise<boolean> {
-    const s = this.current(chatId, generation);
+  async wfResumedOn(threadId: string, generation: number, machine: SandboxMachine): Promise<boolean> {
+    const s = this.current(threadId, generation);
     if (!s) return false;
     s.machine = machine;
     if (s.pendingMachine === machine) s.pendingMachine = undefined;
@@ -2369,8 +2369,8 @@ export class CloudAccount extends DurableObject<Env> {
     return true;
   }
 
-  async wfWakeRefused(chatId: string, generation: number, failure: SandboxFailure): Promise<boolean> {
-    const s = this.current(chatId, generation);
+  async wfWakeRefused(threadId: string, generation: number, failure: SandboxFailure): Promise<boolean> {
+    const s = this.current(threadId, generation);
     if (!s) return false;
     if (failure.kind === "data_expired") {
       this.markDataExpired(s);
@@ -2402,23 +2402,23 @@ export class CloudAccount extends DurableObject<Env> {
     return true;
   }
 
-  async wfSleepDeclined(chatId: string, generation: number, why: string): Promise<boolean> {
-    const s = this.current(chatId, generation);
+  async wfSleepDeclined(threadId: string, generation: number, why: string): Promise<boolean> {
+    const s = this.current(threadId, generation);
     if (!s || s.state !== "stopping") return false;
     const now = Date.now();
     s.state = "ready";
     s.pendingWake = false;
     s.lastActiveAt = now;
     s.idleCheckAt = now + this.idleMs();
-    console.info("cloud sleep declined by the engine", chatId, why);
+    console.info("cloud sleep declined by the engine", threadId, why);
     this.scheduleReconcile();
     await this.saveSession(s);
     await this.saveAccount();
     return true;
   }
 
-  async wfStopped(chatId: string, generation: number): Promise<boolean> {
-    const s = this.current(chatId, generation);
+  async wfStopped(threadId: string, generation: number): Promise<boolean> {
+    const s = this.current(threadId, generation);
     if (!s || s.state !== "stopping") return false;
     s.state = "sleeping";
     s.awakeSince = undefined;
@@ -2444,12 +2444,12 @@ export class CloudAccount extends DurableObject<Env> {
   }
 
   async wfCaptureFinalUsage(
-    chatId: string,
+    threadId: string,
     generation: number,
     ref: SandboxRef,
     lastAttempt: boolean
   ): Promise<"final" | "running" | "failed" | "stale"> {
-    if (!this.current(chatId, generation)) return "stale";
+    if (!this.current(threadId, generation)) return "stale";
     const sql = this.sql();
     const now = Date.now();
     const tasks = planReconcile(listSandboxes(sql), listUsage(sql), now).filter(
@@ -2486,8 +2486,8 @@ export class CloudAccount extends DurableObject<Env> {
     return failed ? "failed" : running ? "running" : "final";
   }
 
-  async wfDeleted(chatId: string, generation: number, ref: SandboxRef, operationId?: string): Promise<boolean> {
-    const s = this.current(chatId, generation);
+  async wfDeleted(threadId: string, generation: number, ref: SandboxRef, operationId?: string): Promise<boolean> {
+    const s = this.current(threadId, generation);
     if (!s) return false;
     markSandboxDeleted(this.sql(), ref, Date.now());
     this.ledger("delete", s, { ...ref, ...(operationId ? { detail: `operation ${operationId}` } : {}) });
@@ -2495,8 +2495,8 @@ export class CloudAccount extends DurableObject<Env> {
     return true;
   }
 
-  async wfDeleteFailed(chatId: string, generation: number, message: string): Promise<boolean> {
-    const s = this.current(chatId, generation);
+  async wfDeleteFailed(threadId: string, generation: number, message: string): Promise<boolean> {
+    const s = this.current(threadId, generation);
     if (!s) return false;
     s.state = "error";
     this.noteDeleteFailure(s);
@@ -2507,8 +2507,8 @@ export class CloudAccount extends DurableObject<Env> {
     return true;
   }
 
-  async wfFailed(chatId: string, generation: number, message: string): Promise<boolean> {
-    const s = this.current(chatId, generation);
+  async wfFailed(threadId: string, generation: number, message: string): Promise<boolean> {
+    const s = this.current(threadId, generation);
     if (!s) return false;
     const kind = s.workflow?.kind;
     if (s.refreshing && kind === "wake") {

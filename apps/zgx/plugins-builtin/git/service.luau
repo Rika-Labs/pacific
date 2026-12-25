@@ -101,11 +101,11 @@ end
 
 local function check_cwd(cwd: any): string
 	if type(cwd) ~= "string" or cwd == "" or string.sub(cwd, 1, 1) ~= "/" then
-		error("no_checkout: This chat has no folder to look in", 0)
+		error("no_checkout: This thread has no folder to look in", 0)
 	end
 	for part in string.gmatch(cwd, "[^/]+") do
 		if part == "." or part == ".." then
-			error("no_checkout: This chat has no folder to look in", 0)
+			error("no_checkout: This thread has no folder to look in", 0)
 		end
 	end
 	cwd = if #cwd > 1 and string.sub(cwd, -1) == "/" then string.sub(cwd, 1, -2) else cwd
@@ -113,7 +113,7 @@ local function check_cwd(cwd: any): string
 		folders = pacific.folders():await() or {}
 	end
 	if not among(cwd) then
-		error("not_a_checkout: That folder isn't one of this device's chats or projects", 0)
+		error("not_a_checkout: That folder isn't one of this device's threads or projects", 0)
 	end
 	return cwd
 end
@@ -449,7 +449,7 @@ local function changes(args: any): any
 			out.base = base
 			out.files = diff_files(cwd, out.a, tree)
 		elseif scope == "turn" then
-			local turn = (turns:get() or {})[args.chat or ""]
+			local turn = (turns:get() or {})[args.thread or args.chat or ""]
 			if not turn or turn.cwd ~= cwd then
 				error("no_turn: No turn has started here since Pacific was set up", 0)
 			end
@@ -895,11 +895,11 @@ end
 
 local function turn_start(args: any): any
 	local cwd = check_cwd(args.cwd)
-	local chat = args.chat
-	assert(type(chat) == "string" and chat ~= "", "turn_start needs the chat")
+	local thread = args.thread or args.chat
+	assert(type(thread) == "string" and thread ~= "", "turn_start needs the thread")
 	local now = os.time()
 	local kept = turns:get() or {}
-	local was = kept[chat]
+	local was = kept[thread]
 	if was and was.cwd == cwd and now - (was.at or 0) < 15 then
 		return was
 	end
@@ -908,7 +908,7 @@ local function turn_start(args: any): any
 		return snapshot(cwd, if head.status == 0 then trim(head.stdout) else nil)
 	end)
 	kept = table.clone(turns:get() or {})
-	kept[chat] = { cwd = cwd, tree = tree, at = now }
+	kept[thread] = { cwd = cwd, tree = tree, at = now }
 	local ids = {}
 	for id in kept do
 		table.insert(ids, id)
@@ -922,7 +922,7 @@ local function turn_start(args: any): any
 		end
 	end
 	turns:set(kept)
-	return kept[chat]
+	return kept[thread]
 end
 
 local function branch_totals(args: any): any

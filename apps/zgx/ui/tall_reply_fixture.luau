@@ -89,7 +89,7 @@ local function work(n: number): any
 	return { id = "g:tr", kind = "tools", summary = `Read {n} files · ran {n // 3} commands`, tools = tools }
 end
 
-local function chat(): { any }
+local function thread(): { any }
 	return {
 		{ id = "tr-prompt", role = "user", text = PROMPT, at = "Nov 25, 10:55 PM", copy = PROMPT },
 		{
@@ -104,4 +104,4 @@ local function chat(): { any }
 	}
 end
 
-return { chat = chat }
+return { thread = thread }

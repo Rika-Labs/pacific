@@ -22,7 +22,7 @@ const NOT_SET_UP: &str = "Pacific hasn't set up its templates yet. Open Pacific 
 pub const MAP: &str = "\
 app.luau is the root: it builds the window from the rest.
 screens/shell is the window: sidebar.luau, title_bar.luau, page.luau, settings.luau.
-screens/chat is a chat and the composer.
+screens/thread is a thread and the composer.
 screens/files is the files pane.
 ds/ is the design system: tokens.luau, themes/*.json, and the components.
 assets/ holds icons and art.
@@ -547,7 +547,7 @@ mod tests {
         write(&z.join("app.luau"), "-- app");
         write(&z.join(".luaurc"), "{}");
         write(&z.join("screens/shell/sidebar.luau"), "-- sidebar");
-        write(&z.join("screens/chat/init.luau"), "-- chat");
+        write(&z.join("screens/thread/init.luau"), "-- thread");
         write(&z.join("ds/tokens.luau"), "-- tokens");
         write(&z.join("ds/.DS_Store"), "junk");
         write(
@@ -556,7 +556,7 @@ mod tests {
         );
         write(
             &z.join(HASHES),
-            r#"{"app.luau":"a1",".luaurc":"r1","screens/shell/sidebar.luau":"s1","screens/chat/init.luau":"c1","ds/tokens.luau":"t1"}"#,
+            r#"{"app.luau":"a1",".luaurc":"r1","screens/shell/sidebar.luau":"s1","screens/thread/init.luau":"c1","ds/tokens.luau":"t1"}"#,
         );
         write(
             &z.join(CATALOG),
@@ -624,8 +624,8 @@ mod tests {
                 ".luaurc",
                 "app.luau",
                 "ds/tokens.luau",
-                "screens/chat/init.luau",
-                "screens/shell/sidebar.luau"
+                "screens/shell/sidebar.luau",
+                "screens/thread/init.luau"
             ])
         );
         assert!(made["map"].as_str().unwrap().contains("screens/shell"));
@@ -774,7 +774,7 @@ mod tests {
             &d.join("slim").join(MANIFEST),
             r#"{"id":"slim","name":"Slim","author":"you","version":"1.0.0","pacific_version":"0.8.0"}"#,
         );
-        for rel in ["ds/tokens.luau", "screens/chat/init.luau", ".luaurc"] {
+        for rel in ["ds/tokens.luau", "screens/thread/init.luau", ".luaurc"] {
             std::fs::remove_file(d.join("slim").join(rel)).unwrap();
         }
         write(

@@ -196,12 +196,12 @@ async fn branch_turn_and_commit_scopes() {
     assert!(files.contains_key("b.txt") && files.contains_key("a.txt"), "{branch}");
     assert_eq!(branch["base"], "main");
 
-    let started = f.ok("turn_start", json!({ "cwd": c, "chat": "chat-1" })).await;
+    let started = f.ok("turn_start", json!({ "cwd": c, "chat": "thread-1" })).await;
     assert!(started["tree"].is_string(), "{started}");
     write(&repo, "c.txt", "c\n");
-    let turn = f.ok("changes", json!({ "cwd": c, "scope": "turn", "chat": "chat-1" })).await;
+    let turn = f.ok("changes", json!({ "cwd": c, "scope": "turn", "chat": "thread-1" })).await;
     assert_eq!(by_path(&turn["files"]).keys().collect::<Vec<_>>(), vec!["c.txt"], "{turn}");
-    let none = f.ask("changes", json!({ "cwd": c, "scope": "turn", "chat": "chat-2" })).await;
+    let none = f.ask("changes", json!({ "cwd": c, "scope": "turn", "chat": "thread-2" })).await;
     assert!(none["message"].as_str().unwrap().starts_with("no_turn:"), "{none}");
 
     let sha = git(&repo, &["rev-parse", "HEAD"]).trim().to_string();

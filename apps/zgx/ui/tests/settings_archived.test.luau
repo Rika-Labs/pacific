@@ -196,10 +196,10 @@ test("past fifty, Show more shows the rest", function()
 	expect(app:has("#archived-more")).to_be(false)
 end)
 
-local function chats(app: any): { { n: number, y: number, h: number, w: number, x: number } }
+local function threads(app: any): { { n: number, y: number, h: number, w: number, x: number } }
 	local out = {}
 	for l in app:tree(PAGE):gmatch("[^\n]+") do
-		local n, x, y, w, h = l:match('^%s*@%d+ "Chat (%d+)" (%-?[%d.]+),(%-?[%d.]+) ([%d.]+)x([%d.]+)')
+		local n, x, y, w, h = l:match('^%s*@%d+ "Thread (%d+)" (%-?[%d.]+),(%-?[%d.]+) ([%d.]+)x([%d.]+)')
 		if n and (tonumber(h) :: number) > 40 then
 			table.insert(out, { n = tonumber(n) :: number, x = tonumber(x) :: number, y = tonumber(y) :: number, w = tonumber(w) :: number, h = tonumber(h) :: number })
 		end
@@ -211,7 +211,7 @@ local function in_step(rows: { any }, what: string)
 	for i = 2, #rows do
 		local a, b = rows[i - 1], rows[i]
 		if b.n == a.n + 1 then
-			expect(`{what}: Chat {b.n} {b.y - a.y}`).to_be(`{what}: Chat {b.n} {a.h + 1}`)
+			expect(`{what}: Thread {b.n} {b.y - a.y}`).to_be(`{what}: Thread {b.n} {a.h + 1}`)
 		end
 	end
 end
@@ -233,7 +233,7 @@ test("thousands archived: only the rows the page shows are built, to the very la
 	while y < 130000 do
 		app:set_state("shell_settings_scroll", y)
 		app:frames(3)
-		local rows = chats(app)
+		local rows = threads(app)
 		expect(#rows > 0).to_be(true)
 		most = math.max(most, #rows)
 		in_step(rows, `at {y}`)
@@ -242,44 +242,44 @@ test("thousands archived: only the rows the page shows are built, to the very la
 	for _ = 1, 20 do
 		app:scroll(PAGE, 600)
 		app:frames(2)
-		most = math.max(most, #chats(app))
+		most = math.max(most, #threads(app))
 	end
 	expect(most < 30).to_be(true)
 	app:set_state("shell_settings_scroll", 200000)
 	app:frames(10)
-	expect(app:has(row("Chat 2000"))).to_be(true)
-	expect(#chats(app) < 30).to_be(true)
-	app:hover(row("Chat 2000"))
+	expect(app:has(row("Thread 2000"))).to_be(true)
+	expect(#threads(app) < 30).to_be(true)
+	app:hover(row("Thread 2000"))
 	app:frames(5)
-	app:click(`{row("Chat 2000")} >> role:button "Restore to sidebar"`)
+	app:click(`{row("Thread 2000")} >> role:button "Restore to sidebar"`)
 	app:frames(10)
 	expect(calls(app)).to_contain("unarchive:many2000")
-	expect(app:has(row("Chat 2000"))).to_be(false)
-	expect(app:has(row("Chat 1999"))).to_be(true)
+	expect(app:has(row("Thread 2000"))).to_be(false)
+	expect(app:has(row("Thread 1999"))).to_be(true)
 end)
 
 test("the search finds a row far down the thousands, and only it is built", function()
 	local app = thousands()
-	app:type(`{PAGE} >> role:textbox "Search archived sessions"`, "Chat 1234")
+	app:type(`{PAGE} >> role:textbox "Search archived sessions"`, "Thread 1234")
 	app:frames(30)
-	expect(app:has(row("Chat 1234"))).to_be(true)
-	expect(#chats(app)).to_be(1)
-	expect(app:has(row("Chat 1"))).to_be(false)
+	expect(app:has(row("Thread 1234"))).to_be(true)
+	expect(#threads(app)).to_be(1)
+	expect(app:has(row("Thread 1"))).to_be(false)
 end)
 
 test("a row's height is what the list was told, at every text size, with a line under its name or none", function()
 	local app = thousands()
 	app:set_state("shell_settings_scroll", 6000)
 	app:frames(10)
-	local at_13 = chats(app)
+	local at_13 = threads(app)
 	in_step(at_13, "13 pt")
 	expect(#at_13 > 7).to_be(true)
 	for _, size in { 12, 14, 16 } do
 		app:set_state("text_size", size)
 		app:frames(20)
-		in_step(chats(app), `{size} pt`)
+		in_step(threads(app), `{size} pt`)
 	end
-	expect(chats(app)[1].h > at_13[1].h).to_be(true)
+	expect(threads(app)[1].h > at_13[1].h).to_be(true)
 end)
 
 test("the header's words and the groups' names sit on the cards' text edge", function()

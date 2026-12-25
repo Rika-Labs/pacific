@@ -1,6 +1,7 @@
--- The Activity sidebar: one list of the chats that need you, the one that came back last at the top.
+-- The Activity sidebar: one list of the threads that need you, the one that came back last at the top.
 
 local sessions = require("@account/sessions")
+local spaces = require("@account/spaces")
 local locale = require("@ds/locale")
 local toast = require("@ds/toast")
 local route = require("@app/screens/shell/route")
@@ -16,7 +17,7 @@ local NEEDS_YOU: { [string]: boolean } = { input = true, approval = true, failed
 
 local minute = ui.state("activity_minute", 0)
 
-function M.shelf(c: sessions.Chat, status: string?): string?
+function M.shelf(c: sessions.Thread, status: string?): string?
 	if not M.on:get() then
 		return nil
 	end
@@ -29,7 +30,7 @@ function M.shelf(c: sessions.Chat, status: string?): string?
 	return nil
 end
 
-function M.waiting_on(c: sessions.Chat, names: { [string]: string }): string
+function M.waiting_on(c: sessions.Thread, names: { [string]: string }): string
 	local parts: { string } = {}
 	if c.waiting_since then
 		local waited = os.time() - c.waiting_since
@@ -42,10 +43,10 @@ function M.waiting_on(c: sessions.Chat, names: { [string]: string }): string
 	end
 	local first = (c.waiting or {})[1]
 	if not first then
-		table.insert(parts, locale.s("shell.activity.waiting_on_chat"))
+		table.insert(parts, locale.s("shell.activity.waiting_on_thread"))
 		return table.concat(parts, " · ")
 	end
-	if first.kind == "chat" then
+	if first.kind == "thread" then
 		if first.harness_name then
 			table.insert(parts, first.harness_name)
 		end
@@ -59,7 +60,7 @@ function M.waiting_on(c: sessions.Chat, names: { [string]: string }): string
 	return if more > 0 then locale.s("shell.activity.waiting_more", { first = line, n = more }) else line
 end
 
-function M.rank(c: sessions.Chat, shelf: string?): number
+function M.rank(c: sessions.Thread, shelf: string?): number
 	if shelf == "asleep" then
 		return -(c.sleep_until or 0)
 	end
@@ -164,7 +165,7 @@ local function sweep()
 	local came_back: { [string]: number } = table.clone(back:peek())
 	local changed = false
 	local here: { [string]: boolean } = {}
-	for _, c in now_state.chats do
+	for _, c in now_state.threads do
 		here[c.id] = true
 		if was and was[c.id] then
 			came_back[c.id] = t
@@ -187,9 +188,12 @@ local function sweep()
 	for _, id in now_state.places.pinned do
 		pinned[id] = true
 	end
-	local open = route.chat:peek().session
+	local open = route.thread:peek().session
 	local cutoff = t - days * 86400
-	for _, c in now_state.chats do
+	for _, c in now_state.threads do
+		if spaces.is(c) or spaces.of(c) then
+			continue
+		end
 		local st = c.status
 		local idle_since = math.max(c.updated or 0, came_back[c.id] or 0)
 		if
@@ -215,7 +219,7 @@ local function beat()
 			return
 		end
 		if M.on:peek() then
-			for _, c in sessions.now:peek().chats do
+			for _, c in sessions.now:peek().threads do
 				if c.sleep_until then
 					minute:set(minute:peek() + 1)
 					break

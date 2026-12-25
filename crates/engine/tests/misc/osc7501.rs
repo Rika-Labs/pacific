@@ -7,7 +7,7 @@ use base64::Engine as _;
 use chrono::Utc;
 use pacific_engine::{EngineCore, HarnessRegistry};
 use pacific_mcp::{Origin, Tools, Pacific};
-use pacific_proto::{ChatIndicator, HarnessId, Session, SessionStatus, TerminalEvent};
+use pacific_proto::{ThreadIndicator, HarnessId, Session, SessionStatus, TerminalEvent};
 use pacific_rpc::memory_client;
 
 fn assemble(path: &std::path::Path) -> EngineCore {
@@ -22,15 +22,15 @@ fn assemble(path: &std::path::Path) -> EngineCore {
 
 async fn state(
     rows: &mut tokio::sync::watch::Receiver<Vec<Session>>,
-    expected: ChatIndicator,
+    expected: ThreadIndicator,
     core: &EngineCore,
 ) -> Session {
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             let snapshot = rows.borrow_and_update().clone();
-            let chat = core.workspace.chat("chat").unwrap().unwrap();
-            if let Some(row) = snapshot.into_iter().find(|row| row.chat_id == "chat")
-                && pacific_proto::view::display_status(&chat, Some(&row), Utc::now()) == expected
+            let thread = core.workspace.thread("chat").unwrap().unwrap();
+            if let Some(row) = snapshot.into_iter().find(|row| row.thread_id == "chat")
+                && pacific_proto::view::display_status(&thread, Some(&row), Utc::now()) == expected
             {
                 return row;
             }
@@ -52,7 +52,7 @@ async fn pty_states_match_sidebar_mcp_and_synced_registry_without_a_viewport() {
     let temp = tempfile::tempdir().unwrap();
     let core = assemble(temp.path());
     core.workspace
-        .create_chat(
+        .create_thread(
             "chat",
             None,
             Some(&core.device_id),
@@ -64,7 +64,7 @@ async fn pty_states_match_sidebar_mcp_and_synced_registry_without_a_viewport() {
         .terminals
         .open_with_shell(temp.path().to_str().unwrap(), 80, 24, Some("/bin/sh"))
         .unwrap();
-    core.terminals.associate_chat(&terminal.id, "chat").unwrap();
+    core.terminals.associate_thread(&terminal.id, "chat").unwrap();
     let mut rows = core.sessions.watch_sessions();
     let pacific = Arc::new(Pacific::with_client(
         memory_client(core.rpc_service()),
@@ -73,7 +73,7 @@ async fn pty_states_match_sidebar_mcp_and_synced_registry_without_a_viewport() {
     let tools = Tools::new(pacific.clone());
 
     emit(&core, &terminal.id, "state=working:app=demo");
-    let working = state(&mut rows, ChatIndicator::Working, &core).await;
+    let working = state(&mut rows, ThreadIndicator::Working, &core).await;
     assert_eq!(
         working.status,
         SessionStatus::Idle,
@@ -82,7 +82,7 @@ async fn pty_states_match_sidebar_mcp_and_synced_registry_without_a_viewport() {
     assert!(working.last_completed_turn.is_none());
     assert_eq!(
         tools
-            .call("get_chat", serde_json::json!({"chat":"chat"}))
+            .call("get_thread", serde_json::json!({"chat":"chat"}))
             .await
             .unwrap()["status"],
         "working"
@@ -93,18 +93,18 @@ async fn pty_states_match_sidebar_mcp_and_synced_registry_without_a_viewport() {
         &terminal.id,
         "state=blocked:kind=question:app=demo:msg=V2hpY2ggYnJhbmNoPw==",
     );
-    let blocked = state(&mut rows, ChatIndicator::AwaitingInput, &core).await;
+    let blocked = state(&mut rows, ThreadIndicator::AwaitingInput, &core).await;
     let listed = tools
-        .call("list_chats", serde_json::json!({}))
+        .call("list_threads", serde_json::json!({}))
         .await
         .unwrap();
-    assert_eq!(listed["chats"][0]["status"], "awaitingInput");
+    assert_eq!(listed["threads"][0]["status"], "awaitingInput");
     assert_eq!(
-        listed["chats"][0]["terminalActivity"]["report"]["kind"],
+        listed["threads"][0]["terminalActivity"]["report"]["kind"],
         "question"
     );
     assert_eq!(
-        listed["chats"][0]["terminalActivity"]["report"]["message"],
+        listed["threads"][0]["terminalActivity"]["report"]["message"],
         "Which branch?"
     );
     assert_eq!(
@@ -122,38 +122,38 @@ async fn pty_states_match_sidebar_mcp_and_synced_registry_without_a_viewport() {
     assert_eq!(waited["turn"]["status"], "awaitingInput");
 
     emit(&core, &terminal.id, "state=working:app=demo");
-    state(&mut rows, ChatIndicator::Working, &core).await;
+    state(&mut rows, ThreadIndicator::Working, &core).await;
     emit(&core, &terminal.id, "state=done:app=demo");
-    let done = state(&mut rows, ChatIndicator::Completed, &core).await;
+    let done = state(&mut rows, ThreadIndicator::Completed, &core).await;
     assert!(
         done.last_completed_turn.is_none(),
         "OSC done cannot forge a native completion receipt"
     );
     assert_eq!(
         tools
-            .call("get_chat", serde_json::json!({"chat":"chat"}))
+            .call("get_thread", serde_json::json!({"chat":"chat"}))
             .await
             .unwrap()["status"],
         "completed"
     );
-    core.workspace.mark_chat_seen("chat", Utc::now()).unwrap();
+    core.workspace.mark_thread_seen("chat", Utc::now()).unwrap();
     assert_eq!(
         tools
-            .call("get_chat", serde_json::json!({"chat":"chat"}))
+            .call("get_thread", serde_json::json!({"chat":"chat"}))
             .await
             .unwrap()["status"],
         "idle"
     );
 
-    let chat = core.workspace.chat("chat").unwrap().unwrap();
+    let thread = core.workspace.thread("chat").unwrap().unwrap();
     let (waited, ()) = tokio::join!(
-        pacific.wait_for_turn(&chat, Some(&done), true, Duration::from_millis(200)),
+        pacific.wait_for_turn(&thread, Some(&done), true, Duration::from_millis(200)),
         async {
             tokio::time::sleep(Duration::from_millis(25)).await;
             emit(&core, &terminal.id, "state=working:app=demo");
-            state(&mut rows, ChatIndicator::Working, &core).await;
+            state(&mut rows, ThreadIndicator::Working, &core).await;
             emit(&core, &terminal.id, "state=done:app=demo");
-            state(&mut rows, ChatIndicator::Completed, &core).await;
+            state(&mut rows, ThreadIndicator::Completed, &core).await;
         }
     );
     assert_eq!(serde_json::to_value(waited.unwrap().0).unwrap(), "timedOut");
@@ -163,11 +163,11 @@ async fn pty_states_match_sidebar_mcp_and_synced_registry_without_a_viewport() {
         &terminal.id,
         "state=blocked:id=worker:kind=permission:app=demo",
     );
-    state(&mut rows, ChatIndicator::AwaitingInput, &core).await;
+    state(&mut rows, ThreadIndicator::AwaitingInput, &core).await;
     emit(&core, &terminal.id, "state=done:app=demo");
     assert_eq!(
         tools
-            .call("get_chat", serde_json::json!({"chat":"chat"}))
+            .call("get_thread", serde_json::json!({"chat":"chat"}))
             .await
             .unwrap()["status"],
         "awaitingInput"
@@ -189,7 +189,7 @@ async fn pty_states_match_sidebar_mcp_and_synced_registry_without_a_viewport() {
     .unwrap();
     assert_eq!(
         tools
-            .call("get_chat", serde_json::json!({"chat":"chat"}))
+            .call("get_thread", serde_json::json!({"chat":"chat"}))
             .await
             .unwrap()["status"],
         "idle"
@@ -211,7 +211,7 @@ async fn pty_states_match_sidebar_mcp_and_synced_registry_without_a_viewport() {
     .await
     .unwrap();
     let summary = tools
-        .call("get_chat", serde_json::json!({"chat":"chat"}))
+        .call("get_thread", serde_json::json!({"chat":"chat"}))
         .await
         .unwrap();
     assert_eq!(summary["status"], "idle");

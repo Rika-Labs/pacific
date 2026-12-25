@@ -249,7 +249,7 @@ final class OnboardingViewController: UIViewController {
         }, for: .valueChanged)
 
         let set = WallpaperStore.isSet
-        let image = CloudRow(tile: CloudUI.tile(image: CloudUI.symbol("photo", 17)), title: set ? (WallpaperStore.name ?? "Wallpaper") : "No wallpaper", detail: "Shows behind every new chat.")
+        let image = CloudRow(tile: CloudUI.tile(image: CloudUI.symbol("photo", 17)), title: set ? (WallpaperStore.name ?? "Wallpaper") : "No wallpaper", detail: "Shows behind every new thread.")
         image.setAccessory(CloudRow.rowButton(set ? "Change" : "Choose image", prominent: !set) { [weak self] in
             guard let self else { return }
             WallpaperPicker.present(from: self)
@@ -287,16 +287,16 @@ final class OnboardingViewController: UIViewController {
         return stack([
             header,
             group("Color scheme", scheme),
-            group("New chat wallpaper", wallpaperGroup),
+            group("New thread wallpaper", wallpaperGroup),
         ])
     }
 
     private func syncPage() -> UIView {
-        let header = heading("Sync your work", "Log in to keep your chats, projects and settings in step everywhere you use Pacific.")
+        let header = heading("Sync your work", "Log in to keep your threads, projects and settings in step everywhere you use Pacific.")
         let rows = [
-            ("iphone.and.arrow.forward", "On every device", "Pick up a chat on your phone or another computer, right where you left it."),
+            ("iphone.and.arrow.forward", "On every device", "Pick up a thread on your phone or another computer, right where you left it."),
             ("laptopcomputer", "Run agents anywhere", "Start work on any of your machines from whichever one you're at."),
-            ("cloud", "Pacific Cloud", "Hand chats to cloud machines that keep going while your computer sleeps."),
+            ("cloud", "Pacific Cloud", "Hand threads to cloud machines that keep going while your computer sleeps."),
         ].map { symbol, title, detail in
             CloudRow(tile: CloudUI.tile(image: CloudUI.symbol(symbol, 17)), title: title, detail: detail)
         }

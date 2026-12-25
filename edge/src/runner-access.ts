@@ -12,7 +12,7 @@ const OWN_TTL_MS = 5 * 60_000;
 const MAX_CACHE = 10_000;
 const own = new Map<string, number>();
 
-export const gatedChat = (chatId: string): string => chatId.split("--sub--", 1)[0] || chatId;
+export const gatedThread = (threadId: string): string => threadId.split("--sub--", 1)[0] || threadId;
 
 export type RunnerAdmission = { readonly refused: Response } | { readonly refused?: undefined; readonly epoch?: number };
 
@@ -53,7 +53,7 @@ const admit = async (
       refused: json(
         {
           error: "unavailable",
-          message: "Couldn't check what this Cloud chat reaches; retry."
+          message: "Couldn't check what this Cloud thread reaches; retry."
         },
         503
       )
@@ -66,10 +66,10 @@ const admit = async (
   return ADMITTED;
 };
 
-export const runnerChatGate = (
+export const runnerThreadGate = (
   env: Pick<Env, "REGISTRY_ROOMS">,
   auth: Verified,
-  chatId: string,
+  threadId: string,
   now = Date.now()
 ): Promise<RunnerAdmission> | RunnerAdmission => {
   if (auth.kind !== "runner") return ADMITTED;
@@ -77,11 +77,11 @@ export const runnerChatGate = (
     json(
       {
         error: "not_host",
-        message: "This Cloud chat doesn't reach that chat."
+        message: "This Cloud thread doesn't reach that thread."
       },
       403
     );
-  return admit(env, auth, { chat: gatedChat(chatId) }, refusal, now);
+  return admit(env, auth, { chat: gatedThread(threadId) }, refusal, now);
 };
 
 export const runnerDeviceGate = (
@@ -95,7 +95,7 @@ export const runnerDeviceGate = (
     json(
       {
         error: "forbidden",
-        message: "This Cloud chat doesn't reach that device."
+        message: "This Cloud thread doesn't reach that device."
       },
       403
     );

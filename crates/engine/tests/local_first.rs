@@ -393,14 +393,14 @@ async fn revoked_captured_session_stays_on_its_synced_cache() {
 }
 
 #[tokio::test]
-async fn signed_in_with_chats_kept_local_opens_the_local_workspace_offline() {
+async fn signed_in_with_threads_kept_local_opens_the_local_workspace_offline() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("session.json"),
         r#"{"refreshToken":"dead","user":{"id":"user_1","email":"u@example.com"},"orgId":"org_1"}"#,
     )
     .unwrap();
-    pacific_proto::set_keep_chats_local(dir.path(), true).unwrap();
+    pacific_proto::set_keep_threads_local(dir.path(), true).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let edge_url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
     let requests = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -426,7 +426,7 @@ async fn signed_in_with_chats_kept_local_opens_the_local_workspace_offline() {
     let scope = Engine::initial_workspace_scope(&auth);
 
     assert!(auth.loaded_workos_session());
-    assert!(auth.keeps_chats_local());
+    assert!(auth.keeps_threads_local());
     assert_eq!(scope, WorkspaceScope::Local);
     let profile = Engine::resolve_profile(&config, &auth, scope)
         .unwrap()
@@ -453,7 +453,7 @@ async fn signed_in_with_chats_kept_local_opens_the_local_workspace_offline() {
         r#"{"refreshToken":"dead","user":{"id":"user_1","email":"u@example.com"},"orgId":"org_1"}"#,
     )
     .unwrap();
-    pacific_proto::set_keep_chats_local(dir.path(), false).unwrap();
+    pacific_proto::set_keep_threads_local(dir.path(), false).unwrap();
     let synced = self::config(dir.path(), "http://127.0.0.1:9".into(), Some("client_test"), None);
     let auth = Engine::build_auth(&synced).await;
     assert_eq!(Engine::initial_workspace_scope(&auth), WorkspaceScope::Synced);

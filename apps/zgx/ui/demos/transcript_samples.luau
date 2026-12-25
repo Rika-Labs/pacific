@@ -9,7 +9,7 @@ local PROMPTS = {
 	"ok, ship it",
 	"Can you check why `local_first::shutdown` flakes on CI? It passed locally three times in a row.",
 	"What's the difference between `measured` and `heights` on a list?",
-	[[I pasted the crash below. It happens when I switch chats while a reply is still streaming, but only on the second switch, never the first.
+	[[I pasted the crash below. It happens when I switch threads while a reply is still streaming, but only on the second switch, never the first.
 
 ```
 thread 'main' panicked at crates/ui/src/transcript.rs:6712:
@@ -118,12 +118,12 @@ I ran it 200 times in a loop under `taskset -c 0` to imitate a slow runner: no f
 | Heights come from | your script | the rows' content |
 | Known before a row is built | yes | no, it's estimated |
 | Rows built offscreen | never | never |
-| Good for | sections, diffs, fixed rows | chat, mail, wrapped text |
+| Good for | sections, diffs, fixed rows | thread, mail, wrapped text |
 
 Use `heights` when you can compute each row's height cheaply (a header is 28, a file row is 22). Use `measured` when height depends on wrapping text, which a script can't measure.
 
 With `measured`, the scrollbar's length is an estimate until the rows have been seen. Rows in view never move when rows above them are measured.]],
-	[[You're right that it's the fold state. `user_folds` is keyed by row **id**, but the expander's click handler captures the row **index**, and the index goes stale when switching chats.
+	[[You're right that it's the fold state. `user_folds` is keyed by row **id**, but the expander's click handler captures the row **index**, and the index goes stale when switching threads.
 
 The sequence:
 
@@ -146,7 +146,7 @@ For the fold animation at narrow widths: the measured height is read a frame aft
 
 Both fixes are in `transcript.rs`; tests added for each:
 
-- `fold_toggle_survives_chat_switch_mid_stream`
+- `fold_toggle_survives_thread_switch_mid_stream`
 - `fold_animation_starts_from_current_wrap`]],
 	[[Softened. In the light theme the code wash went from 5% to **3.5%** ink, the same step the bubble uses, so the two read as one family.
 
@@ -207,7 +207,7 @@ local TOOLS: { { { any } } } = {
 	{
 		{ "search", "Searched", "user_folds" },
 		{ "read", "Read", "crates/ui/src/transcript.rs" },
-		{ "agent", "Asked a subagent to", "reproduce the panic on a second chat switch" },
+		{ "agent", "Asked a subagent to", "reproduce the panic on a second thread switch" },
 		{ "edit", "Edited", "crates/ui/src/transcript.rs", 23, 9 },
 		{ "exec", "Ran", "cargo test -p pacific-ui fold_" },
 		{ "todo", "Updated", "the plan" },

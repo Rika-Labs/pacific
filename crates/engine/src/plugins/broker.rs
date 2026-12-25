@@ -100,7 +100,7 @@ impl ToolBroker {
         plugin: &str,
         tool: &str,
         args: serde_json::Value,
-        chat_id: Option<&str>,
+        thread_id: Option<&str>,
         timeout: Duration,
     ) -> Result<serde_json::Value, CallError> {
         if !self.serve.is_open() {
@@ -111,8 +111,8 @@ impl ToolBroker {
         lock(&self.pending).insert(call_id.clone(), tx);
         let mut item =
             serde_json::json!({ "callId": call_id, "plugin": plugin, "tool": tool, "args": args });
-        if let Some(chat_id) = chat_id {
-            item["chatId"] = serde_json::json!(chat_id);
+        if let Some(thread_id) = thread_id {
+            item["chatId"] = serde_json::json!(thread_id);
         }
         if !self.serve.push(item) {
             lock(&self.pending).remove(&call_id);
@@ -156,7 +156,7 @@ mod tests {
         let app = tokio::spawn(async move {
             let call = server.next().await.unwrap();
             assert_eq!(call["tool"], "count");
-            assert_eq!(call["chatId"], "chat-1");
+            assert_eq!(call["chatId"], "thread-1");
             let id = call["callId"].as_str().unwrap().to_owned();
             answering.answer(&id, ToolAnswer::Ok(serde_json::json!({ "words": 2 })));
             let call = server.next().await.unwrap();
@@ -170,7 +170,7 @@ mod tests {
                 "focus",
                 "count",
                 serde_json::json!({ "text": "a b" }),
-                Some("chat-1"),
+                Some("thread-1"),
                 TOOL_TIMEOUT,
             )
             .await

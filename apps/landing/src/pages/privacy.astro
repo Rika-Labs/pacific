@@ -15,8 +15,8 @@ import Base from "../layouts/Base.astro";
 
     <h2>The short version</h2>
     <ul>
-      <li>We collect what we need to sign you in and to sync your chats and workspace between your devices.</li>
-      <li>Chats hosted on your own devices are relayed between your devices, and <strong>we do not keep a copy</strong> of their transcripts on our servers. We do store sidebar metadata, Cloud-hosted chats, temporary offline delivery queues, and a few sync exceptions described below. Everything sent through or stored on our servers is encrypted in transit and at rest, but <strong>not end-to-end encrypted</strong>.</li>
+      <li>We collect what we need to sign you in and to sync your threads and workspace between your devices.</li>
+      <li>Threads hosted on your own devices are relayed between your devices, and <strong>we do not keep a copy</strong> of their transcripts on our servers. We do store sidebar metadata, Cloud-hosted threads, temporary offline delivery queues, and a few sync exceptions described below. Everything sent through or stored on our servers is encrypted in transit and at rest, but <strong>not end-to-end encrypted</strong>.</li>
       <li>Our apps contain no advertising or analytics SDKs, and no third-party crash-reporting SDKs. By default, they send first-party crash and error reports directly to our servers so we can fix bugs, and you can turn this off in Settings at any time. We don’t sell your data or use it for advertising, and we don’t train AI models on it.</li>
       <li>The coding agents you run (Claude Code, Codex and others) send your prompts and code to their own providers under your own accounts. Those providers’ privacy policies apply to that data.</li>
     </ul>
@@ -30,9 +30,9 @@ import Base from "../layouts/Base.astro";
       keep this on your device so they can show who is signed in.
     </p>
 
-    <h3>Chats and workspace</h3>
+    <h3>Threads and workspace</h3>
     <p>
-      For chats hosted on your own devices, your messages, agent replies, tool
+      For threads hosted on your own devices, your messages, agent replies, tool
       output, and voice transcripts live on your devices and are relayed through
       our servers to your other devices. Files, images, and terminal sessions you
       open from another device are relayed between your devices too (with
@@ -40,16 +40,16 @@ import Base from "../layouts/Base.astro";
     </p>
     <p>To keep your sidebar and devices in sync, our servers store:</p>
     <ul>
-      <li>chat metadata: titles, short last-message previews, status, branch, folder path, and agent settings;</li>
+      <li>thread metadata: titles, short last-message previews, status, branch, folder path, and agent settings;</li>
       <li>your projects: name, folder path on your machine, and linked GitHub repository;</li>
       <li>your devices: a random device ID, device name, platform, app version, and when it was last online.</li>
     </ul>
-    <p>There are specific cases where chat data is stored on our servers:</p>
+    <p>There are specific cases where thread data is stored on our servers:</p>
     <ul>
       <li><strong>Offline delivery queues.</strong> Messages you send from another device (for example, from your phone to your laptop) are held temporarily on our servers until the host device confirms it has saved them, then deleted.</li>
-      <li><strong>Zeron Cloud chats.</strong> Chats hosted on Zeron Cloud store checkpoints and backups on our servers so you can open them while the cloud machine is asleep. Files or images attached to a Cloud chat are also staged temporarily on our servers until the cloud machine downloads and deletes them.</li>
+      <li><strong>Zeron Cloud threads.</strong> Threads hosted on Zeron Cloud store checkpoints and backups on our servers so you can open them while the cloud machine is asleep. Files or images attached to a Cloud thread are also staged temporarily on our servers until the cloud machine downloads and deletes them.</li>
       <li><strong>Diffs and subagent snapshots.</strong> Working-tree diffs shared with your other devices and completed subagent transcripts are stored on our servers so other devices can view them.</li>
-      <li><strong>Fallbacks and older chats.</strong> Very large chats (over 24 MiB), chats created before our relay layer rolled out, and sessions accessed by older app versions or networks that block WebSockets fall back to stored checkpoints and rows on our servers.</li>
+      <li><strong>Fallbacks and older threads.</strong> Very large threads (over 24 MiB), threads created before our relay layer rolled out, and sessions accessed by older app versions or networks that block WebSockets fall back to stored checkpoints and rows on our servers.</li>
     </ul>
 
     <h3>Voice</h3>
@@ -57,7 +57,7 @@ import Base from "../layouts/Base.astro";
       The mobile apps use the microphone only during a voice call you start.
       The call’s audio streams to OpenAI’s Realtime service through the ChatGPT
       account signed in to Codex on your computer. The resulting transcript is
-      saved in the chat like any other message. We don’t record call audio.
+      saved in the thread like any other message. We don’t record call audio.
       Dictation in the desktop app runs entirely on your computer, and its audio
       never leaves the computer.
     </p>
@@ -66,7 +66,7 @@ import Base from "../layouts/Base.astro";
     <p>If you use Zeron Cloud, we also process:</p>
     <ul>
       <li><strong>Connected accounts.</strong> The sign-ins or API keys you connect for Claude, ChatGPT/Codex, Anthropic, OpenAI and GitHub, along with the account’s email, name and plan. Credentials are encrypted with AES-256-GCM before they are stored. They are only handed to cloud machines that you start.</li>
-      <li><strong>Cloud machines.</strong> A cloud machine holds a clone of the repository you choose, the agent sessions you run on it, and short-lived access tokens. Deleting the session deletes the machine. The chat transcript stays until you delete it.</li>
+      <li><strong>Cloud machines.</strong> A cloud machine holds a clone of the repository you choose, the agent sessions you run on it, and short-lived access tokens. Deleting the session deletes the machine. The thread transcript stays until you delete it.</li>
       <li><strong>GitHub.</strong> Through the Zeron GitHub App we access only the repositories you grant: their contents, pull requests and workflows (read and write) and metadata (read). We request no permissions on your GitHub account itself.</li>
       <li><strong>Usage and billing.</strong> Machine time, usage and credit records. Payments are processed by Stripe. We never see your card number. We receive a Stripe customer ID and your subscription and invoice status.</li>
     </ul>
@@ -74,7 +74,7 @@ import Base from "../layouts/Base.astro";
     <h3>Notifications</h3>
     <p>
       If you allow notifications on iPhone or iPad, we store your device’s push
-      token. A notification contains the chat title and a short status such as
+      token. A notification contains the thread title and a short status such as
       “Run finished”, and is delivered through Apple Push Notification service.
       The Android app shows only notifications generated on the device.
     </p>
@@ -117,16 +117,16 @@ import Base from "../layouts/Base.astro";
 
     <h2>What stays on your device</h2>
     <p>
-      The apps store your chats, drafts and settings locally so they open
+      The apps store your threads, drafts and settings locally so they open
       quickly and work offline. On Android, sign-in tokens are encrypted with a
       key held in the Android Keystore, and app data is excluded from device
       backups. On iOS, credentials are stored in the Keychain. Signing out
-      clears the local chat cache.
+      clears the local thread cache.
     </p>
 
     <h2>How we use it</h2>
     <ul>
-      <li>to provide Zeron: sign-in, syncing chats between your devices, relaying commands to your machines, and running cloud machines;</li>
+      <li>to provide Zeron: sign-in, syncing threads between your devices, relaying commands to your machines, and running cloud machines;</li>
       <li>to bill for Zeron Cloud;</li>
       <li>to keep the service secure, prevent abuse and fix problems;</li>
       <li>to contact you about your account or important changes.</li>
@@ -167,9 +167,9 @@ import Base from "../layouts/Base.astro";
     <h2>How long we keep it</h2>
     <p>
       We keep your account and workspace data while your account is active.
-      Chats and projects you delete are removed from the live service within 30
+      Threads and projects you delete are removed from the live service within 30
       days. When you <a href="#delete-account">ask us to delete your account</a>, we delete your account data,
-      chats and backups within 30 days. Crash and error reports, along with
+      threads and backups within 30 days. Crash and error reports, along with
       their grouped issue summaries and affected-user records, are deleted
       automatically after 90 days (un-uploaded reports spooled on your device
       expire after 7 days). The exception is billing records, which we keep as
@@ -178,7 +178,7 @@ import Base from "../layouts/Base.astro";
 
     <h2>Your choices and rights</h2>
     <ul>
-      <li>Delete individual chats and projects in the app.</li>
+      <li>Delete individual threads and projects in the app.</li>
       <li>Turn off crash and error reporting in <strong>Settings → General → Privacy</strong> (or by setting <code>ZERON_DISABLE_ERROR_REPORTING=1</code>).</li>
       <li>Disconnect agent accounts and GitHub, or turn off Zeron Cloud, in Settings.</li>
       <li>Turn off microphone and notification access in your device settings at any time.</li>
@@ -198,7 +198,7 @@ import Base from "../layouts/Base.astro";
     </p>
     <ul>
       <li>your account, profile and organization membership;</li>
-      <li>your chats, projects, devices and their backups;</li>
+      <li>your threads, projects, devices and their backups;</li>
       <li>connected agent and GitHub accounts, and any cloud machines.</li>
     </ul>
     <p>

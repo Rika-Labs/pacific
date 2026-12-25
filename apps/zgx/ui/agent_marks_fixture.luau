@@ -84,7 +84,7 @@ local function board(theme: string, title: string): Node
 				gap = "$space.2",
 				items = "center",
 				ui.div { opacity = 0.9, mark(a, 14, true) },
-				ui.text { `Chat on {a.name}`, text_size = "$font.size.sm", color = "$text.secondary" },
+				ui.text { `Thread on {a.name}`, text_size = "$font.size.sm", color = "$text.secondary" },
 			})
 		end
 	end

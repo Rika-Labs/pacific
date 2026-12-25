@@ -169,7 +169,7 @@ async fn remote_preview_churn_does_not_accumulate_tasks_or_memory() {
                 address: ([127, 0, 0, 1], backend_port).into(),
                 pacific_owned: true,
                 origin: Some("chat:chat".into()),
-                chat_id: Some("chat".into()),
+                thread_id: Some("chat".into()),
                 signing_in: false,
                 test_run: false,
             },

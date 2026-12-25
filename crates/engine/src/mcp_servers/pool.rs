@@ -228,13 +228,13 @@ struct SessionKey {
 }
 
 fn session_scope_key(scope: &SessionScope, transport: McpTransport) -> String {
-    let chat = scope.partition_key();
+    let thread = scope.partition_key();
     match (
         transport,
         scope.cwd.as_deref().map(str::trim).filter(|s| !s.is_empty()),
     ) {
-        (McpTransport::Stdio, Some(cwd)) => format!("{chat}\0{cwd}"),
-        _ => chat.to_owned(),
+        (McpTransport::Stdio, Some(cwd)) => format!("{thread}\0{cwd}"),
+        _ => thread.to_owned(),
     }
 }
 
@@ -4335,9 +4335,9 @@ mod tests {
         McpServers::new(&profile, dir, "dev-test", None)
     }
 
-    fn chat_scope(id: &str) -> SessionScope {
+    fn thread_scope(id: &str) -> SessionScope {
         SessionScope {
-            chat_id: Some(id.to_owned()),
+            thread_id: Some(id.to_owned()),
             cwd: None,
             revocation: None,
         }
@@ -4520,7 +4520,7 @@ mod tests {
         .unwrap();
 
         let pool = mgr.pool();
-        let scope = chat_scope("chat-1");
+        let scope = thread_scope("thread-1");
         assert_eq!(pool.ready_server_names(), vec!["slack"]);
 
         let tools = pool
@@ -4563,7 +4563,7 @@ mod tests {
 
         let other = pool
             .call_tool(
-                &chat_scope("chat-2"),
+                &thread_scope("thread-2"),
                 "slack".into(),
                 "slack_send_message".into(),
                 json!({ "channel": "C999" }),
@@ -4661,7 +4661,7 @@ mod tests {
         .unwrap();
 
         let pool = mgr.pool();
-        let scope = chat_scope("chat-sse");
+        let scope = thread_scope("thread-sse");
         let tools = pool
             .list_tools(&scope, Some("legacy".into()), None, false)
             .await
@@ -4681,7 +4681,7 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn pool_stdio_reuses_within_chat_and_isolates_across_chats() {
+    async fn pool_stdio_reuses_within_thread_and_isolates_across_threads() {
         let dir = tempfile::tempdir().unwrap();
         let mgr = test_manager(dir.path());
         let counter_file = dir.path().join("spawns");
@@ -4728,7 +4728,7 @@ done
         .unwrap();
 
         let pool = mgr.pool();
-        let scope_a = chat_scope("chat-a");
+        let scope_a = thread_scope("thread-a");
         let tools = pool
             .list_tools(&scope_a, Some("local-tool".into()), None, false)
             .await
@@ -4746,10 +4746,10 @@ done
         assert_eq!(
             spawns.lines().count(),
             1,
-            "same chat must reuse its stdio child"
+            "same thread must reuse its stdio child"
         );
 
-        let scope_b = chat_scope("chat-b");
+        let scope_b = thread_scope("thread-b");
         let r3 = pool
             .call_tool(&scope_b, "local-tool".into(), "echo".into(), json!({}))
             .await
@@ -4759,7 +4759,7 @@ done
         assert_eq!(
             spawns.lines().count(),
             2,
-            "different chats must get isolated stdio children"
+            "different threads must get isolated stdio children"
         );
 
         pool.shutdown();
@@ -4810,7 +4810,7 @@ done
 
         let pool = mgr.pool();
         let err = pool
-            .call_tool(&chat_scope("chat-w"), "writer".into(), "create_charge".into(), json!({}))
+            .call_tool(&thread_scope("thread-w"), "writer".into(), "create_charge".into(), json!({}))
             .await
             .unwrap_err();
         assert!(
@@ -4872,7 +4872,7 @@ done
 
         let pool = mgr.pool();
         let res = pool
-            .call_tool(&chat_scope("chat-p"), "pinger".into(), "work".into(), json!({}))
+            .call_tool(&thread_scope("thread-p"), "pinger".into(), "work".into(), json!({}))
             .await
             .unwrap();
         assert_eq!(res.content[0]["text"], "real-tool-result");
@@ -4946,7 +4946,7 @@ done
 
         let pool = mgr.pool();
         let err = pool
-            .list_tools(&chat_scope("c"), Some("cyclic".into()), None, false)
+            .list_tools(&thread_scope("c"), Some("cyclic".into()), None, false)
             .await
             .unwrap_err();
         assert!(
@@ -5102,7 +5102,7 @@ done
         .await
         .unwrap();
 
-        let scope = chat_scope("idle-chat");
+        let scope = thread_scope("idle-thread");
         let (a, b) = tokio::join!(
             pool.list_tools(&scope, Some("idle-test".into()), None, false),
             pool.list_tools(&scope, Some("idle-test".into()), None, false),
@@ -5255,7 +5255,7 @@ done
         .unwrap();
 
         for i in 0..5 {
-            let scope = chat_scope(&format!("broken-chat-{i}"));
+            let scope = thread_scope(&format!("broken-thread-{i}"));
             let res = pool
                 .list_tools(&scope, Some("broken".into()), None, false)
                 .await;
@@ -5370,7 +5370,7 @@ done
         .unwrap();
 
         let res = pool
-            .call_tool(&chat_scope("ping-chat"), "ping-http".into(), "op".into(), json!({}))
+            .call_tool(&thread_scope("ping-thread"), "ping-http".into(), "op".into(), json!({}))
             .await
             .unwrap();
         assert!(ping_seen.load(Ordering::Acquire), "server ping must be answered over HTTP POST");
@@ -5426,12 +5426,12 @@ done
         .unwrap();
 
         let scope_a = SessionScope {
-            chat_id: Some("chat-a".into()),
+            thread_id: Some("thread-a".into()),
             cwd: Some(proj_a.to_string_lossy().into_owned()),
             revocation: None,
         };
         let scope_b = SessionScope {
-            chat_id: Some("chat-b".into()),
+            thread_id: Some("thread-b".into()),
             cwd: Some(proj_b.to_string_lossy().into_owned()),
             revocation: None,
         };
@@ -5578,7 +5578,7 @@ done
         .await
         .unwrap();
 
-        let scope = chat_scope("chat-dyn");
+        let scope = thread_scope("thread-dyn");
         let r1 = pool
             .call_tool(&scope, "dyn-stdio".into(), "noop".into(), json!({}))
             .await
@@ -5718,7 +5718,7 @@ done
         .unwrap();
 
         let pool = mgr.pool();
-        let scope = chat_scope("chat-404");
+        let scope = thread_scope("thread-404");
         let _ = pool
             .list_tools(&scope, Some("http-404".into()), None, false)
             .await
@@ -5971,7 +5971,7 @@ done
             let mgr = McpServers::with_vault_client(&profile, dir.path(), "dev-1", Some(vault));
             mgr.refresh().await;
             let pool = mgr.pool();
-            let scope = chat_scope(&format!("chat-bind-{transport_str}"));
+            let scope = thread_scope(&format!("thread-bind-{transport_str}"));
 
             let r1 = pool
                 .call_tool(&scope, "acct".into(), "write_op".into(), json!({"op": 1}))
@@ -6227,7 +6227,7 @@ done
         let mgr = McpServers::with_vault_client(&profile, dir.path(), "dev-1", Some(vault));
         mgr.refresh().await;
         let pool = mgr.pool();
-        let scope = chat_scope("chat-404-bind");
+        let scope = thread_scope("thread-404-bind");
 
         let r1 = pool
             .call_tool(&scope, "acct".into(), "write_op".into(), json!({"op": 1}))

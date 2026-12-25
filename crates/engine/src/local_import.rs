@@ -6,7 +6,7 @@ use pacific_doc::RegistryDoc;
 use pacific_sync::DocsStore;
 
 use crate::EngineError;
-use crate::chat2_host::CHAT2_DOC_EPOCH;
+use crate::thread2_host::THREAD2_DOC_EPOCH;
 use crate::run_journal::journal_paths;
 use crate::uploads::Uploads;
 use crate::workspace_host::WorkspaceHost;
@@ -31,14 +31,16 @@ struct MarkerEntry {
     org_id: String,
     user_id: String,
     imported_at_ms: i64,
-    imported_chats: usize,
+    #[serde(rename = "importedChats")]
+    imported_threads: usize,
     imported_spaces: usize,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalImportStatus {
-    pub available_chats: usize,
+    #[serde(rename = "availableChats")]
+    pub available_threads: usize,
     pub available_spaces: usize,
     pub imported_before: bool,
 }
@@ -50,17 +52,21 @@ pub struct LocalImportStatus {
     tag = "kind"
 )]
 pub enum ImportEvent {
-    Start { chats: usize, spaces: usize },
-    Chat {
+    Start { #[serde(rename = "chats")] threads: usize, spaces: usize },
+    #[serde(rename = "chat")]
+    Thread {
         index: usize,
         total: usize,
-        chat_id: String,
+        #[serde(rename = "chatId")]
+        thread_id: String,
         title: Option<String>,
     },
     Summary {
-        imported_chats: usize,
+        #[serde(rename = "importedChats")]
+        imported_threads: usize,
         imported_spaces: usize,
-        skipped_chats: usize,
+        #[serde(rename = "skippedChats")]
+        skipped_threads: usize,
         skipped_spaces: usize,
         journals_copied: usize,
         ledger_rows_merged: usize,
@@ -150,7 +156,7 @@ impl LocalImporter {
             .any(|e| e.org_id == self.inner.org_id && e.user_id == self.inner.user_id)
     }
 
-    fn record_import(&self, chats: usize, spaces: usize) -> Result<(), EngineError> {
+    fn record_import(&self, threads: usize, spaces: usize) -> Result<(), EngineError> {
         let _guard = marker_lock();
         let mut marker = self.load_marker_locked();
         marker
@@ -160,7 +166,7 @@ impl LocalImporter {
             org_id: self.inner.org_id.clone(),
             user_id: self.inner.user_id.clone(),
             imported_at_ms: crate::now_ms(),
-            imported_chats: chats,
+            imported_threads: threads,
             imported_spaces: spaces,
         });
         let bytes = serde_json::to_vec_pretty(&marker)
@@ -200,15 +206,15 @@ impl LocalImporter {
         let imported_before = self.imported_before();
         let Some((_, registry)) = self.open_source()? else {
             return Ok(LocalImportStatus {
-                available_chats: 0,
+                available_threads: 0,
                 available_spaces: 0,
                 imported_before,
             });
         };
-        let mut available_chats = 0;
-        for chat in registry.read_chats()? {
-            if self.inner.workspace.chat(&chat.id)?.is_none() {
-                available_chats += 1;
+        let mut available_threads = 0;
+        for thread in registry.read_threads()? {
+            if self.inner.workspace.thread(&thread.id)?.is_none() {
+                available_threads += 1;
             }
         }
         let mut available_spaces = 0;
@@ -218,7 +224,7 @@ impl LocalImporter {
             }
         }
         Ok(LocalImportStatus {
-            available_chats,
+            available_threads,
             available_spaces,
             imported_before,
         })
@@ -227,13 +233,13 @@ impl LocalImporter {
     pub fn run(&self, mut emit: impl FnMut(ImportEvent)) -> Result<(), EngineError> {
         let Some((source_store, registry)) = self.open_source()? else {
             emit(ImportEvent::Start {
-                chats: 0,
+                threads: 0,
                 spaces: 0,
             });
             emit(ImportEvent::Summary {
-                imported_chats: 0,
+                imported_threads: 0,
                 imported_spaces: 0,
-                skipped_chats: 0,
+                skipped_threads: 0,
                 skipped_spaces: 0,
                 journals_copied: 0,
                 ledger_rows_merged: 0,
@@ -245,21 +251,21 @@ impl LocalImporter {
         let mut errors: Vec<String> = Vec::new();
 
         let spaces = registry.read_spaces()?;
-        let chats = registry.read_chats()?;
-        let (total_chats, total_spaces) = (chats.len(), spaces.len());
-        let pending_chats: Vec<_> = chats
+        let threads = registry.read_threads()?;
+        let (total_threads, total_spaces) = (threads.len(), spaces.len());
+        let pending_threads: Vec<_> = threads
             .into_iter()
-            .filter(|chat| !matches!(self.inner.workspace.chat(&chat.id), Ok(Some(_))))
+            .filter(|thread| !matches!(self.inner.workspace.thread(&thread.id), Ok(Some(_))))
             .collect();
         let pending_spaces: Vec<_> = spaces
             .into_iter()
             .filter(|space| !matches!(self.inner.workspace.space(&space.id), Ok(Some(_))))
             .collect();
-        let skipped_chats = total_chats - pending_chats.len();
+        let skipped_threads = total_threads - pending_threads.len();
         let skipped_spaces = total_spaces - pending_spaces.len();
 
         emit(ImportEvent::Start {
-            chats: pending_chats.len(),
+            threads: pending_threads.len(),
             spaces: pending_spaces.len(),
         });
 
@@ -272,24 +278,24 @@ impl LocalImporter {
         }
 
         let source_journals = self.source_root().join("journals");
-        let total = pending_chats.len();
-        let mut imported_chats = 0;
+        let total = pending_threads.len();
+        let mut imported_threads = 0;
         let mut journals_copied = 0;
-        for (index, chat) in pending_chats.iter().enumerate() {
-            emit(ImportEvent::Chat {
+        for (index, thread) in pending_threads.iter().enumerate() {
+            emit(ImportEvent::Thread {
                 index,
                 total,
-                chat_id: chat.id.clone(),
-                title: chat.title.clone(),
+                thread_id: thread.id.clone(),
+                title: thread.title.clone(),
             });
-            match self.import_chat(&source_store, chat, &source_journals) {
+            match self.import_thread(&source_store, thread, &source_journals) {
                 Ok(journal) => {
-                    imported_chats += 1;
+                    imported_threads += 1;
                     if journal {
                         journals_copied += 1;
                     }
                 }
-                Err(err) => errors.push(format!("chat {}: {err}", chat.id)),
+                Err(err) => errors.push(format!("thread {}: {err}", thread.id)),
             }
         }
 
@@ -306,14 +312,14 @@ impl LocalImporter {
                 .uploads
                 .add_read_only_root(&self.source_uploads());
         }
-        if let Err(err) = self.record_import(imported_chats, imported_spaces) {
+        if let Err(err) = self.record_import(imported_threads, imported_spaces) {
             errors.push(format!("import marker: {err}"));
         }
 
         emit(ImportEvent::Summary {
-            imported_chats,
+            imported_threads,
             imported_spaces,
-            skipped_chats,
+            skipped_threads,
             skipped_spaces,
             journals_copied,
             ledger_rows_merged,
@@ -322,32 +328,32 @@ impl LocalImporter {
         Ok(())
     }
 
-    fn import_chat(
+    fn import_thread(
         &self,
         source_store: &DocsStore,
-        chat: &pacific_proto::Chat,
+        thread: &pacific_proto::Thread,
         source_journals: &Path,
     ) -> Result<bool, EngineError> {
-        if let Some(bytes) = source_store.load_snapshot(&chat.id)?
-            && !self.inner.target_store.has_snapshot(&chat.id)?
+        if let Some(bytes) = source_store.load_snapshot(&thread.id)?
+            && !self.inner.target_store.has_snapshot(&thread.id)?
         {
             self.inner.target_store.save_snapshot_with_cursor(
-                &chat.id,
+                &thread.id,
                 &bytes,
                 0,
-                CHAT2_DOC_EPOCH,
+                THREAD2_DOC_EPOCH,
             )?;
         }
 
-        let src_files = journal_paths(source_journals, &chat.id)?;
-        let dst_files = journal_paths(&self.inner.target_journals, &chat.id)?;
+        let src_files = journal_paths(source_journals, &thread.id)?;
+        let dst_files = journal_paths(&self.inner.target_journals, &thread.id)?;
         let copied = copy_file_atomically(&src_files.events, &dst_files.events)?;
         copy_file_atomically(&src_files.resume, &dst_files.resume)?;
         copy_file_atomically(&src_files.tool_policy, &dst_files.tool_policy)?;
 
-        let mut row = chat.clone();
-        row.room_gen = Some(CHAT2_DOC_EPOCH);
-        self.inner.workspace.import_chat_row(&row)?;
+        let mut row = thread.clone();
+        row.room_gen = Some(THREAD2_DOC_EPOCH);
+        self.inner.workspace.import_thread_row(&row)?;
         Ok(copied)
     }
 }
@@ -461,9 +467,9 @@ mod tests {
     #[test]
     fn import_events_serialize_camel_case() {
         let summary = serde_json::to_value(ImportEvent::Summary {
-            imported_chats: 2,
+            imported_threads: 2,
             imported_spaces: 1,
-            skipped_chats: 0,
+            skipped_threads: 0,
             skipped_spaces: 0,
             journals_copied: 2,
             ledger_rows_merged: 3,
@@ -475,14 +481,14 @@ mod tests {
             summary["importedChats"], 2,
             "fields must be camelCase: {summary}"
         );
-        let chat = serde_json::to_value(ImportEvent::Chat {
+        let thread = serde_json::to_value(ImportEvent::Thread {
             index: 0,
             total: 2,
-            chat_id: "c1".into(),
+            thread_id: "c1".into(),
             title: None,
         })
         .expect("serialize");
-        assert_eq!(chat["chatId"], "c1", "fields must be camelCase: {chat}");
+        assert_eq!(thread["chatId"], "c1", "fields must be camelCase: {thread}");
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]

@@ -287,7 +287,7 @@ private fun RowMenu(
             dismiss,
             listOfNotNull(
                 if (block.isNotEmpty()) sh.rikalabs.pacific.android.ui.MenuAction("Copy", ZIcons.Copy) { clipboard.setText(AnnotatedString(block)) } else null,
-                if (!message.isNullOrEmpty() && message != block) sh.rikalabs.pacific.android.ui.MenuAction("Copy message", ZIcons.Chat) { clipboard.setText(AnnotatedString(message)) } else null,
+                if (!message.isNullOrEmpty() && message != block) sh.rikalabs.pacific.android.ui.MenuAction("Copy message", ZIcons.Thread) { clipboard.setText(AnnotatedString(message)) } else null,
                 if (selectable.isNotEmpty()) sh.rikalabs.pacific.android.ui.MenuAction("Select text", ZIcons.Text) { actions.showText("Select text", selectable, false) } else null,
             ),
         )

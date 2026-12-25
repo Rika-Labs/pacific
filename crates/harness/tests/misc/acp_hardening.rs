@@ -239,7 +239,7 @@ async fn a_terminal_only_sign_in_is_refused_with_a_clear_message() {
     let error = error.unwrap_or_default();
     assert!(error.contains("Grok isn't signed in"), "{error}");
     assert!(
-        error.contains("(terminal) can't run inside a chat"),
+        error.contains("(terminal) can't run inside a thread"),
         "{error}"
     );
 }

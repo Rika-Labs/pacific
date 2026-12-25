@@ -51,13 +51,15 @@ function M.close(tab: Tab)
 	end
 end
 
+local record: (key: string, id: string) -> Tab? = (state :: any).record or state.find
+
 export type Props = { key: string, tab: string, project: any?, session: any?, [any]: any }
 
 M.Terminal = ui.component(function(props: Props): Node
 	local key, id = props.key, props.tab
 	local function tab(): Tab?
 		state.of(key)
-		return state.find(key, id)
+		return record(key, id)
 	end
 	local failed = ui.use_state(nil :: { key: string?, text: string? }?)
 	local t0 = tab()
@@ -65,7 +67,7 @@ M.Terminal = ui.component(function(props: Props): Node
 	if t0 and not t0.command then
 		local target = target_of(props.project, props.session)
 		if not target and (string.sub(key, 1, 5) == "page:" or key == state.NO_PROJECT) then
-			target = { chat = key }
+			target = { thread = key }
 		end
 		if not target then
 			failed:set({ key = "panel.terminal.no_session" })
@@ -84,14 +86,14 @@ M.Terminal = ui.component(function(props: Props): Node
 			local run = t0.run
 			if not known and run then
 				local home_api = require("@app/screens/panel/home_api")
-				home_api.run_action(run.space, run.chat, run.device, run.action):after(function(terminal: string)
-					if not state.find(key, id) then
+				home_api.run_action(run.space, run.thread, run.device, run.action):after(function(terminal: string)
+					if not record(key, id) then
 						api.close(terminal, run.device):after(function() end, function() end)
 						return
 					end
 					state.set_terminal(key, id, terminal, run.device, nil)
 					api.command(terminal, run.device):after(function(command: string)
-						if state.find(key, id) then
+						if record(key, id) then
 							state.set_terminal(key, id, terminal, run.device, command)
 						end
 					end, fail)
@@ -104,11 +106,11 @@ M.Terminal = ui.component(function(props: Props): Node
 				api.start(target):after(function(r: any)
 					state.set_terminal(key, id, nil, target.device, r.command, r.claim)
 					api.claimed(r.claim):after(function(terminal: string)
-						local now = state.find(key, id)
+						local now = record(key, id)
 						if now then
 							state.set_terminal(key, id, terminal, now.device, now.command)
 							api.command(terminal, target.device):after(function(command: string)
-								local still = state.find(key, id)
+								local still = record(key, id)
 								if still then
 									state.set_terminal(key, id, terminal, still.device, command)
 								end

@@ -11,7 +11,7 @@ fn ui() -> PathBuf {
 
 type Held = Vec<std::rc::Rc<dyn std::any::Any>>;
 
-fn long_thread(steps: usize) -> (Value, Held) {
+fn many_steps(steps: usize) -> (Value, Held) {
     let mut parts: Vec<Json> = Vec::with_capacity(steps * 2 + 1);
     for n in 1..=steps {
         let mut text = format!("Step {n} of {steps}. I read src/invoices.ts and noted what step {n} needs from it.");
@@ -35,7 +35,7 @@ fn long_thread(steps: usize) -> (Value, Held) {
     let rows: Vec<Value> = [prompt, reply]
         .iter()
         .map(|entry| {
-            let (row, aside) = crate::chat::built_as_shown(entry, Some("Opus"));
+            let (row, aside) = crate::thread::built_as_shown(entry, Some("Opus"));
             held.extend(aside);
             row.unwrap()
         })
@@ -44,10 +44,10 @@ fn long_thread(steps: usize) -> (Value, Held) {
 }
 
 fn opened(steps: usize) -> (TestApp, u64, usize, u64, Held) {
-    let fixture = ui().join("chat_fixture.luau");
+    let fixture = ui().join("thread_fixture.luau");
     let mut app = TestApp::with_spare_time(move |runtime| {
         let host = ScriptHost::new(runtime, fixture);
-        crate::chat::reply_functions(&host);
+        crate::thread::reply_functions(&host);
         host
     });
     app.ui.scene.borrow_mut().resize(960., 700.);
@@ -57,10 +57,10 @@ fn opened(steps: usize) -> (TestApp, u64, usize, u64, Held) {
         app.spend_spare_time();
         app.frame();
     }
-    let messages = app.host.shared("chat.messages", Value::Nil);
+    let messages = app.host.shared("thread.messages", Value::Nil);
     let calls = app.calls();
     let converted = zgx_script::values_converted();
-    let (rows, held) = long_thread(steps);
+    let (rows, held) = many_steps(steps);
     messages.set(rows);
     for _ in 0..30 {
         app.spend_spare_time();

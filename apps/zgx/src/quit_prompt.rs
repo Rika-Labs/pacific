@@ -17,8 +17,8 @@ pub const COUNT_MARK: &str = "999999";
 impl Default for Words {
     fn default() -> Self {
         Self {
-            one: "1 chat is still working.".into(),
-            other: format!("{COUNT_MARK} chats are still working."),
+            one: "1 thread is still working.".into(),
+            other: format!("{COUNT_MARK} threads are still working."),
             detail: "Keep running in the background until they finish, or stop them now?".into(),
             keep: "Keep Running".into(),
             stop: "Stop Them Now".into(),
@@ -161,9 +161,9 @@ mod tests {
     #[test]
     fn the_count_is_written_into_the_message() {
         let words = Words::default();
-        assert_eq!(words.message(1), "1 chat is still working.");
-        assert_eq!(words.message(4), "4 chats are still working.");
-        let grouped = Words { other: "999,999 chats are still working.".into(), ..Words::default() };
-        assert_eq!(grouped.message(12), "12 chats are still working.");
+        assert_eq!(words.message(1), "1 thread is still working.");
+        assert_eq!(words.message(4), "4 threads are still working.");
+        let grouped = Words { other: "999,999 threads are still working.".into(), ..Words::default() };
+        assert_eq!(grouped.message(12), "12 threads are still working.");
     }
 }

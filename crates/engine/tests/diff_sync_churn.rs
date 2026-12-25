@@ -62,21 +62,21 @@ fn current_diffs(sync: &CheckoutDiffSync) -> Vec<CheckoutDiff> {
     sync.watch_diffs().borrow().clone()
 }
 
-async fn wait_chat_state(core: &EngineCore, chat_id: &str, present: bool) {
+async fn wait_thread_state(core: &EngineCore, thread_id: &str, present: bool) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     loop {
         let found = core
             .workspace
-            .watch_chats()
+            .watch_threads()
             .borrow()
             .iter()
-            .any(|c| c.id == chat_id);
+            .any(|c| c.id == thread_id);
         if found == present {
             return;
         }
         assert!(
             tokio::time::Instant::now() < deadline,
-            "chat watch settled before timeout"
+            "thread watch settled before timeout"
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
@@ -102,10 +102,10 @@ async fn entry_survives_transient_identity_failure() {
         )
         .expect("space row");
     core.workspace
-        .create_chat("chat-1", Some("space-1"), None, None, None)
-        .expect("chat row");
-    wait_chat_state(&core, "chat-1", true).await;
-    let _interest = core.diff_sync.retain_chat("chat-1");
+        .create_thread("thread-1", Some("space-1"), None, None, None)
+        .expect("thread row");
+    wait_thread_state(&core, "thread-1", true).await;
+    let _interest = core.diff_sync.retain_thread("thread-1");
     core.diff_sync.reconcile_now().await;
     let before = wait_for_diff(&core.diff_sync).await;
 
@@ -134,7 +134,7 @@ async fn entry_survives_transient_identity_failure() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn chat_flap_keeps_entry_and_sustained_absence_removes_it() {
+async fn thread_flap_keeps_entry_and_sustained_absence_removes_it() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let repo_dir = tmp.path().join("repo");
     init_dirty_repo(&repo_dir).await;
@@ -157,27 +157,27 @@ async fn chat_flap_keeps_entry_and_sustained_absence_removes_it() {
         )
         .expect("space row");
     core.workspace
-        .create_chat("chat-1", Some("space-1"), None, None, None)
-        .expect("chat row");
-    wait_chat_state(&core, "chat-1", true).await;
-    let _interest = sync.retain_chat("chat-1");
+        .create_thread("thread-1", Some("space-1"), None, None, None)
+        .expect("thread row");
+    wait_thread_state(&core, "thread-1", true).await;
+    let _interest = sync.retain_thread("thread-1");
     sync.reconcile_now().await;
     let before = wait_for_diff(&sync).await;
 
-    core.workspace.delete_chat("chat-1").expect("delete chat");
-    wait_chat_state(&core, "chat-1", false).await;
+    core.workspace.delete_thread("thread-1").expect("delete thread");
+    wait_thread_state(&core, "thread-1", false).await;
     sync.reconcile_now().await;
     let during = current_diffs(&sync);
     assert_eq!(
         during.len(),
         1,
-        "one pass without the chat must only mark the entry, not remove it"
+        "one pass without the thread must only mark the entry, not remove it"
     );
 
     core.workspace
-        .create_chat("chat-1", Some("space-1"), None, None, None)
-        .expect("chat row again");
-    wait_chat_state(&core, "chat-1", true).await;
+        .create_thread("thread-1", Some("space-1"), None, None, None)
+        .expect("thread row again");
+    wait_thread_state(&core, "thread-1", true).await;
     sync.reconcile_now().await;
     tokio::time::sleep(Duration::from_secs(3)).await;
     let after = current_diffs(&sync);
@@ -187,8 +187,8 @@ async fn chat_flap_keeps_entry_and_sustained_absence_removes_it() {
         "flap-back must not re-capture or re-publish"
     );
 
-    core.workspace.delete_chat("chat-1").expect("delete chat");
-    wait_chat_state(&core, "chat-1", false).await;
+    core.workspace.delete_thread("thread-1").expect("delete thread");
+    wait_thread_state(&core, "thread-1", false).await;
     sync.reconcile_now().await;
     tokio::time::sleep(Duration::from_millis(400)).await;
     sync.reconcile_now().await;
@@ -223,10 +223,10 @@ async fn deleted_checkout_is_evicted_after_grace() {
         )
         .expect("space row");
     core.workspace
-        .create_chat("chat-1", Some("space-1"), None, None, None)
-        .expect("chat row");
-    wait_chat_state(&core, "chat-1", true).await;
-    let _interest = sync.retain_chat("chat-1");
+        .create_thread("thread-1", Some("space-1"), None, None, None)
+        .expect("thread row");
+    wait_thread_state(&core, "thread-1", true).await;
+    let _interest = sync.retain_thread("thread-1");
     sync.reconcile_now().await;
     wait_for_diff(&sync).await;
 
@@ -242,21 +242,21 @@ async fn deleted_checkout_is_evicted_after_grace() {
     core.shutdown().await;
 }
 
-async fn wait_chat_archived(core: &EngineCore, chat_id: &str, archived: bool) {
+async fn wait_thread_archived(core: &EngineCore, thread_id: &str, archived: bool) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     loop {
         let settled = core
             .workspace
-            .watch_chats()
+            .watch_threads()
             .borrow()
             .iter()
-            .any(|c| c.id == chat_id && c.archived == archived);
+            .any(|c| c.id == thread_id && c.archived == archived);
         if settled {
             return;
         }
         assert!(
             tokio::time::Instant::now() < deadline,
-            "chat archive state settled before timeout"
+            "thread archive state settled before timeout"
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
@@ -281,7 +281,7 @@ async fn wait_watched(sync: &CheckoutDiffSync, root: &Path) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn unopened_chats_stay_idle_and_shared_checkout_lasts_until_last_viewer() {
+async fn unopened_threads_stay_idle_and_shared_checkout_lasts_until_last_viewer() {
     let tmp = tempfile::tempdir().unwrap();
     let core = assemble(&tmp.path().join("data"));
     let sync = CheckoutDiffSync::start_with_timings(
@@ -299,14 +299,14 @@ async fn unopened_chats_stay_idle_and_shared_checkout_lasts_until_last_viewer() 
             .create_space(id, &core.device_id, &dir.to_string_lossy(), None, true)
             .unwrap();
         core.workspace
-            .create_chat(id, Some(id), None, None, None)
+            .create_thread(id, Some(id), None, None, None)
             .unwrap();
-        wait_chat_state(&core, id, true).await;
+        wait_thread_state(&core, id, true).await;
     }
     core.workspace
-        .create_chat("second", Some("active"), None, None, None)
+        .create_thread("second", Some("active"), None, None, None)
         .unwrap();
-    wait_chat_state(&core, "second", true).await;
+    wait_thread_state(&core, "second", true).await;
     sync.repair_now().await;
     assert!(
         sync.tracked_checkouts().is_empty(),
@@ -314,13 +314,13 @@ async fn unopened_chats_stay_idle_and_shared_checkout_lasts_until_last_viewer() 
     );
     assert!(current_diffs(&sync).is_empty());
     assert_eq!(
-        chat_row(&core, "old").checkout_id,
+        thread_row(&core, "old").checkout_id,
         None,
         "unopened checkout was never resolved"
     );
 
-    let first = sync.retain_chat("active");
-    let second = sync.retain_chat("second");
+    let first = sync.retain_thread("active");
+    let second = sync.retain_thread("second");
     let root = std::fs::canonicalize(tmp.path().join("active")).unwrap();
     wait_watched(&sync, &root).await;
     wait_for_diff(&sync).await;
@@ -330,14 +330,14 @@ async fn unopened_chats_stay_idle_and_shared_checkout_lasts_until_last_viewer() 
         1,
         "only the viewed checkout is scanned"
     );
-    assert_eq!(chat_row(&core, "old").checkout_id, None);
+    assert_eq!(thread_row(&core, "old").checkout_id, None);
 
     drop(first);
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(
         sync.tracked_checkouts().len(),
         1,
-        "second chat still viewing this checkout"
+        "second thread still viewing this checkout"
     );
     drop(second);
     sync.reconcile_now().await;
@@ -358,10 +358,10 @@ async fn unopened_chats_stay_idle_and_shared_checkout_lasts_until_last_viewer() 
     assert!(sync.tracked_checkouts().is_empty());
     assert!(
         current_diffs(&sync).is_empty(),
-        "edits and repairs cannot reactivate a closed chat"
+        "edits and repairs cannot reactivate a closed thread"
     );
 
-    let _reopened = sync.retain_chat("active");
+    let _reopened = sync.retain_thread("active");
     assert!(
         wait_for_diff(&sync)
             .await
@@ -372,14 +372,14 @@ async fn unopened_chats_stay_idle_and_shared_checkout_lasts_until_last_viewer() 
     core.shutdown().await;
 }
 
-fn chat_row(core: &EngineCore, chat_id: &str) -> pacific_proto::Chat {
+fn thread_row(core: &EngineCore, thread_id: &str) -> pacific_proto::Thread {
     core.workspace
-        .watch_chats()
+        .watch_threads()
         .borrow()
         .iter()
-        .find(|c| c.id == chat_id)
+        .find(|c| c.id == thread_id)
         .cloned()
-        .expect("chat row")
+        .expect("thread row")
 }
 
 async fn eventually(what: &str, mut check: impl FnMut() -> bool) {
@@ -391,7 +391,7 @@ async fn eventually(what: &str, mut check: impl FnMut() -> bool) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn open_archived_chat_is_tracked_until_interest_lapses() {
+async fn open_archived_thread_is_tracked_until_interest_lapses() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let dir = tmp.path().join("folder");
     std::fs::create_dir_all(&dir).unwrap();
@@ -415,12 +415,12 @@ async fn open_archived_chat_is_tracked_until_interest_lapses() {
         )
         .expect("space row");
     core.workspace
-        .create_chat("chat-1", Some("space-1"), None, None, None)
-        .expect("chat row");
+        .create_thread("thread-1", Some("space-1"), None, None, None)
+        .expect("thread row");
     core.workspace
-        .set_chat_archived("chat-1", true)
+        .set_thread_archived("thread-1", true)
         .expect("archive");
-    wait_chat_archived(&core, "chat-1", true).await;
+    wait_thread_archived(&core, "thread-1", true).await;
     init_dirty_repo(&dir).await;
     let root = std::fs::canonicalize(&dir).unwrap();
     sync.repair_now().await;
@@ -428,18 +428,18 @@ async fn open_archived_chat_is_tracked_until_interest_lapses() {
         sync.tracked_checkouts().is_empty(),
         "archived and unopened: free"
     );
-    assert_eq!(chat_row(&core, "chat-1").checkout_id, None);
+    assert_eq!(thread_row(&core, "thread-1").checkout_id, None);
 
-    let interest = sync.retain_chat("chat-1");
+    let interest = sync.retain_thread("thread-1");
     wait_watched(&sync, &root).await;
     let diff = wait_for_diff(&sync).await;
     assert_eq!(
         Path::new(&diff.cwd),
         root,
-        "the open chat's live diff is published"
+        "the open thread's live diff is published"
     );
-    eventually("checkoutId stamped for the open archived chat", || {
-        chat_row(&core, "chat-1").checkout_id.as_deref() == Some(diff.checkout_id.as_str())
+    eventually("checkoutId stamped for the open archived thread", || {
+        thread_row(&core, "thread-1").checkout_id.as_deref() == Some(diff.checkout_id.as_str())
     })
     .await;
 
@@ -520,17 +520,17 @@ async fn orphaned_entry_skips_captures_and_catches_up_on_return() {
         )
         .expect("space row");
     core.workspace
-        .create_chat("chat-1", Some("space-1"), None, None, None)
-        .expect("chat row");
-    wait_chat_state(&core, "chat-1", true).await;
-    let _interest = sync.retain_chat("chat-1");
+        .create_thread("thread-1", Some("space-1"), None, None, None)
+        .expect("thread row");
+    wait_thread_state(&core, "thread-1", true).await;
+    let _interest = sync.retain_thread("thread-1");
     sync.reconcile_now().await;
     let root = std::fs::canonicalize(&dir).unwrap();
     wait_watched(&sync, &root).await;
     let before = wait_for_diff(&sync).await;
 
-    core.workspace.delete_chat("chat-1").expect("delete chat");
-    wait_chat_state(&core, "chat-1", false).await;
+    core.workspace.delete_thread("thread-1").expect("delete thread");
+    wait_thread_state(&core, "thread-1", false).await;
     sync.reconcile_now().await;
     std::fs::write(dir.join("a.txt"), "edited while orphaned\n").unwrap();
     sync.sync_all();
@@ -538,13 +538,13 @@ async fn orphaned_entry_skips_captures_and_catches_up_on_return() {
     assert_eq!(
         current_diffs(&sync)[0].checksum,
         before.checksum,
-        "no capture for a chat-less checkout"
+        "no capture for a thread-less checkout"
     );
 
     core.workspace
-        .create_chat("chat-1", Some("space-1"), None, None, None)
-        .expect("chat row again");
-    wait_chat_state(&core, "chat-1", true).await;
+        .create_thread("thread-1", Some("space-1"), None, None, None)
+        .expect("thread row again");
+    wait_thread_state(&core, "thread-1", true).await;
     sync.reconcile_now().await;
     eventually("skipped capture caught up on return", || {
         current_diffs(&sync)

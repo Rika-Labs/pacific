@@ -1,4 +1,4 @@
--- Cloud's projects, a repository once: each Cloud chat runs on a machine of its own, and each machine has its own copy of the repository's project.
+-- Cloud's projects, a repository once: each Cloud thread runs on a machine of its own, and each machine has its own copy of the repository's project.
 
 local M = {}
 

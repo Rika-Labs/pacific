@@ -22,11 +22,11 @@ local ELEMENTS: { [string]: string } = {
 	["#settings-nav"] = "plugins.words.place.settings",
 	[".settings-nav-row"] = "plugins.words.place.settings",
 	["#settings-page"] = "plugins.words.place.settings",
-	["#chat-home"] = "plugins.words.place.new_chat",
-	["#new-chat-background"] = "plugins.words.place.new_chat_background",
-	["#chat-session"] = "plugins.words.place.chat",
-	["#session-header"] = "plugins.words.place.chat_header",
-	["#transcript"] = "plugins.words.place.chat",
+	["#thread-home"] = "plugins.words.place.new_thread",
+	["#new-chat-background"] = "plugins.words.place.new_thread_background",
+	["#thread-session"] = "plugins.words.place.thread",
+	["#session-header"] = "plugins.words.place.thread_header",
+	["#transcript"] = "plugins.words.place.thread",
 	[".message"] = "plugins.words.place.message",
 	[".message-actions"] = "plugins.words.place.message",
 	["#chat-composer"] = "plugins.words.place.message_box",
@@ -37,10 +37,10 @@ local ELEMENTS: { [string]: string } = {
 	[".file-row"] = "plugins.words.place.file_row",
 	[".file-tab"] = "plugins.words.place.file_tab",
 	["#file-viewer"] = "plugins.words.place.open_file",
-	["#panel"] = "plugins.words.place.side_panel",
-	["#panel-strip"] = "plugins.words.place.side_panel",
-	[".panel-tab"] = "plugins.words.place.side_panel",
-	["#panel-empty"] = "plugins.words.place.side_panel",
+	["#session-tabs"] = "plugins.words.place.tabs",
+	[".panel-tab"] = "plugins.words.place.tabs",
+	[".panel-pane"] = "plugins.words.place.tabs",
+	["#panel-empty"] = "plugins.words.place.tabs",
 }
 
 local AREAS: { [string]: string } = {
@@ -49,9 +49,9 @@ local AREAS: { [string]: string } = {
 	rail = "plugins.words.place.rail",
 	titlebar = "plugins.words.place.title_bar",
 	settings = "plugins.words.place.settings",
-	chat = "plugins.words.place.chats",
+	thread = "plugins.words.place.threads",
 	files = "plugins.words.place.files_pane",
-	panel = "plugins.words.place.side_panel",
+	panel = "plugins.words.place.tabs",
 }
 
 local SCREENS: { [string]: string } = {
@@ -59,10 +59,10 @@ local SCREENS: { [string]: string } = {
 	["@app/screens/shell/sidebar"] = "plugins.words.place.sidebar",
 	["@app/screens/shell/title_bar"] = "plugins.words.place.title_bar",
 	["@app/screens/shell/page"] = "plugins.words.place.page_area",
-	["@app/screens/chat"] = "plugins.words.place.chat_page",
-	["@app/screens/chat/home"] = "plugins.words.place.new_chat_page",
-	["@app/screens/chat/session"] = "plugins.words.place.chat",
-	["@app/screens/chat/composer"] = "plugins.words.place.message_box",
+	["@app/screens/thread"] = "plugins.words.place.thread_page",
+	["@app/screens/thread/home"] = "plugins.words.place.new_thread_page",
+	["@app/screens/thread/session"] = "plugins.words.place.thread",
+	["@app/screens/thread/composer"] = "plugins.words.place.message_box",
 	["@app/screens/files"] = "plugins.words.place.files_pane",
 }
 

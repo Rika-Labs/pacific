@@ -45,7 +45,7 @@ pub(crate) fn moved(before: &[(String, f32)], after: &[(String, f32)]) -> (Optio
 }
 
 fn texts() -> std::collections::HashMap<String, String> {
-    let source = std::fs::read_to_string(ui().join("long_chat_fixture.luau")).unwrap();
+    let source = std::fs::read_to_string(ui().join("long_thread_fixture.luau")).unwrap();
     let mut out = std::collections::HashMap::new();
     let mut rest = source.as_str();
     while let Some(at) = rest.find(" = [[") {
@@ -58,10 +58,10 @@ fn texts() -> std::collections::HashMap<String, String> {
     out
 }
 
-fn built_chat(turns: usize) -> Value {
-    built_chat_keyed(turns, None)
+fn built_thread(turns: usize) -> Value {
+    built_thread_keyed(turns, None)
 }
-fn built_chat_keyed(turns: usize, rekey: Option<(usize, String)>) -> Value {
+fn built_thread_keyed(turns: usize, rekey: Option<(usize, String)>) -> Value {
     let t = texts();
     let prompts = [
         "Go, this will fix it right?",
@@ -73,11 +73,11 @@ fn built_chat_keyed(turns: usize, rekey: Option<(usize, String)>) -> Value {
     let mut rows = Vec::new();
     let mut user = |rows: &mut Vec<Value>, id: &str, text: &str, at: &mut i64| {
         *at += 60_000;
-        rows.push(crate::chat::built_entry(&json!({ "id": id, "role": "user", "parts": [{ "id": format!("{id}p"), "kind": "text", "text": text }], "createdAt": *at }), "doc", None, Some("Opus")).unwrap());
+        rows.push(crate::thread::built_entry(&json!({ "id": id, "role": "user", "parts": [{ "id": format!("{id}p"), "kind": "text", "text": text }], "createdAt": *at }), "doc", None, Some("Opus")).unwrap());
     };
     let reply = |rows: &mut Vec<Value>, id: &str, parts: Vec<Json>, at: &mut i64| {
         *at += 60_000;
-        rows.push(crate::chat::built_entry(&json!({ "id": id, "role": "assistant", "status": "complete", "parts": parts, "createdAt": *at, "durationMs": 90_000 }), "doc", None, Some("Opus")).unwrap());
+        rows.push(crate::thread::built_entry(&json!({ "id": id, "role": "assistant", "status": "complete", "parts": parts, "createdAt": *at, "durationMs": 90_000 }), "doc", None, Some("Opus")).unwrap());
     };
     let thought = |id: &str| json!({ "id": id, "kind": "reasoning", "text": "Weighing which of the three fits the timing." });
     let work = |id: &str, n: usize| -> Vec<Json> {
@@ -123,7 +123,7 @@ enum Meanwhile {
 }
 
 fn scroll_up_through(step: f32, meanwhile: Meanwhile) {
-    let fixture = ui().join("chat_fixture.luau");
+    let fixture = ui().join("thread_fixture.luau");
     let mut app = TestApp::with_spare_time(move |runtime| ScriptHost::new(runtime, fixture));
     app.ui.scene.borrow_mut().resize(960., 700.);
     app.frames(20);
@@ -132,8 +132,8 @@ fn scroll_up_through(step: f32, meanwhile: Meanwhile) {
         app.spend_spare_time();
         app.frame();
     }
-    let messages = app.host.shared("chat.messages", Value::Nil);
-    let whole = built_chat(150);
+    let messages = app.host.shared("thread.messages", Value::Nil);
+    let whole = built_thread(150);
     if meanwhile == Meanwhile::HistoryOnFirstStep {
         let rows = whole.list();
         messages.set(Value::List(rows[rows.len() - 40..].to_vec().into()));
@@ -166,26 +166,26 @@ fn scroll_up_through(step: f32, meanwhile: Meanwhile) {
             .iter()
             .any(|(w, _)| w.starts_with("three and one sounds like"));
         let republish = match meanwhile {
-            Meanwhile::Republished => Some(built_chat(150)),
-            Meanwhile::Rekeyed => Some(built_chat_keyed(
+            Meanwhile::Republished => Some(built_thread(150)),
+            Meanwhile::Rekeyed => Some(built_thread_keyed(
                 150,
                 Some((100 + i % 40, format!("rekeyed{i}"))),
             )),
             _ => None,
         };
-        if let Some(chat) = republish
+        if let Some(thread) = republish
             && i % 2 == 1
         {
-            messages.set(chat);
+            messages.set(thread);
         }
         zgx_script::driver::wheel(&mut app.ui, node, 0., -step, None);
         if i == 0 {
             match meanwhile {
                 Meanwhile::HistoryOnFirstStep => {
-                    messages.set(built_chat(150));
+                    messages.set(built_thread(150));
                 }
                 Meanwhile::LastRowsDroppedOnce => {
-                    let whole = built_chat(150);
+                    let whole = built_thread(150);
                     let rows = whole.list();
                     messages.set(Value::List(rows[..rows.len() - 2].to_vec().into()));
                     app.spend_spare_time();
@@ -228,14 +228,14 @@ fn scroll_up_through(step: f32, meanwhile: Meanwhile) {
 }
 
 #[test]
-fn a_long_chat_scrolled_up_from_its_end_passes_through_every_message() {
+fn a_long_thread_scrolled_up_from_its_end_passes_through_every_message() {
     for step in [6., 24., 80.] {
         scroll_up_through(step, Meanwhile::Nothing);
     }
 }
 
 #[test]
-fn a_synced_chat_scrolled_up_from_its_end_passes_through_every_message() {
+fn a_synced_thread_scrolled_up_from_its_end_passes_through_every_message() {
     for meanwhile in [
         Meanwhile::Republished,
         Meanwhile::Rekeyed,

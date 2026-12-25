@@ -698,7 +698,7 @@ impl Ops for PluginOps {
             }
             "folders" => {
                 if !self.plan.allows("sessions.read") {
-                    return done(Err(format!("{name} wasn't allowed to see your chats")));
+                    return done(Err(format!("{name} wasn't allowed to see your threads")));
                 }
                 let hooks = self.hooks.clone();
                 self.runtime.spawn_blocking(move || done(Ok(json!(hooks.folders()))));

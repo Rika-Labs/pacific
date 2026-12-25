@@ -1,4 +1,4 @@
--- Split chats: chats laid out together in the page, side by side and above one another, one of them focused.
+-- Split threads: threads laid out together in the page, side by side and above one another, one of them focused.
 
 local route = require("@app/screens/shell/route")
 local sessions = require("@account/sessions")
@@ -271,7 +271,7 @@ local known = steady(function(): { [string]: boolean }?
 		return nil
 	end
 	local out: { [string]: boolean } = {}
-	for _, c in now.chats do
+	for _, c in now.threads do
 		out[c.id] = true
 	end
 	for _, c in now.archived or {} do
@@ -313,7 +313,7 @@ local function keyed(tree: Node, key: string): Node
 end
 
 M.focused = ui.computed(function(): string?
-	local c = route.chat:get()
+	local c = route.thread:get()
 	return if c.name == "session" then c.session else nil
 end)
 
@@ -816,6 +816,29 @@ function M.drop(id: string, target: string, side: string, focus: boolean)
 	end
 end
 
+function M.swap(a: string, b: string)
+	local current = M.current:peek()
+	if not current or not holds(current, a) or not holds(current, b) then
+		return
+	end
+	local key = key_of(current)
+	local function walk(n: Node): Node
+		if n.kind == "leaf" then
+			return if n.id == a then leaf(b) elseif n.id == b then leaf(a) else n
+		end
+		local kids: { Node } = {}
+		for _, c in n.children or {} do
+			table.insert(kids, walk(c))
+		end
+		return { kind = n.kind, children = kids, shares = n.shares }
+	end
+	local list: { Node } = {}
+	for _, t in trees:peek() do
+		table.insert(list, if key_of(t) == key then keyed(walk(t), key) else t)
+	end
+	trees:set(list)
+end
+
 function M.can_join(id: string, key: string): boolean
 	local t = tab_with_key(trees:peek(), key)
 	return t ~= nil and not holds(t, id) and #leaves(t) < M.MAX
@@ -875,10 +898,10 @@ function M.focus(id: string)
 	route.open_session(id)
 end
 
-function M.chat(id: string): any
+function M.thread(id: string): any
 	return steady(function(): { title: string, agent: string? }
 		local now = sessions.now:get()
-		for _, list in { now.chats, now.archived or {} } do
+		for _, list in { now.threads, now.archived or {} } do
 			for _, c in list do
 				if c.id == id then
 					return { title = c.title, agent = c.agent }

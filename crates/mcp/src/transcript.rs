@@ -46,6 +46,9 @@ pub fn render_entries(
 ) -> Vec<RenderedMessage> {
     let mut rendered: Vec<RenderedMessage> = Vec::with_capacity(entries.len());
     for entry in entries {
+        if opens_a_space(entry) {
+            continue;
+        }
         let mut message = render_one(entry, options);
         if let Some(parent_id) = &entry.continuation_of
             && let Some(parent) = rendered.iter_mut().find(|m| &m.id == parent_id)
@@ -57,6 +60,11 @@ pub fn render_entries(
         rendered.push(message);
     }
     rendered
+}
+
+fn opens_a_space(entry: &SessionMessageEntry) -> bool {
+    entry.role == MessageRole::User
+        && matches!(entry.parts.first(), Some(MessagePart::Text { text, .. }) if pacific_proto::delegation::is_opening(text))
 }
 
 fn fold_into(parent: &mut RenderedMessage, child: RenderedMessage) {
@@ -221,7 +229,28 @@ mod tests {
             device_id: "dev-a".into(),
             status: Some(MessageStatus::Complete),
             continuation_of: None,
+            reactions: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_space_reads_by_its_replies_and_its_opening_note_is_left_out() {
+        let text = |id: &str, text: &str| MessagePart::Text { id: id.into(), text: text.into() };
+        let opening = pacific_proto::delegation::opening_message(None, None, Some("Ship it"));
+        let entries = vec![
+            entry("opening-s", MessageRole::User, vec![text("t", &opening)]),
+            entry(
+                "a1",
+                MessageRole::Assistant,
+                vec![
+                    MessagePart::Reasoning { id: "note0".into(), text: "I'll greet them.".into() },
+                    text("reply:1", "Hello."),
+                ],
+            ),
+        ];
+        let rendered = render_entries(&entries, RenderOptions::default());
+        assert_eq!(rendered.len(), 1);
+        assert_eq!((rendered[0].id.as_str(), rendered[0].text.as_str()), ("a1", "Hello."));
     }
 
     #[test]
@@ -264,7 +293,7 @@ mod tests {
                         output_truncated: false,
                         output_lines: None,
                         review: None,
-                        chats: Vec::new(),
+                        threads: Vec::new(),
                         privacy_suppressed: false,
                         execution_key: None,
                     },

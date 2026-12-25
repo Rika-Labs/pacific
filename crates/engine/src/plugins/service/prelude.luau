@@ -277,7 +277,10 @@ local function service(id: string): any
 		return agents("switch_account", s)
 	end
 
-	function M.pin_account(s: { provider: string, chat: string, account: string? }): any
+	-- A thread used to be called a chat: what a plugin wrote then (`chat = …`, `chat_model`, `new_chat`) still works.
+	type Named = { thread: string?, chat: string? }
+
+	function M.pin_account(s: Named & { provider: string, account: string? }): any
 		return agents("pin_account", s)
 	end
 
@@ -289,23 +292,25 @@ local function service(id: string): any
 		return agents("models", { harness = harness })
 	end
 
-	function M.chat_model(chat: string): any
-		return agents("chat_model", { chat = chat })
+	function M.thread_model(thread: string): any
+		return agents("thread_model", { thread = thread })
 	end
+	M.chat_model = M.thread_model
 
-	function M.set_model(s: { chat: string, model: string?, effort: string?, options: { [string]: string }? }): any
+	function M.set_model(s: Named & { model: string?, effort: string?, options: { [string]: string }? }): any
 		return agents("set_model", s)
 	end
 
-	function M.send_message(s: { chat: string, text: string, attachments: { string }?, mode: string? }): any
+	function M.send_message(s: Named & { text: string, attachments: { string }?, mode: string? }): any
 		return agents("send_message", s)
 	end
 
-	function M.new_chat(s: { prompt: string, device: string?, project: string?, harness: string?, model: string?, effort: string?, cwd: string? }): any
-		return agents("new_chat", s)
+	function M.new_thread(s: { prompt: string, device: string?, project: string?, harness: string?, model: string?, effort: string?, cwd: string? }): any
+		return agents("new_thread", s)
 	end
+	M.new_chat = M.new_thread
 
-	function M.answer(s: { chat: string, answers: any, request: string? }): any
+	function M.answer(s: Named & { answers: any, request: string? }): any
 		return agents("answer", s)
 	end
 

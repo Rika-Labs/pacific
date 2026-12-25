@@ -1,6 +1,6 @@
 local TRIGGERS = {
 	{ trigger = "/", word = "rev" },
-	{ trigger = "@", word = "chat" },
+	{ trigger = "@", word = "thread" },
 	{ trigger = "$", word = "code" },
 }
 
@@ -8,8 +8,8 @@ local function settle(app: any)
 	app:frames(30)
 end
 
-local function chat(): any
-	local app = mount("chat_fixture.luau")
+local function thread(): any
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	app:command("go_s2")
 	settle(app)
@@ -51,7 +51,7 @@ local function fresh(app: any, text: string)
 end
 
 test("1. put away with Escape, typed further at: it stays away", function()
-	local app = chat()
+	local app = thread()
 	for _, t in TRIGGERS do
 		fresh(app, "")
 		app:type(BOX, t.trigger)
@@ -67,7 +67,7 @@ test("1. put away with Escape, typed further at: it stays away", function()
 end)
 
 test("2. put away, its trigger deleted and typed again: it opens", function()
-	local app = chat()
+	local app = thread()
 	for _, t in TRIGGERS do
 		fresh(app, "look at ")
 		app:type(BOX, t.trigger)
@@ -84,7 +84,7 @@ test("2. put away, its trigger deleted and typed again: it opens", function()
 end)
 
 test("3. put away, a new trigger typed after it or elsewhere: it opens", function()
-	local app = chat()
+	local app = thread()
 	for _, t in TRIGGERS do
 		fresh(app, "")
 		app:type(BOX, `look {t.trigger}{t.word}`)
@@ -98,7 +98,7 @@ test("3. put away, a new trigger typed after it or elsewhere: it opens", functio
 end)
 
 test("4. `/settings` taken with Enter, then `/`: the list opens", function()
-	local app = chat()
+	local app = thread()
 	app:type(BOX, "/settings")
 	settle(app)
 	app:key("Enter")
@@ -125,7 +125,7 @@ test("6. a dialog over it (the palette) and closed: the list shows again, not pu
 end)
 
 test("7. the field losing the keys (a click away) and given them back in the token: the list shows", function()
-	local app = chat()
+	local app = thread()
 	for _, t in TRIGGERS do
 		fresh(app, `look {t.trigger}{t.word}`)
 		expect(shown(app)).to_be(true)
@@ -139,7 +139,7 @@ test("7. the field losing the keys (a click away) and given them back in the tok
 end)
 
 test("7. put away, the caret moved out of the token and back into it: the list shows", function()
-	local app = chat()
+	local app = thread()
 	for _, t in TRIGGERS do
 		fresh(app, `{t.trigger}{t.word} now`)
 		for _ = 1, 4 do
@@ -162,7 +162,7 @@ test("7. put away, the caret moved out of the token and back into it: the list s
 end)
 
 test("8. a row taken closes the list, and the next trigger opens it", function()
-	local app = chat()
+	local app = thread()
 	for _, t in TRIGGERS do
 		fresh(app, `{t.trigger}{t.word}`)
 		expect(shown(app)).to_be(true)
@@ -177,7 +177,7 @@ test("8. a row taken closes the list, and the next trigger opens it", function()
 end)
 
 test("8. sent, the next trigger opens the list in the empty composer", function()
-	local app = chat()
+	local app = thread()
 	fresh(app, "look in /tmp")
 	app:key("Enter")
 	settle(app)
@@ -187,8 +187,8 @@ test("8. sent, the next trigger opens the list in the empty composer", function(
 	expect(shown(app)).to_be(true)
 end)
 
-test("9. each chat's draft keeps its own: put away in one, another chat's opens, and back it's still away", function()
-	local app = chat()
+test("9. each thread's draft keeps its own: put away in one, another thread's opens, and back it's still away", function()
+	local app = thread()
 	fresh(app, "/rev")
 	app:key("Escape")
 	settle(app)
@@ -212,7 +212,7 @@ test("9. each chat's draft keeps its own: put away in one, another chat's opens,
 end)
 
 test("the lit row follows the list as it narrows, and the arrows move it", function()
-	local app = chat()
+	local app = thread()
 	local function takes(): string
 		app:key("Enter")
 		settle(app)
@@ -239,7 +239,7 @@ test("the lit row follows the list as it narrows, and the arrows move it", funct
 end)
 
 test("after a closed code block over 1 KB long, each trigger opens its list", function()
-	local app = chat()
+	local app = thread()
 	local code = string.rep("let value = compute(input);\n", 60)
 	expect(#code > 1024).to_be(true)
 	for _, t in TRIGGERS do

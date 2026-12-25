@@ -17,7 +17,8 @@ pub const SESSION_FILE: &str = "cloud-session.json";
 #[serde(rename_all = "camelCase")]
 pub struct CloudSession {
     pub account: String,
-    pub chat_id: String,
+    #[serde(rename = "chatId")]
+    pub thread_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -35,7 +36,7 @@ impl CloudSession {
         };
         Some(Self {
             account: get("PACIFIC_CLOUD_ACCOUNT")?,
-            chat_id: get("PACIFIC_CLOUD_CHAT")?,
+            thread_id: get("PACIFIC_CLOUD_CHAT")?,
             repo: get("PACIFIC_CLOUD_REPO"),
             path: get("PACIFIC_CLOUD_PATH"),
             branch: get("PACIFIC_CLOUD_BRANCH"),
@@ -67,7 +68,7 @@ impl CloudSession {
 
     pub fn session_branch(&self) -> String {
         let short: String = self
-            .chat_id
+            .thread_id
             .chars()
             .filter(char::is_ascii_alphanumeric)
             .take(12)
@@ -506,7 +507,7 @@ fn setup_parts(
                 output_truncated: false,
                 output_lines: None,
                 review: None,
-                chats: Vec::new(),
+                threads: Vec::new(),
                 privacy_suppressed: false,
                 execution_key: None,
             }
@@ -1325,7 +1326,7 @@ mod tests {
     fn a_session_resolves_from_env_and_survives_a_restart_without_it() {
         let dir = tempfile::tempdir().unwrap();
         let session = CloudSession::resolve_with(dir.path(), session_vars).unwrap();
-        assert_eq!(session.chat_id, "0123456789abcdef");
+        assert_eq!(session.thread_id, "0123456789abcdef");
         assert_eq!(session.session_branch(), "pacific/cloud-0123456789ab");
         assert_eq!(
             CloudSession::resolve_with(dir.path(), |_| None),
@@ -1539,7 +1540,7 @@ mod tests {
         let path = dir.path().join("work").join("app");
         let session = CloudSession {
             account: "cloud-acct".into(),
-            chat_id: "abcdef0123".into(),
+            thread_id: "abcdef0123".into(),
             repo: Some(origin.to_string_lossy().into_owned()),
             path: Some(path.to_string_lossy().into_owned()),
             branch: Some("main".into()),

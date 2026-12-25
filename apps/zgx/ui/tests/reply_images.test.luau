@@ -24,7 +24,7 @@ local function box(app: any, label: string): (number, number)
 	return 0, 0
 end
 
-test("a reply's pictures read once each, from the chat's folder; a URL and a home path are never read", function()
+test("a reply's pictures read once each, from the thread's folder; a URL and a home path are never read", function()
 	local app = open_reply()
 	local got = reads(app)
 	table.sort(got)
@@ -61,7 +61,7 @@ end)
 test("a picture that can't be read says so (why, on hover)", function()
 	local app = open_reply()
 	expect(app:has('"Settings couldn\'t be shown"')).to_be(true)
-	expect(app:has('text "No such file in the chat\'s folder"')).to_be(false)
+	expect(app:has('text "No such file in the thread\'s folder"')).to_be(false)
 	expect(app:has('"Open Settings"')).to_be(false)
 end)
 

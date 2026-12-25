@@ -1042,7 +1042,7 @@ impl Agents {
         };
         self.publish_devices();
         for harness in changed {
-            crate::chat::accounts_changed(&key, &harness);
+            crate::thread::accounts_changed(&key, &harness);
         }
     }
 
@@ -1572,7 +1572,7 @@ impl Agents {
                 if self.apply_harness_mutation(target.as_deref(), list) {
                     self.publish();
                 }
-                crate::chat::harnesses_changed(target.as_deref());
+                crate::thread::harnesses_changed(target.as_deref());
                 Ok(Value::Nil)
             }
             Ok(_) => Ok(Value::Nil),
@@ -1775,7 +1775,7 @@ impl Agents {
             Ok(Json::Array(list)) => {
                 self.apply_harness_mutation(target.as_deref(), list);
                 self.publish();
-                crate::chat::harnesses_changed(target.as_deref());
+                crate::thread::harnesses_changed(target.as_deref());
                 Ok(Value::Nil)
             }
             Ok(_) => {

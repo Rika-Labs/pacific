@@ -38,9 +38,9 @@ sessions.now:set({
 	projects = {},
 	devices = {},
 	archived = {},
-	chats = {
-		{ id = "c1", title = "First chat", status = "idle", updated = 2 },
-		{ id = "c2", title = "Second chat", status = "idle", updated = 1 },
+	threads = {
+		{ id = "c1", title = "First thread", status = "idle", updated = 2 },
+		{ id = "c2", title = "Second thread", status = "idle", updated = 1 },
 	},
 })
 route.open_session("c1")
@@ -74,8 +74,8 @@ end
 local whole_calls = ui.state("ui_errors_whole_calls", "")
 local missing_mode = ui.state("ui_errors_missing_mode", "both")
 
-ToolDetail.fetch_output = function(chat: string, id: string, execution_key: string?): any
-	whole_calls:set(`{whole_calls:peek()}{chat}/{id}/{execution_key or ""}\n`)
+ToolDetail.fetch_output = function(thread: string, id: string, execution_key: string?): any
+	whole_calls:set(`{whole_calls:peek()}{thread}/{id}/{execution_key or ""}\n`)
 	if id == "short-trunc" then
 		return settled({ kind = "output", text = "full-line-1\nfull-line-2\nfull-line-3\nfull-line-4\nfull-line-5", trimmed = false, exit_code = 0 })
 	end
@@ -98,7 +98,7 @@ local TOOLS = {
 		output = "no-id-ok",
 		output_truncated = true,
 		output_lines = 99,
-		chat = "c1",
+		thread = "c1",
 	},
 	{
 		id = "short-trunc",
@@ -108,7 +108,7 @@ local TOOLS = {
 		output = "short 1\nshort 2\nshort 3\nshort 4\n",
 		output_truncated = true,
 		output_lines = 120,
-		chat = "c1",
+		thread = "c1",
 	},
 	{
 		id = "exec-trunc#run-2",
@@ -118,7 +118,7 @@ local TOOLS = {
 		output = "unkeyed-preview",
 		output_truncated = true,
 		output_lines = 40,
-		chat = "c1",
+		thread = "c1",
 	},
 	{
 		id = "exec-trunc",
@@ -128,7 +128,7 @@ local TOOLS = {
 		output = nine_lines,
 		output_truncated = true,
 		output_lines = 50,
-		chat = "c1",
+		thread = "c1",
 		execution_key = "run-2",
 		failed = true,
 	},
@@ -307,14 +307,11 @@ local Strips = ui.component(function(): Node
 			w_full = true,
 			h = 40,
 			session_tabs.Strip {
-				window_x = function(): number
+				left = function(): number
+					return 16
+				end,
+				most = function(): number
 					return 0
-				end,
-				start = function(): number
-					return 16
-				end,
-				right = function(): number
-					return 16
 				end,
 			},
 		},
@@ -322,7 +319,14 @@ local Strips = ui.component(function(): Node
 			relative = true,
 			w_full = true,
 			h = 40,
-			session_tabs.Strip {},
+			session_tabs.Strip {
+				left = function(): number
+					return 0
+				end,
+				most = function(): number
+					return 400
+				end,
+			},
 		},
 		ui.row {
 			ref = tab_strip_content,

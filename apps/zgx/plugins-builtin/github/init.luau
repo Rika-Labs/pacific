@@ -6,7 +6,6 @@ local CardRow = require("./card_row")
 local pulls = require("./pulls")(pacific)
 local watch = require("./watch")(pacific, pulls)
 local Viewer = require("./viewer")(pacific, pulls)
-local Board = require("./board")(pacific, pulls, Viewer)
 require("./notices")(pacific, watch)
 
 pacific.place {
@@ -63,12 +62,3 @@ pacific.place {
 pacific.tab("github-pr", function(tab: any): Node
 	return Viewer { tab = tab }
 end)
-
-pacific.page {
-	id = "pulls",
-	title = pacific.t("page.pulls"),
-	icon = "pull-request",
-	build = function(page: any): Node
-		return Board { page = page, panel = pacific.context("panel") }
-	end,
-}

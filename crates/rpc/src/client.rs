@@ -416,10 +416,10 @@ async fn dial(url: &str, token: Option<&str>) -> Result<RpcClient, DialError> {
             HeaderValue::from_str(&format!("Bearer {token}")).map_err(|_| DialError::Malformed)?;
         request.headers_mut().insert(header::AUTHORIZATION, value);
     }
-    if let Some(chat) = std::env::var("PACIFIC_CHAT_ID").ok().filter(|c| !c.is_empty())
-        && let Ok(value) = HeaderValue::from_str(&chat)
+    if let Some(thread) = std::env::var("PACIFIC_CHAT_ID").ok().filter(|c| !c.is_empty())
+        && let Ok(value) = HeaderValue::from_str(&thread)
     {
-        request.headers_mut().insert(crate::ipc_auth::CHAT_HEADER, value);
+        request.headers_mut().insert(crate::ipc_auth::THREAD_HEADER, value);
     }
     let (ws, _) = tokio::time::timeout(
         CONNECT_TIMEOUT,

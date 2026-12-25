@@ -236,8 +236,8 @@ local real_terminal = ui.state("registry_stub_real_terminal", false)
 local function ours(target: any): boolean
 	return not real_terminal:peek()
 		and type(target) == "table"
-		and type(target.chat) == "string"
-		and string.sub(target.chat, 1, 12) == "acp-sign-in:"
+		and type(target.thread) == "string"
+		and string.sub(target.thread, 1, 12) == "acp-sign-in:"
 end
 local function done(value: any): any
 	local p = {}
@@ -254,7 +254,7 @@ tapi.start = function(target: any): any
 	if not ours(target) then
 		return start_before(target)
 	end
-	calls:push(`terminal.start:{target.chat}`)
+	calls:push(`terminal.start:{target.thread}`)
 	return done({ command = "bridge sign-in", claim = "sign-in-claim" })
 end
 tapi.claimed = function(claim: string): any

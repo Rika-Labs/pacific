@@ -78,7 +78,7 @@ const APP_PATTERNS = [
   /\b(zgx|pacific|comet)[_:\/\\]/i,
   /\bui\/[^\s:]+\.luau\b/i,
   /\.luau(:\d+)?/i,
-  /\bsrc\/(errors|crash|engine_commands|background|auth|main|lib|session|sync|chat)\b/i,
+  /\bsrc\/(errors|crash|engine_commands|background|auth|main|lib|session|sync|chat|thread)\b/i,
 ];
 
 const RUNTIME_PATTERNS = [

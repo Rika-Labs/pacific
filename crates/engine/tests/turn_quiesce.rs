@@ -14,7 +14,7 @@ use pacific_proto::{
     SessionStatus, SteeringMode, ToolCall,
 };
 
-const CHAT: &str = "chat-quiesce";
+const THREAD: &str = "thread-quiesce";
 const QUIESCE_MS: u64 = 300;
 
 fn init_quiesce_env() {
@@ -174,12 +174,12 @@ fn assemble(main_prompt: &str) -> Rig {
 }
 
 fn status(core: &EngineCore) -> Option<SessionStatus> {
-    core.sessions.session_status(CHAT).map(|s| s.status)
+    core.sessions.session_status(THREAD).map(|s| s.status)
 }
 
 fn entries(core: &EngineCore) -> Vec<SessionMessageEntry> {
     core.doc_host
-        .open(CHAT)
+        .open(THREAD)
         .ok()
         .and_then(|h| h.doc().read_entries().ok())
         .unwrap_or_default()
@@ -224,7 +224,7 @@ async fn parked_self_continuation_folds_and_requiesces() {
     rig.core
         .sessions
         .dispatch(
-            CHAT,
+            THREAD,
             HarnessId::Mock,
             run_request("pull the app and benchmark it"),
             None,
@@ -244,7 +244,7 @@ async fn parked_self_continuation_folds_and_requiesces() {
     let first_completion = rig
         .core
         .sessions
-        .session_status(CHAT)
+        .session_status(THREAD)
         .unwrap()
         .last_completed_turn;
     assert!(first_completion.is_some());
@@ -268,7 +268,7 @@ async fn parked_self_continuation_folds_and_requiesces() {
     let second_completion = rig
         .core
         .sessions
-        .session_status(CHAT)
+        .session_status(THREAD)
         .unwrap()
         .last_completed_turn;
     assert!(second_completion.is_some());
@@ -294,7 +294,7 @@ async fn missing_turn_end_settles_instead_of_working_forever() {
     rig.core
         .sessions
         .dispatch(
-            CHAT,
+            THREAD,
             HarnessId::Mock,
             run_request("pull the app and benchmark it"),
             None,
@@ -314,7 +314,7 @@ async fn missing_turn_end_settles_instead_of_working_forever() {
     let outcome = rig
         .core
         .sessions
-        .steer(CHAT, "what about now", None)
+        .steer(THREAD, "what about now", None)
         .await
         .expect("steer");
     assert!(matches!(outcome, SteerOutcome::Accepted));
@@ -348,7 +348,7 @@ async fn open_tool_call_never_quiesces() {
     rig.core
         .sessions
         .dispatch(
-            CHAT,
+            THREAD,
             HarnessId::Mock,
             run_request("run the slow build"),
             None,
@@ -406,7 +406,7 @@ async fn stale_tool_echo_stays_parked() {
     let rig = assemble("do a thing");
     rig.core
         .sessions
-        .dispatch(CHAT, HarnessId::Mock, run_request("do a thing"), None)
+        .dispatch(THREAD, HarnessId::Mock, run_request("do a thing"), None)
         .await
         .expect("dispatch");
 

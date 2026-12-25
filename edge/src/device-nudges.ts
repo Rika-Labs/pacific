@@ -15,8 +15,8 @@ export function ensureNudges(sql: SqlStorage): void {
   sql.exec("CREATE TABLE IF NOT EXISTS nudge_reconcile (id INTEGER PRIMARY KEY CHECK(id=1), token TEXT NOT NULL)");
 }
 
-export function enqueueNudge(sql: SqlStorage, chatId: string, token = crypto.randomUUID()): boolean {
-  const exists = [...sql.exec("SELECT 1 FROM pending_nudges WHERE chat_id=?", chatId)].length > 0;
+export function enqueueNudge(sql: SqlStorage, threadId: string, token = crypto.randomUUID()): boolean {
+  const exists = [...sql.exec("SELECT 1 FROM pending_nudges WHERE chat_id=?", threadId)].length > 0;
   if (!exists) {
     const count = [...sql.exec("SELECT count(*) AS n FROM pending_nudges")][0].n as number;
     if (count >= NUDGE_CAP) {
@@ -26,7 +26,7 @@ export function enqueueNudge(sql: SqlStorage, chatId: string, token = crypto.ran
   }
   sql.exec(
     "INSERT INTO pending_nudges(chat_id,queued_at,token) VALUES (?,?,?) ON CONFLICT(chat_id) DO UPDATE SET queued_at=excluded.queued_at,token=excluded.token",
-    chatId,
+    threadId,
     Date.now(),
     token
   );
@@ -41,18 +41,18 @@ export function pendingNudges(sql: SqlStorage): PendingNudge[] {
   return [...reconcile, ...rows] as PendingNudge[];
 }
 
-export function pendingNudgeForChat(sql: SqlStorage, chatId: string): PendingNudge | undefined {
+export function pendingNudgeForThread(sql: SqlStorage, threadId: string): PendingNudge | undefined {
   const rows =
-    chatId === "*"
+    threadId === "*"
       ? [...sql.exec("SELECT '*' AS chat_id,token FROM nudge_reconcile")]
-      : [...sql.exec("SELECT chat_id,token,queued_at FROM pending_nudges WHERE chat_id=?", chatId)];
+      : [...sql.exec("SELECT chat_id,token,queued_at FROM pending_nudges WHERE chat_id=?", threadId)];
   return rows[0] as PendingNudge | undefined;
 }
 
 export function pendingTailNudgesAfter(
   sql: SqlStorage,
   queuedAt: number,
-  chatId: string,
+  threadId: string,
   limit: number
 ): Array<{ chat_id: string; token: string; queued_at: number }> {
   if (limit <= 0) return [];
@@ -61,16 +61,16 @@ export function pendingTailNudgesAfter(
       "SELECT chat_id,token,queued_at FROM pending_nudges WHERE queued_at > ? OR (queued_at = ? AND chat_id > ?) ORDER BY queued_at,chat_id LIMIT ?",
       queuedAt,
       queuedAt,
-      chatId,
+      threadId,
       limit
     )
   ] as Array<{ chat_id: string; token: string; queued_at: number }>;
 }
 
-export function acknowledgeNudge(sql: SqlStorage, chatId: string, token: string): boolean {
+export function acknowledgeNudge(sql: SqlStorage, threadId: string, token: string): boolean {
   const cursor =
-    chatId === "*"
+    threadId === "*"
       ? sql.exec("DELETE FROM nudge_reconcile WHERE id=1 AND token=? RETURNING 1", token)
-      : sql.exec("DELETE FROM pending_nudges WHERE chat_id=? AND token=? RETURNING 1", chatId, token);
+      : sql.exec("DELETE FROM pending_nudges WHERE chat_id=? AND token=? RETURNING 1", threadId, token);
   return [...cursor].length > 0;
 }

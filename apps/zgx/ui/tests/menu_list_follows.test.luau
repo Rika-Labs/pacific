@@ -4,8 +4,8 @@ local function settle(app: any)
 	app:frames(30)
 end
 
-local function chat(): any
-	local app = mount("chat_fixture.luau")
+local function thread(): any
+	local app = mount("thread_fixture.luau")
 	app:resize(1000, 900)
 	app:command("go_s2")
 	settle(app)
@@ -61,7 +61,7 @@ local function walk(app: any, what: string, rows: number): number
 end
 
 test("the / list scrolls with its lit row, down past what shows and round its ends; a new query starts at its top", function()
-	local app = chat()
+	local app = thread()
 	app:type(BOX, "/")
 	settle(app)
 	local n = walk(app, "/", 7)
@@ -76,7 +76,7 @@ test("the / list scrolls with its lit row, down past what shows and round its en
 end)
 
 test("the @ launcher scrolls with its lit row through its sections; a scope switched to starts at its top", function()
-	local app = chat()
+	local app = thread()
 	app:command("drop_pictures")
 	settle(app)
 	app:type(BOX, "@")

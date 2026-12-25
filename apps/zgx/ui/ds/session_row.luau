@@ -29,6 +29,8 @@ export type Session = {
 	branch: string?,
 	subagents: number?,
 	pr: { number: number, state: string?, title: string? }?,
+	space_hue: string?,
+	needs: number?,
 }
 
 function M.line(text: Node, ...: Node?): Node
@@ -71,7 +73,22 @@ function M.hint(text: string | () -> string): Node
 	return ui.text { text, literal = true, shrink = 0, text_size = "$font.size.xs", color = "$text.tertiary", tabular = true }
 end
 
+function M.space(hue: string | () -> string): Node
+	return ui.div {
+		shrink = 0,
+		color = function(): string
+			return `$palette.{if type(hue) == "function" then hue() else hue}.500`
+		end,
+		Icon { name = "space", size = 16 },
+	}
+end
+
 function M.mark(cur: () -> Session, strong: () -> boolean): Node
+	if cur().space_hue then
+		return M.space(function(): string
+			return cur().space_hue or "gray"
+		end)
+	end
 	local function registry(): string
 		local c = cur()
 		local h = c.harness or ""
@@ -269,6 +286,29 @@ function M.subagents(n: () -> number): Node
 				color = "$pacific.status.working",
 				tabular = true,
 			},
+		}
+	)
+end
+
+function M.needs(n: () -> number): Node
+	return ui.show(
+		function(): boolean
+			return n() > 0
+		end,
+		ui.text {
+			function(): string
+				return tostring(n())
+			end,
+			class = "space-needs",
+			literal = true,
+			shrink = 0,
+			label = function(): string
+				return locale.s("ds.sidebar.space_needs", { n = n() })
+			end,
+			text_size = "$font.size.xs",
+			weight = "$font.weight.medium",
+			color = "$pacific.status.input",
+			tabular = true,
 		}
 	)
 end

@@ -14,7 +14,7 @@ use pacific_proto::{
 };
 use pacific_rpc::{memory_client, methods};
 
-const CHAT: &str = "chat-delete-ends-run";
+const THREAD: &str = "thread-delete-ends-run";
 
 #[derive(Default)]
 struct Ledger {
@@ -138,7 +138,7 @@ fn rig() -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let core = EngineCore::assemble(dir.path(), Arc::new(registry), HarnessId::Mock, None)
         .expect("engine core assembles");
-    create_chat(&core, CHAT, None);
+    create_thread(&core, THREAD, None);
     Rig {
         core,
         ledger,
@@ -146,11 +146,11 @@ fn rig() -> Rig {
     }
 }
 
-fn create_chat(core: &EngineCore, chat: &str, parent: Option<(&str, ChildKind)>) {
+fn create_thread(core: &EngineCore, thread: &str, parent: Option<(&str, ChildKind)>) {
     let here = core.workspace.device_id().to_string();
     core.workspace
-        .create_chat_hosted(
-            chat,
+        .create_thread_hosted(
+            thread,
             None,
             Some(&here),
             Some(&here),
@@ -187,8 +187,8 @@ fn request(prompt: &str) -> RunRequest {
     }
 }
 
-fn status(core: &EngineCore, chat: &str) -> Option<SessionStatus> {
-    core.sessions.session_status(chat).map(|s| s.status)
+fn status(core: &EngineCore, thread: &str) -> Option<SessionStatus> {
+    core.sessions.session_status(thread).map(|s| s.status)
 }
 
 fn alive(pid: u32) -> bool {
@@ -206,15 +206,15 @@ async fn wait_for(mut predicate: impl FnMut() -> bool, what: &str) {
     }
 }
 
-async fn start_in(rig: &Rig, chat: &str, prompt: &str, ready: SessionStatus) -> u32 {
+async fn start_in(rig: &Rig, thread: &str, prompt: &str, ready: SessionStatus) -> u32 {
     rig.core
         .sessions
-        .dispatch(chat, HarnessId::Mock, request(prompt), None)
+        .dispatch(thread, HarnessId::Mock, request(prompt), None)
         .await
         .unwrap();
     wait_for(
         || {
-            status(&rig.core, chat) == Some(ready)
+            status(&rig.core, thread) == Some(ready)
                 && rig.ledger.pids.lock().unwrap().contains_key(prompt)
         },
         "the run to start",
@@ -226,131 +226,131 @@ async fn start_in(rig: &Rig, chat: &str, prompt: &str, ready: SessionStatus) -> 
 }
 
 async fn start(rig: &Rig, prompt: &str, ready: SessionStatus) -> u32 {
-    start_in(rig, CHAT, prompt, ready).await
+    start_in(rig, THREAD, prompt, ready).await
 }
 
-async fn delete_chat(rig: &Rig) {
+async fn delete_thread(rig: &Rig) {
     let client = memory_client(rig.core.rpc_service());
     let _: serde_json::Value = client
         .call_as(
             methods::MUTATE,
-            serde_json::json!({ "op": "deleteChat", "chatId": CHAT }),
+            serde_json::json!({ "op": "deleteChat", "chatId": THREAD }),
         )
         .await
         .unwrap();
-    assert!(rig.core.workspace.chat(CHAT).unwrap().is_none());
+    assert!(rig.core.workspace.thread(THREAD).unwrap().is_none());
 }
 
-async fn assert_ended_in(rig: &Rig, chat: &str, pid: u32) {
+async fn assert_ended_in(rig: &Rig, thread: &str, pid: u32) {
     wait_for(|| !alive(pid), "the agent process to exit").await;
-    wait_for(|| !rig.core.sessions.has_run(chat), "the run to end").await;
+    wait_for(|| !rig.core.sessions.has_run(thread), "the run to end").await;
 }
 
 async fn assert_ended(rig: &Rig, pid: u32) {
-    assert_ended_in(rig, CHAT, pid).await;
+    assert_ended_in(rig, THREAD, pid).await;
 }
 
-async fn assert_stays_deleted(rig: &Rig, chat: &str) {
+async fn assert_stays_deleted(rig: &Rig, thread: &str) {
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(rig.core.workspace.chat(chat).unwrap().is_none(), "{chat}'s row came back");
+    assert!(rig.core.workspace.thread(thread).unwrap().is_none(), "{thread}'s row came back");
     assert!(
-        !rig.core.workspace.watch_session_rows().borrow().iter().any(|s| s.chat_id == chat),
-        "{chat}'s status row came back"
+        !rig.core.workspace.watch_session_rows().borrow().iter().any(|s| s.thread_id == thread),
+        "{thread}'s status row came back"
     );
 }
 
 #[tokio::test]
-async fn deleting_a_parked_chat_ends_its_agent_process() {
+async fn deleting_a_parked_thread_ends_its_agent_process() {
     let rig = rig();
     let pid = start(&rig, "do the thing", SessionStatus::Idle).await;
-    assert!(rig.core.sessions.has_run(CHAT), "the run parks warm");
-    delete_chat(&rig).await;
+    assert!(rig.core.sessions.has_run(THREAD), "the run parks warm");
+    delete_thread(&rig).await;
     assert_ended(&rig, pid).await;
 }
 
 #[tokio::test]
-async fn deleting_a_chat_mid_turn_ends_its_agent_process() {
+async fn deleting_a_thread_mid_turn_ends_its_agent_process() {
     let rig = rig();
     let pid = start(&rig, "hold on", SessionStatus::Working).await;
-    delete_chat(&rig).await;
+    delete_thread(&rig).await;
     assert_ended(&rig, pid).await;
-    assert_stays_deleted(&rig, CHAT).await;
+    assert_stays_deleted(&rig, THREAD).await;
 }
 
 #[tokio::test]
-async fn deleting_a_chat_whose_agent_holds_background_work_ends_it() {
+async fn deleting_a_thread_whose_agent_holds_background_work_ends_it() {
     let rig = rig();
     let pid = start(&rig, "do the thing", SessionStatus::Idle).await;
     let turn = rig.ledger.turns.lock().unwrap()["do the thing"].clone();
     turn.set_background(1);
-    delete_chat(&rig).await;
+    delete_thread(&rig).await;
     assert_ended(&rig, pid).await;
 }
 
 #[tokio::test]
-async fn a_chat_row_removed_by_sync_ends_its_agent_process() {
+async fn a_thread_row_removed_by_sync_ends_its_agent_process() {
     let rig = rig();
     let pid = start(&rig, "do the thing", SessionStatus::Idle).await;
-    rig.core.workspace.delete_chat(CHAT).unwrap();
+    rig.core.workspace.delete_thread(THREAD).unwrap();
     assert_ended(&rig, pid).await;
-    assert_stays_deleted(&rig, CHAT).await;
+    assert_stays_deleted(&rig, THREAD).await;
 }
 
 #[tokio::test]
-async fn a_message_queued_behind_a_deleted_chats_turn_starts_no_run() {
+async fn a_message_queued_behind_a_deleted_threads_turn_starts_no_run() {
     let rig = rig();
     let pid = start(&rig, "hold on", SessionStatus::Working).await;
     rig.core
         .doc_host
-        .queue_message(CHAT, "after that", Vec::new())
+        .queue_message(THREAD, "after that", Vec::new())
         .unwrap();
-    rig.core.workspace.delete_chat(CHAT).unwrap();
+    rig.core.workspace.delete_thread(THREAD).unwrap();
     assert_ended(&rig, pid).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(
         !rig.ledger.pids.lock().unwrap().contains_key("after that"),
         "the queued message started a new agent"
     );
-    assert!(!rig.core.sessions.has_run(CHAT));
-    assert_stays_deleted(&rig, CHAT).await;
+    assert!(!rig.core.sessions.has_run(THREAD));
+    assert_stays_deleted(&rig, THREAD).await;
 }
 
 #[tokio::test]
-async fn archiving_a_chat_keeps_its_run() {
+async fn archiving_a_thread_keeps_its_run() {
     let rig = rig();
     let pid = start(&rig, "do the thing", SessionStatus::Idle).await;
     let client = memory_client(rig.core.rpc_service());
     let _: serde_json::Value = client
         .call_as(
             methods::MUTATE,
-            serde_json::json!({ "op": "setChatArchived", "chatId": CHAT, "archived": true }),
+            serde_json::json!({ "op": "setChatArchived", "chatId": THREAD, "archived": true }),
         )
         .await
         .unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(alive(pid), "an archived chat's agent stays warm");
-    assert!(rig.core.sessions.has_run(CHAT));
+    assert!(alive(pid), "an archived thread's agent stays warm");
+    assert!(rig.core.sessions.has_run(THREAD));
 }
 
 #[tokio::test]
 async fn deleting_a_parent_deletes_its_local_children_and_ends_their_runs() {
     let rig = rig();
-    create_chat(&rig.core, "subagent", Some((CHAT, ChildKind::Subagent)));
-    create_chat(&rig.core, "side", Some((CHAT, ChildKind::Side)));
-    create_chat(&rig.core, "grandchild", Some(("subagent", ChildKind::Subagent)));
-    create_chat(&rig.core, "stranger", None);
+    create_thread(&rig.core, "subagent", Some((THREAD, ChildKind::Subagent)));
+    create_thread(&rig.core, "side", Some((THREAD, ChildKind::Side)));
+    create_thread(&rig.core, "grandchild", Some(("subagent", ChildKind::Subagent)));
+    create_thread(&rig.core, "stranger", None);
     let parent = start(&rig, "parent work", SessionStatus::Idle).await;
     let subagent = start_in(&rig, "subagent", "subagent work", SessionStatus::Idle).await;
     let side = start_in(&rig, "side", "side work", SessionStatus::Idle).await;
     let stranger = start_in(&rig, "stranger", "stranger work", SessionStatus::Idle).await;
-    delete_chat(&rig).await;
-    for gone in [CHAT, "subagent", "side", "grandchild"] {
-        assert!(rig.core.workspace.chat(gone).unwrap().is_none(), "{gone} survived");
+    delete_thread(&rig).await;
+    for gone in [THREAD, "subagent", "side", "grandchild"] {
+        assert!(rig.core.workspace.thread(gone).unwrap().is_none(), "{gone} survived");
     }
-    assert_ended_in(&rig, CHAT, parent).await;
+    assert_ended_in(&rig, THREAD, parent).await;
     assert_ended_in(&rig, "subagent", subagent).await;
     assert_ended_in(&rig, "side", side).await;
-    assert!(rig.core.workspace.chat("stranger").unwrap().is_some(), "an unrelated chat stays");
+    assert!(rig.core.workspace.thread("stranger").unwrap().is_some(), "an unrelated thread stays");
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(alive(stranger) && rig.core.sessions.has_run("stranger"), "and keeps its run");
 }

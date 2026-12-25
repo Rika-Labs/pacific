@@ -14,8 +14,8 @@ pub enum JournalError {
     Io(#[from] std::io::Error),
     #[error("json: {0}")]
     Json(#[from] serde_json::Error),
-    #[error("invalid journal chat id: {0:?}")]
-    InvalidChatId(String),
+    #[error("invalid journal thread id: {0:?}")]
+    InvalidThreadId(String),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -39,7 +39,7 @@ const FLUSH_BYTES: usize = 64 * 1024;
 const IDLE_FLUSH: std::time::Duration = std::time::Duration::from_secs(1);
 const MAX_PENDING: usize = 8 * 1024 * 1024;
 
-struct ChatJournal {
+struct ThreadJournal {
     file: File,
     next_seq: u64,
     needs_newline: bool,
@@ -48,8 +48,8 @@ struct ChatJournal {
     failing: bool,
 }
 
-impl ChatJournal {
-    fn write_pending(&mut self, chat: &str) -> Result<(), JournalError> {
+impl ThreadJournal {
+    fn write_pending(&mut self, thread: &str) -> Result<(), JournalError> {
         if self.pending.is_empty() {
             return Ok(());
         }
@@ -71,13 +71,13 @@ impl ChatJournal {
         let Err(err) = result else {
             self.pending_since = None;
             if std::mem::take(&mut self.failing) {
-                tracing::info!(chat = %chat, "journal writes recovered");
+                tracing::info!(thread = %thread, "journal writes recovered");
             }
             return Ok(());
         };
         if self.pending.len() <= MAX_PENDING {
             if !std::mem::replace(&mut self.failing, true) {
-                tracing::warn!(chat = %chat, error = %err, waiting = self.pending.len(), "journal write failed; retrying");
+                tracing::warn!(thread = %thread, error = %err, waiting = self.pending.len(), "journal write failed; retrying");
             }
             self.pending_since = Some(std::time::Instant::now());
             return Ok(());
@@ -86,7 +86,7 @@ impl ChatJournal {
         self.pending.clear();
         self.pending_since = None;
         self.needs_newline = true;
-        tracing::error!(chat = %chat, error = %err, lost, "journal write failed; events dropped");
+        tracing::error!(thread = %thread, error = %err, lost, "journal write failed; events dropped");
         Err(err.into())
     }
 }
@@ -113,13 +113,13 @@ struct ToolOutputDecisionLine {
 }
 
 struct Shared {
-    open_files: Mutex<HashMap<String, ChatJournal>>,
+    open_files: Mutex<HashMap<String, ThreadJournal>>,
     wake: Condvar,
     closed: std::sync::atomic::AtomicBool,
 }
 
 impl Shared {
-    fn lock(&self) -> MutexGuard<'_, HashMap<String, ChatJournal>> {
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, ThreadJournal>> {
         self.open_files
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -131,12 +131,12 @@ impl Shared {
         while !self.closed.load(Ordering::SeqCst) {
             let now = std::time::Instant::now();
             let mut next: Option<std::time::Instant> = None;
-            for (chat, journal) in files.iter_mut() {
+            for (thread, journal) in files.iter_mut() {
                 let Some(since) = journal.pending_since else {
                     continue;
                 };
                 if since + IDLE_FLUSH <= now {
-                    let _ = journal.write_pending(chat);
+                    let _ = journal.write_pending(thread);
                 }
                 if let Some(since) = journal.pending_since {
                     let due = since + IDLE_FLUSH;
@@ -198,28 +198,28 @@ impl RunJournal {
         })
     }
 
-    fn lock(&self) -> MutexGuard<'_, HashMap<String, ChatJournal>> {
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, ThreadJournal>> {
         self.shared.lock()
     }
 
-    fn path_for(&self, chat_id: &str) -> Result<PathBuf, JournalError> {
-        validated_journal_path(&self.dir, chat_id, "jsonl")
+    fn path_for(&self, thread_id: &str) -> Result<PathBuf, JournalError> {
+        validated_journal_path(&self.dir, thread_id, "jsonl")
     }
 
-    fn attempts_path(&self, chat_id: &str) -> Result<PathBuf, JournalError> {
-        validated_journal_path(&self.dir, chat_id, "resume")
+    fn attempts_path(&self, thread_id: &str) -> Result<PathBuf, JournalError> {
+        validated_journal_path(&self.dir, thread_id, "resume")
     }
 
-    fn shutdown_path(&self, chat_id: &str) -> Result<PathBuf, JournalError> {
-        validated_journal_path(&self.dir, chat_id, "shutdown")
+    fn shutdown_path(&self, thread_id: &str) -> Result<PathBuf, JournalError> {
+        validated_journal_path(&self.dir, thread_id, "shutdown")
     }
 
-    fn stop_path(&self, chat_id: &str) -> Result<PathBuf, JournalError> {
-        validated_journal_path(&self.dir, chat_id, "stopped")
+    fn stop_path(&self, thread_id: &str) -> Result<PathBuf, JournalError> {
+        validated_journal_path(&self.dir, thread_id, "stopped")
     }
 
-    pub fn resume_attempts(&self, chat_id: &str, since_ms: i64) -> u32 {
-        let Ok(path) = self.attempts_path(chat_id) else {
+    pub fn resume_attempts(&self, thread_id: &str, since_ms: i64) -> u32 {
+        let Ok(path) = self.attempts_path(thread_id) else {
             return 0;
         };
         let Ok(raw) = std::fs::read_to_string(path) else {
@@ -233,25 +233,25 @@ impl RunJournal {
         }
     }
 
-    pub fn note_resume_attempt(&self, chat_id: &str, at_ms: i64, since_ms: i64) -> u32 {
-        let Ok(path) = self.attempts_path(chat_id) else {
-            tracing::warn!(chat = %chat_id, "refusing resume-attempt write for invalid chat id");
+    pub fn note_resume_attempt(&self, thread_id: &str, at_ms: i64, since_ms: i64) -> u32 {
+        let Ok(path) = self.attempts_path(thread_id) else {
+            tracing::warn!(thread = %thread_id, "refusing resume-attempt write for invalid thread id");
             return 0;
         };
-        let next = self.resume_attempts(chat_id, since_ms) + 1;
+        let next = self.resume_attempts(thread_id, since_ms) + 1;
         if let Err(err) = std::fs::write(path, format!("{next} {at_ms}")) {
-            tracing::warn!(chat = %chat_id, error = %err, "resume-attempt ledger write failed");
+            tracing::warn!(thread = %thread_id, error = %err, "resume-attempt ledger write failed");
         }
         next
     }
 
-    pub fn note_shutdown_interrupt(&self, chat_id: &str, at_ms: i64) {
-        let Ok(path) = self.shutdown_path(chat_id) else {
-            tracing::warn!(chat = %chat_id, "refusing shutdown marker write for invalid chat id");
+    pub fn note_shutdown_interrupt(&self, thread_id: &str, at_ms: i64) {
+        let Ok(path) = self.shutdown_path(thread_id) else {
+            tracing::warn!(thread = %thread_id, "refusing shutdown marker write for invalid thread id");
             return;
         };
         if let Err(err) = std::fs::write(path, at_ms.to_string()) {
-            tracing::warn!(chat = %chat_id, error = %err, "shutdown marker write failed");
+            tracing::warn!(thread = %thread_id, error = %err, "shutdown marker write failed");
         }
     }
 
@@ -262,70 +262,70 @@ impl RunJournal {
             if path.extension().and_then(|e| e.to_str()) != Some("shutdown") {
                 continue;
             }
-            let Some(chat_id) = path.file_stem().and_then(|s| s.to_str()) else {
+            let Some(thread_id) = path.file_stem().and_then(|s| s.to_str()) else {
                 continue;
             };
             let at = std::fs::read_to_string(&path)
                 .ok()
                 .and_then(|s| s.trim().parse().ok())
                 .unwrap_or(0);
-            marked.push((chat_id.to_string(), at));
+            marked.push((thread_id.to_string(), at));
         }
         marked.sort();
         Ok(marked)
     }
 
-    pub fn clear_shutdown_interrupt(&self, chat_id: &str) {
-        if let Ok(path) = self.shutdown_path(chat_id) {
+    pub fn clear_shutdown_interrupt(&self, thread_id: &str) {
+        if let Ok(path) = self.shutdown_path(thread_id) {
             let _ = std::fs::remove_file(path);
         }
     }
 
-    pub fn note_user_stop(&self, chat_id: &str) {
-        let Ok(path) = self.stop_path(chat_id) else {
-            tracing::warn!(chat = %chat_id, "refusing stop marker write for invalid chat id");
+    pub fn note_user_stop(&self, thread_id: &str) {
+        let Ok(path) = self.stop_path(thread_id) else {
+            tracing::warn!(thread = %thread_id, "refusing stop marker write for invalid thread id");
             return;
         };
         if let Err(err) = std::fs::write(path, b"") {
-            tracing::warn!(chat = %chat_id, error = %err, "stop marker write failed");
+            tracing::warn!(thread = %thread_id, error = %err, "stop marker write failed");
         }
     }
 
-    pub fn user_stopped(&self, chat_id: &str) -> bool {
-        self.stop_path(chat_id).is_ok_and(|path| path.exists())
+    pub fn user_stopped(&self, thread_id: &str) -> bool {
+        self.stop_path(thread_id).is_ok_and(|path| path.exists())
     }
 
-    pub fn clear_user_stop(&self, chat_id: &str) {
-        if let Ok(path) = self.stop_path(chat_id) {
+    pub fn clear_user_stop(&self, thread_id: &str) {
+        if let Ok(path) = self.stop_path(thread_id) {
             let _ = std::fs::remove_file(path);
         }
     }
 
-    pub fn clear_resume_attempts(&self, chat_id: &str) {
-        if let Ok(path) = self.attempts_path(chat_id) {
+    pub fn clear_resume_attempts(&self, thread_id: &str) {
+        if let Ok(path) = self.attempts_path(thread_id) {
             let _ = std::fs::remove_file(path);
         }
     }
 
-    pub fn append(&self, chat_id: &str, event: &AgentEvent) -> Result<u64, JournalError> {
-        self.append_with_execution_key(chat_id, event, None)
+    pub fn append(&self, thread_id: &str, event: &AgentEvent) -> Result<u64, JournalError> {
+        self.append_with_execution_key(thread_id, event, None)
     }
 
     pub fn append_with_execution_key(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         event: &AgentEvent,
         execution_key: Option<&str>,
     ) -> Result<u64, JournalError> {
-        let path = self.path_for(chat_id)?;
+        let path = self.path_for(thread_id)?;
         let mut files = self.lock();
-        if !files.contains_key(chat_id) {
+        if !files.contains_key(thread_id) {
             const OPEN_FILE_CAP: usize = 16;
             if files.len() >= OPEN_FILE_CAP {
-                for (chat, journal) in files.iter_mut() {
-                    let _ = journal.write_pending(chat);
+                for (thread, journal) in files.iter_mut() {
+                    let _ = journal.write_pending(thread);
                     if !journal.pending.is_empty() {
-                        tracing::error!(chat = %chat, bytes = journal.pending.len(), "journal closed with unwritten events");
+                        tracing::error!(thread = %thread, bytes = journal.pending.len(), "journal closed with unwritten events");
                     }
                 }
                 files.clear();
@@ -333,8 +333,8 @@ impl RunJournal {
             let (next_seq, needs_newline) = scan_tail(&path)?;
             let file = OpenOptions::new().create(true).append(true).open(&path)?;
             files.insert(
-                chat_id.to_string(),
-                ChatJournal {
+                thread_id.to_string(),
+                ThreadJournal {
                     file,
                     next_seq,
                     needs_newline,
@@ -344,7 +344,7 @@ impl RunJournal {
                 },
             );
         }
-        let Some(journal) = files.get_mut(chat_id) else {
+        let Some(journal) = files.get_mut(thread_id) else {
             return Err(JournalError::Io(std::io::Error::other(
                 "journal entry vanished under lock",
             )));
@@ -371,30 +371,30 @@ impl RunJournal {
                 .pending_since
                 .is_some_and(|since| since.elapsed() >= FLUSH_AFTER);
         if due {
-            journal.write_pending(chat_id)?;
+            journal.write_pending(thread_id)?;
         }
         Ok(seq)
     }
 
-    pub fn flush(&self, chat_id: &str) {
-        if let Some(journal) = self.lock().get_mut(chat_id) {
-            let _ = journal.write_pending(chat_id);
+    pub fn flush(&self, thread_id: &str) {
+        if let Some(journal) = self.lock().get_mut(thread_id) {
+            let _ = journal.write_pending(thread_id);
         }
     }
 
     pub fn flush_all(&self) {
-        for (chat, journal) in self.lock().iter_mut() {
-            let _ = journal.write_pending(chat);
+        for (thread, journal) in self.lock().iter_mut() {
+            let _ = journal.write_pending(thread);
         }
     }
 
     pub fn replay(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         after_seq: u64,
     ) -> Result<Vec<(u64, AgentEvent)>, JournalError> {
-        let path = self.path_for(chat_id)?;
-        self.flush(chat_id);
+        let path = self.path_for(thread_id)?;
+        self.flush(thread_id);
         if !path.exists() {
             return Ok(Vec::new());
         }
@@ -404,49 +404,49 @@ impl RunJournal {
         Ok(all.into_iter().filter(|(seq, _)| *seq > from).collect())
     }
 
-    pub fn last_event(&self, chat_id: &str) -> Result<Option<(u64, AgentEvent)>, JournalError> {
-        let path = self.path_for(chat_id)?;
-        self.flush(chat_id);
+    pub fn last_event(&self, thread_id: &str) -> Result<Option<(u64, AgentEvent)>, JournalError> {
+        let path = self.path_for(thread_id)?;
+        self.flush(thread_id);
         last_valid_line(&path)
     }
 
     pub fn events_rev(
         &self,
-        chat_id: &str,
+        thread_id: &str,
     ) -> Result<impl Iterator<Item = Result<(u64, AgentEvent), JournalError>>, JournalError> {
-        let path = self.path_for(chat_id)?;
-        self.flush(chat_id);
+        let path = self.path_for(thread_id)?;
+        self.flush(thread_id);
         RevEvents::open(&path)
     }
 
     pub fn tool_exchange(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         tool_id: &str,
     ) -> Result<Option<ToolExchange>, JournalError> {
-        self.tool_exchange_impl(chat_id, tool_id, None)
+        self.tool_exchange_impl(thread_id, tool_id, None)
     }
 
     pub fn tool_exchange_for_key(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         tool_id: &str,
         execution_key: &str,
     ) -> Result<Option<ToolExchange>, JournalError> {
         if execution_key.is_empty() {
             return Ok(None);
         }
-        self.tool_exchange_impl(chat_id, tool_id, Some(execution_key))
+        self.tool_exchange_impl(thread_id, tool_id, Some(execution_key))
     }
 
     fn tool_exchange_impl(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         tool_id: &str,
         required_execution_key: Option<&str>,
     ) -> Result<Option<ToolExchange>, JournalError> {
-        let path = self.path_for(chat_id)?;
-        self.flush(chat_id);
+        let path = self.path_for(thread_id)?;
+        self.flush(thread_id);
         let Some(mut lines) = RevLines::open(&path)? else {
             return Ok(None);
         };
@@ -511,37 +511,37 @@ impl RunJournal {
             if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
                 continue;
             }
-            let Some(chat_id) = path.file_stem().and_then(|s| s.to_str()) else {
+            let Some(thread_id) = path.file_stem().and_then(|s| s.to_str()) else {
                 continue;
             };
             match last_valid_line(&path)? {
                 Some((_, AgentEvent::Done { .. })) | None => {}
-                Some(_) => stale.push(chat_id.to_string()),
+                Some(_) => stale.push(thread_id.to_string()),
             }
         }
         stale.sort();
         Ok(stale)
     }
 
-    fn tool_output_policy_path(&self, chat_id: &str) -> Result<PathBuf, JournalError> {
-        validated_journal_path(&self.dir, chat_id, "tool-policy")
+    fn tool_output_policy_path(&self, thread_id: &str) -> Result<PathBuf, JournalError> {
+        validated_journal_path(&self.dir, thread_id, "tool-policy")
     }
 
     pub fn record_tool_output_decision(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         execution_key: &str,
         decision: ToolOutputDecision,
     ) -> Result<(), JournalError> {
-        self.record_tool_output_decisions(chat_id, &[(execution_key, decision)])
+        self.record_tool_output_decisions(thread_id, &[(execution_key, decision)])
     }
 
     pub fn record_tool_output_decisions(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         decisions: &[(&str, ToolOutputDecision)],
     ) -> Result<(), JournalError> {
-        let path = self.tool_output_policy_path(chat_id)?;
+        let path = self.tool_output_policy_path(thread_id)?;
         if decisions.is_empty() {
             return Ok(());
         }
@@ -568,10 +568,10 @@ impl RunJournal {
 
     pub fn tool_output_decision(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         execution_key: &str,
     ) -> Result<Option<ToolOutputDecision>, JournalError> {
-        let path = self.tool_output_policy_path(chat_id)?;
+        let path = self.tool_output_policy_path(thread_id)?;
         if execution_key.is_empty() {
             return Ok(None);
         }
@@ -606,10 +606,10 @@ impl RunJournal {
         Ok(decision)
     }
 
-    pub fn discard(&self, chat_id: &str) -> Result<(), JournalError> {
-        let path = self.path_for(chat_id)?;
-        let policy = self.tool_output_policy_path(chat_id)?;
-        self.lock().remove(chat_id);
+    pub fn discard(&self, thread_id: &str) -> Result<(), JournalError> {
+        let path = self.path_for(thread_id)?;
+        let policy = self.tool_output_policy_path(thread_id)?;
+        self.lock().remove(thread_id);
         if path.exists() {
             std::fs::remove_file(path)?;
         }
@@ -805,26 +805,26 @@ const MAX_JOURNAL_FILENAME_BYTES: usize = 255;
 
 const LONGEST_JOURNAL_EXT: &str = "tool-policy";
 
-const MAX_JOURNAL_CHAT_ID_BYTES: usize = MAX_JOURNAL_FILENAME_BYTES - 1 - LONGEST_JOURNAL_EXT.len();
+const MAX_JOURNAL_THREAD_ID_BYTES: usize = MAX_JOURNAL_FILENAME_BYTES - 1 - LONGEST_JOURNAL_EXT.len();
 
-fn validated_journal_path(dir: &Path, chat_id: &str, ext: &str) -> Result<PathBuf, JournalError> {
-    if chat_id.is_empty()
-        || chat_id.len() > MAX_JOURNAL_CHAT_ID_BYTES
-        || chat_id.len().saturating_add(1).saturating_add(ext.len()) > MAX_JOURNAL_FILENAME_BYTES
-        || !chat_id
+fn validated_journal_path(dir: &Path, thread_id: &str, ext: &str) -> Result<PathBuf, JournalError> {
+    if thread_id.is_empty()
+        || thread_id.len() > MAX_JOURNAL_THREAD_ID_BYTES
+        || thread_id.len().saturating_add(1).saturating_add(ext.len()) > MAX_JOURNAL_FILENAME_BYTES
+        || !thread_id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
     {
-        return Err(JournalError::InvalidChatId(chat_id.to_owned()));
+        return Err(JournalError::InvalidThreadId(thread_id.to_owned()));
     }
-    Ok(dir.join(format!("{chat_id}.{ext}")))
+    Ok(dir.join(format!("{thread_id}.{ext}")))
 }
 
-pub fn journal_paths(dir: &Path, chat_id: &str) -> Result<JournalFilePaths, JournalError> {
+pub fn journal_paths(dir: &Path, thread_id: &str) -> Result<JournalFilePaths, JournalError> {
     Ok(JournalFilePaths {
-        events: validated_journal_path(dir, chat_id, "jsonl")?,
-        resume: validated_journal_path(dir, chat_id, "resume")?,
-        tool_policy: validated_journal_path(dir, chat_id, "tool-policy")?,
+        events: validated_journal_path(dir, thread_id, "jsonl")?,
+        resume: validated_journal_path(dir, thread_id, "resume")?,
+        tool_policy: validated_journal_path(dir, thread_id, "tool-policy")?,
     })
 }
 
@@ -850,20 +850,20 @@ mod tests {
     fn appends_are_monotonic_and_replayable() {
         let dir = tempfile::tempdir().unwrap();
         let journal = RunJournal::open(dir.path()).unwrap();
-        assert_eq!(journal.append("chat-1", &text("a")).unwrap(), 1);
-        assert_eq!(journal.append("chat-1", &text("b")).unwrap(), 2);
-        assert_eq!(journal.append("chat-1", &done()).unwrap(), 3);
+        assert_eq!(journal.append("thread-1", &text("a")).unwrap(), 1);
+        assert_eq!(journal.append("thread-1", &text("b")).unwrap(), 2);
+        assert_eq!(journal.append("thread-1", &done()).unwrap(), 3);
 
-        let all = journal.replay("chat-1", 0).unwrap();
+        let all = journal.replay("thread-1", 0).unwrap();
         assert_eq!(all.len(), 3);
-        let after = journal.replay("chat-1", 2).unwrap();
+        let after = journal.replay("thread-1", 2).unwrap();
         assert_eq!(after.len(), 1);
         assert!(matches!(after[0].1, AgentEvent::Done { .. }));
-        assert_eq!(journal.replay("chat-1", 99).unwrap().len(), 3);
+        assert_eq!(journal.replay("thread-1", 99).unwrap().len(), 3);
     }
 
-    fn on_disk(dir: &Path, chat: &str) -> Vec<u64> {
-        read_lines(&dir.join(format!("{chat}.jsonl")))
+    fn on_disk(dir: &Path, thread: &str) -> Vec<u64> {
+        read_lines(&dir.join(format!("{thread}.jsonl")))
             .unwrap()
             .into_iter()
             .map(|(seq, _)| seq)
@@ -874,12 +874,12 @@ mod tests {
     fn an_event_left_waiting_is_written_without_another_append() {
         let dir = tempfile::tempdir().unwrap();
         let journal = RunJournal::open(dir.path()).unwrap();
-        journal.append("chat-1", &text("a")).unwrap();
-        journal.append("chat-1", &done()).unwrap();
-        journal.append("chat-1", &text("usage")).unwrap();
-        assert_eq!(on_disk(dir.path(), "chat-1"), vec![1, 2], "batched still");
+        journal.append("thread-1", &text("a")).unwrap();
+        journal.append("thread-1", &done()).unwrap();
+        journal.append("thread-1", &text("usage")).unwrap();
+        assert_eq!(on_disk(dir.path(), "thread-1"), vec![1, 2], "batched still");
         let deadline = std::time::Instant::now() + IDLE_FLUSH * 5;
-        while on_disk(dir.path(), "chat-1") != vec![1, 2, 3] {
+        while on_disk(dir.path(), "thread-1") != vec![1, 2, 3] {
             assert!(
                 std::time::Instant::now() < deadline,
                 "the waiting event was never written"
@@ -893,26 +893,26 @@ mod tests {
     fn a_failed_write_is_retried_not_left_as_a_gap() {
         let dir = tempfile::tempdir().unwrap();
         let journal = RunJournal::open(dir.path()).unwrap();
-        journal.append("chat-1", &text("a")).unwrap();
-        journal.flush("chat-1");
-        let path = dir.path().join("chat-1.jsonl");
+        journal.append("thread-1", &text("a")).unwrap();
+        journal.flush("thread-1");
+        let path = dir.path().join("thread-1.jsonl");
         let writable = {
             let mut files = journal.lock();
-            let entry = files.get_mut("chat-1").unwrap();
+            let entry = files.get_mut("thread-1").unwrap();
             std::mem::replace(&mut entry.file, File::open(&path).unwrap())
         };
-        assert_eq!(journal.append("chat-1", &text("b")).unwrap(), 2);
+        assert_eq!(journal.append("thread-1", &text("b")).unwrap(), 2);
         assert_eq!(
-            journal.append("chat-1", &done()).unwrap(),
+            journal.append("thread-1", &done()).unwrap(),
             3,
             "kept to retry"
         );
-        journal.flush("chat-1");
-        assert_eq!(on_disk(dir.path(), "chat-1"), vec![1]);
-        journal.lock().get_mut("chat-1").unwrap().file = writable;
-        assert_eq!(journal.append("chat-1", &text("c")).unwrap(), 4);
-        journal.flush("chat-1");
-        assert_eq!(on_disk(dir.path(), "chat-1"), vec![1, 2, 3, 4]);
+        journal.flush("thread-1");
+        assert_eq!(on_disk(dir.path(), "thread-1"), vec![1]);
+        journal.lock().get_mut("thread-1").unwrap().file = writable;
+        assert_eq!(journal.append("thread-1", &text("c")).unwrap(), 4);
+        journal.flush("thread-1");
+        assert_eq!(on_disk(dir.path(), "thread-1"), vec![1, 2, 3, 4]);
     }
 
     #[cfg(unix)]
@@ -920,24 +920,24 @@ mod tests {
     fn a_write_failing_past_the_cap_reports_the_drop() {
         let dir = tempfile::tempdir().unwrap();
         let journal = RunJournal::open(dir.path()).unwrap();
-        journal.append("chat-1", &text("a")).unwrap();
-        journal.flush("chat-1");
-        let path = dir.path().join("chat-1.jsonl");
+        journal.append("thread-1", &text("a")).unwrap();
+        journal.flush("thread-1");
+        let path = dir.path().join("thread-1.jsonl");
         let writable = {
             let mut files = journal.lock();
-            let entry = files.get_mut("chat-1").unwrap();
+            let entry = files.get_mut("thread-1").unwrap();
             std::mem::replace(&mut entry.file, File::open(&path).unwrap())
         };
         let big = "x".repeat(1024 * 1024);
         let mut failed = false;
         for _ in 0..(MAX_PENDING / big.len() + 2) {
-            failed |= journal.append("chat-1", &text(&big)).is_err();
+            failed |= journal.append("thread-1", &text(&big)).is_err();
         }
         assert!(failed, "the drop was not reported");
-        journal.lock().get_mut("chat-1").unwrap().file = writable;
-        let next = journal.append("chat-1", &done()).unwrap();
-        journal.flush("chat-1");
-        assert_eq!(on_disk(dir.path(), "chat-1").last(), Some(&next));
+        journal.lock().get_mut("thread-1").unwrap().file = writable;
+        let next = journal.append("thread-1", &done()).unwrap();
+        journal.flush("thread-1");
+        assert_eq!(on_disk(dir.path(), "thread-1").last(), Some(&next));
     }
 
     #[test]
@@ -945,10 +945,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         {
             let journal = RunJournal::open(dir.path()).unwrap();
-            journal.append("chat-1", &text("a")).unwrap();
+            journal.append("thread-1", &text("a")).unwrap();
         }
         let journal = RunJournal::open(dir.path()).unwrap();
-        assert_eq!(journal.append("chat-1", &text("b")).unwrap(), 2);
+        assert_eq!(journal.append("thread-1", &text("b")).unwrap(), 2);
     }
 
     #[test]
@@ -967,34 +967,34 @@ mod tests {
     fn resume_ledger_counts_on_and_expires() {
         let dir = tempfile::tempdir().unwrap();
         let journal = RunJournal::open(dir.path()).unwrap();
-        assert_eq!(journal.resume_attempts("chat-1", 0), 0);
-        assert_eq!(journal.note_resume_attempt("chat-1", 1_000, 0), 1);
-        assert_eq!(journal.note_resume_attempt("chat-1", 2_000, 0), 2);
-        assert_eq!(journal.resume_attempts("chat-1", 2_000), 2);
-        assert_eq!(journal.resume_attempts("chat-1", 2_001), 0);
-        assert_eq!(journal.note_resume_attempt("chat-1", 9_000, 5_000), 1);
-        journal.clear_resume_attempts("chat-1");
-        assert_eq!(journal.resume_attempts("chat-1", 0), 0);
-        std::fs::write(dir.path().join("chat-2.resume"), "3").unwrap();
-        assert_eq!(journal.resume_attempts("chat-2", i64::MAX), 3);
+        assert_eq!(journal.resume_attempts("thread-1", 0), 0);
+        assert_eq!(journal.note_resume_attempt("thread-1", 1_000, 0), 1);
+        assert_eq!(journal.note_resume_attempt("thread-1", 2_000, 0), 2);
+        assert_eq!(journal.resume_attempts("thread-1", 2_000), 2);
+        assert_eq!(journal.resume_attempts("thread-1", 2_001), 0);
+        assert_eq!(journal.note_resume_attempt("thread-1", 9_000, 5_000), 1);
+        journal.clear_resume_attempts("thread-1");
+        assert_eq!(journal.resume_attempts("thread-1", 0), 0);
+        std::fs::write(dir.path().join("thread-2.resume"), "3").unwrap();
+        assert_eq!(journal.resume_attempts("thread-2", i64::MAX), 3);
     }
 
     #[test]
     fn shutdown_markers_list_and_clear() {
         let dir = tempfile::tempdir().unwrap();
         let journal = RunJournal::open(dir.path()).unwrap();
-        journal.append("chat-b", &done()).unwrap();
-        journal.note_shutdown_interrupt("chat-b", 42);
-        journal.note_shutdown_interrupt("chat-a", 7);
+        journal.append("thread-b", &done()).unwrap();
+        journal.note_shutdown_interrupt("thread-b", 42);
+        journal.note_shutdown_interrupt("thread-a", 7);
         assert_eq!(
             journal.shutdown_interrupts().unwrap(),
-            vec![("chat-a".to_string(), 7), ("chat-b".to_string(), 42)]
+            vec![("thread-a".to_string(), 7), ("thread-b".to_string(), 42)]
         );
         assert!(journal.stale_sessions().unwrap().is_empty());
-        journal.clear_shutdown_interrupt("chat-a");
+        journal.clear_shutdown_interrupt("thread-a");
         assert_eq!(
             journal.shutdown_interrupts().unwrap(),
-            vec![("chat-b".to_string(), 42)]
+            vec![("thread-b".to_string(), 42)]
         );
     }
 
@@ -1003,18 +1003,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         {
             let journal = RunJournal::open(dir.path()).unwrap();
-            journal.append("chat-1", &text("a")).unwrap();
+            journal.append("thread-1", &text("a")).unwrap();
         }
-        let path = dir.path().join("chat-1.jsonl");
+        let path = dir.path().join("thread-1.jsonl");
         let mut f = OpenOptions::new().append(true).open(&path).unwrap();
         f.write_all(b"{\"seq\":2,\"event\":{\"type\":\"textD")
             .unwrap();
         drop(f);
 
         let journal = RunJournal::open(dir.path()).unwrap();
-        assert_eq!(journal.replay("chat-1", 0).unwrap().len(), 1);
-        assert_eq!(journal.append("chat-1", &text("b")).unwrap(), 2);
-        let all = journal.replay("chat-1", 0).unwrap();
+        assert_eq!(journal.replay("thread-1", 0).unwrap().len(), 1);
+        assert_eq!(journal.append("thread-1", &text("b")).unwrap(), 2);
+        let all = journal.replay("thread-1", 0).unwrap();
         assert_eq!(all.len(), 2);
         assert_eq!(all[1].0, 2);
     }
@@ -1155,7 +1155,7 @@ mod tests {
     #[test]
     fn append_after_multi_chunk_torn_tail_isolates_it() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("chat-1.jsonl");
+        let path = dir.path().join("thread-1.jsonl");
         let big = line(7, text(&"y".repeat(3 * TAIL_CHUNK)));
         std::fs::write(
             &path,
@@ -1163,25 +1163,25 @@ mod tests {
         )
         .unwrap();
         let journal = RunJournal::open(dir.path()).unwrap();
-        assert_eq!(journal.append("chat-1", &text("b")).unwrap(), 7);
+        assert_eq!(journal.append("thread-1", &text("b")).unwrap(), 7);
         assert!(matches!(
-            journal.last_event("chat-1").unwrap(),
+            journal.last_event("thread-1").unwrap(),
             Some((7, AgentEvent::TextDelta { .. }))
         ));
-        assert_eq!(journal.replay("chat-1", 0).unwrap().len(), 2);
+        assert_eq!(journal.replay("thread-1", 0).unwrap().len(), 2);
     }
 
     #[test]
     fn non_utf8_tail_line_is_skipped_as_malformed() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("chat-1.jsonl");
+        let path = dir.path().join("thread-1.jsonl");
         let mut bytes = format!("{}\n", line(1, done())).into_bytes();
         bytes
             .extend_from_slice(b"{\"seq\":2,\"event\":{\"type\":\"textDelta\",\"text\":\"\xE2\x82");
         std::fs::write(&path, bytes).unwrap();
         let journal = RunJournal::open(dir.path()).unwrap();
         assert!(matches!(
-            journal.last_event("chat-1").unwrap(),
+            journal.last_event("thread-1").unwrap(),
             Some((1, AgentEvent::Done { .. }))
         ));
         assert!(journal.stale_sessions().unwrap().is_empty());
@@ -1197,50 +1197,50 @@ mod tests {
             assert!(
                 matches!(
                     journal.record_tool_output_decision(bad, "ek-1", ToolOutputDecision::Allowed),
-                    Err(JournalError::InvalidChatId(_))
+                    Err(JournalError::InvalidThreadId(_))
                 ),
                 "policy write must reject invalid id: {bad:?}"
             );
             assert!(
                 matches!(
                     journal.tool_output_decision(bad, "ek-1"),
-                    Err(JournalError::InvalidChatId(_))
+                    Err(JournalError::InvalidThreadId(_))
                 ),
                 "policy read must reject invalid id: {bad:?}"
             );
             assert!(
                 matches!(
                     journal.append(bad, &text("x")),
-                    Err(JournalError::InvalidChatId(_))
+                    Err(JournalError::InvalidThreadId(_))
                 ),
                 "append must reject invalid id: {bad:?}"
             );
             assert!(
-                matches!(journal_paths(&dir, bad), Err(JournalError::InvalidChatId(_))),
+                matches!(journal_paths(&dir, bad), Err(JournalError::InvalidThreadId(_))),
                 "journal_paths must reject invalid id: {bad:?}"
             );
         }
-        let max_valid_id = "a".repeat(MAX_JOURNAL_CHAT_ID_BYTES);
+        let max_valid_id = "a".repeat(MAX_JOURNAL_THREAD_ID_BYTES);
         let max_files = journal_paths(&dir, &max_valid_id).unwrap();
         assert_eq!(
             max_files.tool_policy.file_name().unwrap().len(),
             MAX_JOURNAL_FILENAME_BYTES
         );
         for overlong in [
-            "a".repeat(MAX_JOURNAL_CHAT_ID_BYTES + 1),
+            "a".repeat(MAX_JOURNAL_THREAD_ID_BYTES + 1),
             "a".repeat(245),
         ] {
             assert!(matches!(
                 journal.append(&overlong, &text("x")),
-                Err(JournalError::InvalidChatId(_))
+                Err(JournalError::InvalidThreadId(_))
             ));
             assert!(matches!(
                 journal.record_tool_output_decision(&overlong, "ek-1", ToolOutputDecision::Allowed),
-                Err(JournalError::InvalidChatId(_))
+                Err(JournalError::InvalidThreadId(_))
             ));
             assert!(matches!(
                 journal_paths(&dir, &overlong),
-                Err(JournalError::InvalidChatId(_))
+                Err(JournalError::InvalidThreadId(_))
             ));
         }
         assert!(
@@ -1248,13 +1248,13 @@ mod tests {
             "no file may be created outside the journals directory"
         );
 
-        journal.record_tool_output_decisions("chat-ok", &[]).unwrap();
-        let files = journal_paths(&dir, "chat-ok").unwrap();
+        journal.record_tool_output_decisions("thread-ok", &[]).unwrap();
+        let files = journal_paths(&dir, "thread-ok").unwrap();
         assert!(!files.tool_policy.exists());
 
         journal
             .record_tool_output_decisions(
-                "chat-ok",
+                "thread-ok",
                 &[
                     ("ek-1", ToolOutputDecision::Allowed),
                     ("ek-2", ToolOutputDecision::Suppressed),
@@ -1267,11 +1267,11 @@ mod tests {
             Some("tool-policy")
         );
         assert_eq!(
-            journal.tool_output_decision("chat-ok", "ek-1").unwrap(),
+            journal.tool_output_decision("thread-ok", "ek-1").unwrap(),
             Some(ToolOutputDecision::Allowed)
         );
         assert_eq!(
-            journal.tool_output_decision("chat-ok", "ek-2").unwrap(),
+            journal.tool_output_decision("thread-ok", "ek-2").unwrap(),
             Some(ToolOutputDecision::Suppressed)
         );
         assert!(

@@ -52,7 +52,7 @@ fn settle(app: &mut TestApp) {
 }
 
 fn setup_streaming_reply() -> TestApp {
-    let app = TestApp::new(|runtime| ScriptHost::new(runtime, ui_dir().join("chat_fixture.luau")));
+    let app = TestApp::new(|runtime| ScriptHost::new(runtime, ui_dir().join("thread_fixture.luau")));
     app.ui.scene.borrow_mut().resize(900., 700.);
     app.frames(2);
     assert!(app.host.run_command("go_s2"));
@@ -66,7 +66,7 @@ fn setup_streaming_reply() -> TestApp {
 
 fn push_draft(app: &mut TestApp, text: &str) {
     let words = Value::from(text);
-    app.host.shared("chat.draft", Value::Nil).set(Value::record([
+    app.host.shared("thread.draft", Value::Nil).set(Value::record([
         ("id", Value::from("live")),
         ("text", words.clone()),
         ("part", Value::from("t")),
@@ -88,11 +88,11 @@ fn check_no_replay(label: &str, before: &[(String, Color)], after: &[(String, Co
 #[test]
 fn probe_01_list_with_file_link() {
     let mut app = setup_streaming_reply();
-    push_draft(&mut app, "- Check [chat.rs](apps/zgx/src/chat.rs) first");
+    push_draft(&mut app, "- Check [thread.rs](apps/zgx/src/thread.rs) first");
     settle(&mut app);
     let before = pieces(&mut app, "Check ");
 
-    push_draft(&mut app, "- Check [chat.rs](apps/zgx/src/chat.rs) first\n- Then plain item two");
+    push_draft(&mut app, "- Check [thread.rs](apps/zgx/src/thread.rs) first\n- Then plain item two");
     let after = pieces(&mut app, "Check ");
     check_no_replay("list item 1 with file link when item 2 arrives", &before, &after, "Check");
 }
@@ -100,11 +100,11 @@ fn probe_01_list_with_file_link() {
 #[test]
 fn probe_02_paragraph_with_link_then_next_paragraph() {
     let mut app = setup_streaming_reply();
-    push_draft(&mut app, "See [chat.rs](apps/zgx/src/chat.rs) for details");
+    push_draft(&mut app, "See [thread.rs](apps/zgx/src/thread.rs) for details");
     settle(&mut app);
     let before = pieces(&mut app, "for details");
 
-    push_draft(&mut app, "See [chat.rs](apps/zgx/src/chat.rs) for details.\n\nSecond paragraph starts here.");
+    push_draft(&mut app, "See [thread.rs](apps/zgx/src/thread.rs) for details.\n\nSecond paragraph starts here.");
     let after = pieces(&mut app, "for details");
     check_no_replay("p1 with file link when p2 starts", &before, &after, "See");
 }
@@ -112,12 +112,12 @@ fn probe_02_paragraph_with_link_then_next_paragraph() {
 #[test]
 fn probe_03_table_with_link_rows_and_next_paragraph() {
     let mut app = setup_streaming_reply();
-    push_draft(&mut app, "| File | Role |\n|---|---|\n| [chat.rs](apps/zgx/src/chat.rs) | host |");
+    push_draft(&mut app, "| File | Role |\n|---|---|\n| [thread.rs](apps/zgx/src/thread.rs) | host |");
     settle(&mut app);
     let h_before = pieces(&mut app, "File");
     let r1_before = pieces(&mut app, "host");
 
-    push_draft(&mut app, "| File | Role |\n|---|---|\n| [chat.rs](apps/zgx/src/chat.rs) | host |\n| plain.rs | helper |");
+    push_draft(&mut app, "| File | Role |\n|---|---|\n| [thread.rs](apps/zgx/src/thread.rs) | host |\n| plain.rs | helper |");
     let h_after = pieces(&mut app, "File");
     let r1_after = pieces(&mut app, "host");
     check_no_replay("table header when row2 arrives", &h_before, &h_after, "File");
@@ -125,7 +125,7 @@ fn probe_03_table_with_link_rows_and_next_paragraph() {
 
     settle(&mut app);
     let r2_before = pieces(&mut app, "helper");
-    push_draft(&mut app, "| File | Role |\n|---|---|\n| [chat.rs](apps/zgx/src/chat.rs) | host |\n| plain.rs | helper |\n\nAfter the table.");
+    push_draft(&mut app, "| File | Role |\n|---|---|\n| [thread.rs](apps/zgx/src/thread.rs) | host |\n| plain.rs | helper |\n\nAfter the table.");
     let r2_after = pieces(&mut app, "helper");
     check_no_replay("table row2 when next paragraph starts", &r2_before, &r2_after, "helper");
 }
@@ -275,11 +275,11 @@ fn probe_11_paragraph_interrupted_by_fence_or_list() {
 #[test]
 fn probe_12_quote_with_file_link_and_second_paragraph() {
     let mut app = setup_streaming_reply();
-    push_draft(&mut app, "> See [chat.rs](apps/zgx/src/chat.rs) first");
+    push_draft(&mut app, "> See [thread.rs](apps/zgx/src/thread.rs) first");
     settle(&mut app);
     let before = pieces(&mut app, "See ");
 
-    push_draft(&mut app, "> See [chat.rs](apps/zgx/src/chat.rs) first\n>\n> Second quote paragraph.");
+    push_draft(&mut app, "> See [thread.rs](apps/zgx/src/thread.rs) first\n>\n> Second quote paragraph.");
     let after = pieces(&mut app, "See ");
     check_no_replay("quote p1 with file link when quote p2 arrives", &before, &after, "See");
 }
@@ -287,17 +287,17 @@ fn probe_12_quote_with_file_link_and_second_paragraph() {
 #[test]
 fn probe_13_table_cell_with_file_link_when_row2_arrives() {
     let mut app = setup_streaming_reply();
-    push_draft(&mut app, "| File | Role |\n|---|---|\n| See [chat.rs](apps/zgx/src/chat.rs) here | host |");
+    push_draft(&mut app, "| File | Role |\n|---|---|\n| See [thread.rs](apps/zgx/src/thread.rs) here | host |");
     settle(&mut app);
     let cell_before = pieces(&mut app, "See ");
 
-    push_draft(&mut app, "| File | Role |\n|---|---|\n| See [chat.rs](apps/zgx/src/chat.rs) here | host |\n| plain.rs | helper |");
+    push_draft(&mut app, "| File | Role |\n|---|---|\n| See [thread.rs](apps/zgx/src/thread.rs) here | host |\n| plain.rs | helper |");
     let cell_after = pieces(&mut app, "See ");
     check_no_replay("table cell with file link when row2 arrives", &cell_before, &cell_after, "See");
 
     settle(&mut app);
     let cell_before2 = pieces(&mut app, "See ");
-    push_draft(&mut app, "| File | Role |\n|---|---|\n| See [chat.rs](apps/zgx/src/chat.rs) here | host |\n| plain.rs | helper |\n\nNext paragraph.");
+    push_draft(&mut app, "| File | Role |\n|---|---|\n| See [thread.rs](apps/zgx/src/thread.rs) here | host |\n| plain.rs | helper |\n\nNext paragraph.");
     let cell_after2 = pieces(&mut app, "See ");
     check_no_replay("table cell with file link when next paragraph arrives", &cell_before2, &cell_after2, "See");
 }
@@ -325,12 +325,12 @@ fn probe_14_pending_link_in_list_and_paragraph() {
 #[test]
 fn probe_15_code_block_after_link_in_list() {
     let mut app = setup_streaming_reply();
-    push_draft(&mut app, "- See [chat.rs](apps/zgx/src/chat.rs) first\n\n  ```rust\n  fn demo() {}\n  ```");
+    push_draft(&mut app, "- See [thread.rs](apps/zgx/src/thread.rs) first\n\n  ```rust\n  fn demo() {}\n  ```");
     settle(&mut app);
     let p_before = pieces(&mut app, "See ");
     let c_before = pieces(&mut app, "demo");
 
-    push_draft(&mut app, "- See [chat.rs](apps/zgx/src/chat.rs) first\n\n  ```rust\n  fn demo() {}\n  ```\n\n- Second item");
+    push_draft(&mut app, "- See [thread.rs](apps/zgx/src/thread.rs) first\n\n  ```rust\n  fn demo() {}\n  ```\n\n- Second item");
     let p_after = pieces(&mut app, "See ");
     let c_after = pieces(&mut app, "demo");
     check_no_replay("list item 1 link paragraph when item 2 arrives", &p_before, &p_after, "See");
@@ -340,11 +340,11 @@ fn probe_15_code_block_after_link_in_list() {
 #[test]
 fn probe_16_heading_with_file_link_then_paragraph() {
     let mut app = setup_streaming_reply();
-    push_draft(&mut app, "## Changes in [chat.rs](apps/zgx/src/chat.rs)");
+    push_draft(&mut app, "## Changes in [thread.rs](apps/zgx/src/thread.rs)");
     settle(&mut app);
     let h_before = pieces(&mut app, "Changes in");
 
-    push_draft(&mut app, "## Changes in [chat.rs](apps/zgx/src/chat.rs)!\n\nHere is what changed.");
+    push_draft(&mut app, "## Changes in [thread.rs](apps/zgx/src/thread.rs)!\n\nHere is what changed.");
     let h_after = pieces(&mut app, "Changes in");
     check_no_replay("heading with file link when paragraph arrives", &h_before, &h_after, "Changes in");
 }
@@ -404,7 +404,7 @@ fn probe_18_boost_drop_backwards_alpha() {
 
 #[test]
 fn probe_19_plain_streaming_reply_non_windowed_with_file_link() {
-    let app = TestApp::new(|runtime| ScriptHost::new(runtime, ui_dir().join("chat_fixture.luau")));
+    let app = TestApp::new(|runtime| ScriptHost::new(runtime, ui_dir().join("thread_fixture.luau")));
     app.ui.scene.borrow_mut().resize(900., 700.);
     app.frames(2);
     assert!(app.host.run_command("go_s2"));
@@ -416,18 +416,18 @@ fn probe_19_plain_streaming_reply_non_windowed_with_file_link() {
 
     let mut app = app;
     let set_text = |app: &mut TestApp, text: &str| {
-        app.host.shared("chat.draft", Value::Nil).set(Value::record([
+        app.host.shared("thread.draft", Value::Nil).set(Value::record([
             ("id", Value::from("live")),
             ("text", Value::from(text)),
         ]));
         app.frames(2);
         assert_eq!(app.error(), None);
     };
-    set_text(&mut app, "Check [chat.rs](apps/zgx/src/chat.rs) first");
+    set_text(&mut app, "Check [thread.rs](apps/zgx/src/thread.rs) first");
     settle(&mut app);
     let before = pieces(&mut app, "Check ");
 
-    set_text(&mut app, "Check [chat.rs](apps/zgx/src/chat.rs) first.\n\nSecond paragraph.");
+    set_text(&mut app, "Check [thread.rs](apps/zgx/src/thread.rs) first.\n\nSecond paragraph.");
     let after = pieces(&mut app, "Check ");
     check_no_replay("non-windowed reply p1 with file link when p2 arrives", &before, &after, "Check");
 }
@@ -450,11 +450,11 @@ fn probe_20_table_inside_quote_with_sibling_paragraphs() {
 #[test]
 fn probe_21_paragraph_with_file_link_in_block1_then_block2_streams_and_catalog_changes() {
     let mut app = setup_streaming_reply();
-    push_draft(&mut app, "First [chat.rs](apps/zgx/src/chat.rs) paragraph.\n\nSecond plain paragraph.");
+    push_draft(&mut app, "First [thread.rs](apps/zgx/src/thread.rs) paragraph.\n\nSecond plain paragraph.");
     settle(&mut app);
     let p1_before = pieces(&mut app, "First ");
 
-    push_draft(&mut app, "First [chat.rs](apps/zgx/src/chat.rs) paragraph.\n\nSecond plain paragraph.\n\n[ref]: https://example.com\n\nThird paragraph.");
+    push_draft(&mut app, "First [thread.rs](apps/zgx/src/thread.rs) paragraph.\n\nSecond plain paragraph.\n\n[ref]: https://example.com\n\nThird paragraph.");
     let p1_after = pieces(&mut app, "First ");
     check_no_replay("p1 with file link when whole reparse happens at block 3", &p1_before, &p1_after, "First");
 }

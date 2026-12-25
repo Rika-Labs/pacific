@@ -19,8 +19,8 @@ final class PushNotifications: NSObject, UNUserNotificationCenterDelegate {
 
     private weak var app: AppModel?
     private var token: String?
-    private var pendingChat: String?
-    var openChat: ((String) -> Bool)?
+    private var pendingThread: String?
+    var openThread: ((String) -> Bool)?
 
     private let defaults = UserDefaults.standard
     private static let enabledKey = "notifications.enabled"
@@ -139,22 +139,22 @@ final class PushNotifications: NSObject, UNUserNotificationCenterDelegate {
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        let chatId = response.notification.request.content.userInfo["chatId"] as? String
+        let threadId = response.notification.request.content.userInfo["chatId"] as? String
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
-                if let chatId { self.open(chatId) }
+                if let threadId { self.open(threadId) }
             }
             completionHandler()
         }
     }
 
-    func open(_ chatId: String) {
-        if openChat?(chatId) != true { pendingChat = chatId }
+    func open(_ threadId: String) {
+        if openThread?(threadId) != true { pendingThread = threadId }
     }
 
     func shellReady() {
-        guard let chat = pendingChat else { return }
-        pendingChat = nil
-        _ = openChat?(chat)
+        guard let thread = pendingThread else { return }
+        pendingThread = nil
+        _ = openThread?(thread)
     }
 }

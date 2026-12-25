@@ -5,13 +5,13 @@ use pacific_engine::{EngineCore, HarnessRegistry};
 use pacific_harness::{
     AcpHarness, ClaudeHarness, CodexHarness, CursorHarness, Harness, OpencodeHarness,
 };
-use pacific_proto::{AgentEvent, ChatConfig, RunRequest, SandboxLevel, SessionStatus};
+use pacific_proto::{AgentEvent, ThreadConfig, RunRequest, SandboxLevel, SessionStatus};
 
-const CHAT: &str = "survival";
+const THREAD: &str = "survival";
 
 fn processes(core: &EngineCore) -> usize {
     core.sessions
-        .subscribe(CHAT, 0)
+        .subscribe(THREAD, 0)
         .map(|(events, _)| {
             events
                 .iter()
@@ -23,7 +23,7 @@ fn processes(core: &EngineCore) -> usize {
 
 fn completed_turns(core: &EngineCore) -> usize {
     core.sessions
-        .subscribe(CHAT, 0)
+        .subscribe(THREAD, 0)
         .map(|(events, _)| {
             events
                 .iter()
@@ -42,12 +42,12 @@ fn completed_turns(core: &EngineCore) -> usize {
 }
 
 fn status(core: &EngineCore) -> Option<SessionStatus> {
-    core.sessions.session_status(CHAT).map(|s| s.status)
+    core.sessions.session_status(THREAD).map(|s| s.status)
 }
 
 fn journal(core: &EngineCore) -> Vec<AgentEvent> {
     core.sessions
-        .subscribe(CHAT, 0)
+        .subscribe(THREAD, 0)
         .map(|(events, _)| {
             events
                 .into_iter()
@@ -136,12 +136,12 @@ async fn agent_process_survives_sends_and_cancel() {
         .create_space("space", &core.device_id, &cwd, None, false)
         .unwrap();
     core.workspace
-        .create_chat(CHAT, Some("space"), None, None, None)
+        .create_thread(THREAD, Some("space"), None, None, None)
         .unwrap();
     core.workspace
-        .set_chat_config(
-            CHAT,
-            &ChatConfig {
+        .set_thread_config(
+            THREAD,
+            &ThreadConfig {
                 harness: id,
                 model: model.clone(),
                 reasoning: None,
@@ -174,7 +174,7 @@ async fn agent_process_survives_sends_and_cancel() {
     let opening = background.unwrap_or("This is an automated test. Reply only READY.");
     core.doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Run {
                 request: run(opening, &model, id, &cwd),
                 message_id: "m-1".into(),
@@ -194,7 +194,7 @@ async fn agent_process_survives_sends_and_cancel() {
             &core,
             120,
             || {
-                core.sessions.subscribe(CHAT, 0).is_ok_and(|(events, _)| {
+                core.sessions.subscribe(THREAD, 0).is_ok_and(|(events, _)| {
                     events
                         .iter()
                         .any(|e| matches!(e.event, AgentEvent::Subagent { .. }))
@@ -234,7 +234,7 @@ async fn agent_process_survives_sends_and_cancel() {
     )]);
     core.doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Run {
                 request: follow_up,
                 message_id: "m-2".into(),
@@ -253,14 +253,14 @@ async fn agent_process_survives_sends_and_cancel() {
 
     let pings = |core: &EngineCore| {
         core.sessions
-            .session_status(CHAT)
+            .session_status(THREAD)
             .and_then(|s| s.last_completed_turn)
     };
     let before_pings = pings(&core);
     let before_done = completed_turns(&core);
     core.doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Run {
                 request: run(
                     "Write a 600-word essay about rivers. Do not use tools.",
@@ -277,7 +277,7 @@ async fn agent_process_survives_sends_and_cancel() {
         240,
         || {
             status(&core) == Some(SessionStatus::Working)
-                && core.sessions.subscribe(CHAT, 0).is_ok_and(|(events, _)| {
+                && core.sessions.subscribe(THREAD, 0).is_ok_and(|(events, _)| {
                     events
                         .iter()
                         .rev()
@@ -292,7 +292,7 @@ async fn agent_process_survives_sends_and_cancel() {
     .await;
     core.sessions
         .dispatch(
-            CHAT,
+            THREAD,
             id,
             run(
                 "Stop the essay now. Run this exact shell command in the FOREGROUND and wait for it: sleep 12 && printf ok > steer-done . Then reply only STEERED.",
@@ -341,7 +341,7 @@ async fn agent_process_survives_sends_and_cancel() {
         let before = completed_turns(&core);
         core.doc_host
             .queue_command(
-                CHAT,
+                THREAD,
                 SessionCommandPayload::Run {
                     request: run(
                         "Do not use tools. Reply only SWITCHED.",
@@ -411,11 +411,11 @@ async fn resume_after_killed_background_work_is_not_done_early() {
         .create_space("space", &core.device_id, &cwd, None, false)
         .unwrap();
     core.workspace
-        .create_chat(CHAT, Some("space"), None, None, None)
+        .create_thread(THREAD, Some("space"), None, None, None)
         .unwrap();
     core.doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Run {
                 request: run(
                     if id == pacific_proto::HarnessId::Codex {
@@ -448,7 +448,7 @@ async fn resume_after_killed_background_work_is_not_done_early() {
         &core,
         120,
         || {
-            core.sessions.subscribe(CHAT, 0).is_ok_and(|(events, _)| {
+            core.sessions.subscribe(THREAD, 0).is_ok_and(|(events, _)| {
                 events
                     .iter()
                     .any(|e| matches!(e.event, AgentEvent::Subagent { .. }))
@@ -464,18 +464,18 @@ async fn resume_after_killed_background_work_is_not_done_early() {
     let core = assemble();
     let pings = |core: &EngineCore| {
         core.sessions
-            .session_status(CHAT)
+            .session_status(THREAD)
             .and_then(|s| s.last_completed_turn)
     };
     let before_pings = pings(&core);
     let before_events = core
         .sessions
-        .subscribe(CHAT, 0)
+        .subscribe(THREAD, 0)
         .map(|(events, _)| events.len())
         .unwrap_or(0);
     core.doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Run {
                 request: run("Do not use tools. Reply only PONG.", &model, id, &cwd),
                 message_id: "m-2".into(),
@@ -483,7 +483,7 @@ async fn resume_after_killed_background_work_is_not_done_early() {
         )
         .unwrap();
     let replied = |core: &EngineCore| {
-        core.sessions.subscribe(CHAT, 0).is_ok_and(|(events, _)| {
+        core.sessions.subscribe(THREAD, 0).is_ok_and(|(events, _)| {
             events
                 .iter()
                 .skip(before_events)
@@ -569,7 +569,7 @@ async fn stop_tears_down_all_agent_work() {
         .create_space("space", &core.device_id, &cwd, None, false)
         .unwrap();
     core.workspace
-        .create_chat(CHAT, Some("space"), None, None, None)
+        .create_thread(THREAD, Some("space"), None, None, None)
         .unwrap();
     let opening = if id == pacific_proto::HarnessId::Codex {
         "This is an automated test in a disposable directory. Do exactly two things, then end your turn without waiting: \
@@ -585,7 +585,7 @@ async fn stop_tears_down_all_agent_work() {
     };
     core.doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Run {
                 request: run(opening, &model, id, &cwd),
                 message_id: "m-1".into(),
@@ -615,7 +615,7 @@ async fn stop_tears_down_all_agent_work() {
 
     core.doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Run {
                 request: run(
                     "Run this exact shell command in the FOREGROUND (not in the background) and wait for it to finish: python3 -c 'import time; time.sleep(193)' . Then reply FINISHED.",
@@ -635,7 +635,7 @@ async fn stop_tears_down_all_agent_work() {
     )
     .await;
     core.doc_host
-        .queue_command(CHAT, SessionCommandPayload::Interrupt {})
+        .queue_command(THREAD, SessionCommandPayload::Interrupt {})
         .unwrap();
     wait(
         &core,
@@ -656,7 +656,7 @@ async fn stop_tears_down_all_agent_work() {
     let before = completed_turns(&core);
     core.doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Run {
                 request: run("Do not use tools. Reply only PONG.", &model, id, &cwd),
                 message_id: "m-3".into(),
@@ -695,11 +695,11 @@ async fn idle_reaper_spares_a_background_shell_until_it_wakes_the_agent() {
         .create_space("space", &core.device_id, &cwd, None, false)
         .unwrap();
     core.workspace
-        .create_chat(CHAT, Some("space"), None, None, None)
+        .create_thread(THREAD, Some("space"), None, None, None)
         .unwrap();
     core.doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Run {
                 request: run(
                     "This is an automated test in a disposable directory. Do exactly one thing, then end your turn at once without waiting for it: \
@@ -721,7 +721,7 @@ async fn idle_reaper_spares_a_background_shell_until_it_wakes_the_agent() {
     )
     .await;
     assert!(
-        core.sessions.holds_background_work(CHAT),
+        core.sessions.holds_background_work(THREAD),
         "the agent never launched the background shell: {:#?}",
         journal(&core)
     );
@@ -743,7 +743,7 @@ async fn idle_reaper_spares_a_background_shell_until_it_wakes_the_agent() {
     .await;
     assert_eq!(processes(&core), 1, "the reaper restarted the agent");
     assert!(
-        core.sessions.live_run_steerable(CHAT),
+        core.sessions.live_run_steerable(THREAD),
         "the woken session is still live"
     );
     println!("claude: the completion woke the same process");

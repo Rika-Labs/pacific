@@ -145,13 +145,14 @@ fn a_wake_shows_nothing_and_its_reply_reads_on() {
     let mut w = worker(390.0);
     let item = |title: &str, status| pacific_proto::WakeItem {
         task_id: "t".into(),
-        chat_id: format!("chat-{title}"),
+        thread_id: format!("thread-{title}"),
         device_id: "mac".into(),
         title: title.into(),
         harness: pacific_proto::HarnessId::Codex,
         status,
     };
     let notice = pacific_proto::WakeNotice {
+        opening: false,
         kind: pacific_proto::WakeKind::Results,
         tasks: vec![
             item("Audit the parser", pacific_proto::DelegatedStatus::Completed),
@@ -175,6 +176,90 @@ fn a_wake_shows_nothing_and_its_reply_reads_on() {
 }
 
 #[test]
+fn a_spaces_opening_note_shows_nothing_and_its_reply_reads_as_a_message() {
+    let mut w = worker(390.0);
+    let text = pacific_proto::delegation::opening_message(Some("Importer"), None, Some("Ship it"));
+    w.input = debug_input(
+        vec![
+            DebugEntry { id: "u".into(), user: true, text, streaming: false },
+            DebugEntry { id: "a".into(), user: false, text: "Hello, I can help you ship it.".into(), streaming: false },
+        ],
+        false,
+    );
+    let frame = w.pass();
+    assert_eq!(frame.row_count(), 1);
+    assert!(frame.display(0).unwrap().text.contains("Hello, I can help you ship it."));
+}
+
+#[test]
+fn a_spaces_thoughts_and_tools_are_hidden_and_only_replies_show() {
+    let mut parts = vec![MessagePart::Reasoning { id: "note0".into(), text: "Let me look.".into() }];
+    let call = |tool: &str| pacific_proto::ToolCall::Mcp { server: "pacific".into(), tool: tool.into(), input: None };
+    pacific_doc::fold_event_into_parts(&mut parts, &pacific_proto::AgentEvent::ToolCall { id: "x".into(), call: pacific_proto::ToolCall::Exec { command: "ls".into() } });
+    pacific_doc::fold_event_into_parts(&mut parts, &pacific_proto::AgentEvent::ToolCall { id: "k".into(), call: call("reply") });
+    parts.push(MessagePart::Text { id: "reply:1".into(), text: "It shipped.".into() });
+    let entry = |parts, is_space| TranscriptInput {
+        entries: vec![Arc::new(SessionMessageEntry {
+            id: "a".into(),
+            role: MessageRole::Assistant,
+            parts,
+            created_at: 0,
+            device_id: String::new(),
+            status: Some(MessageStatus::Complete),
+            continuation_of: None,
+            duration_ms: None,
+            reactions: Vec::new(),
+        })],
+        is_space,
+        ..Default::default()
+    };
+    let mut w = worker(390.0);
+    w.input = TranscriptInput {
+        working: true,
+        streaming: true,
+        ..entry(parts.clone(), true)
+    };
+    let frame = w.pass();
+    assert_eq!(frame.row_count(), 1, "spaces never emit a Working/Thinking row");
+    assert_eq!(frame.placement(0).unwrap().kind, RowKind::Markdown);
+    assert_eq!(frame.display(0).unwrap().text.trim(), "It shipped.");
+
+    // User messages in Spaces render emoji reactions directly below the bubble.
+    w.input = TranscriptInput {
+        entries: vec![Arc::new(SessionMessageEntry {
+            id: "u1".into(),
+            role: MessageRole::User,
+            parts: vec![MessagePart::Text { id: "t0".into(), text: "Nice!".into() }],
+            created_at: 0,
+            device_id: String::new(),
+            status: None,
+            continuation_of: None,
+            duration_ms: None,
+            reactions: vec!["🙌".into(), "🔥".into()],
+        })],
+        working: true,
+        is_space: true,
+        ..Default::default()
+    };
+    let reacted = w.pass();
+    assert_eq!(reacted.row_count(), 1);
+    let user_text = &reacted.display(0).unwrap().text;
+    assert!(user_text.contains("Nice!") && user_text.contains("🙌") && user_text.contains("🔥"), "{user_text}");
+
+    // Ordinary threads still show their folded thoughts/tools.
+    w.input = entry(parts, false);
+    let normal = w.pass();
+    assert_eq!(normal.row_count(), 2);
+    assert_ne!(normal.placement(0).unwrap().kind, RowKind::Markdown);
+    assert_eq!(normal.placement(1).unwrap().kind, RowKind::Markdown);
+
+    let mut quiet = vec![MessagePart::Reasoning { id: "note0".into(), text: "Nothing to report.".into() }];
+    pacific_doc::fold_event_into_parts(&mut quiet, &pacific_proto::AgentEvent::ToolCall { id: "k".into(), call: call("stay_silent") });
+    w.input = entry(quiet, true);
+    assert_eq!(w.pass().row_count(), 0);
+}
+
+#[test]
 fn messages_the_agent_sent_show_as_one_line_naming_the_recipient() {
     let tool = |id: &str, name: &str, input: serde_json::Value| MessagePart::Tool {
         id: id.into(),
@@ -195,7 +280,7 @@ fn messages_the_agent_sent_show_as_one_line_naming_the_recipient() {
         output_truncated: false,
         output_lines: None,
         review: None,
-        chats: Vec::new(),
+        threads: Vec::new(),
         privacy_suppressed: false,
         execution_key: None,
     };
@@ -205,7 +290,7 @@ fn messages_the_agent_sent_show_as_one_line_naming_the_recipient() {
             id: "a".into(),
             role: MessageRole::Assistant,
             parts: vec![
-                tool("k1", "list_chats", serde_json::json!({})),
+                tool("k1", "list_threads", serde_json::json!({})),
                 tool("k2", "send_message", serde_json::json!({ "chat": "Windows lane", "text": "Run the matrix." })),
                 tool("k3", "send_messages", serde_json::json!({ "requests": [{ "chat": "a", "text": "one" }, { "chat": "b", "text": "two" }] })),
             ],
@@ -214,6 +299,7 @@ fn messages_the_agent_sent_show_as_one_line_naming_the_recipient() {
             status: Some(MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         })],
         ..Default::default()
     };
@@ -228,11 +314,11 @@ fn messages_the_agent_sent_show_as_one_line_naming_the_recipient() {
 }
 
 #[test]
-fn work_handed_over_shows_a_line_per_chat() {
+fn work_handed_over_shows_a_line_per_thread() {
     let mut w = worker(390.0);
     let call = pacific_proto::ToolCall::Mcp {
         server: "pacific".into(),
-        tool: "create_chats".into(),
+        tool: "create_threads".into(),
         input: Some(serde_json::json!({ "requests": [
             { "title": "Audit the parser", "harness": "codex", "prompt": "secret" },
             { "title": "Draft the notes", "prompt": "secret" },
@@ -240,8 +326,8 @@ fn work_handed_over_shows_a_line_per_chat() {
     };
     let mut parts = Vec::new();
     pacific_doc::fold_event_into_parts(&mut parts, &pacific_proto::AgentEvent::ToolCall { id: "k".into(), call });
-    let MessagePart::Tool { resolved, chats, .. } = &mut parts[0] else { panic!("{parts:?}") };
-    (*resolved, *chats) = (true, vec!["c1".into(), String::new()]);
+    let MessagePart::Tool { resolved, threads, .. } = &mut parts[0] else { panic!("{parts:?}") };
+    (*resolved, *threads) = (true, vec!["c1".into(), String::new()]);
     w.input = TranscriptInput {
         entries: vec![Arc::new(SessionMessageEntry {
             id: "a".into(),
@@ -252,6 +338,7 @@ fn work_handed_over_shows_a_line_per_chat() {
             status: Some(MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         })],
         ..Default::default()
     };
@@ -262,7 +349,7 @@ fn work_handed_over_shows_a_line_per_chat() {
 }
 
 #[test]
-fn work_handed_over_says_how_each_chat_stands() {
+fn work_handed_over_says_how_each_thread_stands() {
     let dir = std::env::temp_dir().join(format!("pacific-layout-demo-{}", std::process::id()));
     let mut config = pacific_client::ClientConfig::new("https://edge.invalid", &dir);
     config.device_id = "layout-test".into();
@@ -275,7 +362,7 @@ fn work_handed_over_says_how_each_chat_stands() {
     let mut w = worker(390.0);
     let call = pacific_proto::ToolCall::Mcp {
         server: "pacific".into(),
-        tool: "create_chats".into(),
+        tool: "create_threads".into(),
         input: Some(serde_json::json!({ "requests": [
             { "title": "Audit the parser", "harness": "codex" },
             { "title": "Draft the release notes" },
@@ -284,9 +371,9 @@ fn work_handed_over_says_how_each_chat_stands() {
     };
     let mut parts = Vec::new();
     pacific_doc::fold_event_into_parts(&mut parts, &pacific_proto::AgentEvent::ToolCall { id: "k".into(), call });
-    let MessagePart::Tool { resolved, chats, .. } = &mut parts[0] else { panic!("{parts:?}") };
+    let MessagePart::Tool { resolved, threads, .. } = &mut parts[0] else { panic!("{parts:?}") };
     *resolved = true;
-    *chats = vec!["chat-release-audit".into(), "chat-release-notes".into(), "chat-release-bench".into()];
+    *threads = vec!["thread-release-audit".into(), "thread-release-notes".into(), "thread-release-bench".into()];
     w.input = TranscriptInput {
         entries: vec![Arc::new(SessionMessageEntry {
             id: "a".into(),
@@ -297,6 +384,7 @@ fn work_handed_over_says_how_each_chat_stands() {
             status: Some(MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         })],
         workspace: Some(client.workspace()),
         ..Default::default()
@@ -338,6 +426,7 @@ fn question_chip_reads_what_was_answered() {
                 status: Some(MessageStatus::Complete),
                 continuation_of: None,
                 duration_ms: None,
+                reactions: Vec::new(),
             })],
             ..Default::default()
         };
@@ -405,6 +494,7 @@ fn thinking_renders_styled_markdown_not_markers() {
             status: Some(MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         })],
         ..Default::default()
     };
@@ -443,6 +533,7 @@ fn thinking_renders_styled_markdown_not_markers() {
                 status: Some(MessageStatus::Complete),
                 continuation_of: None,
                 duration_ms: None,
+                reactions: Vec::new(),
             })],
             ..Default::default()
         };
@@ -474,6 +565,7 @@ fn streaming_thought_markdown_settles_to_the_fresh_parse() {
             status: Some(status),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         })
     };
     let mut live = worker(390.0);
@@ -524,6 +616,7 @@ fn thought_input(text: &str, streaming: bool) -> TranscriptInput {
             status: Some(if streaming { MessageStatus::Streaming } else { MessageStatus::Complete }),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         })],
         ..Default::default()
     }
@@ -655,8 +748,9 @@ fn bench_layout_passes() {
             status: Some(MessageStatus::Streaming),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         }));
-        w.input = TranscriptInput { entries: e, pending: vec![], working: true, working_since_ms: None, streaming: true, workspace: None };
+        w.input = TranscriptInput { entries: e, pending: vec![], working: true, working_since_ms: None, streaming: true, workspace: None, is_space: false };
         let t = Instant::now();
         w.pass();
         total += t.elapsed();
@@ -771,7 +865,7 @@ fn running_subagent_shows_a_spinner_after_its_spawn_resolves() {
         output_truncated: false,
         output_lines: None,
         review: None,
-        chats: Vec::new(),
+        threads: Vec::new(),
         privacy_suppressed: false,
         execution_key: None,
     };
@@ -787,6 +881,7 @@ fn running_subagent_shows_a_spinner_after_its_spawn_resolves() {
                 status: Some(MessageStatus::Complete),
                 continuation_of: None,
                 duration_ms: None,
+                reactions: Vec::new(),
             })],
             ..Default::default()
         };
@@ -851,6 +946,7 @@ fn visual_rows_take_the_height_their_worker_measures() {
             status: Some(MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         })],
         ..Default::default()
     });
@@ -1411,6 +1507,7 @@ fn errors_render_as_cards_with_a_log_in_button_when_signing_in_fixes_them() {
             status: Some(MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         })
     };
     let mut w = worker(390.0);
@@ -1478,7 +1575,7 @@ fn truncated_tool_diff_shows_truncation_notice() {
         output_truncated: false,
         output_lines: None,
         review: None,
-        chats: Vec::new(),
+        threads: Vec::new(),
         privacy_suppressed: false,
         execution_key: None,
     };
@@ -1493,6 +1590,7 @@ fn truncated_tool_diff_shows_truncation_notice() {
             status: Some(MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         })],
         ..Default::default()
     };

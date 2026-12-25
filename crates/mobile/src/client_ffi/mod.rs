@@ -52,8 +52,8 @@ impl CoreClient {
         &self.client
     }
 
-    pub fn session_handle(&self, chat_id: &str) -> Option<zc::SessionHandle> {
-        self.client.open_session(chat_id).ok()
+    pub fn session_handle(&self, thread_id: &str) -> Option<zc::SessionHandle> {
+        self.client.open_session(thread_id).ok()
     }
 }
 
@@ -152,10 +152,10 @@ impl CoreClient {
             .collect()
     }
 
-    pub fn session_row(&self, chat_id: String) -> Option<SessionRow> {
+    pub fn session_row(&self, thread_id: String) -> Option<SessionRow> {
         self.client
             .workspace()
-            .session(&chat_id)
+            .session(&thread_id)
             .map(|r| (&**r).into())
     }
 
@@ -163,9 +163,13 @@ impl CoreClient {
         rows(self.client.workspace().children(&parent_id))
     }
 
-    pub fn session_config(&self, chat_id: String) -> Option<ChatConfig> {
+    pub fn space_threads(&self, space_id: String) -> Vec<SessionRow> {
+        rows(self.client.workspace().space_threads(&space_id))
+    }
+
+    pub fn session_config(&self, thread_id: String) -> Option<ThreadConfig> {
         self.client
-            .session_config(&chat_id)
+            .session_config(&thread_id)
             .as_ref()
             .map(Into::into)
     }
@@ -186,67 +190,71 @@ impl CoreClient {
         Ok(self.client.create_session(new_session.try_into()?)?)
     }
 
-    pub fn archive_session(&self, chat_id: String) -> CoreResult<()> {
-        Ok(self.client.archive_session(&chat_id)?)
+    pub fn create_space(&self, new_space: NewSpace) -> CoreResult<String> {
+        Ok(self.client.create_space(new_space.try_into()?)?)
     }
 
-    pub fn unarchive_session(&self, chat_id: String) -> CoreResult<()> {
-        Ok(self.client.unarchive_session(&chat_id)?)
+    pub fn archive_session(&self, thread_id: String) -> CoreResult<()> {
+        Ok(self.client.archive_session(&thread_id)?)
     }
 
-    pub fn sleep_session(&self, chat_id: String, until_ms: Option<i64>) -> CoreResult<()> {
-        Ok(self.client.sleep_session(&chat_id, until_ms)?)
+    pub fn unarchive_session(&self, thread_id: String) -> CoreResult<()> {
+        Ok(self.client.unarchive_session(&thread_id)?)
     }
 
-    pub async fn stop_waiting(&self, chat_id: String) -> CoreResult<bool> {
+    pub fn sleep_session(&self, thread_id: String, until_ms: Option<i64>) -> CoreResult<()> {
+        Ok(self.client.sleep_session(&thread_id, until_ms)?)
+    }
+
+    pub async fn stop_waiting(&self, thread_id: String) -> CoreResult<bool> {
         let client = self.client.clone();
-        on_runtime(async move { client.stop_waiting(&chat_id).await }).await
+        on_runtime(async move { client.stop_waiting(&thread_id).await }).await
     }
 
-    pub fn rename_session(&self, chat_id: String, title: String) -> CoreResult<()> {
-        Ok(self.client.rename_session(&chat_id, &title)?)
+    pub fn rename_session(&self, thread_id: String, title: String) -> CoreResult<()> {
+        Ok(self.client.rename_session(&thread_id, &title)?)
     }
 
-    pub fn mark_seen(&self, chat_id: String) {
-        self.client.mark_seen(&chat_id);
+    pub fn mark_seen(&self, thread_id: String) {
+        self.client.mark_seen(&thread_id);
     }
 
-    pub fn set_session_config(&self, chat_id: String, config: ChatConfig) -> CoreResult<()> {
-        let mut config: zc::ChatConfig = config.try_into()?;
-        if let Some(current) = self.client.session_config(&chat_id) {
+    pub fn set_session_config(&self, thread_id: String, config: ThreadConfig) -> CoreResult<()> {
+        let mut config: zc::ThreadConfig = config.try_into()?;
+        if let Some(current) = self.client.session_config(&thread_id) {
             types::keep_what_the_phone_cannot_edit(&mut config, &current);
         }
-        Ok(self.client.set_session_config(&chat_id, &config)?)
+        Ok(self.client.set_session_config(&thread_id, &config)?)
     }
 
-    pub fn delete_session(&self, chat_id: String) -> CoreResult<()> {
-        Ok(self.client.delete_session(&chat_id)?)
+    pub fn delete_session(&self, thread_id: String) -> CoreResult<()> {
+        Ok(self.client.delete_session(&thread_id)?)
     }
 
-    pub fn pin_session(&self, chat_id: String) -> CoreResult<()> {
-        Ok(self.client.pin_session(&chat_id)?)
+    pub fn pin_session(&self, thread_id: String) -> CoreResult<()> {
+        Ok(self.client.pin_session(&thread_id)?)
     }
 
     pub fn pin_session_at(
         &self,
-        chat_id: String,
+        thread_id: String,
         after: Option<String>,
         before: Option<String>,
     ) -> CoreResult<()> {
-        Ok(self.client.pin_session_at(&chat_id, after, before)?)
+        Ok(self.client.pin_session_at(&thread_id, after, before)?)
     }
 
-    pub fn unpin_session(&self, chat_id: String) -> CoreResult<()> {
-        Ok(self.client.unpin_session(&chat_id)?)
+    pub fn unpin_session(&self, thread_id: String) -> CoreResult<()> {
+        Ok(self.client.unpin_session(&thread_id)?)
     }
 
     pub fn move_pin(
         &self,
-        chat_id: String,
+        thread_id: String,
         after: Option<String>,
         before: Option<String>,
     ) -> CoreResult<()> {
-        Ok(self.client.move_pin(&chat_id, after, before)?)
+        Ok(self.client.move_pin(&thread_id, after, before)?)
     }
 
     pub fn create_section(&self, name: String) -> CoreResult<String> {
@@ -265,20 +273,20 @@ impl CoreClient {
         Ok(self.client.set_section_collapsed(&section_id, collapsed)?)
     }
 
-    pub fn assign_section(&self, chat_id: String, section_id: Option<String>) -> CoreResult<()> {
-        Ok(self.client.assign_section(&chat_id, section_id)?)
+    pub fn assign_section(&self, thread_id: String, section_id: Option<String>) -> CoreResult<()> {
+        Ok(self.client.assign_section(&thread_id, section_id)?)
     }
 
     pub fn place_session(
         &self,
-        chat_id: String,
+        thread_id: String,
         section_id: Option<String>,
         after: Option<String>,
         before: Option<String>,
     ) -> CoreResult<()> {
         Ok(self
             .client
-            .place_session(&chat_id, section_id, after, before)?)
+            .place_session(&thread_id, section_id, after, before)?)
     }
 
     pub async fn create_project(
@@ -300,21 +308,21 @@ impl CoreClient {
         Ok(self.client.delete_project(&space_id)?)
     }
 
-    pub async fn switch_session_ref(&self, chat_id: String, reference: RepoRef) -> CoreResult<()> {
+    pub async fn switch_session_ref(&self, thread_id: String, reference: RepoRef) -> CoreResult<()> {
         let client = self.client.clone();
-        on_runtime(async move { client.switch_session_ref(&chat_id, reference.into()).await }).await
+        on_runtime(async move { client.switch_session_ref(&thread_id, reference.into()).await }).await
     }
 
-    pub fn open_session(&self, chat_id: String) -> CoreResult<Arc<SessionHandle>> {
-        Ok(SessionHandle::new(self.client.open_session(&chat_id)?))
+    pub fn open_session(&self, thread_id: String) -> CoreResult<Arc<SessionHandle>> {
+        Ok(SessionHandle::new(self.client.open_session(&thread_id)?))
     }
 
-    pub fn session(&self, chat_id: String) -> Option<Arc<SessionHandle>> {
-        self.client.session(&chat_id).map(SessionHandle::new)
+    pub fn session(&self, thread_id: String) -> Option<Arc<SessionHandle>> {
+        self.client.session(&thread_id).map(SessionHandle::new)
     }
 
-    pub fn close_session(&self, chat_id: String) {
-        self.client.close_session(&chat_id);
+    pub fn close_session(&self, thread_id: String) {
+        self.client.close_session(&thread_id);
     }
 
     pub fn preload_sessions(&self) {
@@ -391,12 +399,12 @@ impl CoreClient {
     pub async fn search_files(
         &self,
         device_id: String,
-        chat_id: Option<String>,
+        thread_id: Option<String>,
         space_id: Option<String>,
         query: String,
     ) -> CoreResult<Vec<FileMatch>> {
         let client = self.client.clone();
-        let files = on_runtime(async move { client.search_files(&device_id, chat_id, space_id, &query).await }).await?;
+        let files = on_runtime(async move { client.search_files(&device_id, thread_id, space_id, &query).await }).await?;
         Ok(files
             .into_iter()
             .map(|f| FileMatch {
@@ -478,8 +486,8 @@ impl CoreClient {
         self.client.network_path_changed();
     }
 
-    pub fn warm_direct(&self, chat_id: String) {
-        self.client.warm_direct(&chat_id);
+    pub fn warm_direct(&self, thread_id: String) {
+        self.client.warm_direct(&thread_id);
     }
 
     pub fn on_foreground(&self) {

@@ -75,8 +75,8 @@ local function ui_glyph_of(data: ChipData): string
 	if data.icon and data.icon ~= "" then
 		return data.icon
 	end
-	if data.kind == "chat" then
-		return "side-chat"
+	if data.kind == "thread" then
+		return "side-thread"
 	elseif data.kind == "image" then
 		return "gallery"
 	elseif data.kind == "annotation" then
@@ -199,7 +199,7 @@ function M.from_mention(item: any, trigger: string, token: string): ChipSpec?
 			local what = item.attachment_kind or "file"
 			local kind = if what == "image" or what == "appshot"
 				then "image"
-				elseif what == "chat" then "chat"
+				elseif what == "thread" then "thread"
 				elseif what == "annotation" then "annotation"
 				else "attachment"
 			local label = item.chip_label or item.label
@@ -214,12 +214,12 @@ function M.from_mention(item: any, trigger: string, token: string): ChipSpec?
 				trigger = "@",
 				value = item.value,
 			}
-		elseif item.section == "chats" then
+		elseif item.section == "threads" then
 			data = {
-				kind = "chat",
+				kind = "thread",
 				label = item.label,
 				link = item.link,
-				icon = "side-chat",
+				icon = "side-thread",
 				trigger = "@",
 				value = item.value,
 			}
@@ -262,7 +262,7 @@ function M.from_cargo(item: any, label: string, link: string, what: string, icon
 	end
 	local kind = if what == "image" or what == "appshot"
 		then "image"
-		elseif what == "chat" then "chat"
+		elseif what == "thread" then "thread"
 		elseif what == "annotation" then "annotation"
 		else "attachment"
 	local data: ChipData = {

@@ -8,18 +8,18 @@ use loro::{ExportMode, LoroDoc};
 use support::mock_edge::MockEdge;
 use pacific_client::events::NullListener;
 use pacific_client::{
-    ChatIndicator, Client, ClientConfig, ConnectivityState, Credentials, MessageRole, SendOutcome,
+    ThreadIndicator, Client, ClientConfig, ConnectivityState, Credentials, MessageRole, SendOutcome,
     SendRequest,
 };
 use pacific_doc::{
     MessagePart, RegistryDoc, SessionCommandPayload, SessionCommandStatus, SessionDoc,
     SessionMessageEntry,
 };
-use pacific_proto::{Chat, ChatConfig, Device, HarnessId, SandboxLevel, Space};
+use pacific_proto::{Thread, ThreadConfig, Device, HarnessId, SandboxLevel, Space};
 use pacific_sync::RegistryClient;
 
 const HOST: &str = "dev-mac";
-const CHAT: &str = "chat-live";
+const THREAD: &str = "thread-live";
 const SPACE: &str = "space-live";
 
 fn wait_for(what: &str, timeout: Duration, mut f: impl FnMut() -> bool) {
@@ -30,7 +30,7 @@ fn wait_for(what: &str, timeout: Duration, mut f: impl FnMut() -> bool) {
     }
 }
 
-fn host_rows(now: chrono::DateTime<Utc>) -> (Device, Space, Chat) {
+fn host_rows(now: chrono::DateTime<Utc>) -> (Device, Space, Thread) {
     let device = Device {
         id: HOST.into(),
         name: "MacBook Pro".into(),
@@ -57,10 +57,10 @@ fn host_rows(now: chrono::DateTime<Utc>) -> (Device, Space, Chat) {
         icon: None,
         created_at: now,
     };
-    let chat = Chat {
-        id: CHAT.into(),
+    let thread = Thread {
+        id: THREAD.into(),
         device_id: HOST.into(),
-        title: Some("Live chat".into()),
+        title: Some("Live thread".into()),
         archived: false,
         cwd: Some("/Users/dev/live".into()),
         branch: Some("main".into()),
@@ -73,7 +73,7 @@ fn host_rows(now: chrono::DateTime<Utc>) -> (Device, Space, Chat) {
             head_sha: None,
             observed_at: now,
         }),
-        config: Some(ChatConfig {
+        config: Some(ThreadConfig {
             harness: HarnessId::ClaudeCode,
             model: Some("claude-opus-5".into()),
             reasoning: None,
@@ -93,11 +93,17 @@ fn host_rows(now: chrono::DateTime<Utc>) -> (Device, Space, Chat) {
         space_id: Some(SPACE.into()),
         last_seen_at: Some(now),
         room_gen: Some(2),
-        parent_chat_id: None,
+        parent_thread_id: None,
         child_kind: None,
         sleep: None,
+        role: None,
+        goal: None,
+        coordinator_id: None,
+        archived_at: None,
+        artifacts: Vec::new(),
+        opening: false,
     };
-    (device, space, chat)
+    (device, space, thread)
 }
 
 struct HostRegistry {
@@ -109,11 +115,11 @@ impl HostRegistry {
     async fn start(edge: &MockEdge) -> Self {
         let doc = Arc::new(Mutex::new(RegistryDoc::new(HOST)));
         {
-            let (device, space, chat) = host_rows(Utc::now());
+            let (device, space, thread) = host_rows(Utc::now());
             let mut doc = doc.lock().unwrap();
             doc.upsert_device(&device).unwrap();
             doc.upsert_space(&space).unwrap();
-            doc.upsert_chat(&chat).unwrap();
+            doc.upsert_thread(&thread).unwrap();
         }
         let client = RegistryClient::connect(&edge.registry.url(), doc.clone(), HOST)
             .await
@@ -155,17 +161,17 @@ async fn registry_mirrors_writes_both_ways_and_persists() {
         move || {
             wait_for("registry sync", Duration::from_secs(10), || {
                 let ws = client.workspace();
-                ws.synced && ws.pins_ready && ws.session(CHAT).is_some()
+                ws.synced && ws.pins_ready && ws.session(THREAD).is_some()
             })
         }
     })
     .await
     .unwrap();
     let ws = client.workspace();
-    let row = ws.session(CHAT).unwrap();
+    let row = ws.session(THREAD).unwrap();
     assert_eq!(row.project.as_ref().unwrap().name, "Live");
     assert_eq!(row.room_gen, 2);
-    assert_eq!(ws.front.recent[0].id, CHAT);
+    assert_eq!(ws.front.recent[0].id, THREAD);
     assert!(ws.device(HOST).unwrap().is_execution_host);
     tokio::task::spawn_blocking({
         let client = client.clone();
@@ -179,8 +185,8 @@ async fn registry_mirrors_writes_both_ways_and_persists() {
     .unwrap();
     assert_eq!(client.connectivity().state, ConnectivityState::Connected);
 
-    client.pin_session(CHAT).unwrap();
-    client.rename_session(CHAT, "Renamed on phone").unwrap();
+    client.pin_session(THREAD).unwrap();
+    client.rename_session(THREAD, "Renamed on phone").unwrap();
     let doc = host.doc.clone();
     tokio::task::spawn_blocking(move || {
         wait_for(
@@ -188,10 +194,10 @@ async fn registry_mirrors_writes_both_ways_and_persists() {
             Duration::from_secs(10),
             || {
                 let doc = doc.lock().unwrap();
-                doc.chat(CHAT).unwrap().and_then(|c| c.title).as_deref() == Some("Renamed on phone")
+                doc.thread(THREAD).unwrap().and_then(|c| c.title).as_deref() == Some("Renamed on phone")
                     && doc
                         .sidebar_preferences()
-                        .is_some_and(|p| p.pinned_session_ids == vec![CHAT.to_owned()])
+                        .is_some_and(|p| p.pinned_session_ids == vec![THREAD.to_owned()])
             },
         )
     })
@@ -200,7 +206,7 @@ async fn registry_mirrors_writes_both_ways_and_persists() {
 
     {
         let mut doc = host.doc.lock().unwrap();
-        doc.set_chat_archived(CHAT, true).unwrap();
+        doc.set_thread_archived(THREAD, true).unwrap();
     }
     host.client.nudge();
     tokio::task::spawn_blocking({
@@ -209,7 +215,7 @@ async fn registry_mirrors_writes_both_ways_and_persists() {
             wait_for(
                 "phone sees the host's archive",
                 Duration::from_secs(10),
-                || client.workspace().archived.iter().any(|r| r.id == CHAT),
+                || client.workspace().archived.iter().any(|r| r.id == THREAD),
             )
         }
     })
@@ -231,14 +237,14 @@ async fn registry_mirrors_writes_both_ways_and_persists() {
     )
     .unwrap();
     let ws = offline.workspace();
-    let row = ws.session(CHAT).expect("restored from disk");
+    let row = ws.session(THREAD).expect("restored from disk");
     assert!(row.archived && row.title == "Renamed on phone");
     assert!(ws.pins_ready, "sidebar prefs persisted");
     offline.shutdown();
 }
 
 fn host_answers(edge: &MockEdge, host_doc: &LoroDoc) -> Option<String> {
-    for row in edge.rows(CHAT) {
+    for row in edge.rows(THREAD) {
         let _ = host_doc.import(&row.bytes);
     }
     let session = SessionDoc::from_doc(host_doc.clone());
@@ -269,6 +275,7 @@ fn host_answers(edge: &MockEdge, host_doc: &LoroDoc) -> Option<String> {
         status: Some(pacific_doc::MessageStatus::Complete),
         continuation_of: None,
         duration_ms: None,
+        reactions: Vec::new(),
     };
     session
         .push_message(&entry(&message_id, MessageRole::User, "ios-live", &prompt))
@@ -283,12 +290,12 @@ fn host_answers(edge: &MockEdge, host_doc: &LoroDoc) -> Option<String> {
         .unwrap();
     host_doc.commit();
     let update = host_doc.export(ExportMode::updates(&before)).unwrap();
-    edge.inject(CHAT, HOST, update);
+    edge.inject(THREAD, HOST, update);
     Some(message_id)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn session_send_round_trips_through_the_chat_room() {
+async fn session_send_round_trips_through_the_thread_room() {
     let edge = MockEdge::start().await;
     let _host = HostRegistry::start(&edge).await;
     let dir = tempfile::tempdir().unwrap();
@@ -296,16 +303,16 @@ async fn session_send_round_trips_through_the_chat_room() {
     tokio::task::spawn_blocking({
         let client = client.clone();
         move || {
-            wait_for("chat row", Duration::from_secs(10), || {
+            wait_for("thread row", Duration::from_secs(10), || {
                 client.workspace().device(HOST).is_some_and(|d| d.online)
-                    && client.workspace().session(CHAT).is_some()
+                    && client.workspace().session(THREAD).is_some()
             })
         }
     })
     .await
     .unwrap();
 
-    let session = client.open_session(CHAT).unwrap();
+    let session = client.open_session(THREAD).unwrap();
     session.set_view_attached(true);
     tokio::task::spawn_blocking({
         let session = session.clone();
@@ -320,7 +327,7 @@ async fn session_send_round_trips_through_the_chat_room() {
 
     let SendOutcome::Started { message_id } = session.send(SendRequest::text("hi host")).unwrap()
     else {
-        panic!("idle chat starts a turn");
+        panic!("idle thread starts a turn");
     };
     assert_eq!(session.snapshot().pending.len(), 1);
     assert!(
@@ -332,8 +339,8 @@ async fn session_send_round_trips_through_the_chat_room() {
         Some(pacific_client::SendState::Sending)
     );
     assert_ne!(
-        client.workspace().session(CHAT).unwrap().indicator,
-        ChatIndicator::Working
+        client.workspace().session(THREAD).unwrap().indicator,
+        ThreadIndicator::Working
     );
 
     let host_doc = LoroDoc::new();
@@ -367,7 +374,7 @@ async fn session_send_round_trips_through_the_chat_room() {
     assert_eq!(session.composer().send_state, None);
     let composer = session.composer();
     assert!(composer.room.connected);
-    assert_eq!(composer.live.indicator, ChatIndicator::Idle);
+    assert_eq!(composer.live.indicator, ThreadIndicator::Idle);
 
     client.on_background();
     client.shutdown();
@@ -384,7 +391,7 @@ async fn session_send_round_trips_through_the_chat_room() {
         Arc::new(NullListener),
     )
     .unwrap();
-    let reopened = offline.open_session(CHAT).unwrap();
+    let reopened = offline.open_session(THREAD).unwrap();
     let snap = reopened.snapshot();
     assert!(snap.hydrated);
     assert!(
@@ -399,39 +406,39 @@ async fn session_send_round_trips_through_the_chat_room() {
 async fn sends_survive_a_room_outage_and_deliver_on_rejoin() {
     let edge = MockEdge::start().await;
     let _host = HostRegistry::start(&edge).await;
-    edge.refuse_chat_joins(true);
+    edge.refuse_thread_joins(true);
     let dir = tempfile::tempdir().unwrap();
     let client = phone(&edge, dir.path());
     tokio::task::spawn_blocking({
         let client = client.clone();
         move || {
-            wait_for("chat row", Duration::from_secs(10), || {
-                client.workspace().session(CHAT).is_some()
+            wait_for("thread row", Duration::from_secs(10), || {
+                client.workspace().session(THREAD).is_some()
             })
         }
     })
     .await
     .unwrap();
-    let session = client.open_session(CHAT).unwrap();
+    let session = client.open_session(THREAD).unwrap();
     session
         .send(SendRequest::text("while the room is down"))
         .unwrap();
     tokio::time::sleep(Duration::from_millis(1500)).await;
-    assert!(edge.rows(CHAT).is_empty(), "room refused");
+    assert!(edge.rows(THREAD).is_empty(), "room refused");
     assert_eq!(session.snapshot().pending.len(), 1, "durable echo stays");
     let store = pacific_sync::DocsStore::open(dir.path()).unwrap();
     assert!(
         store
-            .sync_job_version(CHAT, "viewer-delivery")
+            .sync_job_version(THREAD, "viewer-delivery")
             .unwrap()
             .is_some(),
         "an early successful wake cannot retire unpushed rows"
     );
-    assert_eq!(edge.last_nudge_row_count(CHAT), Some(0));
+    assert_eq!(edge.last_nudge_row_count(THREAD), Some(0));
 
-    edge.refuse_chat_joins(false);
+    edge.refuse_thread_joins(false);
     let start = Instant::now();
-    while edge.rows(CHAT).is_empty() {
+    while edge.rows(THREAD).is_empty() {
         assert!(
             start.elapsed() < Duration::from_secs(30),
             "outbox never delivered"
@@ -440,7 +447,7 @@ async fn sends_survive_a_room_outage_and_deliver_on_rejoin() {
     }
     let start = Instant::now();
     while store
-        .sync_job_version(CHAT, "viewer-delivery")
+        .sync_job_version(THREAD, "viewer-delivery")
         .unwrap()
         .is_some()
     {
@@ -448,7 +455,7 @@ async fn sends_survive_a_room_outage_and_deliver_on_rejoin() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert!(
-        edge.last_nudge_row_count(CHAT).unwrap() > 0,
+        edge.last_nudge_row_count(THREAD).unwrap() > 0,
         "the final host wake follows command publication"
     );
     let host_doc = LoroDoc::new();
@@ -713,11 +720,11 @@ async fn host_rpcs_ride_the_device_relay() {
     loop {
         let pr = client
             .workspace()
-            .session(CHAT)
+            .session(THREAD)
             .and_then(|r| r.pull_request.clone());
         if let Some(pr) = pr {
             assert_eq!(pr.number, 7);
-            assert_eq!(client.workspace().pull_requests.open[0].id, CHAT);
+            assert_eq!(client.workspace().pull_requests.open[0].id, THREAD);
             break;
         }
         assert!(
@@ -727,7 +734,7 @@ async fn host_rpcs_ride_the_device_relay() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 
-    let session = client.open_session(CHAT).unwrap();
+    let session = client.open_session(THREAD).unwrap();
     let start = Instant::now();
     while !session.composer().host.capabilities.queued_attachments {
         assert!(start.elapsed() < Duration::from_secs(5));
@@ -791,7 +798,7 @@ async fn a_pr_watch_waits_for_its_hosts_presence_instead_of_dialing() {
     let pr = |client: &Client| {
         client
             .workspace()
-            .session(CHAT)
+            .session(THREAD)
             .and_then(|r| r.pull_request.clone())
             .map(|pr| pr.number)
     };
@@ -799,11 +806,11 @@ async fn a_pr_watch_waits_for_its_hosts_presence_instead_of_dialing() {
     let edge = MockEdge::start().await;
     let doc = Arc::new(Mutex::new(RegistryDoc::new(HOST)));
     {
-        let (device, space, chat) = host_rows(Utc::now());
+        let (device, space, thread) = host_rows(Utc::now());
         let mut doc = doc.lock().unwrap();
         doc.upsert_device(&device).unwrap();
         doc.upsert_space(&space).unwrap();
-        doc.upsert_chat(&chat).unwrap();
+        doc.upsert_thread(&thread).unwrap();
     }
     let host = RegistryClient::connect(&edge.registry.url(), doc.clone(), HOST)
         .await
@@ -811,7 +818,7 @@ async fn a_pr_watch_waits_for_its_hosts_presence_instead_of_dialing() {
     host.nudge();
     let dir = tempfile::tempdir().unwrap();
     let client = phone(&edge, dir.path());
-    until("the chat to list", 10, || client.workspace().session(CHAT).is_some()).await;
+    until("the thread to list", 10, || client.workspace().session(THREAD).is_some()).await;
     tokio::time::sleep(Duration::from_secs(4)).await;
     assert_eq!(edge.relay_client_dials(HOST), 0, "dialed a host with no presence");
 
@@ -848,7 +855,7 @@ async fn a_pr_watch_waits_for_its_hosts_presence_instead_of_dialing() {
         settled,
         "kept dialing a host that went offline"
     );
-    assert_eq!(pr(&client), Some(7), "the PR left the chat with its host");
+    assert_eq!(pr(&client), Some(7), "the PR left the thread with its host");
     client.shutdown();
 }
 
@@ -914,7 +921,7 @@ async fn phone_born_sessions_reach_the_host_before_their_first_command() {
         assert!(start.elapsed() < Duration::from_secs(10), "sync");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    let chat_id = client
+    let thread_id = client
         .create_session(pacific_client::NewSession {
             target: pacific_client::SessionTarget::Project {
                 space_id: SPACE.into(),
@@ -925,11 +932,11 @@ async fn phone_born_sessions_reach_the_host_before_their_first_command() {
             title: None,
         })
         .unwrap();
-    let session = client.open_session(&chat_id).unwrap();
+    let session = client.open_session(&thread_id).unwrap();
     session.send(SendRequest::text("first words")).unwrap();
     let start = Instant::now();
     loop {
-        let row = host.doc.lock().unwrap().chat(&chat_id).unwrap();
+        let row = host.doc.lock().unwrap().thread(&thread_id).unwrap();
         if let Some(row) = row {
             assert_eq!(row.room_gen, Some(2));
             assert_eq!(row.device_id, HOST);
@@ -938,42 +945,42 @@ async fn phone_born_sessions_reach_the_host_before_their_first_command() {
         }
         assert!(
             start.elapsed() < Duration::from_secs(10),
-            "chat row never reached the host"
+            "thread row never reached the host"
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let start = Instant::now();
-    while edge.rows(&chat_id).is_empty() {
+    while edge.rows(&thread_id).is_empty() {
         assert!(
             start.elapsed() < Duration::from_secs(10),
             "command never reached the room"
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    assert_eq!(edge.host_hint(&chat_id).as_deref(), Some(HOST));
+    assert_eq!(edge.host_hint(&thread_id).as_deref(), Some(HOST));
     client.shutdown();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn acked_command_recovers_failed_host_wake_without_opening_the_chat() {
+async fn acked_command_recovers_failed_host_wake_without_opening_the_thread() {
     let edge = MockEdge::start().await;
     let _host = HostRegistry::start(&edge).await;
     edge.nudge_status(500);
     let dir = tempfile::tempdir().unwrap();
     let client = phone(&edge, dir.path());
-    await_chat(&client, CHAT).await;
-    let session = client.open_session(CHAT).unwrap();
+    await_thread(&client, THREAD).await;
+    let session = client.open_session(THREAD).unwrap();
     session
         .send(SendRequest::text("wake the cold host"))
         .unwrap();
     let store = pacific_sync::DocsStore::open(dir.path()).unwrap();
     let start = Instant::now();
-    while edge.rows(CHAT).is_empty() || store.has_pending_chat_updates(CHAT).unwrap() {
+    while edge.rows(THREAD).is_empty() || store.has_pending_thread_updates(THREAD).unwrap() {
         assert!(start.elapsed() < Duration::from_secs(10));
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let start = Instant::now();
-    while edge.nudges(CHAT) < 2 {
+    while edge.nudges(THREAD) < 2 {
         assert!(
             start.elapsed() < Duration::from_secs(5),
             "host wake was not retried"
@@ -982,20 +989,20 @@ async fn acked_command_recovers_failed_host_wake_without_opening_the_chat() {
     }
     assert!(
         store
-            .sync_job_version(CHAT, "viewer-delivery")
+            .sync_job_version(THREAD, "viewer-delivery")
             .unwrap()
             .is_some()
     );
     client.shutdown();
     drop(session);
     drop(client);
-    let before = edge.nudges(CHAT);
+    let before = edge.nudges(THREAD);
     edge.nudge_status(200);
     let restarted = phone(&edge, dir.path());
     let start = Instant::now();
-    while edge.nudges(CHAT) <= before
+    while edge.nudges(THREAD) <= before
         || store
-            .sync_job_version(CHAT, "viewer-delivery")
+            .sync_job_version(THREAD, "viewer-delivery")
             .unwrap()
             .is_some()
     {
@@ -1015,17 +1022,17 @@ async fn a_refused_host_wake_settles_instead_of_retrying_forever() {
     edge.nudge_status(403);
     let dir = tempfile::tempdir().unwrap();
     let client = phone(&edge, dir.path());
-    await_chat(&client, CHAT).await;
-    let session = client.open_session(CHAT).unwrap();
+    await_thread(&client, THREAD).await;
+    let session = client.open_session(THREAD).unwrap();
     session
         .send(SendRequest::text("to a foreign host"))
         .unwrap();
     let store = pacific_sync::DocsStore::open(dir.path()).unwrap();
     let start = Instant::now();
-    while edge.rows(CHAT).is_empty()
-        || store.has_pending_chat_updates(CHAT).unwrap()
+    while edge.rows(THREAD).is_empty()
+        || store.has_pending_thread_updates(THREAD).unwrap()
         || store
-            .sync_job_version(CHAT, "viewer-delivery")
+            .sync_job_version(THREAD, "viewer-delivery")
             .unwrap()
             .is_some()
     {
@@ -1035,22 +1042,22 @@ async fn a_refused_host_wake_settles_instead_of_retrying_forever() {
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    let settled = edge.nudges(CHAT);
+    let settled = edge.nudges(THREAD);
     tokio::time::sleep(Duration::from_secs(2)).await;
-    assert_eq!(edge.nudges(CHAT), settled, "a refused wake was retried");
+    assert_eq!(edge.nudges(THREAD), settled, "a refused wake was retried");
     client.shutdown();
 }
 
-async fn await_chat(client: &Client, chat: &str) {
+async fn await_thread(client: &Client, thread: &str) {
     let start = Instant::now();
-    while client.workspace().session(chat).is_none() {
+    while client.workspace().session(thread).is_none() {
         assert!(start.elapsed() < Duration::from_secs(10));
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn immediate_exit_after_first_send_recovers_new_chat_on_each_host_platform() {
+async fn immediate_exit_after_first_send_recovers_new_thread_on_each_host_platform() {
     for (platform, harness) in [
         ("windows", HarnessId::Codex),
         ("macos", HarnessId::Cursor),
@@ -1062,17 +1069,17 @@ async fn immediate_exit_after_first_send_recovers_new_chat_on_each_host_platform
         device.platform = platform.into();
         host.doc.lock().unwrap().upsert_device(&device).unwrap();
         host.client.nudge();
-        edge.refuse_chat_joins(true);
+        edge.refuse_thread_joins(true);
         edge.nudge_status(500);
         let dir = tempfile::tempdir().unwrap();
         let client = phone(&edge, dir.path());
-        await_chat(&client, CHAT).await;
-        let chat = client
+        await_thread(&client, THREAD).await;
+        let thread = client
             .create_session(pacific_client::NewSession {
                 target: pacific_client::SessionTarget::Project {
                     space_id: SPACE.into(),
                 },
-                config: Some(ChatConfig {
+                config: Some(ThreadConfig {
                     harness,
                     model: None,
                     reasoning: None,
@@ -1088,7 +1095,7 @@ async fn immediate_exit_after_first_send_recovers_new_chat_on_each_host_platform
                 title: None,
             })
             .unwrap();
-        let session = client.open_session(&chat).unwrap();
+        let session = client.open_session(&thread).unwrap();
         let SendOutcome::Started { message_id } = session
             .send(SendRequest::text("first message before closing"))
             .unwrap()
@@ -1102,27 +1109,27 @@ async fn immediate_exit_after_first_send_recovers_new_chat_on_each_host_platform
             .unwrap();
         let saved = RegistryDoc::from_bytes(&bytes, "ios-live").unwrap();
         assert!(
-            saved.chat(&chat).unwrap().is_some(),
+            saved.thread(&thread).unwrap().is_some(),
             "{platform}: first send returned before its registry row was saved"
         );
         assert!(!session.snapshot().working);
         client.shutdown();
         drop(session);
         drop(client);
-        edge.refuse_chat_joins(false);
+        edge.refuse_thread_joins(false);
         edge.nudge_status(200);
         let restarted = phone(&edge, dir.path());
         assert!(
-            restarted.workspace().session(&chat).is_some(),
+            restarted.workspace().session(&thread).is_some(),
             "{platform}: new registry row was not durable"
         );
         let store = pacific_sync::DocsStore::open(dir.path()).unwrap();
         let start = Instant::now();
-        while edge.rows(&chat).is_empty()
-            || edge.nudges(&chat) == 0
-            || store.has_pending_chat_updates(&chat).unwrap()
+        while edge.rows(&thread).is_empty()
+            || edge.nudges(&thread) == 0
+            || store.has_pending_thread_updates(&thread).unwrap()
             || store
-                .sync_job_version(&chat, "viewer-delivery")
+                .sync_job_version(&thread, "viewer-delivery")
                 .unwrap()
                 .is_some()
         {
@@ -1133,7 +1140,7 @@ async fn immediate_exit_after_first_send_recovers_new_chat_on_each_host_platform
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         let doc = SessionDoc::from_doc(LoroDoc::new());
-        for row in edge.rows(&chat) {
+        for row in edge.rows(&thread) {
             doc.doc().import(&row.bytes).unwrap();
         }
         let commands = doc.read_commands().unwrap();
@@ -1150,7 +1157,7 @@ async fn immediate_exit_after_first_send_recovers_new_chat_on_each_host_platform
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn stalled_wakes_yield_delivery_capacity_to_later_chats() {
+async fn stalled_wakes_yield_delivery_capacity_to_later_threads() {
     let edge = MockEdge::start().await;
     let host = HostRegistry::start(&edge).await;
     edge.nudge_status(500);
@@ -1162,12 +1169,12 @@ async fn stalled_wakes_yield_delivery_capacity_to_later_chats() {
         } else {
             format!("a-stalled-{n}")
         };
-        host.doc.lock().unwrap().upsert_chat(&row).unwrap();
+        host.doc.lock().unwrap().upsert_thread(&row).unwrap();
     }
     host.client.nudge();
     let dir = tempfile::tempdir().unwrap();
     let client = phone(&edge, dir.path());
-    await_chat(&client, "z-healthy").await;
+    await_thread(&client, "z-healthy").await;
     for n in 0..8 {
         client
             .open_session(&format!("a-stalled-{n}"))

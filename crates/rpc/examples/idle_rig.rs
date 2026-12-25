@@ -14,12 +14,12 @@ async fn connect(port: &str, dir: &str) -> RpcClient {
         .unwrap_or_else(|err| fail(&format!("connect: {err}")))
 }
 
-async fn queue_run(client: &RpcClient, chat: &str, prompt: &str) {
+async fn queue_run(client: &RpcClient, thread: &str, prompt: &str) {
     client
         .call(
             methods::QUEUE_COMMAND,
             serde_json::json!({
-                "chatId": chat,
+                "chatId": thread,
                 "command": {
                     "kind": "run",
                     "messageId": uuid::Uuid::new_v4().to_string(),
@@ -52,7 +52,7 @@ fn drain(
 
 async fn app_watches(
     client: &RpcClient,
-    chat: Option<&str>,
+    thread: Option<&str>,
 ) -> std::sync::Arc<std::sync::atomic::AtomicU64> {
     let count = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
     for method in [
@@ -72,18 +72,18 @@ async fn app_watches(
             Err(err) => eprintln!("{method}: {err}"),
         }
     }
-    if let Some(chat) = chat {
+    if let Some(thread) = thread {
         for (method, params) in [
             (
                 "WatchDocMessages",
-                serde_json::json!({ "chatId": chat, "openingTail": true }),
+                serde_json::json!({ "chatId": thread, "openingTail": true }),
             ),
-            ("WatchQueue", serde_json::json!({ "chatId": chat })),
+            ("WatchQueue", serde_json::json!({ "chatId": thread })),
             (
                 "WatchWaitingMessages",
-                serde_json::json!({ "chatId": chat }),
+                serde_json::json!({ "chatId": thread }),
             ),
-            ("WatchPreviews", serde_json::json!({ "chatId": chat })),
+            ("WatchPreviews", serde_json::json!({ "chatId": thread })),
         ] {
             match client.subscribe(method, params).await {
                 Ok(rx) => drain(rx, count.clone()),
@@ -117,8 +117,8 @@ async fn create_space(client: &RpcClient) -> String {
     space
 }
 
-async fn create_chat(client: &RpcClient, space: &str) -> String {
-    let chat = uuid::Uuid::new_v4().to_string();
+async fn create_thread(client: &RpcClient, space: &str) -> String {
+    let thread = uuid::Uuid::new_v4().to_string();
     let mut attempts = 0;
     loop {
         let created = client
@@ -126,14 +126,14 @@ async fn create_chat(client: &RpcClient, space: &str) -> String {
                 methods::MUTATE,
                 serde_json::json!({
                     "op": "createChat",
-                    "chatId": chat,
+                    "chatId": thread,
                     "spaceId": space,
                     "config": { "harness": "mock", "model": null, "reasoning": null, "sandbox": "workspace-write" },
                 }),
             )
             .await;
         match created {
-            Ok(_) => return chat,
+            Ok(_) => return thread,
             Err(err) if attempts >= 20 => fail(&format!("createChat: {err}")),
             Err(_) => {
                 attempts += 1;
@@ -188,31 +188,31 @@ async fn main() {
         ("seed", [n]) => {
             let n: usize = n.parse().unwrap_or_else(|_| fail("bad n"));
             let space = create_space(&client).await;
-            let mut chats = Vec::new();
+            let mut threads = Vec::new();
             for _ in 0..n {
-                chats.push(create_chat(&client, &space).await);
+                threads.push(create_thread(&client, &space).await);
             }
-            for (i, chat) in chats.iter().enumerate() {
+            for (i, thread) in threads.iter().enumerate() {
                 let mut rx = client
                     .subscribe(
                         methods::WATCH_DOC_MESSAGES,
-                        serde_json::json!({ "chatId": chat }),
+                        serde_json::json!({ "chatId": thread }),
                     )
                     .await
                     .unwrap_or_else(|err| fail(&format!("watch: {err}")));
-                queue_run(&client, chat, &format!("seed turn {i}")).await;
+                queue_run(&client, thread, &format!("seed turn {i}")).await;
                 let _ = wait_text(&mut rx, "\"complete\"", Instant::now()).await;
-                println!("{chat}");
+                println!("{thread}");
             }
         }
         ("create", [n]) => {
             let n: usize = n.parse().unwrap_or_else(|_| fail("bad n"));
             let space = create_space(&client).await;
-            let mut chats = Vec::new();
+            let mut threads = Vec::new();
             for _ in 0..n {
-                chats.push(create_chat(&client, &space).await);
+                threads.push(create_thread(&client, &space).await);
             }
-            println!("{}", chats.join(" "));
+            println!("{}", threads.join(" "));
         }
         ("device", []) => {
             let device = client
@@ -262,9 +262,9 @@ async fn main() {
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
         }
-        ("client", [secs, chat @ ..]) => {
+        ("client", [secs, thread @ ..]) => {
             let secs: u64 = secs.parse().unwrap_or_else(|_| fail("bad secs"));
-            let count = app_watches(&client, chat.first().map(String::as_str)).await;
+            let count = app_watches(&client, thread.first().map(String::as_str)).await;
             for peer in std::env::var("IDLE_RIG_PEERS")
                 .unwrap_or_default()
                 .split_whitespace()
@@ -286,11 +286,11 @@ async fn main() {
                 count.load(std::sync::atomic::Ordering::Relaxed)
             );
         }
-        ("stream", [secs, chats @ ..]) => {
+        ("stream", [secs, threads @ ..]) => {
             let secs: u64 = secs.parse().unwrap_or_else(|_| fail("bad secs"));
-            let count = app_watches(&client, chats.first().map(String::as_str)).await;
-            for chat in chats {
-                queue_run(&client, chat, "stream").await;
+            let count = app_watches(&client, threads.first().map(String::as_str)).await;
+            for thread in threads {
+                queue_run(&client, thread, "stream").await;
             }
             tokio::time::sleep(Duration::from_secs(secs)).await;
             println!(
@@ -298,7 +298,7 @@ async fn main() {
                 count.load(std::sync::atomic::Ordering::Relaxed)
             );
         }
-        ("latency", [rounds, chat]) => {
+        ("latency", [rounds, thread]) => {
             let rounds: usize = rounds.parse().unwrap_or_else(|_| fail("bad rounds"));
             let _watches = app_watches(&client, None).await;
             let mut echo = Vec::new();
@@ -307,7 +307,7 @@ async fn main() {
                 let mut rx = client
                     .subscribe(
                         methods::WATCH_DOC_MESSAGES,
-                        serde_json::json!({ "chatId": chat }),
+                        serde_json::json!({ "chatId": thread }),
                     )
                     .await
                     .unwrap_or_else(|err| fail(&format!("watch: {err}")));
@@ -316,7 +316,7 @@ async fn main() {
                 while rx.try_recv().is_ok() {}
                 let marker = format!("latency-{}-{round}", uuid::Uuid::new_v4().simple());
                 let start = Instant::now();
-                queue_run(&client, chat, &marker).await;
+                queue_run(&client, thread, &marker).await;
                 match wait_text(&mut rx, &marker, start).await {
                     Some(d) => echo.push(d),
                     None => eprintln!("round {round}: no echo"),
@@ -330,20 +330,20 @@ async fn main() {
             summary("user echo", echo);
             summary("first assistant", first);
         }
-        ("sync", [rounds, chat, b_port, b_dir]) => {
+        ("sync", [rounds, thread, b_port, b_dir]) => {
             let rounds: usize = rounds.parse().unwrap_or_else(|_| fail("bad rounds"));
             let b = connect(b_port, b_dir).await;
             let mut a_rx = client
                 .subscribe(
                     methods::WATCH_DOC_MESSAGES,
-                    serde_json::json!({ "chatId": chat }),
+                    serde_json::json!({ "chatId": thread }),
                 )
                 .await
                 .unwrap_or_else(|err| fail(&format!("watch A: {err}")));
             let mut b_rx = b
                 .subscribe(
                     methods::WATCH_DOC_MESSAGES,
-                    serde_json::json!({ "chatId": chat }),
+                    serde_json::json!({ "chatId": thread }),
                 )
                 .await
                 .unwrap_or_else(|err| fail(&format!("watch B: {err}")));
@@ -355,7 +355,7 @@ async fn main() {
                 while b_rx.try_recv().is_ok() {}
                 let marker = format!("sync-{}-{round}", uuid::Uuid::new_v4().simple());
                 let start = Instant::now();
-                queue_run(&client, chat, &marker).await;
+                queue_run(&client, thread, &marker).await;
                 let Some(on_a) = wait_text(&mut a_rx, &marker, start).await else {
                     eprintln!("round {round}: A never showed it");
                     continue;

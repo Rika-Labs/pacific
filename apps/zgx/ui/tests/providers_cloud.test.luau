@@ -45,7 +45,7 @@ test("with Cloud on, Providers offers Cloud: its agents' accounts, no switch or 
 	app:click(`{PAGE} >> role:button "Codex settings"`)
 	app:frames(30)
 	local dialog = 'role:dialog "Agent settings"'
-	expect(shows(app, dialog, "For every Cloud chat")).to_be(true)
+	expect(shows(app, dialog, "For every Cloud thread")).to_be(true)
 	expect(shows(app, dialog, "Updates")).to_be(false)
 	app:click(`{dialog} >> role:switch "Only Pacific's MCP servers"`)
 	app:frames(10)

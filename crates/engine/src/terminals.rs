@@ -29,7 +29,7 @@ const EXITED_TTL: Duration = Duration::from_secs(30 * 60);
 const REAPER_INTERVAL: Duration = Duration::from_secs(60);
 
 struct LiveTerminal {
-    chat_id: Option<String>,
+    thread_id: Option<String>,
     seen_at: Option<chrono::DateTime<chrono::Utc>>,
     programs: ProgramTracker,
     initial_script: Option<tempfile::NamedTempFile>,
@@ -103,17 +103,17 @@ struct TerminalsInner {
     sessions: Mutex<HashMap<String, Arc<Mutex<LiveTerminal>>>>,
     activity_tx: watch::Sender<Vec<(String, TerminalActivity)>>,
     opened_tx: watch::Sender<u64>,
-    chats: Mutex<VecDeque<(String, String)>>,
+    threads: Mutex<VecDeque<(String, String)>>,
 }
 
-const REMEMBERED_TERMINAL_CHATS: usize = 4096;
+const REMEMBERED_TERMINAL_THREADS: usize = 4096;
 
 impl TerminalsInner {
     fn publish_activity(&self) {
-        let mut chats = std::collections::BTreeMap::<String, TerminalActivity>::new();
+        let mut threads = std::collections::BTreeMap::<String, TerminalActivity>::new();
         for (id, session) in lock(&self.sessions).iter() {
             let session = lock(session);
-            let Some(chat) = &session.chat_id else {
+            let Some(thread) = &session.thread_id else {
                 continue;
             };
             let Some((report, updated_at)) = session.programs.summary(session.seen_at) else {
@@ -124,17 +124,17 @@ impl TerminalsInner {
                 report,
                 updated_at,
             };
-            let replace = chats.get(chat).is_none_or(|old| {
+            let replace = threads.get(thread).is_none_or(|old| {
                 activity.report.state.attention_rank() < old.report.state.attention_rank()
                     || (activity.report.state.attention_rank() == old.report.state.attention_rank()
                         && (activity.updated_at, &activity.terminal_id)
                             > (old.updated_at, &old.terminal_id))
             });
             if replace {
-                chats.insert(chat.clone(), activity);
+                threads.insert(thread.clone(), activity);
             }
         }
-        let snapshot: Vec<_> = chats.into_iter().collect();
+        let snapshot: Vec<_> = threads.into_iter().collect();
         self.activity_tx.send_if_modified(|current| {
             if *current == snapshot {
                 false
@@ -239,7 +239,7 @@ impl Terminals {
                 sessions: Mutex::new(HashMap::new()),
                 activity_tx,
                 opened_tx: watch::Sender::new(0),
-                chats: Mutex::new(VecDeque::new()),
+                threads: Mutex::new(VecDeque::new()),
             }),
         };
         tokio::spawn(reaper_task(Arc::downgrade(&terminals.inner)));
@@ -254,15 +254,15 @@ impl Terminals {
         self.inner.opened_tx.subscribe()
     }
 
-    pub(crate) fn refresh_seen(&self, chats: &[pacific_proto::Chat]) {
+    pub(crate) fn refresh_seen(&self, threads: &[pacific_proto::Thread]) {
         let mut changed = false;
         for session in lock(&self.inner.sessions).values() {
             let mut session = lock(session);
-            let seen = session.chat_id.as_deref().and_then(|id| {
-                chats
+            let seen = session.thread_id.as_deref().and_then(|id| {
+                threads
                     .iter()
-                    .find(|chat| chat.id == id)
-                    .and_then(|chat| chat.last_seen_at)
+                    .find(|thread| thread.id == id)
+                    .and_then(|thread| thread.last_seen_at)
             });
             if session.seen_at != seen {
                 session.seen_at = seen;
@@ -274,23 +274,23 @@ impl Terminals {
         }
     }
 
-    pub fn associate_chat(&self, terminal_id: &str, chat_id: &str) -> Result<(), EngineError> {
+    pub fn associate_thread(&self, terminal_id: &str, thread_id: &str) -> Result<(), EngineError> {
         let session = self.session(terminal_id)?;
-        lock(&session).chat_id = Some(chat_id.to_owned());
+        lock(&session).thread_id = Some(thread_id.to_owned());
         {
-            let mut chats = lock(&self.inner.chats);
-            chats.retain(|(terminal, _)| terminal != terminal_id);
-            chats.push_back((terminal_id.to_owned(), chat_id.to_owned()));
-            while chats.len() > REMEMBERED_TERMINAL_CHATS {
-                chats.pop_front();
+            let mut threads = lock(&self.inner.threads);
+            threads.retain(|(terminal, _)| terminal != terminal_id);
+            threads.push_back((terminal_id.to_owned(), thread_id.to_owned()));
+            while threads.len() > REMEMBERED_TERMINAL_THREADS {
+                threads.pop_front();
             }
         }
         self.inner.publish_activity();
         Ok(())
     }
 
-    pub fn chats(&self) -> HashMap<String, String> {
-        lock(&self.inner.chats).iter().cloned().collect()
+    pub fn threads(&self) -> HashMap<String, String> {
+        lock(&self.inner.threads).iter().cloned().collect()
     }
 
     pub fn open(&self, cwd: &str, cols: u16, rows: u16) -> Result<TerminalSession, EngineError> {
@@ -433,7 +433,7 @@ impl Terminals {
             .map_err(|e| EngineError::Other(format!("pty writer: {e}")))?;
 
         let session = Arc::new(Mutex::new(LiveTerminal {
-            chat_id: None,
+            thread_id: None,
             seen_at: None,
             programs: ProgramTracker::default(),
             initial_script,

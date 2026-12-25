@@ -6,7 +6,7 @@ local route = require("@app/screens/shell/route")
 local M: any = {}
 
 local recent = ui.computed(function(): { any }
-	local list = table.clone(sessions.now:get().chats or {})
+	local list = table.clone(sessions.now:get().threads or {})
 	table.sort(list, function(a, b)
 		return (a.updated or 0) > (b.updated or 0)
 	end)
@@ -19,10 +19,10 @@ end)
 
 local WORDS = { working = "Working", input = "Needs you", approval = "Needs you", failed = "Failed", done = "Done" }
 
-local function row(chat: any, _i: number, now: State<any>): Node
+local function row(thread: any, _i: number, now: State<any>): Node
 	return ds.Surface {
 		depth = "flat",
-		label = chat.title,
+		label = thread.title,
 		w_full = true,
 		h = 30,
 		border = 0,
@@ -78,8 +78,8 @@ function M.Sidebar(props: any): Node
 			w_full = true,
 			grow = 1,
 			ui.each(recent, row, {
-				key = function(chat: any): string
-					return chat.id
+				key = function(thread: any): string
+					return thread.id
 				end,
 				w_full = true,
 				gap = "$pacific.list.gap",

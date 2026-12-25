@@ -17,7 +17,7 @@ use pacific_proto::{
 };
 use pacific_sync::DocsStore;
 
-const CHAT: &str = "chat-killed";
+const THREAD: &str = "thread-killed";
 const DEVICE: &str = "dev-cloud";
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
@@ -123,7 +123,7 @@ impl Disk {
         Self {
             _tmp: tmp,
             dir,
-            doc: SessionDoc::init(CHAT).unwrap(),
+            doc: SessionDoc::init(THREAD).unwrap(),
         }
     }
 
@@ -145,6 +145,7 @@ impl Disk {
                 status: Some(MessageStatus::Complete),
                 continuation_of: None,
                 duration_ms: None,
+                reactions: Vec::new(),
             })
             .unwrap();
         self
@@ -164,6 +165,7 @@ impl Disk {
                 status: Some(MessageStatus::Streaming),
                 continuation_of: None,
                 duration_ms: None,
+                reactions: Vec::new(),
             })
             .unwrap();
         self
@@ -195,7 +197,7 @@ impl Disk {
         let journal = RunJournal::open(self.store_dir().join("journals")).unwrap();
         journal
             .append(
-                CHAT,
+                THREAD,
                 &AgentEvent::SessionStarted {
                     harness: HarnessId::Mock,
                     model: "mock-1".into(),
@@ -212,7 +214,7 @@ impl Disk {
     fn revived_too_often(self) -> Self {
         let journal = RunJournal::open(self.store_dir().join("journals")).unwrap();
         for _ in 0..3 {
-            journal.note_resume_attempt(CHAT, now_ms(), now_ms() - DAY_MS);
+            journal.note_resume_attempt(THREAD, now_ms(), now_ms() - DAY_MS);
         }
         self
     }
@@ -220,7 +222,7 @@ impl Disk {
     fn user_stopped(self) -> Self {
         RunJournal::open(self.store_dir().join("journals"))
             .unwrap()
-            .note_user_stop(CHAT);
+            .note_user_stop(THREAD);
         self
     }
 
@@ -239,11 +241,11 @@ impl Disk {
     fn boot_damaged(&self) -> (EngineCore, RequestLog) {
         let store = DocsStore::open(self.store_dir()).unwrap();
         store
-            .save_snapshot(CHAT, &self.doc.export_snapshot().unwrap())
+            .save_snapshot(THREAD, &self.doc.export_snapshot().unwrap())
             .unwrap();
         for i in 0..400 {
             store
-                .enqueue_chat_update("other-chat", &format!("batch-{i}"), &[7u8; 900])
+                .enqueue_thread_update("other-thread", &format!("batch-{i}"), &[7u8; 900])
                 .unwrap();
         }
         assert!(store.flush_for_sleep());
@@ -270,7 +272,7 @@ impl Disk {
     fn boot_with(&self, set_up: impl FnOnce(&HarnessRegistry)) -> (EngineCore, RequestLog) {
         let store = DocsStore::open(self.store_dir()).unwrap();
         store
-            .save_snapshot(CHAT, &self.doc.export_snapshot().unwrap())
+            .save_snapshot(THREAD, &self.doc.export_snapshot().unwrap())
             .unwrap();
         drop(store);
         let requests: RequestLog = Arc::default();
@@ -288,7 +290,7 @@ impl Disk {
 
 fn entries(core: &EngineCore) -> Vec<SessionMessageEntry> {
     core.doc_host
-        .open(CHAT)
+        .open(THREAD)
         .ok()
         .and_then(|handle| handle.doc().read_entries().ok())
         .unwrap_or_default()
@@ -320,7 +322,7 @@ async fn settle() {
 fn on_a_cloud_machine() {
     pacific_engine::runner::set_session(Some(pacific_engine::runner::CloudSession {
         account: "cloud-acct".into(),
-        chat_id: CHAT.into(),
+        thread_id: THREAD.into(),
         repo: None,
         path: None,
         branch: None,
@@ -334,7 +336,7 @@ impl pacific_engine::registry::RunEnvironment for Logins {
     async fn prepare(
         &self,
         _harness: HarnessId,
-        _chat_id: Option<&str>,
+        _thread_id: Option<&str>,
         request: &mut RunRequest,
     ) -> Result<(), String> {
         request.env.insert("LOGGED_IN".into(), "yes".into());
@@ -481,7 +483,7 @@ async fn a_resume_that_cant_start_says_so() {
     let disk = Disk::new().user_message("m1", now - 5_000).open_journal();
     let store = DocsStore::open(disk.store_dir()).unwrap();
     store
-        .save_snapshot(CHAT, &disk.doc.export_snapshot().unwrap())
+        .save_snapshot(THREAD, &disk.doc.export_snapshot().unwrap())
         .unwrap();
     drop(store);
     let core = EngineCore::assemble(
@@ -513,7 +515,7 @@ async fn a_reply_streaming_with_no_journal_is_settled_on_a_cloud_machine() {
         .streaming_reply("a1", now - 30_000)
         .run_command("c1", "m1", SessionCommandStatus::Applied);
     let (core, requests) = disk.boot();
-    core.doc_host.open(CHAT).unwrap();
+    core.doc_host.open(THREAD).unwrap();
     wait_for(
         || !error_notes(&core).is_empty(),
         "the lost turn to be noted",
@@ -536,7 +538,7 @@ async fn a_delivered_message_this_disk_never_ran_is_noted() {
         SessionCommandStatus::Applied,
     );
     let (core, _) = disk.boot();
-    core.doc_host.open(CHAT).unwrap();
+    core.doc_host.open(THREAD).unwrap();
     wait_for(
         || !error_notes(&core).is_empty(),
         "the lost turn to be noted",
@@ -555,7 +557,7 @@ async fn a_message_this_disk_did_run_is_left_alone() {
         .run_command("c1", "m1", SessionCommandStatus::Applied)
         .processed("c1");
     let (core, requests) = disk.boot();
-    core.doc_host.open(CHAT).unwrap();
+    core.doc_host.open(THREAD).unwrap();
     settle().await;
     assert!(requests.lock().unwrap().is_empty());
     assert_eq!(error_notes(&core), Vec::<String>::new());
@@ -572,7 +574,7 @@ async fn a_message_still_pending_just_runs() {
         SessionCommandStatus::Pending,
     );
     let (core, requests) = disk.boot();
-    core.doc_host.open(CHAT).unwrap();
+    core.doc_host.open(THREAD).unwrap();
     wait_for(|| !requests.lock().unwrap().is_empty(), "it to run").await;
     settle().await;
     assert_eq!(requests.lock().unwrap().len(), 1);
@@ -589,7 +591,7 @@ async fn consumed_but_unresolved_is_rejected_where_the_sender_sees_it() {
         .run_command("c1", "m1", SessionCommandStatus::Pending)
         .processed("c1");
     let (core, requests) = disk.boot();
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
     wait_for(
         || {
             handle
@@ -621,7 +623,7 @@ async fn a_damaged_store_is_rebuilt_and_the_waiting_message_runs_once() {
         .cloned()
         .expect("the damage was found");
     assert!(recovery.kept_at.exists(), "the damaged file is kept");
-    core.doc_host.open(CHAT).unwrap();
+    core.doc_host.open(THREAD).unwrap();
     wait_for(|| !requests.lock().unwrap().is_empty(), "the waiting message to run").await;
     settle().await;
     assert_eq!(requests.lock().unwrap().len(), 1, "ran exactly once");
@@ -639,7 +641,7 @@ async fn a_rebuilt_store_never_runs_a_handled_command_again() {
         .processed("c1");
     let (core, requests) = disk.boot_damaged();
     assert!(core.doc_host.store().recovery().is_some());
-    core.doc_host.open(CHAT).unwrap();
+    core.doc_host.open(THREAD).unwrap();
     settle().await;
     settle().await;
     assert!(requests.lock().unwrap().is_empty(), "the ledger came across");

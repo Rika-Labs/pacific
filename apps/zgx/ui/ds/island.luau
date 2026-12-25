@@ -1,6 +1,6 @@
 local M = {}
 
-export type Metrics = { radius: number, inset: number, pad: number, control: number, gap: number, group: number, blur: number }
+export type Metrics = { radius: number, inset: number, pad: number, control: number, gap: number, group: number, bar_gap: number, blur: number }
 
 local function n(token: string, fallback: number): number
 	return (ui.theme.get(token) :: number?) or fallback
@@ -14,6 +14,7 @@ function M.metrics(): Metrics
 		control = n("pacific.island.control", 24),
 		gap = n("pacific.island.gap", 2),
 		group = n("pacific.island.group", 8),
+		bar_gap = n("pacific.island.bar_gap", 5),
 		blur = n("pacific.island.blur", 20),
 	}
 end

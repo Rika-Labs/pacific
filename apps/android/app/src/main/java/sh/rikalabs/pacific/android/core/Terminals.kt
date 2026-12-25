@@ -20,7 +20,7 @@ import uniffi.pacific_core.TerminalSession
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.atomic.AtomicBoolean
 
-class TerminalTab(val chatId: String, val session: TerminalSession, ordinal: Int) : TerminalListener {
+class TerminalTab(val threadId: String, val session: TerminalSession, ordinal: Int) : TerminalListener {
     private val main = Handler(Looper.getMainLooper())
     private val scheduled = AtomicBoolean(false)
     private val observers = CopyOnWriteArraySet<() -> Unit>()
@@ -94,20 +94,20 @@ class TerminalStore(context: Context, private val client: () -> CoreClient?) {
             tabs.values.flatten().forEach { it.session.setDark(value) }
         }
 
-    fun tabs(chatId: String): List<TerminalTab> {
-        restore(chatId)
-        return tabs[chatId].orEmpty().toList()
+    fun tabs(threadId: String): List<TerminalTab> {
+        restore(threadId)
+        return tabs[threadId].orEmpty().toList()
     }
 
-    suspend fun open(chatId: String, cols: Int, rows: Int): TerminalTab {
+    suspend fun open(threadId: String, cols: Int, rows: Int): TerminalTab {
         val client = client() ?: throw CoreException.Closed()
-        restore(chatId)
-        val ordinal = (tabs[chatId]?.maxOfOrNull { it.ordinal } ?: 0) + 1
+        restore(threadId)
+        val ordinal = (tabs[threadId]?.maxOfOrNull { it.ordinal } ?: 0) + 1
         val relay = ListenerRelay()
-        val session = client.openTerminal(chatId, cols.toUShort(), rows.toUShort(), relay)
-        val tab = adopt(chatId, session, ordinal, relay)
-        persist(chatId)
-        _changes.tryEmit(chatId)
+        val session = client.openTerminal(threadId, cols.toUShort(), rows.toUShort(), relay)
+        val tab = adopt(threadId, session, ordinal, relay)
+        persist(threadId)
+        _changes.tryEmit(threadId)
         return tab
     }
 
@@ -118,26 +118,26 @@ class TerminalStore(context: Context, private val client: () -> CoreClient?) {
 
     fun forget(tab: TerminalTab) {
         tab.session.detach()
-        tabs[tab.chatId]?.remove(tab)
-        persist(tab.chatId)
-        _changes.tryEmit(tab.chatId)
+        tabs[tab.threadId]?.remove(tab)
+        persist(tab.threadId)
+        _changes.tryEmit(tab.threadId)
     }
 
-    private fun adopt(chatId: String, session: TerminalSession, ordinal: Int, relay: ListenerRelay): TerminalTab {
-        val tab = TerminalTab(chatId, session, ordinal)
+    private fun adopt(threadId: String, session: TerminalSession, ordinal: Int, relay: ListenerRelay): TerminalTab {
+        val tab = TerminalTab(threadId, session, ordinal)
         relay.target = tab
         tab.onPhaseChange = {
-            if (tab.phase is TerminalPhase.Gone) forget(tab) else _changes.tryEmit(chatId)
+            if (tab.phase is TerminalPhase.Gone) forget(tab) else _changes.tryEmit(threadId)
         }
         session.setDark(dark)
-        tabs.getOrPut(chatId) { mutableListOf() }.add(tab)
+        tabs.getOrPut(threadId) { mutableListOf() }.add(tab)
         return tab
     }
 
-    private fun restore(chatId: String) {
+    private fun restore(threadId: String) {
         val client = client() ?: return
-        if (!restored.add(chatId)) return
-        val saved = runCatching { JSONObject(prefs.getString("all", "{}")!!).optJSONArray(chatId) }.getOrNull() ?: return
+        if (!restored.add(threadId)) return
+        val saved = runCatching { JSONObject(prefs.getString("all", "{}")!!).optJSONArray(threadId) }.getOrNull() ?: return
         for (i in 0 until saved.length()) {
             val o = saved.optJSONObject(i) ?: continue
             val id = o.optString("id")
@@ -152,18 +152,18 @@ class TerminalStore(context: Context, private val client: () -> CoreClient?) {
             )
             val relay = ListenerRelay()
             val session = client.attachTerminal(ref, 80u, 24u, relay)
-            adopt(chatId, session, i + 1, relay)
+            adopt(threadId, session, i + 1, relay)
         }
     }
 
-    private fun persist(chatId: String) {
+    private fun persist(threadId: String) {
         val all = runCatching { JSONObject(prefs.getString("all", "{}")!!) }.getOrDefault(JSONObject())
         val list = JSONArray()
-        for (tab in tabs[chatId].orEmpty()) {
+        for (tab in tabs[threadId].orEmpty()) {
             val r = tab.ref
             list.put(JSONObject().put("id", r.id).put("device", r.deviceId).put("cwd", r.cwd).put("shell", r.shell).put("replies", r.hostReplies))
         }
-        if (list.length() == 0) all.remove(chatId) else all.put(chatId, list)
+        if (list.length() == 0) all.remove(threadId) else all.put(threadId, list)
         prefs.edit().putString("all", all.toString()).apply()
     }
 

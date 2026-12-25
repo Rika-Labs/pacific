@@ -4,11 +4,11 @@ local function settle(app: any)
 end
 
 local function offset(app: any): number
-	return app:state("chat.transcript.offset")
+	return app:state("thread.transcript.offset")
 end
 
 local function open(): any
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(960, 700)
 	app:frames(20)
 	app:command("tall_reply")

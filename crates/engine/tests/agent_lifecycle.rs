@@ -15,7 +15,7 @@ use pacific_proto::{
     SessionStatus, SteeringMode, ToolCall,
 };
 
-const CHAT: &str = "chat-idle-stop";
+const THREAD: &str = "thread-idle-stop";
 
 #[derive(Default)]
 struct Ledger {
@@ -323,12 +323,12 @@ impl Rig {
         let before = self.ledger.prompts.lock().unwrap().len();
         self.core
             .sessions
-            .dispatch(CHAT, HarnessId::Mock, request, None)
+            .dispatch(THREAD, HarnessId::Mock, request, None)
             .await
             .unwrap();
         wait_for(
             || {
-                self.core.sessions.session_status(CHAT).map(|s| s.status)
+                self.core.sessions.session_status(THREAD).map(|s| s.status)
                     == Some(SessionStatus::Idle)
                     && self.ledger.prompts.lock().unwrap().len() > before
             },
@@ -344,7 +344,7 @@ impl Rig {
         wait_for(
             || {
                 self.ledger.prompts.lock().unwrap().len() > before
-                    && self.core.sessions.session_status(CHAT).map(|s| s.status)
+                    && self.core.sessions.session_status(THREAD).map(|s| s.status)
                         == Some(SessionStatus::Idle)
             },
             "the wake turn to park",
@@ -353,7 +353,7 @@ impl Rig {
     }
 
     fn live(&self) -> bool {
-        self.core.sessions.live_run_steerable(CHAT)
+        self.core.sessions.live_run_steerable(THREAD)
     }
 
     fn kills(&self) -> usize {
@@ -393,9 +393,9 @@ async fn an_unwatched_idle_agent_stops_after_30_s_and_the_next_message_resumes()
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_watched_chat_s_agent_stops_only_after_two_minutes() {
+async fn a_watched_thread_s_agent_stops_only_after_two_minutes() {
     let rig = rig(true);
-    let viewer = rig.core.sessions.retain_viewer(CHAT);
+    let viewer = rig.core.sessions.retain_viewer(THREAD);
     rig.send("hello").await;
     tokio::time::sleep(AGENT_IDLE_STOP - Duration::from_secs(5)).await;
     assert!(rig.live(), "stopped before the watched window ran out");
@@ -408,7 +408,7 @@ async fn a_watched_chat_s_agent_stops_only_after_two_minutes() {
 #[tokio::test(start_paused = true)]
 async fn a_watcher_leaving_starts_a_30_s_window() {
     let rig = rig(true);
-    let viewer = rig.core.sessions.retain_viewer(CHAT);
+    let viewer = rig.core.sessions.retain_viewer(THREAD);
     rig.send("hello").await;
     tokio::time::sleep(Duration::from_secs(100)).await;
     assert!(rig.live());
@@ -423,7 +423,7 @@ async fn a_watcher_leaving_starts_a_30_s_window() {
 #[tokio::test(start_paused = true)]
 async fn a_conversation_in_progress_stays_warm() {
     let rig = rig(true);
-    let viewer = rig.core.sessions.retain_viewer(CHAT);
+    let viewer = rig.core.sessions.retain_viewer(THREAD);
     rig.send("hello").await;
     for n in 0..5 {
         tokio::time::sleep(AGENT_IDLE_STOP - Duration::from_secs(10)).await;
@@ -441,7 +441,7 @@ async fn an_agent_with_background_work_is_never_stopped() {
     rig.send("start a bg build").await;
     tokio::time::sleep(Duration::from_secs(3 * 60 * 60)).await;
     assert!(rig.live(), "stopped while its background work ran");
-    let viewer = rig.core.sessions.retain_viewer(CHAT);
+    let viewer = rig.core.sessions.retain_viewer(THREAD);
     tokio::time::sleep(Duration::from_secs(60 * 60)).await;
     drop(viewer);
     assert!(rig.live(), "stopped while its background work ran");
@@ -605,16 +605,16 @@ async fn a_run_s_pacific_tools_come_from_the_engine_on_a_token_that_dies_with_it
 
         let test_pid = std::process::id();
         rig.core.sessions.set_mcp_peer_authorizer(Arc::new(move |pid, origin| {
-            pid == test_pid && origin.chat_id.as_deref() == Some(CHAT)
+            pid == test_pid && origin.thread_id.as_deref() == Some(THREAD)
         }));
 
         let (status, body) = post_uds(&socket, &url, &token, &call).await;
         assert_eq!(status, 200, "{body}");
-        assert!(body.contains(CHAT), "whoami names the run's chat: {body}");
+        assert!(body.contains(THREAD), "whoami names the run's thread: {body}");
         let (status, _) = post_uds(&socket, &url, "not-a-token", &call).await;
         assert_eq!(status, 401);
 
-        rig.core.sessions.terminate(CHAT).await.unwrap();
+        rig.core.sessions.terminate(THREAD).await.unwrap();
         wait_for(|| !rig.live(), "the run to end").await;
         let mut refused = 0;
         for _ in 0..100 {
@@ -913,17 +913,17 @@ async fn a_malformed_user_config_holds() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_idle_stop_never_ends_a_new_chat_being_written_and_always_ends_one_left() {
+async fn the_idle_stop_never_ends_a_new_thread_being_written_and_always_ends_one_left() {
     let rig = rig(true);
     rig.send("hello").await;
     let service = rig.core.rpc_service();
-    let warm = |chat: &'static str, typed: bool| {
+    let warm = |thread: &'static str, typed: bool| {
         let client = pacific_rpc::memory_client(service.clone());
         async move {
             let answer = client
                 .call(
                     "WarmStart",
-                    serde_json::json!({ "chatId": chat, "typed": typed, "request": serde_json::to_value(request("")).unwrap() }),
+                    serde_json::json!({ "chatId": thread, "typed": typed, "request": serde_json::to_value(request("")).unwrap() }),
                 )
                 .await
                 .unwrap();

@@ -115,8 +115,8 @@ export class SessionRoom implements DurableObject {
     if (url.pathname === PURGE_PATH && request.method === "POST") {
       const owner = this.getMeta("owner");
       if (!workspace && owner && owner !== userId) return json({ error: "forbidden" }, 403);
-      const chatId = this.getMeta("chatId");
-      if (chatId) await this.env.BLOBS.delete(`backup/${chatId}/latest.loro`);
+      const threadId = this.getMeta("chatId");
+      if (threadId) await this.env.BLOBS.delete(`backup/${threadId}/latest.loro`);
       await wipeRoom(this.ctx);
       this.doc?.free();
       this.doc = undefined;
@@ -124,8 +124,8 @@ export class SessionRoom implements DurableObject {
     }
 
     if (url.pathname === "/ws") {
-      const chatId = url.searchParams.get("chatId") ?? "";
-      if (chatId && !this.getMeta("chatId")) this.setMeta("chatId", chatId);
+      const threadId = url.searchParams.get("chatId") ?? "";
+      if (threadId && !this.getMeta("chatId")) this.setMeta("chatId", threadId);
       const deviceId = url.searchParams.get("device") ?? undefined;
       const pair = new WebSocketPair();
       this.ctx.acceptWebSocket(pair[1]);
@@ -884,8 +884,8 @@ export class SessionRoom implements DurableObject {
     this.setMeta("checkpoints", JSON.stringify(checkpoints));
     await this.trimHistoryIfDue(doc, now);
 
-    const chatId = this.getMeta("chatId");
-    if (chatId && this.getMeta("postReset") !== "1") {
+    const threadId = this.getMeta("chatId");
+    if (threadId && this.getMeta("postReset") !== "1") {
       const current = await this.ensureDoc();
       const prevVV = this.getMeta("backupVV");
       let advances = true;
@@ -912,7 +912,7 @@ export class SessionRoom implements DurableObject {
         } finally {
           vv.free();
         }
-        await this.env.BLOBS.put(`backup/${chatId}/latest.loro`, snapshot);
+        await this.env.BLOBS.put(`backup/${threadId}/latest.loro`, snapshot);
         this.setMeta("backupVV", vvB64);
         this.setMeta("backupDirty", "0");
       }

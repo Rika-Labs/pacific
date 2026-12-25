@@ -402,7 +402,7 @@ impl crate::registry::RunEnvironment for MuseRunEnvironment {
     async fn prepare(
         &self,
         harness: HarnessId,
-        _chat_id: Option<&str>,
+        _thread_id: Option<&str>,
         request: &mut pacific_proto::RunRequest,
     ) -> Result<(), String> {
         if harness != HarnessId::Muse {
@@ -416,7 +416,7 @@ impl crate::registry::RunEnvironment for MuseRunEnvironment {
         Ok(())
     }
 
-    async fn credential(&self, harness: HarnessId, _chat_id: Option<&str>) -> Option<String> {
+    async fn credential(&self, harness: HarnessId, _thread_id: Option<&str>) -> Option<String> {
         (harness == HarnessId::Muse)
             .then(|| {
                 self.0

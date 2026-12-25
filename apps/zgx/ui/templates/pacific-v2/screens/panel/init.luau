@@ -11,6 +11,7 @@ local state = require("@app/screens/panel/state")
 require("@app/screens/panel/lanes_seen")
 local Files = require("@app/screens/files")
 local FilePaths = require("@app/screens/files/paths")
+local Artifact = require("@app/screens/spaces/artifact")
 local shell_view: any = nil
 do
 	local ok, found = pcall(function()
@@ -44,13 +45,13 @@ local Lanes: LaneModule? = nil
 local lanes_card: any = nil
 do
 	local ok, found = pcall(function(): LaneModule
-		return (require :: any)("@app/screens/chat/lane_tab")
+		return (require :: any)("@app/screens/thread/lane_tab")
 	end)
 	if ok then
 		Lanes = found
-		lanes_card = (require :: any)("@app/screens/chat/lanes")
+		lanes_card = (require :: any)("@app/screens/thread/lanes")
 	else
-		print(`pacific-zgx: the panel's side chats didn't load: {found}`)
+		print(`pacific-zgx: the panel's side threads didn't load: {found}`)
 	end
 end
 
@@ -139,12 +140,12 @@ function M.press_moved()
 	pressed_in = false
 end
 
-local function route_key(chats_only: boolean?): string?
+local function route_key(threads_only: boolean?): string?
 	local ok, route = pcall(function(): any
 		return (require :: any)("@app/screens/shell/route")
 	end)
 	if ok and route then
-		if chats_only and route.current and route.current:peek().name == "settings" then
+		if threads_only and route.current and route.current:peek().name == "settings" then
 			return nil
 		end
 		local session = if route.session then route.session:peek() else nil
@@ -300,7 +301,7 @@ function M.focus_in_lane(): boolean
 	end
 	local s = state.of(k)
 	local tab = if s.active then state.find(k, s.active) else nil
-	if not tab or (tab.kind ~= "side_chat" and tab.kind ~= "subagent") then
+	if not tab or (tab.kind ~= "side_thread" and tab.kind ~= "subagent") then
 		return false
 	end
 	return Lanes.focus_composer(tab)
@@ -404,6 +405,25 @@ function M.open_url(session: any, url: string?, project: any?, page: any?): bool
 	return true
 end
 
+function M.open_artifact(space: string, artifact: { id: string, title: string })
+	local k = `thread:{space}`
+	local found: string? = nil
+	for _, t in state.of(k).tabs do
+		if t.kind == "artifact" and t.artifact == artifact.id then
+			found = t.id
+		end
+	end
+	if found then
+		state.activate(k, found)
+	else
+		state.open(k, "artifact", { thread = space, artifact = artifact.id, title = artifact.title })
+	end
+	local set_files = (if shell_view then shell_view.set_files else nil) :: ((boolean) -> ())?
+	if set_files then
+		set_files(true)
+	end
+end
+
 function M.open_plugin_tab(session: any, tab: { [string]: any })
 	local page = tab.page
 	if type(page) == "table" and page.plugin ~= tab.plugin then
@@ -441,14 +461,14 @@ function M.open_lane_tab(session: string, lane: { kind: string, id: string, titl
 	end
 	local found: string? = nil
 	for _, t in state.of(k).tabs do
-		if t.kind == lane.kind and t.chat == lane.id then
+		if t.kind == lane.kind and t.thread == lane.id then
 			found = t.id
 		end
 	end
 	if found then
 		state.activate(k, found)
 	else
-		state.open(k, lane.kind :: any, { chat = lane.id, title = lane.title, data = lane.data })
+		state.open(k, lane.kind :: any, { thread = lane.id, title = lane.title, data = lane.data })
 	end
 	local set_files = (if shell_view then shell_view.set_files else nil) :: ((boolean) -> ())?
 	if set_files then
@@ -460,19 +480,23 @@ if lanes_card then
 end
 
 function M.tab_menu(tab: Tab): { any }
-	if tab.kind ~= "side_chat" or not tab.chat or not lanes_card then
+	if tab.kind ~= "side_thread" or not tab.thread or not lanes_card then
 		return {}
 	end
-	if lanes_card.unsent:peek()[tab.chat] ~= nil or lanes_card.forks:peek()[tab.chat] ~= nil then
+	if lanes_card.unsent:peek()[tab.thread] ~= nil or lanes_card.forks:peek()[tab.thread] ~= nil then
 		return {}
 	end
 	local sidebar: any = (require :: any)("@app/screens/shell/boundary").load("@app/screens/shell/sidebar")
-	local more = if sidebar and sidebar.session_menu then sidebar.session_menu(tab.chat) else nil
+	local more = if sidebar and sidebar.session_menu then sidebar.session_menu(tab.thread) else nil
 	return more or {}
 end
 
 local function title_of(tab: Tab): (string, boolean)
-	if (tab.kind == "side_chat" or tab.kind == "subagent") and Lanes then
+	if tab.kind == "artifact" then
+		local a = Artifact.find(tab.thread or "", tab.artifact or "")
+		return if a then a.title else tab.title or "", false
+	end
+	if (tab.kind == "side_thread" or tab.kind == "subagent") and Lanes then
 		return Lanes.title(tab), false
 	end
 	if tab.kind == "plugin" then
@@ -561,7 +585,7 @@ M.Panel = ui.component(function(props: Props): Node
 			Terminal.close(tab)
 		elseif tab and tab.kind == "browser" and Browser then
 			Browser.close(tab)
-		elseif tab and (tab.kind == "side_chat" or tab.kind == "subagent") and lanes_card then
+		elseif tab and (tab.kind == "side_thread" or tab.kind == "subagent") and lanes_card then
 			lanes_card.watch(tab.id, nil)
 		elseif tab and tab.kind == "files" then
 			Files.close_tab(id)
@@ -640,8 +664,9 @@ M.Panel = ui.component(function(props: Props): Node
 					end
 					return ui.image { src = path, w = 14, h = 14, fit = "contain", rounded = "$radius.sm" }
 				end)
+			elseif tab.kind == "artifact" then Icon { name = "document", size = 14 }
 			elseif tab.kind == "plugin" then Icon { name = (tab.icon or "widget") :: any, size = 14 }
-			elseif (tab.kind == "side_chat" or tab.kind == "subagent") and Lanes then Icon { name = Lanes.icon(tab) :: any, size = 14 }
+			elseif (tab.kind == "side_thread" or tab.kind == "subagent") and Lanes then Icon { name = Lanes.icon(tab) :: any, size = 14 }
 			else ui.presence(function(): string
 				if tab.kind == "files" then
 					local path = Files.tab_file(tab.id)
@@ -757,9 +782,9 @@ M.Panel = ui.component(function(props: Props): Node
 							payload.paths = { path }
 							payload.root = if target then target.root else nil
 						end
-					elseif tab.kind == "side_chat" and tab.chat and lanes_card
-						and lanes_card.unsent:peek()[tab.chat] == nil and lanes_card.forks:peek()[tab.chat] == nil then
-						payload.session = tab.chat
+					elseif tab.kind == "side_thread" and tab.thread and lanes_card
+						and lanes_card.unsent:peek()[tab.thread] == nil and lanes_card.forks:peek()[tab.thread] == nil then
+						payload.session = tab.thread
 					end
 					return payload
 				end,
@@ -1056,7 +1081,7 @@ M.Panel = ui.component(function(props: Props): Node
 				body = ui.t("panel.nothing.body") :: any,
 			}
 		end
-		local sid = if string.sub(k, 1, 5) == "chat:" then string.sub(k, 6) else nil
+		local sid = string.match(k, "^thread:(.+)$")
 		return Home.Page {
 			key = k,
 			session = sid,
@@ -1073,13 +1098,13 @@ M.Panel = ui.component(function(props: Props): Node
 			open_action = function(title: string, run: { [string]: any })
 				state.open(k, "terminal", { title = title, run = run })
 			end,
-			new_side_chat = if lanes_card then lanes_card.new_side_chat else nil,
+			new_side_thread = if lanes_card then lanes_card.new_side_thread else nil,
 			fork = if lanes_card then lanes_card.fork else nil,
 			side = if lanes_card then lanes_card.side else nil,
 			subagents = if lanes_card then lanes_card.subagents else nil,
 			open_side = if lanes_card
 				then function(session_id: string, child: any)
-					lanes_card.open(session_id, { kind = "side_chat", id = child.id, title = child.title })
+					lanes_card.open(session_id, { kind = "side_thread", id = child.id, title = child.title })
 				end
 				else nil,
 			open_subagent = if lanes_card then lanes_card.open_subagent else nil,
@@ -1090,7 +1115,10 @@ M.Panel = ui.component(function(props: Props): Node
 	end
 
 	local function body(k: string, tab: Tab): Node
-		if (tab.kind == "side_chat" or tab.kind == "subagent") and Lanes then
+		if tab.kind == "artifact" then
+			return Artifact.Page { space = tab.thread or "", artifact = tab.artifact or "" }
+		end
+		if (tab.kind == "side_thread" or tab.kind == "subagent") and Lanes then
 			return Lanes.Tab { tab = tab }
 		end
 		if tab.kind == "plugin" then

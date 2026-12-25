@@ -550,7 +550,7 @@ mod tests {
             "#a >> ",
             ".row[2]",
             "~\"Allow\"",
-            "#x >> @app/screens/chat",
+            "#x >> @app/screens/thread",
             ".plugin-tab.plugin-github",
             ".plugin-unverified",
             "\"open",

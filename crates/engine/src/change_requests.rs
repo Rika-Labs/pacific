@@ -815,8 +815,8 @@ mod tests {
     async fn two_subscribers_share_one_provider_query() {
         let lookup = FakeLookup::new(source("feature/status"), [Ok(Some(pull_request(90)))]);
         let service = service(lookup.clone(), Timing::default());
-        let mut first = service.watch_checkout(PathBuf::from("/chat-a"), identity());
-        let mut second = service.watch_checkout(PathBuf::from("/chat-b"), identity());
+        let mut first = service.watch_checkout(PathBuf::from("/thread-a"), identity());
+        let mut second = service.watch_checkout(PathBuf::from("/thread-b"), identity());
 
         let (first, second) = tokio::join!(first.next(), second.next());
 

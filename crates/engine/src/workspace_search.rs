@@ -996,7 +996,7 @@ mod tests {
     }
 
     #[test]
-    fn releasing_spares_an_index_a_chat_warmed() {
+    fn releasing_spares_an_index_a_thread_warmed() {
         let (_a, a) = folder(&[("a.rs", b"")]);
         let (_b, b) = folder(&[("b.rs", b"")]);
         let search = WorkspaceSearch::new();

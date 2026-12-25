@@ -99,7 +99,7 @@ fn app_of(root: &Path, source: &str, items: &[Item], extra: Vec<crate::plugins::
 fn sources() -> records::Sources {
     records::Sources {
         sessions: json!({
-            "chats": [{ "id": "s1", "title": "Fix the build", "status": "working", "cwd": "/secret" }],
+            "threads": [{ "id": "s1", "title": "Fix the build", "status": "working", "cwd": "/secret" }],
             "projects": [
                 { "id": "p1", "name": "Atlas", "device": "d1", "path": "/secret/atlas", "icon": { "emoji": "🚀", "hue": "teal" } },
                 { "id": "p2", "name": "Borealis", "device": "d1", "path": "/secret/borealis" },

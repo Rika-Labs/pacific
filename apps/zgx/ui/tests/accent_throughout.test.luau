@@ -62,7 +62,7 @@ test("off, it stays off after a relaunch", function()
 end)
 
 test("a conversation with links, lists, quotes and inline code draws without an error either way", function()
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	app:command("go_s2")
 	app:frames(30)

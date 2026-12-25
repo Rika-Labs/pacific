@@ -4,11 +4,11 @@ local M = {}
 
 local shared = ui.shared("previews", nil :: any)
 
-local users: { { chat: string, n: number } } = {}
+local users: { { thread: string, n: number } } = {}
 local watched: string? = nil
 
 local function settle()
-	local want = if #users > 0 then users[#users].chat else nil
+	local want = if #users > 0 then users[#users].thread else nil
 	if want == watched then
 		return
 	end
@@ -22,8 +22,8 @@ local function settle()
 	end)
 end
 
-function M.use(chat: string): () -> ()
-	local me = { chat = chat, n = 1 }
+function M.use(thread: string): () -> ()
+	local me = { thread = thread, n = 1 }
 	table.insert(users, me)
 	settle()
 	local released = false
@@ -40,26 +40,26 @@ function M.use(chat: string): () -> ()
 	end
 end
 
-local function of(chat: string?): any?
+local function of(thread: string?): any?
 	local p = shared:get()
-	if type(p) ~= "table" or chat == nil or p.chat ~= chat then
+	if type(p) ~= "table" or thread == nil or p.thread ~= thread then
 		return nil
 	end
 	return p
 end
 
-function M.services(chat: string?): { any }
-	local p = of(chat)
+function M.services(thread: string?): { any }
+	local p = of(thread)
 	return if p and type(p.services) == "table" then p.services else {}
 end
 
-function M.looking(chat: string?): boolean
-	local p = of(chat)
+function M.looking(thread: string?): boolean
+	local p = of(thread)
 	return p ~= nil and p.ready ~= true
 end
 
-function M.trouble(chat: string?): string?
-	local p = of(chat)
+function M.trouble(thread: string?): string?
+	local p = of(thread)
 	if p and type(p.error) == "string" and p.error ~= "" then
 		return p.error
 	end
@@ -70,7 +70,7 @@ M.SETTLE_MS = 5000
 M.GRACE_MS = 10000
 local TICK_MS = 250
 
-function M.hold(chat: () -> string?): () -> { any }
+function M.hold(thread: () -> string?): () -> { any }
 	local shown = ui.use_state({} :: { any })
 	local busy = ui.use_state(false)
 	local clock = 0
@@ -109,7 +109,7 @@ function M.hold(chat: () -> string?): () -> { any }
 		busy:set(pending)
 	end
 	ui.effect(function()
-		local p = of(chat())
+		local p = of(thread())
 		if p == nil or p.ready ~= true then
 			table.clear(held)
 			seeded = false

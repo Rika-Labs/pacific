@@ -490,7 +490,7 @@ export type Props = {
 	offset: State<number>?,
 	on_open: ((path: string) -> ())?,
 	on_open_new: ((path: string) -> ())?,
-	on_add_to_chat: ((paths: { string }, root: string?) -> ())?,
+	on_add_to_thread: ((paths: { string }, root: string?) -> ())?,
 	on_rename: ((from: string, to: string) -> string?)?,
 	on_move: ((paths: { string }, into: string) -> string?)?,
 	on_create: ((path: string, dir: boolean) -> string?)?,
@@ -521,7 +521,7 @@ local BOX_KEYS = {
 	offset = true,
 	on_open = true,
 	on_open_new = true,
-	on_add_to_chat = true,
+	on_add_to_thread = true,
 	on_rename = true,
 	on_move = true,
 	on_create = true,
@@ -1522,9 +1522,9 @@ local function component(props: Props): Node
 			end })
 			add({ separator = true })
 		end
-		if props.on_add_to_chat then
-			add({ label = locale.s("ds.file_tree.add_to_chat"), icon = "chat-round-line", on_select = function()
-				(props.on_add_to_chat :: (paths: { string }, root: string?) -> ())(paths, m.root)
+		if props.on_add_to_thread then
+			add({ label = locale.s("ds.file_tree.add_to_thread"), icon = "chat-round-line", on_select = function()
+				(props.on_add_to_thread :: (paths: { string }, root: string?) -> ())(paths, m.root)
 			end })
 		end
 		add({

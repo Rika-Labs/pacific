@@ -1,5 +1,5 @@
 local function skeleton(app: any): boolean
-	return app:has("#chat-session-loading")
+	return app:has("#thread-session-loading")
 end
 
 local function opened(app: any, mode: string): any
@@ -9,8 +9,8 @@ local function opened(app: any, mode: string): any
 	return app
 end
 
-test("a chat that comes in a moment opens with no skeleton on its way", function()
-	local app: any = mount("chat_fixture.luau")
+test("a thread that comes in a moment opens with no skeleton on its way", function()
+	local app: any = mount("thread_fixture.luau")
 	app:resize(960, 700)
 	app:frames(20)
 	opened(app, "slow_open")
@@ -22,8 +22,8 @@ test("a chat that comes in a moment opens with no skeleton on its way", function
 	expect(app:error()).to_be_nil()
 end)
 
-test("a chat that doesn't come shows its skeleton once it has been a while", function()
-	local app: any = mount("chat_fixture.luau")
+test("a thread that doesn't come shows its skeleton once it has been a while", function()
+	local app: any = mount("thread_fixture.luau")
 	app:resize(960, 700)
 	app:frames(20)
 	opened(app, "never_open")
@@ -35,14 +35,14 @@ test("a chat that doesn't come shows its skeleton once it has been a while", fun
 	expect(app:error()).to_be_nil()
 end)
 
-test("a chat switched to that's here shows its rows on the first frame", function()
-	local app: any = mount("chat_fixture.luau")
+test("a thread switched to that's here shows its rows on the first frame", function()
+	local app: any = mount("thread_fixture.luau")
 	app:resize(960, 700)
 	app:frames(20)
 	app:command("go_s1")
 	app:frames(30)
-	for _, chat in { "go_s2", "go_s1", "go_s2" } do
-		app:command(chat)
+	for _, thread in { "go_s2", "go_s1", "go_s2" } do
+		app:command(thread)
 		app:frames(1)
 		expect(skeleton(app)).to_be(false)
 		expect(app:has("#transcript")).to_be(true)

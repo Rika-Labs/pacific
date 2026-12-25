@@ -1,8 +1,9 @@
--- The main window's title bar: the design system's (ds.TitleBar: the window's buttons, the sidebar's toggle, back and forward, at Pacific's places), over the window
+-- The main window's title bar: the design system's (ds.TitleBar: the window's buttons, the sidebar's toggle, New thread and Search, at Pacific's places), over the window
 
 local ds = require("@ds")
 local route = require("@app/screens/shell/route")
 local fit = require("@app/screens/shell/fit")
+local view = require("@app/screens/shell/view")
 local boundary = require("@app/screens/shell/boundary")
 local locale = require("@ds/locale")
 
@@ -10,10 +11,8 @@ local actions_width = ui.state("shell_titlebar_actions_w", 0)
 
 export type Props = {
 	collapsed: State<boolean>,
-	files: State<boolean>,
 	art: () -> boolean,
 	caption_over_art: boolean?,
-	panel_on_home: boolean?,
 }
 
 local function corner_card(size: number): Node
@@ -51,7 +50,7 @@ end
 return function(props: Props): Node
 	local size = ds.island.metrics().control
 	local function lanes(): any
-		return boundary.load("@app/screens/chat/lanes")
+		return boundary.load("@app/screens/thread/lanes")
 	end
 	local function badge(): number
 		local l = lanes()
@@ -121,24 +120,24 @@ return function(props: Props): Node
 				),
 			}
 		),
-		ui.show(
-			function(): boolean
-				local name = if props.panel_on_home == true then route.chat:get().name else route.current:get().name
-				return name == "session" or name == "plugin" or (props.panel_on_home == true and name == "home")
+		ui.show(function(): boolean
+			return route.current:get().name ~= "settings" and view.can_split()
+		end, ds.IconButton {
+			id = "titlebar-split",
+			label = function(): string
+				return locale.s(if view.split:get() then "shell.title_bar.unsplit" else "shell.title_bar.split")
 			end,
-			ds.IconButton {
-				label = ui.t("shell.title_bar.panel"),
-				tooltip = locale.s("shell.title_bar.panel_tooltip", { key = ui.shortcut_text("cmd+r") }),
-				tooltip_side = "bottom",
-				w = size,
-				h = size,
-				tone = "bar",
-				on_click = function()
-					fit.toggle_panel()
-				end,
-				ds.SidebarIcon { open = props.files, side = "right", size = 16, ink = "$pacific.bar.ink" },
-			}
-		),
+			tooltip = function(): string
+				return locale.s(if view.split:get() then "shell.title_bar.unsplit_tooltip" else "shell.title_bar.split_tooltip", { key = ui.shortcut_text("cmd+r") })
+			end,
+			tooltip_side = "bottom",
+			w = size,
+			h = size,
+			tone = "bar",
+			lit = view.split,
+			on_click = fit.toggle_split,
+			ds.Icon { name = "split-columns", size = 16 },
+		}),
 	}
 	return ui.div {
 		id = "titlebar",
@@ -153,10 +152,12 @@ return function(props: Props): Node
 			island = function(): boolean
 				return props.collapsed:get() and props.art()
 			end,
-			can_back = route.can_back,
-			can_forward = route.can_forward,
-			on_back = route.back,
-			on_forward = route.forward,
+			on_new = function()
+				route.new_thread()
+			end,
+			on_search = function()
+				view.palette:set(true)
+			end,
 			actions = actions,
 			actions_island = props.art,
 			caption_over_art = props.caption_over_art,

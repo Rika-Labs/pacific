@@ -6,7 +6,7 @@ before publishing the event. Neither the original path nor `result` enters the
 journal or session document. Source files remain owned by Codex.
 
 The transcript reads through the existing attachment RPC/cache. It tries the
-message's device first, then the chat host and local device, without duplicate
+message's device first, then the thread host and local device, without duplicate
 candidates. Raster decoding accepts at most 4096 × 4096 pixels and 64 MiB of
 allocation, verifies the actual raster MIME type, and retains one static 8-bit
 frame downsampled to at most 2048 pixels on either axis. The lightbox uses this
@@ -63,13 +63,13 @@ implementation's automated tests.
 
 ## Manual visual check
 
-Run a normal Codex chat in both light and dark themes, including a narrow window:
+Run a normal Codex thread in both light and dark themes, including a narrow window:
 
 1. Generate a goblin PNG. Check the live chip, resolved chip, inline image,
    rounded corners, contained aspect ratio, and lightbox click/Escape focus.
 2. Generate two images with text before and after. Check order, spacing and
    timestamp placement. Small images should keep their natural size.
-3. Change chat and return, then restart. The durable image should reappear.
+3. Change thread and return, then restart. The durable image should reappear.
 4. Open the thread on another client. Disconnect the owning host and check
    the unavailable placeholder without affecting other message parts.
 5. Exercise the fake provider's quota-error and missing-path scenarios. Neither
@@ -105,7 +105,7 @@ cargo test --workspace -- --skip online_runtime_shutdown_stops_edge_workers_and_
 
 The iOS session mirror recognizes the same `image` part metadata. Generated
 images form independent transcript rows with the message's device as the first
-source and the chat host as fallback. They preserve aspect ratio, have rounded
+source and the thread host as fallback. They preserve aspect ratio, have rounded
 corners, and open the shared attachment lightbox. Loading and unavailable states
 use the existing attachment cache and relay; visible rows retry failed sources.
 The generation tool keeps its ordinary lifecycle presentation.
@@ -134,8 +134,8 @@ xcodebuild test -project apps/ios/Pacific.xcodeproj -scheme Pacific \
   -only-testing:PacificTests/TranscriptLayoutTests
 ```
 
-For the device check, generate an image on a desktop host and open its chat on
-an iPhone. Verify inline display, tap-to-preview, returning to the chat, and scroll
+For the device check, generate an image on a desktop host and open its thread on
+an iPhone. Verify inline display, tap-to-preview, returning to the thread, and scroll
 position during loading. Reopen on a client without cached bytes while the host
 is offline, then reconnect the host and verify retry recovery. Also check light
 and dark appearances and a portrait image whose displayed height reaches the cap.

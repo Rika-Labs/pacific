@@ -37,7 +37,7 @@ local function art_at(app: any): (number, number)
 	return 0, 0
 end
 
-test("wallpaper: a new chat's art holds still as the sidebar folds and the panel opens, and covers the window as it resizes", function()
+test("wallpaper: a new thread's art holds still as the sidebar folds and the panel opens, and covers the window as it resizes", function()
 	local app = mount("shell_fixture.luau")
 	app:resize(1400, 900)
 	app:frames(30)
@@ -73,7 +73,7 @@ local function layer(app: any): (string, boolean)
 	return "", false
 end
 
-test("wallpaper: a new chat's picture stays built while a session shows, and is back at once", function()
+test("wallpaper: a new thread's picture stays built while a session shows, and is back at once", function()
 	local app = mount("shell_fixture.luau")
 	app:resize(1400, 900)
 	app:frames(30)
@@ -88,7 +88,7 @@ test("wallpaper: a new chat's picture stays built while a session shows, and is 
 	app:frames(30)
 	expect(app:state("shell_route_path")).never.to_be("/")
 	expect({ layer(app) }).to_equal({ node, true })
-	app:command("shell.new_chat")
+	app:command("shell.new_thread")
 	app:frames(2)
 	expect({ layer(app) }).to_equal({ node, false })
 	expect(app:count("#wallpaper-layer")).to_be(1)

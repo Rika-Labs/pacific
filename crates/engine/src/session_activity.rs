@@ -10,8 +10,8 @@ impl SessionsEngine {
         if self.inner.activity_tx.get().is_some() {
             return;
         }
-        let mut chats = workspace.watch_chats();
-        terminal_owner.refresh_seen(&chats.borrow());
+        let mut threads = workspace.watch_threads();
+        terminal_owner.refresh_seen(&threads.borrow());
         let mut terminals = terminal_owner.watch_activity();
         let mut native = self.inner.sessions_tx.subscribe();
         let initial = project(
@@ -30,11 +30,11 @@ impl SessionsEngine {
             let mut previous = Vec::<Session>::new();
             loop {
                 let Some(inner) = inner.upgrade() else { break };
-                terminal_owner.refresh_seen(&chats.borrow_and_update());
+                terminal_owner.refresh_seen(&threads.borrow_and_update());
                 let now = Utc::now();
                 let previous_by_id: HashMap<_, _> = previous
                     .iter()
-                    .map(|row| (row.chat_id.as_str(), row))
+                    .map(|row| (row.thread_id.as_str(), row))
                     .collect();
                 let mut current = project(
                     &inner.device_id,
@@ -43,7 +43,7 @@ impl SessionsEngine {
                     now,
                 );
                 for row in &mut current {
-                    if let Some(old) = previous_by_id.get(row.chat_id.as_str())
+                    if let Some(old) = previous_by_id.get(row.thread_id.as_str())
                         && old.terminal_activity == row.terminal_activity
                         && row
                             .terminal_activity
@@ -55,7 +55,7 @@ impl SessionsEngine {
                         let native_at = native
                             .borrow()
                             .iter()
-                            .find(|s| s.chat_id == row.chat_id)
+                            .find(|s| s.thread_id == row.thread_id)
                             .map(|s| s.updated_at);
                         row.updated_at = native_at.unwrap_or(old.updated_at).max(old.updated_at);
                     }
@@ -63,21 +63,21 @@ impl SessionsEngine {
                 let mut unpublished = std::collections::HashSet::new();
                 for row in &current {
                     if previous_by_id
-                        .get(row.chat_id.as_str())
+                        .get(row.thread_id.as_str())
                         .is_none_or(|old| *old != row)
                     {
-                        if workspace.chat(&row.chat_id).ok().flatten().is_some() {
+                        if workspace.thread(&row.thread_id).ok().flatten().is_some() {
                             workspace.record_session(row);
                         } else {
-                            unpublished.insert(row.chat_id.clone());
+                            unpublished.insert(row.thread_id.clone());
                         }
                     }
                 }
                 let current_ids: std::collections::HashSet<_> =
-                    current.iter().map(|row| row.chat_id.as_str()).collect();
+                    current.iter().map(|row| row.thread_id.as_str()).collect();
                 for old in &previous {
-                    if !current_ids.contains(old.chat_id.as_str())
-                        && workspace.chat(&old.chat_id).ok().flatten().is_some()
+                    if !current_ids.contains(old.thread_id.as_str())
+                        && workspace.thread(&old.thread_id).ok().flatten().is_some()
                     {
                         let mut cleared = old.clone();
                         cleared.terminal_activity = None;
@@ -97,13 +97,13 @@ impl SessionsEngine {
                 let leasing = leases_running(&current);
                 previous = current
                     .into_iter()
-                    .filter(|row| !unpublished.contains(&row.chat_id))
+                    .filter(|row| !unpublished.contains(&row.thread_id))
                     .collect();
                 drop(inner);
                 tokio::select! {
                     changed = native.changed() => if changed.is_err() { break },
                     changed = terminals.changed() => if changed.is_err() { break },
-                    changed = chats.changed() => if changed.is_err() { break },
+                    changed = threads.changed() => if changed.is_err() { break },
                     _ = tick.tick(), if leasing => {},
                 }
             }
@@ -122,7 +122,7 @@ impl SessionsEngine {
         };
         let mut final_rows = self.inner.sessions_tx.borrow().clone();
         for old in tx.borrow().iter() {
-            if !final_rows.iter().any(|row| row.chat_id == old.chat_id) {
+            if !final_rows.iter().any(|row| row.thread_id == old.thread_id) {
                 let mut cleared = old.clone();
                 cleared.terminal_activity = None;
                 cleared.status = SessionStatus::Idle;
@@ -130,10 +130,10 @@ impl SessionsEngine {
                 final_rows.push(cleared);
             }
         }
-        final_rows.sort_by(|a, b| a.chat_id.cmp(&b.chat_id));
+        final_rows.sort_by(|a, b| a.thread_id.cmp(&b.thread_id));
         if let Some(workspace) = self.inner.workspace() {
             for row in &final_rows {
-                if workspace.chat(&row.chat_id).ok().flatten().is_some() {
+                if workspace.thread(&row.thread_id).ok().flatten().is_some() {
                     workspace.record_session(row);
                 }
             }
@@ -158,11 +158,11 @@ fn project(
 ) -> Vec<Session> {
     let mut rows: std::collections::BTreeMap<_, _> = native
         .iter()
-        .map(|row| (row.chat_id.clone(), row.clone()))
+        .map(|row| (row.thread_id.clone(), row.clone()))
         .collect();
-    for (chat, activity) in terminals {
-        let row = rows.entry(chat.clone()).or_insert_with(|| Session {
-            chat_id: chat.clone(),
+    for (thread, activity) in terminals {
+        let row = rows.entry(thread.clone()).or_insert_with(|| Session {
+            thread_id: thread.clone(),
             device_id: device.into(),
             status: SessionStatus::Idle,
             started_at: None,
@@ -191,7 +191,7 @@ mod tests {
     use pacific_proto::{ProgramInputKind, ProgramState, ProgramStatus};
 
     #[tokio::test]
-    async fn status_for_a_chat_whose_row_arrives_later_is_published_then() {
+    async fn status_for_a_thread_whose_row_arrives_later_is_published_then() {
         let dir = tempfile::tempdir().unwrap();
         let core = crate::EngineCore::assemble(
             dir.path(),
@@ -205,15 +205,15 @@ mod tests {
                 .watch_session_rows()
                 .borrow()
                 .iter()
-                .find(|row| row.chat_id == "late")
+                .find(|row| row.thread_id == "late")
                 .map(|row| row.status)
         };
         core.sessions.set_status("late", SessionStatus::Working, true);
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        assert_eq!(published(&core), None, "no chat row yet");
+        assert_eq!(published(&core), None, "no thread row yet");
 
         core.workspace
-            .create_chat(
+            .create_thread(
                 "late",
                 None,
                 Some(&core.device_id),
@@ -227,14 +227,14 @@ mod tests {
             }
         })
         .await
-        .expect("the held status is published once the chat row exists");
+        .expect("the held status is published once the thread row exists");
     }
 
     #[test]
     fn terminal_projection_preserves_native_receipts_and_control_state() {
         let now = Utc::now();
         let native = Session {
-            chat_id: "chat".into(),
+            thread_id: "chat".into(),
             device_id: "device".into(),
             status: SessionStatus::Working,
             started_at: Some(now),

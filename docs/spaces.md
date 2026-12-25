@@ -1,0 +1,88 @@
+# Spaces
+
+A space is a thread that runs other threads. It has instructions of its own, a goal, and an overview that shows where its
+threads stand. Everything else about it is an ordinary thread.
+
+In code a project folder is already called `Space` (`spaceId`), so code says **coordinator** where the interface says
+**space**.
+
+Code: `ThreadRole`, `Coordination` and `ThreadArtifact` (`crates/proto/src/entities.rs`), `crates/engine/src/delegation.rs`
+(starting, waking, stopping), `crates/engine/src/coordination.rs` (artifacts, what shipped),
+`crates/mcp/src/coordinator.rs` (instructions), `apps/zgx/ui/account/spaces.luau` and `apps/zgx/ui/screens/spaces/`.
+
+## How a space talks
+
+The person sees only what a space posts with its `reply` tool (along with any visuals, images, or errors) and any emoji reactions it adds with its `react` tool. Several replies in a turn are fine. `stay_silent` ends a turn without one, leaving nothing in the transcript. Model thinking, working notes, tool calls, and the streaming thinking/combobulating indicator are hidden from the space's conversation view on desktop and mobile. Only a space has `reply`, `react`, and `stay_silent`.
+
+The engine (`crates/engine/src/space_turn.rs`) and clients work together:
+
+- **Reply** adds a text part whose id starts with `reply:` to the current message.
+- **React** adds (or removes) any Unicode emoji reaction on a message (`messageId`, defaulting to the person's latest message) stored directly in the session CRDT (`SessionMessageEntry.reactions`) and shown as reaction pills on desktop and mobile. Reacting satisfies a user's message without promoting working notes into a text reply, and lets a space quietly acknowledge short remarks ("nice", "thanks", "ok") or signal it's on a request without a thinking spinner.
+- **Notes & tools.** A space's non-reply text is stored as reasoning, and clients hide all reasoning, tool parts, and thinking/working words in a space's transcript so only replies (plus visuals, images, errors, and reactions) appear.
+- **No answer is lost.** When the person wrote and the turn ends without `reply`, `react`, or `stay_silent`, its last notes become the reply.
+- **A turn woken by its threads** that ends without `reply` is silent.
+- **A silent turn is no news.** It leaves `lastCompletedTurn`, the preview and the place in the list as they were, so
+  nothing rings and nothing turns unread. A question, an approval or an error still does.
+
+## A space speaks first
+
+A new space's row has `opening: true`. The engine on its device (`crates/engine/src/opening.rs`) sees that and starts a
+turn with a hidden note asking for one short opening message. The note is a wake with `opening: true`, so clients that
+hide wakes hide it, and `read_thread` and titles skip it. Its message id is `opening-<thread>`, which keeps it to one,
+also after a restart. The marker goes once the space has opened, or as soon as anyone has written in it. When the agent
+can't start, the space is still made and shows the usual error. It isn't tried again.
+
+## The rows
+
+On a thread's registry row:
+
+- a space has `role: "coordinator"` and may have a `goal`. Its name, project and model are the thread's own title,
+  `spaceId` and `config`;
+- a thread in a space has `coordinatorId`. It has no `parentChatId`, so it's a full thread that can delegate to subagents;
+- either can have `artifacts` (id, title, date);
+- `archivedAt` is when a thread was archived.
+
+An app that doesn't know these fields shows both as ordinary threads. The phones do today.
+
+## The threads of a space
+
+A space's `create_thread` starts a thread. In a Git project it gets a worktree on a new branch, unless asked not to. Its
+harness and model are the space's unless it names others, which its instructions leave to the person. Nothing limits how
+many threads there are, and there is no setting for it.
+
+They use background delegation ([`delegation.md`](delegation.md)), with these differences:
+
+- **Status.** A space whose turn ended reads finished, not Waiting, while its threads work. Their results still wake it.
+- **Stop** on a space ends its own reply only. "Stop its threads" in its menu stops those.
+- **Archive** takes the threads along and stops the working ones, after asking. A thread archived by itself stops too.
+- **Delete** leaves its threads where they are, in no space.
+- **Reach.** A space acts on its threads without `peer: true`.
+- **Notifications.** A thread's end is the space's to report, so only its approvals ring.
+- **Auto-archive** skips spaces and threads.
+
+A thread whose worktree can't be made never starts. The space is told why, as its result.
+
+## Artifacts
+
+`save_artifact` keeps a Markdown document with the thread that saved it; saving with its id replaces it. The text is a file
+on that thread's device, and its row lists it. `read_artifact` reads one from the space or any of its threads.
+
+## The overview
+
+A space's Overview tab (`screens/spaces/panel.luau`) stands beside its conversation, and the split button puts it away:
+
+- name, menu and goal;
+- the last 30 days: threads shipped, threads archived, and how many were open;
+- threads, in Needs you, Working, Open and Archived;
+- artifacts, each of which opens in a tab.
+
+A thread **shipped** when its branch's pull request merged, or a commit on the default branch names it in its
+`Pacific-Session` line. `ThreadOutcomes` works that out on the space's device.
+
+On mobile (iOS and Android), the phone app opens directly to a calm New Thread canvas with a slide-over Threads & Spaces drawer (and left-edge swipe) that keeps Spaces and Threads in separate sections, supports creating new Spaces, and keeps Space-owned threads out of the regular Threads list.
+
+## Not built
+
+- Phones have no Space overview chart (30-day shipped/archived graph) or artifact reader yet.
+- An existing thread can't be moved into a space.
+- A Cloud machine can host threads, not a space.

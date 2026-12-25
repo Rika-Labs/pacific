@@ -40,6 +40,8 @@ pub struct SessionMessageEntry {
     pub continuation_of: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reactions: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -69,8 +71,9 @@ struct DocPartJson {
     answers: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     message: Option<String>,
+    #[serde(rename = "sourceChatId")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    source_chat_id: Option<String>,
+    source_thread_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     source_title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -109,8 +112,9 @@ struct DocPartJson {
     output_lines: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     review: Option<serde_json::Value>,
+    #[serde(rename = "chats")]
     #[serde(skip_serializing_if = "Option::is_none")]
-    chats: Option<Vec<String>>,
+    threads: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     privacy_suppressed: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -170,7 +174,7 @@ fn to_doc_part(part: &MessagePart) -> Result<DocPartJson, DocError> {
             output_truncated,
             output_lines,
             review,
-            chats,
+            threads,
             privacy_suppressed,
             execution_key,
         } => DocPartJson {
@@ -199,7 +203,7 @@ fn to_doc_part(part: &MessagePart) -> Result<DocPartJson, DocError> {
             output_truncated: output_truncated.then_some(true),
             output_lines: *output_lines,
             review: review.as_ref().map(serde_json::to_value).transpose()?,
-            chats: (!chats.is_empty()).then(|| chats.clone()),
+            threads: (!threads.is_empty()).then(|| threads.clone()),
             privacy_suppressed: privacy_suppressed.then_some(true),
             execution_key: execution_key.clone(),
             ..Default::default()
@@ -226,12 +230,12 @@ fn to_doc_part(part: &MessagePart) -> Result<DocPartJson, DocError> {
         },
         MessagePart::Fork {
             id,
-            source_chat_id,
+            source_thread_id,
             source_title,
         } => DocPartJson {
             id: id.clone(),
             kind: "fork".into(),
-            source_chat_id: Some(source_chat_id.clone()),
+            source_thread_id: Some(source_thread_id.clone()),
             source_title: Some(source_title.clone()),
             ..Default::default()
         },
@@ -294,7 +298,7 @@ fn from_doc_part(p: DocPartJson) -> MessagePart {
                 review: p
                     .review
                     .and_then(|value| serde_json::from_value(value).ok()),
-                chats: p.chats.unwrap_or_default(),
+                threads: p.threads.unwrap_or_default(),
                 privacy_suppressed: p.privacy_suppressed.unwrap_or(false),
                 execution_key: p.execution_key,
             },
@@ -323,7 +327,7 @@ fn from_doc_part(p: DocPartJson) -> MessagePart {
         },
         "fork" => MessagePart::Fork {
             id: p.id,
-            source_chat_id: p.source_chat_id.unwrap_or_default(),
+            source_thread_id: p.source_thread_id.unwrap_or_default(),
             source_title: p.source_title.unwrap_or_default(),
         },
         "switch" => MessagePart::Switch {
@@ -557,10 +561,10 @@ impl SessionDoc {
         }
     }
 
-    pub fn init(chat_id: &str) -> Result<Self, DocError> {
+    pub fn init(thread_id: &str) -> Result<Self, DocError> {
         let doc = LoroDoc::new();
         let meta = doc.get_map("meta");
-        meta.insert("chatId", chat_id)?;
+        meta.insert("chatId", thread_id)?;
         meta.insert("schemaVersion", SESSION_SCHEMA_VERSION as i64)?;
         doc.commit();
         Ok(Self::from_doc(doc))
@@ -715,7 +719,7 @@ impl SessionDoc {
         Ok(())
     }
 
-    pub fn chat_id(&self) -> Option<String> {
+    pub fn thread_id(&self) -> Option<String> {
         match self.doc.get_map("meta").get("chatId") {
             Some(loro::ValueOrContainer::Value(LoroValue::String(s))) => Some(s.to_string()),
             _ => None,
@@ -807,7 +811,7 @@ impl SessionDoc {
                 Ok(entry) => Some(entry),
                 Err(err) => {
                     tracing::warn!(
-                        chat = %self.chat_id().unwrap_or_default(),
+                        thread = %self.thread_id().unwrap_or_default(),
                         error = %err,
                         "skipping unsalvageable transcript entry"
                     );
@@ -924,7 +928,7 @@ impl SessionDoc {
             Ok(entry) => Some(entry),
             Err(err) => {
                 tracing::warn!(
-                    chat = %self.chat_id().unwrap_or_default(),
+                    thread = %self.thread_id().unwrap_or_default(),
                     error = %err,
                     "skipping unsalvageable transcript entry"
                 );
@@ -1148,6 +1152,87 @@ impl SessionDoc {
             }
         }
         Ok(false)
+    }
+
+    pub fn set_message_reaction(
+        &self,
+        message_id: Option<&str>,
+        emoji: &str,
+        remove: bool,
+    ) -> Result<Option<String>, DocError> {
+        const MAX_REACTIONS_PER_MESSAGE: usize = 20;
+        let messages = self.doc.get_list("messages");
+        for i in (0..messages.len()).rev() {
+            let Some(loro::ValueOrContainer::Container(loro::Container::Map(map))) =
+                messages.get(i)
+            else {
+                continue;
+            };
+            let Some(loro::ValueOrContainer::Value(LoroValue::String(id))) = map.get("id") else {
+                continue;
+            };
+            let id = id.to_string();
+            let target_matches = match message_id {
+                Some(want) => id == want,
+                None => {
+                    let is_user = matches!(
+                        map.get("role"),
+                        Some(loro::ValueOrContainer::Value(LoroValue::String(role))) if role.as_str() == "user"
+                    );
+                    if !is_user {
+                        false
+                    } else {
+                        let value = map.get_deep_value().to_json_value();
+                        let text = value["parts"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter(|p| p["kind"].as_str() == Some("text"))
+                            .filter_map(|p| p["text"].as_str())
+                            .collect::<Vec<_>>()
+                            .join("\n\n");
+                        pacific_proto::delegation::wake_notice(&text).is_none()
+                    }
+                }
+            };
+            if !target_matches {
+                continue;
+            }
+            let mut reactions: Vec<String> = match map.get("reactions") {
+                Some(v) => v
+                    .get_deep_value()
+                    .to_json_value()
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|item| item.as_str().map(str::to_owned))
+                    .collect(),
+                None => Vec::new(),
+            };
+            let changed = if remove {
+                let before = reactions.len();
+                reactions.retain(|r| r != emoji);
+                reactions.len() != before
+            } else if reactions.iter().any(|r| r == emoji) || reactions.len() >= MAX_REACTIONS_PER_MESSAGE {
+                false
+            } else {
+                reactions.push(emoji.to_owned());
+                true
+            };
+            if changed {
+                if reactions.is_empty() {
+                    map.delete("reactions")?;
+                } else {
+                    map.insert(
+                        "reactions",
+                        loro_value_from_json(&serde_json::json!(reactions)),
+                    )?;
+                }
+                self.commit();
+            }
+            return Ok(Some(id));
+        }
+        Ok(None)
     }
 
     pub fn append_error_part(
@@ -1428,6 +1513,12 @@ fn write_entry_scalar_fields(map: &LoroMap, entry: &SessionMessageEntry) -> Resu
     if let Some(duration_ms) = entry.duration_ms {
         map.insert("durationMs", duration_ms)?;
     }
+    if !entry.reactions.is_empty() {
+        map.insert(
+            "reactions",
+            loro_value_from_json(&serde_json::json!(entry.reactions)),
+        )?;
+    }
     Ok(())
 }
 
@@ -1440,7 +1531,10 @@ fn status_str(status: MessageStatus) -> &'static str {
 }
 
 fn push_part(parts: &LoroList, part: &MessagePart) -> Result<(), DocError> {
-    let map = parts.push_container(LoroMap::new())?;
+    fill_part(&parts.push_container(LoroMap::new())?, part)
+}
+
+fn fill_part(map: &LoroMap, part: &MessagePart) -> Result<(), DocError> {
     let doc_part = to_doc_part(part)?;
     map.insert("id", doc_part.id.as_str())?;
     map.insert("kind", doc_part.kind.as_str())?;
@@ -1480,7 +1574,7 @@ fn push_part(parts: &LoroList, part: &MessagePart) -> Result<(), DocError> {
         map.insert("message", message.as_str())?;
     }
     for (key, value) in [
-        ("sourceChatId", &doc_part.source_chat_id),
+        ("sourceChatId", &doc_part.source_thread_id),
         ("sourceTitle", &doc_part.source_title),
         ("fromProvider", &doc_part.from_provider),
         ("toProvider", &doc_part.to_provider),
@@ -1542,8 +1636,8 @@ fn push_part(parts: &LoroList, part: &MessagePart) -> Result<(), DocError> {
     if let Some(review) = &doc_part.review {
         map.insert("review", loro_value_from_json(review))?;
     }
-    if let Some(chats) = &doc_part.chats {
-        map.insert("chats", loro_value_from_json(&serde_json::json!(chats)))?;
+    if let Some(threads) = &doc_part.threads {
+        map.insert("chats", loro_value_from_json(&serde_json::json!(threads)))?;
     }
     if let Some(suppressed) = doc_part.privacy_suppressed {
         map.insert("privacySuppressed", suppressed)?;
@@ -1574,6 +1668,8 @@ fn entry_from_json(v: serde_json::Value) -> Result<SessionMessageEntry, DocError
         continuation_of: Option<String>,
         #[serde(default)]
         duration_ms: Option<i64>,
+        #[serde(default)]
+        reactions: Vec<String>,
     }
     match serde_json::from_value::<RawEntry>(v.clone()) {
         Ok(raw) => Ok(SessionMessageEntry {
@@ -1585,6 +1681,7 @@ fn entry_from_json(v: serde_json::Value) -> Result<SessionMessageEntry, DocError
             status: raw.status,
             continuation_of: raw.continuation_of,
             duration_ms: raw.duration_ms,
+            reactions: raw.reactions,
         }),
         Err(strict_err) => salvage_entry(v, strict_err),
     }
@@ -1640,6 +1737,13 @@ fn salvage_entry(
             .and_then(|s| serde_json::from_value(s.clone()).ok()),
         continuation_of: str_field("continuationOf"),
         duration_ms: obj.get("durationMs").and_then(|x| x.as_i64()),
+        reactions: obj
+            .get("reactions")
+            .and_then(|r| r.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|item| item.as_str().map(str::to_owned))
+            .collect(),
     })
 }
 
@@ -1714,7 +1818,7 @@ fn salvage_part(part: &serde_json::Value, entry_id: &str, ix: usize) -> Option<M
             review: obj
                 .get("review")
                 .and_then(|value| serde_json::from_value(value.clone()).ok()),
-            chats: obj
+            threads: obj
                 .get("chats")
                 .and_then(|value| serde_json::from_value(value.clone()).ok())
                 .unwrap_or_default(),
@@ -1755,6 +1859,11 @@ pub fn join_continuation_shared(
                     if entry.duration_ms.is_some() {
                         root.duration_ms = entry.duration_ms;
                     }
+                    for r in &entry.reactions {
+                        if !root.reactions.contains(r) {
+                            root.reactions.push(r.clone());
+                        }
+                    }
                 } else {
                     out.push(entry);
                 }
@@ -1781,6 +1890,11 @@ pub fn join_continuation_entries(entries: Vec<SessionMessageEntry>) -> Vec<Sessi
                     out[at].parts.extend(entry.parts);
                     if entry.duration_ms.is_some() {
                         out[at].duration_ms = entry.duration_ms;
+                    }
+                    for r in entry.reactions {
+                        if !out[at].reactions.contains(&r) {
+                            out[at].reactions.push(r);
+                        }
                     }
                 } else {
                     out.push(entry);
@@ -1824,6 +1938,7 @@ impl<'a> SegmentWriter<'a> {
                 status: Some(MessageStatus::Streaming),
                 continuation_of: None,
                 duration_ms: None,
+                reactions: Vec::new(),
             },
         )?;
         map.insert_container("parts", LoroList::new())?;
@@ -1892,6 +2007,12 @@ impl<'a> SegmentWriter<'a> {
                 None => {
                     push_part(&parts, part)?;
                     self.written.push(part.clone());
+                    dirty = true;
+                }
+                Some(prev) if std::mem::discriminant(prev) != std::mem::discriminant(part) => {
+                    parts.delete(i, 1)?;
+                    fill_part(&parts.insert_container(i, LoroMap::new())?, part)?;
+                    self.written[i] = part.clone();
                     dirty = true;
                 }
                 Some(prev) if prev == part => {}
@@ -2056,8 +2177,8 @@ fn update_part_fields(map: &LoroMap, part: &MessagePart) -> Result<(), DocError>
     if let Some(review) = &doc_part.review {
         map.insert("review", loro_value_from_json(review))?;
     }
-    if let Some(chats) = &doc_part.chats {
-        map.insert("chats", loro_value_from_json(&serde_json::json!(chats)))?;
+    if let Some(threads) = &doc_part.threads {
+        map.insert("chats", loro_value_from_json(&serde_json::json!(threads)))?;
     }
     if let Some(suppressed) = doc_part.privacy_suppressed {
         map.insert("privacySuppressed", suppressed)?;
@@ -2106,7 +2227,8 @@ pub(crate) fn loro_value_from_json(v: &serde_json::Value) -> LoroValue {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionTail {
-    pub chat_id: String,
+    #[serde(rename = "chatId")]
+    pub thread_id: String,
     pub schema_version: u32,
     pub messages: Vec<SessionMessageEntry>,
     pub total_messages: usize,
@@ -2126,7 +2248,7 @@ pub fn materialize_tail(
         tail_count
     });
     Ok(SessionTail {
-        chat_id: doc.chat_id().unwrap_or_default(),
+        thread_id: doc.thread_id().unwrap_or_default(),
         schema_version: SESSION_SCHEMA_VERSION,
         messages: all[start..].to_vec(),
         total_messages: total,
@@ -2155,6 +2277,7 @@ mod tests {
             status: None,
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         };
         for i in 0..200 {
             doc.push_message(&entry(&format!("row-{i}"))).unwrap();
@@ -2217,6 +2340,7 @@ mod tests {
             status: None,
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         };
         let b = Arc::new(SessionDoc::init("b").unwrap());
         for i in 0..5 {
@@ -2262,6 +2386,7 @@ mod tests {
             status: None,
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         };
         let shared: Arc<OnceLock<Arc<SessionDoc>>> = Arc::default();
         let update: Arc<Mutex<Option<Vec<u8>>>> = Arc::default();
@@ -2330,6 +2455,7 @@ mod tests {
             status: None,
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         };
         let a = SessionDoc::init("moves").unwrap();
         for i in 0..20 {
@@ -2442,6 +2568,7 @@ mod tests {
             status: None,
             continuation_of: continuation_of.map(Into::into),
             duration_ms: None,
+            reactions: Vec::new(),
         };
         for i in 0..50 {
             doc.push_message(&entry(&format!("row-{i}"), None)).unwrap();
@@ -2511,7 +2638,7 @@ mod tests {
         let doc = SessionDoc::init("fork").unwrap();
         let seam = MessagePart::Fork {
             id: "fork:side".into(),
-            source_chat_id: "main".into(),
+            source_thread_id: "main".into(),
             source_title: "Main conversation".into(),
         };
         doc.push_message(&SessionMessageEntry {
@@ -2523,6 +2650,7 @@ mod tests {
             device_id: "dev".into(),
             status: Some(MessageStatus::Complete),
             continuation_of: None,
+            reactions: Vec::new(),
         })
         .unwrap();
         let entries = doc.read_entries().unwrap();
@@ -2567,6 +2695,7 @@ mod tests {
             device_id: "dev".into(),
             status: Some(MessageStatus::Complete),
             continuation_of: None,
+            reactions: Vec::new(),
         })
         .unwrap();
         doc.mark_provider_switched().unwrap();
@@ -2593,6 +2722,7 @@ mod tests {
                 status: Some(MessageStatus::Complete),
                 continuation_of: (segment > 0).then(|| "segment-0".into()),
                 duration_ms: None,
+                reactions: Vec::new(),
             })
             .unwrap();
         }
@@ -2630,6 +2760,7 @@ mod tests {
                 status: Some(MessageStatus::Complete),
                 continuation_of: continuation_of.map(Into::into),
                 duration_ms: None,
+                reactions: Vec::new(),
             })
             .unwrap();
         };
@@ -2742,12 +2873,13 @@ mod tests {
             status: Some(MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         }
     }
 
     #[test]
     fn round_trips_message_entries() {
-        let doc = SessionDoc::init("chat-1").unwrap();
+        let doc = SessionDoc::init("thread-1").unwrap();
         doc.push_message(&user_entry("m1", "hello")).unwrap();
         let entries = doc.read_entries().unwrap();
         assert_eq!(entries.len(), 1);
@@ -2759,7 +2891,7 @@ mod tests {
                 text: "hello".into()
             }]
         );
-        assert_eq!(doc.chat_id().as_deref(), Some("chat-1"));
+        assert_eq!(doc.thread_id().as_deref(), Some("thread-1"));
     }
 
     #[test]
@@ -2801,7 +2933,7 @@ mod tests {
             output_truncated: false,
             output_lines: None,
             review: None,
-            chats: Vec::new(),
+            threads: Vec::new(),
             privacy_suppressed: false,
             execution_key: None,
         };
@@ -2868,7 +3000,7 @@ mod tests {
             output_truncated: false,
             output_lines: None,
             review: None,
-            chats: Vec::new(),
+            threads: Vec::new(),
             privacy_suppressed: false,
             execution_key: None,
         };
@@ -2924,7 +3056,7 @@ mod tests {
             output_truncated: false,
             output_lines: None,
             review: None,
-            chats: Vec::new(),
+            threads: Vec::new(),
             privacy_suppressed: false,
             execution_key: None,
         };
@@ -2994,7 +3126,7 @@ mod tests {
             resolved: false,
             answers: None,
         };
-        let doc = SessionDoc::init("chat-1").unwrap();
+        let doc = SessionDoc::init("thread-1").unwrap();
         doc.push_message(&SessionMessageEntry {
             id: "m1".into(),
             role: MessageRole::Assistant,
@@ -3004,6 +3136,7 @@ mod tests {
             status: Some(MessageStatus::Aborted),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         })
         .unwrap();
         let picked = vec![pacific_proto::UserInputAnswer {
@@ -3036,7 +3169,7 @@ mod tests {
                 labels: vec!["Deep dive".into()],
             }]),
         };
-        let doc = SessionDoc::init("chat-1").unwrap();
+        let doc = SessionDoc::init("thread-1").unwrap();
         doc.push_message(&SessionMessageEntry {
             id: "m1".into(),
             role: MessageRole::Assistant,
@@ -3046,6 +3179,7 @@ mod tests {
             status: Some(MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         })
         .unwrap();
         assert_eq!(doc.read_entries().unwrap()[0].parts[0], answered);
@@ -3061,7 +3195,7 @@ mod tests {
 
     #[test]
     fn snapshot_round_trips_between_docs() {
-        let doc = SessionDoc::init("chat-1").unwrap();
+        let doc = SessionDoc::init("thread-1").unwrap();
         doc.push_message(&user_entry("m1", "hello")).unwrap();
         let bytes = doc.export_snapshot().unwrap();
 
@@ -3076,7 +3210,7 @@ mod tests {
 
     #[test]
     fn two_peers_converge_on_concurrent_inserts() {
-        let a = SessionDoc::init("chat-1").unwrap();
+        let a = SessionDoc::init("thread-1").unwrap();
         let b = SessionDoc::from_doc({
             let d = LoroDoc::new();
             d.import(&a.export_snapshot().unwrap()).unwrap();
@@ -3140,8 +3274,20 @@ mod tests {
     }
 
     #[test]
+    fn a_part_that_changes_kind_is_replaced_where_it_stands() {
+        let doc = SessionDoc::init("thread-1").unwrap();
+        let mut writer = SegmentWriter::begin(&doc, "a1", "dev-a", 5).unwrap();
+        let note = |id: &str, text: &str| MessagePart::Reasoning { id: id.into(), text: text.into() };
+        let mut folded = vec![note("note0", "Looking."), note("note1", "It's done."), note("r2", "Good.")];
+        writer.sync(&folded).unwrap();
+        folded[1] = MessagePart::Text { id: "reply:1".into(), text: "It's done.".into() };
+        writer.finish(&folded, MessageStatus::Complete).unwrap();
+        assert_eq!(doc.read_entries().unwrap()[0].parts, folded);
+    }
+
+    #[test]
     fn segment_writer_streams_text_incrementally() {
-        let doc = SessionDoc::init("chat-1").unwrap();
+        let doc = SessionDoc::init("thread-1").unwrap();
         let mut writer = SegmentWriter::begin(&doc, "a1", "dev-a", 5).unwrap();
 
         let mut folded = Vec::new();
@@ -3199,7 +3345,7 @@ mod tests {
 
     #[test]
     fn segment_writer_streams_reasoning_incrementally() {
-        let doc = SessionDoc::init("chat-r").unwrap();
+        let doc = SessionDoc::init("thread-r").unwrap();
         let mut writer = SegmentWriter::begin(&doc, "a1", "dev-a", 5).unwrap();
 
         let mut folded = Vec::new();
@@ -3250,7 +3396,7 @@ mod tests {
 
     #[test]
     fn segment_writer_round_trips_stripped_tool_fields() {
-        let doc = SessionDoc::init("chat-2").unwrap();
+        let doc = SessionDoc::init("thread-2").unwrap();
         let mut writer = SegmentWriter::begin(&doc, "a1", "dev-a", 5).unwrap();
 
         let mut folded = Vec::new();
@@ -3286,7 +3432,7 @@ mod tests {
                 exit_code: None,
             },
         );
-        crate::parts::apply_sidecar_refs("chat-2", &mut folded);
+        crate::parts::apply_sidecar_refs("thread-2", &mut folded);
         writer.sync(&folded).unwrap();
         writer.finish(&folded, MessageStatus::Complete).unwrap();
 
@@ -3305,7 +3451,7 @@ mod tests {
                 assert_eq!(output_ref.as_deref(), None);
                 assert_eq!(*output_bytes, None);
                 assert!(diff.is_none(), "no inline diff text in the doc");
-                assert_eq!(diff_ref.as_deref(), Some("chat-2/t1.diff"));
+                assert_eq!(diff_ref.as_deref(), Some("thread-2/t1.diff"));
                 let stats = diff_stats.as_ref().expect("stats survive");
                 assert_eq!(stats[0].path, "/w/a.rs");
                 assert_eq!((stats[0].additions, stats[0].deletions), (1, 1));
@@ -3316,7 +3462,7 @@ mod tests {
 
     #[test]
     fn a_command_tail_round_trips_through_the_doc() {
-        let doc = SessionDoc::init("chat-4").unwrap();
+        let doc = SessionDoc::init("thread-4").unwrap();
         let mut writer = SegmentWriter::begin(&doc, "a1", "dev-a", 5).unwrap();
         let mut folded = Vec::new();
         fold_event_into_parts(
@@ -3383,7 +3529,7 @@ mod tests {
     #[test]
     fn a_review_round_trips_through_the_doc() {
         use pacific_proto::{ToolReview, ToolReviewStatus};
-        let doc = SessionDoc::init("chat-5").unwrap();
+        let doc = SessionDoc::init("thread-5").unwrap();
         let mut writer = SegmentWriter::begin(&doc, "a1", "dev-a", 5).unwrap();
         let mut folded = Vec::new();
         fold_event_into_parts(
@@ -3434,7 +3580,7 @@ mod tests {
 
     #[test]
     fn pre_strip_doc_parts_still_round_trip() {
-        let doc = SessionDoc::init("chat-3").unwrap();
+        let doc = SessionDoc::init("thread-3").unwrap();
         doc.push_message(&SessionMessageEntry {
             id: "m1".into(),
             role: MessageRole::Assistant,
@@ -3467,7 +3613,7 @@ mod tests {
                 output_truncated: false,
                 output_lines: None,
                 review: None,
-                chats: Vec::new(),
+                threads: Vec::new(),
                 privacy_suppressed: false,
                 execution_key: None,
             }],
@@ -3476,6 +3622,7 @@ mod tests {
             status: Some(MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         })
         .unwrap();
         let entries = doc.read_entries().unwrap();
@@ -3490,7 +3637,7 @@ mod tests {
 
     #[test]
     fn set_message_status_stamps_existing_entry() {
-        let doc = SessionDoc::init("chat-1").unwrap();
+        let doc = SessionDoc::init("thread-1").unwrap();
         let mut entry = user_entry("m1", "hello");
         entry.role = MessageRole::Assistant;
         entry.status = Some(MessageStatus::Streaming);
@@ -3511,7 +3658,7 @@ mod tests {
     #[test]
     fn command_queue_and_outcome_round_trip() {
         use crate::commands::{SessionCommandPayload, SessionCommandStatus};
-        let doc = SessionDoc::init("chat-1").unwrap();
+        let doc = SessionDoc::init("thread-1").unwrap();
         let entry = SessionCommandEntry {
             id: "c1".into(),
             payload: SessionCommandPayload::Steer {
@@ -3536,7 +3683,7 @@ mod tests {
 
     #[test]
     fn tail_materializes_last_n_joined() {
-        let doc = SessionDoc::init("chat-1").unwrap();
+        let doc = SessionDoc::init("thread-1").unwrap();
         for i in 0..5 {
             doc.push_message(&user_entry(&format!("m{i}"), &format!("msg {i}")))
                 .unwrap();
@@ -3545,7 +3692,7 @@ mod tests {
         assert_eq!(tail.total_messages, 5);
         assert_eq!(tail.messages.len(), 2);
         assert_eq!(tail.messages[1].id, "m4");
-        assert_eq!(tail.chat_id, "chat-1");
+        assert_eq!(tail.thread_id, "thread-1");
     }
 
     #[test]
@@ -3606,7 +3753,7 @@ mod context_usage_tests {
     use super::*;
     #[test]
     fn context_snapshot_survives_remote_import_restart_and_rebuild() {
-        let host = SessionDoc::init("context-chat").unwrap();
+        let host = SessionDoc::init("context-thread").unwrap();
         assert_eq!(host.context_usage(), None);
         host.update_context_usage(Some(150_000), Some(200_000))
             .unwrap();

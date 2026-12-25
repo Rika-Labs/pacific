@@ -1,7 +1,7 @@
 -- Scroll & 100-tool torture + soak fixture for repeatable 120 Hz scroll benchmarking.
 -- Mounts the real Pacific shell (frosted glass, sidebar, transcript, activity groups,
 -- expanded/collapsed ToolDetail cards, markdown/code/tables, composer) with deterministic
--- chats and commands driven over `--inspect`.
+-- threads and commands driven over `--inspect`.
 
 ui.theme.strict("warn")
 
@@ -33,8 +33,8 @@ actions.apply_scheme = function() end
 require("./settings_stub")
 require("./cloud_stub")
 
-local store = require("@app/screens/chat/store")
-local lanes = require("@app/screens/chat/lanes")
+local store = require("@app/screens/thread/store")
+local lanes = require("@app/screens/thread/lanes")
 local files_api = require("@app/screens/files/api") :: any
 local tapi = require("@app/screens/panel/terminal_api") :: any
 
@@ -82,9 +82,9 @@ ToolDetail.fetch = function(blob_ref: string): any
 		},
 	})
 end
-ToolDetail.fetch_output = function(chat: string, id: string): any
+ToolDetail.fetch_output = function(thread: string, id: string): any
 	return settle({
-		text = `full output for {chat}/{id}\nline 2: all 148 tests passed in 0.84s\n`,
+		text = `full output for {thread}/{id}\nline 2: all 148 tests passed in 0.84s\n`,
 		trimmed = false,
 	})
 end
@@ -307,7 +307,7 @@ local function build_steady_messages(turns: number): { any }
 	return out
 end
 
-local function build_torture_chat(prefix: string, main_count: number, secondary_count: number): ({ any }, { [string]: boolean }, { [string]: boolean })
+local function build_torture_thread(prefix: string, main_count: number, secondary_count: number): ({ any }, { [string]: boolean }, { [string]: boolean })
 	local tools_100, open_100 = build_tool_group(`{prefix}_g1`, main_count, 4) -- 25 expanded, 75 collapsed for main_count=100
 	local tools_40, open_40 = build_tool_group(`{prefix}_g2`, secondary_count, 4) -- 10 expanded, 30 collapsed
 
@@ -358,7 +358,7 @@ local function build_torture_chat(prefix: string, main_count: number, secondary_
 		{
 			id = `{prefix}_m3`,
 			role = "user",
-			text = "Now verify the second wave of tool calls and confirm memory stays flat over repeated chat switches.",
+			text = "Now verify the second wave of tool calls and confirm memory stays flat over repeated thread switches.",
 		},
 		{
 			id = `{prefix}_m4`,
@@ -386,9 +386,9 @@ local function build_torture_chat(prefix: string, main_count: number, secondary_
 	return messages, groups, calls
 end
 
-local CHATS: { [string]: { messages: { any }, groups: { [string]: boolean }, calls: { [string]: boolean }, title: string } } = {}
+local THREADS: { [string]: { messages: { any }, groups: { [string]: boolean }, calls: { [string]: boolean }, title: string } } = {}
 
-CHATS.steady = {
+THREADS.steady = {
 	title = "Steady 60-turn transcript",
 	messages = build_steady_messages(60),
 	groups = {},
@@ -396,8 +396,8 @@ CHATS.steady = {
 }
 
 do
-	local msgs, groups, calls = build_torture_chat("torture", 100, 40)
-	CHATS.torture = {
+	local msgs, groups, calls = build_torture_thread("torture", 100, 40)
+	THREADS.torture = {
 		title = "100-tool scroll torture",
 		messages = msgs,
 		groups = groups,
@@ -407,8 +407,8 @@ end
 
 for s = 1, 10 do
 	local id = `soak_{s}`
-	local msgs, groups, calls = build_torture_chat(id, 60, 20)
-	CHATS[id] = {
+	local msgs, groups, calls = build_torture_thread(id, 60, 20)
+	THREADS[id] = {
 		title = `Soak thread {s} (80 tools)`,
 		messages = msgs,
 		groups = groups,
@@ -416,15 +416,15 @@ for s = 1, 10 do
 	}
 end
 
-local chat_list: { any } = {
-	{ id = "torture", title = CHATS.torture.title, project = "atlas", device = "mac", branch = "perf/scroll-120hz", updated = NOW - 10, created = NOW - HOUR, agent = "claude" },
-	{ id = "steady", title = CHATS.steady.title, project = "atlas", device = "mac", branch = "main", updated = NOW - 60, created = NOW - 2 * HOUR, agent = "claude" },
+local thread_list: { any } = {
+	{ id = "torture", title = THREADS.torture.title, project = "atlas", device = "mac", branch = "perf/scroll-120hz", updated = NOW - 10, created = NOW - HOUR, agent = "claude" },
+	{ id = "steady", title = THREADS.steady.title, project = "atlas", device = "mac", branch = "main", updated = NOW - 60, created = NOW - 2 * HOUR, agent = "claude" },
 }
 for s = 1, 10 do
 	local id = `soak_{s}`
-	table.insert(chat_list, {
+	table.insert(thread_list, {
 		id = id,
-		title = CHATS[id].title,
+		title = THREADS[id].title,
 		project = "atlas",
 		device = "mac",
 		branch = `soak/{s}`,
@@ -443,7 +443,7 @@ local FIXTURE_SESSIONS = {
 	projects = {
 		{ id = "atlas", name = "Pacific", device = "mac", path = "/work/pacific", git = true },
 	},
-	chats = chat_list,
+	threads = thread_list,
 	archived = {},
 	places = { pinned = {}, sections = {} },
 	places_ready = true,
@@ -454,7 +454,7 @@ sessions.now:set(FIXTURE_SESSIONS)
 -- reports offline when no local pacific-engine process is running.
 ui.effect(function()
 	local cur = sessions.now:get()
-	if cur.state ~= "ready" or #(cur.chats or {}) == 0 then
+	if cur.state ~= "ready" or #(cur.threads or {}) == 0 then
 		sessions.now:set(FIXTURE_SESSIONS)
 	end
 end)
@@ -465,14 +465,14 @@ store.catalog:set({
 	models = { { value = "opus", label = "Opus", harness = "claude-code" } },
 } :: any)
 
-local active_chat = ui.state("torture_active_chat", "torture")
+local active_thread = ui.state("torture_active_thread", "torture")
 
-local function apply_chat(id: string)
-	local c = CHATS[id]
+local function apply_thread(id: string)
+	local c = THREADS[id]
 	if not c then
 		return
 	end
-	active_chat:set(id)
+	active_thread:set(id)
 	local next_groups = table.clone(GROUPS_CHOSEN:peek())
 	for k, v in c.groups do
 		next_groups[k] = v
@@ -500,12 +500,12 @@ local function apply_chat(id: string)
 	store.messages:set(c.messages)
 end
 
--- Keep fixture session & messages deterministic even if the Rust chat watcher
+-- Keep fixture session & messages deterministic even if the Rust thread watcher
 -- publishes nil/offline when no local pacific-engine process is running.
 ui.effect(function()
 	local s = store.session:get()
-	local want = active_chat:peek()
-	local c = CHATS[want]
+	local want = active_thread:peek()
+	local c = THREADS[want]
 	if c and (not s or s.id ~= want or s.state ~= "ready") then
 		store.session:set({
 			id = want,
@@ -522,8 +522,8 @@ ui.effect(function()
 end)
 ui.effect(function()
 	local msgs = store.messages:get()
-	local want = active_chat:peek()
-	local c = CHATS[want]
+	local want = active_thread:peek()
+	local c = THREADS[want]
 	if c and (type(msgs) ~= "table" or #msgs == 0) then
 		store.messages:set(c.messages)
 	end
@@ -532,15 +532,15 @@ end)
 local stub_lanes = lanes :: any
 stub_lanes.watch = function() end
 
-local chat_store = store :: any
-for name, f in chat_store do
+local thread_store = store :: any
+for name, f in thread_store do
 	if type(f) == "function" and name ~= "new_id" then
-		chat_store[name] = function() end
+		thread_store[name] = function() end
 	end
 end
-chat_store.open = function(id: string?)
-	if id and CHATS[id] then
-		apply_chat(id)
+thread_store.open = function(id: string?)
+	if id and THREADS[id] then
+		apply_thread(id)
 	end
 end
 
@@ -548,30 +548,30 @@ local soak_cursor = 0
 
 ui.command {
 	id = "torture.open_100tools",
-	title = "Torture: open 100-tool chat",
+	title = "Torture: open 100-tool thread",
 	run = function()
 		route.open_session("torture")
-		apply_chat("torture")
+		apply_thread("torture")
 	end,
 }
 
 ui.command {
 	id = "torture.open_steady",
-	title = "Torture: open steady 60-turn chat",
+	title = "Torture: open steady 60-turn thread",
 	run = function()
 		route.open_session("steady")
-		apply_chat("steady")
+		apply_thread("steady")
 	end,
 }
 
 ui.command {
 	id = "torture.soak_step",
-	title = "Torture: switch soak chat, toggle tools, and stream deltas",
+	title = "Torture: switch soak thread, toggle tools, and stream deltas",
 	run = function()
 		soak_cursor = (soak_cursor % 10) + 1
 		local id = `soak_{soak_cursor}`
 		route.open_session(id)
-		apply_chat(id)
+		apply_thread(id)
 		-- Toggle several tools open/closed and simulate a burst of draft updates
 		local calls = table.clone(CALLS_OPEN:peek())
 		for i = 2, 20, 2 do
@@ -623,9 +623,9 @@ ui.command {
 	end,
 }
 
--- Start directly on the 100-tool torture chat
+-- Start directly on the 100-tool torture thread
 route.open_session("torture")
-apply_chat("torture")
+apply_thread("torture")
 
 local shell = require("@app/screens/shell")
 return shell()

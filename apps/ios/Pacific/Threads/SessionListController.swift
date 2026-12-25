@@ -6,6 +6,7 @@ class SessionListController: UIViewController, UICollectionViewDelegate {
         case session(String)
         case header(String)
         case more(String)
+        case action(String)
     }
 
     let app: AppModel
@@ -14,14 +15,16 @@ class SessionListController: UIViewController, UICollectionViewDelegate {
     private(set) var sessions: [String: SessionRowVM] = [:]
     private(set) var folders: [String: FolderRowVM] = [:]
     private var headers: [String: String] = [:]
+    private var sectionMeta: [String: SectionMeta] = [:]
+    private var actionRows: [String: (title: String, symbol: String)] = [:]
     private var token: AnyObject?
     var reorderable = false
     var archivedRows = false
-    var currentChatId: String? {
+    var currentThreadId: String? {
         didSet {
-            guard oldValue != currentChatId, dataSource != nil else { return }
+            guard oldValue != currentThreadId, dataSource != nil else { return }
             var s = dataSource.snapshot()
-            let ids = Set([oldValue, currentChatId].compactMap { $0 })
+            let ids = Set([oldValue, currentThreadId].compactMap { $0 })
             s.reconfigureItems(s.itemIdentifiers.filter { if case let .session(id) = $0 { return ids.contains(id) } else { return false } })
             dataSource.apply(s, animatingDifferences: false)
         }
@@ -31,6 +34,25 @@ class SessionListController: UIViewController, UICollectionViewDelegate {
     private(set) var collapsed = Set(UserDefaults.standard.stringArray(forKey: "collapsedSections") ?? [])
     private(set) var openShelves = Set(UserDefaults.standard.stringArray(forKey: ActivityList.Keys.openShelves) ?? [])
     private var headerStates: [String: SectionHeaderCell.State] = [:]
+
+    struct SectionMeta {
+        var collapsible: Bool = true
+        var showRule: Bool = true
+        var showCount: Bool = false
+        var hideProjectOnRows: Bool = false
+        var addSymbol: String? = nil
+        var addIdentifier: String? = nil
+        var addLabel: String? = nil
+    }
+
+    struct SectionSpec {
+        let id: String
+        let header: String?
+        var folders: [FolderRowVM] = []
+        var sessions: [SessionRowVM] = []
+        var actions: [(id: String, title: String, symbol: String)] = []
+        var meta = SectionMeta()
+    }
 
     init(app: AppModel) {
         self.app = app
@@ -61,8 +83,11 @@ class SessionListController: UIViewController, UICollectionViewDelegate {
 
         let sessionReg = UICollectionView.CellRegistration<SessionCell, String> { [weak self] cell, path, id in
             guard let self, let vm = self.sessions[id] else { return }
-            cell.configure(vm)
-            cell.isCurrent = id == self.currentChatId
+            let sections = self.dataSource.snapshot().sectionIdentifiers
+            let secId = path.section < sections.count ? sections[path.section] : ""
+            let hideProject = self.sectionMeta[secId]?.hideProjectOnRows ?? false
+            cell.configure(vm, hideProject: hideProject)
+            cell.isCurrent = id == self.currentThreadId
             cell.accessories = self.reorderable ? [.reorder(displayed: .whenEditing)] : []
         }
         let folderReg = UICollectionView.CellRegistration<FolderCell, String> { [weak self] cell, _, id in
@@ -72,9 +97,9 @@ class SessionListController: UIViewController, UICollectionViewDelegate {
         let headerReg = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak self] cell, _, id in
             var c = UIListContentConfiguration.plainHeader()
             c.text = self?.headers[id]
-            c.textProperties.font = Fonts.ui(.sansSemibold, 13)
+            c.textProperties.font = Fonts.ui(.sansMedium, 13)
             c.textProperties.color = Palette.secondary
-            c.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 18, leading: 20, bottom: 6, trailing: 20)
+            c.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 16, leading: 20, bottom: 6, trailing: 20)
             cell.contentConfiguration = c
             var bg = UIBackgroundConfiguration.clear()
             bg.backgroundColor = .clear
@@ -83,9 +108,9 @@ class SessionListController: UIViewController, UICollectionViewDelegate {
         let moreReg = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak self] cell, _, id in
             var c = UIListContentConfiguration.cell()
             c.text = "Show \(self?.moreCount(id) ?? 0) more"
-            c.textProperties.font = Fonts.ui(.sansMedium, TypeScale.size(14))
+            c.textProperties.font = Fonts.ui(.sansMedium, TypeScale.size(13.5))
             c.textProperties.color = Palette.secondary
-            c.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20)
+            c.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20)
             cell.contentConfiguration = c
             var bg = UIBackgroundConfiguration.listCell()
             bg.backgroundColor = .clear
@@ -93,9 +118,27 @@ class SessionListController: UIViewController, UICollectionViewDelegate {
             cell.accessibilityIdentifier = "more-\(id)"
             cell.accessibilityTraits = .button
         }
+        let actionReg = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak self] cell, _, id in
+            guard let info = self?.actionRows[id] else { return }
+            var c = UIListContentConfiguration.cell()
+            c.text = info.title
+            c.textProperties.font = Fonts.ui(.sans, TypeScale.size(14.5))
+            c.textProperties.color = Palette.tertiary
+            c.image = UIImage(systemName: info.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .medium))
+            c.imageProperties.tintColor = Palette.tertiary
+            c.imageToTextPadding = 10
+            c.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20)
+            cell.contentConfiguration = c
+            var bg = UIBackgroundConfiguration.listCell()
+            bg.backgroundColor = .clear
+            cell.backgroundConfiguration = bg
+            cell.accessibilityIdentifier = "action-\(id)"
+            cell.accessibilityTraits = .button
+        }
         let sectionReg = UICollectionView.CellRegistration<SectionHeaderCell, String> { [weak self] cell, _, id in
-            guard let state = self?.headerStates[id] else { return }
+            guard let self, let state = self.headerStates[id] else { return }
             cell.configure(state)
+            cell.onAdd = { [weak self] in self?.handleHeaderAdd(id) }
         }
         dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { [weak self] cv, path, item in
             switch item {
@@ -104,6 +147,7 @@ class SessionListController: UIViewController, UICollectionViewDelegate {
             case let .header(id) where self?.collapsible == true: cv.dequeueConfiguredReusableCell(using: sectionReg, for: path, item: id)
             case let .header(id): cv.dequeueConfiguredReusableCell(using: headerReg, for: path, item: id)
             case let .more(id): cv.dequeueConfiguredReusableCell(using: moreReg, for: path, item: id)
+            case let .action(id): cv.dequeueConfiguredReusableCell(using: actionReg, for: path, item: id)
             }
         }
         token = app.observe { [weak self] in self?.reload(animated: true) }
@@ -123,31 +167,44 @@ class SessionListController: UIViewController, UICollectionViewDelegate {
         collectionView.refreshControl = refresh
     }
 
-    func buildSections() -> [(id: String, header: String?, folders: [FolderRowVM], sessions: [SessionRowVM])] { [] }
+    func buildSections() -> [SectionSpec] { [] }
+
+    func handleHeaderAdd(_ id: String) {}
+    func handleAction(_ id: String) {}
 
     func reload(animated: Bool) {
         let sections = buildSections()
         var snapshot = NSDiffableDataSourceSnapshot<String, Item>()
         var nextSessions: [String: SessionRowVM] = [:]
         var nextFolders: [String: FolderRowVM] = [:]
+        var nextMeta: [String: SectionMeta] = [:]
+        var nextActions: [String: (title: String, symbol: String)] = [:]
         var changed: [Item] = []
         for s in sections {
             snapshot.appendSections([s.id])
+            nextMeta[s.id] = s.meta
             var items: [Item] = []
             if let header = s.header {
                 headers[s.id] = header
                 items.append(.header(s.id))
                 if collapsible {
+                    let canCollapse = s.meta.collapsible
+                    let folded = canCollapse && isCollapsed(s.id)
                     let state = SectionHeaderCell.State(
                         id: s.id,
                         title: header,
                         count: s.sessions.count,
-                        collapsed: isCollapsed(s.id),
-                        live: s.sessions.contains { $0.status == .working } ? .spinner : s.sessions.contains { $0.status == .awaiting } ? .dot(StatusTone.input) : nil
+                        collapsed: folded,
+                        collapsible: canCollapse,
+                        showRule: s.meta.showRule,
+                        showCount: s.meta.showCount,
+                        addSymbol: s.meta.addSymbol,
+                        addIdentifier: s.meta.addIdentifier,
+                        addLabel: s.meta.addLabel
                     )
                     if let old = headerStates[s.id], old != state { changed.append(.header(s.id)) }
                     headerStates[s.id] = state
-                    if state.collapsed {
+                    if folded {
                         snapshot.appendItems(items, toSection: s.id)
                         continue
                     }
@@ -163,6 +220,10 @@ class SessionListController: UIViewController, UICollectionViewDelegate {
                 nextSessions[r.id] = r
                 items.append(.session(r.id))
             }
+            for a in s.actions {
+                nextActions[a.id] = (a.title, a.symbol)
+                items.append(.action(a.id))
+            }
             if moreCount(s.id) > 0 {
                 items.append(.more(s.id))
                 changed.append(.more(s.id))
@@ -171,6 +232,8 @@ class SessionListController: UIViewController, UICollectionViewDelegate {
         }
         sessions = nextSessions
         folders = nextFolders
+        sectionMeta = nextMeta
+        actionRows = nextActions
         let present = Set(snapshot.itemIdentifiers)
         snapshot.reconfigureItems(changed.filter { present.contains($0) })
         dataSource.apply(snapshot, animatingDifferences: animated && view.window != nil)
@@ -189,17 +252,21 @@ class SessionListController: UIViewController, UICollectionViewDelegate {
             openSession(id)
         case let .folder(id):
             openFolder(id)
-        case let .header(id) where collapsible:
+        case let .header(id) where collapsible && (sectionMeta[id]?.collapsible ?? true):
             toggleSection(id)
         case let .more(id):
             showMore(id)
+        case let .action(id):
+            handleAction(id)
         default:
             break
         }
     }
 
     func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
-        if case .header = dataSource.itemIdentifier(for: indexPath) { return collapsible }
+        if case let .header(id) = dataSource.itemIdentifier(for: indexPath) {
+            return collapsible && (sectionMeta[id]?.collapsible ?? true)
+        }
         return true
     }
 
@@ -236,7 +303,11 @@ class SessionListController: UIViewController, UICollectionViewDelegate {
             split.openSession(id)
             return
         }
-        guard let session = SessionViewController(app: app, chatId: id) else {
+        if let mainShell {
+            mainShell.openSession(id)
+            return
+        }
+        guard let session = SessionViewController(app: app, threadId: id) else {
             mainShell?.showSessionOpenError()
             return
         }
@@ -260,7 +331,7 @@ class SessionListController: UIViewController, UICollectionViewDelegate {
     }
 
     private func leadingSwipe(_ path: IndexPath) -> UISwipeActionsConfiguration? {
-        guard !isArchivedRow(path), let id = sessionId(path), let vm = sessions[id] else { return nil }
+        guard !isArchivedRow(path), let id = sessionId(path), let vm = sessions[id], !vm.isSpace else { return nil }
         let pin = UIContextualAction(style: .normal, title: vm.pinned ? "Unpin" : "Pin") { [weak self] _, _, done in
             self?.app.setPinned(id, !vm.pinned)
             done(true)
@@ -287,6 +358,9 @@ class SessionListController: UIViewController, UICollectionViewDelegate {
         }
         archive.image = UIImage(systemName: "archivebox.fill")
         archive.backgroundColor = Palette.secondary
+        if let vm = sessions[id], vm.isSpace {
+            return UISwipeActionsConfiguration(actions: [archive])
+        }
         if app.activityOn, let vm = sessions[id] {
             let underWay = vm.status == .working
             if vm.sleepUntil != nil {
@@ -327,6 +401,13 @@ class SessionListController: UIViewController, UICollectionViewDelegate {
                 return UIMenu(children: [
                     UIAction(title: "Unarchive", image: UIImage(systemName: "tray.and.arrow.up")) { _ in self.app.unarchive(id) },
                     UIAction(title: "Rename…", image: UIImage(systemName: "pencil")) { _ in self.rename(id) },
+                    self.deleteAction(id),
+                ])
+            }
+            if vm.isSpace {
+                return UIMenu(children: [
+                    UIAction(title: "Rename…", image: UIImage(systemName: "pencil")) { _ in self.rename(id) },
+                    UIAction(title: "Archive", image: UIImage(systemName: "archivebox")) { _ in self.app.archive(id) },
                     self.deleteAction(id),
                 ])
             }
@@ -427,7 +508,8 @@ class SessionListController: UIViewController, UICollectionViewDelegate {
     }
 
     private func rename(_ id: String) {
-        let alert = UIAlertController(title: "Rename Session", message: nil, preferredStyle: .alert)
+        let isSpace = sessions[id]?.isSpace == true
+        let alert = UIAlertController(title: isSpace ? "Rename Space" : "Rename Thread", message: nil, preferredStyle: .alert)
         alert.addTextField { [weak self] in $0.text = self?.sessions[id]?.title }
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
         alert.addAction(UIAlertAction(title: "Rename", style: .default) { [weak self] _ in
@@ -446,7 +528,10 @@ enum SessionDropTarget: Equatable {
 
 extension SessionListController: UICollectionViewDragDelegate, UICollectionViewDropDelegate {
     func collectionView(_ collectionView: UICollectionView, itemsForBeginning session: UIDragSession, at indexPath: IndexPath) -> [UIDragItem] {
-        guard let id = sessionId(indexPath), dropTarget(listSection(of: indexPath)) != nil else { return [] }
+        guard let id = sessionId(indexPath),
+              sessions[id]?.isSpace != true,
+              dropTarget(listSection(of: indexPath)) != nil
+        else { return [] }
         let item = UIDragItem(itemProvider: NSItemProvider())
         item.localObject = id
         return [item]
@@ -536,30 +621,300 @@ extension SessionListController: UICollectionViewDragDelegate, UICollectionViewD
     }
 }
 
-class SessionsViewController: SessionListController {
+class SessionsViewController: SessionListController, UITextFieldDelegate {
     var query = "" { didSet { if query != oldValue { reload(animated: true) } } }
+    var inDrawer = false
+    var onOpenSettings: (() -> Void)?
+    var onNewThread: (() -> Void)?
+    var onNewSpace: (() -> Void)?
 
     private let wallpaper = WallpaperView()
+    private let drawerHeader = UIView()
+    private let drawerTitle = UILabel()
+    private let drawerOptions = UIButton(type: .system)
+    private let drawerSettings = UIButton(type: .system)
+    private let drawerSearchWrap = UIView()
+    private let drawerSearchField = UITextField()
+    private let drawerSearchClear = UIButton(type: .system)
+    private let drawerFooter = UIView()
+    private let footerFade = EdgeFadeOverlay()
+    private let footerSearchBtn = Glass.circleButton(symbol: "magnifyingglass", size: 42, pointSize: 16)
+    private let footerVoiceBtn = Glass.circleButton(symbol: "waveform", size: 42, pointSize: 16)
+    private let footerComposeBtn = UIButton(type: .system)
+    private var searchVisible = false
+    private var voiceObserver: AnyObject?
+    private var appObserver: AnyObject?
 
     override func viewDidLoad() {
         collapsible = true
         movesAcrossSections = true
         super.viewDidLoad()
-        let backdrop = UIView()
-        backdrop.addSubview(wallpaper)
-        collectionView.backgroundView = backdrop
-        title = "Sessions"
-        navigationItem.largeTitleDisplayMode = .always
-        navigationItem.rightBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: optionsMenu())
-        navigationItem.rightBarButtonItem?.accessibilityIdentifier = "sessions-options"
+        view.backgroundColor = inDrawer ? Palette.drawer : Palette.background
+        if !inDrawer {
+            let backdrop = UIView()
+            backdrop.addSubview(wallpaper)
+            collectionView.backgroundView = backdrop
+            title = "Threads"
+            navigationItem.largeTitleDisplayMode = .always
+            navigationItem.rightBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: optionsMenu())
+            navigationItem.rightBarButtonItem?.accessibilityIdentifier = "sessions-options"
+        } else {
+            title = "Threads"
+            buildDrawerChrome()
+        }
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        if inDrawer {
+            navigationController?.setNavigationBarHidden(true, animated: animated)
+        }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        if inDrawer, navigationController?.topViewController !== self {
+            navigationController?.setNavigationBarHidden(false, animated: animated)
+        }
+    }
+
+    private func buildDrawerChrome() {
+        drawerHeader.backgroundColor = Palette.drawer
+        drawerHeader.translatesAutoresizingMaskIntoConstraints = false
+
+        drawerTitle.text = "Threads"
+        drawerTitle.font = Fonts.ui(.sansSemibold, 22)
+        drawerTitle.textColor = Palette.text
+        drawerTitle.accessibilityIdentifier = "drawer-title"
+        drawerTitle.translatesAutoresizingMaskIntoConstraints = false
+
+        var optCfg = UIButton.Configuration.plain()
+        optCfg.image = UIImage(systemName: "ellipsis", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .medium))
+        optCfg.baseForegroundColor = Palette.secondary
+        drawerOptions.configuration = optCfg
+        drawerOptions.menu = optionsMenu()
+        drawerOptions.showsMenuAsPrimaryAction = true
+        drawerOptions.accessibilityLabel = "Options"
+        drawerOptions.accessibilityIdentifier = "sessions-options"
+        drawerOptions.translatesAutoresizingMaskIntoConstraints = false
+
+        var setCfg = UIButton.Configuration.filled()
+        setCfg.image = UIImage(systemName: "gearshape", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .medium))
+        setCfg.baseForegroundColor = Palette.secondary
+        setCfg.baseBackgroundColor = Palette.controlFill
+        setCfg.cornerStyle = .capsule
+        drawerSettings.configuration = setCfg
+        drawerSettings.addAction(UIAction { [weak self] _ in self?.onOpenSettings?() }, for: .touchUpInside)
+        drawerSettings.accessibilityLabel = "Settings"
+        drawerSettings.accessibilityIdentifier = "bottom-settings"
+        drawerSettings.translatesAutoresizingMaskIntoConstraints = false
+
+        drawerSearchWrap.backgroundColor = Palette.controlFill
+        drawerSearchWrap.layer.cornerRadius = 12
+        drawerSearchWrap.layer.cornerCurve = .continuous
+        drawerSearchWrap.isHidden = true
+        drawerSearchWrap.translatesAutoresizingMaskIntoConstraints = false
+
+        drawerSearchField.font = Fonts.ui(.sans, 15)
+        drawerSearchField.textColor = Palette.text
+        drawerSearchField.tintColor = Palette.accent
+        drawerSearchField.attributedPlaceholder = NSAttributedString(
+            string: "Search threads & spaces",
+            attributes: [.foregroundColor: Palette.tertiary, .font: Fonts.ui(.sans, 15)]
+        )
+        drawerSearchField.returnKeyType = .search
+        drawerSearchField.autocorrectionType = .no
+        drawerSearchField.delegate = self
+        drawerSearchField.accessibilityIdentifier = "drawer-search"
+        drawerSearchField.addTarget(self, action: #selector(searchFieldChanged), for: .editingChanged)
+        drawerSearchField.translatesAutoresizingMaskIntoConstraints = false
+
+        var clearCfg = UIButton.Configuration.plain()
+        clearCfg.image = UIImage(systemName: "xmark.circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .regular))
+        clearCfg.baseForegroundColor = Palette.tertiary
+        drawerSearchClear.configuration = clearCfg
+        drawerSearchClear.accessibilityLabel = "Close search"
+        drawerSearchClear.accessibilityIdentifier = "close"
+        drawerSearchClear.addAction(UIAction { [weak self] _ in self?.setSearchVisible(false) }, for: .touchUpInside)
+        drawerSearchClear.translatesAutoresizingMaskIntoConstraints = false
+
+        drawerSearchWrap.addSubview(drawerSearchField)
+        drawerSearchWrap.addSubview(drawerSearchClear)
+        for v in [drawerTitle, drawerOptions, drawerSettings, drawerSearchWrap] as [UIView] {
+            drawerHeader.addSubview(v)
+        }
+        view.addSubview(drawerHeader)
+
+        footerFade.fadeColor = Palette.drawer
+        footerFade.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(footerFade)
+
+        drawerFooter.translatesAutoresizingMaskIntoConstraints = false
+        footerSearchBtn.accessibilityLabel = "Search"
+        footerSearchBtn.accessibilityIdentifier = "drawer-search-button"
+        footerSearchBtn.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.setSearchVisible(!self.searchVisible)
+        }, for: .touchUpInside)
+
+        footerVoiceBtn.accessibilityLabel = "Talk to Codex"
+        footerVoiceBtn.accessibilityIdentifier = "bottom-voice"
+        footerVoiceBtn.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.openVoice(app: self.app, source: self.footerVoiceBtn)
+        }, for: .touchUpInside)
+
+        var composeCfg = UIButton.Configuration.filled()
+        composeCfg.image = UIImage(systemName: "square.and.pencil", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold))
+        composeCfg.baseForegroundColor = Palette.background
+        composeCfg.baseBackgroundColor = Palette.text
+        composeCfg.cornerStyle = .capsule
+        footerComposeBtn.configuration = composeCfg
+        footerComposeBtn.accessibilityLabel = "New thread"
+        footerComposeBtn.accessibilityIdentifier = "new-session"
+        footerComposeBtn.addAction(UIAction { [weak self] _ in self?.onNewThread?() }, for: .touchUpInside)
+        footerComposeBtn.translatesAutoresizingMaskIntoConstraints = false
+
+        let footerStack = UIStackView(arrangedSubviews: [footerSearchBtn, footerVoiceBtn, footerComposeBtn])
+        footerStack.axis = .horizontal
+        footerStack.spacing = 10
+        footerStack.alignment = .center
+        footerStack.translatesAutoresizingMaskIntoConstraints = false
+        drawerFooter.addSubview(footerStack)
+        view.addSubview(drawerFooter)
+
+        collectionView.translatesAutoresizingMaskIntoConstraints = false
+        collectionView.keyboardDismissMode = .onDrag
+
+        NSLayoutConstraint.activate([
+            drawerHeader.topAnchor.constraint(equalTo: view.topAnchor),
+            drawerHeader.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            drawerHeader.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+
+            drawerTitle.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 12),
+            drawerTitle.leadingAnchor.constraint(equalTo: drawerHeader.leadingAnchor, constant: 20),
+
+            drawerSettings.centerYAnchor.constraint(equalTo: drawerTitle.centerYAnchor),
+            drawerSettings.trailingAnchor.constraint(equalTo: drawerHeader.trailingAnchor, constant: -16),
+            drawerSettings.widthAnchor.constraint(equalToConstant: 32),
+            drawerSettings.heightAnchor.constraint(equalToConstant: 32),
+
+            drawerOptions.centerYAnchor.constraint(equalTo: drawerTitle.centerYAnchor),
+            drawerOptions.trailingAnchor.constraint(equalTo: drawerSettings.leadingAnchor, constant: -4),
+            drawerOptions.widthAnchor.constraint(equalToConstant: 34),
+            drawerOptions.heightAnchor.constraint(equalToConstant: 34),
+
+            drawerSearchWrap.topAnchor.constraint(equalTo: drawerTitle.bottomAnchor, constant: 12),
+            drawerSearchWrap.leadingAnchor.constraint(equalTo: drawerHeader.leadingAnchor, constant: 16),
+            drawerSearchWrap.trailingAnchor.constraint(equalTo: drawerHeader.trailingAnchor, constant: -16),
+            drawerSearchWrap.heightAnchor.constraint(equalToConstant: 38),
+
+            drawerSearchField.leadingAnchor.constraint(equalTo: drawerSearchWrap.leadingAnchor, constant: 12),
+            drawerSearchField.centerYAnchor.constraint(equalTo: drawerSearchWrap.centerYAnchor),
+            drawerSearchField.trailingAnchor.constraint(equalTo: drawerSearchClear.leadingAnchor, constant: -4),
+
+            drawerSearchClear.trailingAnchor.constraint(equalTo: drawerSearchWrap.trailingAnchor, constant: -4),
+            drawerSearchClear.centerYAnchor.constraint(equalTo: drawerSearchWrap.centerYAnchor),
+            drawerSearchClear.widthAnchor.constraint(equalToConstant: 30),
+            drawerSearchClear.heightAnchor.constraint(equalToConstant: 30),
+
+            collectionView.topAnchor.constraint(equalTo: drawerHeader.bottomAnchor),
+            collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            footerComposeBtn.widthAnchor.constraint(equalToConstant: 42),
+            footerComposeBtn.heightAnchor.constraint(equalToConstant: 42),
+
+            footerStack.trailingAnchor.constraint(equalTo: drawerFooter.trailingAnchor, constant: -16),
+            footerStack.topAnchor.constraint(equalTo: drawerFooter.topAnchor, constant: 8),
+            footerStack.bottomAnchor.constraint(equalTo: drawerFooter.bottomAnchor, constant: -8),
+
+            drawerFooter.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            drawerFooter.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            drawerFooter.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -4),
+
+            footerFade.topAnchor.constraint(equalTo: drawerFooter.topAnchor, constant: -32),
+            footerFade.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            footerFade.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            footerFade.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+
+        headerBottomCollapsed = drawerHeader.bottomAnchor.constraint(equalTo: drawerTitle.bottomAnchor, constant: 12)
+        headerBottomExpanded = drawerHeader.bottomAnchor.constraint(equalTo: drawerSearchWrap.bottomAnchor, constant: 10)
+        headerBottomCollapsed?.isActive = true
+
+        collectionView.contentInset.bottom = 76
+        collectionView.verticalScrollIndicatorInsets.bottom = 76
+
+        let syncVoice = { [weak self] in
+            guard let self else { return }
+            let voice = self.app.voice
+            let visible = voice.live || voice.available
+            self.footerVoiceBtn.isHidden = !visible
+            var cfg = self.footerVoiceBtn.configuration
+            cfg?.image = UIImage(systemName: voice.live ? "waveform.circle.fill" : "waveform", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .medium))
+            cfg?.baseForegroundColor = voice.live ? Palette.accent : Palette.text
+            self.footerVoiceBtn.configuration = cfg
+            self.footerVoiceBtn.menu = voice.live ? nil : voiceMenu(app: self.app)
+            self.footerVoiceBtn.accessibilityLabel = voice.live ? "Voice call" : "Talk to Codex"
+            self.footerVoiceBtn.accessibilityIdentifier = voice.live ? "voice-live" : "bottom-voice"
+        }
+        voiceObserver = app.voice.observe(syncVoice)
+        appObserver = app.observe(syncVoice)
+        syncVoice()
+    }
+
+    private var headerBottomCollapsed: NSLayoutConstraint?
+    private var headerBottomExpanded: NSLayoutConstraint?
+
+    func drawerFooterFrame(in window: UIWindow) -> CGRect? {
+        guard inDrawer, drawerFooter.window != nil else { return nil }
+        return drawerFooter.convert(drawerFooter.bounds, to: window)
+    }
+
+    func setSearchVisible(_ visible: Bool, animated: Bool = true) {
+        searchVisible = visible
+        drawerSearchWrap.isHidden = !visible
+        headerBottomCollapsed?.isActive = !visible
+        headerBottomExpanded?.isActive = visible
+        if !visible {
+            drawerSearchField.text = ""
+            query = ""
+            drawerSearchField.resignFirstResponder()
+        }
+        let layout = { self.view.layoutIfNeeded() }
+        if animated, view.window != nil {
+            UIView.animate(withDuration: 0.22, animations: layout) { _ in
+                if visible { self.drawerSearchField.becomeFirstResponder() }
+            }
+        } else {
+            layout()
+            if visible { drawerSearchField.becomeFirstResponder() }
+        }
+    }
+
+    func endSearchIfEmpty() {
+        if inDrawer, searchVisible, query.trimmingCharacters(in: .whitespaces).isEmpty {
+            setSearchVisible(false, animated: false)
+        }
+    }
+
+    @objc private func searchFieldChanged() {
+        query = drawerSearchField.text ?? ""
+    }
+
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        textField.resignFirstResponder()
+        return true
     }
 
     func enableToolbarSearch() {
-        guard navigationItem.searchController == nil else { return }
+        guard !inDrawer, navigationItem.searchController == nil else { return }
         let search = UISearchController(searchResultsController: nil)
         search.searchResultsUpdater = self
         search.obscuresBackgroundDuringPresentation = false
-        search.searchBar.placeholder = "Search"
+        search.searchBar.placeholder = "Search threads & spaces"
         navigationItem.searchController = search
         navigationItem.preferredSearchBarPlacement = .integrated
         navigationItem.searchBarPlacementAllowsToolbarIntegration = true
@@ -567,49 +922,200 @@ class SessionsViewController: SessionListController {
     }
 
     func activateSearch() {
+        if inDrawer {
+            setSearchVisible(true, animated: true)
+            return
+        }
         navigationItem.searchController?.isActive = true
         DispatchQueue.main.async { [weak self] in
             self?.navigationItem.searchController?.searchBar.becomeFirstResponder()
         }
     }
 
-    override func buildSections() -> [(id: String, header: String?, folders: [FolderRowVM], sessions: [SessionRowVM])] {
-        if !query.trimmingCharacters(in: .whitespaces).isEmpty {
-            return [("results", nil, [], app.search(query))]
+    override func handleHeaderAdd(_ id: String) {
+        if id == "spaces" {
+            if let onNewSpace {
+                onNewSpace()
+            } else {
+                router?.presentNewSpace()
+            }
         }
-        if app.activityOn { return activitySections() }
-        var out: [(id: String, header: String?, folders: [FolderRowVM], sessions: [SessionRowVM])] = []
-        for f in app.frontPage.folders {
-            out.append((f.id, f.name, [], app.sessions(inFolder: f.id)))
+    }
+
+    override func handleAction(_ id: String) {
+        switch id {
+        case "new-space":
+            handleHeaderAdd("spaces")
+        case "open-archived":
+            navigationController?.pushViewController(
+                FolderViewController(app: app, folder: FolderRowVM(id: "archived", name: "Archived", count: app.archived.count, symbol: "archivebox")),
+                animated: true
+            )
+        default:
+            break
         }
-        if app.groupByProject {
-            for g in app.frontPage.projectGroups {
-                out.append((g.id, g.name, [], g.sessions))
+    }
+
+    override func buildSections() -> [SectionSpec] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        if !q.isEmpty {
+            let hits = app.search(q)
+            let spaceHits = hits.filter(\.isSpace)
+            let threadHits = hits.filter { !$0.isSpace }
+            var out: [SectionSpec] = []
+            if !spaceHits.isEmpty {
+                out.append(SectionSpec(
+                    id: "search-spaces",
+                    header: "Spaces",
+                    sessions: spaceHits,
+                    meta: SectionMeta(collapsible: false, showRule: true, showCount: true)
+                ))
+            }
+            if !threadHits.isEmpty {
+                out.append(SectionSpec(
+                    id: "search-threads",
+                    header: "Threads",
+                    sessions: threadHits,
+                    meta: SectionMeta(collapsible: false, showRule: true, showCount: true)
+                ))
             }
             return out
         }
-        out.append(("recent", out.isEmpty ? nil : "Recent", [], app.frontPage.sessions))
+
+        if app.activityOn { return activitySections() }
+
+        var out: [SectionSpec] = []
+
+        // 1. Spaces — always separated from Threads
+        let spaces = app.frontPage.spaces
+        out.append(SectionSpec(
+            id: "spaces",
+            header: "Spaces",
+            sessions: spaces,
+            actions: spaces.isEmpty ? [(id: "new-space", title: "New space", symbol: "plus")] : [],
+            meta: SectionMeta(
+                collapsible: false,
+                showRule: true,
+                showCount: false,
+                addSymbol: "plus",
+                addIdentifier: "new-space",
+                addLabel: "New space"
+            )
+        ))
+
+        // 2. Pinned & custom sections (Threads only — core excludes Spaces)
+        for f in app.frontPage.folders {
+            out.append(SectionSpec(
+                id: f.id,
+                header: f.name,
+                sessions: app.sessions(inFolder: f.id),
+                meta: SectionMeta(collapsible: true, showRule: true, showCount: true)
+            ))
+        }
+
+        // 3. Threads (either grouped by project or clean recent list)
+        if app.groupByProject {
+            if !app.frontPage.projectGroups.isEmpty {
+                out.append(SectionSpec(
+                    id: "threads-divider",
+                    header: "Threads",
+                    meta: SectionMeta(collapsible: false, showRule: true, showCount: false)
+                ))
+            }
+            for g in app.frontPage.projectGroups {
+                out.append(SectionSpec(
+                    id: g.id,
+                    header: g.name,
+                    sessions: g.sessions,
+                    meta: SectionMeta(collapsible: true, showRule: false, showCount: true, hideProjectOnRows: true)
+                ))
+            }
+        } else {
+            out.append(SectionSpec(
+                id: "recent",
+                header: "Threads",
+                sessions: app.frontPage.sessions,
+                meta: SectionMeta(collapsible: false, showRule: true, showCount: false)
+            ))
+        }
+
+        // 4. Archived footer section
+        if !app.archived.isEmpty {
+            out.append(SectionSpec(
+                id: "archived-link",
+                header: "Archived",
+                actions: [(id: "open-archived", title: app.archived.count == 1 ? "1 archived" : "\(app.archived.count) archived", symbol: "archivebox")],
+                meta: SectionMeta(collapsible: false, showRule: true, showCount: false)
+            ))
+        }
+
         return out
     }
 
-    private func activitySections() -> [(id: String, header: String?, folders: [FolderRowVM], sessions: [SessionRowVM])] {
-        var out: [(id: String, header: String?, folders: [FolderRowVM], sessions: [SessionRowVM])] = []
+    private func activitySections() -> [SectionSpec] {
+        var out: [SectionSpec] = []
         let now = Date()
+
+        let spaces = app.frontPage.spaces
+        out.append(SectionSpec(
+            id: "spaces",
+            header: "Spaces",
+            sessions: spaces,
+            actions: spaces.isEmpty ? [(id: "new-space", title: "New space", symbol: "plus")] : [],
+            meta: SectionMeta(
+                collapsible: false,
+                showRule: true,
+                showCount: false,
+                addSymbol: "plus",
+                addIdentifier: "new-space",
+                addLabel: "New space"
+            )
+        ))
+
         let pinned = app.sessions(inFolder: "pinned")
         if !pinned.isEmpty {
-            out.append(("pinned", "Pinned", [], pinned.map { ActivityList.decorate($0, now: now) }))
+            out.append(SectionSpec(
+                id: "pinned",
+                header: "Pinned",
+                sessions: pinned.map { ActivityList.decorate($0, now: now) },
+                meta: SectionMeta(collapsible: true, showRule: true, showCount: true)
+            ))
         }
         var rows = app.frontPage.sessions
         for f in app.frontPage.folders where f.id != "pinned" {
             rows += app.sessions(inFolder: f.id)
         }
         let page = ActivityList.page(rows, workingShelf: app.activityWorkingShelf, now: now)
-        out.append((ActivityList.Section.list, "Activity", [], page.list))
-        if !page.working.isEmpty { out.append((ActivityList.Section.working, "Working", [], page.working)) }
-        if !page.asleep.isEmpty { out.append((ActivityList.Section.asleep, "Asleep", [], page.asleep)) }
+        out.append(SectionSpec(
+            id: ActivityList.Section.list,
+            header: "Threads",
+            sessions: page.list,
+            meta: SectionMeta(collapsible: true, showRule: true, showCount: true)
+        ))
+        if !page.working.isEmpty {
+            out.append(SectionSpec(
+                id: ActivityList.Section.working,
+                header: "Working",
+                sessions: page.working,
+                meta: SectionMeta(collapsible: true, showRule: true, showCount: true)
+            ))
+        }
+        if !page.asleep.isEmpty {
+            out.append(SectionSpec(
+                id: ActivityList.Section.asleep,
+                header: "Asleep",
+                sessions: page.asleep,
+                meta: SectionMeta(collapsible: true, showRule: true, showCount: true)
+            ))
+        }
         if !app.archived.isEmpty {
             archivedTotal = app.archived.count
-            out.append((ActivityList.Section.archived, "Archived", [], Array(app.archived.prefix(archivedShown))))
+            out.append(SectionSpec(
+                id: ActivityList.Section.archived,
+                header: "Archived",
+                sessions: Array(app.archived.prefix(archivedShown)),
+                meta: SectionMeta(collapsible: true, showRule: true, showCount: true)
+            ))
         }
         return out
     }
@@ -629,16 +1135,20 @@ class SessionsViewController: SessionListController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        wallpaper.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: min(view.bounds.height * 0.72, 760))
+        if !inDrawer {
+            wallpaper.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: min(view.bounds.height * 0.72, 760))
+        }
     }
 
     override func listDidScroll(_ scrollView: UIScrollView) {
+        guard !inDrawer else { return }
         let travel = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
         wallpaper.scrollFade = 1 - max(0, travel) / max(1, wallpaper.bounds.height * 0.6)
     }
 
     override func dropTarget(_ id: String) -> SessionDropTarget? {
         guard query.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        if id == "spaces" || id == "threads-divider" || id == "archived-link" { return nil }
         if app.activityOn { return id == "pinned" ? .pinned : nil }
         switch id {
         case "pinned": return .pinned
@@ -648,7 +1158,7 @@ class SessionsViewController: SessionListController {
     }
 
     override func headerMenu(_ id: String) -> UIMenu? {
-        if id == "recent" || id.hasPrefix(ActivityList.Section.list) { return nil }
+        if id == "spaces" || id == "recent" || id == "threads-divider" || id == "archived-link" || id.hasPrefix(ActivityList.Section.list) { return nil }
         guard let folder = app.frontPage.folders.first(where: { $0.id == id }) else { return nil }
         let open = UIAction(title: "Open", image: UIImage(systemName: "arrow.up.right")) { [weak self] _ in self?.openFolder(id) }
         if id == "pinned" {
@@ -689,6 +1199,14 @@ class SessionsViewController: SessionListController {
 
     func optionsMenu() -> UIMenu {
         UIMenu(children: [
+            UIDeferredMenuElement.uncached { [weak self] done in
+                guard let self else { return done([]) }
+                done([
+                    UIAction(title: "New Space…", image: SpaceIcon.image(side: 16)) { [weak self] _ in
+                        self?.handleHeaderAdd("spaces")
+                    },
+                ])
+            },
             UIDeferredMenuElement.uncached { [weak self] done in
                 guard let self else { return done([]) }
                 let app = self.app
@@ -770,8 +1288,8 @@ final class FolderViewController: SessionListController {
         collectionView.isEditing = editing
     }
 
-    override func buildSections() -> [(id: String, header: String?, folders: [FolderRowVM], sessions: [SessionRowVM])] {
-        [("sessions", nil, [], app.sessions(inFolder: folder.id))]
+    override func buildSections() -> [SectionSpec] {
+        [SectionSpec(id: "sessions", header: nil, sessions: app.sessions(inFolder: folder.id))]
     }
 
     private func pinsReordered(_ tx: NSDiffableDataSourceTransaction<String, Item>) {
@@ -800,7 +1318,7 @@ final class FolderViewController: SessionListController {
     }
 
     private func deleteSection() {
-        let alert = UIAlertController(title: "Delete “\(folder.name)”?", message: "Its sessions move back to the main list.", preferredStyle: .actionSheet)
+        let alert = UIAlertController(title: "Delete “\(folder.name)”?", message: "Its threads move back to the main list.", preferredStyle: .actionSheet)
         alert.addAction(UIAlertAction(title: "Delete Section", style: .destructive) { [weak self] _ in
             guard let self else { return }
             self.app.deleteSection(self.folder.id)
@@ -828,7 +1346,7 @@ final class SearchViewController: SessionListController, UISearchResultsUpdating
         let search = UISearchController(searchResultsController: nil)
         search.searchResultsUpdater = self
         search.obscuresBackgroundDuringPresentation = false
-        search.searchBar.placeholder = "Sessions, projects, branches"
+        search.searchBar.placeholder = "Threads, spaces, projects"
         navigationItem.searchController = search
         navigationItem.hidesSearchBarWhenScrolling = false
     }
@@ -838,7 +1356,13 @@ final class SearchViewController: SessionListController, UISearchResultsUpdating
         reload(animated: true)
     }
 
-    override func buildSections() -> [(id: String, header: String?, folders: [FolderRowVM], sessions: [SessionRowVM])] {
-        [("results", nil, [], app.search(query))]
+    override func buildSections() -> [SectionSpec] {
+        let hits = app.search(query)
+        let spaces = hits.filter(\.isSpace)
+        let threads = hits.filter { !$0.isSpace }
+        var out: [SectionSpec] = []
+        if !spaces.isEmpty { out.append(SectionSpec(id: "spaces", header: "Spaces", sessions: spaces)) }
+        if !threads.isEmpty { out.append(SectionSpec(id: "threads", header: "Threads", sessions: threads)) }
+        return out
     }
 }

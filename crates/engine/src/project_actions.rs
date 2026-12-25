@@ -30,7 +30,7 @@ pub struct ProjectActionSetupHandoff {
 }
 
 struct StoredSetupHandoff {
-    chat_id: String,
+    thread_id: String,
     completed_at: Instant,
     outcome: ProjectActionSetupHandoff,
 }
@@ -239,7 +239,7 @@ impl ProjectActionsStore {
     pub fn complete_setup_handoff(
         &self,
         command_id: &str,
-        chat_id: &str,
+        thread_id: &str,
         outcome: ProjectActionSetupHandoff,
     ) {
         let mut handoffs = lock(&self.inner.setup_handoffs);
@@ -247,7 +247,7 @@ impl ProjectActionsStore {
         handoffs.insert(
             command_id.to_string(),
             StoredSetupHandoff {
-                chat_id: chat_id.to_string(),
+                thread_id: thread_id.to_string(),
                 completed_at: Instant::now(),
                 outcome,
             },
@@ -257,11 +257,11 @@ impl ProjectActionsStore {
     pub fn take_setup_handoff(
         &self,
         command_id: &str,
-        chat_id: &str,
+        thread_id: &str,
     ) -> Option<ProjectActionSetupHandoff> {
         let mut handoffs = lock(&self.inner.setup_handoffs);
         prune_setup_handoffs(&mut handoffs);
-        if handoffs.get(command_id)?.chat_id != chat_id {
+        if handoffs.get(command_id)?.thread_id != thread_id {
             return None;
         }
         handoffs.remove(command_id).map(|stored| stored.outcome)
@@ -657,24 +657,24 @@ mod tests {
     }
 
     #[test]
-    fn setup_handoff_is_chat_scoped_and_consumed_once() {
+    fn setup_handoff_is_thread_scoped_and_consumed_once() {
         let (_temp, store_root, _project_root) = roots();
         let store = ProjectActionsStore::open(&store_root).unwrap();
         store.complete_setup_handoff(
             "command-1",
-            "chat-1",
+            "thread-1",
             ProjectActionSetupHandoff {
                 setup_action: None,
                 setup_error: Some("setup failed".into()),
             },
         );
 
-        assert!(store.take_setup_handoff("command-1", "chat-2").is_none());
+        assert!(store.take_setup_handoff("command-1", "thread-2").is_none());
         let outcome = store
-            .take_setup_handoff("command-1", "chat-1")
+            .take_setup_handoff("command-1", "thread-1")
             .expect("matching sender takes handoff");
         assert_eq!(outcome.setup_error.as_deref(), Some("setup failed"));
-        assert!(store.take_setup_handoff("command-1", "chat-1").is_none());
+        assert!(store.take_setup_handoff("command-1", "thread-1").is_none());
     }
 
     #[test]

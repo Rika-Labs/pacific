@@ -5,6 +5,8 @@ use zgx::{
 };
 use zgx_script::{ScriptHost, testing::TestApp};
 
+use crate::sides::Sides;
+
 const W: f32 = 1200.;
 const H: f32 = 800.;
 const STRIP_Y: f32 = 21.;
@@ -32,10 +34,7 @@ fn press(app: &mut TestApp, x: f32, y: f32) -> Option<WindowGesture> {
 fn controls(app: &mut TestApp, targets: &[&str]) -> Vec<Rect> {
     targets
         .iter()
-        .filter_map(|target| {
-            app.find(target)?;
-            Some(app.bounds(target))
-        })
+        .flat_map(|target| app.every(target))
         .filter(|b| b.y < STRIP_Y && b.y + b.height > STRIP_Y)
         .collect()
 }
@@ -56,56 +55,55 @@ fn dead_zones(app: &mut TestApp, targets: &[&str]) -> Vec<f32> {
 
 const BAR: &[&str] = &[
     "role:button \"Toggle sidebar\"",
-    "role:button \"Back\"",
-    "role:button \"Forward\"",
+    "#titlebar >> role:button \"New thread\"",
+    "#titlebar >> role:button \"Search\"",
     "role:button \"Sidebar view options\"",
-    "role:button \"Panel\"",
+    "#titlebar-split",
     "#session-tabs >> role:tab",
-    "role:button \"Expand panel\"",
-    "role:button \"Show session details\"",
-    "role:button \"Hide session details\"",
-    "role:button \"Collapse panel\"",
+    "#page-tab",
+    ".panel-tab",
+    "role:button \"New Tab\"",
     "\"Resize sidebar\"",
-    "\"Resize files\"",
+    "\"Resize sides\"",
 ];
 
 #[test]
 fn the_title_bar_moves_the_window_across_its_width() {
     let mut app = mount();
     let mut dead: Vec<(&str, Vec<f32>)> = Vec::new();
-    dead.push(("a new chat's strip", dead_zones(&mut app, BAR)));
+    dead.push(("a new thread's strip", dead_zones(&mut app, BAR)));
 
     app.click("#shell-sidebar >> role:button \"Fix the build\"");
     app.frames(10);
-    app.click("#titlebar >> role:button \"Panel\"");
+    app.click("#titlebar-split");
     app.frames(40);
-    assert!(app.find("#panel-strip").is_some(), "the panel's tabs show in its card");
+    assert_eq!(app.tab_count(), 1, "its tab shows beside the thread's");
     dead.push(("a session's strip, its files open", dead_zones(&mut app, BAR)));
 
-    let files = app.bounds("#titlebar >> role:button \"Panel\"");
+    let files = app.bounds("#titlebar-split");
     let gesture = press(&mut app, files.x + files.width / 2., files.y + files.height / 2.);
     assert_eq!(gesture, None, "the files toggle keeps its press");
     app.frames(40);
-    assert_eq!(app.bounds("#shell-files").width, 0., "the files toggle closed them");
+    assert_eq!(app.side().width, 0., "the files toggle closed them");
 
-    app.click("#titlebar >> role:button \"Toggle sidebar\"");
+    app.click("role:button \"Toggle sidebar\"");
     app.frames(40);
     dead.push(("the collapsed window's strip", dead_zones(&mut app, BAR)));
     collapsed_alone(&mut app, "collapsed");
     let tab = app.bounds("#session-tabs >> role:tab \"Fix the build\"");
-    let forward = app.bounds("#titlebar >> role:button \"Forward\"");
-    assert!(tab.x >= forward.x + forward.width, "the tab {tab:?} runs under the controls (Forward {forward:?})");
+    let search = app.bounds("#titlebar >> role:button \"Search\"");
+    assert!(tab.x >= search.x + search.width, "the tab {tab:?} runs under the controls (Search {search:?})");
     let mid = |b: Rect| b.y + b.height / 2.;
-    assert!((mid(tab) - mid(forward)).abs() <= 1., "the tab {tab:?} isn't on the controls' line ({forward:?})");
+    assert!((mid(tab) - mid(search)).abs() <= 1., "the tab {tab:?} isn't on the controls' line ({search:?})");
     app.host.reload().expect("the reload failed");
     app.frames(40);
     collapsed_alone(&mut app, "reloaded");
-    assert!(app.host.run_command("shell.new_chat"));
+    assert!(app.host.run_command("shell.new_thread"));
     app.frames(40);
-    collapsed_alone(&mut app, "a new chat");
-    app.click("#titlebar >> role:button \"Back\"");
+    collapsed_alone(&mut app, "a new thread");
+    assert!(app.host.run_command("fixture.back"));
     app.frames(40);
-    app.click("#titlebar >> role:button \"Toggle sidebar\"");
+    app.click("role:button \"Toggle sidebar\"");
     app.frames(40);
 
     app.click("#shell-sidebar >> role:button \"Local\"");
@@ -230,13 +228,13 @@ fn the_panels_edge_follows_the_pointer_at_once_and_opening_eases() {
     app.frames(30);
     app.click("#shell-sidebar >> role:button \"Fix the build\"");
     app.frames(5);
-    app.click("#titlebar >> role:button \"Panel\"");
+    app.click("#titlebar-split");
     app.frames(2);
-    let opening = app.bounds("#shell-files").width;
+    let opening = app.side().width;
     app.frames(60);
-    let open = app.bounds("#shell-files").width;
+    let open = app.side().width;
     assert!(opening > 0. && opening < open, "opening eases ({opening} of {open})");
-    let edge = app.bounds("\"Resize files\"");
+    let edge = app.bounds("\"Resize sides\"");
     let (x, y) = (edge.x + edge.width / 2., edge.y + edge.height / 2.);
     let (button, m) = (PointerButton::Primary, Modifiers::default());
     app.ui.dispatch_with_modifiers(InputEvent::PointerMove { x, y }, m);
@@ -245,13 +243,13 @@ fn the_panels_edge_follows_the_pointer_at_once_and_opening_eases() {
         let to = x - 10. * step as f32;
         app.ui.dispatch_with_modifiers(InputEvent::PointerMove { x: to, y }, m);
         app.frames(1);
-        let w = app.bounds("#shell-files").width;
+        let w = app.side().width;
         assert!((w - (open + 10. * step as f32)).abs() < 0.5, "step {step}: {w}, wanted {}", open + 10. * step as f32);
     }
     app.ui.dispatch_with_modifiers(InputEvent::PointerUp { x: x - 50., y, button }, m);
     app.ui.input.forget_clicks();
     app.frames(30);
-    assert!((app.bounds("#shell-files").width - (open + 50.)).abs() < 0.5, "it stays where it was let go");
+    assert!((app.side().width - (open + 50.)).abs() < 0.5, "it stays where it was let go");
 }
 
 #[test]
@@ -260,7 +258,9 @@ fn the_places_plugins_target_are_there() {
     for target in ["#shell", "#shell-sidebar", "#sidebar", "#sidebar-actions", "#titlebar", "#titlebar-actions"] {
         assert!(app.find(target).is_some(), "no {target}:\n{}", app.tree());
     }
-    assert!(app.find("#sidebar-actions >> role:button \"New chat\"").is_some(), "New chat isn't in #sidebar-actions");
+    for name in ["New thread", "Search"] {
+        assert!(app.find(&format!("#titlebar >> role:button \"{name}\"")).is_some(), "{name} isn't beside the sidebar's toggle");
+    }
     assert!(app.find("#shell-sidebar >> #sidebar").is_some(), "#sidebar isn't the sidebar's");
     assert!(app.find("#rail").is_none(), "a rail with the rail off");
     app.click("#shell-sidebar >> role:button \"Local\"");
@@ -444,9 +444,9 @@ fn shift_clicked_sessions_are_acted_on_together() {
     assert!(marks(&app).is_empty(), "a plain click lets them go");
     shift_click(&mut app, DOCS);
     assert!(!marks(&app).is_empty());
-    app.click("#sidebar-actions >> role:button \"New chat\"");
+    app.click("#titlebar >> role:button \"New thread\"");
     app.frames(20);
-    assert!(marks(&app).is_empty(), "a new chat lets them go");
+    assert!(marks(&app).is_empty(), "a new thread lets them go");
 
     shift_click(&mut app, TESTS);
     assert_eq!(marks(&app), ["a3"], "the first alone");
@@ -630,11 +630,11 @@ fn the_panels_edge_resizes_from_the_keys() {
     let mut app = mount();
     app.click("#shell-sidebar >> role:button \"Fix the build\"");
     app.frames(20);
-    app.click("#titlebar >> role:button \"Panel\"");
+    app.click("#titlebar-split");
     app.frames(60);
-    let edge = app.target("role:slider \"Resize files\"").expect("the edge, a slider of the panel's width");
+    let edge = app.target("role:slider \"Resize sides\"").expect("the edge, a slider of the panel's width");
     assert!(app.ui.input.focus(&app.ui.scene, Some(edge)), "it takes focus");
-    let w = |app: &mut TestApp| app.bounds("#shell-files").width;
+    let w = |app: &mut TestApp| app.side().width;
     let open = w(&mut app);
     app.keys("shift+ArrowRight");
     app.frames(40);
@@ -647,11 +647,11 @@ fn the_panels_edge_resizes_from_the_keys() {
     }
     app.frames(40);
     let side = app.bounds("#shell-sidebar").width;
-    assert!(W - side - w(&mut app) >= 300. - 0.5, "the chat keeps its least");
+    assert!(W - side - w(&mut app) >= 300. - 0.5, "the thread keeps its least");
 }
 
 #[test]
-fn a_session_dropped_on_the_chat_is_mentioned() {
+fn a_session_dropped_on_the_thread_is_mentioned() {
     use zgx::input::{InputEvent, PointerButton};
     let mut app = mount();
     app.click("#sidebar >> role:button \"Fix the build\"");
@@ -669,12 +669,12 @@ fn a_session_dropped_on_the_chat_is_mentioned() {
         app.frames(1);
     }
     app.frames(5);
-    assert!(app.find("#chat-drop-mention").is_some(), "carried over the chat: Drop to mention\n{}", app.tree());
-    assert!(app.find("#chat-drop").is_none(), "not Drop to attach");
+    assert!(app.find("#thread-drop-mention").is_some(), "carried over the thread: Drop to mention\n{}", app.tree());
+    assert!(app.find("#thread-drop").is_none(), "not Drop to attach");
     app.ui.dispatch(InputEvent::PointerUp { x: x1, y: y1, button });
     app.ui.input.forget_clicks();
     app.frames(20);
-    assert!(app.find("#chat-drop-mention").is_none(), "dropped: gone");
+    assert!(app.find("#thread-drop-mention").is_none(), "dropped: gone");
     assert!(app.find("#chat-composer >> \"Write the docs\"").is_some(), "a chip for it on the composer:\n{}", app.tree());
 }
 
@@ -747,7 +747,7 @@ fn a_tab_carried_near_an_end_of_its_strip_scrolls_it() {
     let mut app = mount();
     app.ui.scene.borrow_mut().resize(800., H);
     app.frames(30);
-    assert!(app.host.run_command("partner_chats"));
+    assert!(app.host.run_command("partner_threads"));
     app.frames(10);
     app.click("#shell-sidebar >> role:button \"Answer the review\"");
     app.frames(30);

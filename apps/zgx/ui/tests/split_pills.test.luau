@@ -1,4 +1,4 @@
-local function long_chat(id: string, todos: boolean?): any
+local function long_thread(id: string, todos: boolean?): any
 	local messages = {}
 	for i = 1, 60 do
 		table.insert(messages, { id = `{id}-{i}`, role = "assistant", text = string.rep(`Line {i} of {id}. `, 40) })
@@ -39,10 +39,10 @@ local function pane_pill(id: string): string
 	return `#lane-composer-split-{id} >> role:toolbar "What's waiting"`
 end
 
-local function split(app: any, chats: { [string]: any }, ids: { string })
+local function split(app: any, threads: { [string]: any }, ids: { string })
 	app:resize(1800, 820)
 	app:frames(30)
-	app:set_state("fixture.chats", chats)
+	app:set_state("fixture.threads", threads)
 	local children = {}
 	for _, id in ids do
 		table.insert(children, leaf(id))
@@ -50,7 +50,7 @@ local function split(app: any, chats: { [string]: any }, ids: { string })
 	app:set_state("inset_split_trees", { { kind = "row", children = children } })
 	app:click('#shell-sidebar >> role:button "Fix the build"')
 	app:frames(60)
-	expect(app:state("fixture_open_chat")).to_be("a1")
+	expect(app:state("fixture_open_thread")).to_be("a1")
 end
 
 local function scroll_up(app: any, id: string)
@@ -63,7 +63,7 @@ end
 
 test("the focused pane's Jump to latest stands beside the window composer's pill", function()
 	local app = mount("shell_fixture.luau")
-	split(app, { a1 = long_chat("a1", true), a2 = long_chat("a2") }, { "a1", "a2" })
+	split(app, { a1 = long_thread("a1", true), a2 = long_thread("a2") }, { "a1", "a2" })
 	expect(app:has(WINDOW_PILL)).to_be(true)
 	scroll_up(app, "a1")
 	apart(app, jump("a1"), WINDOW_PILL)
@@ -73,7 +73,7 @@ end)
 
 test("a pane that isn't focused: its Jump to latest beside its own composer's pill", function()
 	local app = mount("shell_fixture.luau")
-	split(app, { a1 = long_chat("a1"), a2 = long_chat("a2", true) }, { "a1", "a2" })
+	split(app, { a1 = long_thread("a1"), a2 = long_thread("a2", true) }, { "a1", "a2" })
 	expect(app:has(pane_pill("a2"))).to_be(true)
 	scroll_up(app, "a2")
 	apart(app, jump("a2"), pane_pill("a2"))
@@ -83,20 +83,20 @@ end)
 
 test("three panes: only the one scrolled up offers the way back, the focus moving or not", function()
 	local app = mount("shell_fixture.luau")
-	split(app, { a1 = long_chat("a1"), a2 = long_chat("a2", true), a3 = long_chat("a3", true) }, { "a1", "a2", "a3" })
+	split(app, { a1 = long_thread("a1"), a2 = long_thread("a2", true), a3 = long_thread("a3", true) }, { "a1", "a2", "a3" })
 	scroll_up(app, "a2")
 	expect(app:has(jump("a1"))).to_be(false)
 	expect(app:has(jump("a3"))).to_be(false)
 	app:click("#split-pane-a2")
 	app:frames(30)
-	expect(app:state("fixture_open_chat")).to_be("a2")
+	expect(app:state("fixture_open_thread")).to_be("a2")
 	expect(app:has(jump("a2"))).to_be(true)
 	app:wait('"never shown, only waited past"', { timeout_ms = 500 })
 	app:frames(30)
 	apart(app, jump("a2"), WINDOW_PILL)
 	app:click("#split-pane-a3")
 	app:frames(30)
-	expect(app:state("fixture_open_chat")).to_be("a3")
+	expect(app:state("fixture_open_thread")).to_be("a3")
 	app:wait('"never shown, only waited past"', { timeout_ms = 500 })
 	app:frames(30)
 	expect(app:has(jump("a2"))).to_be(true)
@@ -112,7 +112,7 @@ test("one pane: Jump to latest and the composer's pill stand side by side, as ev
 	local app = mount("shell_fixture.luau")
 	app:resize(1800, 820)
 	app:frames(30)
-	app:set_state("fixture.chats", { a1 = long_chat("a1", true) })
+	app:set_state("fixture.threads", { a1 = long_thread("a1", true) })
 	app:click('#shell-sidebar >> role:button "Fix the build"')
 	app:frames(60)
 	expect(app:has(WINDOW_PILL)).to_be(true)
@@ -129,17 +129,17 @@ test("one pane: Jump to latest and the composer's pill stand side by side, as ev
 	expect(app:error()).to_be(nil)
 end)
 
-test("a split begun with the chat page scrolled up: the pill isn't moved aside for a way back that's gone", function()
+test("a split begun with the thread page scrolled up: the pill isn't moved aside for a way back that's gone", function()
 	local app = mount("shell_fixture.luau")
 	app:resize(1800, 820)
 	app:frames(30)
-	app:set_state("fixture.chats", { a1 = long_chat("a1", true), a2 = long_chat("a2") })
+	app:set_state("fixture.threads", { a1 = long_thread("a1", true), a2 = long_thread("a2") })
 	app:click('#shell-sidebar >> role:button "Fix the build"')
 	app:frames(60)
 	app:scroll("#shell-page >> #transcript", -1500)
 	app:frames(30)
 	expect(app:wait('#shell-page >> role:button "Jump to latest"', { timeout_ms = 2000 })).to_be(true)
-	app:set_state("fixture.chats", { a1 = long_chat("a1", true), a2 = long_chat("a2") })
+	app:set_state("fixture.threads", { a1 = long_thread("a1", true), a2 = long_thread("a2") })
 	app:set_state("inset_split_trees", { { kind = "row", children = { leaf("a1"), leaf("a2") } } })
 	app:frames(60)
 	app:scroll("#lane-split-a1 >> #transcript", 5000)
@@ -154,7 +154,7 @@ test("a split begun with the chat page scrolled up: the pill isn't moved aside f
 end)
 
 local function ready(id: string): any
-	local c = long_chat(id)
+	local c = long_thread(id)
 	c.session = { id = id, state = "ready" }
 	return c
 end
@@ -187,7 +187,7 @@ test("a split: the other pane focused, a send takes that pane alone to its end",
 	scroll_up(app, "a2")
 	app:click("#split-pane-a2")
 	app:frames(30)
-	expect(app:state("fixture_open_chat")).to_be("a2")
+	expect(app:state("fixture_open_thread")).to_be("a2")
 	send(app, "Sent to the second")
 	expect(app:wait(jump("a2"), { gone = true, timeout_ms = 2000 })).to_be(true)
 	expect(app:has('#lane-split-a2 >> "Sent to the second"')).to_be(true)

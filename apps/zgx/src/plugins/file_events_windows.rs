@@ -442,13 +442,13 @@ mod tests {
         std::fs::write(&file, "return 2").unwrap();
         assert!(heard(&mut events, SOON), "written in place");
         quiet(&mut events);
-        std::fs::write(screens.join("chat.luau"), "return 3").unwrap();
+        std::fs::write(screens.join("thread.luau"), "return 3").unwrap();
         assert!(heard(&mut events, SOON), "a new file beside it");
         quiet(&mut events);
         std::fs::create_dir(screens.join("shell")).unwrap();
         assert!(heard(&mut events, SOON), "a new folder");
         quiet(&mut events);
-        std::fs::remove_file(screens.join("chat.luau")).unwrap();
+        std::fs::remove_file(screens.join("thread.luau")).unwrap();
         assert!(heard(&mut events, SOON), "removed");
         quiet(&mut events);
         events.poke().send(());
@@ -578,7 +578,7 @@ mod tests {
         std::fs::write(checkout.join("screens").join("home.luau"), "return 2").unwrap();
         assert!(heard(&mut events, SOON), "a write behind the junction");
         quiet(&mut events);
-        std::fs::write(checkout.join("screens").join("chat.luau"), "").unwrap();
+        std::fs::write(checkout.join("screens").join("thread.luau"), "").unwrap();
         assert!(heard(&mut events, SOON), "a new file behind the junction");
         drop(events);
         let _ = std::fs::remove_dir(&linked);

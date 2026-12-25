@@ -6,7 +6,7 @@ use pacific_engine::{EngineCore, HarnessRegistry};
 use pacific_harness::CursorHarness;
 use pacific_proto::{HarnessId, RunRequest, SandboxLevel};
 
-const CHAT: &str = "cursor-live-audit";
+const THREAD: &str = "cursor-live-audit";
 fn setup(path: &std::path::Path) -> EngineCore {
     assert!(
         std::env::var_os("PACIFIC_CURSOR_STATE_DIR").is_some(),
@@ -31,16 +31,16 @@ fn setup(path: &std::path::Path) -> EngineCore {
         )
         .unwrap();
     core.workspace
-        .create_chat(CHAT, Some("audit"), None, None, None)
+        .create_thread(THREAD, Some("audit"), None, None, None)
         .unwrap();
     core.workspace
-        .rename_chat(CHAT, "Cursor live audit")
+        .rename_thread(THREAD, "Cursor live audit")
         .unwrap();
     core
 }
 fn entries(core: &EngineCore) -> Vec<SessionMessageEntry> {
     core.doc_host
-        .open(CHAT)
+        .open(THREAD)
         .unwrap()
         .doc()
         .read_entries()
@@ -67,7 +67,7 @@ async fn wait(mut predicate: impl FnMut() -> bool, what: &str) {
 fn start(core: &EngineCore, cwd: &std::path::Path, prompt: String) {
     core.doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Run {
                 message_id: uuid::Uuid::new_v4().to_string(),
                 request: RunRequest {
@@ -130,7 +130,7 @@ async fn remote_steer_batch_reaches_real_muse_with_every_message() {
         "first tool",
     )
     .await;
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -162,7 +162,7 @@ async fn remote_steer_batch_reaches_real_muse_with_every_message() {
     assert_eq!(answers.len(), tokens.len());
     for (i, token) in tokens.iter().enumerate() {
         if !text(answers[i]).contains(token) {
-            let events = core.sessions.subscribe(CHAT, 0).unwrap().0;
+            let events = core.sessions.subscribe(THREAD, 0).unwrap().0;
             eprintln!("missing_answer_index={i} history={history:?} events={events:?}");
         }
         assert!(text(users[i]).contains(token));
@@ -228,7 +228,7 @@ async fn send_now_recall(stage: u8) {
             "Reply only SEEDED. Do not use tools.".into(),
         );
         wait(|| completed(&core) == 1, "seeded conversation checkpoint").await;
-        core.sessions.interrupt(CHAT).await.unwrap();
+        core.sessions.interrupt(THREAD).await.unwrap();
     }
     let completed_before = completed(&core);
     let users_before = entries(&core)
@@ -245,7 +245,7 @@ async fn send_now_recall(stage: u8) {
     );
     if stage == 0 || stage == 3 {
         wait(
-            || core.sessions.turn_in_flight(CHAT),
+            || core.sessions.turn_in_flight(THREAD),
             "engine dispatch before SDK readiness",
         )
         .await;
@@ -253,7 +253,7 @@ async fn send_now_recall(stage: u8) {
         wait(
             || {
                 core.sessions
-                    .subscribe(CHAT, 0)
+                    .subscribe(THREAD, 0)
                     .ok()
                     .is_some_and(|(events, _)| {
                         events.iter().any(|e| {
@@ -277,8 +277,8 @@ async fn send_now_recall(stage: u8) {
         )
         .await;
     }
-    let id = core.doc_host.queue_message(CHAT, "What exact INTERRUPTED token was in my previous message? Reply only that token. Do not use tools.", vec![]).unwrap();
-    assert!(core.doc_host.send_queued_now(CHAT, &id).await.unwrap());
+    let id = core.doc_host.queue_message(THREAD, "What exact INTERRUPTED token was in my previous message? Reply only that token. Do not use tools.", vec![]).unwrap();
+    assert!(core.doc_host.send_queued_now(THREAD, &id).await.unwrap());
     wait(
         || completed(&core) == completed_before + 1,
         "send-now answer",
@@ -324,7 +324,7 @@ async fn startup_steering_burst_retains_all_interrupted_messages() {
         wait(
             || {
                 core.sessions
-                    .subscribe(CHAT, 0)
+                    .subscribe(THREAD, 0)
                     .unwrap()
                     .0
                     .iter()
@@ -340,11 +340,11 @@ async fn startup_steering_burst_retains_all_interrupted_messages() {
         } else {
             prompt(&tokens[i + 1])
         };
-        let id = core.doc_host.queue_message(CHAT, &next, vec![]).unwrap();
-        assert!(core.doc_host.send_queued_now(CHAT, &id).await.unwrap());
+        let id = core.doc_host.queue_message(THREAD, &next, vec![]).unwrap();
+        assert!(core.doc_host.send_queued_now(THREAD, &id).await.unwrap());
     }
     wait(
-        || !core.sessions.turn_in_flight(CHAT) && completed(&core) > 0,
+        || !core.sessions.turn_in_flight(THREAD) && completed(&core) > 0,
         "burst recall",
     )
     .await;

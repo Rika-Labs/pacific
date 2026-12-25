@@ -4,7 +4,7 @@
 
 Every harness gets Pacific actions in the `/` picker. Selecting one runs the action
 immediately; it does not create a model turn. Actions that require a conversation
-are shown only in an existing chat.
+are shown only in an existing thread.
 
 | Command | Action |
 | --- | --- |
@@ -33,7 +33,7 @@ Typing an unselected inline `/word` does not execute a local action.
 
 | Harness | Additional provider commands |
 | --- | --- |
-| Codex | Native `/compact` and `/review`; eleven total entries in an existing chat before skills |
+| Codex | Native `/compact` and `/review`; eleven total entries in an existing thread before skills |
 | Claude Code | Project-scoped commands from its initialize catalog |
 | OpenCode | Project-scoped server command catalog |
 | Pi | Native `get_commands`, including extension commands and `skill:*` invocations |

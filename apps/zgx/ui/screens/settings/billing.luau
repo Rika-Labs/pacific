@@ -1,4 +1,4 @@
--- Settings → Billing: the credits that run Cloud chats, the shipping app's Settings → Billing (crates/ui settings/billing.rs) in this design.
+-- Settings → Billing: the credits that run Cloud threads, the shipping app's Settings → Billing (crates/ui settings/billing.rs) in this design.
 
 local ds = require("@ds")
 local billing = require("@account/billing")

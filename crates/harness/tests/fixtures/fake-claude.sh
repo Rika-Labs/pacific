@@ -53,7 +53,7 @@ case "$first" in
   server='native subagents'
   for arg in "$@"; do
     [ "$arg" = "--disallowedTools=Agent,Task,Workflow" ] && tools='"Bash"'
-    case "$arg" in *'"PACIFIC_SIDE_CHATS_ONLY":"1"'*) server='side chats only' ;; esac
+    case "$arg" in *'"PACIFIC_SIDE_CHATS_ONLY":"1"'*) server='side threads only' ;; esac
   done
   emit "{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"claude-fable-5\",\"tools\":[$tools],\"cwd\":\"/tmp\",\"session_id\":\"sess-native\"}"
   emit "{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"$server\"}}}"

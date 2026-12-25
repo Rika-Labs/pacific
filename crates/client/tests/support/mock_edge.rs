@@ -11,7 +11,7 @@ use tokio::net::TcpListener;
 use tokio::sync::broadcast;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
-use pacific_sync::chat_frames::{self, frame_type};
+use pacific_sync::thread_frames::{self, frame_type};
 use pacific_sync::registry::mock_server::MockRegistryServer;
 
 #[derive(Clone, Debug)]
@@ -41,7 +41,7 @@ struct Checkpoint {
 
 #[derive(Clone)]
 struct RelayOut {
-    chat: String,
+    thread: String,
     from: String,
     to: Option<String>,
     skip: Vec<String>,
@@ -52,12 +52,12 @@ struct Shared {
     rooms: Mutex<HashMap<String, Room>>,
     tx: broadcast::Sender<(String, Row)>,
     sockets: Mutex<HashMap<String, usize>>,
-    refuse_chat: Mutex<bool>,
+    refuse_thread: Mutex<bool>,
     relays: Mutex<HashMap<String, RelayState>>,
     relay_dials: Mutex<HashMap<String, usize>>,
     connections: std::sync::atomic::AtomicUsize,
     nudge_status: Mutex<u16>,
-    nudge_status_by_chat: Mutex<HashMap<String, u16>>,
+    nudge_status_by_thread: Mutex<HashMap<String, u16>>,
     nudges: Mutex<Vec<(String, usize)>>,
     host_hints: Mutex<HashMap<String, String>>,
     relay_layer: Mutex<bool>,
@@ -102,12 +102,12 @@ impl MockEdge {
             rooms: Mutex::new(HashMap::new()),
             tx,
             sockets: Mutex::new(HashMap::new()),
-            refuse_chat: Mutex::new(false),
+            refuse_thread: Mutex::new(false),
             relays: Mutex::new(HashMap::new()),
             relay_dials: Mutex::new(HashMap::new()),
             connections: Default::default(),
             nudge_status: Mutex::new(200),
-            nudge_status_by_chat: Mutex::new(HashMap::new()),
+            nudge_status_by_thread: Mutex::new(HashMap::new()),
             nudges: Mutex::new(Vec::new()),
             host_hints: Mutex::new(HashMap::new()),
             relay_layer: Mutex::new(false),
@@ -197,29 +197,29 @@ impl MockEdge {
                                 .next()
                                 .is_some_and(|l| l.contains("/nudge "))
                             {
-                                let mut nudge_chat = None;
+                                let mut nudge_thread = None;
                                 if let Ok(body) = serde_json::from_slice::<serde_json::Value>(
                                     &request[end + 4..end + 4 + length],
                                 ) {
-                                    if let Some(chat) = body["chatId"].as_str() {
-                                        nudge_chat = Some(chat.to_owned());
+                                    if let Some(thread) = body["chatId"].as_str() {
+                                        nudge_thread = Some(thread.to_owned());
                                         let rows = shared
                                             .rooms
                                             .lock()
                                             .unwrap()
-                                            .get(chat)
+                                            .get(thread)
                                             .map_or(0, |r| r.rows.len());
-                                        shared.nudges.lock().unwrap().push((chat.to_owned(), rows));
+                                        shared.nudges.lock().unwrap().push((thread.to_owned(), rows));
                                     }
                                 }
-                                let status = nudge_chat
+                                let status = nudge_thread
                                     .as_ref()
-                                    .and_then(|chat| {
+                                    .and_then(|thread| {
                                         shared
-                                            .nudge_status_by_chat
+                                            .nudge_status_by_thread
                                             .lock()
                                             .unwrap()
-                                            .get(chat)
+                                            .get(thread)
                                             .copied()
                                     })
                                     .unwrap_or_else(|| *shared.nudge_status.lock().unwrap());
@@ -261,8 +261,8 @@ impl MockEdge {
                             serve_relay(ws, device.to_string(), query, shared).await
                         }
                         ["registry", _, "ws"] => proxy(ws, &registry_url).await,
-                        ["chat2", chat, "ws"] => {
-                            if *shared.refuse_chat.lock().unwrap() {
+                        ["chat2", thread, "ws"] => {
+                            if *shared.refuse_thread.lock().unwrap() {
                                 return;
                             }
                             if let Some(host) = query.get("hostDevice") {
@@ -270,9 +270,9 @@ impl MockEdge {
                                     .host_hints
                                     .lock()
                                     .unwrap()
-                                    .insert(chat.to_string(), host.clone());
+                                    .insert(thread.to_string(), host.clone());
                             }
-                            serve_chat(ws, chat.to_string(), shared).await
+                            serve_thread(ws, thread.to_string(), shared).await
                         }
                         _ => {}
                     }
@@ -298,50 +298,50 @@ impl MockEdge {
         *self.shared.relay_layer.lock().unwrap() = on;
     }
 
-    pub fn post_checkpoint(&self, chat: &str, bytes: Vec<u8>, frontier: Vec<u8>) {
+    pub fn post_checkpoint(&self, thread: &str, bytes: Vec<u8>, frontier: Vec<u8>) {
         let mut rooms = self.shared.rooms.lock().unwrap();
-        let room = rooms.entry(chat.to_owned()).or_default();
+        let room = rooms.entry(thread.to_owned()).or_default();
         let seq = room.rows.len() as u64;
         room.checkpoint = Some(Checkpoint { bytes, frontier, seq });
     }
 
-    pub fn kick(&self, chat: &str) {
-        let _ = self.shared.kick_tx.send(chat.to_owned());
+    pub fn kick(&self, thread: &str) {
+        let _ = self.shared.kick_tx.send(thread.to_owned());
     }
 
-    pub fn queue_len(&self, chat: &str) -> usize {
+    pub fn queue_len(&self, thread: &str) -> usize {
         self.shared
             .rooms
             .lock()
             .unwrap()
-            .get(chat)
+            .get(thread)
             .map_or(0, |r| r.queue.len())
     }
 
-    pub fn hellos(&self, chat: &str) -> Vec<serde_json::Value> {
+    pub fn hellos(&self, thread: &str) -> Vec<serde_json::Value> {
         self.shared
             .rooms
             .lock()
             .unwrap()
-            .get(chat)
+            .get(thread)
             .map(|r| r.hellos.clone())
             .unwrap_or_default()
     }
 
-    pub fn checkpoint_downloads(&self, chat: &str) -> usize {
-        self.shared.downloads.lock().unwrap().get(chat).copied().unwrap_or(0)
+    pub fn checkpoint_downloads(&self, thread: &str) -> usize {
+        self.shared.downloads.lock().unwrap().get(thread).copied().unwrap_or(0)
     }
 
-    pub fn probes(&self, chat: &str) -> usize {
-        self.shared.probes.lock().unwrap().get(chat).copied().unwrap_or(0)
+    pub fn probes(&self, thread: &str) -> usize {
+        self.shared.probes.lock().unwrap().get(thread).copied().unwrap_or(0)
     }
 
-    pub fn pulls(&self, chat: &str) -> Vec<String> {
-        self.shared.pulls.lock().unwrap().get(chat).cloned().unwrap_or_default()
+    pub fn pulls(&self, thread: &str) -> Vec<String> {
+        self.shared.pulls.lock().unwrap().get(thread).cloned().unwrap_or_default()
     }
 
-    pub fn http_pushes(&self, chat: &str) -> Vec<String> {
-        self.shared.http_pushes.lock().unwrap().get(chat).cloned().unwrap_or_default()
+    pub fn http_pushes(&self, thread: &str) -> Vec<String> {
+        self.shared.http_pushes.lock().unwrap().get(thread).cloned().unwrap_or_default()
     }
 
     pub fn script_store(&self, statuses: &[u16]) {
@@ -364,36 +364,36 @@ impl MockEdge {
         *self.shared.nudge_status.lock().unwrap() = status;
     }
 
-    pub fn host_hint(&self, chat: &str) -> Option<String> {
-        self.shared.host_hints.lock().unwrap().get(chat).cloned()
+    pub fn host_hint(&self, thread: &str) -> Option<String> {
+        self.shared.host_hints.lock().unwrap().get(thread).cloned()
     }
 
-    pub fn nudge_status_for(&self, chat: &str, status: u16) {
+    pub fn nudge_status_for(&self, thread: &str, status: u16) {
         self.shared
-            .nudge_status_by_chat
+            .nudge_status_by_thread
             .lock()
             .unwrap()
-            .insert(chat.to_owned(), status);
+            .insert(thread.to_owned(), status);
     }
 
-    pub fn nudges(&self, chat: &str) -> usize {
+    pub fn nudges(&self, thread: &str) -> usize {
         self.shared
             .nudges
             .lock()
             .unwrap()
             .iter()
-            .filter(|(id, _)| id == chat)
+            .filter(|(id, _)| id == thread)
             .count()
     }
 
-    pub fn last_nudge_row_count(&self, chat: &str) -> Option<usize> {
+    pub fn last_nudge_row_count(&self, thread: &str) -> Option<usize> {
         self.shared
             .nudges
             .lock()
             .unwrap()
             .iter()
             .rev()
-            .find(|(id, _)| id == chat)
+            .find(|(id, _)| id == thread)
             .map(|(_, rows)| *rows)
     }
 
@@ -401,20 +401,20 @@ impl MockEdge {
         format!("http://127.0.0.1:{}", self.port)
     }
 
-    pub fn rows(&self, chat: &str) -> Vec<Row> {
+    pub fn rows(&self, thread: &str) -> Vec<Row> {
         self.shared
             .rooms
             .lock()
             .unwrap()
-            .get(chat)
+            .get(thread)
             .map(|r| r.rows.clone())
             .unwrap_or_default()
     }
 
-    pub fn inject(&self, chat: &str, device: &str, bytes: Vec<u8>) -> u64 {
+    pub fn inject(&self, thread: &str, device: &str, bytes: Vec<u8>) -> u64 {
         let row = {
             let mut rooms = self.shared.rooms.lock().unwrap();
-            let room = rooms.entry(chat.to_owned()).or_default();
+            let room = rooms.entry(thread.to_owned()).or_default();
             let seq = room.rows.len() as u64 + 1;
             let row = Row {
                 seq,
@@ -426,16 +426,16 @@ impl MockEdge {
             row
         };
         let seq = row.seq;
-        let _ = self.shared.tx.send((chat.to_owned(), row));
+        let _ = self.shared.tx.send((thread.to_owned(), row));
         seq
     }
 
-    pub fn chat_sockets(&self, chat: &str) -> usize {
+    pub fn thread_sockets(&self, thread: &str) -> usize {
         self.shared
             .sockets
             .lock()
             .unwrap()
-            .get(chat)
+            .get(thread)
             .copied()
             .unwrap_or(0)
     }
@@ -463,8 +463,8 @@ impl MockEdge {
             .is_some_and(|r| r.host.is_some())
     }
 
-    pub fn refuse_chat_joins(&self, refuse: bool) {
-        *self.shared.refuse_chat.lock().unwrap() = refuse;
+    pub fn refuse_thread_joins(&self, refuse: bool) {
+        *self.shared.refuse_thread.lock().unwrap() = refuse;
     }
 }
 
@@ -520,27 +520,27 @@ async fn serve_plain_get(stream: &mut tokio::net::TcpStream, shared: &Shared) ->
     let mut buf = [0u8; 4096];
     let _ = stream.read(&mut buf).await;
     let (status, body) = match parts.as_slice() {
-        ["chat2", chat, "checkpoint"] => {
+        ["chat2", thread, "checkpoint"] => {
             let found = shared
                 .rooms
                 .lock()
                 .unwrap()
-                .get(*chat)
+                .get(*thread)
                 .and_then(|r| r.checkpoint.clone());
             match found {
                 Some(checkpoint) => {
-                    *shared.downloads.lock().unwrap().entry(chat.to_string()).or_default() += 1;
+                    *shared.downloads.lock().unwrap().entry(thread.to_string()).or_default() += 1;
                     (200, checkpoint.bytes)
                 }
                 None => (404, Vec::new()),
             }
         }
-        ["chat2", chat, "rows"] => {
+        ["chat2", thread, "rows"] => {
             shared
                 .pulls
                 .lock()
                 .unwrap()
-                .entry(chat.to_string())
+                .entry(thread.to_string())
                 .or_default()
                 .push(query.to_owned());
             let after = query
@@ -550,7 +550,7 @@ async fn serve_plain_get(stream: &mut tokio::net::TcpStream, shared: &Shared) ->
                 .unwrap_or(0);
             let (state, rows, head_seq) = {
                 let rooms = shared.rooms.lock().unwrap();
-                let room = rooms.get(*chat);
+                let room = rooms.get(*thread);
                 let head_seq = room.map_or(0, |r| r.rows.len() as u64);
                 let rows: Vec<Row> = room
                     .map(|r| r.rows.iter().filter(|row| row.seq > after).cloned().collect())
@@ -559,7 +559,7 @@ async fn serve_plain_get(stream: &mut tokio::net::TcpStream, shared: &Shared) ->
             };
             let mut frames = vec![state];
             frames.extend(rows.iter().map(row_frame));
-            frames.push(chat_frames::encode(frame_type::ROWS_DONE, &json!({ "headSeq": head_seq }), &[]));
+            frames.push(thread_frames::encode(frame_type::ROWS_DONE, &json!({ "headSeq": head_seq }), &[]));
             let mut body = Vec::new();
             for frame in frames {
                 body.extend_from_slice(&(frame.len() as u32).to_le_bytes());
@@ -583,14 +583,14 @@ fn http_push(headers: &str, body: &[u8], shared: &Shared) -> Option<Vec<u8>> {
     let target = line.split_whitespace().nth(1)?;
     let (path, query) = target.split_once('?')?;
     let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
-    let ["chat2", chat, "rows"] = parts.as_slice() else {
+    let ["chat2", thread, "rows"] = parts.as_slice() else {
         return None;
     };
     shared
         .http_pushes
         .lock()
         .unwrap()
-        .entry(chat.to_string())
+        .entry(thread.to_string())
         .or_default()
         .push(query.to_owned());
     let field = |name: &str| {
@@ -604,7 +604,7 @@ fn http_push(headers: &str, body: &[u8], shared: &Shared) -> Option<Vec<u8>> {
     let device = field("device=");
     let seq = {
         let mut rooms = shared.rooms.lock().unwrap();
-        let room = rooms.entry(chat.to_string()).or_default();
+        let room = rooms.entry(thread.to_string()).or_default();
         match room.batches.get(&batch) {
             Some(seq) => *seq,
             None => {
@@ -612,7 +612,7 @@ fn http_push(headers: &str, body: &[u8], shared: &Shared) -> Option<Vec<u8>> {
                 let row = Row { seq, device, batch_id: batch.clone(), bytes: body.to_vec() };
                 room.rows.push(row.clone());
                 room.batches.insert(batch.clone(), seq);
-                let _ = shared.tx.send((chat.to_string(), row));
+                let _ = shared.tx.send((thread.to_string(), row));
                 seq
             }
         }
@@ -641,7 +641,7 @@ fn state_frame(room: Option<&Room>, head_seq: u64, relay: bool) -> Vec<u8> {
         state["relay"] = json!(1);
         state["legacyPeers"] = json!(0);
     }
-    chat_frames::encode(
+    thread_frames::encode(
         frame_type::STATE,
         &state,
         checkpoint.map_or(&[][..], |c| &c.frontier),
@@ -649,19 +649,19 @@ fn state_frame(room: Option<&Room>, head_seq: u64, relay: bool) -> Vec<u8> {
 }
 
 fn row_frame(row: &Row) -> Vec<u8> {
-    chat_frames::encode(
+    thread_frames::encode(
         frame_type::ROW,
         &json!({ "seq": row.seq, "device": row.device, "batchId": row.batch_id }),
         &row.bytes,
     )
 }
 
-async fn serve_chat(ws: Ws, chat: String, shared: Arc<Shared>) {
+async fn serve_thread(ws: Ws, thread: String, shared: Arc<Shared>) {
     *shared
         .sockets
         .lock()
         .unwrap()
-        .entry(chat.clone())
+        .entry(thread.clone())
         .or_default() += 1;
     let (mut tx, mut rx) = ws.split();
     let mut broadcasts = shared.tx.subscribe();
@@ -683,9 +683,9 @@ async fn serve_chat(ws: Ws, chat: String, shared: Arc<Shared>) {
                     Message::Close(_) => break,
                     _ => continue,
                 };
-                let Some(frame) = chat_frames::decode(&bytes) else { continue };
+                let Some(frame) = thread_frames::decode(&bytes) else { continue };
                 let head = |shared: &Shared| {
-                    shared.rooms.lock().unwrap().get(&chat).map_or(0, |r| r.rows.len() as u64)
+                    shared.rooms.lock().unwrap().get(&thread).map_or(0, |r| r.rows.len() as u64)
                 };
                 match frame.kind {
                     frame_type::HELLO => {
@@ -694,7 +694,7 @@ async fn serve_chat(ws: Ws, chat: String, shared: Arc<Shared>) {
                         let head_seq = head(&shared);
                         let state = {
                             let mut rooms = shared.rooms.lock().unwrap();
-                            let room = rooms.entry(chat.clone()).or_default();
+                            let room = rooms.entry(thread.clone()).or_default();
                             room.hellos.push(frame.header.clone());
                             if frame.header["gen"] == 3 {
                                 room.wakes += 1;
@@ -712,7 +712,7 @@ async fn serve_chat(ws: Ws, chat: String, shared: Arc<Shared>) {
                             .rooms
                             .lock()
                             .unwrap()
-                            .get(&chat)
+                            .get(&thread)
                             .map(|r| r.rows.iter().filter(|row| row.seq > after).cloned().collect())
                             .unwrap_or_default();
                         let head_seq = head(&shared);
@@ -729,7 +729,7 @@ async fn serve_chat(ws: Ws, chat: String, shared: Arc<Shared>) {
                         if failed {
                             break;
                         }
-                        let done = chat_frames::encode(frame_type::ROWS_DONE, &json!({ "headSeq": head_seq }), &[]);
+                        let done = thread_frames::encode(frame_type::ROWS_DONE, &json!({ "headSeq": head_seq }), &[]);
                         if tx.send(Message::Binary(done)).await.is_err() {
                             break;
                         }
@@ -739,7 +739,7 @@ async fn serve_chat(ws: Ws, chat: String, shared: Arc<Shared>) {
                         let batch_id = frame.header["batchId"].as_str().unwrap_or_default().to_owned();
                         let (seq, dup, row) = {
                             let mut rooms = shared.rooms.lock().unwrap();
-                            let room = rooms.entry(chat.clone()).or_default();
+                            let room = rooms.entry(thread.clone()).or_default();
                             match room.batches.get(&batch_id) {
                                 Some(seq) => (*seq, true, None),
                                 None => {
@@ -756,7 +756,7 @@ async fn serve_chat(ws: Ws, chat: String, shared: Arc<Shared>) {
                                 }
                             }
                         };
-                        let ack = chat_frames::encode(
+                        let ack = thread_frames::encode(
                             frame_type::ACK,
                             &json!({ "batchId": batch_id, "seq": seq, "dup": dup }),
                             &[],
@@ -765,12 +765,12 @@ async fn serve_chat(ws: Ws, chat: String, shared: Arc<Shared>) {
                             break;
                         }
                         if let Some(row) = row {
-                            let _ = shared.tx.send((chat.clone(), row));
+                            let _ = shared.tx.send((thread.clone(), row));
                         }
                     }
                     frame_type::PROBE => {
-                        *shared.probes.lock().unwrap().entry(chat.clone()).or_default() += 1;
-                        let ok = chat_frames::encode(frame_type::PROBE_OK, &json!({ "headSeq": head(&shared) }), &[]);
+                        *shared.probes.lock().unwrap().entry(thread.clone()).or_default() += 1;
+                        let ok = thread_frames::encode(frame_type::PROBE_OK, &json!({ "headSeq": head(&shared) }), &[]);
                         if tx.send(Message::Binary(ok)).await.is_err() {
                             break;
                         }
@@ -789,18 +789,18 @@ async fn serve_chat(ws: Ws, chat: String, shared: Arc<Shared>) {
                             map.insert("device".into(), json!(device));
                         }
                         let _ = shared.relay_tx.send(RelayOut {
-                            chat: chat.clone(),
+                            thread: thread.clone(),
                             from: device.clone(),
                             to,
                             skip,
-                            frame: chat_frames::encode(frame.kind, &header, &frame.payload),
+                            frame: thread_frames::encode(frame.kind, &header, &frame.payload),
                         });
                     }
                     frame_type::ENQUEUE if relay => {
                         let batch_id = frame.header["batchId"].as_str().unwrap_or_default().to_owned();
                         let dup = {
                             let mut rooms = shared.rooms.lock().unwrap();
-                            let room = rooms.entry(chat.clone()).or_default();
+                            let room = rooms.entry(thread.clone()).or_default();
                             let dup = room.queue.iter().any(|row| row.batch_id == batch_id);
                             if !dup {
                                 room.queue.push(Row {
@@ -814,18 +814,18 @@ async fn serve_chat(ws: Ws, chat: String, shared: Arc<Shared>) {
                         };
                         if !dup {
                             let _ = shared.relay_tx.send(RelayOut {
-                                chat: chat.clone(),
+                                thread: thread.clone(),
                                 from: device.clone(),
                                 to: None,
                                 skip: Vec::new(),
-                                frame: chat_frames::encode(
+                                frame: thread_frames::encode(
                                     frame_type::RELAY,
                                     &json!({ "device": device, "queued": true, "batchId": batch_id }),
                                     &frame.payload,
                                 ),
                             });
                         }
-                        let ack = chat_frames::encode(frame_type::QUEUED, &json!({ "batchId": batch_id, "dup": dup }), &[]);
+                        let ack = thread_frames::encode(frame_type::QUEUED, &json!({ "batchId": batch_id, "dup": dup }), &[]);
                         if tx.send(Message::Binary(ack)).await.is_err() {
                             break;
                         }
@@ -835,13 +835,13 @@ async fn serve_chat(ws: Ws, chat: String, shared: Arc<Shared>) {
                             .rooms
                             .lock()
                             .unwrap()
-                            .get(&chat)
+                            .get(&thread)
                             .map(|r| r.queue.clone())
                             .unwrap_or_default();
                         let count = rows.len();
                         let mut failed = false;
                         for row in rows {
-                            let out = chat_frames::encode(
+                            let out = thread_frames::encode(
                                 frame_type::RELAY,
                                 &json!({ "device": row.device, "queued": true, "batchId": row.batch_id }),
                                 &row.bytes,
@@ -851,7 +851,7 @@ async fn serve_chat(ws: Ws, chat: String, shared: Arc<Shared>) {
                                 break;
                             }
                         }
-                        let done = chat_frames::encode(frame_type::QUEUE_DONE, &json!({ "count": count }), &[]);
+                        let done = thread_frames::encode(frame_type::QUEUE_DONE, &json!({ "count": count }), &[]);
                         if failed || tx.send(Message::Binary(done)).await.is_err() {
                             break;
                         }
@@ -861,7 +861,7 @@ async fn serve_chat(ws: Ws, chat: String, shared: Arc<Shared>) {
                             .as_array()
                             .map(|list| list.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
                             .unwrap_or_default();
-                        if let Some(room) = shared.rooms.lock().unwrap().get_mut(&chat) {
+                        if let Some(room) = shared.rooms.lock().unwrap().get_mut(&thread) {
                             room.queue.retain(|row| !ids.contains(&row.batch_id));
                         }
                     }
@@ -870,7 +870,7 @@ async fn serve_chat(ws: Ws, chat: String, shared: Arc<Shared>) {
             }
             out = relayed.recv() => {
                 let Ok(out) = out else { continue };
-                if !relay || out.chat != chat || out.from == device || out.skip.contains(&device) {
+                if !relay || out.thread != thread || out.from == device || out.skip.contains(&device) {
                     continue;
                 }
                 if out.to.as_ref().is_some_and(|to| *to != device) {
@@ -881,14 +881,14 @@ async fn serve_chat(ws: Ws, chat: String, shared: Arc<Shared>) {
                 }
             }
             kicked = kicks.recv() => {
-                if kicked.is_ok_and(|kicked| kicked == chat) {
+                if kicked.is_ok_and(|kicked| kicked == thread) {
                     let _ = tx.close().await;
                     break;
                 }
             }
             broadcast = broadcasts.recv() => {
                 let Ok((room, row)) = broadcast else { continue };
-                if room != chat || !joined || row.device == device {
+                if room != thread || !joined || row.device == device {
                     continue;
                 }
                 if tx.send(Message::Binary(row_frame(&row))).await.is_err() {
@@ -897,7 +897,7 @@ async fn serve_chat(ws: Ws, chat: String, shared: Arc<Shared>) {
             }
         }
     }
-    if let Some(count) = shared.sockets.lock().unwrap().get_mut(&chat) {
+    if let Some(count) = shared.sockets.lock().unwrap().get_mut(&thread) {
         *count = count.saturating_sub(1);
     }
 }

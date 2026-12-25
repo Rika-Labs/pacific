@@ -1,8 +1,10 @@
 import UIKit
 
 protocol AppRouter: AnyObject {
-    func openSession(_ chatId: String)
+    func openSession(_ threadId: String)
     func presentNewSession(prompt: String?)
+    func presentNewSpace()
+    func showThreadsDrawer()
     func showSettings()
     func showSearch()
 }
@@ -12,10 +14,10 @@ final class SplitRootController: UISplitViewController, UISplitViewControllerDel
     private let sidebar: SidebarViewController
     private let detail = UINavigationController()
     private let inspector = UINavigationController()
-    private var inspectorChatId: String?
+    private var inspectorThreadId: String?
     private var modeBeforeInspector: UISplitViewController.DisplayMode?
     private lazy var tabs = MainTabController(app: app)
-    private(set) var currentChatId: String?
+    private(set) var currentThreadId: String?
 
     init(app: AppModel) {
         self.app = app
@@ -77,7 +79,7 @@ final class SplitRootController: UISplitViewController, UISplitViewControllerDel
 
     override var keyCommands: [UIKeyCommand]? {
         [
-            UIKeyCommand(title: "New Session", action: #selector(newSessionCommand), input: "n", modifierFlags: .command),
+            UIKeyCommand(title: "New Thread", action: #selector(newSessionCommand), input: "n", modifierFlags: .command),
             UIKeyCommand(title: "Search", action: #selector(searchCommand), input: "f", modifierFlags: [.command, .shift]),
             UIKeyCommand(title: "Toggle Sidebar", action: #selector(toggleSidebarCommand), input: "b", modifierFlags: .command),
         ]
@@ -114,9 +116,9 @@ final class SplitRootController: UISplitViewController, UISplitViewControllerDel
                 let compose = UIBarButtonItem(image: UIImage(systemName: "square.and.pencil"), primaryAction: UIAction { [weak self] _ in
                     self?.presentNewSession(prompt: nil)
                 })
-                compose.accessibilityLabel = "New session"
+                compose.accessibilityLabel = "New thread"
                 compose.accessibilityIdentifier = "detail-new-session"
-                compose.menuRepresentation = UIAction(title: "New Session", image: UIImage(systemName: "square.and.pencil")) { [weak self] _ in
+                compose.menuRepresentation = UIAction(title: "New Thread", image: UIImage(systemName: "square.and.pencil")) { [weak self] _ in
                     self?.presentNewSession(prompt: nil)
                 }
                 items.append(compose)
@@ -140,16 +142,16 @@ final class SplitRootController: UISplitViewController, UISplitViewControllerDel
         if nav === detail { syncDetailChrome() }
     }
 
-    func openSession(_ chatId: String) {
+    func openSession(_ threadId: String) {
         if presentedViewController != nil { dismiss(animated: true) }
-        guard !isCollapsed else { return tabs.openSession(chatId) }
-        if currentChatId == chatId, detail.viewControllers.first is SessionViewController { return }
-        followInspector(to: chatId)
-        guard let session = SessionViewController(app: app, chatId: chatId) else {
+        guard !isCollapsed else { return tabs.openSession(threadId) }
+        if currentThreadId == threadId, detail.viewControllers.first is SessionViewController { return }
+        followInspector(to: threadId)
+        guard let session = SessionViewController(app: app, threadId: threadId) else {
             return showSessionOpenError()
         }
-        currentChatId = chatId
-        sidebar.currentChatId = chatId
+        currentThreadId = threadId
+        sidebar.currentThreadId = threadId
         detail.setViewControllers([session], animated: false)
     }
 
@@ -159,7 +161,7 @@ final class SplitRootController: UISplitViewController, UISplitViewControllerDel
         showDraft(prompt: nil, focus: false)
         sidebar.showSessions()
         show(.primary)
-        Toast.show("Couldn't open session. Try again.", in: view.window)
+        Toast.show("Couldn't open thread. Try again.", in: view.window)
     }
 
     func presentNewSession(prompt: String?) {
@@ -167,19 +169,34 @@ final class SplitRootController: UISplitViewController, UISplitViewControllerDel
         showDraft(prompt: prompt, focus: true)
     }
 
+    func presentNewSpace() {
+        guard !isCollapsed else { return tabs.presentNewSpace() }
+        let vc = NewSpaceViewController(app: app) { [weak self] spaceId in
+            self?.openSession(spaceId)
+        }
+        let nav = UINavigationController(rootViewController: vc)
+        nav.modalPresentationStyle = .formSheet
+        present(nav, animated: true)
+    }
+
+    func showThreadsDrawer() {
+        guard !isCollapsed else { return tabs.showThreadsDrawer() }
+        if displayMode == .secondaryOnly { setSidebarShown(true) }
+    }
+
     func showDraft(prompt: String?, focus: Bool) {
-        currentChatId = nil
-        sidebar.currentChatId = nil
-        let draft = NewSessionViewController(app: app, prompt: prompt, embedded: true) { [weak self] chatId, handoff in
+        currentThreadId = nil
+        sidebar.currentThreadId = nil
+        let draft = NewSessionViewController(app: app, prompt: prompt, embedded: true) { [weak self] threadId, handoff in
             guard let self, let handoff, let window = self.view.window, !self.isCollapsed else {
-                self?.openSession(chatId)
+                self?.openSession(threadId)
                 return
             }
-            guard let session = SessionViewController(app: self.app, chatId: chatId) else {
+            guard let session = SessionViewController(app: self.app, threadId: threadId) else {
                 return self.showSessionOpenError()
             }
-            self.currentChatId = chatId
-            self.sidebar.currentChatId = chatId
+            self.currentThreadId = threadId
+            self.sidebar.currentThreadId = threadId
             UIView.performWithoutAnimation {
                 self.detail.setViewControllers([session], animated: false)
                 self.view.layoutIfNeeded()
@@ -207,19 +224,19 @@ final class SplitRootController: UISplitViewController, UISplitViewControllerDel
         sidebar.focusSearch()
     }
 
-    func sessionDidAppear(_ chatId: String) {
-        currentChatId = chatId
-        sidebar.currentChatId = chatId
-        followInspector(to: chatId)
+    func sessionDidAppear(_ threadId: String) {
+        currentThreadId = threadId
+        sidebar.currentThreadId = threadId
+        followInspector(to: threadId)
     }
 
     private var inspectorShown: Bool { isShowing(.inspector) }
 
-    func toggleCompanions(for chatId: String, section: CompanionsViewController.Section?) {
-        if inspectorShown, inspectorChatId == chatId, inspector.viewControllers.count == 1 {
+    func toggleCompanions(for threadId: String, section: CompanionsViewController.Section?) {
+        if inspectorShown, inspectorThreadId == threadId, inspector.viewControllers.count == 1 {
             return hideCompanions()
         }
-        let root = companionsRoot(for: chatId)
+        let root = companionsRoot(for: threadId)
         root.initialSection = section
         inspector.setViewControllers([root], animated: false)
         revealInspector()
@@ -230,8 +247,8 @@ final class SplitRootController: UISplitViewController, UISplitViewControllerDel
         return sidebar.toolbarMidY(in: window)
     }
 
-    func showCompanion(_ vc: UIViewController, for chatId: String) {
-        let root = companionsRoot(for: chatId)
+    func showCompanion(_ vc: UIViewController, for threadId: String) {
+        let root = companionsRoot(for: threadId)
         if inspectorShown, inspector.viewControllers.first === root {
             inspector.setViewControllers([root, vc], animated: true)
         } else {
@@ -257,15 +274,15 @@ final class SplitRootController: UISplitViewController, UISplitViewControllerDel
         }
     }
 
-    private func companionsRoot(for chatId: String) -> CompanionsViewController {
-        if inspectorChatId == chatId, let root = inspector.viewControllers.first as? CompanionsViewController { return root }
-        inspectorChatId = chatId
-        let root = CompanionsViewController(app: app, chatId: chatId, inSheet: false)
+    private func companionsRoot(for threadId: String) -> CompanionsViewController {
+        if inspectorThreadId == threadId, let root = inspector.viewControllers.first as? CompanionsViewController { return root }
+        inspectorThreadId = threadId
+        let root = CompanionsViewController(app: app, threadId: threadId, inSheet: false)
         root.close = { [weak self] in self?.hideCompanions() }
         root.showsClose = isCollapsed
         root.open = { [weak self] vc in self?.inspector.pushViewController(vc, animated: true) }
-        root.openSideChat = { [weak self] id in
-            guard let self, let vc = SessionViewController(app: self.app, chatId: id) else { return }
+        root.openSideThread = { [weak self] id in
+            guard let self, let vc = SessionViewController(app: self.app, threadId: id) else { return }
             vc.isCompanion = true
             self.inspector.pushViewController(vc, animated: true)
         }
@@ -280,15 +297,15 @@ final class SplitRootController: UISplitViewController, UISplitViewControllerDel
         show(.inspector)
     }
 
-    private func followInspector(to chatId: String) {
-        guard inspectorShown, inspectorChatId != chatId else { return }
-        inspector.setViewControllers([companionsRoot(for: chatId)], animated: false)
+    private func followInspector(to threadId: String) {
+        guard inspectorShown, inspectorThreadId != threadId else { return }
+        inspector.setViewControllers([companionsRoot(for: threadId)], animated: false)
     }
 
-    func sessionDidClose(_ chatId: String) {
-        guard isCollapsed, currentChatId == chatId else { return }
-        currentChatId = nil
-        sidebar.currentChatId = nil
+    func sessionDidClose(_ threadId: String) {
+        guard isCollapsed, currentThreadId == threadId else { return }
+        currentThreadId = nil
+        sidebar.currentThreadId = nil
     }
 
     func splitViewController(_ svc: UISplitViewController, topColumnForCollapsingToProposedTopColumn proposed: UISplitViewController.Column) -> UISplitViewController.Column {
@@ -303,12 +320,12 @@ final class SplitRootController: UISplitViewController, UISplitViewControllerDel
             session.relocating = false
             return .compact
         }
-        let chatId = currentChatId
+        let threadId = currentThreadId
         DispatchQueue.main.async {
             if self.detail.viewControllers.first is SessionViewController {
                 self.detail.setViewControllers([], animated: false)
             }
-            if let chatId { self.tabs.openSession(chatId) }
+            if let threadId { self.tabs.openSession(threadId) }
         }
         return .compact
     }
@@ -316,24 +333,24 @@ final class SplitRootController: UISplitViewController, UISplitViewControllerDel
     func splitViewController(_ svc: UISplitViewController, displayModeForExpandingToProposedDisplayMode proposed: UISplitViewController.DisplayMode) -> UISplitViewController.DisplayMode {
         (inspector.viewControllers.first as? CompanionsViewController)?.showsClose = false
         if let session = tabs.releaseSession() {
-            currentChatId = session.chatId
-            sidebar.currentChatId = session.chatId
+            currentThreadId = session.threadId
+            sidebar.currentThreadId = session.threadId
             detail.setViewControllers([session], animated: false)
             session.relocating = false
             return proposed
         }
         DispatchQueue.main.async {
-            let current = self.currentChatId
+            let current = self.currentThreadId
             self.tabs.popToFrontPage()
-            let shown = (self.detail.viewControllers.first as? SessionViewController)?.chatId
-            if let chatId = current {
-                if shown != chatId {
-                    guard let session = SessionViewController(app: self.app, chatId: chatId) else {
+            let shown = (self.detail.viewControllers.first as? SessionViewController)?.threadId
+            if let threadId = current {
+                if shown != threadId {
+                    guard let session = SessionViewController(app: self.app, threadId: threadId) else {
                         return self.showSessionOpenError()
                     }
                     self.detail.setViewControllers([session], animated: false)
                 }
-                self.sidebar.currentChatId = chatId
+                self.sidebar.currentThreadId = threadId
             } else if self.detail.viewControllers.isEmpty {
                 self.showDraft(prompt: nil, focus: false)
             }
@@ -352,9 +369,9 @@ final class SidebarViewController: UIViewController, UISearchResultsUpdating {
     private var voiceToken: AnyObject?
     private var workspaceToken: AnyObject?
 
-    var currentChatId: String? {
-        get { list.currentChatId }
-        set { list.currentChatId = newValue }
+    var currentThreadId: String? {
+        get { list.currentThreadId }
+        set { list.currentThreadId = newValue }
     }
 
     func toolbarMidY(in window: UIWindow) -> CGFloat? {
@@ -389,6 +406,7 @@ final class SidebarViewController: UIViewController, UISearchResultsUpdating {
         list.navigationItem.searchController = search
         list.navigationItem.hidesSearchBarWhenScrolling = false
         list.navigationItem.preferredSearchBarPlacement = .stacked
+        list.onNewSpace = { [weak self] in self?.router?.presentNewSpace() }
         let settings = UIBarButtonItem(image: UIImage(systemName: "gearshape"), primaryAction: UIAction { [weak self] _ in
             self?.router?.showSettings()
         })
@@ -397,12 +415,12 @@ final class SidebarViewController: UIViewController, UISearchResultsUpdating {
         let options = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: list.optionsMenu())
         options.accessibilityIdentifier = "sessions-options"
         options.accessibilityLabel = "Options"
-        let compose = UIBarButtonItem(image: UIImage(systemName: "plus"), primaryAction: UIAction { [weak self] _ in
+        let compose = UIBarButtonItem(image: UIImage(systemName: "square.and.pencil"), primaryAction: UIAction { [weak self] _ in
             self?.router?.presentNewSession(prompt: nil)
         })
         compose.style = .prominent
-        compose.tintColor = Palette.accent
-        compose.accessibilityLabel = "New session"
+        compose.tintColor = Palette.text
+        compose.accessibilityLabel = "New thread"
         compose.accessibilityIdentifier = "new-session"
         list.navigationItem.rightBarButtonItem = nil
         let hide = UIBarButtonItem(image: UIImage(systemName: "sidebar.left"), primaryAction: UIAction { [weak self] _ in

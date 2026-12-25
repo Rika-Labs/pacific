@@ -26,7 +26,7 @@ final class IPadLayoutTests: XCTestCase {
         let input = app.textViews["composer-input"]
         XCTAssertTrue(input.waitForExistence(timeout: 10))
         snapshot(app, "ipad-draft-landscape")
-        let row = app.cells["session-chat-veil"]
+        let row = app.cells["session-thread-veil"]
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         row.tap()
         XCTAssertTrue(app.scrollViews["transcript"].waitForExistence(timeout: 5))
@@ -36,15 +36,15 @@ final class IPadLayoutTests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         sleep(1)
         snapshot(app, "ipad-session-portrait")
-        app.cells["session-chat-deploy"].tap()
+        app.cells["session-thread-deploy"].tap()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Wrangler deploy hygiene'")).firstMatch.waitForExistence(timeout: 5))
     }
 
     func testSidebarHidesAndComesBack() {
         XCUIDevice.shared.orientation = .portrait
-        let app = launch(["-route", "chat:chat-deploy"])
+        let app = launch(["-route", "thread:thread-deploy"])
         XCTAssertTrue(app.scrollViews["transcript"].waitForExistence(timeout: 10))
-        let row = app.cells["session-chat-deploy"]
+        let row = app.cells["session-thread-deploy"]
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["sidebar-show"].exists, "nothing to bring back while the sidebar shows")
         app.buttons["sidebar-hide"].tap()
@@ -62,7 +62,7 @@ final class IPadLayoutTests: XCTestCase {
 
     func testNewSessionFromSidebarAndSearch() {
         XCUIDevice.shared.orientation = .landscapeLeft
-        let app = launch(["-route", "chat:chat-deploy"])
+        let app = launch(["-route", "thread:thread-deploy"])
         XCTAssertTrue(app.scrollViews["transcript"].waitForExistence(timeout: 10))
         app.buttons["new-session"].tap()
         let input = app.textViews["composer-input"]
@@ -73,7 +73,7 @@ final class IPadLayoutTests: XCTestCase {
         let search = app.descendants(matching: .any)["sidebar-search"].firstMatch
         search.tap()
         search.typeText("wrangler")
-        XCTAssertTrue(app.cells["session-chat-deploy"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.cells["session-thread-deploy"].waitForExistence(timeout: 5))
         snapshot(app, "ipad-search")
         search.typeText("\n")
         app.buttons["sidebar-settings"].tap()

@@ -523,7 +523,7 @@ mod tests {
     }
 
     #[test]
-    fn chat_history_entries_map_to_transcript_events() {
+    fn thread_history_entries_map_to_transcript_events() {
         let reasoning = json!({
             "type": "reasoning",
             "summary": [{"type": "summary_text", "text": "The user wants a probe.\n"}],

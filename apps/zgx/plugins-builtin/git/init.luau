@@ -89,7 +89,7 @@ do
 			was[id] = status
 			local started = status == "working" and before ~= "working" and (before ~= nil or new(s))
 			if started and type(s.cwd) == "string" and s.cwd ~= "" then
-				pacific.service(s.device):call("turn_start", { cwd = s.cwd, chat = id }, { timeout = 120 }):after(nil, function(err: any)
+				pacific.service(s.device):call("turn_start", { cwd = s.cwd, thread = id, chat = id }, { timeout = 120 }):after(nil, function(err: any)
 					print(`git: turn_start for {id}: {err}`)
 				end)
 			end

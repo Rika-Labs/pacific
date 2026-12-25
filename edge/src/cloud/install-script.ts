@@ -166,7 +166,7 @@ ExecStart=$app/current/pacific headless
 Restart=always
 RestartSec=1
 # A program an agent runs that the kernel kills for memory dies alone: the
-# engine (and every chat on the machine) carries on. systemd's default stops
+# engine (and every thread on the machine) carries on. systemd's default stops
 # the whole unit, so one runaway build or test restarted the engine.
 OOMPolicy=continue
 

@@ -5,11 +5,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use pacific_proto::view::{Indicator, effective_indicator};
-use pacific_proto::{Chat, ConnectivityState, HarnessUpdatePhase, HarnessUpdateStatus, Session};
+use pacific_proto::{Thread, ConnectivityState, HarnessUpdatePhase, HarnessUpdateStatus, Session};
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
 
 const DONE_SETTLE: chrono::Duration = chrono::Duration::seconds(2);
+const SPACE_ANSWERS: chrono::Duration = chrono::Duration::seconds(45);
 
 pub fn enable() {
     ENABLED.store(true, Ordering::SeqCst);
@@ -282,6 +283,7 @@ struct Notifier {
     post: Post,
     baselines: HashMap<String, SessionNotificationState>,
     settling: HashMap<String, (String, chrono::DateTime<chrono::Utc>)>,
+    asking: HashMap<String, (String, chrono::DateTime<chrono::Utc>)>,
     connectivity: ConnectivityNotificationState,
     updates_seen: HashSet<String>,
 }
@@ -295,6 +297,7 @@ impl Notifier {
             post,
             baselines: HashMap::new(),
             settling: HashMap::new(),
+            asking: HashMap::new(),
             connectivity: ConnectivityNotificationState::default(),
             updates_seen: HashSet::new(),
         }
@@ -308,35 +311,46 @@ impl Notifier {
     fn sessions(
         &mut self,
         sessions: &[Session],
-        chats: &[Chat],
+        threads: &[Thread],
         now: chrono::DateTime<chrono::Utc>,
     ) {
         let mut due = Vec::new();
         for session in sessions {
             let status = SessionNotificationState::new(session, now);
-            let chat = chats.iter().find(|chat| chat.id == session.chat_id);
+            let thread = threads.iter().find(|thread| thread.id == session.thread_id);
             let prev = self
                 .baselines
-                .insert(session.chat_id.clone(), status.clone());
-            if !chat.is_some_and(Chat::is_top_level) {
+                .insert(session.thread_id.clone(), status.clone());
+            if !thread.is_some_and(Thread::is_top_level) {
                 continue;
             }
             if status.indicator != Indicator::None {
-                self.settling.remove(&session.chat_id);
+                self.settling.remove(&session.thread_id);
             }
+            if status.indicator != Indicator::AwaitingInput {
+                self.asking.remove(&session.thread_id);
+            }
+            let in_a_space = thread.and_then(|thread| thread.coordinator_id.as_deref()).is_some_and(|space| {
+                threads.iter().any(|c| c.id == space && c.is_coordinator() && !c.archived)
+            });
             if let Some(prev) = prev
                 && let Some(ping) = status.ping_since(&prev, false)
             {
-                let title = chat
-                    .and_then(|chat| chat.title.clone())
+                let title = thread
+                    .and_then(|thread| thread.title.clone())
                     .unwrap_or_else(|| "New session".into());
                 match ping {
+                    Ping::Request if in_a_space => {
+                        self.asking
+                            .insert(session.thread_id.clone(), (title, now + SPACE_ANSWERS));
+                    }
+                    _ if in_a_space => {}
                     Ping::Done if status.indicator == Indicator::Working => {}
                     Ping::Done => {
                         self.settling
-                            .insert(session.chat_id.clone(), (title, now + DONE_SETTLE));
+                            .insert(session.thread_id.clone(), (title, now + DONE_SETTLE));
                     }
-                    _ => due.push((title, ping, session.chat_id.clone())),
+                    _ => due.push((title, ping, session.thread_id.clone())),
                 }
             }
         }
@@ -344,23 +358,20 @@ impl Notifier {
     }
 
     fn next_settled(&self) -> Option<chrono::DateTime<chrono::Utc>> {
-        self.settling.values().map(|(_, at)| *at).min()
+        self.settling.values().chain(self.asking.values()).map(|(_, at)| *at).min()
     }
 
     fn flush(&mut self, now: chrono::DateTime<chrono::Utc>) {
-        let stood: Vec<String> = self
-            .settling
-            .iter()
-            .filter(|(_, (_, at))| *at <= now)
-            .map(|(chat, _)| chat.clone())
-            .collect();
-        let due = stood
-            .into_iter()
-            .filter_map(|chat| {
-                let (title, _) = self.settling.remove(&chat)?;
-                Some((title, Ping::Done, chat))
-            })
-            .collect();
+        let mut due = Vec::new();
+        for (standing, ping) in [(&mut self.settling, Ping::Done), (&mut self.asking, Ping::Request)] {
+            standing.retain(|thread, (title, at)| {
+                let stood = *at <= now;
+                if stood {
+                    due.push((std::mem::take(title), ping, thread.clone()));
+                }
+                !stood
+            });
+        }
         self.post_due(due);
     }
 
@@ -368,14 +379,14 @@ impl Notifier {
         if due.is_empty() || self.allowed().is_none() {
             return;
         }
-        for (title, ping, chat_id) in due {
+        for (title, ping, thread_id) in due {
             let body = match ping {
                 Ping::Done => "Run finished",
                 Ping::Request => "Waiting on your input",
                 Ping::Attention => "Run failed",
             };
-            tracing::info!(chat = %chat_id, body, "desktop banner");
-            (self.post)(&title, body, Some(&chat_id));
+            tracing::info!(thread = %thread_id, body, "desktop banner");
+            (self.post)(&title, body, Some(&thread_id));
         }
     }
 
@@ -437,7 +448,7 @@ pub(crate) fn spawn(core: &crate::EngineCore, data_dir: PathBuf) -> tokio::task:
     let mut sessions = core
         .workspace
         .merged_sessions_watch(core.sessions.watch_sessions());
-    let mut chats = core.workspace.watch_chats();
+    let mut threads = core.workspace.watch_threads();
     let mut connectivity = core.doc_host.watch_connectivity();
     let mut updates = core.harness_updates.watch();
     let mut notifier = Notifier::new(
@@ -450,7 +461,7 @@ pub(crate) fn spawn(core: &crate::EngineCore, data_dir: PathBuf) -> tokio::task:
         const UPDATE_DEBOUNCE: Duration = Duration::from_secs(1);
         notifier.sessions(
             &sessions.borrow_and_update(),
-            &chats.borrow_and_update(),
+            &threads.borrow_and_update(),
             chrono::Utc::now(),
         );
         notifier.connectivity(connectivity.borrow_and_update().state, Instant::now());
@@ -462,12 +473,12 @@ pub(crate) fn spawn(core: &crate::EngineCore, data_dir: PathBuf) -> tokio::task:
                 changed = sessions.changed() => {
                     if changed.is_err() { break; }
                     let sessions = sessions.borrow_and_update().clone();
-                    notifier.sessions(&sessions, &chats.borrow(), chrono::Utc::now());
+                    notifier.sessions(&sessions, &threads.borrow(), chrono::Utc::now());
                 }
-                changed = chats.changed() => {
+                changed = threads.changed() => {
                     if changed.is_err() { break; }
-                    let chats = chats.borrow_and_update().clone();
-                    notifier.sessions(&sessions.borrow(), &chats, chrono::Utc::now());
+                    let threads = threads.borrow_and_update().clone();
+                    notifier.sessions(&sessions.borrow(), &threads, chrono::Utc::now());
                 }
                 changed = connectivity.changed() => {
                     if changed.is_err() { break; }
@@ -738,9 +749,9 @@ mod tests {
         (notifier, posted, focus)
     }
 
-    fn session(chat_id: &str, turn: Option<&str>, now: chrono::DateTime<chrono::Utc>) -> Session {
+    fn session(thread_id: &str, turn: Option<&str>, now: chrono::DateTime<chrono::Utc>) -> Session {
         serde_json::from_value(serde_json::json!({
-            "chatId": chat_id,
+            "chatId": thread_id,
             "deviceId": "mac",
             "status": "idle",
             "updatedAt": now,
@@ -749,8 +760,8 @@ mod tests {
         .expect("session fixture")
     }
 
-    fn chat(id: &str, title: &str, parent: Option<&str>) -> Chat {
-        let mut chat: Chat = serde_json::from_value(serde_json::json!({
+    fn thread(id: &str, title: &str, parent: Option<&str>) -> Thread {
+        let mut thread: Thread = serde_json::from_value(serde_json::json!({
             "id": id,
             "title": title,
             "deviceId": "mac",
@@ -763,26 +774,26 @@ mod tests {
             "lastMessageAt": null,
             "createdAt": chrono::Utc::now(),
         }))
-        .expect("chat fixture");
-        chat.parent_chat_id = parent.map(str::to_owned);
-        chat
+        .expect("thread fixture");
+        thread.parent_thread_id = parent.map(str::to_owned);
+        thread
     }
 
     #[test]
-    fn finished_runs_banner_top_level_chats_unless_focused_or_off() {
+    fn finished_runs_banner_top_level_threads_unless_focused_or_off() {
         let dir = tempfile::tempdir().unwrap();
         let (mut notifier, posted, focus) = notifier(dir.path());
         let now = chrono::Utc::now();
-        let chats = [
-            chat("a", "Fix the build", None),
-            chat("side", "Side", Some("a")),
+        let threads = [
+            thread("a", "Fix the build", None),
+            thread("side", "Side", Some("a")),
         ];
         notifier.sessions(
             &[
                 session("a", Some("t1"), now),
                 session("side", Some("s1"), now),
             ],
-            &chats,
+            &threads,
             now,
         );
         assert!(posted.lock().unwrap().is_empty());
@@ -791,7 +802,7 @@ mod tests {
                 session("a", Some("t2"), now),
                 session("side", Some("s2"), now),
             ],
-            &chats,
+            &threads,
             now,
         );
         notifier.flush(now + DONE_SETTLE);
@@ -804,7 +815,7 @@ mod tests {
             )]
         );
         focus.set("window", true);
-        notifier.sessions(&[session("a", Some("t3"), now)], &chats, now);
+        notifier.sessions(&[session("a", Some("t3"), now)], &threads, now);
         notifier.flush(now + DONE_SETTLE);
         assert_eq!(posted.lock().unwrap().len(), 1);
         focus.set("window", false);
@@ -813,13 +824,13 @@ mod tests {
             r#"{"notificationsEnabled": false}"#,
         )
         .unwrap();
-        notifier.sessions(&[session("a", Some("t4"), now)], &chats, now);
+        notifier.sessions(&[session("a", Some("t4"), now)], &threads, now);
         notifier.flush(now + DONE_SETTLE);
         assert_eq!(posted.lock().unwrap().len(), 1);
     }
 
-    fn working(chat_id: &str, turn: Option<&str>, now: chrono::DateTime<chrono::Utc>) -> Session {
-        let mut row = session(chat_id, turn, now);
+    fn working(thread_id: &str, turn: Option<&str>, now: chrono::DateTime<chrono::Utc>) -> Session {
+        let mut row = session(thread_id, turn, now);
         row.status = pacific_proto::SessionStatus::Working;
         row.started_at = Some(now);
         row
@@ -829,17 +840,17 @@ mod tests {
     fn a_send_steer_or_queued_send_never_rings_finished() {
         let dir = tempfile::tempdir().unwrap();
         let (mut notifier, posted, _) = notifier(dir.path());
-        let chats = [chat("a", "Fix the build", None)];
+        let threads = [thread("a", "Fix the build", None)];
         let t0 = chrono::Utc::now();
         let at = |ms: i64| t0 + chrono::Duration::milliseconds(ms);
-        notifier.sessions(&[session("a", Some("t1"), at(0))], &chats, at(0));
+        notifier.sessions(&[session("a", Some("t1"), at(0))], &threads, at(0));
 
-        notifier.sessions(&[working("a", Some("t1"), at(10))], &chats, at(10));
+        notifier.sessions(&[working("a", Some("t1"), at(10))], &threads, at(10));
         notifier.flush(at(10_000));
-        notifier.sessions(&[working("a", Some("t2"), at(20))], &chats, at(20));
+        notifier.sessions(&[working("a", Some("t2"), at(20))], &threads, at(20));
         notifier.flush(at(10_000));
-        notifier.sessions(&[session("a", Some("t3"), at(30))], &chats, at(30));
-        notifier.sessions(&[working("a", Some("t3"), at(200))], &chats, at(200));
+        notifier.sessions(&[session("a", Some("t3"), at(30))], &threads, at(30));
+        notifier.sessions(&[working("a", Some("t3"), at(200))], &threads, at(200));
         notifier.flush(at(10_000));
         assert!(
             posted.lock().unwrap().is_empty(),
@@ -847,7 +858,7 @@ mod tests {
             posted.lock().unwrap()
         );
 
-        notifier.sessions(&[session("a", Some("t4"), at(20_000))], &chats, at(20_000));
+        notifier.sessions(&[session("a", Some("t4"), at(20_000))], &threads, at(20_000));
         notifier.flush(at(30_000));
         notifier.flush(at(40_000));
         assert_eq!(posted.lock().unwrap().len(), 1);
@@ -857,14 +868,53 @@ mod tests {
     fn a_question_or_failure_rings_at_once() {
         let dir = tempfile::tempdir().unwrap();
         let (mut notifier, posted, _) = notifier(dir.path());
-        let chats = [chat("a", "Fix the build", None)];
+        let threads = [thread("a", "Fix the build", None)];
         let now = chrono::Utc::now();
-        notifier.sessions(&[working("a", Some("t1"), now)], &chats, now);
+        notifier.sessions(&[working("a", Some("t1"), now)], &threads, now);
         let mut asking = working("a", Some("t1"), now);
         asking.status = pacific_proto::SessionStatus::AwaitingInput;
-        notifier.sessions(&[asking], &chats, now);
+        notifier.sessions(&[asking], &threads, now);
         assert_eq!(posted.lock().unwrap().len(), 1);
         assert_eq!(posted.lock().unwrap()[0].1, "Waiting on your input");
+    }
+
+    #[test]
+    fn a_spaces_thread_rings_only_when_its_question_goes_unanswered() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut notifier, posted, _) = notifier(dir.path());
+        let mut space = thread("space", "Importer", None);
+        space.role = Some(pacific_proto::ThreadRole::Coordinator);
+        let mut thread = thread("thread", "Parser", None);
+        thread.coordinator_id = Some("space".into());
+        let threads = [space.clone(), thread.clone()];
+        let now = chrono::Utc::now();
+        let mut asking = working("thread", Some("t1"), now);
+        asking.status = pacific_proto::SessionStatus::AwaitingInput;
+        let bodies = || posted.lock().unwrap().iter().map(|(title, body, _)| format!("{title}: {body}")).collect::<Vec<_>>();
+
+        notifier.sessions(&[working("thread", Some("t1"), now)], &threads, now);
+        notifier.sessions(&[session("thread", Some("t2"), now)], &threads, now);
+        notifier.flush(now + SPACE_ANSWERS);
+        assert!(bodies().is_empty(), "the space tells the person");
+
+        notifier.sessions(&[asking.clone()], &threads, now);
+        notifier.sessions(&[working("thread", Some("t2"), now)], &threads, now);
+        notifier.flush(now + SPACE_ANSWERS);
+        assert!(bodies().is_empty(), "the space answered it");
+
+        notifier.sessions(&[asking.clone()], &threads, now);
+        notifier.flush(now + DONE_SETTLE);
+        assert!(bodies().is_empty());
+        assert_eq!(notifier.next_settled(), Some(now + SPACE_ANSWERS));
+        notifier.flush(now + SPACE_ANSWERS);
+        assert_eq!(bodies(), ["Parser: Waiting on your input"]);
+
+        space.archived = true;
+        let threads = [space, thread];
+        notifier.sessions(&[working("thread", Some("t2"), now)], &threads, now);
+        notifier.sessions(&[session("thread", Some("t3"), now)], &threads, now);
+        notifier.flush(now + DONE_SETTLE);
+        assert_eq!(bodies().last().unwrap(), "Parser: Run finished", "it's a thread like any other now");
     }
 
     #[test]

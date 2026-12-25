@@ -2,7 +2,7 @@
 
 local ds = require("@ds")
 local search = require("@app/screens/settings/search")
-local Appshots = require("@app/screens/chat/appshots")
+local Appshots = require("@app/screens/thread/appshots")
 
 local M = {}
 

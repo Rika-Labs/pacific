@@ -233,6 +233,7 @@ fn try_text_append(prev: &SessionMessageEntry, next: &SessionMessageEntry) -> Op
         || prev.device_id != next.device_id
         || prev.status != next.status
         || prev.continuation_of != next.continuation_of
+        || prev.reactions != next.reactions
         || prev.parts.len() != next.parts.len()
     {
         return None;
@@ -271,6 +272,7 @@ fn try_part_patches(prev: &SessionMessageEntry, next: &SessionMessageEntry) -> O
         || prev.status != next.status
         || prev.continuation_of != next.continuation_of
         || prev.duration_ms != next.duration_ms
+        || prev.reactions != next.reactions
         || next.parts.len() < prev.parts.len()
     {
         return None;
@@ -634,6 +636,7 @@ mod tests {
             status: None,
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         }
     }
 
@@ -837,7 +840,7 @@ mod tests {
             output_truncated: false,
             output_lines: None,
             review: None,
-            chats: Vec::new(),
+            threads: Vec::new(),
             preview_paths: Vec::new(),
             privacy_suppressed: false,
             execution_key: None,
@@ -982,6 +985,7 @@ mod context_update_tests {
             status: Some(crate::MessageStatus::Streaming),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         };
         let baseline = TranscriptBaseline::capture(&[entry.clone()]);
         assert!(baseline.covers(&entry));
@@ -1120,6 +1124,7 @@ mod context_update_tests {
             status: None,
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         };
         let held: Vec<_> = (0..30).map(|i| entry(&format!("e{i}"), "done")).collect();
         let known: Vec<(String, u64)> = held.iter().map(|e| (e.id.clone(), entry_sum_of(e))).collect();

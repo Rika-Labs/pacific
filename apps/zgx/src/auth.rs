@@ -230,12 +230,12 @@ pub fn install(cx: &mut WindowContext, host: &ScriptHost) {
             Ok(Value::Nil)
         } }
     });
-    host.async_action("account.keeps_chats_local", move |_| async move {
-        Ok(Value::Bool(engine::get().keeps_chats_local()))
+    host.async_action("account.keeps_threads_local", move |_| async move {
+        Ok(Value::Bool(engine::get().keeps_threads_local()))
     });
-    host.async_action("account.keep_chats_local", move |on| { let allowed = crate::plugins::preview::refuse("account.keep_chats_local"); async move {
+    host.async_action("account.keep_threads_local", move |on| { let allowed = crate::plugins::preview::refuse("account.keep_threads_local"); async move {
         allowed?;
-        engine::get().keep_chats_local(matches!(on, Value::Bool(true)))?;
+        engine::get().keep_threads_local(matches!(on, Value::Bool(true)))?;
         Ok(Value::Nil)
     } });
     let a = auth.clone();

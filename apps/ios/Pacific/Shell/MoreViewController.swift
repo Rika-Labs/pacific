@@ -127,7 +127,7 @@ final class MoreViewController: UIViewController, UICollectionViewDelegate {
     }
 
     private func notificationRows() -> [Row] {
-        var rows = [Row(id: "notify:enabled", title: "Notifications", subtitle: notificationStatus == .denied ? "Turned off in iOS Settings" : "When a session finishes, needs you or fails", symbol: "bell", accessory: .toggle(notificationsOn))]
+        var rows = [Row(id: "notify:enabled", title: "Notifications", subtitle: notificationStatus == .denied ? "Turned off in iOS Settings" : "When a thread finishes, needs you or fails", symbol: "bell", accessory: .toggle(notificationsOn))]
         if notificationsOn {
             rows += PushNotifications.Kind.allCases.map { kind in
                 let symbol: String = switch kind {
@@ -216,7 +216,7 @@ final class MoreViewController: UIViewController, UICollectionViewDelegate {
             Row(id: "appearance:2", title: "Dark", symbol: "moon", accessory: .check(style == 2)),
         ])
         s.appendSections(["Wallpaper"])
-        var wall = [Row(id: "wallpaper:choose", title: WallpaperStore.isSet ? "Change Wallpaper…" : "Choose Wallpaper…", subtitle: WallpaperStore.isSet ? WallpaperStore.name : "Shown behind new chats and the sessions list", symbol: "photo")]
+        var wall = [Row(id: "wallpaper:choose", title: WallpaperStore.isSet ? "Change Wallpaper…" : "Choose Wallpaper…", subtitle: WallpaperStore.isSet ? WallpaperStore.name : "Shown behind new threads and the threads list", symbol: "photo")]
         if WallpaperStore.isSet {
             let effect = WallpaperStore.effect
             wall.append(Row(id: "wallpaper:effect", title: "Effect", subtitle: "\(WallpaperStore.label(effect)) — \(WallpaperStore.detail(effect))", symbol: "wand.and.stars"))
@@ -231,11 +231,11 @@ final class MoreViewController: UIViewController, UICollectionViewDelegate {
             math.append(Row(id: "math:size", title: "Math Size", subtitle: "\(MathSettings.size)% of the text around it", symbol: "textformat.size"))
         }
         s.appendItems(math)
-        s.appendSections(["Sessions"])
+        s.appendSections(["Threads"])
         s.appendItems([
-            Row(id: "activity", title: "Activity", subtitle: app.activityOn ? "On — the chats that need you, in one list" : "Off", symbol: "tray.full"),
-            Row(id: "groupByProject", title: "Group by Project", subtitle: app.activityOn ? "Not while Activity is on" : "Sessions outside your sections, under their project", symbol: "square.stack.3d.up", accessory: .toggle(app.groupByProject), disabled: app.activityOn),
-            Row(id: "archived", title: "Archived Sessions", symbol: "archivebox"),
+            Row(id: "activity", title: "Activity", subtitle: app.activityOn ? "On — the threads that need you, in one list" : "Off", symbol: "tray.full"),
+            Row(id: "groupByProject", title: "Group by Project", subtitle: app.activityOn ? "Not while Activity is on" : "Threads outside your sections, under their project", symbol: "square.stack.3d.up", accessory: .toggle(app.groupByProject), disabled: app.activityOn),
+            Row(id: "archived", title: "Archived Threads", symbol: "archivebox"),
         ])
         s.appendSections([" "])
         s.appendItems([Row(id: "signout", title: "Sign Out", symbol: "rectangle.portrait.and.arrow.right", accessory: .none, destructive: true)])

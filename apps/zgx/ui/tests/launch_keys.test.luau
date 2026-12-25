@@ -20,7 +20,7 @@ local function launch(): any
 	return app
 end
 
-test("a launch on a new chat: the composer has the keys from the first frame", function()
+test("a launch on a new thread: the composer has the keys from the first frame", function()
 	local app = launch()
 	app:frames(1)
 	expect(has_keys(app)).to_be(true)

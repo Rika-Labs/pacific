@@ -1,4 +1,4 @@
--- How the main window looks, as chosen: the colour scheme (setup's own choice, the same setting), and a new chat's wallpaper and its effect.
+-- How the main window looks, as chosen: the colour scheme (setup's own choice, the same setting), and a new thread's wallpaper and its effect.
 
 local state = require("@app/screens/onboarding/state")
 local actions = require("@app/screens/onboarding/actions")

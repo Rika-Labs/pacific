@@ -12,9 +12,9 @@ final class AgentSenderTests: XCTestCase {
         add(shot)
     }
 
-    func testSenderCaptionOpensTheSendingChat() {
+    func testSenderCaptionOpensTheSendingThread() {
         let app = XCUIApplication()
-        app.launchArguments = ["-demo", "-route", "chat:chat-side"]
+        app.launchArguments = ["-demo", "-route", "thread:thread-side"]
         app.launch()
 
         let body = app.descendants(matching: .any)
@@ -23,18 +23,18 @@ final class AgentSenderTests: XCTestCase {
         XCTAssertFalse(body.label.contains("send_message"))
         snapshot(app, "sender-caption")
 
-        let sender = app.descendants(matching: .any)["Open chat"].firstMatch
+        let sender = app.descendants(matching: .any)["Open thread"].firstMatch
         XCTAssertTrue(sender.exists)
         sender.tap()
         let reply = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS 'critically damped spring'")).firstMatch
-        XCTAssertTrue(reply.waitForExistence(timeout: 10), "the sending chat opened")
+        XCTAssertTrue(reply.waitForExistence(timeout: 10), "the sending thread opened")
         snapshot(app, "sender-opened")
     }
 
     func testSentMessageOpensTheRecipient() {
         let app = XCUIApplication()
-        app.launchArguments = ["-demo", "-route", "chat:chat-side-easing"]
+        app.launchArguments = ["-demo", "-route", "thread:thread-side-easing"]
         app.launch()
 
         let sent = app.descendants(matching: .any)
@@ -46,12 +46,12 @@ final class AgentSenderTests: XCTestCase {
             .matching(NSPredicate(format: "label CONTAINS 'Keeping the power curve'")).firstMatch.exists)
         snapshot(app, "sent-message")
 
-        let recipient = app.descendants(matching: .any)["Open chat"].firstMatch
+        let recipient = app.descendants(matching: .any)["Open thread"].firstMatch
         XCTAssertTrue(recipient.exists)
         recipient.tap()
         let prompt = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label BEGINSWITH 'You: What EMA window'")).firstMatch
-        XCTAssertTrue(prompt.waitForExistence(timeout: 10), "the recipient chat opened")
+        XCTAssertTrue(prompt.waitForExistence(timeout: 10), "the recipient thread opened")
         snapshot(app, "recipient-opened")
     }
 }

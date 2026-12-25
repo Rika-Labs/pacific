@@ -10,8 +10,8 @@ const LINE_MAX_CHARS: usize = 8 * 1024;
 const OUTPUT_MAX_CHUNKS: usize = 64;
 
 pub fn install(host: &ScriptHost) {
-    host.async_action("chat.tool_output", |arg| async move {
-        let doc = arg.field("chat").map(crate::auth::text).unwrap_or_default();
+    host.async_action("thread.tool_output", |arg| async move {
+        let doc = arg.field("thread").map(crate::auth::text).unwrap_or_default();
         let id = arg.field("id").map(crate::auth::text).unwrap_or_default();
         let execution_key = arg
             .field("execution_key")
@@ -24,7 +24,7 @@ pub fn install(host: &ScriptHost) {
         if let Some(key) = execution_key {
             params["executionKey"] = Json::String(key);
         }
-        if let Some(device) = crate::chat::host_of(&doc) {
+        if let Some(device) = crate::thread::host_of(&doc) {
             params["targetDeviceId"] = Json::String(device);
         }
         let mut text = String::new();
@@ -43,7 +43,7 @@ pub fn install(host: &ScriptHost) {
         Err("failed".into())
     });
 
-    host.async_action("chat.tool_blob", |arg| async move {
+    host.async_action("thread.tool_blob", |arg| async move {
         let blob = arg.field("ref").map(crate::auth::text).unwrap_or_default();
         if blob.is_empty() {
             return Err("no ref".into());
@@ -71,7 +71,7 @@ fn output_error(error: &str) -> String {
         "offline"
     } else if error.to_ascii_lowercase().contains("unknown method") {
         "update"
-    } else if error.contains("tool_output.unavailable") || error.contains("chat not found") {
+    } else if error.contains("tool_output.unavailable") || ["thread not found", "chat not found"].iter().any(|said| error.contains(said)) {
         "unavailable"
     } else if error.contains("tool_output.not_finished") {
         "running"
@@ -230,8 +230,8 @@ pub fn tool_fields(part: &Json) -> Vec<(&'static str, Value)> {
         if let Some(n) = part["outputLines"].as_u64() {
             fields.push(("output_lines", Value::Num(n as f64)));
         }
-        if let Some(doc) = text("chat") {
-            fields.push(("chat", Value::from(doc)));
+        if let Some(doc) = text("thread") {
+            fields.push(("thread", Value::from(doc)));
         }
     }
     if let Some(key) = text("executionKey") {
@@ -474,6 +474,7 @@ mod tests {
             ("relay: device unreachable", "offline"),
             ("unknown method: ReadToolOutput", "update"),
             ("capability error: tool_output.unavailable", "unavailable"),
+            ("bad params: thread not found", "unavailable"),
             ("bad params: chat not found", "unavailable"),
             ("capability error: tool_output.not_finished", "running"),
             ("bad params: Only a command's output can be shown in full.", "failed"),

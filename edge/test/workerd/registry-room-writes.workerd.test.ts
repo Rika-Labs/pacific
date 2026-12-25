@@ -50,14 +50,14 @@ const meter = async (name: string): Promise<Meter> => {
 
 let tick = 0;
 const hlc = (ms = Date.now()) => `${String(ms).padStart(13, "0")}-${String(++tick % 1_000_000).padStart(6, "0")}-mac`;
-const heartbeat = (chat = "c1"): Op => ({
+const heartbeat = (thread = "c1"): Op => ({
   kind: "sessions",
-  id: chat,
+  id: thread,
   op: "upsert",
   hlc: hlc(),
-  set: { chatId: chat, deviceId: "mac", status: "working", lastCompletedTurn: null, updatedAt: Date.now(), runningSubagents: 0 }
+  set: { chatId: thread, deviceId: "mac", status: "working", lastCompletedTurn: null, updatedAt: Date.now(), runningSubagents: 0 }
 });
-const chat = (id: string, set: Record<string, string | number | null> = {}): Op => ({
+const thread = (id: string, set: Record<string, string | number | null> = {}): Op => ({
   kind: "chats",
   id,
   op: "upsert",
@@ -98,7 +98,7 @@ const evict = (name: string) =>
   runInDurableObject(room(name), (_instance, state) => state.abort("simulated eviction")).catch(() => {});
 
 const seedLegacyRoom = async (name: string) => {
-  await push(name, [chat("c1"), heartbeat()]);
+  await push(name, [thread("c1"), heartbeat()]);
   await push(name, [heartbeat()]);
   await runInDurableObject(room(name), (_instance, state) => {
     const sql = state.storage.sql;
@@ -118,7 +118,7 @@ describe("rows written per registry push", () => {
   it("a push that moves one row writes that row and its seq index entry", async () => {
     const name = crypto.randomUUID();
     const taken = await meter(name);
-    await push(name, [chat("c1"), heartbeat()]);
+    await push(name, [thread("c1"), heartbeat()]);
     taken.reset();
     const pushes = 50;
     for (let i = 0; i < pushes; i++) await push(name, [heartbeat()]);
@@ -131,9 +131,9 @@ describe("rows written per registry push", () => {
   it("a batch pays per row it moves, nothing per batch", async () => {
     const name = crypto.randomUUID();
     const taken = await meter(name);
-    await push(name, [chat("c1"), heartbeat()]);
+    await push(name, [thread("c1"), heartbeat()]);
     taken.reset();
-    await push(name, [chat("c1", { lastMessagePreview: "done", lastMessageAt: Date.now() }), heartbeat()]);
+    await push(name, [thread("c1", { lastMessagePreview: "done", lastMessageAt: Date.now() }), heartbeat()]);
     expect(taken.total()).toBe(4);
     taken.reset();
     const replay = await push(name, [{ ...heartbeat(), hlc: "0000000000001-000000-mac" }]);
@@ -144,7 +144,7 @@ describe("rows written per registry push", () => {
   it("the deferred bookkeeping costs a few rows per flush, however many pushes it covers", async () => {
     const name = crypto.randomUUID();
     const taken = await meter(name);
-    await push(name, [chat("c1"), heartbeat()]);
+    await push(name, [thread("c1"), heartbeat()]);
     await runDurableObjectAlarm(room(name));
     taken.reset();
     const pushes = 50;
@@ -172,7 +172,7 @@ describe("rows written per registry push", () => {
 describe("a cheaper push is no weaker a push", () => {
   it("acked rows and the head survive the object being torn down", async () => {
     const name = crypto.randomUUID();
-    expect((await push(name, [chat("c1")])).seq).toBe(1);
+    expect((await push(name, [thread("c1")])).seq).toBe(1);
     expect((await push(name, [heartbeat()])).seq).toBe(2);
     expect(await meta(name, "seq")).toBeUndefined();
     await evict(name);
@@ -187,13 +187,13 @@ describe("a cheaper push is no weaker a push", () => {
 
   it("a cursor ahead of the head still reads as a wiped room", async () => {
     const name = crypto.randomUUID();
-    await push(name, [chat("c1")]);
+    await push(name, [thread("c1")]);
     expect((await pull(name, 5)).full).toBe(true);
   });
 
   it("a probe answers the derived head", async () => {
     const name = crypto.randomUUID();
-    await push(name, [chat("c1")]);
+    await push(name, [thread("c1")]);
     await push(name, [heartbeat()]);
     const response = await room(name).fetch("https://registry/ws?device=mac", { headers: { ...H, upgrade: "websocket" } });
     const socket = response.webSocket!;
@@ -210,7 +210,7 @@ describe("a cheaper push is no weaker a push", () => {
 
   it("tombstone GC that removes the top rows leaves the head at the floor", async () => {
     const name = crypto.randomUUID();
-    await push(name, [chat("c1")]);
+    await push(name, [thread("c1")]);
     const old = Date.now() - 40 * 86_400_000;
     await push(name, [{ kind: "chats", id: "gone", op: "delete", hlc: hlc(old) }]);
     await runInDurableObject(room(name), (_instance, state) => {
@@ -241,7 +241,7 @@ describe("a cheaper push is no weaker a push", () => {
 
   it("a rejected push is stored at once, as one row", async () => {
     const name = crypto.randomUUID();
-    await push(name, [chat("c1")]);
+    await push(name, [thread("c1")]);
     await runDurableObjectAlarm(room(name));
     const taken = await meter(name);
     const response = await room(name).fetch("https://registry/push?device=mac", {
@@ -263,7 +263,7 @@ describe("a cheaper push is no weaker a push", () => {
       body: JSON.stringify({ token: "ab".repeat(32), environment: "production" })
     });
     const done = (turn: string): Op => ({ ...heartbeat(), set: { ...heartbeat().set, status: "idle", lastCompletedTurn: turn } });
-    await push(name, [chat("c1"), heartbeat()]);
+    await push(name, [thread("c1"), heartbeat()]);
     await push(name, [done("t1")]);
     await push(name, [heartbeat()]);
     const taken = await meter(name);
@@ -305,7 +305,7 @@ describe("rolling back past this release", () => {
     const name = crypto.randomUUID();
     await seedLegacyRoom(name);
     await push(name, [heartbeat()]);
-    await push(name, [chat("c1", { title: "renamed" })]);
+    await push(name, [thread("c1", { title: "renamed" })]);
     await runDurableObjectAlarm(room(name));
     expect(await meta(name, "seq")).toBe("4");
     expect(await oldNextSeq(name)).toBe(5);
@@ -317,7 +317,7 @@ describe("rolling back past this release", () => {
       const target = instance as unknown as { env: Record<string, unknown> };
       target.env = { ...target.env, REGISTRY_ROOM_WRITE_THROUGH: "1" };
     });
-    await push(name, [chat("c1")]);
+    await push(name, [thread("c1")]);
     await push(name, [heartbeat()]);
     expect(await meta(name, "seq")).toBe("2");
   });

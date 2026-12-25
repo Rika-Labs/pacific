@@ -1,10 +1,10 @@
--- Settings → Cloud: chats that run on machines of their own, in your GitHub repositories, the shipping app's Settings → Cloud (crates/ui settings/cloud.rs) in thi
+-- Settings → Cloud: threads that run on machines of their own, in your GitHub repositories, the shipping app's Settings → Cloud (crates/ui settings/cloud.rs) in thi
 
 local ds = require("@ds")
 local cloud = require("@account/cloud")
 local github = require("@account/github")
 local search = require("@app/screens/settings/search")
-local machine_logic = require("@app/screens/chat/cloud_machine")
+local machine_logic = require("@app/screens/thread/cloud_machine")
 
 local M = {}
 

@@ -13,7 +13,7 @@ fn markdown(i: usize) -> String {
     format!(
         "## Part {i}: what changed\n\n\
          The parser reads the frame, then the host applies it; **the rows** that changed are built again, \
-         and `chat.rs` hands the transcript its list. A [link](https://example.com/{i}) and `inline code` too.\n\n\
+         and `thread.rs` hands the transcript its list. A [link](https://example.com/{i}) and `inline code` too.\n\n\
          - first point about part {i}, with `a b c`\n- second point, about the cost\n- third, the rest\n\n\
          ```rust\nfn part_{i}(x: u32) -> u32 {{\n    x * {i}\n}}\n```\n\n\
          | Item | Cost | Note |\n|---|---|---|\n| row {i} | 12 | monthly |\n| team | 99 | yearly |\n\n\
@@ -23,7 +23,7 @@ fn markdown(i: usize) -> String {
 }
 
 fn built(entry: &Json) -> Value {
-    crate::chat::built_entry(entry, "doc", None, Some("Opus")).expect("a row")
+    crate::thread::built_entry(entry, "doc", None, Some("Opus")).expect("a row")
 }
 
 #[test]
@@ -32,7 +32,7 @@ fn scroll_script() {
     unsafe { std::env::set_var("ZGX_PROFILE", "1") };
     assert!(profile::enabled());
     let turns: usize = std::env::var("SCROLL_TURNS").ok().and_then(|v| v.parse().ok()).unwrap_or(60);
-    let fixture = ui().join("chat_fixture.luau");
+    let fixture = ui().join("thread_fixture.luau");
     let named = std::env::var_os("SCROLL_NAMED").is_some();
     let inspector = zgx::inspect::Inspector::new();
     let mut app = if named {
@@ -44,7 +44,7 @@ fn scroll_script() {
     app.frames(2);
     assert!(app.host.run_command("go_s2"), "the fixture opens s2");
     app.frames(30);
-    let messages = app.host.shared("chat.messages", Value::Nil);
+    let messages = app.host.shared("thread.messages", Value::Nil);
     let mut rows = Vec::new();
     for i in 0..turns {
         let at = 1_762_000_000_000_i64 + i as i64 * 60_000;
@@ -137,7 +137,7 @@ fn scroll_pixels() {
     let keep: Vec<String> = std::env::var("SCROLL_PIXELS_KEEP").map(|v| v.split(',').map(str::to_owned).collect()).unwrap_or_default();
     let clock = zgx::clock::VirtualClock::new();
     let mut at = Duration::ZERO;
-    let fixture = ui().join("chat_fixture.luau");
+    let fixture = ui().join("thread_fixture.luau");
     let mut app = TestApp::new(move |runtime| ScriptHost::new(runtime, fixture));
     let mut gpu = zgx_gpu::GpuRenderer::new((W * SCALE) as u32, (H * SCALE) as u32).expect("a GPU");
     gpu.set_scale_factor(SCALE);
@@ -150,7 +150,7 @@ fn scroll_pixels() {
     app.frames(2);
     assert!(app.host.run_command("go_s2"), "the fixture opens s2");
     app.frames(30);
-    let messages = app.host.shared("chat.messages", Value::Nil);
+    let messages = app.host.shared("thread.messages", Value::Nil);
     let mut rows = Vec::new();
     for i in 0..60 {
         let at = 1_762_000_000_000_i64 + i as i64 * 60_000;

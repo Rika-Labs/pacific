@@ -10,9 +10,9 @@ Update.call_restart = function(): any
 	return { after = function() end }
 end
 
-local chats = ui.state("test_engine_chats", {} :: { any })
+local threads = ui.state("test_engine_threads", {} :: { any })
 ui.effect(function()
-	sessions.now:set({ state = "ready", chats = chats:get(), archived = {}, devices = {}, projects = {} })
+	sessions.now:set({ state = "ready", threads = threads:get(), archived = {}, devices = {}, projects = {} })
 end)
 
 return ui.column {

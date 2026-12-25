@@ -673,7 +673,7 @@ mod tests {
     #[test]
     fn a_cloud_device_s_agents_are_known_without_asking_it() {
         let ids = |d: &str| super::harnesses_without_asking(d).map(|l| l.into_iter().map(|h| h.id).collect::<Vec<_>>());
-        assert_eq!(ids("cloud-s-chat-1"), Some(vec!["claude-code".to_string(), "codex".to_string()]));
+        assert_eq!(ids("cloud-s-thread-1"), Some(vec!["claude-code".to_string(), "codex".to_string()]));
         assert_eq!(ids("mac-123"), None);
     }
 

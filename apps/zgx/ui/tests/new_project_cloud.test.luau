@@ -92,7 +92,7 @@ test("Cloud lists the repositories by owner, newest push first; search narrows t
 	expect(list[1]).to_contain("octo/tools")
 end)
 
-test("a repository picked is a Cloud project, and a new chat there runs on Cloud", function()
+test("a repository picked is a Cloud project, and a new thread there runs on Cloud", function()
 	local app = open()
 	new_project(app)
 	choose(app, "Cloud")
@@ -105,7 +105,7 @@ test("a repository picked is a Cloud project, and a new chat there runs on Cloud
 	expect(app:wait('#shell-sidebar >> ~"site"', { timeout_ms = 2000 })).to_be(true)
 	app:frames(20)
 	expect(app:state("shell_project")).to_be("new1")
-	expect(app:state("chat_device")).to_be("cloud")
+	expect(app:state("thread_device")).to_be("cloud")
 end)
 
 test("without GitHub, Cloud's page leads to connecting it", function()

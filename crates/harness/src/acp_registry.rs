@@ -1106,7 +1106,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_a_chat_runs_from_is_kept() {
+    fn a_version_a_thread_runs_from_is_kept() {
         let dir = std::path::Path::new("/data/acp-registry/agent/1.0.0");
         let running = |line: &str| vec![line.to_owned()];
         assert!(version_in_use(dir, Some(&running("/data/acp-registry/agent/1.0.0/bin/agent --acp"))));

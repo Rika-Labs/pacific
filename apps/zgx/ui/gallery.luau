@@ -278,7 +278,7 @@ local GROUPS: { Group } = {
 						block(
 							"WITH AN ICON",
 							row(
-								ds.Button { ds.Icon { name = "plus" }, "New chat" },
+								ds.Button { ds.Icon { name = "plus" }, "New thread" },
 								ds.Button { tone = "secondary", ds.Icon { name = "copy" }, "Copy" },
 								ds.Button { tone = "ghost", ds.Icon { name = "refresh" }, "Retry" },
 								ds.Button { tone = "accent", "Open", ds.Icon { name = "arrow-up-right" } },
@@ -467,7 +467,7 @@ local GROUPS: { Group } = {
 				id = "sidebar",
 				title = "App shell",
 				fill = true,
-				about = "The window as Pacific's: its title bar, its sidebar (grouped, sorted, your sections, dragged), a new chat over its wallpaper, a session's page, the composer travelling between them.",
+				about = "The window as Pacific's: its title bar, its sidebar (grouped, sorted, your sections, dragged), a new thread over its wallpaper, a session's page, the composer travelling between them.",
 				demo = function()
 					local compact = ui.persist("demo_sidebar_compact", true)
 					local collapsed = ui.state("demo_sidebar_collapsed", false)
@@ -720,7 +720,7 @@ local GROUPS: { Group } = {
 							end,
 						}
 					end
-					local function new_chat(): boolean
+					local function new_thread(): boolean
 						return chosen:get() == nil
 					end
 					local art = ds.Wallpaper {
@@ -735,7 +735,7 @@ local GROUPS: { Group } = {
 							return { w = 576, h = 768 }
 						end,
 						effect = effect,
-						shown = new_chat,
+						shown = new_thread,
 						intensity = intensity,
 						density = density,
 						faded = faded,
@@ -814,7 +814,7 @@ local GROUPS: { Group } = {
 							px = "$space.6",
 							justify = "center",
 							y = ui.spring(ui.computed(function(): number
-								if not new_chat() then
+								if not new_thread() then
 									return 0
 								end
 								local page = page_ref.height or 0
@@ -827,9 +827,9 @@ local GROUPS: { Group } = {
 								ref = dock_ref,
 								w_full = true,
 								max_w = ui.spring(ui.computed(function(): number
-									return if new_chat() then 560 else 640
+									return if new_thread() then 560 else 640
 								end), DOCK),
-								composer("Ask anything, @ to mention…", new_chat),
+								composer("Ask anything, @ to mention…", new_thread),
 							},
 						},
 					}
@@ -939,7 +939,7 @@ local GROUPS: { Group } = {
 									collapsed = collapsed,
 									lights = true,
 									island = function(): boolean
-										return collapsed:get() and new_chat() and wallpaper:get() ~= "none"
+										return collapsed:get() and new_thread() and wallpaper:get() ~= "none"
 									end,
 									can_back = function(): boolean
 										return router.can_back:get()
@@ -950,7 +950,7 @@ local GROUPS: { Group } = {
 									on_back = router.back,
 									on_forward = router.forward,
 									actions = ui.show(function(): boolean
-										return not new_chat()
+										return not new_thread()
 									end, ds.IconButton {
 										icon = "folder-with-files",
 										label = "Files",
@@ -1545,7 +1545,7 @@ local GROUPS: { Group } = {
 			{
 				id = "statuses",
 				title = "Statuses",
-				about = "What an agent is doing: a glyph and a name in a chat's header, a dot in a list.",
+				about = "What an agent is doing: a glyph and a name in a thread's header, a dot in a list.",
 				demo = function()
 					local started = os.time() - 47
 					local header: { Node } = {}
@@ -1591,7 +1591,7 @@ local GROUPS: { Group } = {
 					end
 					return ui.column {
 						gap = "$space.6",
-						block("IN A CHAT'S HEADER", ui.column { gap = "$space.3", table.unpack(header) }),
+						block("IN A THREAD'S HEADER", ui.column { gap = "$space.3", table.unpack(header) }),
 						block("IN A LIST", ui.column { gap = "$pacific.list.gap", table.unpack(rows) }),
 						block("WITH THEIR NAMES", row(table.unpack(tags))),
 						block("GLYPHS", row(table.unpack(glyphs))),

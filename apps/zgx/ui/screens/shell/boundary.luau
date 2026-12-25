@@ -1,4 +1,4 @@
--- Where one screen ends and the window goes on: each part of the main window (the sidebar, the title bar, the page; in the page, the chat page, the files pane, se
+-- Where one screen ends and the window goes on: each part of the main window (the sidebar, the title bar, the page; in the page, the thread page, the files pane, se
 
 local ds = require("@ds")
 local locale = require("@ds/locale")

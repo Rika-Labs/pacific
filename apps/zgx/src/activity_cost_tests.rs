@@ -164,7 +164,7 @@ fn prose(seed: &str, len: usize) -> String {
         i += 1;
         out.push_str(&format!(
             "Step {i} of {seed}: the parser reads the frame, then the host applies it; **the rows** that changed are built again, \
-             and `chat.rs` hands the transcript its list. Whether part {i} holds depends on what the group reads per update.\n\n"
+             and `thread.rs` hands the transcript its list. Whether part {i} holds depends on what the group reads per update.\n\n"
         ));
     }
     out.truncate(len);
@@ -213,11 +213,11 @@ fn reply(id: &str, len: usize) -> Json {
 fn a_reply_made_from_its_patches_is_the_reply_built_whole() {
     let patched = |entry: &Json, ids: &[&str]| {
         let set: std::collections::HashSet<String> = ids.iter().map(|s| s.to_string()).collect();
-        crate::chat::trusting(Some(&set), || built(entry))
+        crate::thread::trusting(Some(&set), || built(entry))
     };
-    let patched = |entry: &Json, ids: &[&str]| (patched(entry, ids), crate::chat::draft_of(entry));
+    let patched = |entry: &Json, ids: &[&str]| (patched(entry, ids), crate::thread::draft_of(entry));
     let whole =
-        |entry: &Json| crate::chat::built_whole(|| (built(entry), crate::chat::draft_of(entry)));
+        |entry: &Json| crate::thread::built_whole(|| (built(entry), crate::thread::draft_of(entry)));
     let mut entry = turn(0, 200, None, true);
     entry["parts"]
         .as_array_mut()
@@ -225,10 +225,10 @@ fn a_reply_made_from_its_patches_is_the_reply_built_whole() {
         .push(json!({ "id": "x0", "kind": "text", "text": "Looking at it." }));
     entry["parts"].as_array_mut().unwrap().push(call(1000, 2));
     assert_eq!(
-        (built(&entry), crate::chat::draft_of(&entry)),
+        (built(&entry), crate::thread::draft_of(&entry)),
         whole(&entry)
     );
-    let hits = crate::chat::live_row_hits();
+    let hits = crate::thread::live_row_hits();
     let mut fast = 0;
     for i in 1..=60 {
         let id = format!("t{i}");
@@ -272,7 +272,7 @@ fn a_reply_made_from_its_patches_is_the_reply_built_whole() {
         }
     }
     assert_eq!(
-        crate::chat::live_row_hits() - hits,
+        crate::thread::live_row_hits() - hits,
         fast,
         "every change made from the kept row"
     );
@@ -285,25 +285,25 @@ fn a_reply_made_from_its_patches_is_the_reply_built_whole() {
         whole(&entry),
         "text after the run"
     );
-    assert_eq!(crate::chat::live_row_hits() - hits, fast, "built whole");
+    assert_eq!(crate::thread::live_row_hits() - hits, fast, "built whole");
 }
 
 #[test]
 fn a_reply_with_no_text_made_from_its_patches_is_the_reply_built_whole() {
     let mut entry = turn(1, 100, None, true);
     let whole =
-        |entry: &Json| crate::chat::built_whole(|| (built(entry), crate::chat::draft_of(entry)));
+        |entry: &Json| crate::thread::built_whole(|| (built(entry), crate::thread::draft_of(entry)));
     assert_eq!(
-        (built(&entry), crate::chat::draft_of(&entry)),
+        (built(&entry), crate::thread::draft_of(&entry)),
         whole(&entry)
     );
     for i in 2..=20 {
         let id = format!("t{i}");
         entry["parts"].as_array_mut().unwrap().push(call(i, 1));
         let set: std::collections::HashSet<String> = [id].into_iter().collect();
-        let fast = crate::chat::trusting(Some(&set), || built(&entry));
+        let fast = crate::thread::trusting(Some(&set), || built(&entry));
         assert_eq!(
-            (fast, crate::chat::draft_of(&entry)),
+            (fast, crate::thread::draft_of(&entry)),
             whole(&entry),
             "call {i}"
         );
@@ -311,7 +311,7 @@ fn a_reply_with_no_text_made_from_its_patches_is_the_reply_built_whole() {
 }
 
 fn built(entry: &Json) -> Value {
-    crate::chat::built_entry(entry, "doc", None, Some("Opus")).expect("a row")
+    crate::thread::built_entry(entry, "doc", None, Some("Opus")).expect("a row")
 }
 
 #[derive(Default, Clone, Copy)]
@@ -405,7 +405,7 @@ impl Bench {
     }
 
     fn made_with(mut clock: Option<(zgx::clock::VirtualClock, Duration)>, draw: bool, spare: bool) -> Self {
-        let fixture = ui().join("chat_fixture.luau");
+        let fixture = ui().join("thread_fixture.luau");
         let app = if spare {
             TestApp::with_spare_time(move |runtime| ScriptHost::new(runtime, fixture))
         } else {
@@ -429,8 +429,8 @@ impl Bench {
         assert!(app.host.run_command("go_s2"), "the fixture opens s2");
         app.frames(30);
         Self::pass(&mut clock, 320);
-        let messages = app.host.shared("chat.messages", Value::Nil);
-        let draft = app.host.shared("chat.draft", Value::Nil);
+        let messages = app.host.shared("thread.messages", Value::Nil);
+        let draft = app.host.shared("thread.draft", Value::Nil);
         let before = vec![built(&prompt("u0", "Where were we?")), built(&reply("a0", 3000)), built(&prompt("u1", "Make the group cheap."))];
         let at_frame = std::env::var_os("ACTIVITY_PUBLISH_AT_FRAME").is_some();
         let mut bench = Self { app, gpu, messages, draft, before, after: Vec::new(), clock, at_frame, ticked: false, spare, step: 1. / 60. };
@@ -449,7 +449,7 @@ impl Bench {
         self.publishing();
         let start = thread_cpu();
         let row = built(entry);
-        let draft = crate::chat::draft_of(entry);
+        let draft = crate::thread::draft_of(entry);
         let host = thread_cpu() - start;
         let mut list = self.before.clone();
         list.push(row);
@@ -463,8 +463,8 @@ impl Bench {
         let patched: std::collections::HashSet<String> = patched.iter().cloned().collect();
         self.publishing();
         let start = thread_cpu();
-        let row = crate::chat::trusting(Some(&patched), || built(entry));
-        let draft = crate::chat::draft_of(entry);
+        let row = crate::thread::trusting(Some(&patched), || built(entry));
+        let draft = crate::thread::draft_of(entry);
         let host = thread_cpu() - start;
         let mut list = self.before.clone();
         list.push(row);
@@ -477,7 +477,7 @@ impl Bench {
     fn publish_draft(&mut self, entry: &Json) -> Duration {
         self.publishing();
         let start = thread_cpu();
-        let draft = crate::chat::draft_of(entry);
+        let draft = crate::thread::draft_of(entry);
         let host = thread_cpu() - start;
         self.draft.set(draft);
         host

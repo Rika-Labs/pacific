@@ -55,22 +55,22 @@ pub(crate) fn model(id: &str) -> Model {
     }
 }
 
-pub(crate) fn chat(id: &str, model: &str) -> Chat {
+pub(crate) fn thread(id: &str, model: &str) -> Thread {
     serde_json::from_value(json!({
-        "id": id, "deviceId": "dev-1", "title": "A chat", "archived": false,
+        "id": id, "deviceId": "dev-1", "title": "A thread", "archived": false,
         "cwd": null, "branch": null, "checkoutId": null,
         "config": { "harness": "claude-code", "model": model, "reasoning": "low", "modelOptions": {}, "sandbox": "danger-full-access" },
         "lastMessagePreview": null, "lastMessageAt": null, "createdAt": "2026-11-01T00:00:00Z",
     }))
-    .expect("a chat")
+    .expect("a thread")
 }
 
-pub(crate) fn session(chat: &str, status: SessionStatus, outcome: Option<DoneStatus>) -> Session {
+pub(crate) fn session(thread: &str, status: SessionStatus, outcome: Option<DoneStatus>) -> Session {
     Session {
         last_turn_outcome: outcome.map(|status| NativeTurnOutcome { status, finished_at: Utc::now(), resumes: false }),
         terminal_activity: None,
         last_completed_turn: None,
-        chat_id: chat.into(),
+        thread_id: thread.into(),
         device_id: "dev-1".into(),
         status,
         started_at: None,
@@ -85,12 +85,12 @@ pub(crate) fn session(chat: &str, status: SessionStatus, outcome: Option<DoneSta
 #[derive(Default)]
 pub(crate) struct Host {
     pub(crate) snapshot: Mutex<AgentAccountsSnapshot>,
-    pub(crate) chats: Mutex<Vec<Chat>>,
+    pub(crate) threads: Mutex<Vec<Thread>>,
     pub(crate) sessions: Mutex<Vec<Session>>,
     pub(crate) forced: AtomicUsize,
     pub(crate) activations: AtomicUsize,
     pub(crate) delivered: Mutex<Vec<(String, String, Vec<String>, Delivery)>>,
-    pub(crate) created: Mutex<Vec<NewChat>>,
+    pub(crate) created: Mutex<Vec<NewThread>>,
     pub(crate) pending: Mutex<HashMap<String, String>>,
     pub(crate) answered: Mutex<Vec<(String, String, Vec<UserInputAnswer>)>>,
     pub(crate) sent_by: Mutex<Vec<(String, String, Json)>>,
@@ -121,50 +121,50 @@ impl AgentHost for Host {
         Box::pin(async { Ok(vec![model("opus"), model("sonnet")]) })
     }
 
-    fn chats(&self) -> Vec<Chat> {
-        lock(&self.chats).clone()
+    fn threads(&self) -> Vec<Thread> {
+        lock(&self.threads).clone()
     }
 
     fn sessions(&self) -> Vec<Session> {
         lock(&self.sessions).clone()
     }
 
-    fn set_chat_config(&self, chat: &str, config: ChatConfig) -> Result<(), String> {
-        let mut chats = lock(&self.chats);
-        let c = chats.iter_mut().find(|c| c.id == chat).ok_or("no chat")?;
+    fn set_thread_config(&self, thread: &str, config: ThreadConfig) -> Result<(), String> {
+        let mut threads = lock(&self.threads);
+        let c = threads.iter_mut().find(|c| c.id == thread).ok_or("no thread")?;
         c.config = Some(config);
         Ok(())
     }
 
-    fn status(&self, chat: &str) -> Option<SessionStatus> {
-        lock(&self.sessions).iter().find(|s| s.chat_id == chat).map(|s| s.status)
+    fn status(&self, thread: &str) -> Option<SessionStatus> {
+        lock(&self.sessions).iter().find(|s| s.thread_id == thread).map(|s| s.status)
     }
 
-    fn deliver(&self, chat: &str, text: &str, attachments: Vec<String>, how: Delivery) -> Result<String, String> {
+    fn deliver(&self, thread: &str, text: &str, attachments: Vec<String>, how: Delivery) -> Result<String, String> {
         let mut delivered = lock(&self.delivered);
-        delivered.push((chat.into(), text.into(), attachments, how));
+        delivered.push((thread.into(), text.into(), attachments, how));
         Ok(format!("m{}", delivered.len()))
     }
 
-    fn create_chat(&self, new: &NewChat) -> Result<(), String> {
-        let mut made = chat(&new.chat_id, new.config.model.as_deref().unwrap_or("opus"));
+    fn create_thread(&self, new: &NewThread) -> Result<(), String> {
+        let mut made = thread(&new.thread_id, new.config.model.as_deref().unwrap_or("opus"));
         made.config = Some(new.config.clone());
-        lock(&self.chats).push(made);
+        lock(&self.threads).push(made);
         lock(&self.created).push(new.clone());
         Ok(())
     }
 
-    fn pending_input(&self, chat: &str) -> Result<Option<String>, String> {
-        Ok(lock(&self.pending).get(chat).cloned())
+    fn pending_input(&self, thread: &str) -> Result<Option<String>, String> {
+        Ok(lock(&self.pending).get(thread).cloned())
     }
 
-    fn answer(&self, chat: &str, request: &str, answers: Vec<UserInputAnswer>) -> Result<String, String> {
-        lock(&self.answered).push((chat.into(), request.into(), answers));
+    fn answer(&self, thread: &str, request: &str, answers: Vec<UserInputAnswer>) -> Result<String, String> {
+        lock(&self.answered).push((thread.into(), request.into(), answers));
         Ok("cmd-1".into())
     }
 
-    fn mark_sent_by(&self, chat: &str, id: &str, by: Json) {
-        lock(&self.sent_by).push((chat.into(), id.into(), by));
+    fn mark_sent_by(&self, thread: &str, id: &str, by: Json) {
+        lock(&self.sent_by).push((thread.into(), id.into(), by));
     }
 
     fn default_harness(&self) -> Option<HarnessId> {
@@ -179,11 +179,11 @@ impl AgentHost for Host {
         lock(&self.pinned).clone()
     }
 
-    fn set_pin(&self, harness: HarnessId, chat: &str, account: Option<&str>) -> Result<(), String> {
+    fn set_pin(&self, harness: HarnessId, thread: &str, account: Option<&str>) -> Result<(), String> {
         let mut pins = lock(&self.pinned);
-        pins.retain(|p| !(p.harness == harness && p.chat == chat));
+        pins.retain(|p| !(p.harness == harness && p.thread == thread));
         if let Some(account) = account {
-            pins.push(Pin { chat: chat.into(), harness, account: account.into(), since: 7 });
+            pins.push(Pin { thread: thread.into(), harness, account: account.into(), since: 7 });
         }
         Ok(())
     }
@@ -252,7 +252,7 @@ impl Fixture {
             accounts: vec![account("a1", true, 0.5), account("a2", false, 0.1)],
             warnings: vec![],
         };
-        *lock(&host.chats) = vec![chat("c1", "opus")];
+        *lock(&host.threads) = vec![thread("c1", "opus")];
         let sink = Arc::new(FakeSink::default());
         agents.set_host(host.clone());
         agents.set_sink(sink.clone());
@@ -402,7 +402,7 @@ async fn agents_a_switch_happens_at_once_or_waits_when_asked() {
         .await
         .unwrap();
     assert_eq!(waiting["status"], "waiting");
-    assert_eq!(f.host.activations.load(Ordering::SeqCst), 1, "nothing more switched under a running chat");
+    assert_eq!(f.host.activations.load(Ordering::SeqCst), 1, "nothing more switched under a running thread");
     *lock(&f.host.sessions) = vec![session("c1", SessionStatus::Idle, Some(DoneStatus::Completed))];
     f.agents.observe_sessions(&f.host.sessions());
     for _ in 0..50 {
@@ -420,18 +420,18 @@ async fn agents_setting_a_model_checks_it_against_the_catalog_and_is_told_with_b
     let f = Fixture::new();
     f.grant("p", &[MODELS_SET]);
     f.grant("watcher", &[MODELS_READ]);
-    f.agents.observe_chats(&f.host.chats());
+    f.agents.observe_threads(&f.host.threads());
     f.agents.listen("watcher", Target::Service, &[("@1".into(), "model.changed".into(), json!({}))]);
     let set = f
         .op("p", json!({ "op": "set_model", "chat": "c1", "model": "sonnet", "effort": "high", "options": { "fast": "on" } }))
         .await
         .unwrap();
     assert_eq!(set["status"], "set");
-    let config = f.host.chats()[0].config.clone().unwrap();
+    let config = f.host.threads()[0].config.clone().unwrap();
     assert_eq!((config.model.as_deref(), config.reasoning), (Some("sonnet"), Some(ReasoningLevel::High)));
     assert_eq!(config.model_options["fast"], "on");
     assert_eq!((config.sandbox, config.access), (SandboxLevel::DangerFullAccess, AccessMode::default()), "the rest is kept");
-    f.agents.observe_chats(&f.host.chats());
+    f.agents.observe_threads(&f.host.threads());
     tokio::task::yield_now().await;
     let told = f.told();
     assert_eq!(told.len(), 1, "{told:?}");
@@ -449,8 +449,8 @@ async fn agents_setting_a_model_checks_it_against_the_catalog_and_is_told_with_b
     ] {
         assert_eq!(f.op("p", args.clone()).await.unwrap_err().reason, why, "{args}");
     }
-    f.host.set_chat_config("c1", ChatConfig { model: Some("opus".into()), ..config }).unwrap();
-    f.agents.observe_chats(&f.host.chats());
+    f.host.set_thread_config("c1", ThreadConfig { model: Some("opus".into()), ..config }).unwrap();
+    f.agents.observe_threads(&f.host.threads());
     tokio::task::yield_now().await;
     let told = f.told();
     assert_eq!(told.len(), 1);
@@ -552,7 +552,7 @@ async fn agents_turn_events_need_sessions_read_and_say_how_the_turn_ended() {
     assert!(told.iter().all(|t| t.0 == "p"), "no sessions.read: no turn events");
     let events: Vec<&str> = told.iter().map(|t| t.3.as_str()).collect();
     assert_eq!(events, vec!["turn.started", "chat.awaiting_input", "chat.input_answered", "turn.finished"]);
-    assert_eq!(told[3].4, json!({ "chat": "c1", "outcome": "completed" }), "no models.read: no provider field at all");
+    assert_eq!(told[3].4, json!({ "thread": "c1", "chat": "c1", "outcome": "completed" }), "no models.read: no provider field at all");
     step(SessionStatus::Working, None);
     f.agents.observe_problem("c1", "Claude usage limit reached — try again after the limit resets.");
     step(SessionStatus::Idle, Some(DoneStatus::Errored));
@@ -563,9 +563,9 @@ async fn agents_turn_events_need_sessions_read_and_say_how_the_turn_ended() {
     let finished = told.iter().find(|t| t.3 == "turn.finished").unwrap();
     assert_eq!(finished.4["outcome"], "limited");
     let hit = told.iter().find(|t| t.0 == "p" && t.3 == "limit.hit").unwrap();
-    assert_eq!(hit.4["chat"], "c1", "sessions.read: which chat");
+    assert_eq!(hit.4["chat"], "c1", "sessions.read: which thread");
     let blind_hit = told.iter().find(|t| t.0 == "blind" && t.3 == "limit.hit").unwrap();
-    assert!(blind_hit.4.get("chat").is_none(), "no sessions.read: no chat");
+    assert!(blind_hit.4.get("chat").is_none(), "no sessions.read: no thread");
     assert_eq!(blind_hit.4["provider"], "claude-code");
 }
 
@@ -728,11 +728,11 @@ async fn messages_say_which_plugin_sent_them_beside_the_transcript() {
     let sent = f.op("p", json!({ "op": "send_message", "chat": "c1", "text": "hi" })).await.unwrap();
     let marks = lock(&f.host.sent_by).clone();
     assert_eq!(marks.len(), 1);
-    let (chat, id, by) = &marks[0];
-    assert_eq!((chat.as_str(), id.as_str()), ("c1", sent["id"].as_str().unwrap()));
+    let (thread, id, by) = &marks[0];
+    assert_eq!((thread.as_str(), id.as_str()), ("c1", sent["id"].as_str().unwrap()));
     assert_eq!((by["plugin"].as_str(), by["name"].as_str(), by["kind"].as_str()), (Some("p"), Some("Plugin p"), Some("run")));
     let action = &f.agents.status("p")["actions"][0];
-    assert_eq!((action["op"].as_str(), action["chat"].as_str()), (Some("send_message"), Some("c1")));
+    assert_eq!((action["op"].as_str(), action["thread"].as_str()), (Some("send_message"), Some("c1")));
 }
 
 #[tokio::test]
@@ -740,7 +740,7 @@ async fn messages_turns_a_plugin_set_off_carry_its_by() {
     let f = Fixture::new();
     f.grant("p", &[MESSAGES_SEND]);
     f.grant("w", &["sessions.read"]);
-    let events: Vec<(String, String, Json)> = ["turn.started", "turn.finished", "chat.awaiting_input"]
+    let events: Vec<(String, String, Json)> = ["turn.started", "turn.finished", "thread.awaiting_input"]
         .iter()
         .enumerate()
         .map(|(i, e)| (format!("@{i}"), e.to_string(), json!({})))
@@ -754,7 +754,7 @@ async fn messages_turns_a_plugin_set_off_carry_its_by() {
     f.turn(SessionStatus::Idle);
     let told = f.told();
     let by: Vec<(&str, Option<&str>)> = told.iter().map(|t| (t.3.as_str(), t.4["by"]["plugin"].as_str())).collect();
-    assert_eq!(by, [("turn.started", Some("p")), ("chat.awaiting_input", Some("p")), ("turn.finished", Some("p"))]);
+    assert_eq!(by, [("turn.started", Some("p")), ("thread.awaiting_input", Some("p")), ("turn.finished", Some("p"))]);
     f.turn(SessionStatus::Working);
     f.turn(SessionStatus::Idle);
     assert!(f.told().iter().all(|t| t.4.get("by").is_none()));
@@ -813,7 +813,7 @@ async fn messages_a_send_not_set_off_by_its_own_last_starts_the_count_over() {
 }
 
 #[tokio::test]
-async fn messages_a_new_chat_is_made_and_sent_its_first_message() {
+async fn messages_a_new_thread_is_made_and_sent_its_first_message() {
     let f = Fixture::new();
     f.grant("p", &[MESSAGES_SEND]);
     let made = f
@@ -824,7 +824,7 @@ async fn messages_a_new_chat_is_made_and_sent_its_first_message() {
     let created = lock(&f.host.created).clone();
     assert_eq!(created.len(), 1);
     let new = &created[0];
-    assert_eq!(new.chat_id, id);
+    assert_eq!(new.thread_id, id);
     assert_eq!((new.project.as_deref(), new.cwd.as_deref(), new.device.as_deref()), (Some("atlas"), Some("/work"), None));
     assert_eq!(new.config.harness, HarnessId::ClaudeCode, "the default harness");
     assert_eq!((new.config.model.as_deref(), new.config.reasoning), (Some("sonnet"), Some(ReasoningLevel::High)));
@@ -884,8 +884,8 @@ impl Fixture {
     }
 }
 
-fn pin(chat: &str, account: &str) -> Json {
-    json!({ "op": "pin_account", "provider": "claude-code", "chat": chat, "account": account })
+fn pin(thread: &str, account: &str) -> Json {
+    json!({ "op": "pin_account", "provider": "claude-code", "chat": thread, "account": account })
 }
 
 #[tokio::test]
@@ -904,14 +904,14 @@ async fn pins_need_their_permissions_and_are_answered_with_them() {
 }
 
 #[tokio::test]
-async fn a_pin_runs_a_chat_on_a_saved_account_says_who_and_shows_in_pins() {
+async fn a_pin_runs_a_thread_on_a_saved_account_says_who_and_shows_in_pins() {
     let f = Fixture::new();
     f.pinning().grant("p", PIN);
     f.grant("watcher", &[ACCOUNTS_READ]);
     f.agents.observe_accounts(&f.snapshot());
     f.agents.listen("watcher", Target::Window, &[("@1".into(), "account.pinned".into(), json!({}))]);
     let done = f.op("p", pin("c1", "a2")).await.unwrap();
-    assert_eq!(done, json!({ "provider": "claude-code", "account": "a2", "chat": "c1" }));
+    assert_eq!(done, json!({ "provider": "claude-code", "account": "a2", "thread": "c1", "chat": "c1" }));
     assert_eq!(lock(&f.host.pinned).len(), 1);
     let told = f.told();
     assert_eq!(told.len(), 1, "{told:?}");
@@ -919,9 +919,9 @@ async fn a_pin_runs_a_chat_on_a_saved_account_says_who_and_shows_in_pins() {
     assert_eq!(event, "account.pinned");
     assert_eq!((data["account"].as_str(), data["from"].as_str()), (Some("a2"), None));
     assert_eq!(data["by"], json!({ "plugin": "p", "name": "Plugin p" }));
-    assert!(data.get("chat").is_none(), "a chat's id needs sessions.read: {data}");
+    assert!(data.get("chat").is_none(), "a thread's id needs sessions.read: {data}");
     let pins = f.op("p", json!({ "op": "pins" })).await.unwrap();
-    assert_eq!(pins, json!([{ "provider": "claude-code", "account": "a2", "chat": "c1", "since": 7 }]));
+    assert_eq!(pins, json!([{ "provider": "claude-code", "account": "a2", "thread": "c1", "chat": "c1", "since": 7 }]));
     f.grant("q", &[ACCOUNTS_READ]);
     assert_eq!(f.op("q", json!({ "op": "pins" })).await.unwrap(), json!([{ "provider": "claude-code", "account": "a2", "since": 7 }]));
     assert_eq!(f.agents.status("p")["actions"][0]["op"], "pin_account");
@@ -939,7 +939,7 @@ async fn a_pin_is_taken_back_with_no_account() {
     f.op("p", pin("c1", "a2")).await.unwrap();
     f.told();
     let done = f.op("p", json!({ "op": "pin_account", "provider": "claude-code", "chat": "c1" })).await.unwrap();
-    assert_eq!(done, json!({ "provider": "claude-code", "chat": "c1" }));
+    assert_eq!(done, json!({ "provider": "claude-code", "thread": "c1", "chat": "c1" }));
     assert!(lock(&f.host.pinned).is_empty());
     let told = f.told();
     assert_eq!(told.len(), 1, "{told:?}");
@@ -1027,7 +1027,7 @@ async fn pins_of_an_account_that_is_gone_are_taken_back_and_told() {
 }
 
 #[tokio::test]
-async fn the_pre_run_hook_takes_the_listeners_account_and_pins_the_chat() {
+async fn the_pre_run_hook_takes_the_listeners_account_and_pins_the_thread() {
     let f = Fixture::new();
     f.pinning().grant("p", PIN);
     f.agents.observe_accounts(&f.snapshot());
@@ -1046,7 +1046,7 @@ async fn the_pre_run_hook_takes_the_listeners_account_and_pins_the_chat() {
 }
 
 #[tokio::test]
-async fn the_pre_run_hook_gives_up_after_its_wait_and_runs_the_chat_on_the_live_login() {
+async fn the_pre_run_hook_gives_up_after_its_wait_and_runs_the_thread_on_the_live_login() {
     let f = Fixture::with(Pacing { prepare_wait: Duration::from_millis(50), ..Pacing::default() });
     f.pinning().grant("p", PIN);
     f.agents.observe_accounts(&f.snapshot());
@@ -1067,9 +1067,9 @@ async fn the_pre_run_hook_ignores_what_it_cant_use() {
     f.hook("p");
     for answer in [Err("boom".to_string()), Ok(json!({ "account": "zz" })), Ok(Json::Null), Ok(json!({ "account": 4 }))] {
         f.answer("p", answer, Duration::ZERO);
-        let chat = format!("c{}", lock(&f.sink.asked).len() + 10);
-        lock(&f.host.chats).push(super::tests::chat(&chat, "opus"));
-        assert_eq!(f.agents.preparing(HarnessId::ClaudeCode, &chat).await, None);
+        let thread = format!("c{}", lock(&f.sink.asked).len() + 10);
+        lock(&f.host.threads).push(super::tests::thread(&thread, "opus"));
+        assert_eq!(f.agents.preparing(HarnessId::ClaudeCode, &thread).await, None);
     }
     assert!(lock(&f.host.pinned).is_empty());
     let g = Fixture::new();
@@ -1088,7 +1088,7 @@ async fn the_pre_run_hook_ignores_what_it_cant_use() {
 }
 
 #[tokio::test]
-async fn a_chat_the_hook_passed_on_isnt_asked_again_but_can_still_be_pinned() {
+async fn a_thread_the_hook_passed_on_isnt_asked_again_but_can_still_be_pinned() {
     let f = Fixture::new();
     f.pinning().grant("p", PIN);
     f.agents.observe_accounts(&f.snapshot());
@@ -1096,7 +1096,7 @@ async fn a_chat_the_hook_passed_on_isnt_asked_again_but_can_still_be_pinned() {
     f.answer("p", Ok(Json::Null), Duration::ZERO);
     assert_eq!(f.agents.preparing(HarnessId::ClaudeCode, "c1").await, None);
     assert_eq!(f.agents.preparing(HarnessId::ClaudeCode, "c1").await, None);
-    assert_eq!(lock(&f.sink.asked).len(), 1, "once per chat");
+    assert_eq!(lock(&f.sink.asked).len(), 1, "once per thread");
     f.op("p", pin("c1", "a2")).await.unwrap();
 }
 
@@ -1115,11 +1115,11 @@ async fn the_first_listener_with_an_account_wins() {
 }
 
 #[tokio::test]
-async fn the_pre_run_hook_is_asked_one_chat_at_a_time_so_each_answer_sees_the_last_pin() {
+async fn the_pre_run_hook_is_asked_one_thread_at_a_time_so_each_answer_sees_the_last_pin() {
     let f = Fixture::new();
     f.pinning().grant("p", PIN);
     f.agents.observe_accounts(&f.snapshot());
-    lock(&f.host.chats).push(super::tests::chat("c2", "opus"));
+    lock(&f.host.threads).push(super::tests::thread("c2", "opus"));
     f.hook("p");
     f.answer("p", Ok(json!({ "account": "a2" })), Duration::from_millis(40));
     let (a, b) = tokio::join!(

@@ -1,7 +1,7 @@
 # Native macOS resource follow-up
 
 For the subsequent v0.2.39 native scrolling crash, stuck-send recovery and
-populated-chat measurements, see the [stability follow-up](performance-macos-stability.md).
+populated-thread measurements, see the [stability follow-up](performance-macos-stability.md).
 The measurements below predate those regressions and do not establish stability
 for consecutive native composer sends.
 
@@ -74,10 +74,10 @@ runs and runs with diagnostic sampling are excluded.
 
 | Native metric | Earlier PR head | Updated, two runs |
 | --- | ---: | ---: |
-| Empty-chat UI CPU | 1.25% | 0.59–0.61% |
+| Empty-thread UI CPU | 1.25% | 0.59–0.61% |
 | Streaming UI CPU | 15.16% | 12.48–13.31% |
 | Streaming UI + engine CPU | 16.06% | 13.26–14.09% |
-| Empty-chat peak UI physical footprint | 306.38 MiB | 302.11–303.50 MiB |
+| Empty-thread peak UI physical footprint | 306.38 MiB | 302.11–303.50 MiB |
 | Streaming peak UI physical footprint | 328.84 MiB | 323.11–325.99 MiB |
 
 Mean streaming UI CPU is 12.90%, about 15% below the earlier PR head in this

@@ -3,13 +3,13 @@ local ds = require("@ds")
 ds.setup()
 local Markdown = require("@ds/markdown")
 local Lightbox = require("@ds/lightbox")
-local ReplyImages = require("@app/screens/chat/reply_images")
+local ReplyImages = require("@app/screens/thread/reply_images")
 
 local reads = ui.state("test_reply_reads", "")
 local generation = ui.state("test_reply_generation", 1)
 
 local pictures = ReplyImages.for_session(function(): any
-	return { id = "chat-1", cwd = "/work" }
+	return { id = "thread-1", cwd = "/work" }
 end, function(_target: any, path: string): any
 	reads:set(reads:peek() .. path .. "\n")
 	local rel = string.match(path, "^/work/(.*)$")
@@ -20,7 +20,7 @@ end, function(_target: any, path: string): any
 			elseif rel and string.sub(rel, 1, 7) == "assets/" then
 				ok({ src = rel })
 			else
-				err("No such file in the chat's folder")
+				err("No such file in the thread's folder")
 			end
 		end,
 	}

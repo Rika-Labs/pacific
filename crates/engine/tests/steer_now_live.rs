@@ -7,9 +7,9 @@ use pacific_engine::{EngineCore, HarnessRegistry};
 use pacific_harness::{
     AcpHarness, ClaudeHarness, CodexHarness, CursorHarness, Harness, OpencodeHarness,
 };
-use pacific_proto::{ChatConfig, RunRequest, SandboxLevel, SessionStatus};
+use pacific_proto::{ThreadConfig, RunRequest, SandboxLevel, SessionStatus};
 
-const CHAT: &str = "steer-now";
+const THREAD: &str = "steer-now";
 
 fn harness(name: &str) -> Arc<dyn Harness> {
     match name {
@@ -85,15 +85,15 @@ async fn steer_now_interrupts_a_streaming_answer() {
         EngineCore::assemble(&dir.path().join("engine"), Arc::new(registry), id, None).unwrap();
     let cwd = dir.path().to_str().unwrap().to_owned();
     core.workspace
-        .create_space(CHAT, &core.device_id, &cwd, None, false)
+        .create_space(THREAD, &core.device_id, &cwd, None, false)
         .unwrap();
     core.workspace
-        .create_chat(CHAT, Some(CHAT), None, None, None)
+        .create_thread(THREAD, Some(THREAD), None, None, None)
         .unwrap();
     core.workspace
-        .set_chat_config(
-            CHAT,
-            &ChatConfig {
+        .set_thread_config(
+            THREAD,
+            &ThreadConfig {
                 harness: id,
                 model: model.clone(),
                 reasoning: None,
@@ -108,13 +108,13 @@ async fn steer_now_interrupts_a_streaming_answer() {
         .unwrap();
     let entries = || {
         core.doc_host
-            .open(CHAT)
+            .open(THREAD)
             .unwrap()
             .doc()
             .read_entries()
             .unwrap()
     };
-    let status = || core.sessions.session_status(CHAT).map(|s| s.status);
+    let status = || core.sessions.session_status(THREAD).map(|s| s.status);
     let assistant_text = |es: &[SessionMessageEntry]| {
         es.iter()
             .filter(|e| e.role == MessageRole::Assistant)
@@ -125,7 +125,7 @@ async fn steer_now_interrupts_a_streaming_answer() {
 
     core.doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Run {
                 message_id: "story".into(),
                 request: RunRequest {
@@ -179,7 +179,7 @@ async fn steer_now_interrupts_a_streaming_answer() {
             .map(|i| {
                 core.doc_host
                     .queue_message(
-                        CHAT,
+                        THREAD,
                         &if i == 0 {
                             format!("Please pause the story here. Just reply with the word PINEAPPLE{i}.")
                         } else {
@@ -192,7 +192,7 @@ async fn steer_now_interrupts_a_streaming_answer() {
             .collect();
         for row in rows {
             tokio::time::sleep(gap).await;
-            assert!(core.doc_host.steer_queued_now(CHAT, &row).await.unwrap());
+            assert!(core.doc_host.steer_queued_now(THREAD, &row).await.unwrap());
         }
     }
     for i in (0..bursts).filter(|_| std::env::var("PACIFIC_TEST_CLICK_GAP_MS").is_err()) {
@@ -200,7 +200,7 @@ async fn steer_now_interrupts_a_streaming_answer() {
         let row = core
             .doc_host
             .queue_message(
-                CHAT,
+                THREAD,
                 &if i == 0 {
                     format!("Please pause the story here. Just reply with the word {word}.")
                 } else {
@@ -209,7 +209,7 @@ async fn steer_now_interrupts_a_streaming_answer() {
                 vec![],
             )
             .unwrap();
-        assert!(core.doc_host.steer_queued_now(CHAT, &row).await.unwrap());
+        assert!(core.doc_host.steer_queued_now(THREAD, &row).await.unwrap());
     }
     let last_word = format!("PINEAPPLE{}", bursts - 1);
     let mut answered_at = None;

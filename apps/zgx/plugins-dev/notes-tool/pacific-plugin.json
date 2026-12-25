@@ -2,7 +2,7 @@
   "id": "notes-tool",
   "name": "Notes tool",
   "version": "1.0.0",
-  "description": "Gives your agents two small tools: counting words, and the chat you have open.",
+  "description": "Gives your agents two small tools: counting words, and the thread you have open.",
   "entry": "init.luau",
   "permissions": ["tools", "sessions.read"],
   "tools": [
@@ -12,8 +12,8 @@
       "input": { "type": "object", "properties": { "text": { "type": "string", "description": "The text to count." } }, "required": ["text"] }
     },
     {
-      "name": "open_chat",
-      "description": "Which chat the person has open in Pacific right now (its title), or none.",
+      "name": "open_thread",
+      "description": "Which thread the person has open in Pacific right now (its title), or none.",
       "input": { "type": "object", "properties": {} }
     }
   ]

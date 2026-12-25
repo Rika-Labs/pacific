@@ -55,8 +55,14 @@ fun SearchScreen(model: AppModel, onBack: () -> Unit, onOpen: (String) -> Unit) 
     )
     val results = remember(query, workspace) {
         val q = query.trim()
-        if (q.isEmpty()) workspace?.front?.recent.orEmpty() else client?.search(q, 60u)?.map { it.session }.orEmpty()
+        if (q.isEmpty()) {
+            workspace?.front?.let { it.spaces + it.recent }.orEmpty()
+        } else {
+            client?.search(q, 60u)?.map { it.session }.orEmpty()
+        }
     }
+    val spaceResults = remember(results) { results.filter { it.isSpace } }
+    val threadResults = remember(results) { results.filter { !it.isSpace } }
     LazyColumn(
         Modifier.fillMaxSize().imePadding(),
         contentPadding = PaddingValues(bottom = 32.dp),
@@ -71,7 +77,7 @@ fun SearchScreen(model: AppModel, onBack: () -> Unit, onOpen: (String) -> Unit) 
                         ZIcon(ZIcons.Search, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.width(12.dp))
                         Box(Modifier.weight(1f)) {
-                            if (query.isEmpty()) Text("Sessions, projects, branches", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+                            if (query.isEmpty()) Text("Threads, spaces, projects", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
                             BasicTextField(
                                 query,
                                 { query = it },
@@ -85,23 +91,40 @@ fun SearchScreen(model: AppModel, onBack: () -> Unit, onOpen: (String) -> Unit) 
                 }
             }
         }
-        item {
-            Text(
-                if (query.isBlank()) "Recent" else "${results.size} results",
-                style = MaterialTheme.typography.titleSmallEmphasized,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(start = 28.dp, top = 8.dp, bottom = 6.dp),
-            )
+        if (spaceResults.isNotEmpty()) {
+            item("h-spaces") {
+                Text(
+                    "Spaces",
+                    style = MaterialTheme.typography.titleSmallEmphasized,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 24.dp, top = 8.dp, bottom = 4.dp),
+                )
+            }
+            itemsIndexed(spaceResults, key = { _, r -> "sp/${r.id}" }) { i, row ->
+                Box(Modifier.padding(horizontal = 12.dp)) {
+                    SessionItem(row, i, spaceResults.size, actions)
+                }
+            }
         }
-        itemsIndexed(results, key = { _, r -> r.id }) { i, row ->
-            Box(Modifier.padding(horizontal = 16.dp)) {
-                SessionItem(row, i, results.size, actions)
+        if (threadResults.isNotEmpty()) {
+            item("h-threads") {
+                Text(
+                    if (query.isBlank()) "Threads" else "Threads (${threadResults.size})",
+                    style = MaterialTheme.typography.titleSmallEmphasized,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 24.dp, top = 12.dp, bottom = 4.dp),
+                )
+            }
+            itemsIndexed(threadResults, key = { _, r -> "th/${r.id}" }) { i, row ->
+                Box(Modifier.padding(horizontal = 12.dp)) {
+                    SessionItem(row, i, threadResults.size, actions)
+                }
             }
         }
     }
-    newSection?.let { chatId ->
+    newSection?.let { threadId ->
         TextPromptDialog("New section", "", "Create", ZIcons.Folder, onDismiss = { newSection = null }) { name ->
-            model.createSection(name)?.let { id -> model.move(chatId, id) }
+            model.createSection(name)?.let { id -> model.move(threadId, id) }
         }
     }
 }

@@ -4,6 +4,7 @@ import UIKit
 
 final class AppModel {
     struct FrontPage: Equatable {
+        var spaces: [SessionRowVM] = []
         var folders: [FolderRowVM] = []
         var sessions: [SessionRowVM] = []
         var sectionSessions: [String: [SessionRowVM]] = [:]
@@ -58,7 +59,7 @@ final class AppModel {
         observers.values.forEach { $0() }
     }
 
-    var openChatIds = Set<String>()
+    var openThreadIds = Set<String>()
     private var lastSweep: Date?
     private var sweptArchived: Set<String>?
 
@@ -369,10 +370,10 @@ final class AppModel {
         return Token { [weak self] in self?.workspaceObservers[id] = nil }
     }
 
-    func observeSession(_ chatId: String, _ handler: @escaping () -> Void) -> AnyObject {
+    func observeSession(_ threadId: String, _ handler: @escaping () -> Void) -> AnyObject {
         let id = UUID()
-        sessionObservers[chatId, default: [:]][id] = handler
-        return Token { [weak self] in self?.sessionObservers[chatId]?[id] = nil }
+        sessionObservers[threadId, default: [:]][id] = handler
+        return Token { [weak self] in self?.sessionObservers[threadId]?[id] = nil }
     }
 
     fileprivate final class Token {
@@ -385,8 +386,8 @@ final class AppModel {
         switch event {
         case .workspaceChanged:
             scheduleRefresh()
-        case let .sessionChanged(chatId, _), let .composerChanged(chatId, _):
-            sessionObservers[chatId]?.values.forEach { $0() }
+        case let .sessionChanged(threadId, _), let .composerChanged(threadId, _):
+            sessionObservers[threadId]?.values.forEach { $0() }
         case let .connectivityChanged(c):
             connectivity = c
             observers.values.forEach { $0() }
@@ -418,6 +419,7 @@ final class AppModel {
             return Self.vm(r)
         }
         var page = FrontPage()
+        page.spaces = ws.front.spaces.map(vm)
         let pinned = ws.front.pinned.map(vm)
         if !pinned.isEmpty {
             page.folders.append(FolderRowVM(id: "pinned", name: "Pinned", count: pinned.count, symbol: "pin"))
@@ -437,7 +439,7 @@ final class AppModel {
         let archivedVMs = ws.archived.map(vm)
         var counts = LiveCounts()
         var seen = Set<String>()
-        for row in page.sessions + page.sectionSessions.values.flatMap({ $0 }) where seen.insert(row.id).inserted {
+        for row in page.spaces + page.sessions + page.sectionSessions.values.flatMap({ $0 }) where seen.insert(row.id).inserted {
             if row.status == .working { counts.working += 1 }
             if row.status == .awaiting { counts.awaiting += 1 }
         }
@@ -447,7 +449,7 @@ final class AppModel {
         let changed = rowsChanged || page != frontPage || archivedVMs != archived || counts != live || hosts != lastHosts
         lastHosts = hosts
         live = counts
-        if !freshSideChats.isEmpty { sweepFreshSideChats() }
+        if !freshSideThreads.isEmpty { sweepFreshSideThreads() }
         frontPage = page
         archived = archivedVMs
         if changed { observers.values.forEach { $0() } }
@@ -482,8 +484,8 @@ final class AppModel {
         var seen = Set<String>()
         for vm in active where seen.insert(vm.id).inserted {
             let idleSince = max(vm.lastActivity, back[vm.id].map { Date(timeIntervalSince1970: $0) } ?? .distantPast)
-            if ActivityList.archivesWhenIdle(vm, open: openChatIds.contains(vm.id)), idleSince < cutoff {
-                attempt("auto-archive") { try client?.archiveSession(chatId: vm.id) }
+            if ActivityList.archivesWhenIdle(vm, open: openThreadIds.contains(vm.id)), idleSince < cutoff {
+                attempt("auto-archive") { try client?.archiveSession(threadId: vm.id) }
             }
         }
     }
@@ -513,7 +515,7 @@ final class AppModel {
         return groups
     }
 
-    static func status(_ i: ChatIndicator) -> SessionRowVM.Status {
+    static func status(_ i: ThreadIndicator) -> SessionRowVM.Status {
         switch i {
         case .working, .waiting: .working
         case .awaitingInput: .awaiting
@@ -551,16 +553,21 @@ final class AppModel {
             waitingMore: max(0, r.waitingOn.count - 1),
             sleepUntil: r.sleepUntilMs.map { Date(timeIntervalSince1970: TimeInterval($0) / 1000) },
             wokeAt: r.wokeAtMs.map { Date(timeIntervalSince1970: TimeInterval($0) / 1000) },
-            lastActivity: Date(timeIntervalSince1970: TimeInterval(r.lastActivityMs) / 1000)
+            lastActivity: Date(timeIntervalSince1970: TimeInterval(r.lastActivityMs) / 1000),
+            isSpace: r.isSpace,
+            goal: r.goal,
+            coordinatorId: r.coordinatorId,
+            spaceThreadCount: Int(r.spaceThreadCount),
+            preview: r.preview
         )
     }
 
     func session(_ id: String) -> SessionRowVM? {
-        rows[id].map(Self.vm) ?? client?.sessionRow(chatId: id).map(Self.vm)
+        rows[id].map(Self.vm) ?? client?.sessionRow(threadId: id).map(Self.vm)
     }
 
     func row(_ id: String) -> SessionRow? {
-        rows[id] ?? client?.sessionRow(chatId: id)
+        rows[id] ?? client?.sessionRow(threadId: id)
     }
 
     func sessions(inFolder id: String) -> [SessionRowVM] {
@@ -579,31 +586,31 @@ final class AppModel {
     }
 
     func setPinned(_ id: String, _ pinned: Bool) {
-        attempt("pin") { pinned ? try client?.pinSession(chatId: id) : try client?.unpinSession(chatId: id) }
+        attempt("pin") { pinned ? try client?.pinSession(threadId: id) : try client?.unpinSession(threadId: id) }
     }
 
     func archive(_ id: String) {
-        attempt("archive") { try client?.archiveSession(chatId: id) }
+        attempt("archive") { try client?.archiveSession(threadId: id) }
         let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
         Toast.show("Archived", action: "Undo", in: window) { [weak self] in self?.unarchive(id) }
     }
-    func unarchive(_ id: String) { attempt("unarchive") { try client?.unarchiveSession(chatId: id) } }
+    func unarchive(_ id: String) { attempt("unarchive") { try client?.unarchiveSession(threadId: id) } }
 
     func sleep(_ id: String, until: Date) {
         do {
-            try client?.sleepSession(chatId: id, untilMs: Int64((until.timeIntervalSince1970 * 1000).rounded()))
+            try client?.sleepSession(threadId: id, untilMs: Int64((until.timeIntervalSince1970 * 1000).rounded()))
         } catch {
             NSLog("sleep failed: \(error)")
-            Self.toast("Couldn't put this chat to sleep")
+            Self.toast("Couldn't put this thread to sleep")
         }
     }
 
     func wake(_ id: String) {
         do {
-            try client?.sleepSession(chatId: id, untilMs: nil)
+            try client?.sleepSession(threadId: id, untilMs: nil)
         } catch {
             NSLog("wake failed: \(error)")
-            Self.toast("Couldn't wake this chat")
+            Self.toast("Couldn't wake this thread")
         }
     }
 
@@ -611,7 +618,7 @@ final class AppModel {
         guard let client else { return }
         Task { @MainActor in
             do {
-                _ = try await client.stopWaiting(chatId: id)
+                _ = try await client.stopWaiting(threadId: id)
             } catch {
                 NSLog("stop waiting failed: \(error)")
                 Self.toast("Couldn't stop waiting")
@@ -623,79 +630,83 @@ final class AppModel {
         let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
         Toast.show(text, in: window)
     }
-    func delete(_ id: String) { attempt("delete") { try client?.deleteSession(chatId: id) } }
-    func move(_ id: String, toSection section: String?) { attempt("assign") { try client?.assignSection(chatId: id, sectionId: section) } }
+    func delete(_ id: String) { attempt("delete") { try client?.deleteSession(threadId: id) } }
+    func move(_ id: String, toSection section: String?) { attempt("assign") { try client?.assignSection(threadId: id, sectionId: section) } }
     func movePin(_ id: String, after: String?, before: String?) {
-        attempt("move pin") { try client?.movePin(chatId: id, after: after, before: before) }
+        attempt("move pin") { try client?.movePin(threadId: id, after: after, before: before) }
     }
     func pin(_ id: String, after: String?, before: String?) {
-        attempt("pin") { try client?.pinSessionAt(chatId: id, after: after, before: before) }
+        attempt("pin") { try client?.pinSessionAt(threadId: id, after: after, before: before) }
     }
     func place(_ id: String, inSection section: String, after: String?, before: String?) {
-        attempt("assign") { try client?.placeSession(chatId: id, sectionId: section, after: after, before: before) }
+        attempt("assign") { try client?.placeSession(threadId: id, sectionId: section, after: after, before: before) }
     }
     func renameSection(_ id: String, _ name: String) { attempt("rename section") { try client?.renameSection(sectionId: id, name: name) } }
     func deleteSection(_ id: String) { attempt("delete section") { try client?.deleteSection(sectionId: id) } }
     func createSection(_ name: String) { attempt("section") { _ = try client?.createSection(name: name) } }
-    func rename(_ id: String, _ title: String) { attempt("rename") { try client?.renameSession(chatId: id, title: title) } }
-    func markSeen(_ id: String) { attempt("seen") { try client?.markSeen(chatId: id) } }
+    func rename(_ id: String, _ title: String) { attempt("rename") { try client?.renameSession(threadId: id, title: title) } }
+    func markSeen(_ id: String) { attempt("seen") { try client?.markSeen(threadId: id) } }
 
-    func sessionSource(_ chatId: String) -> SessionSource? {
+    func sessionSource(_ threadId: String) -> SessionSource? {
         guard let client else { return nil }
         do {
-            let handle = try client.openSession(chatId: chatId)
-            return CoreSessionSource(app: self, client: client, handle: handle, chatId: chatId)
+            let handle = try client.openSession(threadId: threadId)
+            return CoreSessionSource(app: self, client: client, handle: handle, threadId: threadId)
         } catch {
             NSLog("open session failed: \(error)")
             return nil
         }
     }
 
-    func sideChats(of chatId: String) -> [SessionRowVM] {
-        (client?.childSessions(parentId: chatId) ?? []).filter { !$0.archived && !$0.delegated }.map(Self.vm)
+    func sideThreads(of threadId: String) -> [SessionRowVM] {
+        (client?.childSessions(parentId: threadId) ?? []).filter { !$0.archived && !$0.delegated }.map(Self.vm)
     }
 
-    func sessionSubagents(_ chatId: String) -> [SubagentRow] {
-        guard let client, !chatId.contains("--sub--") else { return [] }
-        return (client.session(chatId: chatId) ?? (try? client.openSession(chatId: chatId)))?.subagents() ?? []
+    func spaceThreads(of spaceId: String) -> [SessionRowVM] {
+        (client?.spaceThreads(spaceId: spaceId) ?? []).filter { !$0.archived }.map(Self.vm)
     }
 
-    private(set) var freshSideChats = Set(UserDefaults.standard.stringArray(forKey: "freshSideChats") ?? []) {
-        didSet { UserDefaults.standard.set(Array(freshSideChats), forKey: "freshSideChats") }
+    func sessionSubagents(_ threadId: String) -> [SubagentRow] {
+        guard let client, !threadId.contains("--sub--") else { return [] }
+        return (client.session(threadId: threadId) ?? (try? client.openSession(threadId: threadId)))?.subagents() ?? []
     }
 
-    func forgetFreshSideChat(_ id: String) {
-        freshSideChats.remove(id)
+    private(set) var freshSideThreads = Set(UserDefaults.standard.stringArray(forKey: "freshSideChats") ?? []) {
+        didSet { UserDefaults.standard.set(Array(freshSideThreads), forKey: "freshSideChats") }
     }
 
-    private func sweepFreshSideChats() {
+    func forgetFreshSideThread(_ id: String) {
+        freshSideThreads.remove(id)
+    }
+
+    private func sweepFreshSideThreads() {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
-        for id in freshSideChats {
-            guard let row = rows[id] ?? client?.sessionRow(chatId: id) else { continue }
+        for id in freshSideThreads {
+            guard let row = rows[id] ?? client?.sessionRow(threadId: id) else { continue }
             if row.preview != nil {
-                freshSideChats.remove(id)
+                freshSideThreads.remove(id)
             } else if SessionViewController.live(id) == nil, now - row.createdAtMs > 60_000 {
-                freshSideChats.remove(id)
+                freshSideThreads.remove(id)
                 delete(id)
             }
         }
     }
 
-    func createSideChat(parentId: String) -> String? {
+    func createSideThread(parentId: String) -> String? {
         do {
-            let id = try client?.createSideChat(parentId: parentId)
-            if let id { freshSideChats.insert(id) }
+            let id = try client?.createSideThread(parentId: parentId)
+            if let id { freshSideThreads.insert(id) }
             refreshWorkspace()
             return id
         } catch {
-            NSLog("side chat failed: \(error)")
+            NSLog("side thread failed: \(error)")
             return nil
         }
     }
 
-    func forkSideChat(sourceId: String) async throws -> String {
+    func forkSideThread(sourceId: String) async throws -> String {
         guard let client else { throw CoreError.Closed }
-        let id = try await client.forkSideChat(sourceId: sourceId)
+        let id = try await client.forkSideThread(sourceId: sourceId)
         await MainActor.run { refreshWorkspace() }
         return id
     }
@@ -750,7 +761,7 @@ final class AppModel {
         return out
     }
 
-    private var unsentCloudChat: (key: String, chatId: String)?
+    private var unsentCloudThread: (key: String, threadId: String)?
 
     static let cloudHarnesses = [
         "claude-code", "codex", "cursor", "devin", "grok", "hermes", "fx", "pi", "opencode", "antigravity", "muse",
@@ -792,7 +803,7 @@ final class AppModel {
 
     func searchFiles(deviceId: String, spaceId: String, query: String) async -> [FileMatch] {
         guard let client else { return [] }
-        return (try? await client.searchFiles(deviceId: deviceId, chatId: nil, spaceId: spaceId, query: query)) ?? []
+        return (try? await client.searchFiles(deviceId: deviceId, threadId: nil, spaceId: spaceId, query: query)) ?? []
     }
 
     func refs(projectId: String) async -> [String] {
@@ -804,21 +815,21 @@ final class AppModel {
     @MainActor
     func createCloudSession(draft: NewSessionDraft, text: String, images: [StagedImage]) async throws -> String {
         guard let client, let spaceId = draft.projectId else { throw CoreError.Closed }
-        let config = ChatConfig(harness: draft.harness, model: draft.model, reasoning: draft.effort, modelOptions: [:], sandbox: .workspaceWrite)
-        let chatId: String
+        let config = ThreadConfig(harness: draft.harness, model: draft.model, reasoning: draft.effort, modelOptions: [:], sandbox: .workspaceWrite)
+        let threadId: String
         let key = "\(spaceId)|\(draft.branch ?? "")|\(draft.harness)|\(draft.model ?? "")"
-        if let unsent = unsentCloudChat, unsent.key == key, client.sessionRow(chatId: unsent.chatId) != nil {
-            chatId = unsent.chatId
+        if let unsent = unsentCloudThread, unsent.key == key, client.sessionRow(threadId: unsent.threadId) != nil {
+            threadId = unsent.threadId
         } else {
-            chatId = try await client.createCloudSession(spaceId: spaceId, config: config, branch: draft.branch, title: nil)
-            unsentCloudChat = (key, chatId)
+            threadId = try await client.createCloudSession(spaceId: spaceId, config: config, branch: draft.branch, title: nil)
+            unsentCloudThread = (key, threadId)
         }
-        let handle = try client.openSession(chatId: chatId)
+        let handle = try client.openSession(threadId: threadId)
         _ = try handle.send(request: SendRequest(text: text, attachments: images.map(\.outgoing), worktree: nil, busy: .queue))
-        unsentCloudChat = nil
+        unsentCloudThread = nil
         noteDeliveryActivity()
         refreshWorkspace()
-        return chatId
+        return threadId
     }
 
     func cloudBranches(repo: String) async -> [String] {
@@ -840,17 +851,47 @@ final class AppModel {
         } else {
             return nil
         }
-        let config = ChatConfig(harness: draft.harness, model: draft.model, reasoning: draft.effort, modelOptions: [:], sandbox: .workspaceWrite)
+        let config = ThreadConfig(harness: draft.harness, model: draft.model, reasoning: draft.effort, modelOptions: [:], sandbox: .workspaceWrite)
         do {
             let worktree = Self.worktreeSpec(draft: draft, project: rawProjects.first { $0.id == draft.projectId })
-            let chatId = try client.createSession(newSession: NewSession(target: target, config: config, branch: worktree == nil ? draft.branch : nil, cwd: nil, title: nil))
-            let handle = try client.openSession(chatId: chatId)
+            let threadId = try client.createSession(newSession: NewSession(target: target, config: config, branch: worktree == nil ? draft.branch : nil, cwd: nil, title: nil))
+            let handle = try client.openSession(threadId: threadId)
             _ = try handle.send(request: SendRequest(text: text, attachments: images.map(\.outgoing), worktree: worktree, busy: .queue))
             noteDeliveryActivity()
             refreshWorkspace()
-            return chatId
+            return threadId
         } catch {
             NSLog("create session failed: \(error)")
+            return nil
+        }
+    }
+
+    func createSpace(
+        name: String,
+        goal: String?,
+        projectId: String?,
+        hostId: String?,
+        harness: String,
+        model: String?,
+        effort: String?
+    ) -> String? {
+        guard let client else { return nil }
+        let target: SessionTarget
+        if let p = projectId {
+            target = .project(spaceId: p)
+        } else if let h = hostId {
+            target = .projectless(deviceId: h)
+        } else {
+            return nil
+        }
+        let config = ThreadConfig(harness: harness, model: model, reasoning: effort, modelOptions: [:], sandbox: .workspaceWrite)
+        do {
+            let id = try client.createSpace(newSpace: NewSpace(target: target, title: name, goal: goal, config: config))
+            noteDeliveryActivity()
+            refreshWorkspace()
+            return id
+        } catch {
+            NSLog("create space failed: \(error)")
             return nil
         }
     }

@@ -10,7 +10,7 @@ row of the composer's device menu, after the devices holding the project: offere
 is on, for any project whose GitHub repository (the folder's `origin`) the Pacific GitHub App
 reaches. Picked, the composer drops the checkout menu (the machine clones the picked branch
 fresh), and the model menu offers only the agents Cloud has an active account for. A session started there runs in its own sandbox — which clones the repository, sleeps
-when the session is idle and wakes when the chat is sent to — instead of on the computer the
+when the session is idle and wakes when the thread is sent to — instead of on the computer the
 project lives on, which may then be offline. Cloud has its own providers: a provider works there
 only once an account has been connected *for Cloud* (Settings → Providers, with Cloud picked in
 the device switcher). Cloud is listed there as one entry, never its session machines; no other
@@ -24,7 +24,7 @@ device list shows it.
   Each session sandbox clones its project's repository from the branch picked in the composer;
   agents get the user's own GitHub token, narrowed to that repository, for `git push` and
   `gh pr create`, so pushes and pull requests are the user's (see "GitHub").
-- Side chats an agent spawns (`parentChatId`) run in their parent session's sandbox: they work
+- Side threads an agent spawns (`parentChatId`) run in their parent session's sandbox: they work
   on the same files.
 - Opt-in. Nothing is provisioned, and no credential leaves a device, until the user enables
   Cloud in Settings → Cloud. Local login stays the default everywhere.
@@ -45,7 +45,7 @@ session engine ┘  runner JWT   Worker │    secret KEK (rotatable), daily can
 
 Each **session device** is an ordinary Pacific engine (`pacific headless`) running as a systemd
 service inside one sandbox ([Boat](https://docs.boat.dev) today). It hosts its own DeviceRoom
-and its chat, so transcripts, diffs, terminals, file browsing and side chats work unchanged. We
+and its thread, so transcripts, diffs, terminals, file browsing and side threads work unchanged. We
 do not use Boat's integrated agents (`POST /prompt`): they would bypass the session doc, the
 command plane and every existing UI surface. Every sandbox is created `noEnv: true` (nothing of
 Pacific's Boat account reaches it).
@@ -59,7 +59,7 @@ Pacific's Boat account reaches it).
 
 Projects stay where they are: a space on the computer whose folder it is, whose owner stamps
 `githubRepo` (`owner/name` of the folder's `origin`) next to `gitDetected`, so every device can
-offer Cloud without asking that computer. A Cloud session's chat row is `{spaceId: <the
+offer Cloud without asking that computer. A Cloud session's thread row is `{spaceId: <the
 project>, deviceId: <session device>, cwd: /home/user/{repo}}`. Device lists hide session
 devices. Catalog requests aimed at a Cloud device (`ListHarnesses`, `ListModels`; the picker
 aims at the logical device while Cloud is picked) are answered by the asking engine from its own
@@ -67,28 +67,28 @@ catalog restricted to Codex + Claude Code, so opening a composer never wakes a s
 
 ### Session lifecycle
 
-1. **Create.** When a chat is created with Cloud picked (`createChat {cloud: true}`), the
+1. **Create.** When a thread is created with Cloud picked (`createChat {cloud: true}`), the
    creating engine looks the project's `githubRepo` up in the repositories Cloud reaches and
-   calls `POST /cloud/{org}/sessions {chatId, spaceId, repo, branch?}` (idempotent per chat),
+   calls `POST /cloud/{org}/sessions {chatId, spaceId, repo, branch?}` (idempotent per thread),
    which mints the session device id, claims its device room for the user and starts the
-   ProvisionWorkflow; the chat row is written with that device as host and the machine's
-   checkout as cwd. The first send queues in the chat doc as usual and is executed once the
+   ProvisionWorkflow; the thread row is written with that device as host and the machine's
+   checkout as cwd. The first send queues in the thread doc as usual and is executed once the
    engine is up.
 2. **Provision.** Sandbox created with the enrollment and the project
    (`PACIFIC_CLOUD_ACCOUNT`, `PACIFIC_CLOUD_CHAT`, `PACIFIC_CLOUD_REPO`, `PACIFIC_CLOUD_PATH`,
    `PACIFIC_CLOUD_BRANCH`) in its per-sandbox env; the engine installs, enrolls, clones the
    repository with its GitHub grant (public repositories need none) and only then drains the
-   chat's commands. With `CLOUD_TEMPLATE` set, sandboxes start from that named snapshot (engine
+   thread's commands. With `CLOUD_TEMPLATE` set, sandboxes start from that named snapshot (engine
    pre-installed, no identity) instead of installing.
 3. **Sleep.** After `CLOUD_IDLE_MINUTES` without activity (no turn running, no one doing anything on it)
-   the session's sandbox is stopped. Archiving a chat lets it sleep.
-4. **Wake.** A send to the chat nudges its host device; a nudge to a sleeping session device
+   the session's sandbox is stopped. Archiving a thread lets it sleep.
+4. **Wake.** A send to the thread nudges its host device; a nudge to a sleeping session device
    wakes it, and the queued command runs once the engine reconnects. A send also recovers a
    session in `error` that still has a sandbox, unless the failure is one a retry can't fix
-   ("Machine sizes"). Merely viewing a sleeping chat (or its sidebar row) does not wake it:
+   ("Machine sizes"). Merely viewing a sleeping thread (or its sidebar row) does not wake it:
    client dials to a sleeping session device get the ordinary offline answer, and the UI offers
    an explicit Wake for files, terminals and diffs.
-5. **Delete.** Deleting the chat (or Cloud) runs the DeleteWorkflow: revoke the
+5. **Delete.** Deleting the thread (or Cloud) runs the DeleteWorkflow: revoke the
    session device, stop, capture final usage, delete the sandbox. The transcript stays.
 
 At most `CLOUD_MAX_AWAKE` (default 5) sessions per user are awake at once; waking another puts
@@ -137,13 +137,13 @@ The sandbox runs full-access agents on arbitrary repository code, so anything th
 session's **reach**, which only the person sets:
 
 - **`devices`** (the default). Like any of the person's devices, it reaches their other
-  devices and every one of their chats: a Cloud chat's agent lists and messages chats on the
-  laptop, starts chats there, and runs commands on any online device (`run_command`), as an
+  devices and every one of their threads: a Cloud thread's agent lists and messages threads on the
+  laptop, starts threads there, and runs commands on any online device (`run_command`), as an
   agent on the laptop can. Through a client link to one of their computers that is that
   computer's whole remote interface, so a compromised session can act as the person while
   one of their computers is online.
 - **`isolated`**. Its own machine, and the delegates it starts (below): it sees no other
-  chat, touches none, and reaches no other device's room.
+  thread, touches none, and reaches no other device's room.
 
 The account's default is `PUT /cloud/{org}/reach {reach}` (Settings → Cloud); a session takes
 it at creation unless the composer picks one (`POST /cloud/{org}/sessions {…, reach}`), and
@@ -152,7 +152,7 @@ place menu). A delegate always takes its parent's reach, whatever it asks. Runne
 refused on all three (no `/cloud/*` but delegation; `CloudAccount` refuses any machine
 caller too), and on the engine they are local-only methods (`CloudSetReach`,
 `CloudSessionSetReach`): neither an agent's token nor another device (a Cloud machine among
-them) may call them, and a reach named in an agent's `CreateChat` is ignored.
+them) may call them, and a reach named in an agent's `CreateThread` is ignored.
 
 The reach is enforced where it is kept, in the user's registry (`RegistryRoom`, meta
 `runnerReach:{device}`, absent = `devices`); `CloudAccount` tells it first and records it
@@ -161,21 +161,21 @@ once it holds. Enforced at the edge:
 - **Paths** (`edge/src/runner-policy.ts`, 403): no `/auth/*` org routes, no `/cloud/*`, no
   `/vault/*` except `POST /vault/{org}/grant` for its own device. `/device/{id}/*` fully for
   its own id; for any other device a client socket (`ws`, role client — that device's RPC
-  surface: chats, terminals, files) and the command nudge as its reach allows (below), and
+  surface: threads, terminals, files) and the command nudge as its reach allows (below), and
   `GET /device/{id}/status` — never the host role or that device's sidecars. No legacy loro
   rooms (`/session`, `/tail`, `/stats`, `/diff`, `/snapshot`, `/append`, `/workspace`). On
   `/registry/{org}` only row sync (`ws`, `GET rows`, `POST push`) — no `stats`,
   `push-target` (APNs titles) or `reset`.
-- **Other chats and devices** (`edge/src/runner-access.ts`, asking the registry's
-  `/runner-admit`): in either reach, the chats it hosts and its delegates' (a subagent's doc
-  by the chat that spawned it), and its delegates' Cloud machines. With `devices`, also any
-  live chat and any of the person's devices; such an admission carries the runner's
+- **Other threads and devices** (`edge/src/runner-access.ts`, asking the registry's
+  `/runner-admit`): in either reach, the threads it hosts and its delegates' (a subagent's doc
+  by the thread that spawned it), and its delegates' Cloud machines. With `devices`, also any
+  live thread and any of the person's devices; such an admission carries the runner's
   revocation epoch, and the room is recorded. Only admissions that hold in every reach are
   cached (per isolate, 5 minutes); the rest are asked each time, so a change takes effect at
   once. Covers `/chat2/{chatId}/*`, `/blob/{chatId}/*`, attachment blobs, and another
   device's `ws`/`nudge`.
 - **Revocation** (`edge/src/runner-revocation.ts`): isolating a session bumps its epoch and
-  sends each recorded room a drop; a `ChatRoom` or `DeviceRoom` closes the runner's sockets
+  sends each recorded room a drop; a `ThreadRoom` or `DeviceRoom` closes the runner's sockets
   admitted at an older epoch (4403) and remembers the epoch, refusing a dial admitted before
   the change that arrives after it. Its registry sockets close too (1012), and its next
   state is `full`, so what it held of other devices' rows goes. A room whose drop fails stays
@@ -184,16 +184,16 @@ once it holds. Enforced at the edge:
   on runner forwards and strips any inbound value). Writes, either reach: `devices` only its
   own row; `chats`, `spaces`, `sessions` when the existing live row is hosted by the runner
   AND the row after the op still is (no claiming, handing away or ownerless rows); a
-  delegate's chat and session rows may be deleted; deletes otherwise need a live owned row;
+  delegate's thread and session rows may be deleted; deletes otherwise need a live owned row;
   tombstones are never revived; every other kind (`preferences`, `sidebarPins`, anything
-  new) is refused. With `devices`, a chat hosted elsewhere may have any field set but its
-  host (`deviceId`: a chat is never re-homed), and a new chat row may be hosted by any device
-  (a chat it starts there); isolated, a delegate may only be renamed or archived. Another
+  new) is refused. With `devices`, a thread hosted elsewhere may have any field set but its
+  host (`deviceId`: a thread is never re-homed), and a new thread row may be hosted by any device
+  (a thread it starts there); isolated, a delegate may only be renamed or archived. Another
   device's `spaces` and `sessions` rows stay its own. Refused ops are skipped individually
   (an `{t:"error", code:"not_owner"}` frame each, plus `rejected` in the ack); the rest of
   the batch applies. Reads (hello/backfill, live `rows` broadcasts, `GET /rows`): with
   `devices`, every `devices`, `chats`, `spaces` and `sessions` row; isolated, every
-  `devices` row, the rows it hosts, the projects of the chats it hosts, its delegates and
+  `devices` row, the rows it hosts, the projects of the threads it hosts, its delegates and
   their session rows, and tombstones; never the user's own kinds. A machine whose view
   changed (a reach changed, or one that synced while it saw only its own rows) holds a
   cursor that doesn't match what it now sees, so its next state is `full`
@@ -206,7 +206,7 @@ once it holds. Enforced at the edge:
   only its delegates (`CloudAccount.autoWake`).
 - **Engine** (`crates/engine/src/rpc/agent_gate.rs`): what an agent may do is the same on
   Cloud as on a computer. It runs commands (`RunCommand`, `ReadCommandOutput`, `StopCommand`,
-  `ListBackgroundCommands`, here or on another device) only from a chat with full access (what every
+  `ListBackgroundCommands`, here or on another device) only from a thread with full access (what every
   harness already runs unconfined). A command running on a Cloud machine counts as background work in its heartbeat,
   so the machine stays awake for it.
 
@@ -214,28 +214,28 @@ User bearers are unaffected by all of the above.
 
 #### Delegation
 
-A session's machine may start and manage **delegates** of the chat it runs
-(Pacific MCP `create_chat { cloud: true }`), one level deep. A delegate is a Cloud session of
-its own, on its own machine, recorded with `parentChatId` = the parent's chat.
+A session's machine may start and manage **delegates** of the thread it runs
+(Pacific MCP `create_thread { cloud: true }`), one level deep. A delegate is a Cloud session of
+its own, on its own machine, recorded with `parentChatId` = the parent's thread.
 
 - **Start** (`POST /cloud/{org}/sessions {chatId, parentChatId, branch?, config?}` with a
-  runner bearer → `CloudAccount.createChildSession`): `parentChatId` must be the chat the
-  runner's device runs (`byDevice`), and that chat must not itself be a delegate (403
+  runner bearer → `CloudAccount.createChildSession`): `parentChatId` must be the thread the
+  runner's device runs (`byDevice`), and that thread must not itself be a delegate (403
   `too_deep`). The delegate takes the parent's project and repository — a machine never names
   another repository — and `config.harness` must be Codex or Claude Code. The usual limits
   hold: credits, and `CLOUD_MAX_AWAKE` machines at once. A runner request without
   `parentChatId` is refused (a machine never acts as the user).
-- **Its chat row** is written by the edge, as the user (`chats/{chatId}`: the new machine as
+- **Its thread row** is written by the edge, as the user (`chats/{chatId}`: the new machine as
   host, `parentChatId`, the parent's `spaceId`, `roomGen: 2`, the asked-for `config`): only
   the edge knows which machine it just made.
 - **Manage** (`DELETE /cloud/{org}/sessions/{chatId}`, `POST …/{wake|sleep}`): only sessions
-  whose `parentChatId` is its chat. Retry, the session list, projects, billing and Cloud
+  whose `parentChatId` is its thread. Retry, the session list, projects, billing and Cloud
   on/off stay the user's.
-- **Delete**: the registry lets it delete its delegates' chat and session rows
+- **Delete**: the registry lets it delete its delegates' thread and session rows
   (`runnerChildren`) — never re-home them.
 
 A stolen runner key therefore reaches what any of the person's devices reaches. Directly, at
-the edge: their chats (reading them, messaging them, starting chats on their devices) and
+the edge: their threads (reading them, messaging them, starting threads on their devices) and
 starting machines on the repository its session already has (bounded by credits and the awake
 limit); the edge still refuses it the account (`/auth/*`, `/cloud/*`), the vault beyond its own
 grant, hosting another device's room, and the person's preferences. But through a client link
@@ -243,7 +243,7 @@ to one of their online computers it reaches that computer's whole RPC surface, w
 that computer's own session: running commands and opening terminals there, its files, and the
 calls that computer makes for the person (account, vault, Cloud and billing). So in practice a
 compromised session machine can act as the person while any of their computers is online —
-the trade-off accepted for Cloud chats working with every device as a computer's chats do.
+the trade-off accepted for Cloud threads working with every device as a computer's threads do.
 
 ### Workflows (Cloudflare Workflows)
 
@@ -260,7 +260,7 @@ its generation).
 **ProvisionWorkflow** — `create` (`Idempotency-Key: {sessionDeviceId}-g{generation}`,
 `noEnv`, `ttlSeconds: CLOUD_TTL_SECONDS`, `machine: CLOUD_MACHINE`, `from: CLOUD_TEMPLATE` when
 set, per-sandbox env `PACIFIC_RUNNER_ENROLL`, `PACIFIC_EDGE_URL`, `PACIFIC_DEVICE_NAME="Cloud
-session"`, `PACIFIC_DEVICE_PLATFORM=cloud`, `PACIFIC_CLOUD_{ACCOUNT,CHAT,REPO,PATH,BRANCH}`) → poll
+session"`, `PACIFIC_DEVICE_PLATFORM=cloud`, `PACIFIC_CLOUD_{ACCOUNT,THREAD,REPO,PATH,BRANCH}`) → poll
 until ready → `exec` the install script → `waitForEvent("enrolled", 10 min)` (sent by `/runner/enroll`) → `ready`. The
 install script (`edge/src/cloud/install-script.ts`) is idempotent POSIX `sh`: it downloads the
 Linux release from `{edge}/releases/`, writes `~/.pacific/env` (0600) from the per-sandbox env
@@ -284,7 +284,7 @@ workflow only decides when the session reads `ready`.
 stopped. A refused stop is retried (the provider bills nothing while a stop is refused); it is
 never forced.
 - *Quiesce* (headless IPC `QuiesceForSleep`): the engine starts no new work from here on, so a
-  send arriving now waits in its chat for the woken machine instead of starting a turn the stop
+  send arriving now waits in its thread for the woken machine instead of starting a turn the stop
   would cut off ("A killed turn"). A turn in flight or a message already waiting makes it exit
   75: the sleep is declined and the session stays `ready` (idle sleep retries a full idle window
   later). A quiesce the stop never follows lifts itself after 3 minutes. An engine that can't
@@ -300,8 +300,8 @@ read and persist final usage (it must report `running: false`; usage is unreadab
 deletion) → `delete` → `off`. A refused stop leaves `error` + `failedAction: "delete"`; a
 second DELETE resumes — and so does the DO on its own: a failed delete retries after 1, 5 and 15
 minutes, then hourly (`deleteRetryAt`), and one stuck mid-way (a lost workflow) resumes after 5
-minutes. Every 10 minutes the DO also checks each machine against its chat (`sweepOrphans`, via the
-registry's `/chat-host`): a machine whose chat row is gone — deleted on any device, the client's
+minutes. Every 10 minutes the DO also checks each machine against its thread (`sweepOrphans`, via the
+registry's `/chat-host`): a machine whose thread row is gone — deleted on any device, the client's
 follow-up DELETE lost, or a row that never landed — is deleted once its session is 15 minutes old.
 A registry it can't read skips the pass; it never deletes on doubt. The finished delete tombstones the session's device row in its user's
 registry: no device lists it, and the dial gate (`WorkspaceHost::peer_liveness`) reads a deleted
@@ -311,7 +311,7 @@ Idle policy: the runner posts `POST /runner/heartbeat {activeRuns, clients, back
 waitingRuns, diskUsedBytes, diskTotalBytes}` every 60 s, where
 `clients` counts interactive relay requests it served since the previous heartbeat — sends, terminal
 input, file writes, actions — never requests that only look (lists, reads, searches, watches, status:
-`runner::passive`), and never open links or streams, so an app merely displaying a Cloud chat
+`runner::passive`), and never open links or streams, so an app merely displaying a Cloud thread
 doesn't keep its machine awake.
 The DO alarm puts the device to sleep after `CLOUD_IDLE_MINUTES` (default 10) without activity.
 When the provider requires auto-stop (Boat trial: ≤2 h), the DO re-extends the TTL while runs
@@ -416,9 +416,9 @@ days, 10 included per $20 of plan), and restoring one means a new sandbox and re
 state it doesn't know would fail its whole session list, so a client that doesn't say gets `error`
 with `failedAction: "wake"` and `dataExpired: true` on every session route. A send or a wake starts
 nothing: an empty machine must be asked for. `POST …/retry {machine?}` starts a fresh one: the same session
-device, chat, repository and base branch, a new sandbox and a newly enrolled key. The clone checks
+device, thread, repository and base branch, a new sandbox and a newly enrolled key. The clone checks
 out the session's branch from `origin` if it was pushed, so only unpushed work is lost. The
-transcript lives in the chat's room, regardless.
+transcript lives in the thread's room, regardless.
 
 ### A killed turn
 
@@ -556,7 +556,7 @@ from our lifecycle events.
   (billable seconds with the machine-type multiplier applied, stopped time excluded, period
   boundaries split pro rata).
 - The CloudAccount DO keeps the user's **sandbox history** (one sandbox per session, each
-  tagged with its chat), an append-only **lifecycle ledger** (create / ready / wake / sleep / stop /
+  tagged with its thread), an append-only **lifecycle ledger** (create / ready / wake / sleep / stop /
   delete / TTL extensions / errors — the audit trail that explains a bill), and **monthly
   usage rows** per sandbox.
 - Rows are reconciled hourly while anything is unclosed and on every lifecycle transition.
@@ -767,8 +767,8 @@ The standard GitHub App model: sessions act as the App, never as the user.
   `unavailable`, the connection stays connected.
 - Commits are the session's login's (its name and GitHub noreply address, in the run's
   environment), and so are the pushes and pull requests, with the App shown beside them. Each
-  commit names Pacific as co-author and links back to its chat: `Pacific-Session:
-  https://…/open/chat/{id}?workspace=…`, a page (`edge/src/open-chat.ts`) that opens the chat in
+  commit names Pacific as co-author and links back to its thread: `Pacific-Session:
+  https://…/open/chat/{id}?workspace=…`, a page (`edge/src/open-thread.ts`) that opens the thread in
   the app for whoever owns it. The daily canary also checks the App credentials (`GET /app`).
 
 #### Several logins
@@ -800,7 +800,7 @@ Rules:
   couldn't answer, since that one might push.
 - **A session keeps its login and installation** from its first grant, whatever is connected or
   chosen later. The vault holds this per device and repository, so machines need no change and a
-  side chat on the same machine shares it. A delegate
+  side thread on the same machine shares it. A delegate
   (`create_child_session`) takes its parent's: the main Worker names the parent's device
   (`inheritFrom`, runners only, never from a request's body) at its first grant.
 - **A dead login** (`needs_reconnect`) refuses its sessions' grants by name
@@ -874,13 +874,13 @@ refresh contract changes is caught within a day, before users' grants start fail
 - **Session machines** (`PACIFIC_CLOUD_*`, persisted to `cloud-session.json`): the device row
   carries `cloud-session`; at boot the engine clones the project into `PACIFIC_CLOUD_PATH` (with
   the GitHub grant's credential store; retried with backoff) and checks out
-  `pacific/cloud-{12 alphanumerics of the chat id}` — one branch per session, so neighbours on one
+  `pacific/cloud-{12 alphanumerics of the thread id}` — one branch per session, so neighbours on one
   repository never push the same branch. A run dispatched meanwhile starts its harness only
   once the checkout is ready. A wake or restart keeps the existing checkout. A Cloud machine
   writes no viewport rows (sidebar pins) and no legacy diff sidecar. Every boot also schedules
-  a reconcile of the chats it hosts (`DocHost::enqueue_wakeup("*")`): a machine stopped without
+  a reconcile of the threads it hosts (`DocHost::enqueue_wakeup("*")`): a machine stopped without
   warning (provider auto-stop, crash) after accepting a send still finds the message in its
-  chat's room.
+  thread's room.
 - **Setup steps, live**: the boot's steps ("Started a machine" / "Woke the machine", "Cloning
   owner/repo" → "Cloned owner/repo", "Checking out pacific/cloud-…") open the first answer after
   it as tool chips (`ToolCall::Unknown` tagged `cloudSetup`; the start/wake chip says how long
@@ -923,15 +923,15 @@ refresh contract changes is caught within a day, before users' grants start fail
   repository); the UI keeps that list and offers Cloud for a project whose `githubRepo` is in
   it. `CloneRepo` on a session machine is credentialed and idempotent for an existing clone of
   the same remote.
-- **Chats run on Cloud**: `createChat {cloud: true}` asks the edge for a session (`POST
+- **Threads run on Cloud**: `createChat {cloud: true}` asks the edge for a session (`POST
   /cloud/{org}/sessions {chatId, spaceId, repo {fullName, cloneUrl, defaultBranch}, branch?}`,
-  idempotent per chat; `branch` = the base branch picked in the composer, else the repository's
-  default) and writes the chat with the returned session device as host and its checkout as
+  idempotent per thread; `branch` = the base branch picked in the composer, else the repository's
+  default) and writes the thread with the returned session device as host and its checkout as
   cwd (the reply carries both). It refuses a project without a GitHub origin or whose
   repository Cloud doesn't reach. The edge claims the session device's room for the user when it
   mints the device, so the first send's nudge queues while the machine boots instead of
   404ing. `ListCloudBranches {repo, defaultBranch?}` lists the branches a session can start from
-  (GitHub's, default first; `GET /vault/{org}/github/branches?repo=`). A side chat
+  (GitHub's, default first; `GET /vault/{org}/github/branches?repo=`). A side thread
   (`parentChatId`) whose parent runs on a session machine is hosted on that same machine. `ListHarnesses` / `ListModels` aimed at any Cloud
   device are answered by the asking engine (every built-in agent; models from the edge's list
   where it has one, else the asking device's own catalog), and anything else aimed at the
@@ -964,7 +964,7 @@ the bearer's `org_id`.
 | `POST /cloud/{orgId}/enable` | user | `{}` → `CloudStatus` (instant; mints the logical device id) |
 | `DELETE /cloud/{orgId}` | user | → `CloudStatus` (`deleting` → `off`; deletes every session sandbox after capturing usage) |
 | `GET /cloud/{orgId}/sessions` | user | → `{sessions: CloudSession[]}`, each with `machine`, and when known `disk: {usedGiB, capacityGiB, level}`, `wakeBlocked: {reason, neededGiB}`, `expiresAt` (Unix ms) |
-| `POST /cloud/{orgId}/sessions` | user | `{chatId, spaceId, repo {fullName, cloneUrl, defaultBranch}, branch?}` → `CloudSession` (idempotent per chat; starts provisioning) |
+| `POST /cloud/{orgId}/sessions` | user | `{chatId, spaceId, repo {fullName, cloneUrl, defaultBranch}, branch?}` → `CloudSession` (idempotent per thread; starts provisioning) |
 | `PUT /cloud/{orgId}/machine` | user | `{machine}` → `CloudStatus` (the size new sessions start on) |
 | `POST /cloud/{orgId}/sessions/{chatId}/wake` | user | `{machine?, wake?}` → `CloudSession`. `wake: false` only records the size for its next wake. `409`: `machine_too_small` {`machine`, `neededGiB`, `capacityGiB`}, `machine_awake`, `data_expired` |
 | `POST /cloud/{orgId}/sessions/{chatId}/sleep` | user | → `CloudSession` |

@@ -2,7 +2,7 @@ import UIKit
 
 final class TerminalViewController: UIViewController {
     private let app: AppModel
-    let chatId: String
+    let threadId: String
     private(set) var current: TerminalTab?
     private var terminal: TerminalView?
     private let keys = TerminalKeyBar()
@@ -15,9 +15,9 @@ final class TerminalViewController: UIViewController {
 
     static let background = Palette.dynamic(0xFAFAFB, 0x090909)
 
-    init(app: AppModel, chatId: String, tab: TerminalTab?) {
+    init(app: AppModel, threadId: String, tab: TerminalTab?) {
         self.app = app
-        self.chatId = chatId
+        self.threadId = threadId
         self.current = tab
         super.init(nibName: nil, bundle: nil)
         hidesBottomBarWhenPushed = true
@@ -66,8 +66,8 @@ final class TerminalViewController: UIViewController {
             keyboardButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -12),
         ])
         status.isHidden = true
-        storeToken = app.terminals.observe { [weak self] chat in
-            guard let self, chat == self.chatId else { return }
+        storeToken = app.terminals.observe { [weak self] thread in
+            guard let self, thread == self.threadId else { return }
             self.syncTitle()
         }
         if let current { show(current) }
@@ -75,7 +75,7 @@ final class TerminalViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        app.client?.warmDirect(chatId: chatId)
+        app.client?.warmDirect(threadId: threadId)
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -97,7 +97,7 @@ final class TerminalViewController: UIViewController {
         Task { @MainActor in
             defer { opening = false }
             do {
-                let tab = try await app.terminals.open(chatId: chatId, cols: cols, rows: rows)
+                let tab = try await app.terminals.open(threadId: threadId, cols: cols, rows: rows)
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 show(tab)
                 _ = terminal?.becomeFirstResponder()
@@ -169,7 +169,7 @@ final class TerminalViewController: UIViewController {
     }
 
     private func tabsMenu() -> UIMenu {
-        let tabs = app.terminals.tabs(for: chatId)
+        let tabs = app.terminals.tabs(for: threadId)
         let items: [UIMenuElement] = tabs.map { t in
             UIAction(title: t.name, subtitle: t.folder + (t.isLive ? "" : " · ended"), image: UIImage(systemName: "apple.terminal"), state: t === current ? .on : .off) { [weak self] _ in
                 self?.show(t)
@@ -293,7 +293,7 @@ final class TerminalViewController: UIViewController {
     private func closeCurrent() {
         guard let tab = current else { return }
         app.terminals.close(tab)
-        if let next = app.terminals.tabs(for: chatId).first {
+        if let next = app.terminals.tabs(for: threadId).first {
             show(next)
         } else {
             leave()
@@ -312,11 +312,11 @@ final class TerminalViewController: UIViewController {
         let trimmed = text.trimmingCharacters(in: .newlines)
         guard !trimmed.isEmpty else { return }
         let block = "```\n\(trimmed)\n```\n"
-        if let session = SessionViewController.live(chatId) {
+        if let session = SessionViewController.live(threadId) {
             session.appendToComposer(block)
         } else {
-            let draft = Drafts.load(chatId)
-            Drafts.save(chatId, draft.isEmpty ? block : draft + "\n" + block)
+            let draft = Drafts.load(threadId)
+            Drafts.save(threadId, draft.isEmpty ? block : draft + "\n" + block)
         }
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         Toast.show("Added to message", in: view.window)

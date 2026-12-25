@@ -1,7 +1,7 @@
 import UIKit
 
 final class TerminalTab: TerminalListener, @unchecked Sendable {
-    let chatId: String
+    let threadId: String
     let session: TerminalSession
     var ordinal: Int
     private var observers: [UUID: () -> Void] = [:]
@@ -12,8 +12,8 @@ final class TerminalTab: TerminalListener, @unchecked Sendable {
     private(set) var direct = false
     var onPhaseChange: (() -> Void)?
 
-    init(chatId: String, session: TerminalSession, ordinal: Int) {
-        self.chatId = chatId
+    init(threadId: String, session: TerminalSession, ordinal: Int) {
+        self.threadId = threadId
         self.session = session
         self.ordinal = ordinal
     }
@@ -101,24 +101,24 @@ final class TerminalStore {
         return StoreToken { [weak self] in self?.observers[id] = nil }
     }
 
-    private func notify(_ chatId: String) {
-        observers.values.forEach { $0(chatId) }
+    private func notify(_ threadId: String) {
+        observers.values.forEach { $0(threadId) }
     }
 
-    func tabs(for chatId: String) -> [TerminalTab] {
-        restore(chatId)
-        return tabs[chatId] ?? []
+    func tabs(for threadId: String) -> [TerminalTab] {
+        restore(threadId)
+        return tabs[threadId] ?? []
     }
 
-    func open(chatId: String, cols: UInt16, rows: UInt16) async throws -> TerminalTab {
+    func open(threadId: String, cols: UInt16, rows: UInt16) async throws -> TerminalTab {
         guard let client = app?.client else { throw CoreError.Closed }
-        restore(chatId)
-        let ordinal = (tabs[chatId]?.map(\.ordinal).max() ?? 0) + 1
+        restore(threadId)
+        let ordinal = (tabs[threadId]?.map(\.ordinal).max() ?? 0) + 1
         let relay = ListenerRelay()
-        let session = try await client.openTerminal(chatId: chatId, cols: cols, rows: rows, listener: relay)
-        let tab = adopt(chatId: chatId, session: session, ordinal: ordinal, relay: relay)
-        persist(chatId)
-        notify(chatId)
+        let session = try await client.openTerminal(threadId: threadId, cols: cols, rows: rows, listener: relay)
+        let tab = adopt(threadId: threadId, session: session, ordinal: ordinal, relay: relay)
+        persist(threadId)
+        notify(threadId)
         return tab
     }
 
@@ -129,42 +129,42 @@ final class TerminalStore {
 
     func forget(_ tab: TerminalTab) {
         tab.session.detach()
-        tabs[tab.chatId]?.removeAll { $0 === tab }
-        persist(tab.chatId)
-        notify(tab.chatId)
+        tabs[tab.threadId]?.removeAll { $0 === tab }
+        persist(tab.threadId)
+        notify(tab.threadId)
     }
 
-    private func adopt(chatId: String, session: TerminalSession, ordinal: Int, relay: ListenerRelay) -> TerminalTab {
-        let tab = TerminalTab(chatId: chatId, session: session, ordinal: ordinal)
+    private func adopt(threadId: String, session: TerminalSession, ordinal: Int, relay: ListenerRelay) -> TerminalTab {
+        let tab = TerminalTab(threadId: threadId, session: session, ordinal: ordinal)
         relay.target = tab
         tab.onPhaseChange = { [weak self, weak tab] in
             guard let self, let tab else { return }
-            if case .gone = tab.phase { self.forget(tab) } else { self.notify(chatId) }
+            if case .gone = tab.phase { self.forget(tab) } else { self.notify(threadId) }
         }
         tab.session.setDark(dark: UITraitCollection.current.userInterfaceStyle == .dark)
-        tabs[chatId, default: []].append(tab)
+        tabs[threadId, default: []].append(tab)
         return tab
     }
 
-    private func restore(_ chatId: String) {
-        guard restored.insert(chatId).inserted, let client = app?.client else { return }
-        let saved = (UserDefaults.standard.dictionary(forKey: Self.key)?[chatId] as? [[String: String]]) ?? []
+    private func restore(_ threadId: String) {
+        guard restored.insert(threadId).inserted, let client = app?.client else { return }
+        let saved = (UserDefaults.standard.dictionary(forKey: Self.key)?[threadId] as? [[String: String]]) ?? []
         for (i, dict) in saved.enumerated() {
             guard let id = dict["id"], let device = dict["device"] else { continue }
             let ref = TerminalRef(id: id, deviceId: device, cwd: dict["cwd"] ?? "", shell: dict["shell"] ?? "zsh", hostReplies: dict["replies"] != "0")
             let relay = ListenerRelay()
             let session = client.attachTerminal(terminal: ref, cols: 80, rows: 24, listener: relay)
-            _ = adopt(chatId: chatId, session: session, ordinal: i + 1, relay: relay)
+            _ = adopt(threadId: threadId, session: session, ordinal: i + 1, relay: relay)
         }
     }
 
-    private func persist(_ chatId: String) {
+    private func persist(_ threadId: String) {
         var all = UserDefaults.standard.dictionary(forKey: Self.key) ?? [:]
-        let list = (tabs[chatId] ?? []).map { tab -> [String: String] in
+        let list = (tabs[threadId] ?? []).map { tab -> [String: String] in
             let r = tab.ref
             return ["id": r.id, "device": r.deviceId, "cwd": r.cwd, "shell": r.shell, "replies": r.hostReplies ? "1" : "0"]
         }
-        all[chatId] = list.isEmpty ? nil : list
+        all[threadId] = list.isEmpty ? nil : list
         UserDefaults.standard.set(all, forKey: Self.key)
     }
 

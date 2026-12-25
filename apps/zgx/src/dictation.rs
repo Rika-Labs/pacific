@@ -1040,7 +1040,7 @@ mod tests {
         assert_eq!(*ops.borrow(), ["cancel"]);
     }
     #[test]
-    fn dictation_typing_on_puts_the_words_at_the_caret_and_another_chat_drops_them() {
+    fn dictation_typing_on_puts_the_words_at_the_caret_and_another_thread_drops_them() {
         let (mut app, _) = fixture();
         app.type_text("role:textbox \"Message\"", "Hello ");
         let editor = app.ui.focused_editor().unwrap();

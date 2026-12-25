@@ -254,10 +254,10 @@ private fun AssetIcon(name: String, tint: Color) {
     }
     when (name) {
         "square", "checkmark.square.fill" -> return TaskBox(name != "square", tint)
-        "bubble.left" -> return ZIcon(ZIcons.Chat, null, Modifier.fillMaxSize(), tint = tint)
+        "bubble.left" -> return ZIcon(ZIcons.Thread, null, Modifier.fillMaxSize(), tint = tint)
         "arrow.triangle.branch" -> return ZIcon(ZIcons.Branch, null, Modifier.fillMaxSize(), tint = tint)
         "exclamationmark.triangle" -> return ZIcon(ZIcons.Warning, null, Modifier.fillMaxSize(), tint = tint)
-        "questionmark.bubble" -> return ZIcon(ZIcons.Chat, null, Modifier.fillMaxSize(), tint = tint)
+        "questionmark.bubble" -> return ZIcon(ZIcons.Thread, null, Modifier.fillMaxSize(), tint = tint)
         "photo" -> return ZIcon(ZIcons.Gallery, null, Modifier.fillMaxSize(), tint = tint)
         "wand.and.stars" -> return ZIcon(ZIcons.Magic, null, Modifier.fillMaxSize(), tint = tint)
         "command" -> return ZIcon(ZIcons.Command, null, Modifier.fillMaxSize(), tint = tint)

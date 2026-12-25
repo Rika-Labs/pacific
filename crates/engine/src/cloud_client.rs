@@ -215,14 +215,14 @@ impl CloudClient {
 
     pub async fn create_session(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         space_id: &str,
         repo: &GithubRepo,
         branch: Option<&str>,
         reach: Option<CloudReach>,
     ) -> Result<CloudSession, EngineError> {
         let mut body = serde_json::json!({
-            "chatId": chat_id,
+            "chatId": thread_id,
             "spaceId": space_id,
             "repo": {
                 "fullName": repo.full_name,
@@ -269,7 +269,7 @@ impl CloudClient {
                 &["cloud", "reach"],
                 &[],
                 Some(serde_json::json!({ "reach": reach })),
-                "Set what Cloud chats reach",
+                "Set what Cloud threads reach",
             )
             .await
             .map_err(Failure::into_error)
@@ -277,17 +277,17 @@ impl CloudClient {
 
     pub async fn set_session_reach(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         reach: CloudReach,
     ) -> Result<CloudSession, EngineError> {
-        require_id(chat_id, "chatId")?;
+        require_id(thread_id, "chatId")?;
         self.target()?
             .call::<CloudSession>(
                 reqwest::Method::POST,
-                &["cloud", "sessions", chat_id, "reach"],
+                &["cloud", "sessions", thread_id, "reach"],
                 &[],
                 Some(serde_json::json!({ "reach": reach })),
-                "Change what this Cloud chat reaches",
+                "Change what this Cloud thread reaches",
             )
             .await
             .map_err(Failure::into_error)
@@ -295,11 +295,11 @@ impl CloudClient {
 
     pub async fn wake_session(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         machine: Option<&str>,
         wake: Option<bool>,
     ) -> Result<CloudSession, EngineError> {
-        require_id(chat_id, "chatId")?;
+        require_id(thread_id, "chatId")?;
         let mut body = serde_json::Map::new();
         if let Some(machine) = machine {
             require_id(machine, "machine")?;
@@ -311,7 +311,7 @@ impl CloudClient {
         self.target()?
             .call::<CloudSession>(
                 reqwest::Method::POST,
-                &["cloud", "sessions", chat_id, "wake"],
+                &["cloud", "sessions", thread_id, "wake"],
                 &[],
                 Some(serde_json::Value::Object(body)),
                 SessionAction::Wake.verb(),
@@ -322,10 +322,10 @@ impl CloudClient {
 
     pub async fn retry_session(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         machine: Option<&str>,
     ) -> Result<CloudSession, EngineError> {
-        require_id(chat_id, "chatId")?;
+        require_id(thread_id, "chatId")?;
         let body = match machine {
             Some(machine) => {
                 require_id(machine, "machine")?;
@@ -336,7 +336,7 @@ impl CloudClient {
         self.target()?
             .call::<CloudSession>(
                 reqwest::Method::POST,
-                &["cloud", "sessions", chat_id, "retry"],
+                &["cloud", "sessions", thread_id, "retry"],
                 &[],
                 Some(body),
                 "Start a fresh Cloud machine",
@@ -347,14 +347,14 @@ impl CloudClient {
 
     pub async fn session_action(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         action: SessionAction,
     ) -> Result<CloudSession, EngineError> {
-        require_id(chat_id, "chatId")?;
+        require_id(thread_id, "chatId")?;
         self.target()?
             .call::<CloudSession>(
                 reqwest::Method::POST,
-                &["cloud", "sessions", chat_id, action.path()],
+                &["cloud", "sessions", thread_id, action.path()],
                 &[],
                 Some(serde_json::json!({})),
                 action.verb(),
@@ -365,21 +365,21 @@ impl CloudClient {
 
     pub async fn create_child_session(
         &self,
-        chat_id: &str,
-        parent_chat_id: &str,
+        thread_id: &str,
+        parent_thread_id: &str,
         branch: Option<&str>,
-        config: Option<&pacific_proto::ChatConfig>,
+        config: Option<&pacific_proto::ThreadConfig>,
         child_kind: Option<pacific_proto::ChildKind>,
     ) -> Result<CloudSession, EngineError> {
-        require_id(chat_id, "chatId")?;
-        require_id(parent_chat_id, "parentChatId")?;
-        let mut body = serde_json::json!({ "chatId": chat_id, "parentChatId": parent_chat_id });
+        require_id(thread_id, "chatId")?;
+        require_id(parent_thread_id, "parentChatId")?;
+        let mut body = serde_json::json!({ "chatId": thread_id, "parentChatId": parent_thread_id });
         if let Some(branch) = branch {
             body["branch"] = serde_json::Value::String(branch.to_owned());
         }
         if let Some(config) = config {
             body["config"] = serde_json::to_value(config)
-                .map_err(|e| EngineError::Other(format!("chat config: {e}")))?;
+                .map_err(|e| EngineError::Other(format!("thread config: {e}")))?;
         }
         if let Some(child_kind) = child_kind {
             body["childKind"] = serde_json::Value::String(child_kind.as_str().to_owned());
@@ -396,12 +396,12 @@ impl CloudClient {
             .map_err(Failure::into_error)
     }
 
-    pub async fn delete_session(&self, chat_id: &str) -> Result<CloudSession, EngineError> {
-        require_id(chat_id, "chatId")?;
+    pub async fn delete_session(&self, thread_id: &str) -> Result<CloudSession, EngineError> {
+        require_id(thread_id, "chatId")?;
         self.target()?
             .call::<CloudSession>(
                 reqwest::Method::DELETE,
-                &["cloud", "sessions", chat_id],
+                &["cloud", "sessions", thread_id],
                 &[],
                 None,
                 "Delete the Cloud session",
@@ -947,15 +947,17 @@ struct ReachParams {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ChatReachParams {
-    chat_id: String,
+struct ThreadReachParams {
+    #[serde(rename = "chatId")]
+    thread_id: String,
     reach: CloudReach,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SizedChatParams {
-    chat_id: String,
+struct SizedThreadParams {
+    #[serde(rename = "chatId")]
+    thread_id: String,
     #[serde(default)]
     machine: Option<String>,
     #[serde(default)]
@@ -1029,8 +1031,9 @@ struct SlotParams {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ChatParams {
-    chat_id: String,
+struct ThreadParams {
+    #[serde(rename = "chatId")]
+    thread_id: String,
 }
 
 fn require_id(value: &str, what: &str) -> Result<(), EngineError> {
@@ -1084,44 +1087,44 @@ pub(crate) async fn dispatch(
             RpcReply::value(&cloud.set_reach(p.reach).await.map_err(failed)?)
         }
         methods::CLOUD_SESSION_SET_REACH => {
-            let p: ChatReachParams = params(raw)?;
+            let p: ThreadReachParams = params(raw)?;
             RpcReply::value(
                 &cloud
-                    .set_session_reach(&p.chat_id, p.reach)
+                    .set_session_reach(&p.thread_id, p.reach)
                     .await
                     .map_err(failed)?,
             )
         }
         methods::CLOUD_SESSION_WAKE => {
-            let p: SizedChatParams = params(raw)?;
+            let p: SizedThreadParams = params(raw)?;
             RpcReply::value(
                 &cloud
-                    .wake_session(&p.chat_id, p.machine.as_deref(), p.wake)
+                    .wake_session(&p.thread_id, p.machine.as_deref(), p.wake)
                     .await
                     .map_err(failed)?,
             )
         }
         methods::CLOUD_SESSION_RETRY => {
-            let p: SizedChatParams = params(raw)?;
+            let p: SizedThreadParams = params(raw)?;
             RpcReply::value(
                 &cloud
-                    .retry_session(&p.chat_id, p.machine.as_deref())
+                    .retry_session(&p.thread_id, p.machine.as_deref())
                     .await
                     .map_err(failed)?,
             )
         }
         methods::CLOUD_SESSION_SLEEP => {
-            let p: ChatParams = params(raw)?;
+            let p: ThreadParams = params(raw)?;
             RpcReply::value(
                 &cloud
-                    .session_action(&p.chat_id, SessionAction::Sleep)
+                    .session_action(&p.thread_id, SessionAction::Sleep)
                     .await
                     .map_err(failed)?,
             )
         }
         methods::CLOUD_SESSION_DELETE => {
-            let p: ChatParams = params(raw)?;
-            RpcReply::value(&cloud.delete_session(&p.chat_id).await.map_err(failed)?)
+            let p: ThreadParams = params(raw)?;
+            RpcReply::value(&cloud.delete_session(&p.thread_id).await.map_err(failed)?)
         }
         methods::CLOUD_USAGE => {
             let p: UsageParams = params(raw)?;
@@ -1696,29 +1699,29 @@ mod tests {
             ),
             ("GET", "/cloud/org_1/sessions") => (
                 200,
-                serde_json::json!({"sessions": [{"chatId": "chat-1", "deviceId": "cloud-s1",
+                serde_json::json!({"sessions": [{"chatId": "thread-1", "deviceId": "cloud-s1",
                     "spaceId": "sp-1", "state": "sleeping", "createdAt": 3}]}),
             ),
             ("POST", "/cloud/org_1/sessions") => {
-                assert_eq!(body["chatId"], "chat-2");
+                assert_eq!(body["chatId"], "thread-2");
                 assert_eq!(body["branch"], "feature/x");
                 assert_eq!(body["repo"]["fullName"], "acme/app");
                 assert_eq!(body["repo"]["defaultBranch"], "main");
                 assert_eq!(body["reach"], "isolated");
                 (
                     200,
-                    serde_json::json!({"chatId": "chat-2", "deviceId": "cloud-s2",
+                    serde_json::json!({"chatId": "thread-2", "deviceId": "cloud-s2",
                         "spaceId": body["spaceId"], "state": "provisioning", "createdAt": 4}),
                 )
             }
-            ("POST", "/cloud/org_1/sessions/chat-1/wake") => (
+            ("POST", "/cloud/org_1/sessions/thread-1/wake") => (
                 409,
                 serde_json::json!({"error": "too_many_awake", "message": "All 5 of your Cloud sessions that may run at once are busy."}),
             ),
-            ("POST", "/cloud/org_1/sessions/chat-1/sleep") => (500, serde_json::json!({})),
-            ("DELETE", "/cloud/org_1/sessions/chat-1") => (
+            ("POST", "/cloud/org_1/sessions/thread-1/sleep") => (500, serde_json::json!({})),
+            ("DELETE", "/cloud/org_1/sessions/thread-1") => (
                 200,
-                serde_json::json!({"chatId": "chat-1", "deviceId": "cloud-s1",
+                serde_json::json!({"chatId": "thread-1", "deviceId": "cloud-s1",
                     "spaceId": "sp-1", "state": "deleting", "createdAt": 3}),
             ),
             ("DELETE", "/cloud/org_1") => (200, serde_json::json!({"state": "off", "available": true})),
@@ -1847,7 +1850,7 @@ mod tests {
         assert_eq!(sessions.sessions[0].state, CloudState::Sleeping);
         let created = client
             .create_session(
-                "chat-2",
+                "thread-2",
                 "sp-1",
                 &GithubRepo {
                     full_name: "acme/app".into(),
@@ -1867,7 +1870,7 @@ mod tests {
         assert_eq!(created.state, CloudState::Provisioning);
 
         let busy = client
-            .session_action("chat-1", SessionAction::Wake)
+            .session_action("thread-1", SessionAction::Wake)
             .await
             .unwrap_err();
         assert_eq!(
@@ -1889,9 +1892,9 @@ mod tests {
             "{:?}",
             edge.requests()
         );
-        let _ = client.wake_session("chat-1", Some("xlarge"), None).await;
-        let _ = client.wake_session("chat-1", Some("large"), Some(false)).await;
-        let _ = client.retry_session("chat-1", Some("large")).await;
+        let _ = client.wake_session("thread-1", Some("xlarge"), None).await;
+        let _ = client.wake_session("thread-1", Some("large"), Some(false)).await;
+        let _ = client.retry_session("thread-1", Some("large")).await;
         let _ = client.set_machine("small").await;
         let sent: Vec<(String, serde_json::Value)> = edge
             .requests()
@@ -1902,13 +1905,13 @@ mod tests {
             .collect();
         assert_eq!(sent[3].1, serde_json::json!({ "machine": "xlarge" }));
         assert_eq!(sent[2].1, serde_json::json!({ "machine": "large", "wake": false }));
-        assert!(sent[1].0.ends_with("/sessions/chat-1/retry"), "{}", sent[1].0);
+        assert!(sent[1].0.ends_with("/sessions/thread-1/retry"), "{}", sent[1].0);
         assert_eq!(sent[1].1, serde_json::json!({ "machine": "large" }));
         assert!(sent[0].0.ends_with("/machine"), "{}", sent[0].0);
         assert_eq!(sent[0].1, serde_json::json!({ "machine": "small" }));
         let _ = client.set_reach(CloudReach::Isolated).await;
         let _ = client
-            .set_session_reach("chat-1", CloudReach::Devices)
+            .set_session_reach("thread-1", CloudReach::Devices)
             .await;
         let sent: Vec<(String, serde_json::Value)> = edge
             .requests()
@@ -1920,7 +1923,7 @@ mod tests {
         assert!(sent[1].0.ends_with("/cloud/org_1/reach"), "{}", sent[1].0);
         assert_eq!(sent[1].1, serde_json::json!({ "reach": "isolated" }));
         assert!(
-            sent[0].0.ends_with("/sessions/chat-1/reach"),
+            sent[0].0.ends_with("/sessions/thread-1/reach"),
             "{}",
             sent[0].0
         );
@@ -1932,7 +1935,7 @@ mod tests {
                 .is_err()
         );
         let failed = client
-            .session_action("chat-1", SessionAction::Sleep)
+            .session_action("thread-1", SessionAction::Sleep)
             .await
             .unwrap_err();
         assert!(
@@ -1941,7 +1944,7 @@ mod tests {
             failed.to_string()
         );
 
-        let deleting = client.delete_session("chat-1").await.unwrap();
+        let deleting = client.delete_session("thread-1").await.unwrap();
         assert_eq!(deleting.state, CloudState::Deleting);
         let deleted = client.delete().await.unwrap();
         assert_eq!(deleted.state, CloudState::Off);
@@ -2280,7 +2283,7 @@ mod tests {
         let edge = MockEdge::start(edge).await;
         let client = edge.client("org_1");
         let refused = client
-            .wake_session("chat-1", Some("large"), None)
+            .wake_session("thread-1", Some("large"), None)
             .await
             .unwrap_err()
             .to_string();

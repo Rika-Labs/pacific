@@ -72,7 +72,7 @@ pub(crate) fn expand_home(cwd: &str) -> Result<String, &'static str> {
     }
 }
 
-pub(crate) fn resolve_chat_cwd(cwd: &str, scratch_root: &Path) -> Result<String, String> {
+pub(crate) fn resolve_thread_cwd(cwd: &str, scratch_root: &Path) -> Result<String, String> {
     if !pacific_proto::projectless::is_scratch_cwd(cwd) {
         return expand_home(cwd).map_err(str::to_string);
     }
@@ -80,7 +80,7 @@ pub(crate) fn resolve_chat_cwd(cwd: &str, scratch_root: &Path) -> Result<String,
     let folder = scratch_root.join(name);
     std::fs::create_dir_all(&folder).map_err(|error| {
         format!(
-            "could not create the chat's folder {}: {error}",
+            "could not create the thread's folder {}: {error}",
             folder.display()
         )
     })?;
@@ -1235,10 +1235,78 @@ impl Repos {
         Ok(out.trim().to_string())
     }
 
+    async fn default_branch_refs(&self, path: &Path) -> Result<Vec<String>, EngineError> {
+        let listed = self
+            .git(
+                &[
+                    "for-each-ref",
+                    "--format=%(refname) %(symref)",
+                    "refs/remotes/origin/HEAD",
+                    "refs/remotes/origin/main",
+                    "refs/remotes/origin/master",
+                    "refs/heads",
+                ],
+                Some(path),
+            )
+            .await?;
+        let refs: Vec<(&str, &str)> = listed
+            .lines()
+            .map(|line| line.split_once(' ').unwrap_or((line, "")))
+            .collect();
+        let has = |name: &str| refs.iter().any(|(existing, _)| *existing == name);
+        let remote = refs
+            .iter()
+            .find(|(name, _)| *name == "refs/remotes/origin/HEAD")
+            .map(|(_, target)| *target)
+            .filter(|target| !target.is_empty())
+            .or_else(|| {
+                ["refs/remotes/origin/main", "refs/remotes/origin/master"].into_iter().find(|name| has(name))
+            });
+        let local = match remote.and_then(|name| name.strip_prefix("refs/remotes/origin/")) {
+            Some(name) => Some(format!("refs/heads/{name}")).filter(|name| has(name)),
+            None => ["refs/heads/main", "refs/heads/master"]
+                .into_iter()
+                .find(|name| has(name))
+                .map(str::to_owned),
+        };
+        let found: Vec<String> = remote.map(str::to_owned).into_iter().chain(local).collect();
+        Ok(if found.is_empty() { vec!["HEAD".to_owned()] } else { found })
+    }
+
+    pub(crate) async fn landed_since(
+        &self,
+        path: &Path,
+        since: chrono::DateTime<chrono::Utc>,
+    ) -> Result<Vec<(chrono::DateTime<chrono::Utc>, String)>, EngineError> {
+        let refs = self.default_branch_refs(path).await?;
+        let since = format!("--since={}", since.to_rfc3339());
+        let mut args = vec!["log", "--format=%ct%x1f%B%x1e", "--grep=/open/chat/", &since];
+        args.extend(refs.iter().map(String::as_str));
+        args.push("--");
+        let log = self.git(&args, Some(path)).await?;
+        Ok(log
+            .split('\u{1e}')
+            .filter_map(|commit| {
+                let (at, message) = commit.trim_start().split_once('\u{1f}')?;
+                let at = chrono::DateTime::from_timestamp(at.parse().ok()?, 0)?;
+                Some((at, message.to_owned()))
+            })
+            .collect())
+    }
+
     pub async fn create_worktree(
         &self,
         repo_path: &Path,
         branch: &str,
+    ) -> Result<Worktree, EngineError> {
+        self.create_worktree_on(repo_path, branch, None).await
+    }
+
+    pub async fn create_worktree_on(
+        &self,
+        repo_path: &Path,
+        base_ref: &str,
+        new_branch: Option<&str>,
     ) -> Result<Worktree, EngineError> {
         let repo_name = repo_path
             .file_name()
@@ -1262,6 +1330,12 @@ impl Repos {
             .unwrap_or_default()
             .into_iter()
             .collect();
+        let new_branch = new_branch.map(str::trim).filter(|b| !b.is_empty());
+        if let Some(taken) = new_branch.filter(|b| existing.contains(*b)) {
+            return Err(EngineError::Other(format!(
+                "There is already a branch called {taken}. Name another, or start from it with base."
+            )));
+        }
         let mut name = None;
         for attempt in 0..50u64 {
             let seed = std::time::SystemTime::now()
@@ -1286,9 +1360,9 @@ impl Repos {
         #[cfg(windows)]
         validate_windows_worktree_path(&path.to_string_lossy())?;
         std::fs::create_dir_all(&base)?;
-        let branch_name = format!("pacific/{name}");
+        let branch_name = new_branch.map_or_else(|| format!("pacific/{name}"), str::to_owned);
         #[cfg(windows)]
-        self.add_worktree_in_two_steps(repo_path, &path, &branch_name, branch)
+        self.add_worktree_in_two_steps(repo_path, &path, &branch_name, base_ref)
             .await?;
         #[cfg(not(windows))]
         self.git(
@@ -1298,7 +1372,7 @@ impl Repos {
                 "-b",
                 &branch_name,
                 &path.to_string_lossy(),
-                branch,
+                base_ref,
             ],
             Some(repo_path),
         )
@@ -2421,6 +2495,13 @@ mod tests {
             Repos::with_worktrees_root(&tmp.path().join("data2"), "test", code.join("wt"));
         let worktree = sibling.create_worktree(&repo, "main").await.unwrap();
         assert!(Path::new(&worktree.path).starts_with(code.join("wt").join("comet")));
+
+        let named = sibling.create_worktree_on(&repo, "main", Some(" notes-search ")).await.unwrap();
+        assert_eq!(named.branch, "notes-search");
+        let branches = sibling.branches(&repo).await.unwrap();
+        assert!(branches.contains(&named.branch) && !branches.contains(&format!("pacific/{}", named.name)));
+        let taken = sibling.create_worktree_on(&repo, "main", Some("notes-search")).await.unwrap_err();
+        assert!(taken.to_string().contains("already a branch called notes-search"), "{taken}");
     }
 
     async fn two_step_fixture(hook_exit: u8) -> (tempfile::TempDir, Repos, PathBuf) {

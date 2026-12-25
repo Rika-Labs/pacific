@@ -195,6 +195,15 @@ local made = ui.component(function(props: Props): Node
 
 	local viewer_props: FileViewer.Props = table.clone(props.viewer)
 	viewer_props.head = props.head
+	local on_crumb = props.viewer.on_crumb
+	viewer_props.on_crumb = function(folder: string)
+		if not out() then
+			toggle()
+		end
+		if on_crumb then
+			on_crumb(folder)
+		end
+	end
 	viewer_props.lead = function(): number
 		return math.max(0, lead_w - dock_w:get())
 	end
@@ -208,7 +217,6 @@ local made = ui.component(function(props: Props): Node
 
 	local toggle_button = ui.div {
 		absolute = true,
-		z = 3,
 		left = pad,
 		top = (head_h - square) / 2,
 		IconButton {
@@ -252,9 +260,9 @@ local made = ui.component(function(props: Props): Node
 		h_full = true,
 		w = dock_w,
 	}
-	box[#box + 1] = toggle_button
 	box[#box + 1] = tree
 	box[#box + 1] = FileViewer(viewer_props)
+	box[#box + 1] = toggle_button
 	return ui.row(box)
 end)
 

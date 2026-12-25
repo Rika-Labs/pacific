@@ -53,8 +53,8 @@ struct SessionChrome: Equatable {
             switch self {
             case .syncing: "Syncing…"
             case .reconnecting: "Reconnecting…"
-            case .offline: "Offline — this chat loads when you're back online"
-            case .hostAway: "This chat lives on another device — it loads when that device is back online"
+            case .offline: "Offline — this thread loads when you're back online"
+            case .hostAway: "This thread lives on another device — it loads when that device is back online"
             }
         }
 

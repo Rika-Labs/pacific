@@ -228,7 +228,7 @@ async fn happy_path_normalizes_events_and_tags_subagents() {
 }
 
 #[tokio::test]
-async fn a_side_chats_only_run_launches_without_subagent_tools() {
+async fn a_side_threads_only_run_launches_without_subagent_tools() {
     let mut server = pacific_proto::McpServer {
         name: "pacific".into(),
         command: "pacific".into(),
@@ -237,10 +237,10 @@ async fn a_side_chats_only_run_launches_without_subagent_tools() {
         http: None,
     };
     let mut tools = Vec::new();
-    for side_chats_only in [false, true] {
-        if side_chats_only {
+    for side_threads_only in [false, true] {
+        if side_threads_only {
             server.env.insert(
-                pacific_proto::McpServer::SIDE_CHATS_ONLY_ENV.into(),
+                pacific_proto::McpServer::SIDE_THREADS_ONLY_ENV.into(),
                 "1".into(),
             );
         }
@@ -2527,11 +2527,11 @@ async fn a_warm_start_waits_for_its_run_and_the_run_uses_it() {
     let typed = "scenario:happy — fix the \"parser\"\\n, then 日本語 ✓";
     let mut req = request(typed);
     log.logged(&mut req);
-    harness.prewarm("chat-w#1", early(&req)).await.expect("prewarms");
+    harness.prewarm("thread-w#1", early(&req)).await.expect("prewarms");
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(log.read(), "launch\n", "launched, and handed no prompt");
     let (controls, _steer, _token) = controls("A");
-    let events = run_warm_to_end(&harness, "chat-w#1", req, controls).await;
+    let events = run_warm_to_end(&harness, "thread-w#1", req, controls).await;
     assert!(events.contains(&AgentEvent::TextDelta { text: "Hello".into() }), "{events:?}");
     assert_eq!(log.read(), "launch\nprompt\n", "the warm process ran it; no second launch");
     assert_eq!(user_text(&log.first()), typed, "the message is what was typed");
@@ -2571,10 +2571,10 @@ async fn a_warm_start_launched_otherwise_is_never_used() {
         log.logged(&mut req);
         let mut warm = early(&req);
         change(&mut warm);
-        harness.prewarm("chat-x#1", warm).await.expect("prewarms");
+        harness.prewarm("thread-x#1", warm).await.expect("prewarms");
         until("the warm launch", || log.pids().len() == 1).await;
         let (controls, _steer, _token) = controls("A");
-        run_warm_to_end(&harness, "chat-x#1", req, controls).await;
+        run_warm_to_end(&harness, "thread-x#1", req, controls).await;
         assert_eq!(log.read(), "launch\nlaunch\nprompt\n", "{what}: a fresh launch ran it");
         let warm_pid = log.pids()[0];
         until(&format!("{what}: the unused warm process ends"), || !alive(warm_pid)).await;
@@ -2587,13 +2587,13 @@ async fn a_discarded_warm_start_is_ended() {
     let harness = harness();
     let mut req = request("scenario:happy");
     log.logged(&mut req);
-    harness.prewarm("chat-y#1", early(&req)).await.expect("prewarms");
+    harness.prewarm("thread-y#1", early(&req)).await.expect("prewarms");
     until("the warm launch", || log.pids().len() == 1).await;
-    harness.discard_warm("chat-y#1").await;
+    harness.discard_warm("thread-y#1").await;
     assert!(!alive(log.pids()[0]), "ended by the time discard returns");
     assert_eq!(log.read(), "launch\n");
     let (controls, _steer, _token) = controls("A");
-    run_warm_to_end(&harness, "chat-y#1", req, controls).await;
+    run_warm_to_end(&harness, "thread-y#1", req, controls).await;
     assert_eq!(log.read(), "launch\nlaunch\nprompt\n");
 }
 
@@ -2605,7 +2605,7 @@ async fn a_discard_waits_out_a_login_refresh() {
     let mut req = request("");
     log.logged(&mut req);
     req.env.insert("CLAUDE_CONFIG_DIR".into(), config.path().to_string_lossy().into_owned());
-    harness.prewarm("chat-r#1", req).await.expect("prewarms");
+    harness.prewarm("thread-r#1", req).await.expect("prewarms");
     until("the warm launch", || log.pids().len() == 1).await;
     let pid = log.pids()[0];
     let lock = config.path().join(".oauth_refresh.lock");
@@ -2613,7 +2613,7 @@ async fn a_discard_waits_out_a_login_refresh() {
     let harness = std::sync::Arc::new(harness);
     let discard = {
         let harness = harness.clone();
-        tokio::spawn(async move { harness.discard_warm("chat-r#1").await })
+        tokio::spawn(async move { harness.discard_warm("thread-r#1").await })
     };
     tokio::time::sleep(Duration::from_millis(800)).await;
     assert!(!discard.is_finished(), "waits while the refresh is in flight");
@@ -2638,12 +2638,12 @@ async fn a_warm_start_of_a_replaced_cli_is_not_used() {
     let log = WarmLog::new();
     let mut req = request("scenario:happy");
     log.logged(&mut req);
-    harness.prewarm("chat-u#1", early(&req)).await.expect("prewarms");
+    harness.prewarm("thread-u#1", early(&req)).await.expect("prewarms");
     until("the warm launch", || log.pids().len() == 1).await;
     std::fs::remove_file(&current).unwrap();
     std::os::unix::fs::symlink(&v2, &current).unwrap();
     let (controls, _steer, _token) = controls("A");
-    run_warm_to_end(&harness, "chat-u#1", req, controls).await;
+    run_warm_to_end(&harness, "thread-u#1", req, controls).await;
     assert_eq!(log.read(), "launch\nlaunch\nprompt\n");
 }
 
@@ -2653,13 +2653,13 @@ async fn a_dead_warm_start_is_replaced() {
     let harness = harness();
     let mut req = request("scenario:happy");
     log.logged(&mut req);
-    harness.prewarm("chat-d#1", early(&req)).await.expect("prewarms");
+    harness.prewarm("thread-d#1", early(&req)).await.expect("prewarms");
     until("the warm launch", || log.pids().len() == 1).await;
     let pid = log.pids()[0];
     unsafe { libc::kill(pid, libc::SIGKILL) };
     tokio::time::sleep(Duration::from_millis(300)).await;
     let (controls, _steer, _token) = controls("A");
-    let events = run_warm_to_end(&harness, "chat-d#1", req, controls).await;
+    let events = run_warm_to_end(&harness, "thread-d#1", req, controls).await;
     assert!(events.contains(&AgentEvent::TextDelta { text: "Hello".into() }), "{events:?}");
     assert_eq!(log.read(), "launch\nlaunch\nprompt\n");
 }
@@ -2670,7 +2670,7 @@ async fn a_warm_start_ends_with_its_engine() {
     let harness = harness();
     let mut req = request("");
     log.logged(&mut req);
-    harness.prewarm("chat-e#1", req).await.expect("prewarms");
+    harness.prewarm("thread-e#1", req).await.expect("prewarms");
     until("the warm launch", || log.pids().len() == 1).await;
     drop(harness);
     let pid = log.pids()[0];
@@ -2695,10 +2695,10 @@ async fn a_warm_start_takes_the_first_message_s_attachments() {
     let mut req = request(&typed);
     req.attachments = vec![image.to_string_lossy().into_owned()];
     log.logged(&mut req);
-    harness.prewarm("chat-a#1", early(&req)).await.expect("prewarms");
+    harness.prewarm("thread-a#1", early(&req)).await.expect("prewarms");
     until("the warm launch", || log.pids().len() == 1).await;
     let (controls, _steer, _token) = controls("A");
-    run_warm_to_end(&harness, "chat-a#1", req, controls).await;
+    run_warm_to_end(&harness, "thread-a#1", req, controls).await;
     assert_eq!(log.read(), "launch\nprompt\n", "the warm process took it");
     let first = log.first();
     let blocks = first["message"]["content"].as_array().expect("blocks").clone();
@@ -2713,10 +2713,10 @@ async fn a_steer_reaches_a_warm_started_run() {
     let harness = harness();
     let mut req = request("scenario:steer");
     log.logged(&mut req);
-    harness.prewarm("chat-s#1", early(&req)).await.expect("prewarms");
+    harness.prewarm("thread-s#1", early(&req)).await.expect("prewarms");
     until("the warm launch", || log.pids().len() == 1).await;
     let (controls, steer, _token) = controls("A");
-    let stream = harness.run_warm("chat-s#1", req, controls).await.expect("run starts");
+    let stream = harness.run_warm("thread-s#1", req, controls).await.expect("run starts");
     steer
         .send(SteerMessage {
             prompt: "and the lexer".into(),

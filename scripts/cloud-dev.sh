@@ -56,8 +56,8 @@ cleanup() {
   log "stopping"
   if [[ "$MODE" == boat ]] && curl -sf "$EDGE/health" >/dev/null 2>&1; then
     log "deleting this account's Boat session machines"
-    for chat in $(session_ids); do
-      curl -s -X DELETE "$EDGE/cloud/$ORG_ID/sessions/$chat" -H "Authorization: Bearer $BEARER" >/dev/null || true
+    for thread in $(session_ids); do
+      curl -s -X DELETE "$EDGE/cloud/$ORG_ID/sessions/$thread" -H "Authorization: Bearer $BEARER" >/dev/null || true
     done
     for _ in $(seq 1 60); do
       [[ -z "$(session_ids)" ]] && break
@@ -179,7 +179,7 @@ start_session() {
     PACIFIC_NO_LOGIN_SHELL=1 PACIFIC_DATA_DIR="$dir/data" \
     PACIFIC_IPC_PORT="$(cat "$dir/port")" RUST_LOG=info "${env_args[@]}" \
     "$ROOT/target/debug/pacific" headless >> "$dir/engine.log" 2>&1 & echo $! > "$dir/pid")
-  log "session machine up: chat $(grep '^PACIFIC_CLOUD_CHAT=' "$dir/env" | cut -d= -f2) ($id, :$(cat "$dir/port"), log $dir/engine.log)"
+  log "session machine up: thread $(grep '^PACIFIC_CLOUD_CHAT=' "$dir/env" | cut -d= -f2) ($id, :$(cat "$dir/port"), log $dir/engine.log)"
 }
 
 stop_session() {

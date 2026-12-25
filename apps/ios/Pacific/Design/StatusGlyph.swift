@@ -1,12 +1,12 @@
 import UIKit
 
 enum StatusTone {
-    static let working = Palette.dynamic(0x5B43E8, 0x8B7CF6, alpha: 0.55)
-    static let input = Palette.dynamic(0x5B43E8, 0x8B7CF6, alpha: 0.6)
-    static let failed = Palette.dynamic(0xDC2626, 0xF87171, alpha: 0.65)
-    static let done = Palette.dynamic(0x15803D, 0x34D399, alpha: 0.9)
+    static let working = Palette.dynamic(0x5B43E8, 0x9E92F6, alpha: 0.68)
+    static let input = Palette.dynamic(0x5B43E8, 0xA89BF8, alpha: 0.85)
+    static let failed = Palette.dynamic(0xDC2626, 0xF87171, alpha: 0.72)
+    static let done = Palette.dynamic(0x15803D, 0x34D399, alpha: 0.72)
     static let idle = Palette.dynamic(0x000000, 0xFFFFFF, alpha: 0.14)
-    static let time = Palette.dynamic(0x62626A, 0xA9A9AE, alpha: 0.5)
+    static let time = Palette.dynamic(0x63646E, 0x9B9DA8, alpha: 0.62)
 }
 
 final class StatusGlyph: UIView {
@@ -246,6 +246,39 @@ enum PRIcon {
             UIColor.black.setStroke()
             p.stroke()
             _ = ctx
+        }.withRenderingMode(.alwaysTemplate)
+        cache[side] = img
+        return img
+    }
+}
+
+enum SpaceIcon {
+    private static var cache: [CGFloat: UIImage] = [:]
+
+    static func image(side: CGFloat = 16) -> UIImage {
+        if let hit = cache[side] { return hit }
+        let s = side / 24
+        let img = UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in
+            let outer = UIBezierPath(
+                arcCenter: CGPoint(x: 12 * s, y: 12 * s),
+                radius: 8.5 * s,
+                startAngle: 0,
+                endAngle: .pi * 2,
+                clockwise: true
+            )
+            outer.lineWidth = max(1.1, 1.6 * s)
+            UIColor.black.setStroke()
+            outer.stroke()
+
+            let inner = UIBezierPath(
+                arcCenter: CGPoint(x: 12 * s, y: 12 * s),
+                radius: 3.1 * s,
+                startAngle: 0,
+                endAngle: .pi * 2,
+                clockwise: true
+            )
+            inner.lineWidth = max(1.1, 1.5 * s)
+            inner.stroke()
         }.withRenderingMode(.alwaysTemplate)
         cache[side] = img
         return img

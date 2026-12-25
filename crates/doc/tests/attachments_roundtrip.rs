@@ -2,7 +2,7 @@ use pacific_doc::{SessionCommandEntry, SessionCommandPayload, SessionCommandStat
 
 #[test]
 fn run_request_attachments_survive_command_round_trip() {
-    let doc = SessionDoc::init("chat-1").unwrap();
+    let doc = SessionDoc::init("thread-1").unwrap();
     let request = pacific_proto::RunRequest {
         mcp: None,
         prompt: "p".into(),

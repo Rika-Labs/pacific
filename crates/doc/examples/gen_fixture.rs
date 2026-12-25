@@ -9,7 +9,7 @@ fn main() {
     let out = std::env::args()
         .nth(1)
         .expect("usage: gen_fixture <out-path>");
-    let doc = SessionDoc::init("chat-fixture-1").expect("init");
+    let doc = SessionDoc::init("thread-fixture-1").expect("init");
 
     doc.push_message(&SessionMessageEntry {
         id: "m-user-1".into(),
@@ -23,6 +23,7 @@ fn main() {
         status: Some(MessageStatus::Complete),
         continuation_of: None,
         duration_ms: None,
+        reactions: Vec::new(),
     })
     .expect("push user message");
 

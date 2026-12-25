@@ -61,7 +61,7 @@ pub(super) struct Parked {
     pub(super) execution_lease: Arc<tokio::sync::OwnedRwLockReadGuard<()>>,
     pub(super) credential: Option<String>,
     pub(super) binary: Option<String>,
-    pub(super) side_chats_only: bool,
+    pub(super) side_threads_only: bool,
     pub(super) code_mode: bool,
     pub(super) pacific_mcp_only: bool,
     pub(super) delegation: pacific_mcp::Delegation,
@@ -106,14 +106,14 @@ fn next_generation() -> u64 {
 impl SessionsEngine {
     pub async fn warm_start(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         harness_id: HarnessId,
         mut request: RunRequest,
         typed: bool,
     ) -> Result<WarmOutcome, EngineError> {
-        if chat_id.trim().is_empty() {
+        if thread_id.trim().is_empty() {
             return Err(EngineError::Other(
-                "a warm start needs the chat's id".into(),
+                "a warm start needs the thread's id".into(),
             ));
         }
         if std::env::var("PACIFIC_WARM_START").is_ok_and(|v| v == "0")
@@ -124,13 +124,13 @@ impl SessionsEngine {
         {
             return Ok(WarmOutcome::Unsupported);
         }
-        if self.inner.chat_known(chat_id) || request.worktree.is_some() {
-            self.warm_stop(chat_id).await;
+        if self.inner.thread_known(thread_id) || request.worktree.is_some() {
+            self.warm_stop(thread_id).await;
             return Ok(WarmOutcome::Unsupported);
         }
         let harness = self.inner.registry.resolve(harness_id)?;
         if !harness.prewarms() || self.inner.registry.update_pending(harness_id) {
-            self.warm_stop(chat_id).await;
+            self.warm_stop(thread_id).await;
             return Ok(WarmOutcome::Unsupported);
         }
         request.harness = Some(harness_id);
@@ -143,11 +143,11 @@ impl SessionsEngine {
         request.env.clear();
         request.resume = None;
         if pacific_proto::projectless::is_home_cwd(&request.cwd) {
-            request.cwd = pacific_proto::projectless::scratch_cwd(chat_id, chrono::Utc::now());
+            request.cwd = pacific_proto::projectless::scratch_cwd(thread_id, chrono::Utc::now());
         }
         {
             let mut warm = lock(&self.inner.warm);
-            if let Some(w) = warm.get_mut(chat_id)
+            if let Some(w) = warm.get_mut(thread_id)
                 && w.harness == harness_id
                 && same_ask(&w.asked, &request)
                 && *w.launch.borrow() != Launch::Failed
@@ -157,13 +157,13 @@ impl SessionsEngine {
                 return Ok(WarmOutcome::Renewed);
             }
         }
-        if let Some(old) = lock(&self.inner.warm).remove(chat_id) {
+        if let Some(old) = lock(&self.inner.warm).remove(thread_id) {
             let inner = self.inner.clone();
-            let chat = chat_id.to_owned();
-            tokio::spawn(async move { end_warm(&inner, &chat, old).await });
+            let thread = thread_id.to_owned();
+            tokio::spawn(async move { end_warm(&inner, &thread, old).await });
         }
         let generation = next_generation();
-        let key = format!("{chat_id}#{generation}");
+        let key = format!("{thread_id}#{generation}");
         let (launched, launch) = watch::channel(Launch::Launching);
         {
             let mut warm = lock(&self.inner.warm);
@@ -171,7 +171,7 @@ impl SessionsEngine {
                 return Ok(WarmOutcome::Unsupported);
             }
             warm.insert(
-                chat_id.to_owned(),
+                thread_id.to_owned(),
                 WarmStart {
                     harness: harness_id,
                     asked: request.clone(),
@@ -184,25 +184,25 @@ impl SessionsEngine {
                 },
             );
         }
-        if lock(&self.inner.runs).contains_key(chat_id) {
-            take_generation(&self.inner, chat_id, generation);
+        if lock(&self.inner.runs).contains_key(thread_id) {
+            take_generation(&self.inner, thread_id, generation);
             let _ = launched.send(Launch::Failed);
             return Ok(WarmOutcome::Unsupported);
         }
-        self.watch_lease(chat_id.to_owned(), generation);
+        self.watch_lease(thread_id.to_owned(), generation);
         let engine = self.clone();
-        let chat = chat_id.to_owned();
+        let thread = thread_id.to_owned();
         let launch = tokio::spawn(async move {
             let outcome = engine
-                .launch_warm(&chat, harness_id, &key, generation, request)
+                .launch_warm(&thread, harness_id, &key, generation, request)
                 .await;
             let state = match &outcome {
                 Ok(true) => Launch::Ready,
                 Ok(false) => Launch::Failed,
                 Err(message) => {
-                    tracing::info!(chat = %chat, %message, "warm start failed");
-                    if let Some(warm) = take_generation(&engine.inner, &chat, generation) {
-                        end_warm(&engine.inner, &chat, warm).await;
+                    tracing::info!(thread = %thread, %message, "warm start failed");
+                    if let Some(warm) = take_generation(&engine.inner, &thread, generation) {
+                        end_warm(&engine.inner, &thread, warm).await;
                     }
                     Launch::Failed
                 }
@@ -212,7 +212,7 @@ impl SessionsEngine {
         });
         match launch.await {
             Ok(Launch::Ready) => {
-                tracing::info!(chat = %chat_id, harness = ?harness_id, "warm start");
+                tracing::info!(thread = %thread_id, harness = ?harness_id, "warm start");
                 Ok(WarmOutcome::Started)
             }
             _ => Ok(WarmOutcome::Unsupported),
@@ -221,7 +221,7 @@ impl SessionsEngine {
 
     async fn launch_warm(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         harness_id: HarnessId,
         key: &str,
         generation: u64,
@@ -246,15 +246,15 @@ impl SessionsEngine {
             })
             .filter(|folder| !folder.exists());
         let launched = async {
-            request.cwd = crate::repos::resolve_chat_cwd(&request.cwd, &scratch_root)?;
-            let side_chats_only = self.inner.side_chats_only(chat_id, harness_id);
-            let delegation = self.inner.delegation(chat_id);
+            request.cwd = crate::repos::resolve_thread_cwd(&request.cwd, &scratch_root)?;
+            let side_threads_only = self.inner.side_threads_only(thread_id, harness_id);
+            let delegation = self.inner.delegation(thread_id);
             self.inner.refresh_mcp_servers_for_run().await;
             let setup = self.inner.build_pacific_tools(
-                chat_id,
+                thread_id,
                 harness_id,
                 &request,
-                side_chats_only,
+                side_threads_only,
                 harness.wakes_on_background(),
             );
             let tools_mode = setup.mode;
@@ -271,7 +271,7 @@ impl SessionsEngine {
                 .as_ref()
                 .map(|g| g.origin().clone())
                 .unwrap_or_else(|| pacific_mcp::Origin {
-                    chat_id: Some(chat_id.to_owned()),
+                    thread_id: Some(thread_id.to_owned()),
                     device_id: Some(self.inner.device_id.clone()),
                     access: request.effective_access(),
                     cwd: Some(request.cwd.clone()),
@@ -284,7 +284,7 @@ impl SessionsEngine {
             let extra_mcp_key = super::extra_mcp_digest(&request.extra_mcp);
             request.env.insert(
                 pacific_proto::ORIGIN_ENV.into(),
-                pacific_proto::chat_origin(chat_id),
+                pacific_proto::thread_origin(thread_id),
             );
             if let Some(path) = run_file.as_ref() {
                 request.env.insert(
@@ -294,13 +294,13 @@ impl SessionsEngine {
             }
             self.inner
                 .registry
-                .prepare_run(harness_id, Some(chat_id), &mut request)
+                .prepare_run(harness_id, Some(thread_id), &mut request)
                 .await
                 .map_err(|message| format!("not prepared: {message}"))?;
             let credential = self
                 .inner
                 .registry
-                .run_credential(harness_id, Some(chat_id))
+                .run_credential(harness_id, Some(thread_id))
                 .await;
             let binary = {
                 let harness = harness.clone();
@@ -309,7 +309,7 @@ impl SessionsEngine {
                     .ok()
                     .flatten()
             };
-            if !self.is_current(chat_id, generation) {
+            if !self.is_current(thread_id, generation) {
                 return Ok(None);
             }
             let code_mode = request.code_mode;
@@ -329,7 +329,7 @@ impl SessionsEngine {
                 execution_lease: Arc::new(execution_lease),
                 credential,
                 binary,
-                side_chats_only,
+                side_threads_only,
                 code_mode,
                 pacific_mcp_only,
                 delegation,
@@ -351,7 +351,7 @@ impl SessionsEngine {
         };
         let unclaimed = {
             let mut warm = lock(&self.inner.warm);
-            match warm.get_mut(chat_id).filter(|w| w.generation == generation) {
+            match warm.get_mut(thread_id).filter(|w| w.generation == generation) {
                 Some(w) => {
                     w.parked = Some(parked);
                     None
@@ -369,21 +369,21 @@ impl SessionsEngine {
         }
     }
 
-    fn is_current(&self, chat_id: &str, generation: u64) -> bool {
+    fn is_current(&self, thread_id: &str, generation: u64) -> bool {
         lock(&self.inner.warm)
-            .get(chat_id)
+            .get(thread_id)
             .is_some_and(|w| w.generation == generation)
     }
 
-    pub async fn warm_stop(&self, chat_id: &str) {
-        self.inner.stop_warm(chat_id).await;
+    pub async fn warm_stop(&self, thread_id: &str) {
+        self.inner.stop_warm(thread_id).await;
     }
 
     pub async fn warm_stop_all(&self) {
         let all: Vec<(String, WarmStart)> = lock(&self.inner.warm).drain().collect();
         futures::future::join_all(
             all.into_iter()
-                .map(|(chat_id, warm)| async move { end_warm(&self.inner, &chat_id, warm).await }),
+                .map(|(thread_id, warm)| async move { end_warm(&self.inner, &thread_id, warm).await }),
         )
         .await;
     }
@@ -392,7 +392,7 @@ impl SessionsEngine {
         *lock(&self.inner.warm_leases) = Some((open, typed));
     }
 
-    pub fn warm_chats(&self) -> Vec<String> {
+    pub fn warm_threads(&self) -> Vec<String> {
         lock(&self.inner.warm).keys().cloned().collect()
     }
 
@@ -404,14 +404,14 @@ impl SessionsEngine {
             .unwrap_or_else(|| crate::repos::home_dir().join(pacific_proto::HOME_FOLDER).join("scratch"))
     }
 
-    fn watch_lease(&self, chat_id: String, generation: u64) {
+    fn watch_lease(&self, thread_id: String, generation: u64) {
         let inner = Arc::downgrade(&self.inner);
         tokio::spawn(async move {
             let mut wait = Duration::ZERO;
             loop {
                 tokio::time::sleep(wait).await;
                 let Some(inner) = inner.upgrade() else { return };
-                let (renewed, lease) = match lock(&inner.warm).get(&chat_id) {
+                let (renewed, lease) = match lock(&inner.warm).get(&thread_id) {
                     Some(warm) if warm.generation == generation => (warm.renewed, warm.lease),
                     _ => return,
                 };
@@ -420,9 +420,9 @@ impl SessionsEngine {
                     wait = left;
                     continue;
                 }
-                if let Some(warm) = take_generation(&inner, &chat_id, generation) {
-                    tracing::info!(chat = %chat_id, "warm start stopped: its lease ran out");
-                    end_warm(&inner, &chat_id, warm).await;
+                if let Some(warm) = take_generation(&inner, &thread_id, generation) {
+                    tracing::info!(thread = %thread_id, "warm start stopped: its lease ran out");
+                    end_warm(&inner, &thread_id, warm).await;
                 }
                 return;
             }
@@ -431,17 +431,17 @@ impl SessionsEngine {
 }
 
 impl Inner {
-    fn chat_known(&self, chat_id: &str) -> bool {
-        lock(&self.runs).contains_key(chat_id)
+    fn thread_known(&self, thread_id: &str) -> bool {
+        lock(&self.runs).contains_key(thread_id)
             || self
                 .workspace()
-                .is_some_and(|ws| ws.chat_deleted(chat_id) || !matches!(ws.chat(chat_id), Ok(None)))
+                .is_some_and(|ws| ws.thread_deleted(thread_id) || !matches!(ws.thread(thread_id), Ok(None)))
     }
 
-    pub(super) async fn take_warm(&self, chat_id: &str, harness_id: HarnessId) -> Option<Taken> {
+    pub(super) async fn take_warm(&self, thread_id: &str, harness_id: HarnessId) -> Option<Taken> {
         let (generation, mut launch) = {
             let warm = lock(&self.warm);
-            let w = warm.get(chat_id)?;
+            let w = warm.get(thread_id)?;
             (w.generation, w.launch.clone())
         };
         let _ = tokio::time::timeout(
@@ -449,10 +449,10 @@ impl Inner {
             launch.wait_for(|launch| *launch != Launch::Launching),
         )
         .await;
-        let mut warm = take_generation(self, chat_id, generation)?;
+        let mut warm = take_generation(self, thread_id, generation)?;
         if warm.harness != harness_id || warm.parked.is_none() {
-            tracing::info!(chat = %chat_id, "warm start not used: not parked, or another agent");
-            end_warm(self, chat_id, warm).await;
+            tracing::info!(thread = %thread_id, "warm start not used: not parked, or another agent");
+            end_warm(self, thread_id, warm).await;
             return None;
         }
         let mut parked = warm.parked.take()?;
@@ -463,46 +463,46 @@ impl Inner {
         })
     }
 
-    pub(super) async fn stop_warm(&self, chat_id: &str) {
-        let Some(warm) = lock(&self.warm).remove(chat_id) else {
+    pub(super) async fn stop_warm(&self, thread_id: &str) {
+        let Some(warm) = lock(&self.warm).remove(thread_id) else {
             return;
         };
-        end_warm(self, chat_id, warm).await;
+        end_warm(self, thread_id, warm).await;
     }
 
     pub(super) async fn discard_taken(
         &self,
         harness: &dyn pacific_harness::Harness,
-        chat_id: &str,
+        thread_id: &str,
         taken: Taken,
         why: &str,
     ) {
-        tracing::info!(chat = %chat_id, why, "warm start not used");
+        tracing::info!(thread = %thread_id, why, "warm start not used");
         harness.discard_warm(&taken.key).await;
         drop(taken);
     }
 }
 
-fn take_generation(inner: &Inner, chat_id: &str, generation: u64) -> Option<WarmStart> {
+fn take_generation(inner: &Inner, thread_id: &str, generation: u64) -> Option<WarmStart> {
     let mut warm = lock(&inner.warm);
     if warm
-        .get(chat_id)
+        .get(thread_id)
         .is_some_and(|w| w.generation == generation)
     {
-        warm.remove(chat_id)
+        warm.remove(thread_id)
     } else {
         None
     }
 }
 
-async fn end_warm(inner: &Inner, chat_id: &str, warm: WarmStart) {
+async fn end_warm(inner: &Inner, thread_id: &str, warm: WarmStart) {
     if let Some(parked) = &warm.parked {
         if let Ok(harness) = inner.registry.resolve(warm.harness) {
             harness.discard_warm(&warm.key).await;
         }
         remove_if_empty(parked.made_folder.as_deref());
     }
-    tracing::info!(chat = %chat_id, "warm start stopped");
+    tracing::info!(thread = %thread_id, "warm start stopped");
     drop(warm);
 }
 

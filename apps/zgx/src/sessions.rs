@@ -6,7 +6,7 @@ use std::{
 };
 
 use serde_json::{Value as Json, json};
-use pacific_proto::{ChatIndicator, SeenMarks, Session, SleepState};
+use pacific_proto::{ThreadIndicator, SeenMarks, Session, SleepState};
 use zgx_desktop::WindowContext;
 use zgx_script::{ScriptHost, Shared, Value};
 
@@ -40,7 +40,7 @@ struct Sessions {
     watching: Cell<bool>,
     heard: Cell<bool>,
     here: RefCell<Option<String>>,
-    chats: RefCell<Json>,
+    threads: RefCell<Json>,
     spaces: RefCell<Json>,
     devices: RefCell<Json>,
     live: RefCell<Json>,
@@ -52,7 +52,7 @@ struct Sessions {
     sending: Cell<bool>,
     watches: RefCell<Vec<Watch>>,
     listening: RefCell<Vec<lists::Listening>>,
-    chats_at: RefCell<lists::Index>,
+    threads_at: RefCell<lists::Index>,
     live_at: RefCell<lists::Index>,
     devices_at: RefCell<lists::Index>,
     live_rows: RefCell<LiveRows>,
@@ -86,8 +86,8 @@ struct RowWith {
     working_since: Option<i64>,
     sleep: Option<(bool, i64)>,
     running_subagents: u32,
-    side_chats: usize,
-    working_side_chats: u32,
+    side_threads: usize,
+    working_side_threads: u32,
     known_project: bool,
     agent_icon: Option<String>,
     turn: Option<String>,
@@ -113,8 +113,8 @@ fn replace_changed(slot: &RefCell<Json>, item: Json) -> bool {
 fn forget_changed(rows: &mut HashMap<String, Row>, old: &Json, new: &Json) {
     let by_id = |list: &'_ Json| -> HashMap<String, usize> {
         let mut at = HashMap::with_capacity(list.as_array().map_or(0, Vec::len));
-        for (i, chat) in list.as_array().into_iter().flatten().enumerate() {
-            if let Some(id) = chat["id"].as_str() {
+        for (i, thread) in list.as_array().into_iter().flatten().enumerate() {
+            if let Some(id) = thread["id"].as_str() {
                 at.insert(id.to_owned(), i);
             }
         }
@@ -127,8 +127,8 @@ fn forget_changed(rows: &mut HashMap<String, Row>, old: &Json, new: &Json) {
     });
 }
 
-fn moved(chat: &Json) -> i64 {
-    chat["lastMessageAt"].as_str().or(chat["createdAt"].as_str()).and_then(unix_seconds).unwrap_or(0)
+fn moved(thread: &Json) -> i64 {
+    thread["lastMessageAt"].as_str().or(thread["createdAt"].as_str()).and_then(unix_seconds).unwrap_or(0)
 }
 
 #[derive(Default)]
@@ -175,7 +175,7 @@ impl Times {
 
 #[derive(Default)]
 struct LiveRows {
-    by_chat: HashMap<String, Vec<Session>>,
+    by_thread: HashMap<String, Vec<Session>>,
     turns: Times,
     stale: Times,
     changed: HashSet<String>,
@@ -189,17 +189,17 @@ impl LiveRows {
         for row in list.as_array().into_iter().flatten() {
             rows.entry(row["chatId"].as_str().unwrap_or_default()).or_default().push(row);
         }
-        self.by_chat.clear();
+        self.by_thread.clear();
         self.turns.clear();
         self.stale.clear();
-        for (chat, rows) in rows {
-            self.put(chat, &rows);
+        for (thread, rows) in rows {
+            self.put(thread, &rows);
         }
         self.changed.clear();
         self.all_changed = true;
     }
 
-    fn put(&mut self, chat: &str, rows: &[&Json]) {
+    fn put(&mut self, thread: &str, rows: &[&Json]) {
         use serde::Deserialize;
         let sessions: Vec<Session> = rows
             .iter()
@@ -208,21 +208,21 @@ impl LiveRows {
                 lists::work::add(1);
                 Session::deserialize(*row).ok()
             })
-            .filter(|s| s.chat_id == chat)
+            .filter(|s| s.thread_id == thread)
             .collect();
-        self.turns.put(chat, sessions.iter().map(|s| turn(s.updated_at)).collect());
-        self.stale.put(chat, rows.iter().filter_map(|row| stale_at(row)).collect());
+        self.turns.put(thread, sessions.iter().map(|s| turn(s.updated_at)).collect());
+        self.stale.put(thread, rows.iter().filter_map(|row| stale_at(row)).collect());
         if sessions.is_empty() {
-            self.by_chat.remove(chat);
+            self.by_thread.remove(thread);
         } else {
-            self.by_chat.insert(chat.to_owned(), sessions);
+            self.by_thread.insert(thread.to_owned(), sessions);
         }
-        self.changed.insert(chat.to_owned());
+        self.changed.insert(thread.to_owned());
     }
 
-    fn winner(&self, chat: &str, now: chrono::DateTime<chrono::Utc>) -> Option<&Session> {
+    fn winner(&self, thread: &str, now: chrono::DateTime<chrono::Utc>) -> Option<&Session> {
         let mut held: Option<&Session> = None;
-        for session in self.by_chat.get(chat)? {
+        for session in self.by_thread.get(thread)? {
             match held {
                 Some(h) if (says(h, now), h.updated_at) >= (says(session, now), session.updated_at) => {}
                 _ => held = Some(session),
@@ -231,18 +231,18 @@ impl LiveRows {
         held
     }
 
-    fn judge(&self, chat: &str, now: chrono::DateTime<chrono::Utc>) -> Option<Live> {
-        self.winner(chat, now).map(|s| live_of(s, now))
+    fn judge(&self, thread: &str, now: chrono::DateTime<chrono::Utc>) -> Option<Live> {
+        self.winner(thread, now).map(|s| live_of(s, now))
     }
 
     fn states(&self, now: chrono::DateTime<chrono::Utc>) -> HashMap<String, Live> {
-        self.by_chat.keys().filter_map(|chat| Some((chat.clone(), self.judge(chat, now)?))).collect()
+        self.by_thread.keys().filter_map(|thread| Some((thread.clone(), self.judge(thread, now)?))).collect()
     }
 
     fn moved_since(&self, since: i64, now: i64) -> Vec<String> {
-        let mut chats = self.turns.between(since, now);
-        chats.extend(self.changed.iter().cloned());
-        chats
+        let mut threads = self.turns.between(since, now);
+        threads.extend(self.changed.iter().cloned());
+        threads
     }
 }
 
@@ -266,11 +266,11 @@ fn stale_at(row: &Json) -> Option<i64> {
     shows.then(|| row["updatedAt"].as_str().and_then(unix_seconds)).flatten().map(|updated| updated + STALE_SECS + 1)
 }
 
-fn wake_at(chat: &Json) -> Option<i64> {
-    if !chat["sleep"]["wokeAt"].is_null() {
+fn wake_at(thread: &Json) -> Option<i64> {
+    if !thread["sleep"]["wokeAt"].is_null() {
         return None;
     }
-    chat["sleep"]["until"].as_str().and_then(unix_seconds).map(|until| until + 1)
+    thread["sleep"]["until"].as_str().and_then(unix_seconds).map(|until| until + 1)
 }
 
 #[derive(PartialEq, Debug)]
@@ -281,27 +281,27 @@ enum Place {
     Hidden,
 }
 
-fn place_of(chat: &Json) -> Place {
-    let id = chat["id"].as_str().unwrap_or_default();
-    let hidden = id.starts_with(ORCHESTRATOR) || !chat["parentChatId"].is_null();
-    if chat["archived"].as_bool().unwrap_or(false) {
+fn place_of(thread: &Json) -> Place {
+    let id = thread["id"].as_str().unwrap_or_default();
+    let hidden = id.starts_with(ORCHESTRATOR) || !thread["parentChatId"].is_null();
+    if thread["archived"].as_bool().unwrap_or(false) {
         return if hidden { Place::Hidden } else { Place::Gone };
     }
-    match chat["parentChatId"].as_str() {
+    match thread["parentChatId"].as_str() {
         Some(parent) => Place::Child(parent.to_owned()),
         None if hidden => Place::Hidden,
         None => Place::Top,
     }
 }
 
-fn deleted_with(chats: &[Json], root: &str) -> (u32, u32) {
+fn deleted_with(threads: &[Json], root: &str) -> (u32, u32) {
     let on_cloud = |c: &Json| c["deviceId"].as_str().unwrap_or_default().starts_with("cloud-");
-    let root_cloud = chats.iter().find(|c| c["id"].as_str() == Some(root)).is_some_and(on_cloud);
+    let root_cloud = threads.iter().find(|c| c["id"].as_str() == Some(root)).is_some_and(on_cloud);
     let (mut subagents, mut sides) = (0, 0);
     let mut seen: HashSet<&str> = HashSet::from([root]);
     let mut frontier: Vec<(&str, bool)> = vec![(root, root_cloud)];
     while let Some((parent, parent_cloud)) = frontier.pop() {
-        for c in chats {
+        for c in threads {
             if c["parentChatId"].as_str() != Some(parent) {
                 continue;
             }
@@ -356,7 +356,7 @@ struct Layout {
     parent_at: HashMap<String, usize>,
     kids: Vec<Kids>,
     sleepers: HashSet<String>,
-    chats: Value,
+    threads: Value,
     children: Value,
     archived: Value,
 }
@@ -386,7 +386,7 @@ impl Layout {
             parent_at: HashMap::new(),
             kids: Vec::new(),
             sleepers: HashSet::new(),
-            chats: Value::Nil,
+            threads: Value::Nil,
             children: Value::Nil,
             archived: Value::Nil,
         };
@@ -417,8 +417,8 @@ impl Layout {
             let Some(id) = c["id"].as_str() else { continue };
             match place_of(c) {
                 Place::Top => {
-                    let (side_chats, working) = counts(&layout, id);
-                    let value = top_row(rows, c, id, known, live(id), at, side_chats, working);
+                    let (side_threads, working) = counts(&layout, id);
+                    let value = top_row(rows, c, id, known, live(id), at, side_threads, working);
                     layout.top_at.insert(id.to_owned(), layout.top.len());
                     layout.top.push(value);
                 }
@@ -429,12 +429,12 @@ impl Layout {
         gone.sort_by_key(|(moved, _)| std::cmp::Reverse(*moved));
         for (_, c) in gone {
             let id = c["id"].as_str().unwrap_or_default();
-            let (side_chats, working) = counts(&layout, id);
-            let value = top_row(rows, c, id, known, live(id), at, side_chats, working);
+            let (side_threads, working) = counts(&layout, id);
+            let value = top_row(rows, c, id, known, live(id), at, side_threads, working);
             layout.gone_at.insert(id.to_owned(), layout.gone.len());
             layout.gone.push(value);
         }
-        layout.chats = Value::List(layout.top.clone().into());
+        layout.threads = Value::List(layout.top.clone().into());
         layout.archived = Value::List(layout.gone.clone().into());
         layout
     }
@@ -444,7 +444,7 @@ impl Layout {
     }
 
     fn values(&self) -> (Value, Value, Value) {
-        (self.chats.clone(), self.children.clone(), self.archived.clone())
+        (self.threads.clone(), self.children.clone(), self.archived.clone())
     }
 }
 
@@ -461,8 +461,8 @@ fn child_row(rows: &mut HashMap<String, Row>, c: &Json, id: &str, parent: &str, 
         working_since: None,
         sleep: None,
         running_subagents: 0,
-        side_chats: 0,
-        working_side_chats: 0,
+        side_threads: 0,
+        working_side_threads: 0,
         known_project: false,
         agent_icon: harness.and_then(crate::agents::registry_icon),
         turn: None,
@@ -477,7 +477,7 @@ fn child_row(rows: &mut HashMap<String, Row>, c: &Json, id: &str, parent: &str, 
         .as_str()
         .filter(|t| !t.trim().is_empty())
         .or(c["lastMessagePreview"].as_str().filter(|t| !t.trim().is_empty()))
-        .unwrap_or("New side chat");
+        .unwrap_or("New side thread");
     let value = Value::record([
         ("id", Value::from(id)),
         ("parent", Value::from(parent)),
@@ -490,7 +490,7 @@ fn child_row(rows: &mut HashMap<String, Row>, c: &Json, id: &str, parent: &str, 
         ("agent", harness.and_then(crate::agents::glyph).map_or(Value::Nil, |g| Value::from(g.as_str()))),
         ("agent_icon", with.agent_icon.as_deref().map_or(Value::Nil, Value::from)),
         ("child_kind", opt(c["childKind"].as_str())),
-        ("harness_name", opt(harness.map(crate::chat::known_harness_name))),
+        ("harness_name", opt(harness.map(crate::thread::known_harness_name))),
         ("model", opt(c["config"]["model"].as_str())),
         ("since", with.since.map_or(Value::Nil, |at| Value::from(at as f64))),
     ]);
@@ -505,8 +505,8 @@ fn top_row(
     known: &HashSet<&str>,
     session: Option<&Session>,
     at: chrono::DateTime<chrono::Utc>,
-    side_chats: usize,
-    working_side_chats: u32,
+    side_threads: usize,
+    working_side_threads: u32,
 ) -> Value {
     let harness = c["config"]["harness"].as_str();
     let project = c["spaceId"].as_str().filter(|s| known.contains(s));
@@ -525,8 +525,8 @@ fn top_row(
             .map(|since| since.timestamp()),
         sleep: sleep_of(c, marks, at),
         running_subagents: pacific_proto::view::running_subagents(session, at),
-        side_chats,
-        working_side_chats,
+        side_threads,
+        working_side_threads,
         known_project: project.is_some(),
         agent_icon: harness.and_then(crate::agents::registry_icon),
         turn: finished_turn(session, at).0,
@@ -539,7 +539,7 @@ fn top_row(
     let opt = |v: Option<&str>| v.filter(|s| !s.is_empty()).map_or(Value::Nil, Value::from);
     let value = Value::record([
         ("id", Value::from(id)),
-        ("title", Value::from(chat_title(c["title"].as_str()))),
+        ("title", Value::from(thread_title(c["title"].as_str()))),
         ("project", opt(project)),
         ("device", Value::from(c["deviceId"].as_str().unwrap_or_default())),
         ("branch", opt(c["branch"].as_str())),
@@ -554,8 +554,8 @@ fn top_row(
         ("model", opt(c["config"]["model"].as_str())),
         ("harness_session", opt(c["harnessSessionId"].as_str())),
         ("running_subagents", Value::from(with.running_subagents as f64)),
-        ("side_chats", Value::from(with.side_chats as f64)),
-        ("working_side_chats", Value::from(with.working_side_chats as f64)),
+        ("side_threads", Value::from(with.side_threads as f64)),
+        ("working_side_threads", Value::from(with.working_side_threads as f64)),
         ("waiting", with.waiting.as_deref().map_or(Value::Nil, waiting_value)),
         ("waiting_since", with.since.map_or(Value::Nil, |at| Value::from(at as f64))),
         ("working_since", with.working_since.map_or(Value::Nil, |at| Value::from(at as f64))),
@@ -563,9 +563,80 @@ fn top_row(
         ("woke", with.sleep.filter(|s| !s.0).map_or(Value::Nil, |s| Value::from(s.1 as f64))),
         ("turn", with.turn.as_deref().map_or(Value::Nil, Value::from)),
         ("turn_fresh", Value::from(finished_turn(session, at).1)),
+        ("role", opt(c["role"].as_str())),
+        ("goal", opt(c["goal"].as_str())),
+        ("space", opt(c["coordinatorId"].as_str())),
+        ("archived_at", c["archivedAt"].as_str().and_then(unix_seconds).map_or(Value::Nil, |at| Value::from(at as f64))),
+        ("artifacts", artifacts_value(&c["artifacts"])),
     ]);
     rows.insert(id.to_owned(), Row { moved: moved(c), updated: updated as f64, marks, with, value: value.clone() });
     value
+}
+
+fn artifacts_value(artifacts: &Json) -> Value {
+    let list: Vec<Value> = artifacts
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|a| {
+            Some(Value::record([
+                ("id", Value::from(a["id"].as_str()?)),
+                ("title", Value::from(a["title"].as_str()?)),
+                ("at", a["at"].as_str().and_then(unix_seconds).map_or(Value::Nil, |at| Value::from(at as f64))),
+            ]))
+        })
+        .collect();
+    if list.is_empty() { Value::Nil } else { Value::List(list.into()) }
+}
+
+fn space_actions(host: &ScriptHost, a: Rc<Sessions>) {
+    let s = a.clone();
+    host.async_action("sessions.goal", move |args| {
+        let a = s.clone();
+        let id = args.field("id").map(text).unwrap_or_default();
+        let goal = args.field("goal").map(text).unwrap_or_default();
+        let params = json!({ "op": "setChatGoal", "chatId": id, "goal": goal.trim() });
+        async move { a.mutate(params).await.map_err(String::from) }
+    });
+    let s = a.clone();
+    host.async_action("sessions.artifact", move |args| {
+        let thread = args.field("thread").map(text).unwrap_or_default();
+        let params = s.asking_host(json!({ "chatId": thread, "id": args.field("id").map(text).unwrap_or_default() }));
+        async move {
+            let read = engine::get().call("ReadArtifact", params).await?;
+            Ok::<_, String>(Value::from(read["text"].as_str().unwrap_or_default()))
+        }
+    });
+    host.async_action("sessions.outcomes", move |args| {
+        let thread = args.field("thread").map(text).unwrap_or_default();
+        let refresh = args.field("refresh").is_some_and(Value::truthy);
+        let params = a.asking_host(json!({ "chatId": thread, "refresh": refresh }));
+        async move {
+            let list = engine::get().call("ThreadOutcomes", params).await?;
+            Ok::<_, String>(outcomes_value(&list))
+        }
+    });
+}
+
+fn outcomes_value(list: &Json) -> Value {
+    Value::record(list.as_array().into_iter().flatten().filter_map(|o| {
+        let pull = &o["pullRequest"];
+        let opened = pull["number"].as_u64().map(|number| {
+            Value::record([
+                ("number", Value::from(number as f64)),
+                ("url", Value::from(pull["url"].as_str().unwrap_or_default())),
+                ("state", Value::from(pull["state"].as_str().unwrap_or("open"))),
+            ])
+        });
+        let shipped = o["shippedAt"].as_str().and_then(unix_seconds);
+        Some((
+            o["chatId"].as_str()?,
+            Value::record([
+                ("shipped_at", shipped.map_or(Value::Nil, |at| Value::from(at as f64))),
+                ("pr", opened.unwrap_or(Value::Nil)),
+            ]),
+        ))
+    }))
 }
 
 thread_local! {
@@ -589,8 +660,8 @@ fn delete_action(host: &ScriptHost, a: Rc<Sessions>) {
     });
     host.async_action("sessions.deleted_with", move |id| {
         let (subagents, sides) = {
-            let chats = s.chats.borrow();
-            deleted_with(chats.as_array().map(Vec::as_slice).unwrap_or_default(), &text(&id))
+            let threads = s.threads.borrow();
+            deleted_with(threads.as_array().map(Vec::as_slice).unwrap_or_default(), &text(&id))
         };
         async move {
             Ok::<_, String>(Value::record([
@@ -617,7 +688,7 @@ pub fn install(cx: &mut WindowContext, host: &ScriptHost) {
         engine::get().on_connect(move |rpc| {
             let Some(s) = weak.upgrade() else { return };
             let mut listening = Vec::new();
-            for (method, slot) in [("WatchChats", Slot::Chats), ("WatchDevices", Slot::Devices), ("WatchSessions", Slot::Live)] {
+            for (method, slot) in [("WatchChats", Slot::Threads), ("WatchDevices", Slot::Devices), ("WatchSessions", Slot::Live)] {
                 let heard = Rc::downgrade(&s);
                 listening.push(lists::listen(rpc, method, move |frame| {
                     if let Some(s) = heard.upgrade() {
@@ -765,6 +836,7 @@ pub fn install(cx: &mut WindowContext, host: &ScriptHost) {
     });
     let a = s.clone();
     delete_action(host, a);
+    space_actions(host, s.clone());
     let a = s.clone();
     host.action("sessions.collapse", move |args| {
         let id = args.field("id").map(text).unwrap_or_default();
@@ -794,7 +866,7 @@ pub(crate) fn other_devices_online() -> Vec<String> {
 
 #[derive(Clone, Copy)]
 enum Slot {
-    Chats,
+    Threads,
     Spaces,
     Devices,
     Live,
@@ -808,17 +880,17 @@ impl Sessions {
             return self.heard(slot, frame.list.clone());
         };
         match slot {
-            Slot::Chats => {
+            Slot::Threads => {
                 let mut rows = self.rows.borrow_mut();
                 for id in &touched {
                     rows.remove(*id);
                 }
                 drop(rows);
-                frame.apply_to_list(&mut self.chats.borrow_mut(), &mut self.chats_at.borrow_mut());
+                frame.apply_to_list(&mut self.threads.borrow_mut(), &mut self.threads_at.borrow_mut());
                 if frame.changes.is_some_and(|c| c.reordered || !c.removed.is_empty()) {
                     self.layout.borrow_mut().take();
                 }
-                self.chats_moved(&touched);
+                self.threads_moved(&touched);
             }
             Slot::Devices | Slot::Live => {
                 if matches!(slot, Slot::Devices) {
@@ -839,16 +911,16 @@ impl Sessions {
 
     fn heard(&self, slot: Slot, item: Json) {
         match slot {
-            Slot::Chats => {
+            Slot::Threads => {
                 let first = !self.heard.replace(true);
-                let mut chats = self.chats.borrow_mut();
-                if !first && *chats == item {
+                let mut threads = self.threads.borrow_mut();
+                if !first && *threads == item {
                     return;
                 }
-                forget_changed(&mut self.rows.borrow_mut(), &chats, &item);
-                *chats = item;
-                drop(chats);
-                self.chats_replaced();
+                forget_changed(&mut self.rows.borrow_mut(), &threads, &item);
+                *threads = item;
+                drop(threads);
+                self.threads_replaced();
             }
             Slot::Spaces => {
                 if !replace_changed(&self.spaces, item) {
@@ -935,11 +1007,11 @@ impl Sessions {
         let Some(since) = since.filter(|_| !rows.all_changed) else {
             return *shown == rows.states(at);
         };
-        for chat in rows.moved_since(since, now) {
-            if rows.judge(&chat, at).as_ref() != shown.get(&chat) {
+        for thread in rows.moved_since(since, now) {
+            if rows.judge(&thread, at).as_ref() != shown.get(&thread) {
                 return false;
             }
-            if rows.changed.remove(&chat) {
+            if rows.changed.remove(&thread) {
                 rows.let_go_at = Some(now);
             }
         }
@@ -954,10 +1026,10 @@ impl Sessions {
         match self.shown_at.get().filter(|&since| since <= now && trusted) {
             None => *shown = rows.states(at),
             Some(since) => {
-                for chat in rows.moved_since(since, now) {
-                    match rows.judge(&chat, at) {
-                        Some(live) => shown.insert(chat, live),
-                        None => shown.remove(&chat),
+                for thread in rows.moved_since(since, now) {
+                    match rows.judge(&thread, at) {
+                        Some(live) => shown.insert(thread, live),
+                        None => shown.remove(&thread),
                     };
                 }
             }
@@ -979,9 +1051,9 @@ impl Sessions {
         let rows = live.as_array().map(Vec::as_slice).unwrap_or_default();
         let mut at = self.live_at.borrow_mut();
         let mut cache = self.live_rows.borrow_mut();
-        for chat in touched {
-            let row = at.find(rows, "chatId", chat).map(|i| &rows[i]);
-            cache.put(chat, row.as_slice());
+        for thread in touched {
+            let row = at.find(rows, "chatId", thread).map(|i| &rows[i]);
+            cache.put(thread, row.as_slice());
         }
         self.dirty_rows.borrow_mut().extend(touched.iter().map(|c| c.to_string()));
         if !at.covers(rows) {
@@ -990,23 +1062,23 @@ impl Sessions {
         }
     }
 
-    fn chats_replaced(&self) {
-        self.chats_at.borrow_mut().forget();
+    fn threads_replaced(&self) {
+        self.threads_at.borrow_mut().forget();
         self.layout.borrow_mut().take();
         let mut wakes = self.wakes.borrow_mut();
         wakes.clear();
-        for chat in self.chats.borrow().as_array().into_iter().flatten() {
-            if let (id, Some(at)) = (chat["id"].as_str().unwrap_or_default(), wake_at(chat)) {
+        for thread in self.threads.borrow().as_array().into_iter().flatten() {
+            if let (id, Some(at)) = (thread["id"].as_str().unwrap_or_default(), wake_at(thread)) {
                 wakes.by.entry(id.to_owned()).or_default().push(at);
                 wakes.sorted.insert((at, id.to_owned()));
             }
         }
     }
 
-    fn chats_moved(&self, touched: &[&str]) {
-        let chats = self.chats.borrow();
-        let rows = chats.as_array().map(Vec::as_slice).unwrap_or_default();
-        let mut at = self.chats_at.borrow_mut();
+    fn threads_moved(&self, touched: &[&str]) {
+        let threads = self.threads.borrow();
+        let rows = threads.as_array().map(Vec::as_slice).unwrap_or_default();
+        let mut at = self.threads_at.borrow_mut();
         let mut wakes = self.wakes.borrow_mut();
         let mut layout = self.layout.borrow_mut();
         for id in touched {
@@ -1029,15 +1101,15 @@ impl Sessions {
         self.dirty_rows.borrow_mut().extend(touched.iter().map(|c| c.to_string()));
         drop(layout);
         if !at.covers(rows) {
-            drop((wakes, at, chats));
-            self.chats_replaced();
+            drop((wakes, at, threads));
+            self.threads_replaced();
         }
     }
 
     #[cfg(test)]
-    fn set_chats(&self, chats: Json) {
-        *self.chats.borrow_mut() = chats;
-        self.chats_replaced();
+    fn set_threads(&self, threads: Json) {
+        *self.threads.borrow_mut() = threads;
+        self.threads_replaced();
     }
 
     #[cfg(test)]
@@ -1110,7 +1182,7 @@ impl Sessions {
                 ]))
             })
             .collect();
-        let (chats, children, archived) = self.chat_lists(now, &known_spaces);
+        let (threads, children, archived) = self.thread_lists(now, &known_spaces);
         let places = self.expected.borrow();
         let ids = |list: &[String]| Value::List(list.iter().map(|id| Value::from(id.as_str())).collect());
         let sections: Vec<Value> = places
@@ -1130,7 +1202,7 @@ impl Sessions {
             ("here", here.as_deref().map_or(Value::Nil, Value::from)),
             ("devices", devices),
             ("projects", Value::List(projects.into())),
-            ("chats", chats),
+            ("threads", threads),
             ("children", children),
             ("archived", archived),
             (
@@ -1144,13 +1216,13 @@ impl Sessions {
         value
     }
 
-    fn chat_lists(&self, now: i64, known: &HashSet<&str>) -> (Value, Value, Value) {
+    fn thread_lists(&self, now: i64, known: &HashSet<&str>) -> (Value, Value, Value) {
         let at = chrono::DateTime::from_timestamp(now, 0).unwrap_or_default();
         let live_rows = self.live_rows.borrow();
         let live = |id: &str| live_rows.winner(id, at);
-        let chats = self.chats.borrow();
-        let all = chats.as_array().map(Vec::as_slice).unwrap_or_default();
-        let mut index = self.chats_at.borrow_mut();
+        let threads = self.threads.borrow();
+        let all = threads.as_array().map(Vec::as_slice).unwrap_or_default();
+        let mut index = self.threads_at.borrow_mut();
         index.ensure(all, "id");
         let mut rows = self.rows.borrow_mut();
         let mut layout = self.layout.borrow_mut();
@@ -1201,21 +1273,30 @@ impl Sessions {
                 _ => continue,
             };
             let Some(c) = entry(id, &mut index) else { continue };
-            let (side_chats, working) = layout.parent_at.get(id).map_or((0, 0), |&i| (layout.kids[i].ids.len(), layout.kids[i].working));
-            let value = top_row(&mut rows, c, id, known, live(id), at, side_chats, working);
+            let (side_threads, working) = layout.parent_at.get(id).map_or((0, 0), |&i| (layout.kids[i].ids.len(), layout.kids[i].working));
+            let value = top_row(&mut rows, c, id, known, live(id), at, side_threads, working);
             if !matches!((&list[pos], &value), (Value::Map(a), Value::Map(b)) if zgx_script::Map::ptr_eq(a, b)) {
                 list[pos] = value;
                 *changed = true;
             }
         }
         if top {
-            layout.chats = Value::List(layout.top.clone().into());
+            layout.threads = Value::List(layout.top.clone().into());
         }
         if gone {
             layout.archived = Value::List(layout.gone.clone().into());
         }
         layout.built_at = now;
         layout.values()
+    }
+
+    fn asking_host(&self, mut params: Json) -> Json {
+        let threads = self.threads.borrow();
+        let thread = threads.as_array().into_iter().flatten().find(|c| c["id"] == params["chatId"]);
+        if let Some(device) = thread.and_then(|c| c["deviceId"].as_str()) {
+            params["targetDeviceId"] = Json::from(device);
+        }
+        params
     }
 
     async fn mutate(&self, params: Json) -> Result<Value, Outcome> {
@@ -1235,7 +1316,7 @@ impl Sessions {
             .and_then(|c| serde_json::from_str::<Json>(&c.to_json()).ok());
         let mut params = json!({ "op": "createChat", "chatId": id });
         if let Some(parent) = field("parent") {
-            let Some(at) = where_parent_is(&self.chats.borrow(), &parent) else { return Err("missing") };
+            let Some(at) = where_parent_is(&self.threads.borrow(), &parent) else { return Err("missing") };
             for (k, v) in at.as_object().into_iter().flatten() {
                 params[k] = v.clone();
             }
@@ -1255,6 +1336,14 @@ impl Sessions {
         if let Some(config) = config {
             params["config"] = config;
         }
+        if let Some(pick) = args.field("pick").filter(|p| !matches!(p, Value::Nil)) {
+            params["config"] = crate::thread::merged_config(&Json::Null, pick);
+        }
+        for (key, wire) in [("role", "role"), ("goal", "goal"), ("space", "coordinatorId")] {
+            if let Some(v) = field(key) {
+                params[wire] = Json::from(v);
+            }
+        }
         let device = field("device")
             .or_else(|| params["deviceId"].as_str().map(str::to_owned))
             .or_else(|| self.here.borrow().clone());
@@ -1268,7 +1357,7 @@ impl Sessions {
         if let Some(device) = reply["deviceId"].as_str().filter(|d| !d.is_empty()) {
             params["deviceId"] = Json::from(device);
         }
-        crate::chat::made(&params);
+        crate::thread::made(&params);
         if let Some(title) = field("title") {
             let _ = self.mutate(json!({ "op": "renameChat", "chatId": id, "title": title })).await;
         }
@@ -1302,16 +1391,16 @@ impl Sessions {
         })?;
         let cwd = made["cwd"].as_str().unwrap_or_default();
         if let Some(device) = made["deviceId"].as_str().filter(|d| !d.is_empty()) {
-            crate::chat::made(&json!({ "chatId": id, "deviceId": device, "spaceId": project }));
+            crate::thread::made(&json!({ "chatId": id, "deviceId": device, "spaceId": project }));
         }
         Ok(Value::record([("id", Value::from(id.as_str())), ("cwd", Value::from(cwd))]))
     }
 
     async fn fork(&self, args: Value) -> Result<Value, String> {
         let field = |key: &str| args.field(key).map(text).filter(|s| !s.is_empty());
-        let source = field("source").ok_or("Start a conversation before creating a side chat.")?;
+        let source = field("source").ok_or("Start a conversation before creating a side thread.")?;
         let id = field("id").filter(|id| plain_id(id)).unwrap_or_else(new_id);
-        let params = fork_params(&self.chats.borrow(), &id, &source, field("parent").as_deref());
+        let params = fork_params(&self.threads.borrow(), &id, &source, field("parent").as_deref());
         engine::get().call("ForkSideChat", params).await?;
         Ok(Value::from(id.as_str()))
     }
@@ -1439,15 +1528,15 @@ pub(crate) fn cloud_words(error: &str) -> String {
         && words.len() <= 160
         && words.chars().next().is_some_and(char::is_uppercase)
         && !words.contains('{');
-    if readable { words.to_string() } else { "Cloud couldn't start this chat. Try again.".into() }
+    if readable { words.to_string() } else { "Cloud couldn't start this thread. Try again.".into() }
 }
 
 fn plain_id(id: &str) -> bool {
     (8..=64).contains(&id.len()) && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
-fn where_parent_is(chats: &Json, parent: &str) -> Option<Json> {
-    let found = chats.as_array()?.iter().find(|c| c["id"].as_str() == Some(parent))?;
+fn where_parent_is(threads: &Json, parent: &str) -> Option<Json> {
+    let found = threads.as_array()?.iter().find(|c| c["id"].as_str() == Some(parent))?;
     let mut out = json!({ "parentChatId": parent });
     for wire in ["deviceId", "spaceId", "config", "branch", "cwd"] {
         if !found[wire].is_null() {
@@ -1457,8 +1546,8 @@ fn where_parent_is(chats: &Json, parent: &str) -> Option<Json> {
     Some(out)
 }
 
-fn fork_params(chats: &Json, id: &str, source: &str, parent: Option<&str>) -> Json {
-    let device = chats.as_array().into_iter().flatten().find(|c| c["id"].as_str() == Some(source)).and_then(|c| c["deviceId"].as_str());
+fn fork_params(threads: &Json, id: &str, source: &str, parent: Option<&str>) -> Json {
+    let device = threads.as_array().into_iter().flatten().find(|c| c["id"].as_str() == Some(source)).and_then(|c| c["deviceId"].as_str());
     let mut params = json!({ "chatId": id, "sourceChatId": source, "parentChatId": parent.unwrap_or(source) });
     if let Some(device) = device {
         params["targetDeviceId"] = Json::from(device);
@@ -1466,8 +1555,8 @@ fn fork_params(chats: &Json, id: &str, source: &str, parent: Option<&str>) -> Js
     params
 }
 
-fn chat_title(title: Option<&str>) -> &str {
-    title.map(str::trim).filter(|t| !t.is_empty()).unwrap_or("New chat")
+fn thread_title(title: Option<&str>) -> &str {
+    title.map(str::trim).filter(|t| !t.is_empty()).unwrap_or("New thread")
 }
 
 fn project_icon(icon: &Json) -> Value {
@@ -1500,7 +1589,7 @@ struct Live {
 #[cfg(test)]
 fn live_states(value: &Json, now: i64) -> HashMap<String, Live> {
     let at = chrono::DateTime::from_timestamp(now, 0).unwrap_or_default();
-    live_sessions(value, at).into_iter().map(|(chat, s)| (chat, live_of(&s, at))).collect()
+    live_sessions(value, at).into_iter().map(|(thread, s)| (thread, live_of(&s, at))).collect()
 }
 
 fn live_of(s: &Session, at: chrono::DateTime<chrono::Utc>) -> Live {
@@ -1532,8 +1621,8 @@ fn next_offline(devices: &Json, here: Option<&str>, now: i64) -> Option<i64> {
 }
 
 #[cfg(test)]
-fn next_wake(chats: &Json, now: i64) -> Option<i64> {
-    chats.as_array().into_iter().flatten().filter_map(wake_at).filter(|&at| at > now).min()
+fn next_wake(threads: &Json, now: i64) -> Option<i64> {
+    threads.as_array().into_iter().flatten().filter_map(wake_at).filter(|&at| at > now).min()
 }
 
 #[cfg(test)]
@@ -1542,10 +1631,10 @@ fn live_sessions(value: &Json, now: chrono::DateTime<chrono::Utc>) -> HashMap<St
     let mut out: HashMap<String, Session> = HashMap::new();
     for row in value.as_array().into_iter().flatten() {
         let Ok(session) = Session::deserialize(row) else { continue };
-        match out.get(&session.chat_id) {
+        match out.get(&session.thread_id) {
             Some(held) if (says(held, now), held.updated_at) >= (says(&session, now), session.updated_at) => {}
             _ => {
-                out.insert(session.chat_id.clone(), session);
+                out.insert(session.thread_id.clone(), session);
             }
         }
     }
@@ -1562,9 +1651,9 @@ fn says(s: &Session, now: chrono::DateTime<chrono::Utc>) -> u8 {
     }
 }
 
-fn seen_marks(chat: &Json) -> SeenMarks {
+fn seen_marks(thread: &Json) -> SeenMarks {
     let at = |key: &str| {
-        chat[key].as_str().and_then(unix_seconds).and_then(|s| chrono::DateTime::from_timestamp(s, 0))
+        thread[key].as_str().and_then(unix_seconds).and_then(|s| chrono::DateTime::from_timestamp(s, 0))
     };
     SeenMarks { last_message_at: at("lastMessageAt"), last_seen_at: at("lastSeenAt") }
 }
@@ -1575,21 +1664,21 @@ fn status_of(
     now: chrono::DateTime<chrono::Utc>,
 ) -> Option<&'static str> {
     match pacific_proto::view::display_status_from(marks, session, now) {
-        ChatIndicator::Working => Some("working"),
-        ChatIndicator::Waiting => Some("waiting"),
-        ChatIndicator::AwaitingInput => Some("input"),
-        ChatIndicator::Errored => Some("failed"),
-        ChatIndicator::Completed => Some("done"),
-        ChatIndicator::Idle => None,
+        ThreadIndicator::Working => Some("working"),
+        ThreadIndicator::Waiting => Some("waiting"),
+        ThreadIndicator::AwaitingInput => Some("input"),
+        ThreadIndicator::Errored => Some("failed"),
+        ThreadIndicator::Completed => Some("done"),
+        ThreadIndicator::Idle => None,
     }
 }
 
-fn sleep_of(chat: &Json, marks: SeenMarks, now: chrono::DateTime<chrono::Utc>) -> Option<(bool, i64)> {
+fn sleep_of(thread: &Json, marks: SeenMarks, now: chrono::DateTime<chrono::Utc>) -> Option<(bool, i64)> {
     use serde::Deserialize;
-    if chat["sleep"].is_null() {
+    if thread["sleep"].is_null() {
         return None;
     }
-    let sleep = pacific_proto::ChatSleep::deserialize(&chat["sleep"]).ok()?;
+    let sleep = pacific_proto::ThreadSleep::deserialize(&thread["sleep"]).ok()?;
     match sleep.state(marks.last_seen_at, now) {
         SleepState::Awake => None,
         SleepState::Asleep { until } => Some((true, until.timestamp())),
@@ -1606,14 +1695,14 @@ fn waiting_value(on: &[pacific_proto::WaitingOn]) -> Value {
                 "kind",
                 Value::from(match w.kind {
                     pacific_proto::WaitingKind::Agent => "agent",
-                    pacific_proto::WaitingKind::SubagentChat => "chat",
+                    pacific_proto::WaitingKind::SubagentThread => "thread",
                     _ => "process",
                 }),
             ),
             ("label", Value::from(w.label.as_str())),
-            ("chat", opt(w.child_chat_id.as_deref())),
+            ("thread", opt(w.child_thread_id.as_deref())),
             ("device", opt(w.device_id.as_deref())),
-            ("harness_name", opt(w.harness.as_ref().map(|h| crate::chat::known_harness_name(h.as_str())))),
+            ("harness_name", opt(w.harness.as_ref().map(|h| crate::thread::known_harness_name(h.as_str())))),
             ("since", w.started_at.map_or(Value::Nil, |at| Value::from(at.timestamp() as f64))),
         ])
     }).collect())
@@ -1765,7 +1854,7 @@ fn changes(from: &Places, to: &Places) -> Vec<Json> {
 }
 
 fn connection(c: &Json) -> Option<&'static str> {
-    let unsaved = c["chats"].as_array().is_some_and(|chats| chats.iter().any(|chat| chat["syncState"] == "storageError"));
+    let unsaved = c["chats"].as_array().is_some_and(|threads| threads.iter().any(|thread| thread["syncState"] == "storageError"));
     if unsaved {
         return Some("unsaved");
     }
@@ -1875,7 +1964,7 @@ pub(crate) fn unix_seconds(stamp: &str) -> Option<i64> {
 mod tests {
     #[test]
     fn a_delete_counts_what_goes_with_it() {
-        let chats = serde_json::json!([
+        let threads = serde_json::json!([
             { "id": "p", "deviceId": "mac" },
             { "id": "side", "deviceId": "mac", "parentChatId": "p" },
             { "id": "own", "deviceId": "mac", "parentChatId": "p", "childKind": "side" },
@@ -1888,7 +1977,7 @@ mod tests {
             { "id": "c-delegate", "deviceId": "cloud-e", "parentChatId": "c", "childKind": "subagent" },
             { "id": "c-side", "deviceId": "cloud-c", "parentChatId": "c", "childKind": "side" },
         ]);
-        let all = chats.as_array().unwrap();
+        let all = threads.as_array().unwrap();
         assert_eq!(super::deleted_with(all, "p"), (2, 2));
         assert_eq!(super::deleted_with(all, "c"), (1, 1));
         assert_eq!(super::deleted_with(all, "others"), (0, 0));
@@ -2026,7 +2115,7 @@ mod tests {
     }
 
     #[test]
-    fn a_working_chat_gives_its_turns_start() {
+    fn a_working_thread_gives_its_turns_start() {
         let now = 1_000_000;
         let at = chrono::DateTime::from_timestamp(now, 0).unwrap();
         let stamp = |secs: i64| chrono::DateTime::from_timestamp(secs, 0).unwrap().to_rfc3339();
@@ -2043,8 +2132,8 @@ mod tests {
         let known = HashSet::new();
         let mut rows = HashMap::new();
         let mut working_since = |live: &HashMap<String, Session>, id: &str| {
-            let chat = json!({ "id": id, "deviceId": "d", "lastMessageAt": stamp(now - 43_200), "lastSeenAt": stamp(now - 43_200) });
-            top_row(&mut rows, &chat, id, &known, live.get(id), at, 0, 0).field("working_since").and_then(|v| v.as_f64())
+            let thread = json!({ "id": id, "deviceId": "d", "lastMessageAt": stamp(now - 43_200), "lastSeenAt": stamp(now - 43_200) });
+            top_row(&mut rows, &thread, id, &known, live.get(id), at, 0, 0).field("working_since").and_then(|v| v.as_f64())
         };
         let live = sessions(now - 42);
         assert_eq!(working_since(&live, "w"), Some((now - 42) as f64));
@@ -2059,12 +2148,12 @@ mod tests {
     fn a_sleep_reads_asleep_until_its_time_then_woke_until_looked_at() {
         let at = chrono::DateTime::from_timestamp(1_000_000, 0).unwrap();
         let stamp = |secs: i64| chrono::DateTime::from_timestamp(secs, 0).unwrap().to_rfc3339();
-        let chat = |seen: i64, sleep: serde_json::Value| json!({ "lastSeenAt": stamp(seen), "sleep": sleep });
-        let asleep = chat(999_000, json!({ "until": stamp(1_003_600), "at": stamp(999_000) }));
+        let thread = |seen: i64, sleep: serde_json::Value| json!({ "lastSeenAt": stamp(seen), "sleep": sleep });
+        let asleep = thread(999_000, json!({ "until": stamp(1_003_600), "at": stamp(999_000) }));
         assert_eq!(sleep_of(&asleep, seen_marks(&asleep), at), Some((true, 1_003_600)));
-        let woke = chat(999_000, json!({ "until": stamp(1_003_600), "at": stamp(999_000), "wokeAt": stamp(999_500) }));
+        let woke = thread(999_000, json!({ "until": stamp(1_003_600), "at": stamp(999_000), "wokeAt": stamp(999_500) }));
         assert_eq!(sleep_of(&woke, seen_marks(&woke), at), Some((false, 999_500)));
-        let looked = chat(999_600, json!({ "until": stamp(1_003_600), "at": stamp(999_000), "wokeAt": stamp(999_500) }));
+        let looked = thread(999_600, json!({ "until": stamp(1_003_600), "at": stamp(999_000), "wokeAt": stamp(999_500) }));
         assert_eq!(sleep_of(&looked, seen_marks(&looked), at), None);
         assert_eq!(sleep_of(&json!({}), seen_marks(&json!({})), at), None);
         assert_eq!(next_wake(&json!([asleep, woke]), 1_000_000), Some(1_003_601));
@@ -2119,7 +2208,7 @@ mod tests {
 
     fn with_children(subagents_at: &str) -> super::Sessions {
         let s = super::Sessions::default();
-        s.set_chats(serde_json::json!([
+        s.set_threads(serde_json::json!([
             { "id": "p", "title": "Parent", "deviceId": "d", "createdAt": "2026-11-01T10:00:00Z", "config": { "harness": "claude-code" } },
             { "id": "a", "parentChatId": "p", "title": "", "lastMessagePreview": "Looking at the tests", "deviceId": "d",
               "createdAt": "2026-11-01T10:05:00Z", "lastMessageAt": "2026-11-01T10:06:00Z", "config": { "harness": "codex" },
@@ -2134,32 +2223,71 @@ mod tests {
         s
     }
 
-    fn chat<'a>(v: &'a zgx_script::Value, id: &str) -> &'a zgx_script::Value {
-        v.field("chats").unwrap().list().iter().find(|c| c.field("id").map(crate::auth::text).as_deref() == Some(id)).unwrap()
+    fn thread<'a>(v: &'a zgx_script::Value, id: &str) -> &'a zgx_script::Value {
+        v.field("threads").unwrap().list().iter().find(|c| c.field("id").map(crate::auth::text).as_deref() == Some(id)).unwrap()
     }
 
     #[test]
-    fn side_chats_are_their_parent_s_and_counted_on_its_row() {
+    fn side_threads_are_their_parent_s_and_counted_on_its_row() {
         let v = with_children("2099-01-01T00:00:00Z").value();
-        let ids: Vec<String> = v.field("chats").unwrap().list().iter().filter_map(|c| c.field("id").map(crate::auth::text)).collect();
+        let ids: Vec<String> = v.field("threads").unwrap().list().iter().filter_map(|c| c.field("id").map(crate::auth::text)).collect();
         assert_eq!(ids, vec!["p"]);
         let kids = v.field("children").unwrap().field("p").unwrap().list();
         let kid_ids: Vec<String> = kids.iter().filter_map(|c| c.field("id").map(crate::auth::text)).collect();
         assert_eq!(kid_ids, vec!["b", "a"]);
         assert_eq!(kids[1].field("title").map(crate::auth::text).as_deref(), Some("Looking at the tests"));
-        assert_eq!(kids[0].field("title").map(crate::auth::text).as_deref(), Some("New side chat"));
+        assert_eq!(kids[0].field("title").map(crate::auth::text).as_deref(), Some("New side thread"));
         assert_eq!(kids[1].field("status").map(crate::auth::text).as_deref(), Some("working"));
         assert_eq!(kids[1].field("parent").map(crate::auth::text).as_deref(), Some("p"));
         assert_eq!(kids[1].field("child_kind").map(crate::auth::text).as_deref(), Some("subagent"));
         assert!(kids[0].field("child_kind").is_none_or(|k| matches!(k, zgx_script::Value::Nil)));
-        let p = chat(&v, "p");
-        assert_eq!(p.field("side_chats").and_then(|n| n.as_f64()), Some(2.));
-        assert_eq!(p.field("working_side_chats").and_then(|n| n.as_f64()), Some(1.));
+        let p = thread(&v, "p");
+        assert_eq!(p.field("side_threads").and_then(|n| n.as_f64()), Some(2.));
+        assert_eq!(p.field("working_side_threads").and_then(|n| n.as_f64()), Some(1.));
         assert_eq!(p.field("running_subagents").and_then(|n| n.as_f64()), Some(2.));
     }
 
     #[test]
-    fn a_chat_s_row_is_built_again_only_as_it_changes() {
+    fn a_space_and_its_threads_say_what_they_are() {
+        let s = super::Sessions::default();
+        s.set_threads(serde_json::json!([
+            { "id": "space", "title": "Appshots", "deviceId": "d", "createdAt": "2026-11-01T10:00:00Z",
+              "role": "coordinator", "goal": "Capture any window",
+              "artifacts": [{ "id": "a1", "title": "Support by desktop", "at": "2026-11-02T10:00:00Z" }] },
+            { "id": "t", "title": "X11", "deviceId": "d", "createdAt": "2026-11-01T11:00:00Z", "coordinatorId": "space" },
+            { "id": "old", "title": "Portal", "deviceId": "d", "createdAt": "2026-11-01T11:00:00Z", "coordinatorId": "space",
+              "archived": true, "archivedAt": "2026-11-03T10:00:00Z" },
+        ]));
+        let v = s.value();
+        let said = |c: &zgx_script::Value, key: &str| c.field(key).filter(|v| !matches!(v, zgx_script::Value::Nil)).map(crate::auth::text);
+        let space = thread(&v, "space");
+        assert_eq!(said(space, "role").as_deref(), Some("coordinator"));
+        assert_eq!(said(space, "goal").as_deref(), Some("Capture any window"));
+        let artifacts = space.field("artifacts").unwrap().list();
+        assert_eq!(said(&artifacts[0], "title").as_deref(), Some("Support by desktop"));
+        assert_eq!(artifacts[0].field("at").and_then(|n| n.as_f64()), super::unix_seconds("2026-11-02T10:00:00Z").map(|n| n as f64));
+        assert_eq!(said(thread(&v, "t"), "space").as_deref(), Some("space"));
+        let archived = v.field("archived").unwrap().list();
+        assert_eq!(said(&archived[0], "space").as_deref(), Some("space"));
+        assert_eq!(archived[0].field("archived_at").and_then(|n| n.as_f64()), super::unix_seconds("2026-11-03T10:00:00Z").map(|n| n as f64));
+    }
+
+    #[test]
+    fn thread_outcomes_are_by_thread() {
+        let v = super::outcomes_value(&serde_json::json!([
+            { "chatId": "t", "shippedAt": "2026-11-03T10:00:00Z",
+              "pullRequest": { "number": 7, "url": "https://example.com/7", "title": "X11", "state": "merged", "branch": "x", "createdAt": "2026-11-02T10:00:00Z" } },
+            { "chatId": "u" },
+        ]));
+        let t = v.field("t").unwrap();
+        assert_eq!(t.field("shipped_at").and_then(|n| n.as_f64()), super::unix_seconds("2026-11-03T10:00:00Z").map(|n| n as f64));
+        assert_eq!(t.field("pr").unwrap().field("number").and_then(|n| n.as_f64()), Some(7.));
+        assert_eq!(t.field("pr").unwrap().field("state").map(crate::auth::text).as_deref(), Some("merged"));
+        assert!(v.field("u").unwrap().field("pr").is_none_or(|p| matches!(p, zgx_script::Value::Nil)));
+    }
+
+    #[test]
+    fn a_thread_s_row_is_built_again_only_as_it_changes() {
         let s = with_children("2099-01-01T00:00:00Z");
         let same = |a: &zgx_script::Value, b: &zgx_script::Value| match (a, b) {
             (zgx_script::Value::Map(a), zgx_script::Value::Map(b)) => zgx_script::Map::ptr_eq(a, b),
@@ -2167,12 +2295,12 @@ mod tests {
         };
         let first = s.value();
         let again = s.value();
-        assert!(same(chat(&first, "p"), chat(&again, "p")));
-        let mut chats = s.chats.borrow().clone();
-        chats[1]["title"] = serde_json::json!("Renamed");
-        s.heard(super::Slot::Chats, chats.clone());
+        assert!(same(thread(&first, "p"), thread(&again, "p")));
+        let mut threads = s.threads.borrow().clone();
+        threads[1]["title"] = serde_json::json!("Renamed");
+        s.heard(super::Slot::Threads, threads.clone());
         let after = s.value();
-        assert!(same(chat(&first, "p"), chat(&after, "p")));
+        assert!(same(thread(&first, "p"), thread(&after, "p")));
         let kid = |v: &zgx_script::Value, at: usize| v.field("children").unwrap().field("p").unwrap().list()[at].clone();
         assert_eq!(kid(&after, 1).field("title").map(crate::auth::text).as_deref(), Some("Renamed"));
         assert!(same(&kid(&first, 0), &kid(&after, 0)));
@@ -2181,16 +2309,16 @@ mod tests {
             serde_json::json!([{ "chatId": "p", "deviceId": "d", "status": "awaitingInput", "updatedAt": "2099-01-01T00:00:00Z" }]),
         );
         let waiting = s.value();
-        assert!(!same(chat(&first, "p"), chat(&waiting, "p")));
-        assert_eq!(chat(&waiting, "p").field("status").map(crate::auth::text).as_deref(), Some("input"));
-        assert_eq!(chat(&waiting, "p").field("working_side_chats").and_then(|n| n.as_f64()), Some(0.));
-        chats.as_array_mut().unwrap().remove(2);
-        s.heard(super::Slot::Chats, chats);
+        assert!(!same(thread(&first, "p"), thread(&waiting, "p")));
+        assert_eq!(thread(&waiting, "p").field("status").map(crate::auth::text).as_deref(), Some("input"));
+        assert_eq!(thread(&waiting, "p").field("working_side_threads").and_then(|n| n.as_f64()), Some(0.));
+        threads.as_array_mut().unwrap().remove(2);
+        s.heard(super::Slot::Threads, threads);
         assert!(!s.rows.borrow().contains_key("b"));
     }
 
     #[test]
-    fn a_chat_s_finished_turn_is_published_as_it_moves() {
+    fn a_thread_s_finished_turn_is_published_as_it_moves() {
         let now = now_seconds();
         let s = with_children("2099-01-01T00:00:00Z");
         s.heard.set(true);
@@ -2200,16 +2328,16 @@ mod tests {
         s.set_live(row("t1", 1));
         s.publish();
         let p = s.value();
-        assert_eq!(chat(&p, "p").field("turn").map(crate::auth::text).as_deref(), Some("t1"));
-        assert!(chat(&p, "p").field("turn_fresh").is_some_and(zgx_script::Value::truthy));
+        assert_eq!(thread(&p, "p").field("turn").map(crate::auth::text).as_deref(), Some("t1"));
+        assert!(thread(&p, "p").field("turn_fresh").is_some_and(zgx_script::Value::truthy));
         let before = s.published.get();
         s.heard(Slot::Live, row("t2", 0));
         assert_eq!(s.published.get(), before + 1, "a finish is shown at once");
-        assert_eq!(chat(&s.value(), "p").field("turn").map(crate::auth::text).as_deref(), Some("t2"));
+        assert_eq!(thread(&s.value(), "p").field("turn").map(crate::auth::text).as_deref(), Some("t2"));
         s.heard(Slot::Live, row("t3", 600));
         let p = s.value();
-        assert_eq!(chat(&p, "p").field("turn").map(crate::auth::text).as_deref(), Some("t3"));
-        assert!(!chat(&p, "p").field("turn_fresh").is_some_and(zgx_script::Value::truthy));
+        assert_eq!(thread(&p, "p").field("turn").map(crate::auth::text).as_deref(), Some("t3"));
+        assert!(!thread(&p, "p").field("turn_fresh").is_some_and(zgx_script::Value::truthy));
     }
 
     #[test]
@@ -2217,9 +2345,9 @@ mod tests {
         let s = with_children("2099-01-01T00:00:00Z");
         let _ = s.value();
         s.due.set(None);
-        let chats = s.chats.borrow().clone();
+        let threads = s.threads.borrow().clone();
         s.heard.set(true);
-        s.heard(super::Slot::Chats, chats);
+        s.heard(super::Slot::Threads, threads);
         assert_eq!(s.due.get(), None);
     }
 
@@ -2256,7 +2384,7 @@ mod tests {
             { "chatId": "a", "deviceId": "here", "status": "idle", "updatedAt": stamp(now) },
         ]));
         assert_eq!(s.published.get(), before + 1);
-        assert_eq!(chat(&s.value(), "p").field("status").map(crate::auth::text).as_deref(), Some("input"));
+        assert_eq!(thread(&s.value(), "p").field("status").map(crate::auth::text).as_deref(), Some("input"));
         s.heard(Slot::Devices, json!([
             { "id": "here", "name": "This Mac", "lastSeenAt": stamp(now) },
             { "id": "laptop", "name": "Laptop", "lastSeenAt": stamp(now) },
@@ -2294,24 +2422,24 @@ mod tests {
     #[test]
     fn running_subagents_go_quiet_with_their_row() {
         let v = with_children("2001-01-01T00:00:00Z").value();
-        assert_eq!(chat(&v, "p").field("running_subagents").and_then(|n| n.as_f64()), Some(0.));
+        assert_eq!(thread(&v, "p").field("running_subagents").and_then(|n| n.as_f64()), Some(0.));
     }
 
     #[test]
-    fn a_side_chat_is_made_where_its_parent_is_and_a_fork_on_its_device() {
-        let chats = serde_json::json!([
+    fn a_side_thread_is_made_where_its_parent_is_and_a_fork_on_its_device() {
+        let threads = serde_json::json!([
             { "id": "p", "deviceId": "mac", "spaceId": "proj", "branch": "main", "cwd": "/w", "config": { "harness": "codex" } },
         ]);
         assert_eq!(
-            super::where_parent_is(&chats, "p").unwrap(),
+            super::where_parent_is(&threads, "p").unwrap(),
             serde_json::json!({ "parentChatId": "p", "deviceId": "mac", "spaceId": "proj", "branch": "main", "cwd": "/w", "config": { "harness": "codex" } })
         );
-        assert!(super::where_parent_is(&chats, "nope").is_none());
+        assert!(super::where_parent_is(&threads, "nope").is_none());
         assert_eq!(
-            super::fork_params(&chats, "new", "p", None),
+            super::fork_params(&threads, "new", "p", None),
             serde_json::json!({ "chatId": "new", "sourceChatId": "p", "parentChatId": "p", "targetDeviceId": "mac" })
         );
-        assert_eq!(super::fork_params(&chats, "new", "p", Some("top"))["parentChatId"], "top");
+        assert_eq!(super::fork_params(&threads, "new", "p", Some("top"))["parentChatId"], "top");
     }
 
     #[test]
@@ -2337,12 +2465,12 @@ mod bench {
 
     pub(super) fn lists(n: usize, now: i64) -> (Json, Json, Json) {
         let iso = super::rfc3339;
-        let chats: Vec<Json> = (0..n)
+        let threads: Vec<Json> = (0..n)
             .map(|i| {
-                let mut c = json!({ "id": format!("chat-{i:05}-aaaaaaaa-bbbb-cccc"), "title": format!("Chat {i}"), "deviceId": format!("dev-{}", i % 5),
+                let mut c = json!({ "id": format!("thread-{i:05}-aaaaaaaa-bbbb-cccc"), "title": format!("Thread {i}"), "deviceId": format!("dev-{}", i % 5),
                     "createdAt": iso(now - 100_000 + i as i64), "lastMessageAt": iso(now - 50_000 + i as i64), "lastSeenAt": iso(now - 40_000),
                     "config": { "harness": "claude-code", "model": "opus" }, "cwd": "/w", "branch": "main" });
-                if i % 10 == 3 { c["parentChatId"] = json!(format!("chat-{:05}-aaaaaaaa-bbbb-cccc", i - 3)); }
+                if i % 10 == 3 { c["parentChatId"] = json!(format!("thread-{:05}-aaaaaaaa-bbbb-cccc", i - 3)); }
                 if i % 7 == 5 { c["archived"] = json!(true); }
                 c
             })
@@ -2350,23 +2478,23 @@ mod bench {
         let live: Vec<Json> = (0..n)
             .map(|i| {
                 let working = i % 13 == 0;
-                json!({ "chatId": format!("chat-{i:05}-aaaaaaaa-bbbb-cccc"), "deviceId": format!("dev-{}", i % 5),
+                json!({ "chatId": format!("thread-{i:05}-aaaaaaaa-bbbb-cccc"), "deviceId": format!("dev-{}", i % 5),
                     "status": if working { "working" } else { "idle" }, "updatedAt": iso(if working { now - 3 } else { now - 9_000 }),
                     "lastTurnOutcome": "completed", "lastCompletedTurn": format!("t{i}") })
             })
             .collect();
         let devices: Vec<Json> = (0..5).map(|i| json!({ "id": format!("dev-{i}"), "name": "D", "lastSeenAt": iso(now - 2) })).collect();
-        (Json::Array(chats), Json::Array(live), Json::Array(devices))
+        (Json::Array(threads), Json::Array(live), Json::Array(devices))
     }
 
     pub(super) fn primed(n: usize, now: i64) -> (Sessions, Json, Json) {
-        let (chats, live, devices) = lists(n, now);
+        let (threads, live, devices) = lists(n, now);
         let s = Sessions::default();
         *s.here.borrow_mut() = Some("dev-0".into());
-        s.heard_list(Slot::Chats, &Frame::for_tests(&chats, None, "id"));
+        s.heard_list(Slot::Threads, &Frame::for_tests(&threads, None, "id"));
         s.heard_list(Slot::Live, &Frame::for_tests(&live, None, "chatId"));
         s.heard_list(Slot::Devices, &Frame::for_tests(&devices, None, "id"));
-        (s, chats, live)
+        (s, threads, live)
     }
 
     pub(super) fn heartbeat(s: &Sessions, live: &mut Json, i: usize, now: i64) {
@@ -2379,35 +2507,35 @@ mod bench {
         s.heard_list(Slot::Live, &Frame::for_tests(live, Some(&changes), "chatId"));
     }
 
-    pub(super) fn chat_moves(s: &Sessions, chats: &mut Json, i: usize, now: i64) {
-        let _ = chats.as_array().unwrap().len();
+    pub(super) fn thread_moves(s: &Sessions, threads: &mut Json, i: usize, now: i64) {
+        let _ = threads.as_array().unwrap().len();
         let at = [1, 3, 8, 13, 22, 23, 30, 41, 57, 73, 84, 99][i % 12];
-        let mut row = chats[at].clone();
+        let mut row = threads[at].clone();
         row["lastMessageAt"] = json!(super::rfc3339(now - 10 + (i % 5) as i64));
         row["lastMessagePreview"] = json!(format!("said {i}"));
-        chats[at] = row.clone();
+        threads[at] = row.clone();
         let changes = Changes { changed: vec![row], removed: vec![], reordered: false };
-        s.heard_list(Slot::Chats, &Frame::for_tests(chats, Some(&changes), "id"));
+        s.heard_list(Slot::Threads, &Frame::for_tests(threads, Some(&changes), "id"));
     }
 
     #[test]
-    fn one_chat_s_change_costs_that_chat_not_the_list() {
+    fn one_thread_s_change_costs_that_thread_not_the_list() {
         let now = now_seconds();
         let cost = |n: usize| {
-            let (s, mut chats, mut live) = primed(n, now);
+            let (s, mut threads, mut live) = primed(n, now);
             s.heard.set(true);
             s.publish();
             heartbeat(&s, &mut live, 0, now);
-            chat_moves(&s, &mut chats, 0, now);
+            thread_moves(&s, &mut threads, 0, now);
             let before = crate::engine::lists::work::done();
             for i in 1..40 {
                 heartbeat(&s, &mut live, i, now);
-                chat_moves(&s, &mut chats, i, now);
+                thread_moves(&s, &mut threads, i, now);
             }
             crate::engine::lists::work::done() - before
         };
         let (small, large) = (cost(100), cost(1000));
-        assert_eq!(small, large, "the work for a change grew with the list: {small} for 100 chats, {large} for 1,000");
+        assert_eq!(small, large, "the work for a change grew with the list: {small} for 100 threads, {large} for 1,000");
     }
 
     struct Rng(u64);
@@ -2431,11 +2559,11 @@ mod bench {
         }
     }
 
-    fn built_whole(chats: &Json, live: &Json, devices: &Json, spaces: &Json) -> Value {
+    fn built_whole(threads: &Json, live: &Json, devices: &Json, spaces: &Json) -> Value {
         let fresh = Sessions::default();
         *fresh.here.borrow_mut() = Some("dev-0".into());
         fresh.heard(Slot::Spaces, spaces.clone());
-        fresh.set_chats(chats.clone());
+        fresh.set_threads(threads.clone());
         fresh.set_live(live.clone());
         *fresh.devices.borrow_mut() = devices.clone();
         fresh.heard.set(true);
@@ -2454,13 +2582,13 @@ mod bench {
         let iso = super::rfc3339;
         let mut now = 1_900_000_000;
         CLOCK.with(|c| c.set(Some(now)));
-        let id = |i: u64| format!("chat-{i:05}-aaaaaaaa-bbbb-cccc");
-        let (mut chats, mut live, mut devices) = lists(40, now);
+        let id = |i: u64| format!("thread-{i:05}-aaaaaaaa-bbbb-cccc");
+        let (mut threads, mut live, mut devices) = lists(40, now);
         let mut spaces = json!([{ "id": "sp1", "path": "/a" }, { "id": "sp2", "path": "/b" }]);
         let s = Sessions::default();
         *s.here.borrow_mut() = Some("dev-0".into());
         s.heard(Slot::Spaces, spaces.clone());
-        s.heard_list(Slot::Chats, &Frame::for_tests(&chats, None, "id"));
+        s.heard_list(Slot::Threads, &Frame::for_tests(&threads, None, "id"));
         s.heard_list(Slot::Live, &Frame::for_tests(&live, None, "chatId"));
         s.heard_list(Slot::Devices, &Frame::for_tests(&devices, None, "id"));
         let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
@@ -2475,9 +2603,9 @@ mod bench {
             CLOCK.with(|c| c.set(Some(now)));
             let mut picked: Vec<String> = Vec::new();
             for _ in 0..1 + rng.next(3) {
-                let chat = id(rng.next(48));
-                if !picked.contains(&chat) {
-                    picked.push(chat);
+                let thread = id(rng.next(48));
+                if !picked.contains(&thread) {
+                    picked.push(thread);
                 }
             }
             let shows_new = |s: &Sessions, live: &Json, devices: &Json| {
@@ -2487,12 +2615,12 @@ mod bench {
             let expect: Option<bool> = match rng.next(20) {
                 0..=7 => {
                     let mut changes = Changes { changed: vec![], removed: vec![], reordered: false };
-                    for chat in &picked {
+                    for thread in &picked {
                         if rng.next(8) == 0 {
-                            changes.removed.push(chat.clone());
+                            changes.removed.push(thread.clone());
                             continue;
                         }
-                        let mut row = json!({ "chatId": chat, "deviceId": "dev-1",
+                        let mut row = json!({ "chatId": thread, "deviceId": "dev-1",
                             "status": (["working", "awaitingInput", "idle", "errored"][rng.next(4) as usize]),
                             "updatedAt": iso(now - rng.next(50) as i64), "runningSubagents": rng.next(3),
                             "lastTurnOutcome": (["completed", "interrupted"][rng.next(2) as usize]), "lastCompletedTurn": format!("t{}", rng.next(3)) });
@@ -2511,13 +2639,13 @@ mod bench {
                 }
                 8..=12 => {
                     let mut changes = Changes { changed: vec![], removed: vec![], reordered: false };
-                    for chat in &picked {
+                    for thread in &picked {
                         if rng.next(15) == 0 {
-                            changes.removed.push(chat.clone());
+                            changes.removed.push(thread.clone());
                             continue;
                         }
-                        let at = chats.as_array().unwrap().iter().rposition(|r| r["id"] == chat.as_str());
-                        let mut c = at.map_or_else(|| json!({ "id": chat, "deviceId": "dev-2", "createdAt": iso(now - 100) }), |at| chats[at].clone());
+                        let at = threads.as_array().unwrap().iter().rposition(|r| r["id"] == thread.as_str());
+                        let mut c = at.map_or_else(|| json!({ "id": thread, "deviceId": "dev-2", "createdAt": iso(now - 100) }), |at| threads[at].clone());
                         match rng.next(16) {
                             0 | 9..=12 => c["lastMessageAt"] = json!(iso(now - rng.next(3) as i64)),
                             13..=15 => c["lastSeenAt"] = json!(iso(now - rng.next(3) as i64)),
@@ -2533,8 +2661,8 @@ mod bench {
                         }
                         changes.changed.push(c);
                     }
-                    applied(&mut chats, "id", &changes);
-                    s.heard_list(Slot::Chats, &Frame::for_tests(&chats, Some(&changes), "id"));
+                    applied(&mut threads, "id", &changes);
+                    s.heard_list(Slot::Threads, &Frame::for_tests(&threads, Some(&changes), "id"));
                     Some(true)
                 }
                 13 => {
@@ -2561,8 +2689,8 @@ mod bench {
                     Some(false)
                 }
                 16 => {
-                    let was = chats.clone();
-                    let rows = chats.as_array_mut().unwrap();
+                    let was = threads.clone();
+                    let rows = threads.as_array_mut().unwrap();
                     let plain = {
                         let mut seen = HashSet::new();
                         rows.iter().all(|r| r["id"].as_str().is_some_and(|i| seen.insert(i.to_owned())))
@@ -2580,8 +2708,8 @@ mod bench {
                         }
                         _ => {}
                     }
-                    s.heard_list(Slot::Chats, &Frame::for_tests(&chats, None, "id"));
-                    Some(chats != was)
+                    s.heard_list(Slot::Threads, &Frame::for_tests(&threads, None, "id"));
+                    Some(threads != was)
                 }
                 17 => {
                     let was = live.clone();
@@ -2612,9 +2740,9 @@ mod bench {
                     Some(expect)
                 }
                 _ => {
-                    chats.as_array_mut().unwrap().rotate_left(1);
+                    threads.as_array_mut().unwrap().rotate_left(1);
                     let changes = Changes { changed: vec![], removed: vec![], reordered: true };
-                    s.heard_list(Slot::Chats, &Frame::for_tests(&chats, Some(&changes), "id"));
+                    s.heard_list(Slot::Threads, &Frame::for_tests(&threads, Some(&changes), "id"));
                     Some(true)
                 }
             };
@@ -2623,18 +2751,18 @@ mod bench {
                 assert_eq!(did, expect, "step {step}: published");
             }
             assert_eq!(s.live_rows.borrow().stale.next_after(now), next_stale(&live, now), "step {step}: next stale");
-            assert_eq!(s.wakes.borrow().next_after(now), next_wake(&chats, now), "step {step}: next wake");
+            assert_eq!(s.wakes.borrow().next_after(now), next_wake(&threads, now), "step {step}: next wake");
             if did {
                 publishes += 1;
                 if BUILT_WHOLE.with(Cell::get) == whole && BUILT_KEPT.with(Cell::get) > kept_before {
                     kept += 1;
                 }
-                let want = built_whole(&chats, &live, &devices, &spaces);
+                let want = built_whole(&threads, &live, &devices, &spaces);
                 assert_eq!(s.last_published.borrow().as_ref(), Some(&want), "step {step}: published");
                 assert_eq!(*s.shown_live.borrow(), live_states(&live, now), "step {step}: states shown");
             } else if rng.next(6) == 0 {
                 looks += 1;
-                let want = built_whole(&chats, &live, &devices, &spaces);
+                let want = built_whole(&threads, &live, &devices, &spaces);
                 assert_eq!(s.value(), want, "step {step}: a look");
             }
         }
@@ -2644,15 +2772,15 @@ mod bench {
     }
 
     #[test]
-    fn a_chat_named_twice_shows_each_entry_where_it_would() {
+    fn a_thread_named_twice_shows_each_entry_where_it_would() {
         let s = Sessions::default();
-        s.set_chats(json!([
+        s.set_threads(json!([
             { "id": "x", "title": "Open", "createdAt": "2026-11-01T10:00:00Z" },
             { "id": "x", "title": "Put away", "archived": true, "createdAt": "2026-11-01T10:00:00Z" },
         ]));
         let v = s.value();
         let ids = |list: &str| v.field(list).unwrap().list().iter().filter_map(|c| c.field("id").map(crate::auth::text)).collect::<Vec<_>>();
-        assert_eq!(ids("chats"), vec!["x"]);
+        assert_eq!(ids("threads"), vec!["x"]);
         assert_eq!(ids("archived"), vec!["x"]);
     }
 
@@ -2663,8 +2791,8 @@ mod bench {
         let iso = super::rfc3339;
         let s = Sessions::default();
         *s.here.borrow_mut() = Some("dev-0".into());
-        let chat = |id: &str| json!({ "id": id, "createdAt": iso(now - 1000), "lastMessageAt": iso(now - 900), "lastSeenAt": iso(now - 800) });
-        s.set_chats(json!([chat("a"), chat("b")]));
+        let thread = |id: &str| json!({ "id": id, "createdAt": iso(now - 1000), "lastMessageAt": iso(now - 900), "lastSeenAt": iso(now - 800) });
+        s.set_threads(json!([thread("a"), thread("b")]));
         let row = |id: &str, status: &str, at: i64| json!({ "chatId": id, "deviceId": "dev-0", "status": status, "updatedAt": iso(at) });
         let mut live = json!([row("a", "idle", now - 900), row("b", "idle", now - 900)]);
         s.set_live(live.clone());
@@ -2695,7 +2823,7 @@ mod bench {
     fn per_update() {
         let now = now_seconds();
         for n in [100usize, 436, 2000] {
-            let (s, mut chats, mut live) = primed(n, now);
+            let (s, mut threads, mut live) = primed(n, now);
             let k = 2000;
             let t = std::time::Instant::now();
             for i in 0..k {
@@ -2704,10 +2832,10 @@ mod bench {
             let hb = t.elapsed().as_nanos() as f64 / k as f64;
             let t = std::time::Instant::now();
             for i in 0..k {
-                chat_moves(&s, &mut chats, i, now);
+                thread_moves(&s, &mut threads, i, now);
             }
             let cm = t.elapsed().as_nanos() as f64 / k as f64;
-            println!("n={n:5}  heartbeat {:8.1} µs   chat row moves {:8.1} µs", hb / 1000., cm / 1000.);
+            println!("n={n:5}  heartbeat {:8.1} µs   thread row moves {:8.1} µs", hb / 1000., cm / 1000.);
         }
     }
 }

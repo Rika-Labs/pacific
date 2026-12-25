@@ -775,16 +775,16 @@ mod tests {
     #[test]
     fn an_agent_waiting_says_why_in_the_engine_s_words() {
         let item = json!([{ "harness": "codex", "phase": "waitingForIdle",
-                            "waitReason": "Waiting for running chats to finish." },
+                            "waitReason": "Waiting for running threads to finish." },
                           { "harness": "grok", "phase": "available" }]);
         let reasons = wait_reasons_of(&item);
-        assert_eq!(reasons.get("codex").map(String::as_str), Some("Waiting for running chats to finish."));
+        assert_eq!(reasons.get("codex").map(String::as_str), Some("Waiting for running threads to finish."));
         assert_eq!(reasons.len(), 1);
         let mut d = Device { name: "metal".into(), wait_reasons: reasons, ..Device::default() };
         let mut waiting = status("available", true);
         waiting.phase = Phase::WaitingForIdle;
         assert_eq!(agent_row("m", &d, false, &waiting).field("message").map(text).as_deref(),
-                   Some("Waiting for running chats to finish."));
+                   Some("Waiting for running threads to finish."));
         d.wait_reasons.clear();
         assert!(agent_row("m", &d, false, &waiting).field("message").is_none());
     }

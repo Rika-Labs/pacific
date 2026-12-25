@@ -1234,7 +1234,7 @@ fn authoritative_items(items: &[Item]) -> Vec<Item> {
 }
 
 /// The most of a review comment's code that goes with it, as it's sent
-/// (screens/chat/comments `SNIPPET_LINES`, `SNIPPET_BYTES`), and of its note.
+/// (screens/thread/comments `SNIPPET_LINES`, `SNIPPET_BYTES`), and of its note.
 const COMMENT_LINES: usize = 40;
 const COMMENT_BYTES: usize = 4000;
 const COMMENT_NOTE: usize = 4000;
@@ -1293,10 +1293,10 @@ pub(crate) fn compose(asked: &Value) -> Value {
     Value::record(fields)
 }
 
-const DRAFT_HERE: &str = "chat.composer.here";
-const DRAFT_TEXT: &str = "chat.composer.text";
-const DRAFT_CARGO: &str = "chat.composer.cargo";
-const DRAFTS_KEPT: &str = "chat.composer.drafts";
+const DRAFT_HERE: &str = "thread.composer.here";
+const DRAFT_TEXT: &str = "thread.composer.text";
+const DRAFT_CARGO: &str = "thread.composer.cargo";
+const DRAFTS_KEPT: &str = "thread.composer.drafts";
 
 fn draft_attachments(cargo: &Value) -> Value {
     let said = |item: &Value, field: &str, or: &str| match item.field(field) {
@@ -2610,11 +2610,11 @@ impl Bridge {
             files || whole
         };
         if was != id && !self.chose.replace(false) && !was.is_empty() {
-            let by_chat = std::fs::read(root.join(".active.by.json"))
+            let by_thread = std::fs::read(root.join(".active.by.json"))
                 .ok()
                 .and_then(|b| serde_json::from_slice::<Json>(&b).ok())
                 .is_some_and(|v| v["chat"].as_str().is_some_and(|c| !c.is_empty()));
-            host_bar::notice(host_bar::Notice::switched(&name, id == live::BUILTIN, by_chat, !trusted));
+            host_bar::notice(host_bar::Notice::switched(&name, id == live::BUILTIN, by_thread, !trusted));
         }
         let mut changed = 0;
         let mut was_laid = true;
@@ -2878,7 +2878,7 @@ impl Bridge {
             .iter()
             .any(|i| i.status() == "on" && records::reads_messages(&i.permissions()));
         // (No plugin reading them: nothing is made of a whole transcript.)
-        let messages = if messages_wanted { read("chat.messages") } else { Json::Null };
+        let messages = if messages_wanted { read("thread.messages") } else { Json::Null };
         let signal = self.host.shared("sessions", Value::Nil).signal();
         let all = if track { signal.get() } else { signal.with_untracked(Value::clone) };
         let sources = records::Sources {
@@ -3007,8 +3007,9 @@ impl Bridge {
             ("tool", Value::from(call["tool"].as_str().unwrap_or(""))),
             ("args", json_value(&call["args"])),
         ];
-        if let Some(chat) = call["chatId"].as_str() {
-            fields.push(("chat", Value::from(chat)));
+        if let Some(thread) = call["chatId"].as_str() {
+            fields.push(("thread", Value::from(thread)));
+            fields.push(("chat", Value::from(thread)));
         }
         self.push_call(&plugin, id, "tool", fields);
     }
@@ -3206,7 +3207,7 @@ impl Bridge {
                         let at = std::time::SystemTime::now()
                             .duration_since(std::time::UNIX_EPOCH)
                             .map_or(0, |d| d.as_millis() as i64);
-                        b.host.shared("plugins.new_chat_model", Value::Nil).set(json_value(&json!({
+                        b.host.shared("plugins.new_thread_model", Value::Nil).set(json_value(&json!({
                             "model": format!("{harness}/{model}"),
                             "effort": value["effort"],
                             "seq": at,
@@ -3345,7 +3346,7 @@ impl Bridge {
                         sessions[list].as_array().into_iter().flatten().find(|c| c["id"] == id).and_then(|c| c["device"].as_str()).filter(|d| !d.is_empty()).map(str::to_string)
                     };
                     if let (Some(session), Some(object)) = (asked["session"].as_str(), params.as_object_mut())
-                        && let Some(device) = device_of("chats", session)
+                        && let Some(device) = device_of("threads", session)
                     {
                         object.insert("targetDeviceId".into(), json!(device));
                     }
@@ -3428,7 +3429,7 @@ impl Bridge {
                     let shown = text(&b.host.shared("pacific.page_session", Value::Nil).signal().with_untracked(Value::clone));
                     match comment(&asked, &shown) {
                         Some(asked) => b.request("compose_comment", &plugin, asked),
-                        None => eprintln!("pacific-zgx: plugin {plugin}: a comment for a chat not shown, refused"),
+                        None => eprintln!("pacific-zgx: plugin {plugin}: a comment for a thread not shown, refused"),
                     }
                 }
             }
@@ -3458,7 +3459,7 @@ impl Bridge {
                     }
                     let session = text(&asked);
                     if session.chars().count() > 200 {
-                        return Err("That isn't a chat".to_string());
+                        return Err("That isn't a thread".to_string());
                     }
                     let read = |name: &str, initial: Value| b.host.shared(name, initial).signal().with_untracked(Value::clone);
                     let here = read(DRAFT_HERE, Value::from(""));
@@ -3615,8 +3616,8 @@ impl Bridge {
             .filter_map(Json::as_str)
             .take(MAX_WATCHED)
             .filter_map(|id| {
-                let chat = sessions["chats"].as_array()?.iter().find(|c| c["id"] == id)?;
-                Some((id.to_string(), github::watch_params(chat)?))
+                let thread = sessions["threads"].as_array()?.iter().find(|c| c["id"] == id)?;
+                Some((id.to_string(), github::watch_params(thread)?))
             })
             .collect();
         let me = Rc::downgrade(&self.me());
@@ -3676,7 +3677,7 @@ impl Bridge {
         let wait = match ended {
             github::Ended::Stale => return,
             github::Ended::Parked => {
-                return eprintln!("pacific-zgx: plugin {plugin}: {session}'s pull request watch ended ({why}); set aside until its chat or device changes");
+                return eprintln!("pacific-zgx: plugin {plugin}: {session}'s pull request watch ended ({why}); set aside until its thread or device changes");
             }
             github::Ended::Wait(wait) => wait,
         };
@@ -3723,9 +3724,9 @@ impl Bridge {
                     continue;
                 }
                 let params = |id: &str| -> Option<Json> {
-                    let chats = sessions.field("chats")?.list();
-                    let chat = chats.iter().find(|c| c.field("id").map(text).as_deref() == Some(id))?;
-                    github::watch_params(&value_json(chat))
+                    let threads = sessions.field("threads")?.list();
+                    let thread = threads.iter().find(|c| c.field("id").map(text).as_deref() == Some(id))?;
+                    github::watch_params(&value_json(thread))
                 };
                 let online = |device: &str| -> Option<bool> {
                     let devices = sessions.field("devices")?.list();
@@ -4395,7 +4396,7 @@ mod tests {
     }
 
     #[test]
-    fn compose_takes_words_alone_or_with_replace_and_a_chat() {
+    fn compose_takes_words_alone_or_with_replace_and_a_thread() {
         assert_eq!(compose(&Value::from("hello")), Value::from("hello"));
         let asked = json_value(&json!({ "text": "clearer", "replace": true, "session": "s2" }));
         let out = compose(&asked);
@@ -4410,10 +4411,10 @@ mod tests {
     }
 
     #[test]
-    fn a_chats_draft_is_read_where_it_is_kept_without_paths() {
+    fn a_threads_draft_is_read_where_it_is_kept_without_paths() {
         let kept = json_value(&json!({
             "s2": { "text": "kept words", "cargo": [{ "kind": "file", "name": "a.rs", "path": "/Users/me/a.rs" }] },
-            "": { "text": "new chat words", "cargo": [] },
+            "": { "text": "new thread words", "cargo": [] },
         }));
         let (here, shown) = (Value::from("s1"), Value::from("typing now"));
         let cargo = json_value(&json!([{ "kind": "image", "name": "shot.png", "path": "/tmp/shot.png" }]));
@@ -4425,24 +4426,24 @@ mod tests {
         let out = draft_of("s9", &here, &shown, &cargo, &kept);
         assert_eq!(value_json(&out), json!({ "text": "", "session": "s9", "attachments": [] }));
         let out = draft_of("", &here, &shown, &cargo, &kept);
-        assert_eq!(value_json(&out), json!({ "text": "new chat words", "attachments": [] }));
+        assert_eq!(value_json(&out), json!({ "text": "new thread words", "attachments": [] }));
         let out = draft_of("s1", &Value::Nil, &Value::Nil, &Value::Nil, &Value::Nil);
         assert_eq!(text(out.field("text").unwrap()), "");
     }
 
     #[test]
-    fn a_review_comment_goes_on_the_chat_shown_with_at_most_40_lines() {
+    fn a_review_comment_goes_on_the_thread_shown_with_at_most_40_lines() {
         let snippet: String = (1..=100).map(|n| format!("line {n}\n")).collect();
         let asked = json_value(&json!({ "file": "a.rs", "line": 1, "note": "x".repeat(9000), "snippet": snippet }));
-        let shown = comment(&asked, "s1").expect("on the chat shown");
+        let shown = comment(&asked, "s1").expect("on the thread shown");
         let kept = text(shown.field("snippet").unwrap());
         assert_eq!(kept.lines().count(), 40, "{kept}");
         assert!(kept.ends_with("line 40"));
         assert_eq!(text(shown.field("note").unwrap()).len(), COMMENT_NOTE);
         assert_eq!(text(shown.field("session").unwrap()), "s1");
         let elsewhere = json_value(&json!({ "file": "a.rs", "line": 1, "note": "n", "session": "s2" }));
-        assert!(comment(&elsewhere, "s1").is_none(), "another chat's draft");
-        assert!(comment(&asked, "").is_none(), "no chat shown");
+        assert!(comment(&elsewhere, "s1").is_none(), "another thread's draft");
+        assert!(comment(&asked, "").is_none(), "no thread shown");
         let wide = json_value(&json!({ "file": "a.rs", "line": 1, "note": "n", "snippet": "é".repeat(3000) }));
         assert!(text(comment(&wide, "s1").unwrap().field("snippet").unwrap()).len() <= COMMENT_BYTES);
     }
@@ -5677,13 +5678,13 @@ mod menu_tests {
             command(super::USE_PACIFIC_TEMPLATE, "Stay Here", "View"),
             command(super::KEEP_TEMPLATE, "Keep Me", "View"),
             command("pacific.anything", "Mine", "File"),
-            command("new-chat", "New Chat", "File"),
+            command("new-thread", "New Thread", "File"),
         ];
         let bar = crate::menu_bar::Bar::of(&commands, &[], &[], None).menus;
         let shown = format!("{bar:?}");
         assert!(zgx_desktop::app_menu_bar(bar, |_| {}).is_ok(), "the platform takes the bar: {shown}");
         assert_eq!(shown.matches(super::USE_PACIFIC_TEMPLATE).count(), 1, "{shown}");
         assert!(shown.contains("Use Pacific v3") && !shown.contains("Stay Here") && !shown.contains("Keep Me"), "{shown}");
-        assert!(!shown.contains("pacific.anything") && shown.contains("New Chat"), "{shown}");
+        assert!(!shown.contains("pacific.anything") && shown.contains("New Thread"), "{shown}");
     }
 }

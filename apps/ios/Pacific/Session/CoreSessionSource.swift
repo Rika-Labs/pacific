@@ -6,7 +6,7 @@ final class CoreSessionSource: SessionSource {
     private weak var app: AppModel?
     private let client: CoreClient
     private let handle: SessionHandle
-    private let chatId: String
+    private let threadId: String
     private var token: AnyObject?
     private var appToken: AnyObject?
     private var hostDevice = "" {
@@ -21,18 +21,18 @@ final class CoreSessionSource: SessionSource {
     private var defaultModelsLoading: Set<String> = []
     private weak var engine: TranscriptView?
 
-    init(app: AppModel, client: CoreClient, handle: SessionHandle, chatId: String) {
+    init(app: AppModel, client: CoreClient, handle: SessionHandle, threadId: String) {
         self.app = app
         self.client = client
         self.handle = handle
-        self.chatId = chatId
-        token = app.observeSession(chatId) { [weak self] in self?.refresh() }
+        self.threadId = threadId
+        token = app.observeSession(threadId) { [weak self] in self?.refresh() }
         appToken = app.observe { [weak self] in self?.refresh() }
         refresh()
     }
 
     func attach(_ engine: TranscriptView) {
-        _ = engine.attach(client: client, chatId: chatId)
+        _ = engine.attach(client: client, threadId: threadId)
         self.engine = engine
         connectVisuals()
         handle.setViewAttached(attached: true)
@@ -58,7 +58,7 @@ final class CoreSessionSource: SessionSource {
 
     private func refresh() {
         let c = handle.composer()
-        let row = app?.row(chatId)
+        let row = app?.row(threadId)
         hostDevice = c.host.deviceId
         hostSwitchesProviders = c.host.capabilities.providerSwitch
         turnRunning = c.live.turnRunning
@@ -81,12 +81,17 @@ final class CoreSessionSource: SessionSource {
         }
         var next = SessionChrome()
         next.title = c.title
+        let isSpace = row?.isSpace == true
         let project = row?.project?.name ?? "No project"
         let hostName = row?.isCloud == true ? row?.deviceName : c.host.name
-        next.subtitle = hostName.map { "\(project) @ \($0)" } ?? project
+        if isSpace {
+            next.subtitle = (row?.project?.name).map { "Space · \($0)" } ?? "Space"
+        } else {
+            next.subtitle = hostName.map { "\(project) @ \($0)" } ?? project
+        }
         next.running = c.live.turnRunning && c.live.canInterrupt
         next.canSteer = c.host.capabilities.midTurnSteering ?? false
-        next.placeholder = "Message \(row?.harnessLabel ?? "the agent")"
+        next.placeholder = isSpace ? "Message \(c.title)" : "Message \(row?.harnessLabel ?? "the agent")"
         var chips: [ComposerChip] = []
         if let model = row?.modelLabel ?? row.flatMap({ defaultModel(for: $0)?.label }) ?? row?.harnessLabel {
             chips.append(ComposerChip(id: "model", title: model, symbol: nil, icon: BrandMarks.image(for: row?.harness ?? "claude-code", side: 13)))
@@ -162,7 +167,7 @@ final class CoreSessionSource: SessionSource {
         do {
             if mode == .interrupt, chrome.running { try handle.interrupt() }
             _ = try handle.send(request: SendRequest(text: text, attachments: images.map(\.outgoing), worktree: nil, busy: mode == .steer ? .steer : .queue))
-            app?.forgetFreshSideChat(chatId)
+            app?.forgetFreshSideThread(threadId)
             app?.noteDeliveryActivity()
             sendFailure = nil
             return true
@@ -239,7 +244,7 @@ final class CoreSessionSource: SessionSource {
     }
 
     func chipMenu(_ id: String) -> UIMenu? {
-        guard let row = app?.row(chatId) else { return nil }
+        guard let row = app?.row(threadId) else { return nil }
         let harness = row.harness ?? "claude-code"
         switch id {
         case "model":
@@ -269,7 +274,7 @@ final class CoreSessionSource: SessionSource {
     }
 
     func modelPicker() -> UIViewController? {
-        guard let row = app?.row(chatId) else { return nil }
+        guard let row = app?.row(threadId) else { return nil }
         let harness = row.harness ?? "claude-code"
         let rows: (String) async -> [ModelPickerRow] = { [weak self] id in
             guard let self else { return [] }
@@ -279,7 +284,7 @@ final class CoreSessionSource: SessionSource {
         var tabs = [ModelPickerTab(harness: harness, label: row.harnessLabel ?? HarnessNames.label(harness)) { await rows(harness) }]
         if canSwitchProvider {
             tabs += providers(cloud: row.isCloud).filter { $0.id != harness }.map { h in
-                ModelPickerTab(harness: h.id, label: h.label, footer: "Your next message continues this chat with \(h.label).") { await rows(h.id) }
+                ModelPickerTab(harness: h.id, label: h.label, footer: "Your next message continues this thread with \(h.label).") { await rows(h.id) }
             }
         }
         #if DEBUG
@@ -297,7 +302,7 @@ final class CoreSessionSource: SessionSource {
         let current = row.model ?? defaultModel(for: row)?.id
         return ModelPickerViewController.sheet(tabs: tabs, harness: harness, model: current, host: host, note: note) { [weak self] pickedHarness, model in
             guard let self else { return }
-            if pickedHarness != (self.app?.row(self.chatId)?.harness ?? harness), !self.canSwitchProvider { return }
+            if pickedHarness != (self.app?.row(self.threadId)?.harness ?? harness), !self.canSwitchProvider { return }
             self.setConfig {
                 if pickedHarness != $0.harness {
                     $0.harness = pickedHarness
@@ -310,7 +315,7 @@ final class CoreSessionSource: SessionSource {
     }
 
     func signInTarget() -> AgentAccountsViewController.Target? {
-        guard let row = app?.row(chatId) else { return nil }
+        guard let row = app?.row(threadId) else { return nil }
         let harness = row.harness ?? "claude-code"
         if row.isCloud {
             return CloudStore.agents.first { $0.harness == harness }.map { .cloud($0) }
@@ -345,14 +350,14 @@ final class CoreSessionSource: SessionSource {
         return hostHarnesses.filter(\.offered).map { (id: $0.id, label: $0.label) }
     }
 
-    private func setConfig(_ change: (inout ChatConfig) -> Void) {
-        var config = client.sessionConfig(chatId: chatId) ?? ChatConfig(harness: app?.row(chatId)?.harness ?? "claude-code", model: nil, reasoning: nil, modelOptions: [:], sandbox: .workspaceWrite)
+    private func setConfig(_ change: (inout ThreadConfig) -> Void) {
+        var config = client.sessionConfig(threadId: threadId) ?? ThreadConfig(harness: app?.row(threadId)?.harness ?? "claude-code", model: nil, reasoning: nil, modelOptions: [:], sandbox: .workspaceWrite)
         change(&config)
-        try? client.setSessionConfig(chatId: chatId, config: config)
+        try? client.setSessionConfig(threadId: threadId, config: config)
     }
 
     func searchFiles(_ query: String) async -> [FileMatch] {
-        (try? await client.searchFiles(deviceId: hostDevice, chatId: chatId, spaceId: nil, query: query)) ?? []
+        (try? await client.searchFiles(deviceId: hostDevice, threadId: threadId, spaceId: nil, query: query)) ?? []
     }
 
     private static let images = NSCache<NSString, UIImage>()

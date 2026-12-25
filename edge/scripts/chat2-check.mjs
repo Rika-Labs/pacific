@@ -308,7 +308,7 @@ const ckpt = new Uint8Array(randomBytes(300 * 1024));
   re.ws.close();
 }
 
-console.log(`\nchat2 E2E vs ${base}\nroom: chat2/${chat}\n`);
+console.log(`\nchat2 E2E vs ${base}\nroom: chat2/${thread}\n`);
 console.log(results.join("\n"));
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);

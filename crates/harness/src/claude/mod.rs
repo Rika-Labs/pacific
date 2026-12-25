@@ -39,7 +39,7 @@ use wire::{
 const WAIT_ON_BACKGROUND_NOTE: &str = "\
 When you start background work you will come back to once it finishes (a test run, a build, a \
 long check) and you end your turn before it finishes, call the Pacific tool wait_on_background \
-with its task id first, so the person sees this chat waiting rather than finished. Never for work \
+with its task id first, so the person sees this thread waiting rather than finished. Never for work \
 you leave running on purpose (a dev server, a watcher). Pacific tools may be deferred: load it \
 with tool search first.";
 
@@ -105,7 +105,7 @@ fn reports_background(version: Option<&semver::Version>) -> bool {
     version.is_some_and(|version| *version >= REPORTS_BACKGROUND_SINCE)
 }
 
-const SESSION_LOST: &str = "The previous Claude session could not be restored, so this chat \
+const SESSION_LOST: &str = "The previous Claude session could not be restored, so this thread \
      continues in a new one without its earlier context.";
 
 #[cfg(test)]
@@ -544,7 +544,7 @@ impl ClaudeHarness {
                 || request
                     .mcp
                     .as_ref()
-                    .is_some_and(|mcp| mcp.side_chats_only())
+                    .is_some_and(|mcp| mcp.side_threads_only())
             {
                 cmd.arg("--disallowedTools=Agent,Task,Workflow");
             }
@@ -1154,8 +1154,8 @@ fn launches_alike(warm: &RunRequest, request: &RunRequest) -> bool {
             == mcp_servers_config(request.mcp.as_ref(), &request.extra_mcp)
         && warm.mcp.as_ref().is_some_and(McpServer::waits_on_background)
             == request.mcp.as_ref().is_some_and(McpServer::waits_on_background)
-        && warm.mcp.as_ref().is_some_and(|m| m.side_chats_only())
-            == request.mcp.as_ref().is_some_and(|m| m.side_chats_only())
+        && warm.mcp.as_ref().is_some_and(|m| m.side_threads_only())
+            == request.mcp.as_ref().is_some_and(|m| m.side_threads_only())
         && warm.system_instructions == request.system_instructions
         && warm.disable_native_subagents == request.disable_native_subagents
         && warm.pacific_mcp_only == request.pacific_mcp_only
@@ -2424,7 +2424,7 @@ mod tests {
     }
 
     #[test]
-    fn a_chats_run_is_told_when_to_say_it_waits_and_nothing_else_is() {
+    fn a_threads_run_is_told_when_to_say_it_waits_and_nothing_else_is() {
         let appended = |mcp: Option<McpServer>| {
             let request = RunRequest {
                 mcp,
@@ -2467,7 +2467,7 @@ mod tests {
         };
         let waits = (McpServer::WAITS_ON_BACKGROUND_ENV, "1");
         assert_eq!(
-            appended(Some(server(&[(McpServer::CHAT_ID_ENV, "c1"), waits]))).as_deref(),
+            appended(Some(server(&[(McpServer::THREAD_ID_ENV, "c1"), waits]))).as_deref(),
             Some(WAIT_ON_BACKGROUND_NOTE)
         );
         let cli_req = RunRequest {
@@ -2506,7 +2506,7 @@ mod tests {
             assert_eq!(args[cfg_idx + 1], "{\"mcpServers\":{}}");
             assert!(args.iter().any(|a| a == "--strict-mcp-config"));
         }
-        assert_eq!(appended(Some(server(&[(McpServer::CHAT_ID_ENV, "c1")]))), None);
+        assert_eq!(appended(Some(server(&[(McpServer::THREAD_ID_ENV, "c1")]))), None);
         assert_eq!(appended(Some(server(&[waits]))), None);
         assert_eq!(appended(Some(server(&[]))), None);
         assert_eq!(appended(None), None);
@@ -2786,7 +2786,7 @@ mod mcp_injection_tests {
             command: "/opt/pacific/pacific-engine".into(),
             args: vec!["mcp-proxy".into()],
             env: [
-                (McpServer::CHAT_ID_ENV.to_owned(), "chat-1".to_owned()),
+                (McpServer::THREAD_ID_ENV.to_owned(), "thread-1".to_owned()),
                 (McpServer::TOKEN_ENV.to_owned(), "secret-token".to_owned()),
             ]
             .into_iter()
@@ -2915,7 +2915,7 @@ mod mcp_injection_tests {
             name: "pacific".into(),
             command: "/opt/pacific/pacific".into(),
             args: vec!["mcp".into()],
-            env: [("PACIFIC_CHAT_ID".to_owned(), "chat-1".to_owned())]
+            env: [("PACIFIC_CHAT_ID".to_owned(), "thread-1".to_owned())]
                 .into_iter()
                 .collect(),
             http: None,
@@ -2928,7 +2928,7 @@ mod mcp_injection_tests {
         );
         assert_eq!(
             parsed["mcpServers"]["pacific"]["env"]["PACIFIC_CHAT_ID"],
-            "chat-1"
+            "thread-1"
         );
     }
     #[test]

@@ -1,7 +1,4 @@
 {
-  "page": {
-    "pulls": "拉取请求"
-  },
   "command": {
     "refresh": "刷新拉取请求"
   },
@@ -26,48 +23,6 @@
   "people": {
     "someone": "某人",
     "you": "你"
-  },
-  "board": {
-    "title": "拉取请求",
-    "refresh": "刷新",
-    "project": "项目",
-    "choose_project": "选择项目",
-    "search_projects": "搜索项目…",
-    "hint": "查看项目的 GitHub 仓库中打开的拉取请求。",
-    "filter": "筛选",
-    "filters": {
-      "authored": "我创建的",
-      "reviewing": "待我审查",
-      "all": "全部"
-    },
-    "search": "搜索拉取请求",
-    "status": {
-      "draft": "草稿",
-      "changes": "需要修改",
-      "conflicts": "合并冲突",
-      "approved": "已批准",
-      "ci_failing": "CI 检查失败",
-      "ci_pending": "CI 检查等待中",
-      "ci_passed": "CI 检查通过"
-    },
-    "empty": {
-      "authored_title": "没有你创建的拉取请求",
-      "authored_body": "你在此仓库中打开的拉取请求会显示在这里。",
-      "reviewing_title": "没有审查请求",
-      "reviewing_body": "等待你审查的拉取请求会显示在这里。",
-      "all_title": "没有打开的拉取请求",
-      "all_body": "此仓库没有打开的拉取请求。新的拉取请求会显示在这里。",
-      "nomatch_title": "没有与“{q}”匹配的内容",
-      "nomatch_body": "试试其他词语或筛选条件。",
-      "choose_title": "选择项目",
-      "choose_body": "选择项目以查看其拉取请求。",
-      "norepo_title": "GitHub 上没有仓库",
-      "norepo_body": "未找到此电脑上该项目文件夹对应的 GitHub 仓库。"
-    },
-    "failed_title": "无法载入拉取请求",
-    "try_again": "重试",
-    "load_more": "加载更多",
-    "count": "{total} 项中显示 {shown} 项"
   },
   "checks": {
     "not_reported": "未报告",

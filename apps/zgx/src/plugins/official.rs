@@ -24,7 +24,7 @@ pub const OFFICIAL: &[Official] =
     &[Official { id: "pacific-v2", name: "Pacific v2", description: "The single-page layout from before Pacific v3." }];
 
 pub const DEFAULT_NAME: &str = "Pacific v3";
-pub const DEFAULT_DESCRIPTION: &str = "The default interface. Chats can sit side by side.";
+pub const DEFAULT_DESCRIPTION: &str = "The default interface. Threads can sit side by side.";
 
 pub fn find(id: &str) -> Option<Official> {
     OFFICIAL.iter().copied().find(|o| o.id == id)
@@ -289,12 +289,16 @@ mod tests {
             [
                 "ds/sidebar.luau",
                 "ds/tokens.luau",
-                "screens/chat/composer.luau",
-                "screens/chat/lane_tab.luau",
+                "screens/panel/home.luau",
                 "screens/panel/init.luau",
+                "screens/panel/state.luau",
+                "screens/shell/fit.luau",
                 "screens/shell/init.luau",
                 "screens/shell/page.luau",
+                "screens/shell/title_bar.luau",
                 "screens/shell/view.luau",
+                "screens/thread/composer.luau",
+                "screens/thread/lane_tab.luau",
             ],
             "Pacific v2's files"
         );
@@ -306,7 +310,7 @@ mod tests {
             assert!(!v2.contains("screens/shell/split") && !v2.contains("pacific.inset"), "{rel}: v2 has v3's split or inset");
         }
         let page = std::fs::read_to_string(ui().join("screens/shell/page.luau")).unwrap();
-        assert!(page.contains("@app/screens/shell/split"), "v3's page lays out split chats");
+        assert!(page.contains("@app/screens/shell/split"), "v3's page lays out split threads");
         assert!(ui().join("screens/shell/split.luau").is_file());
     }
 

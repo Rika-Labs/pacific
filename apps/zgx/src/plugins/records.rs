@@ -46,11 +46,11 @@ pub fn session_records(permissions: &[String], list: &Value) -> (Value, Value) {
         .filter_map(|p| Some((text(p.field("id"))?, text(p.field("path"))?)))
         .collect();
     let mut sessions: Vec<(zgx_script::Str, Value)> = Vec::new();
-    for chat in items("chats") {
-        let Some(id) = text(chat.field("id")) else { continue };
-        let mut fields = pick(&chat, &["title", "status", "project", "device", "updated", "created", "branch", "source_branch"]);
-        let cwd = text(chat.field("cwd"));
-        if let (Some(cwd), Some(path)) = (&cwd, text(chat.field("project")).and_then(|p| folders.get(&p).cloned())) {
+    for thread in items("threads") {
+        let Some(id) = text(thread.field("id")) else { continue };
+        let mut fields = pick(&thread, &["title", "status", "project", "device", "updated", "created", "branch", "source_branch"]);
+        let cwd = text(thread.field("cwd"));
+        if let (Some(cwd), Some(path)) = (&cwd, text(thread.field("project")).and_then(|p| folders.get(&p).cloned())) {
             fields.push((zgx_script::Str::from("worktree"), Value::Bool(cwd.trim_end_matches('/') != path.trim_end_matches('/'))));
         }
         if files && let Some(cwd) = cwd {
@@ -152,7 +152,7 @@ mod tests {
     fn sources(hide: bool) -> Sources {
         Sources {
             sessions: json!({
-                "chats": [{ "id": "s1", "title": "Fix the build", "status": "working", "project": "p1", "device": "d1", "updated": 5, "cwd": "/secret/path/.worktrees/fix", "branch": "fix/build" }],
+                "threads": [{ "id": "s1", "title": "Fix the build", "status": "working", "project": "p1", "device": "d1", "updated": 5, "cwd": "/secret/path/.worktrees/fix", "branch": "fix/build" }],
                 "here": "d1",
                 "projects": [{ "id": "p1", "path": "/secret/path", "name": "Atlas", "device": "d1", "repository": "commit:abc", "created": 7, "icon": { "emoji": "🚀", "hue": "teal" } }],
             }),

@@ -2,7 +2,7 @@ import {
   ensureNudges,
   enqueueNudge,
   pendingNudges,
-  pendingNudgeForChat,
+  pendingNudgeForThread,
   pendingTailNudgesAfter,
   acknowledgeNudge,
   NUDGE_PAGE,
@@ -69,7 +69,7 @@ export const NUDGE_MAX_BACKOFF_MS = 15 * 60_000;
 const MAX_STORED_NUDGE_RETRIES = 12;
 const NUDGE_RETRIES_META_KEY = "nudge_retries";
 const NUDGE_TAIL_CURSOR_META_KEY = "nudge_tail_cursor";
-const CHAT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const THREAD_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 interface RetryTailCursor {
   queuedAt: number;
@@ -501,10 +501,10 @@ export class DeviceRoom implements DurableObject {
       if (!owner || owner !== userId) return json({ error: "forbidden" }, owner ? 403 : 404);
       const body = (await request.json().catch(() => null)) as { chatId?: string } | null;
       if (this.purgeFlight || this.checkPurged()) return purgedResponse();
-      const chatId = body?.chatId;
-      if (!chatId || !CHAT_ID_RE.test(chatId)) return json({ error: "bad_chat_id" }, 400);
+      const threadId = body?.chatId;
+      if (!threadId || !THREAD_ID_RE.test(threadId)) return json({ error: "bad_chat_id" }, 400);
       const token = crypto.randomUUID();
-      const queued = enqueueNudge(this.ctx.storage.sql, chatId, token);
+      const queued = enqueueNudge(this.ctx.storage.sql, threadId, token);
       const host = this.liveHost();
       let delivered = false;
       if (host) {
@@ -515,21 +515,21 @@ export class DeviceRoom implements DurableObject {
         } else if (queued) {
           const key = socketKey(state);
           const inflight = this.nudgeInflight.get(key) ?? new Map<string, InflightNudge>();
-          if (inflight.get(chatId)?.token === token) {
+          if (inflight.get(threadId)?.token === token) {
             delivered = true;
-          } else if (!inflight.has(chatId) && inflight.size < NUDGE_PAGE + FRESH_NUDGE_RESERVE) {
+          } else if (!inflight.has(threadId) && inflight.size < NUDGE_PAGE + FRESH_NUDGE_RESERVE) {
             // Bounded fresh-wake reserve (strictly at most 1 unacknowledged send
-            // per chat, and at most NUDGE_PAGE + FRESH_NUDGE_RESERVE total in
-            // flight) so newly queued chats reach a recovered host immediately
+            // per thread, and at most NUDGE_PAGE + FRESH_NUDGE_RESERVE total in
+            // flight) so newly queued threads reach a recovered host immediately
             // even when the 64-slot page is filled by stalled earlier receipts in
             // slow backoff, without resetting their retry deadline or amplifying
-            // repeated bursts for one chat.
+            // repeated bursts for one thread.
             this.deliver(
               host,
-              { s: chatId, k: NUDGE_KIND },
-              new TextEncoder().encode(JSON.stringify({ chatId, token }))
+              { s: threadId, k: NUDGE_KIND },
+              new TextEncoder().encode(JSON.stringify({ chatId: threadId, token }))
             );
-            inflight.set(chatId, { token, sentAt: Date.now() });
+            inflight.set(threadId, { token, sentAt: Date.now() });
             this.nudgeInflight.set(key, inflight);
             void this.ensureNudgeAlarm(true);
             delivered = true;
@@ -718,9 +718,9 @@ export class DeviceRoom implements DurableObject {
         this.nudgeInflight.delete(k);
         continue;
       }
-      for (const [chatId, entry] of map) {
+      for (const [threadId, entry] of map) {
         if (cutoff - entry.sentAt >= NUDGE_RETRY_MS) {
-          map.delete(chatId);
+          map.delete(threadId);
           expiredAny = true;
         }
       }
@@ -779,10 +779,10 @@ export class DeviceRoom implements DurableObject {
               void this.replayNudges(ws, state, "always-clear");
               if (freedInflight && !retired) {
                 // The ACKed frame was superseded by a newer durable wake for the
-                // same chat. If the 64-slot page is filled by stalled older wakes,
+                // same thread. If the 64-slot page is filled by stalled older wakes,
                 // deliver the newer wake via the freed reserve slot immediately
-                // while still keeping at most 1 unacknowledged frame per chat.
-                const latest = pendingNudgeForChat(this.ctx.storage.sql, ack.chatId);
+                // while still keeping at most 1 unacknowledged frame per thread.
+                const latest = pendingNudgeForThread(this.ctx.storage.sql, ack.chatId);
                 const activeInflight = this.nudgeInflight.get(key) ?? new Map<string, InflightNudge>();
                 if (
                   latest &&

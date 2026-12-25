@@ -61,8 +61,8 @@ final class CloudStore {
         return nil
     }
 
-    func sessionError(chat chatId: String, device: String?) -> String? {
-        let session = sessions.first { $0.chatId == chatId } ?? sessions.first { $0.deviceId == device }
+    func sessionError(thread threadId: String, device: String?) -> String? {
+        let session = sessions.first { $0.threadId == threadId } ?? sessions.first { $0.deviceId == device }
         guard let session, session.state == "error" else { return nil }
         return session.error ?? "Its machine failed to start."
     }

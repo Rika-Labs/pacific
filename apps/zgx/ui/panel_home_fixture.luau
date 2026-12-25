@@ -3,11 +3,11 @@ local ds = require("@ds")
 ds.setup()
 local _stub = require("@app/files_stub")
 local sessions = require("@account/sessions")
-local store = require("@app/screens/chat/store")
+local store = require("@app/screens/thread/store")
 local route = require("@app/screens/shell/route")
 require("@app/screens/shell/activity").on:set(false)
 require("@app/screens/shell/sidebar").options.organize:set({})
-local lanes = require("@app/screens/chat/lanes")
+local lanes = require("@app/screens/thread/lanes")
 
 local said = ui.state("calls", "")
 local function note(what: string)
@@ -42,8 +42,8 @@ end
 
 local NOW = os.time()
 local children = {
-	{ id = "side-a", parent = "chat-1", title = "Why does the sync test flake?", device = "d", status = "working", updated = NOW - 60, created = NOW - 120, agent = "claude" },
-	{ id = "side-b", parent = "chat-1", title = "Draft the release notes", device = "d", updated = NOW - 1800, created = NOW - 1900, agent = "openai" },
+	{ id = "side-a", parent = "thread-1", title = "Why does the sync test flake?", device = "d", status = "working", updated = NOW - 60, created = NOW - 120, agent = "claude" },
+	{ id = "side-b", parent = "thread-1", title = "Draft the release notes", device = "d", updated = NOW - 1800, created = NOW - 1900, agent = "openai" },
 }
 local online = true
 local box_project = false
@@ -66,12 +66,12 @@ local function publish()
 				{ id = "p2", name = "comet-native", device = "box", path = "/srv/comet-native", git = true },
 			}
 			else { { id = "p1", name = "comet-native", device = "d", path = "/Users/me/comet-native", git = true } },
-		chats = {
-			{ id = "chat-1", title = "Parent", project = "p1", device = "d", branch = "pacific/panel-home", cwd = "/proj", status = "idle", updated = NOW, created = NOW - 3600, side_chats = #children },
-			{ id = "chat-2", title = "On the devbox", device = "box", branch = "main", cwd = "/srv", updated = NOW, created = NOW - 3600 },
+		threads = {
+			{ id = "thread-1", title = "Parent", project = "p1", device = "d", branch = "pacific/panel-home", cwd = "/proj", status = "idle", updated = NOW, created = NOW - 3600, side_threads = #children },
+			{ id = "thread-2", title = "On the devbox", device = "box", branch = "main", cwd = "/srv", updated = NOW, created = NOW - 3600 },
 		},
 		archived = {},
-		children = { ["chat-1"] = table.clone(children) },
+		children = { ["thread-1"] = table.clone(children) },
 		places = { pinned = {}, sections = {} },
 		places_ready = true,
 	} :: any)
@@ -79,8 +79,8 @@ end
 publish()
 
 local subs = {
-	{ id = "t1", kind = "agent", verb = "Ran a subagent", subagent = { ref = "chat-1--sub--1", title = "scan the repo", status = "running" } },
-	{ id = "t2", kind = "agent", verb = "Ran a subagent", subagent = { ref = "chat-1--sub--2", title = "read the docs", status = "done" } },
+	{ id = "t1", kind = "agent", verb = "Ran a subagent", subagent = { ref = "thread-1--sub--1", title = "scan the repo", status = "running" } },
+	{ id = "t2", kind = "agent", verb = "Ran a subagent", subagent = { ref = "thread-1--sub--2", title = "read the docs", status = "done" } },
 }
 local function publish_messages()
 	store.messages:set({
@@ -88,7 +88,7 @@ local function publish_messages()
 		{ id = "m2", role = "assistant", text = "", started = NOW - 300, tools = table.clone(subs) },
 	} :: any)
 end
-store.session:set({ id = "chat-1", state = "ready", title = "Parent" } :: any)
+store.session:set({ id = "thread-1", state = "ready", title = "Parent" } :: any)
 publish_messages()
 
 local stub_sessions = sessions :: any
@@ -109,7 +109,7 @@ stub_store.send = function(req: any): any
 	return settled(true, nil)
 end
 local stub_lanes = lanes :: any
-stub_lanes.watch = function(slot: string, id: string?, frozen: boolean?, _chat: string?)
+stub_lanes.watch = function(slot: string, id: string?, frozen: boolean?, _thread: string?)
 	note(`watch:{id or "none"}{if frozen then ":frozen" else ""}`)
 	if id then
 		lanes.view(slot).messages:set({ { id = `{id}-m`, role = "assistant", text = `This is {id}` } })
@@ -158,8 +158,8 @@ home_api.delete_action = function(space: string, _device: string?, id: string): 
 	snapshot = { actions = next_actions, importable = snapshot.importable }
 	return settled(true, table.clone(snapshot))
 end
-home_api.run_action = function(space: string, chat: string, device: string?, id: string): any
-	note(`run:{space}:{chat}:{device or ""}:{id}`)
+home_api.run_action = function(space: string, thread: string, device: string?, id: string): any
+	note(`run:{space}:{thread}:{device or ""}:{id}`)
 	return settled(true, "term-action")
 end
 
@@ -207,11 +207,11 @@ end
 
 ui.command { id = "many", title = "Many lanes", run = function()
 	for i = 1, 300 do
-		table.insert(children, { id = `side-{i}`, parent = "chat-1", title = `Side chat {i}`, device = "d", status = if i == 250 then "input" else nil, updated = NOW - 3000 - i, created = NOW - 9000 })
+		table.insert(children, { id = `side-{i}`, parent = "thread-1", title = `Side thread {i}`, device = "d", status = if i == 250 then "input" else nil, updated = NOW - 3000 - i, created = NOW - 9000 })
 	end
 	publish()
 	for i = 3, 202 do
-		table.insert(subs, { id = `t{i}`, kind = "agent", verb = "Ran a subagent", subagent = { ref = `chat-1--sub--{i}`, title = `Subagent {i}`, status = "done" } })
+		table.insert(subs, { id = `t{i}`, kind = "agent", verb = "Ran a subagent", subagent = { ref = `thread-1--sub--{i}`, title = `Subagent {i}`, status = "done" } })
 	end
 	publish_messages()
 end }
@@ -226,16 +226,16 @@ ui.command { id = "side_done", title = "Draft the release notes finishes", run =
 	end
 	publish()
 end }
-ui.command { id = "side_elsewhere", title = "A side chat on the devbox", run = function()
-	table.insert(children, { id = "side-box", parent = "chat-1", title = "Try it on the devbox", device = "box", updated = NOW - 10, created = NOW - 20, agent = "claude" })
+ui.command { id = "side_elsewhere", title = "A side thread on the devbox", run = function()
+	table.insert(children, { id = "side-box", parent = "thread-1", title = "Try it on the devbox", device = "box", updated = NOW - 10, created = NOW - 20, agent = "claude" })
 	publish()
 end }
-ui.command { id = "side_cloud", title = "Side chats on Cloud sandboxes", run = function()
+ui.command { id = "side_cloud", title = "Side threads on Cloud sandboxes", run = function()
 	table.insert(extra_devices, { id = "cloud-1", name = "Cloud session", platform = "cloud", here = false, online = true, cloud = true })
 	table.insert(extra_devices, { id = "cloud-2", name = "Cloud session", platform = "cloud", here = false, online = false, cloud = true })
-	table.insert(children, { id = "side-c1", parent = "chat-1", title = "Cloud run one", device = "cloud-1", updated = NOW - 5, created = NOW - 15, agent = "claude" })
-	table.insert(children, { id = "side-c2", parent = "chat-1", title = "Cloud run two", device = "cloud-2", updated = NOW - 12, created = NOW - 22, agent = "claude" })
-	table.insert(children, { id = "side-c3", parent = "chat-1", title = "Cloud run archived sandbox", device = "cloud-gone", updated = NOW - 18, created = NOW - 28, agent = "claude" })
+	table.insert(children, { id = "side-c1", parent = "thread-1", title = "Cloud run one", device = "cloud-1", updated = NOW - 5, created = NOW - 15, agent = "claude" })
+	table.insert(children, { id = "side-c2", parent = "thread-1", title = "Cloud run two", device = "cloud-2", updated = NOW - 12, created = NOW - 22, agent = "claude" })
+	table.insert(children, { id = "side-c3", parent = "thread-1", title = "Cloud run archived sandbox", device = "cloud-gone", updated = NOW - 18, created = NOW - 28, agent = "claude" })
 	publish()
 end }
 ui.command { id = "box_project", title = "The project on the devbox too", run = function()
@@ -243,9 +243,9 @@ ui.command { id = "box_project", title = "The project on the devbox too", run = 
 	publish()
 end }
 ui.command { id = "lanes_at_work", title = "Lanes at work further down", run = function()
-	table.insert(children, { id = "side-old", parent = "chat-1", title = "Long-running refactor", device = "d", status = "working", updated = NOW - 7200, created = NOW - 7300, agent = "claude" })
+	table.insert(children, { id = "side-old", parent = "thread-1", title = "Long-running refactor", device = "d", status = "working", updated = NOW - 7200, created = NOW - 7300, agent = "claude" })
 	publish()
-	table.insert(subs, { id = "t3", kind = "agent", verb = "Ran a subagent", subagent = { ref = "chat-1--sub--3", title = "watch the build", status = "running" } })
+	table.insert(subs, { id = "t3", kind = "agent", verb = "Ran a subagent", subagent = { ref = "thread-1--sub--3", title = "watch the build", status = "running" } })
 	publish_messages()
 end }
 local menu_of = ui.state("test_menu_of", "")
@@ -263,16 +263,16 @@ ui.command { id = "session_menu", title = "Session menu", run = function()
 end }
 ui.command { id = "subagent_menu", title = "Subagent menu", run = function()
 	local entries = require("@app/screens/panel/home").subagent_menu(function()
-		lanes.open_subagent("chat-1", { ref = "chat-1--sub--1", title = "scan the repo", status = "running" })
+		lanes.open_subagent("thread-1", { ref = "thread-1--sub--1", title = "scan the repo", status = "running" })
 	end)
 	menu_labels:set(labels(entries))
 	entries[1].on_select()
 end }
 local stub_browser = require("@app/screens/panel/browser_api") :: any
 do
-	local said = ui.shared("chat.subagents", {} :: { any })
+	local said = ui.shared("thread.subagents", {} :: { any })
 	ui.effect(function()
-		said:set(require("@app/screens/chat/lanes").subagents_of(require("@app/screens/chat/store").messages:get()))
+		said:set(require("@app/screens/thread/lanes").subagents_of(require("@app/screens/thread/store").messages:get()))
 	end)
 end
 stub_browser.open_externally = function(url: string)
@@ -305,9 +305,9 @@ ui.command { id = "actions_ok", title = "Actions work", run = function()
 	actions_fail = false
 end }
 
-route.open_session("chat-1")
+route.open_session("thread-1")
 
-local session = ui.state("test_home_session", { id = "chat-1", cwd = "/proj" } :: any)
+local session = ui.state("test_home_session", { id = "thread-1", cwd = "/proj" } :: any)
 local generation = ui.state("test_home_generation", 1)
 
 return ui.column {
@@ -316,9 +316,6 @@ return ui.column {
 	bg = "$pacific.window",
 	on_focus = function()
 		Panel.focus_moved()
-	end,
-	on_key = function(e): boolean
-		return Panel.home_key(e)
 	end,
 	ui.row {
 		w_full = true,

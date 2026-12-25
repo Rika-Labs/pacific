@@ -47,7 +47,7 @@ sessions.now:set({
 		{ id = "laptop", name = "Old laptop", platform = "macos", here = false, online = false },
 	},
 	projects = {},
-	chats = {},
+	threads = {},
 	archived = {},
 	places = { pinned = {}, sections = {} },
 	places_ready = true,

@@ -141,7 +141,7 @@ mod tests {
     #[test]
     fn files_name_the_modules_they_are() {
         assert_eq!(module_of("screens/shell/sidebar.luau"), "@app/screens/shell/sidebar");
-        assert_eq!(module_of("screens/chat/init.luau"), "@app/screens/chat");
+        assert_eq!(module_of("screens/thread/init.luau"), "@app/screens/thread");
         assert_eq!(title("@app/screens/shell/title_bar"), "Shell › Title bar");
     }
 

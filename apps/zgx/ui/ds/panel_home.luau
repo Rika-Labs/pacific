@@ -236,7 +236,7 @@ function M.Lanes(props: LanesProps): Node
 			if p then
 				return { key = `{prefix}project:{p.id}`, name = p.name, kind = "project", hue = p.hue or "gray", src = p.src, emoji = p.emoji, project = p.id }
 			end
-			return { key = `{prefix}project:none`, name = locale.s("shell.sidebar.chats"), kind = "project", hue = "gray" }
+			return { key = `{prefix}project:none`, name = locale.s("shell.sidebar.threads"), kind = "project", hue = "gray" }
 		end
 		local d = l.device
 		return {

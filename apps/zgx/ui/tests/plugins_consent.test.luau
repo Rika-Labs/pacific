@@ -201,7 +201,7 @@ test("what a plugin names shows as written: its parts of Pacific folded away, to
 	expect(tree).to_contain("Change how the message box and a sidebar row shows")
 	expect(tree).never.to_contain("#chat-composer")
 	expect(tree).to_contain("summarize")
-	expect(tree).to_contain("Summarize the open chat for the agent.")
+	expect(tree).to_contain("Summarize the open thread for the agent.")
 	expect(tree).never.to_contain("✓ Pacific")
 	app:click("#consent-details")
 	app:frames(10)

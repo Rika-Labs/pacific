@@ -64,14 +64,14 @@ async fn workspace_file_rpcs_list_search_read_write_and_watch() {
         )
         .expect("space");
     core.workspace
-        .create_chat("chat-files", Some("space-files"), None, None, None)
+        .create_thread("thread-files", Some("space-files"), None, None, None)
         .expect("chat");
     let client = pacific_rpc::memory_client(core.rpc_service());
 
     let root = client
         .call(
             methods::LIST_WORKSPACE_DIRECTORY,
-            serde_json::json!({ "chatId": "chat-files" }),
+            serde_json::json!({ "chatId": "thread-files" }),
         )
         .await
         .expect("list root");
@@ -83,7 +83,7 @@ async fn workspace_file_rpcs_list_search_read_write_and_watch() {
     let nested = client
         .call(
             methods::LIST_WORKSPACE_DIRECTORY,
-            serde_json::json!({ "chatId": "chat-files", "directory": "src" }),
+            serde_json::json!({ "chatId": "thread-files", "directory": "src" }),
         )
         .await
         .expect("list src");
@@ -98,7 +98,7 @@ async fn workspace_file_rpcs_list_search_read_write_and_watch() {
     let matches = client
         .call(
             methods::SEARCH_WORKSPACE_FILES,
-            serde_json::json!({ "chatId": "chat-files", "query": "lib" }),
+            serde_json::json!({ "chatId": "thread-files", "query": "lib" }),
         )
         .await
         .expect("search");
@@ -107,7 +107,7 @@ async fn workspace_file_rpcs_list_search_read_write_and_watch() {
     let read = client
         .call(
             methods::READ_WORKSPACE_FILE,
-            serde_json::json!({ "chatId": "chat-files", "path": "README.md" }),
+            serde_json::json!({ "chatId": "thread-files", "path": "README.md" }),
         )
         .await
         .expect("read");
@@ -116,7 +116,7 @@ async fn workspace_file_rpcs_list_search_read_write_and_watch() {
     let original_hash = read.content_hash.expect("content hash");
     let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20"/></svg>"#;
     std::fs::write(repo.join("example.svg"), svg).unwrap();
-    let image = client.call(methods::READ_WORKSPACE_IMAGE, serde_json::json!({ "chatId": "chat-files", "path": "example.svg", "expectedCheckoutId": read.checkout_id, "offset": 0 })).await.expect("workspace image");
+    let image = client.call(methods::READ_WORKSPACE_IMAGE, serde_json::json!({ "chatId": "thread-files", "path": "example.svg", "expectedCheckoutId": read.checkout_id, "offset": 0 })).await.expect("workspace image");
     assert_eq!(image["mimeType"], "image/svg+xml");
     assert_eq!(image["done"], true);
     assert_eq!(image["size"], svg.len());
@@ -125,13 +125,13 @@ async fn workspace_file_rpcs_list_search_read_write_and_watch() {
         ("../example.svg", read.checkout_id.as_str()),
         (".git/config", read.checkout_id.as_str()),
     ] {
-        assert!(client.call(methods::READ_WORKSPACE_IMAGE, serde_json::json!({ "chatId": "chat-files", "path": path, "expectedCheckoutId": checkout, "offset": 0 })).await.is_err());
+        assert!(client.call(methods::READ_WORKSPACE_IMAGE, serde_json::json!({ "chatId": "thread-files", "path": path, "expectedCheckoutId": checkout, "offset": 0 })).await.is_err());
     }
 
     let mut watch = client
         .subscribe(
             methods::WATCH_WORKSPACE_FILES,
-            serde_json::json!({ "chatId": "chat-files" }),
+            serde_json::json!({ "chatId": "thread-files" }),
         )
         .await
         .expect("watch subscribe");
@@ -146,7 +146,7 @@ async fn workspace_file_rpcs_list_search_read_write_and_watch() {
         .call(
             methods::WRITE_WORKSPACE_FILE,
             serde_json::json!({
-                "chatId": "chat-files",
+                "chatId": "thread-files",
                 "path": "README.md",
                 "text": "updated\n",
                 "expectedCheckoutId": read.checkout_id,
@@ -172,7 +172,7 @@ async fn workspace_file_rpcs_list_search_read_write_and_watch() {
         .call(
             methods::WRITE_WORKSPACE_FILE,
             serde_json::json!({
-                "chatId": "chat-files",
+                "chatId": "thread-files",
                 "path": "README.md",
                 "text": "stale overwrite\n",
                 "expectedCheckoutId": read.checkout_id,
@@ -193,7 +193,7 @@ async fn workspace_file_rpcs_list_search_read_write_and_watch() {
     let concurrent_read = client
         .call(
             methods::READ_WORKSPACE_FILE,
-            serde_json::json!({ "chatId": "chat-files", "path": "README.md" }),
+            serde_json::json!({ "chatId": "thread-files", "path": "README.md" }),
         )
         .await
         .expect("read before concurrent writers");
@@ -204,7 +204,7 @@ async fn workspace_file_rpcs_list_search_read_write_and_watch() {
     let first_write = client.call(
         methods::WRITE_WORKSPACE_FILE,
         serde_json::json!({
-            "chatId": "chat-files",
+            "chatId": "thread-files",
             "path": "README.md",
             "text": "concurrent\n",
             "expectedCheckoutId": read.checkout_id,
@@ -216,7 +216,7 @@ async fn workspace_file_rpcs_list_search_read_write_and_watch() {
     let second_write = client.call(
         methods::WRITE_WORKSPACE_FILE,
         serde_json::json!({
-            "chatId": "chat-files",
+            "chatId": "thread-files",
             "path": "README.md",
             "text": "concurrent\n",
             "expectedCheckoutId": read.checkout_id,
@@ -272,7 +272,7 @@ async fn workspace_file_rpcs_list_search_read_write_and_watch() {
         client
             .call(
                 methods::READ_WORKSPACE_FILE,
-                serde_json::json!({ "chatId": "chat-files", "path": "../outside" }),
+                serde_json::json!({ "chatId": "thread-files", "path": "../outside" }),
             )
             .await
             .is_err()
@@ -324,37 +324,37 @@ async fn workspace_file_rpcs_preserve_plain_folder_search_support() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn projectless_files_use_the_chat_directory_without_a_space() {
+async fn projectless_files_use_the_thread_directory_without_a_space() {
     let temp = tempfile::tempdir().expect("tempdir");
     let folder = temp.path().join("home");
-    std::fs::create_dir_all(folder.join("notes")).expect("chat directory");
+    std::fs::create_dir_all(folder.join("notes")).expect("thread directory");
     std::fs::write(folder.join("notes/todo.txt"), "first\n").expect("initial file");
     let core = assemble(&temp.path().join("data"), "device-projectless");
     core.workspace
-        .create_chat(
-            "chat-projectless",
+        .create_thread(
+            "thread-projectless",
             None,
             Some(&core.device_id),
             None,
             Some(folder.to_string_lossy().into_owned()),
         )
-        .expect("projectless chat");
+        .expect("projectless thread");
     core.workspace
-        .create_chat(
-            "chat-remote",
+        .create_thread(
+            "thread-remote",
             None,
             Some("another-device"),
             None,
             Some(folder.to_string_lossy().into_owned()),
         )
-        .expect("foreign chat");
+        .expect("foreign thread");
     let client = pacific_rpc::memory_client(core.rpc_service());
 
     let root: WorkspaceDirectoryPage = serde_json::from_value(
         client
             .call(
                 methods::LIST_WORKSPACE_DIRECTORY,
-                serde_json::json!({ "chatId": "chat-projectless" }),
+                serde_json::json!({ "chatId": "thread-projectless" }),
             )
             .await
             .expect("projectless root"),
@@ -365,7 +365,7 @@ async fn projectless_files_use_the_chat_directory_without_a_space() {
     let matches = client
         .call(
             methods::SEARCH_WORKSPACE_FILES,
-            serde_json::json!({ "chatId": "chat-projectless", "query": "todo" }),
+            serde_json::json!({ "chatId": "thread-projectless", "query": "todo" }),
         )
         .await
         .expect("projectless search");
@@ -375,7 +375,7 @@ async fn projectless_files_use_the_chat_directory_without_a_space() {
         client
             .call(
                 methods::READ_WORKSPACE_FILE,
-                serde_json::json!({ "chatId": "chat-projectless", "path": "notes/todo.txt" }),
+                serde_json::json!({ "chatId": "thread-projectless", "path": "notes/todo.txt" }),
             )
             .await
             .expect("projectless read"),
@@ -386,7 +386,7 @@ async fn projectless_files_use_the_chat_directory_without_a_space() {
         .call(
             methods::WRITE_WORKSPACE_FILE,
             serde_json::json!({
-                "chatId": "chat-projectless",
+                "chatId": "thread-projectless",
                 "path": "notes/todo.txt",
                 "text": "second\n",
                 "expectedCheckoutId": read.checkout_id,
@@ -406,7 +406,7 @@ async fn projectless_files_use_the_chat_directory_without_a_space() {
     let mut watch = client
         .subscribe(
             methods::WATCH_WORKSPACE_FILES,
-            serde_json::json!({ "chatId": "chat-projectless" }),
+            serde_json::json!({ "chatId": "thread-projectless" }),
         )
         .await
         .expect("projectless watch");
@@ -418,8 +418,8 @@ async fn projectless_files_use_the_chat_directory_without_a_space() {
     assert!(baseline.resync_required);
 
     for params in [
-        serde_json::json!({ "chatId": "chat-remote" }),
-        serde_json::json!({ "chatId": "chat-projectless", "checkoutPath": "/" }),
+        serde_json::json!({ "chatId": "thread-remote" }),
+        serde_json::json!({ "chatId": "thread-projectless", "checkoutPath": "/" }),
     ] {
         assert!(
             client
@@ -432,7 +432,7 @@ async fn projectless_files_use_the_chat_directory_without_a_space() {
         client
             .call(
                 methods::READ_WORKSPACE_FILE,
-                serde_json::json!({ "chatId": "chat-projectless", "path": "../outside" }),
+                serde_json::json!({ "chatId": "thread-projectless", "path": "../outside" }),
             )
             .await
             .is_err()
@@ -442,30 +442,30 @@ async fn projectless_files_use_the_chat_directory_without_a_space() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn projectless_files_stay_inside_a_chat_directory_within_a_git_repo() {
+async fn projectless_files_stay_inside_a_thread_directory_within_a_git_repo() {
     let temp = tempfile::tempdir().expect("tempdir");
     let repo = temp.path().join("repo");
     init_repo(&repo).await;
     let core = assemble(&temp.path().join("data"), "device-projectless-git");
     core.workspace
-        .create_chat(
-            "chat-projectless",
+        .create_thread(
+            "thread-projectless",
             None,
             Some(&core.device_id),
             None,
             Some(repo.join("src").to_string_lossy().into_owned()),
         )
-        .expect("projectless chat in a repo");
+        .expect("projectless thread in a repo");
     let client = pacific_rpc::memory_client(core.rpc_service());
 
     let root: WorkspaceDirectoryPage = serde_json::from_value(
         client
             .call(
                 methods::LIST_WORKSPACE_DIRECTORY,
-                serde_json::json!({ "chatId": "chat-projectless" }),
+                serde_json::json!({ "chatId": "thread-projectless" }),
             )
             .await
-            .expect("list chat directory"),
+            .expect("list thread directory"),
     )
     .expect("typed root");
     assert!(root.entries.iter().any(|entry| entry.path == "lib.rs"));
@@ -474,7 +474,7 @@ async fn projectless_files_stay_inside_a_chat_directory_within_a_git_repo() {
         client
             .call(
                 methods::READ_WORKSPACE_FILE,
-                serde_json::json!({ "chatId": "chat-projectless", "path": "../README.md" }),
+                serde_json::json!({ "chatId": "thread-projectless", "path": "../README.md" }),
             )
             .await
             .is_err()
@@ -510,19 +510,19 @@ async fn projectless_home_is_required_for_files_catalogs_and_terminal() {
     let temp = tempfile::tempdir().unwrap();
     let core = assemble(&temp.path().join("data"), "device-missing-home");
     core.workspace
-        .create_chat("chat-missing-home", None, Some(&core.device_id), None, None)
+        .create_thread("thread-missing-home", None, Some(&core.device_id), None, None)
         .unwrap();
     core.workspace
-        .set_chat_cwd("chat-missing-home", "~")
+        .set_thread_cwd("thread-missing-home", "~")
         .unwrap();
     core.workspace
-        .create_chat("chat-scratch", None, Some(&core.device_id), None, None)
+        .create_thread("thread-scratch", None, Some(&core.device_id), None, None)
         .unwrap();
     let explicit = temp.path().join("explicit-folder");
     std::fs::create_dir(&explicit).unwrap();
     core.workspace
-        .create_chat(
-            "chat-explicit-folder",
+        .create_thread(
+            "thread-explicit-folder",
             None,
             Some(&core.device_id),
             None,
@@ -533,16 +533,16 @@ async fn projectless_home_is_required_for_files_catalogs_and_terminal() {
     for (method, params) in [
         (
             methods::LIST_WORKSPACE_DIRECTORY,
-            serde_json::json!({ "chatId": "chat-missing-home" }),
+            serde_json::json!({ "chatId": "thread-missing-home" }),
         ),
         (methods::LIST_FOLDERS, serde_json::json!({})),
         (
             methods::LIST_COMMANDS,
-            serde_json::json!({ "chatId": "chat-missing-home", "harness": "mock" }),
+            serde_json::json!({ "chatId": "thread-missing-home", "harness": "mock" }),
         ),
         (
             methods::OPEN_TERMINAL,
-            serde_json::json!({ "chatId": "chat-missing-home", "cols": 80, "rows": 24 }),
+            serde_json::json!({ "chatId": "thread-missing-home", "cols": 80, "rows": 24 }),
         ),
     ] {
         let error = client.call(method, params).await.expect_err(method);
@@ -556,14 +556,14 @@ async fn projectless_home_is_required_for_files_catalogs_and_terminal() {
     client
         .call(
             methods::LIST_WORKSPACE_DIRECTORY,
-            serde_json::json!({ "chatId": "chat-explicit-folder" }),
+            serde_json::json!({ "chatId": "thread-explicit-folder" }),
         )
         .await
         .expect("an explicit folder remains usable without a home variable");
     client
         .call(
             methods::LIST_WORKSPACE_DIRECTORY,
-            serde_json::json!({ "chatId": "chat-scratch" }),
+            serde_json::json!({ "chatId": "thread-scratch" }),
         )
         .await
         .expect("a scratch folder needs no home variable");
@@ -592,27 +592,27 @@ async fn write_rejects_changed_checkout_even_when_contents_match() {
         )
         .unwrap();
     core.workspace
-        .create_chat("chat-files", Some("space-files"), None, None, None)
+        .create_thread("thread-files", Some("space-files"), None, None, None)
         .unwrap();
     let client = pacific_rpc::memory_client(core.rpc_service());
     let read = client
         .call(
             methods::READ_WORKSPACE_FILE,
             serde_json::json!({
-                "chatId": "chat-files", "path": "README.md"
+                "chatId": "thread-files", "path": "README.md"
             }),
         )
         .await
         .unwrap();
     assert!(!read["checkoutId"].as_str().unwrap().is_empty());
     core.workspace
-        .set_chat_cwd("chat-files", worktree.to_str().unwrap())
+        .set_thread_cwd("thread-files", worktree.to_str().unwrap())
         .unwrap();
     let other = client
         .call(
             methods::READ_WORKSPACE_FILE,
             serde_json::json!({
-                "chatId": "chat-files", "path": "README.md"
+                "chatId": "thread-files", "path": "README.md"
             }),
         )
         .await
@@ -620,7 +620,7 @@ async fn write_rejects_changed_checkout_even_when_contents_match() {
     assert_eq!(read["contentHash"], other["contentHash"]);
     assert_ne!(read["checkoutId"], other["checkoutId"]);
     let mut request = serde_json::json!({
-        "chatId": "chat-files", "path": "README.md", "text": "pending original edit\n",
+        "chatId": "thread-files", "path": "README.md", "text": "pending original edit\n",
         "expectedContentHash": read["contentHash"], "expectedCheckoutId": read["checkoutId"],
         "encoding": "utf8", "lineEnding": "lf"
     });
@@ -648,7 +648,7 @@ async fn write_rejects_changed_checkout_even_when_contents_match() {
         "hello\n"
     );
     core.workspace
-        .set_chat_cwd("chat-files", repo.to_str().unwrap())
+        .set_thread_cwd("thread-files", repo.to_str().unwrap())
         .unwrap();
     request["expectedCheckoutId"] = read["checkoutId"].clone();
     let written = client
@@ -682,7 +682,7 @@ async fn workspace_mutations_validate_revision_and_publish_semantic_events() {
         )
         .unwrap();
     core.workspace
-        .create_chat("chat", Some("space"), None, None, None)
+        .create_thread("chat", Some("space"), None, None, None)
         .unwrap();
     let client = pacific_rpc::memory_client(core.rpc_service());
     let page: WorkspaceDirectoryPage = serde_json::from_value(
@@ -799,7 +799,7 @@ async fn absolute_paths_read_inside_normally_and_outside_read_only() {
         )
         .expect("space");
     core.workspace
-        .create_chat("chat-absolute", Some("space-absolute"), None, None, None)
+        .create_thread("thread-absolute", Some("space-absolute"), None, None, None)
         .expect("chat");
     let client = pacific_rpc::memory_client(core.rpc_service());
 
@@ -811,7 +811,7 @@ async fn absolute_paths_read_inside_normally_and_outside_read_only() {
         client
             .call(
                 methods::READ_WORKSPACE_FILE,
-                serde_json::json!({ "chatId": "chat-absolute", "path": inside_abs }),
+                serde_json::json!({ "chatId": "thread-absolute", "path": inside_abs }),
             )
             .await
             .expect("inside absolute read"),
@@ -825,7 +825,7 @@ async fn absolute_paths_read_inside_normally_and_outside_read_only() {
         .call(
             methods::WRITE_WORKSPACE_FILE,
             serde_json::json!({
-                "chatId": "chat-absolute",
+                "chatId": "thread-absolute",
                 "path": "README.md",
                 "text": "inside write\n",
                 "expectedCheckoutId": read.checkout_id,
@@ -846,7 +846,7 @@ async fn absolute_paths_read_inside_normally_and_outside_read_only() {
         client
             .call(
                 methods::READ_WORKSPACE_FILE,
-                serde_json::json!({ "chatId": "chat-absolute", "path": outside_abs }),
+                serde_json::json!({ "chatId": "thread-absolute", "path": outside_abs }),
             )
             .await
             .expect("outside read"),
@@ -863,7 +863,7 @@ async fn absolute_paths_read_inside_normally_and_outside_read_only() {
     let error = client
         .call(
             methods::READ_WORKSPACE_FILE,
-            serde_json::json!({ "chatId": "chat-absolute", "path": missing }),
+            serde_json::json!({ "chatId": "thread-absolute", "path": missing }),
         )
         .await
         .expect_err("missing outside read");
@@ -873,7 +873,7 @@ async fn absolute_paths_read_inside_normally_and_outside_read_only() {
             .call(
                 methods::READ_WORKSPACE_FILE,
                 serde_json::json!({
-                    "chatId": "chat-absolute",
+                    "chatId": "thread-absolute",
                     "path": outside.to_string_lossy(),
                 }),
             )
@@ -893,7 +893,7 @@ async fn absolute_paths_read_inside_normally_and_outside_read_only() {
         .call(
             methods::READ_WORKSPACE_IMAGE,
             serde_json::json!({
-                "chatId": "chat-absolute",
+                "chatId": "thread-absolute",
                 "path": png_abs,
                 "expectedCheckoutId": "",
                 "offset": 0,
@@ -909,7 +909,7 @@ async fn absolute_paths_read_inside_normally_and_outside_read_only() {
             .call(
                 methods::WRITE_WORKSPACE_FILE,
                 serde_json::json!({
-                    "chatId": "chat-absolute",
+                    "chatId": "thread-absolute",
                     "path": outside_abs,
                     "text": "nope\n",
                     "expectedCheckoutId": "anything",

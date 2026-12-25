@@ -2,7 +2,7 @@ import UIKit
 
 final class SessionViewController: UIViewController, UIGestureRecognizerDelegate {
     private let app: AppModel
-    let chatId: String
+    let threadId: String
     private let source: SessionSource
     private lazy var relay = FrameRelay { [weak self] in self?.applyFrame() }
     private lazy var engine = TranscriptView(text: TextEngine.shared, listener: relay)
@@ -24,10 +24,10 @@ final class SessionViewController: UIViewController, UIGestureRecognizerDelegate
     private let openedAt = CACurrentMediaTime()
     private var reportedOpen = false
 
-    init?(app: AppModel, chatId: String) {
-        guard let source = app.sessionSource(chatId) else { return nil }
+    init?(app: AppModel, threadId: String) {
+        guard let source = app.sessionSource(threadId) else { return nil }
         self.app = app
-        self.chatId = chatId
+        self.threadId = threadId
         self.source = source
         super.init(nibName: nil, bundle: nil)
         hidesBottomBarWhenPushed = true
@@ -48,9 +48,9 @@ final class SessionViewController: UIViewController, UIGestureRecognizerDelegate
         companionsItem = UIBarButtonItem(image: UIImage(systemName: "square.stack.3d.up"), primaryAction: UIAction { [weak self] _ in
             self?.showCompanions(section: nil)
         })
-        companionsItem.accessibilityLabel = "Agents, side chats and terminals"
+        companionsItem.accessibilityLabel = "Agents, side threads and terminals"
         companionsItem.accessibilityIdentifier = "session-companions"
-        companionsItem.menuRepresentation = UIAction(title: "Agents, Side Chats & Terminals", image: UIImage(systemName: "square.stack.3d.up")) { [weak self] _ in
+        companionsItem.menuRepresentation = UIAction(title: "Agents, Side Threads & Terminals", image: UIImage(systemName: "square.stack.3d.up")) { [weak self] _ in
             self?.showCompanions(section: nil)
         }
         let voiceBar = VoiceBarItem(app: app, host: self)
@@ -84,12 +84,12 @@ final class SessionViewController: UIViewController, UIGestureRecognizerDelegate
         }
         list.onSubagent = { [weak self] doc, title, running in
             guard let self else { return }
-            self.presentCompanion(SubagentViewController(app: self.app, parentId: self.chatId, docId: doc, title: title, running: running))
+            self.presentCompanion(SubagentViewController(app: self.app, parentId: self.threadId, docId: doc, title: title, running: running))
         }
-        list.onOpenChat = { [weak self] id in
-            guard let self, id != self.chatId else { return }
+        list.onOpenThread = { [weak self] id in
+            guard let self, id != self.threadId else { return }
             if self.mainShell != nil, let nav = self.navigationController {
-                guard let session = SessionViewController(app: self.app, chatId: id) else { return }
+                guard let session = SessionViewController(app: self.app, threadId: id) else { return }
                 nav.pushViewController(session, animated: true)
             } else {
                 self.router?.openSession(id)
@@ -133,7 +133,7 @@ final class SessionViewController: UIViewController, UIGestureRecognizerDelegate
             return .sent
         }
         composer.onStop = { [weak self] in self?.source.stop() }
-        composer.text = Drafts.load(chatId)
+        composer.text = Drafts.load(threadId)
         composer.mentionSearch = { [weak self] q in await self?.source.searchFiles(q) ?? [] }
         composer.onHeightChange = { [weak self] in self?.view.setNeedsLayout() }
         questions.onSubmit = { [weak self] answers in
@@ -211,14 +211,14 @@ final class SessionViewController: UIViewController, UIGestureRecognizerDelegate
         source.onChange = { [weak self] in self?.render(animated: true) }
         source.attach(engine)
         render(animated: false)
-        app.markSeen(chatId)
-        Self.liveSessions[chatId] = WeakSession(self)
+        app.markSeen(threadId)
+        Self.liveSessions[threadId] = WeakSession(self)
         companionTokens = [
-            app.observeSession(chatId) { [weak self] in self?.scheduleCompanionSync() },
+            app.observeSession(threadId) { [weak self] in self?.scheduleCompanionSync() },
             app.observe { [weak self] in self?.scheduleCompanionSync() },
             app.observeWorkspace { [weak self] in self?.engine.workspaceChanged() },
-            app.terminals.observe { [weak self] chat in
-                guard let self, chat == self.chatId else { return }
+            app.terminals.observe { [weak self] thread in
+                guard let self, thread == self.threadId else { return }
                 self.scheduleCompanionSync()
             },
         ]
@@ -232,8 +232,8 @@ final class SessionViewController: UIViewController, UIGestureRecognizerDelegate
 
     nonisolated(unsafe) private static var liveSessions: [String: WeakSession] = [:]
 
-    static func live(_ chatId: String) -> SessionViewController? {
-        liveSessions[chatId]?.session
+    static func live(_ threadId: String) -> SessionViewController? {
+        liveSessions[threadId]?.session
     }
 
     func appendToComposer(_ text: String) {
@@ -242,7 +242,7 @@ final class SessionViewController: UIViewController, UIGestureRecognizerDelegate
         saveDraft()
     }
 
-    private var parentId: String? { app.row(chatId)?.parentChatId }
+    private var parentId: String? { app.row(threadId)?.parentThreadId }
 
     private var companionSyncScheduled = false
 
@@ -257,14 +257,14 @@ final class SessionViewController: UIViewController, UIGestureRecognizerDelegate
     }
 
     private func syncCompanions(animated: Bool = true) {
-        let agents = app.sessionSubagents(chatId)
-        let tabs = app.terminals.tabs(for: chatId)
-        let sides = parentId == nil ? app.sideChats(of: chatId).count : 0
+        let agents = app.sessionSubagents(threadId)
+        let tabs = app.terminals.tabs(for: threadId)
+        let sides = parentId == nil ? app.sideThreads(of: threadId).count : 0
         var state = CompanionStrip.State()
         state.agents = agents.count
         state.runningAgents = agents.filter { $0.state == .running }.count
         state.askingAgents = agents.filter { $0.asks && $0.state == .running }.count
-        state.sideChats = sides
+        state.sideThreads = sides
         state.terminals = tabs.count
         state.liveTerminals = tabs.filter(\.isLive).count
         let wasEmpty = strip.state.isEmpty
@@ -286,22 +286,22 @@ final class SessionViewController: UIViewController, UIGestureRecognizerDelegate
         if parentId != nil, navigationItem.subtitle == nil {
             let parent = parentId.flatMap { app.row($0)?.title } ?? ""
             navigationItem.titleView = nil
-            navigationItem.title = app.row(chatId)?.delegated == true ? "Subagent" : "Side chat"
+            navigationItem.title = app.row(threadId)?.delegated == true ? "Subagent" : "Side thread"
             navigationItem.subtitle = parent
         }
     }
 
     func presentCompanion(_ vc: UIViewController) {
         if !isCompanion, let split = splitViewController as? SplitRootController, !split.isCollapsed {
-            split.showCompanion(vc, for: chatId)
+            split.showCompanion(vc, for: threadId)
         } else {
             navigationController?.pushViewController(vc, animated: true)
         }
     }
 
-    func openSideChat(_ id: String) {
-        guard let vc = SessionViewController(app: app, chatId: id) else {
-            return Toast.show("Couldn't open the side chat", in: view.window)
+    func openSideThread(_ id: String) {
+        guard let vc = SessionViewController(app: app, threadId: id) else {
+            return Toast.show("Couldn't open the side thread", in: view.window)
         }
         vc.isCompanion = true
         presentCompanion(vc)
@@ -309,10 +309,10 @@ final class SessionViewController: UIViewController, UIGestureRecognizerDelegate
 
     func showCompanions(section: CompanionsViewController.Section?) {
         if !isCompanion, let split = splitViewController as? SplitRootController, !split.isCollapsed {
-            split.toggleCompanions(for: chatId, section: section)
+            split.toggleCompanions(for: threadId, section: section)
             return
         }
-        let hub = CompanionsViewController(app: app, chatId: chatId, inSheet: true)
+        let hub = CompanionsViewController(app: app, threadId: threadId, inSheet: true)
         hub.initialSection = section
         let nav = UINavigationController(rootViewController: hub)
         nav.navigationBar.titleTextAttributes = [.font: Fonts.ui(.sansSemibold, 17), .foregroundColor: Palette.text]
@@ -329,22 +329,22 @@ final class SessionViewController: UIViewController, UIGestureRecognizerDelegate
             nav?.dismiss(animated: true)
             self?.navigationController?.pushViewController(vc, animated: true)
         }
-        hub.openSideChat = { [weak self, weak nav] id in
+        hub.openSideThread = { [weak self, weak nav] id in
             nav?.dismiss(animated: true)
-            self?.openSideChat(id)
+            self?.openSideThread(id)
         }
         present(nav, animated: true)
     }
 
     func openTerminal() {
-        let tabs = app.terminals.tabs(for: chatId)
-        presentCompanion(TerminalViewController(app: app, chatId: chatId, tab: tabs.first(where: \.isLive)))
+        let tabs = app.terminals.tabs(for: threadId)
+        presentCompanion(TerminalViewController(app: app, threadId: threadId, tab: tabs.first(where: \.isLive)))
     }
 
     override var keyCommands: [UIKeyCommand]? {
         [
             UIKeyCommand(title: "Terminal", action: #selector(terminalCommand), input: "j", modifierFlags: .command),
-            UIKeyCommand(title: "Agents, Side Chats & Terminals", action: #selector(companionsCommand), input: "0", modifierFlags: [.command, .alternate]),
+            UIKeyCommand(title: "Agents, Side Threads & Terminals", action: #selector(companionsCommand), input: "0", modifierFlags: [.command, .alternate]),
         ]
     }
 
@@ -460,13 +460,13 @@ final class SessionViewController: UIViewController, UIGestureRecognizerDelegate
         if args.contains("-companions") || args.contains("-companions-large") {
             showCompanions(section: nil)
         } else if args.contains("-terminal") {
-            let vc = TerminalViewController(app: app, chatId: chatId, tab: nil)
+            let vc = TerminalViewController(app: app, threadId: threadId, tab: nil)
             vc.script = args.contains("-terminal-demo") ? ["git log --oneline -5", "cargo test -p pacific-veil"] : []
             presentCompanion(vc)
-        } else if let tool = value("-subagent"), let row = app.sessionSubagents(chatId).first(where: { $0.id == tool || $0.docId?.hasSuffix(tool) == true }), let doc = row.docId {
-            presentCompanion(SubagentViewController(app: app, parentId: chatId, docId: doc, title: row.title, running: row.state == .running))
-        } else if let side = value("-side-chat") {
-            openSideChat(side)
+        } else if let tool = value("-subagent"), let row = app.sessionSubagents(threadId).first(where: { $0.id == tool || $0.docId?.hasSuffix(tool) == true }), let doc = row.docId {
+            presentCompanion(SubagentViewController(app: app, parentId: threadId, docId: doc, title: row.title, running: row.state == .running))
+        } else if let side = value("-side-thread") {
+            openSideThread(side)
         }
     }
     #endif
@@ -475,8 +475,8 @@ final class SessionViewController: UIViewController, UIGestureRecognizerDelegate
         super.viewDidAppear(animated)
         hasAppeared = true
         landed = true
-        app.openChatIds.insert(chatId)
-        if !isCompanion { (splitViewController as? SplitRootController)?.sessionDidAppear(chatId) }
+        app.openThreadIds.insert(threadId)
+        if !isCompanion { (splitViewController as? SplitRootController)?.sessionDidAppear(threadId) }
         list.settleEdgeEffect()
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-model-picker"), !Self.debugPickerShown, let picker = source.modelPicker() {
@@ -513,7 +513,7 @@ final class SessionViewController: UIViewController, UIGestureRecognizerDelegate
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        app.openChatIds.remove(chatId)
+        app.openThreadIds.remove(threadId)
         if relocating || navigationController?.viewControllers.contains(self) == true { return }
         if isMovingFromParent || navigationController == nil { teardown() }
     }
@@ -528,15 +528,15 @@ final class SessionViewController: UIViewController, UIGestureRecognizerDelegate
     private func teardown() {
         guard !tornDown else { return }
         tornDown = true
-        if Self.liveSessions[chatId]?.session === self { Self.liveSessions[chatId] = nil }
-        if app.freshSideChats.contains(chatId), source.isUnused, Drafts.load(chatId).isEmpty, app.row(chatId)?.preview == nil {
-            app.forgetFreshSideChat(chatId)
-            app.delete(chatId)
+        if Self.liveSessions[threadId]?.session === self { Self.liveSessions[threadId] = nil }
+        if app.freshSideThreads.contains(threadId), source.isUnused, Drafts.load(threadId).isEmpty, app.row(threadId)?.preview == nil {
+            app.forgetFreshSideThread(threadId)
+            app.delete(threadId)
         }
-        if mainShell != nil, !isCompanion { (splitViewController as? SplitRootController)?.sessionDidClose(chatId) }
+        if mainShell != nil, !isCompanion { (splitViewController as? SplitRootController)?.sessionDidClose(threadId) }
         source.detach()
         engine.close()
-        app.markSeen(chatId)
+        app.markSeen(threadId)
     }
 
     func prepareArrival() {
@@ -606,7 +606,7 @@ final class SessionViewController: UIViewController, UIGestureRecognizerDelegate
     private var stashed = false
 
     private func saveDraft() {
-        Drafts.save(chatId, stashed ? stashedDraft : composer.text)
+        Drafts.save(threadId, stashed ? stashedDraft : composer.text)
     }
 
     private var editPending = false
@@ -691,7 +691,7 @@ final class SessionViewController: UIViewController, UIGestureRecognizerDelegate
 
     private var cloudToken: AnyObject?
 
-    private var isCloud: Bool { app.row(chatId)?.isCloud == true }
+    private var isCloud: Bool { app.row(threadId)?.isCloud == true }
 
     private var cloudOutOfCredits: Bool { isCloud && app.cloud.outOfCredits }
 
@@ -702,7 +702,7 @@ final class SessionViewController: UIViewController, UIGestureRecognizerDelegate
         if cloud.outOfCredits {
             return .none
         }
-        if let error = cloud.sessionError(chat: chatId, device: app.row(chatId)?.deviceId) {
+        if let error = cloud.sessionError(thread: threadId, device: app.row(threadId)?.deviceId) {
             return .failed("Cloud machine: \(error) · Tap to retry")
         }
         return banner
@@ -790,20 +790,21 @@ final class SessionViewController: UIViewController, UIGestureRecognizerDelegate
     }
 
     private func sessionMenuItems(header: String?) -> [UIMenuElement] {
-        let pinned = app.session(chatId)?.pinned ?? false
+        let pinned = app.session(threadId)?.pinned ?? false
         let isSide = parentId != nil
         let companions: [UIMenuElement] = [
-            UIAction(title: "New Side Chat", image: UIImage(systemName: "bubble.left.and.text.bubble.right")) { [weak self] _ in
-                guard let self, let root = isSide ? self.parentId : self.chatId, let id = self.app.createSideChat(parentId: root) else { return }
-                self.openSideChat(id)
+            UIAction(title: "New Side Thread", image: UIImage(systemName: "bubble.left.and.text.bubble.right")) { [weak self] _ in
+                guard let self, let root = isSide ? self.parentId : self.threadId, let id = self.app.createSideThread(parentId: root) else { return }
+                self.openSideThread(id)
             },
-            UIAction(title: "Fork Into Side Chat", image: UIImage(systemName: "arrow.triangle.branch")) { [weak self] _ in self?.fork() },
+            UIAction(title: "Fork Into Side Thread", image: UIImage(systemName: "arrow.triangle.branch")) { [weak self] _ in self?.fork() },
             UIAction(title: "Terminal", image: UIImage(systemName: "apple.terminal")) { [weak self] _ in self?.openTerminal() },
         ]
+        let isSpace = app.row(threadId)?.isSpace == true
         let session: [UIMenuElement] = [
-            UIAction(title: pinned ? "Unpin" : "Pin", image: UIImage(systemName: pinned ? "pin.slash" : "pin")) { [weak self] _ in
+            UIAction(title: pinned ? "Unpin" : "Pin", image: UIImage(systemName: pinned ? "pin.slash" : "pin"), attributes: isSpace ? .hidden : []) { [weak self] _ in
                 guard let self else { return }
-                self.app.setPinned(self.chatId, !pinned)
+                self.app.setPinned(self.threadId, !pinned)
             },
             UIAction(title: "Copy Transcript", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
                 guard let self else { return }
@@ -811,12 +812,12 @@ final class SessionViewController: UIViewController, UIGestureRecognizerDelegate
             },
             UIAction(title: "Archive", image: UIImage(systemName: "archivebox")) { [weak self] _ in
                 guard let self else { return }
-                self.app.archive(self.chatId)
+                self.app.archive(self.threadId)
                 self.leave()
             },
             UIAction(title: "Delete", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
                 guard let self else { return }
-                self.confirmDelete(app: self.app, self.chatId) { self.leave() }
+                self.confirmDelete(app: self.app, self.threadId) { self.leave() }
             },
         ]
         guard let header else { return [UIMenu(options: .displayInline, children: companions)] + session }
@@ -830,9 +831,9 @@ final class SessionViewController: UIViewController, UIGestureRecognizerDelegate
         Toast.show("Forking…", in: view.window)
         Task { @MainActor in
             do {
-                let id = try await app.forkSideChat(sourceId: chatId)
+                let id = try await app.forkSideThread(sourceId: threadId)
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
-                openSideChat(id)
+                openSideThread(id)
             } catch {
                 Toast.show(CompanionsViewController.forkError(error), in: view.window)
             }
@@ -850,6 +851,10 @@ final class SessionViewController: UIViewController, UIGestureRecognizerDelegate
         }
         if let split = splitViewController as? SplitRootController, !split.isCollapsed {
             split.showDraft(prompt: nil, focus: false)
+        } else if let nav = navigationController, nav.viewControllers.count > 1 {
+            nav.popViewController(animated: true)
+        } else if let mainShell {
+            mainShell.showDraft(prompt: nil, focus: false)
         } else {
             navigationController?.popViewController(animated: true)
         }
@@ -860,11 +865,13 @@ extension UIViewController {
     func confirmDelete(app: AppModel?, _ id: String, then: @escaping () -> Void) {
         guard let app else { return }
         let row = app.row(id)
-        let title = row.map { $0.hasTitle ? $0.title : "New session" } ?? "This session"
+        let isSpace = row?.isSpace == true
+        let noun = isSpace ? "space" : "thread"
+        let title = row.map { $0.hasTitle ? $0.title : (isSpace ? "Space" : "New thread") } ?? "This \(noun)"
         let message = row?.isCloud == true
             ? "\u{201C}\(title)\u{201D} and its Cloud machine will be permanently deleted, with anything not pushed from it. This can\u{2019}t be undone."
             : "\u{201C}\(title)\u{201D} will be permanently deleted. This can\u{2019}t be undone."
-        let alert = UIAlertController(title: "Delete session?", message: message, preferredStyle: .alert)
+        let alert = UIAlertController(title: "Delete \(noun)?", message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
         alert.addAction(UIAlertAction(title: "Delete", style: .destructive) { _ in
             app.delete(id)
@@ -1043,14 +1050,14 @@ final class StatusPill: UIControl {
 enum Drafts {
     private static let key = "drafts"
 
-    static func load(_ chatId: String) -> String {
-        (UserDefaults.standard.dictionary(forKey: key) as? [String: String])?[chatId] ?? ""
+    static func load(_ threadId: String) -> String {
+        (UserDefaults.standard.dictionary(forKey: key) as? [String: String])?[threadId] ?? ""
     }
 
-    static func save(_ chatId: String, _ text: String) {
+    static func save(_ threadId: String, _ text: String) {
         var all = (UserDefaults.standard.dictionary(forKey: key) as? [String: String]) ?? [:]
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        all[chatId] = trimmed.isEmpty ? nil : text
+        all[threadId] = trimmed.isEmpty ? nil : text
         UserDefaults.standard.set(all, forKey: key)
     }
 }

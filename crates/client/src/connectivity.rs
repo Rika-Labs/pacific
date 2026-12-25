@@ -18,7 +18,7 @@ pub struct Connectivity {
     pub state: ConnectivityState,
     pub retry_at_ms: Option<i64>,
     pub last_failure: Option<String>,
-    pub degraded_chats: Vec<String>,
+    pub degraded_threads: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -34,7 +34,7 @@ pub(crate) struct RawConnectivity {
     pub registry_connected: bool,
     pub registry_retry_at_ms: Option<i64>,
     pub last_failure: Option<String>,
-    pub chat_rooms: Vec<(String, bool, Option<i64>)>,
+    pub thread_rooms: Vec<(String, bool, Option<i64>)>,
 }
 
 #[derive(Debug, Default)]
@@ -63,13 +63,13 @@ impl ConnectivityTracker {
         let mut degraded = BTreeSet::new();
         let mut live_keys: Vec<String> = vec!["os".into(), "registry".into()];
         let mut retry_at = raw.registry_retry_at_ms;
-        for (chat_id, connected, chat_retry) in &raw.chat_rooms {
-            let key = format!("chat:{chat_id}");
+        for (thread_id, connected, thread_retry) in &raw.thread_rooms {
+            let key = format!("chat:{thread_id}");
             if self.graced(&key, !connected, now) {
-                degraded.insert(chat_id.clone());
+                degraded.insert(thread_id.clone());
             }
             live_keys.push(key);
-            if let Some(at) = chat_retry
+            if let Some(at) = thread_retry
                 && retry_at.is_none_or(|current| *at < current)
             {
                 retry_at = Some(*at);
@@ -90,7 +90,7 @@ impl ConnectivityTracker {
                 .last_failure
                 .clone()
                 .filter(|_| state != ConnectivityState::Connected),
-            degraded_chats: degraded.into_iter().collect(),
+            degraded_threads: degraded.into_iter().collect(),
         }
     }
 }

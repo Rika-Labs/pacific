@@ -22,7 +22,7 @@ local Terminal = ui.component(function(props: { who: Who, key: string, on_termin
 	local bridge = ui.use_state("")
 	local failed = ui.use_state("")
 	ui.after(0, function()
-		api.start({ chat = `acp-sign-in:{w.id}`, device = w.device }):after(function(r: any)
+		api.start({ thread = `acp-sign-in:{w.id}`, device = w.device }):after(function(r: any)
 			bridge:set(r.command)
 			api.claimed(r.claim):after(function(terminal: string)
 				props.on_terminal(terminal)

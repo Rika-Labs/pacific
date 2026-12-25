@@ -16,7 +16,7 @@ use pacific_proto::{
 };
 use pacific_sync::DocsStore;
 
-const CHAT: &str = "chat-restart";
+const THREAD: &str = "thread-restart";
 
 type RequestLog = Arc<Mutex<Vec<RunRequest>>>;
 
@@ -133,7 +133,7 @@ fn assemble(dir: &std::path::Path, harness: RecordingHarness) -> EngineCore {
 fn queue_run(core: &EngineCore, prompt: &str, cwd: &str, message_id: &str) {
     core.doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Run {
                 request: run_request(prompt, cwd),
                 message_id: message_id.into(),
@@ -165,7 +165,7 @@ where
 
 fn entries_now(core: &EngineCore) -> Vec<SessionMessageEntry> {
     core.doc_host
-        .open(CHAT)
+        .open(THREAD)
         .ok()
         .and_then(|h| h.doc().read_entries().ok())
         .unwrap_or_default()
@@ -179,13 +179,13 @@ fn complete_assistant_count(core: &EngineCore) -> usize {
 }
 
 fn stored_harness_session(core: &EngineCore) -> Option<(String, Option<String>)> {
-    let chat = core
+    let thread = core
         .workspace
-        .chat(CHAT)
-        .expect("read chat row")
-        .expect("chat row exists");
-    chat.harness_session_id
-        .map(|id| (id, chat.harness_session_cwd))
+        .thread(THREAD)
+        .expect("read thread row")
+        .expect("thread row exists");
+    thread.harness_session_id
+        .map(|id| (id, thread.harness_session_cwd))
 }
 
 fn pre_title(core: &EngineCore) {
@@ -193,11 +193,11 @@ fn pre_title(core: &EngineCore) {
         .create_space("space-restart", &core.device_id, "/tmp", None, false)
         .expect("create space row");
     core.workspace
-        .create_chat(CHAT, Some("space-restart"), None, None, None)
-        .expect("create chat row");
+        .create_thread(THREAD, Some("space-restart"), None, None, None)
+        .expect("create thread row");
     core.workspace
-        .rename_chat(CHAT, "Pre-titled")
-        .expect("rename chat");
+        .rename_thread(THREAD, "Pre-titled")
+        .expect("rename thread");
 }
 
 async fn run_one_turn_and_shutdown(dir: &std::path::Path, requests: &RequestLog, session: &str) {
@@ -226,7 +226,7 @@ async fn run_one_turn_and_shutdown(dir: &std::path::Path, requests: &RequestLog,
 }
 
 #[tokio::test]
-async fn restart_roundtrip_restores_chats_transcript_and_resume() {
+async fn restart_roundtrip_restores_threads_transcript_and_resume() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("data");
     let requests: RequestLog = Arc::new(Mutex::new(Vec::new()));
@@ -235,7 +235,7 @@ async fn restart_roundtrip_restores_chats_transcript_and_resume() {
     assert_eq!(
         requests.lock().unwrap()[0].resume,
         None,
-        "a chat's first run must start a fresh harness session"
+        "a thread's first run must start a fresh harness session"
     );
 
     let core = assemble(
@@ -247,11 +247,11 @@ async fn restart_roundtrip_restores_chats_transcript_and_resume() {
         },
     );
 
-    let chats = core.workspace.read_chats().expect("read chats");
-    assert_eq!(chats.len(), 1, "chat row survives restart: {chats:#?}");
-    assert_eq!(chats[0].id, CHAT);
-    assert_eq!(chats[0].cwd.as_deref(), Some("/tmp"));
-    assert!(chats[0].last_message_preview.is_some());
+    let threads = core.workspace.read_threads().expect("read threads");
+    assert_eq!(threads.len(), 1, "thread row survives restart: {threads:#?}");
+    assert_eq!(threads[0].id, THREAD);
+    assert_eq!(threads[0].cwd.as_deref(), Some("/tmp"));
+    assert!(threads[0].last_message_preview.is_some());
     assert_eq!(
         stored_harness_session(&core),
         Some(("hs-restart-1".into(), Some("/tmp".into())))
@@ -303,7 +303,7 @@ async fn kill_crash_recovers_resume_from_journal_and_stamps_aborted() {
 
     {
         let store = DocsStore::open(dir.join("orgs/dev-org/dev-user")).unwrap();
-        let doc = SessionDoc::init(CHAT).unwrap();
+        let doc = SessionDoc::init(THREAD).unwrap();
         doc.push_message(&SessionMessageEntry {
             id: "msg-user-1".into(),
             role: MessageRole::User,
@@ -316,6 +316,7 @@ async fn kill_crash_recovers_resume_from_journal_and_stamps_aborted() {
             status: Some(MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         })
         .unwrap();
         doc.push_message(&SessionMessageEntry {
@@ -330,16 +331,17 @@ async fn kill_crash_recovers_resume_from_journal_and_stamps_aborted() {
             status: Some(MessageStatus::Streaming),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         })
         .unwrap();
         store
-            .save_snapshot(CHAT, &doc.export_snapshot().unwrap())
+            .save_snapshot(THREAD, &doc.export_snapshot().unwrap())
             .unwrap();
 
         let journal = RunJournal::open(dir.join("orgs/dev-org/dev-user/journals")).unwrap();
         journal
             .append(
-                CHAT,
+                THREAD,
                 &AgentEvent::SessionStarted {
                     harness: HarnessId::Mock,
                     model: "mock-1".into(),
@@ -352,7 +354,7 @@ async fn kill_crash_recovers_resume_from_journal_and_stamps_aborted() {
             .unwrap();
         journal
             .append(
-                CHAT,
+                THREAD,
                 &AgentEvent::TextDelta {
                     text: "partial…".into(),
                 },
@@ -376,7 +378,7 @@ async fn kill_crash_recovers_resume_from_journal_and_stamps_aborted() {
     assert_eq!(entries[1].status, Some(MessageStatus::Aborted));
     let journal = RunJournal::open(dir.join("orgs/dev-org/dev-user/journals")).unwrap();
     assert!(matches!(
-        journal.last_event(CHAT).unwrap(),
+        journal.last_event(THREAD).unwrap(),
         Some((_, AgentEvent::Done { .. }))
     ));
 
@@ -398,7 +400,7 @@ async fn kill_crash_recovers_resume_from_journal_and_stamps_aborted() {
 struct PersistentHarness {
     runs_started: Arc<Mutex<usize>>,
     id: HarnessId,
-    side_chats_only: Arc<Mutex<Vec<bool>>>,
+    side_threads_only: Arc<Mutex<Vec<bool>>>,
     code_mode: Arc<Mutex<Vec<bool>>>,
 }
 
@@ -428,11 +430,11 @@ impl Harness for PersistentHarness {
         controls: RunControls,
     ) -> Result<BoxStream<'static, Result<AgentEvent, HarnessError>>, HarnessError> {
         *self.runs_started.lock().unwrap() += 1;
-        self.side_chats_only.lock().unwrap().push(
+        self.side_threads_only.lock().unwrap().push(
             request
                 .mcp
                 .as_ref()
-                .is_some_and(|mcp| mcp.side_chats_only()),
+                .is_some_and(|mcp| mcp.side_threads_only()),
         );
         self.code_mode.lock().unwrap().push(request.code_mode);
         let (tx, rx) = tokio::sync::mpsc::channel::<Result<AgentEvent, HarnessError>>(32);
@@ -501,7 +503,7 @@ async fn persistent_session_serves_multiple_turns_on_one_child() {
     registry.register(Arc::new(PersistentHarness {
         runs_started: runs_started.clone(),
         id: HarnessId::Mock,
-        side_chats_only: Default::default(),
+        side_threads_only: Default::default(),
         code_mode: Default::default(),
     }));
     let core = EngineCore::assemble(&dir, Arc::new(registry), HarnessId::Mock, None)
@@ -545,12 +547,12 @@ impl pacific_engine::registry::RunEnvironment for SwitchableCredential {
     async fn prepare(
         &self,
         _harness: HarnessId,
-        _chat_id: Option<&str>,
+        _thread_id: Option<&str>,
         _request: &mut RunRequest,
     ) -> Result<(), String> {
         Ok(())
     }
-    async fn credential(&self, _harness: HarnessId, _chat_id: Option<&str>) -> Option<String> {
+    async fn credential(&self, _harness: HarnessId, _thread_id: Option<&str>) -> Option<String> {
         Some(self.0.lock().unwrap().clone())
     }
 }
@@ -567,7 +569,7 @@ async fn a_switched_credential_replaces_the_parked_session() {
     registry.register(Arc::new(PersistentHarness {
         runs_started: runs_started.clone(),
         id: HarnessId::Mock,
-        side_chats_only: Default::default(),
+        side_threads_only: Default::default(),
         code_mode: Default::default(),
     }));
     registry.set_run_environment(Arc::new(SwitchableCredential(credential.clone())));
@@ -611,15 +613,15 @@ impl pacific_engine::registry::RunEnvironment for DecidedWhilePreparing {
     async fn prepare(
         &self,
         _harness: HarnessId,
-        chat_id: Option<&str>,
+        thread_id: Option<&str>,
         _request: &mut RunRequest,
     ) -> Result<(), String> {
-        if chat_id.is_some() {
+        if thread_id.is_some() {
             self.0.lock().unwrap().get_or_insert_with(|| "pinned:1".into());
         }
         Ok(())
     }
-    async fn credential(&self, _harness: HarnessId, _chat_id: Option<&str>) -> Option<String> {
+    async fn credential(&self, _harness: HarnessId, _thread_id: Option<&str>) -> Option<String> {
         self.0.lock().unwrap().clone()
     }
 }
@@ -635,7 +637,7 @@ async fn a_credential_decided_while_preparing_keeps_the_parked_session() {
     registry.register(Arc::new(PersistentHarness {
         runs_started: runs_started.clone(),
         id: HarnessId::Mock,
-        side_chats_only: Default::default(),
+        side_threads_only: Default::default(),
         code_mode: Default::default(),
     }));
     registry.set_run_environment(Arc::new(DecidedWhilePreparing(Arc::new(Mutex::new(None)))));
@@ -666,12 +668,12 @@ async fn switched_native_subagents_replace_the_parked_session() {
     std::fs::create_dir_all(&dir).unwrap();
 
     let runs_started = Arc::new(Mutex::new(0usize));
-    let side_chats_only = Arc::new(Mutex::new(Vec::new()));
+    let side_threads_only = Arc::new(Mutex::new(Vec::new()));
     let registry = Arc::new(HarnessRegistry::new());
     registry.register(Arc::new(PersistentHarness {
         runs_started: runs_started.clone(),
         id: HarnessId::ClaudeCode,
-        side_chats_only: side_chats_only.clone(),
+        side_threads_only: side_threads_only.clone(),
         code_mode: Default::default(),
     }));
     let core = EngineCore::assemble(&dir, registry.clone(), HarnessId::ClaudeCode, None)
@@ -707,23 +709,23 @@ async fn switched_native_subagents_replace_the_parked_session() {
         2,
         "a switched setting starts a new child"
     );
-    assert_eq!(*side_chats_only.lock().unwrap(), [false, true]);
+    assert_eq!(*side_threads_only.lock().unwrap(), [false, true]);
     core.shutdown().await;
 }
 
 #[tokio::test]
-async fn a_parked_side_chat_stays_warm_when_native_subagents_switch() {
+async fn a_parked_side_thread_stays_warm_when_native_subagents_switch() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("data");
     std::fs::create_dir_all(&dir).unwrap();
 
     let runs_started = Arc::new(Mutex::new(0usize));
-    let side_chats_only = Arc::new(Mutex::new(Vec::new()));
+    let side_threads_only = Arc::new(Mutex::new(Vec::new()));
     let registry = Arc::new(HarnessRegistry::new());
     registry.register(Arc::new(PersistentHarness {
         runs_started: runs_started.clone(),
         id: HarnessId::ClaudeCode,
-        side_chats_only: side_chats_only.clone(),
+        side_threads_only: side_threads_only.clone(),
         code_mode: Default::default(),
     }));
     let core = EngineCore::assemble(&dir, registry.clone(), HarnessId::ClaudeCode, None)
@@ -733,21 +735,21 @@ async fn a_parked_side_chat_stays_warm_when_native_subagents_switch() {
         .create_space("space-restart", &core.device_id, "/tmp", None, false)
         .expect("create space row");
     core.workspace
-        .create_chat("main", Some("space-restart"), None, None, None)
+        .create_thread("main", Some("space-restart"), None, None, None)
         .expect("create the parent row");
     core.workspace
-        .create_chat_with_parent(
-            CHAT,
+        .create_thread_with_parent(
+            THREAD,
             Some("space-restart"),
             None,
             None,
             None,
             Some("main".into()),
         )
-        .expect("create the side chat row");
+        .expect("create the side thread row");
     core.workspace
-        .rename_chat(CHAT, "Pre-titled")
-        .expect("rename chat");
+        .rename_thread(THREAD, "Pre-titled")
+        .expect("rename thread");
 
     queue_run(&core, "first", "/tmp", "msg-user-1");
     wait_for(
@@ -765,7 +767,7 @@ async fn a_parked_side_chat_stays_warm_when_native_subagents_switch() {
     )
     .await;
     assert_eq!(*runs_started.lock().unwrap(), 1, "the warm child serves it");
-    assert_eq!(*side_chats_only.lock().unwrap(), [false]);
+    assert_eq!(*side_threads_only.lock().unwrap(), [false]);
     core.shutdown().await;
 }
 
@@ -781,7 +783,7 @@ async fn switched_code_mode_replaces_the_parked_session() {
     registry.register(Arc::new(PersistentHarness {
         runs_started: runs_started.clone(),
         id: HarnessId::Codex,
-        side_chats_only: Default::default(),
+        side_threads_only: Default::default(),
         code_mode: code_mode.clone(),
     }));
     let core = EngineCore::assemble(&dir, registry.clone(), HarnessId::Codex, None)
@@ -827,7 +829,7 @@ fn seed_fresh_crash(dir: &std::path::Path) {
         .as_millis() as i64;
     {
         let store = DocsStore::open(dir.join("orgs/dev-org/dev-user")).unwrap();
-        let doc = SessionDoc::init(CHAT).unwrap();
+        let doc = SessionDoc::init(THREAD).unwrap();
         doc.push_message(&SessionMessageEntry {
             id: "msg-user-1".into(),
             role: MessageRole::User,
@@ -840,6 +842,7 @@ fn seed_fresh_crash(dir: &std::path::Path) {
             status: Some(MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         })
         .unwrap();
         doc.push_message(&SessionMessageEntry {
@@ -854,16 +857,17 @@ fn seed_fresh_crash(dir: &std::path::Path) {
             status: Some(MessageStatus::Streaming),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         })
         .unwrap();
         store
-            .save_snapshot(CHAT, &doc.export_snapshot().unwrap())
+            .save_snapshot(THREAD, &doc.export_snapshot().unwrap())
             .unwrap();
 
         let journal = RunJournal::open(dir.join("orgs/dev-org/dev-user/journals")).unwrap();
         journal
             .append(
-                CHAT,
+                THREAD,
                 &AgentEvent::SessionStarted {
                     harness: HarnessId::Mock,
                     model: "mock-1".into(),
@@ -876,7 +880,7 @@ fn seed_fresh_crash(dir: &std::path::Path) {
             .unwrap();
         journal
             .append(
-                CHAT,
+                THREAD,
                 &AgentEvent::TextDelta {
                     text: "partial…".into(),
                 },
@@ -1007,7 +1011,7 @@ async fn a_crash_before_the_reply_reached_disk_still_auto_resumes() {
         .as_millis() as i64;
     {
         let store = DocsStore::open(dir.join("orgs/dev-org/dev-user")).unwrap();
-        let doc = SessionDoc::init(CHAT).unwrap();
+        let doc = SessionDoc::init(THREAD).unwrap();
         doc.push_message(&SessionMessageEntry {
             id: "msg-user-1".into(),
             role: MessageRole::User,
@@ -1020,15 +1024,16 @@ async fn a_crash_before_the_reply_reached_disk_still_auto_resumes() {
             status: Some(MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         })
         .unwrap();
         store
-            .save_snapshot(CHAT, &doc.export_snapshot().unwrap())
+            .save_snapshot(THREAD, &doc.export_snapshot().unwrap())
             .unwrap();
         let journal = RunJournal::open(dir.join("orgs/dev-org/dev-user/journals")).unwrap();
         journal
             .append(
-                CHAT,
+                THREAD,
                 &AgentEvent::SessionStarted {
                     harness: HarnessId::Mock,
                     model: "mock-1".into(),
@@ -1092,7 +1097,7 @@ async fn a_crash_recovers_the_conversation_through_a_symlinked_folder() {
             .create_space("space-link", &core.device_id, link, None, false)
             .unwrap();
         core.workspace
-            .create_chat(CHAT, Some("space-link"), None, None, None)
+            .create_thread(THREAD, Some("space-link"), None, None, None)
             .unwrap();
         core.shutdown().await;
     }
@@ -1102,7 +1107,7 @@ async fn a_crash_recovers_the_conversation_through_a_symlinked_folder() {
         .as_millis() as i64;
     {
         let store = DocsStore::open(dir.join("orgs/dev-org/dev-user")).unwrap();
-        let doc = SessionDoc::init(CHAT).unwrap();
+        let doc = SessionDoc::init(THREAD).unwrap();
         doc.push_message(&SessionMessageEntry {
             id: "msg-user-1".into(),
             role: MessageRole::User,
@@ -1115,15 +1120,16 @@ async fn a_crash_recovers_the_conversation_through_a_symlinked_folder() {
             status: Some(MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         })
         .unwrap();
         store
-            .save_snapshot(CHAT, &doc.export_snapshot().unwrap())
+            .save_snapshot(THREAD, &doc.export_snapshot().unwrap())
             .unwrap();
         let journal = RunJournal::open(dir.join("orgs/dev-org/dev-user/journals")).unwrap();
         journal
             .append(
-                CHAT,
+                THREAD,
                 &AgentEvent::SessionStarted {
                     harness: HarnessId::Mock,
                     model: "mock-1".into(),
@@ -1162,7 +1168,7 @@ async fn a_crash_recovers_the_conversation_through_a_symlinked_folder() {
         .find(|r| r.prompt == "long task")
         .cloned()
         .unwrap();
-    assert_eq!(revived.cwd, link, "the chat's own folder");
+    assert_eq!(revived.cwd, link, "the thread's own folder");
     assert_eq!(
         revived.resume.as_deref(),
         Some("hs-crash"),
@@ -1335,7 +1341,7 @@ async fn real_claude_remembers_codeword_across_engine_restart() {
     pre_title(&core);
     core.doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Run {
                 request: real_request(
                     "Remember the codeword: PINEAPPLE. Reply with exactly: stored",
@@ -1352,7 +1358,7 @@ async fn real_claude_remembers_codeword_across_engine_restart() {
     .await;
     assert!(
         stored_harness_session(&core).is_some(),
-        "claude session id must be stored on the chat row"
+        "claude session id must be stored on the thread row"
     );
     core.shutdown().await;
     drop(core);
@@ -1360,7 +1366,7 @@ async fn real_claude_remembers_codeword_across_engine_restart() {
     let core = assemble_real();
     core.doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Run {
                 request: real_request(
                     "What was the codeword I told you earlier? Reply with just the codeword.",
@@ -1414,7 +1420,7 @@ async fn steer_after_restart_dispatches_new_turn_with_resume() {
     );
     core.doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Steer {
                 prompt: "actually, also add tests".into(),
                 message_id: Some("msg-user-2".into()),
@@ -1431,7 +1437,7 @@ async fn steer_after_restart_dispatches_new_turn_with_resume() {
         let log = requests.lock().unwrap();
         assert_eq!(log.len(), 2);
         assert_eq!(log[1].prompt, "actually, also add tests");
-        assert_eq!(log[1].cwd, "/tmp", "run config rebuilt from the chat row");
+        assert_eq!(log[1].cwd, "/tmp", "run config rebuilt from the thread row");
         assert_eq!(
             log[1].resume.as_deref(),
             Some("hs-steer"),

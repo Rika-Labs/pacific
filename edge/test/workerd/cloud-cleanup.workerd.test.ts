@@ -9,31 +9,31 @@ const later = (u: TestUser, method: "retryDeletes" | "sweepOrphans", ahead: numb
   runInDurableObject(account(u), async (instance) => {
     await (instance as unknown as Record<string, (now: number) => Promise<void>>)[method]!(Date.now() + ahead);
   });
-const gone = async (u: TestUser, chatId: string) =>
-  expect.poll(async () => (await sessions(u)).some((s) => s.chatId === chatId), { timeout: 15_000, interval: 100 }).toBe(false);
+const gone = async (u: TestUser, threadId: string) =>
+  expect.poll(async () => (await sessions(u)).some((s) => s.chatId === threadId), { timeout: 15_000, interval: 100 }).toBe(false);
 
 describe("Cloud machine cleanup", () => {
   it("a failed delete retries on its own until the machine is gone", async () => {
     const u = newUser();
-    const { chatId, sandboxId } = await readySession(u);
+    const { chatId: threadId, sandboxId } = await readySession(u);
     await boatControl("__fail", { sandboxId, op: "stop", status: 403, code: "api_key_action_forbidden", action: "sandbox.stop" });
-    await call("DELETE", `/cloud/${u.orgId}/sessions/${chatId}`, userBearer(u));
-    expect(await waitForSession(u, chatId, "error")).toMatchObject({ failedAction: "delete" });
+    await call("DELETE", `/cloud/${u.orgId}/sessions/${threadId}`, userBearer(u));
+    expect(await waitForSession(u, threadId, "error")).toMatchObject({ failedAction: "delete" });
     const retryAt = await runInDurableObject(account(u), async (instance) => {
-      const s = (instance as unknown as { sessions: Map<string, { deleteRetryAt?: number; deleteAttempts?: number }> }).sessions.get(chatId)!;
+      const s = (instance as unknown as { sessions: Map<string, { deleteRetryAt?: number; deleteAttempts?: number }> }).sessions.get(threadId)!;
       expect(s.deleteAttempts).toBe(1);
       return s.deleteRetryAt!;
     });
     expect(retryAt).toBeGreaterThan(Date.now());
 
     await later(u, "retryDeletes", 0);
-    expect(await waitForSession(u, chatId, "error")).toBeDefined();
+    expect(await waitForSession(u, threadId, "error")).toBeDefined();
     await later(u, "retryDeletes", 2 * 60_000);
-    await gone(u, chatId);
+    await gone(u, threadId);
     expect((await boatState()).calls.some((c) => c.sandboxId === sandboxId && c.method === "DELETE")).toBe(true);
   });
 
-  it("a machine whose chat is gone is deleted; one whose chat is live stays", async () => {
+  it("a machine whose thread is gone is deleted; one whose thread is live stays", async () => {
     const u = newUser();
     const orphan = await readySession(u);
     const kept = await readySession(u, undefined, { accountDeviceId: orphan.accountDeviceId, spaceId: orphan.spaceId });

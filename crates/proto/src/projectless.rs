@@ -2,8 +2,8 @@ use chrono::{DateTime, Utc};
 
 pub const SCRATCH_ROOT: &str = "~/.pacific/scratch";
 
-pub fn scratch_cwd(chat_id: &str, created_at: DateTime<Utc>) -> String {
-    let id: Vec<char> = chat_id
+pub fn scratch_cwd(thread_id: &str, created_at: DateTime<Utc>) -> String {
+    let id: Vec<char> = thread_id
         .chars()
         .filter(char::is_ascii_alphanumeric)
         .map(|c| c.to_ascii_lowercase())
