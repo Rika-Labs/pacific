@@ -61,7 +61,126 @@ fn optional_str_param<'a>(params: &'a Value, field: &str) -> Result<Option<&'a s
     }
 }
 
+/// Whether `path` is `root` or inside it, judged by name alone: both belong to another device, so
+/// this one can't resolve them. Any `..` is refused.
+fn names_path_within(root: &str, path: &str) -> bool {
+    let posix = root.starts_with('/');
+    if path.starts_with('/') != posix {
+        return false;
+    }
+    let parts = |raw: &str| -> Vec<String> {
+        raw.split(|c| c == '/' || (!posix && c == '\\'))
+            .filter(|part| !part.is_empty() && *part != ".")
+            .map(str::to_owned)
+            .collect()
+    };
+    let (root, path) = (parts(root), parts(path));
+    !root.is_empty() && !path.iter().any(|part| part == "..") && path.starts_with(&root)
+}
+
+fn device_of(thread: Option<&Thread>) -> Option<&str> {
+    thread.map(|c| c.device_id.trim()).filter(|s| !s.is_empty())
+}
+
+fn space_of(thread: Option<&Thread>) -> Option<&str> {
+    thread.and_then(|c| c.space_id.as_deref()).map(str::trim).filter(|s| !s.is_empty())
+}
+
 impl EngineRpc {
+    fn space_row(&self, space_id: &str) -> Result<Option<pacific_proto::Space>, RpcError> {
+        self.workspace.space(space_id).map_err(|e| refused(e.to_string()))
+    }
+
+    /// The device a new thread lands on when that isn't where both its parent and its creator are.
+    fn target_elsewhere(
+        &self,
+        parent_thread: Option<&Thread>,
+        caller_thread: Option<&Thread>,
+        req_space: Option<&str>,
+        req_device: Option<&str>,
+    ) -> Result<Option<String>, RpcError> {
+        let Some(home) = device_of(parent_thread).or(device_of(caller_thread)) else {
+            return Ok(None);
+        };
+        let target = match (req_device, req_space) {
+            (Some(device), _) => device.to_owned(),
+            (None, Some(space)) if space_of(parent_thread.or(caller_thread)) != Some(space) => {
+                self.space_row(space)?.map_or_else(|| home.to_owned(), |s| s.device_id)
+            }
+            _ => home.to_owned(),
+        };
+        let elsewhere = target != home || device_of(caller_thread).is_some_and(|d| d != target);
+        Ok(elsewhere.then_some(target))
+    }
+
+    /// Containment for a thread on another device. It takes a project of that device, or none, and
+    /// a folder inside it; the parent's own project and folder carry over only if the parent is there.
+    fn contain_elsewhere(
+        &self,
+        target: String,
+        parent_thread: Option<&Thread>,
+        req_space: Option<&str>,
+        req_cwd: Option<&str>,
+    ) -> Result<CreateChatContainment, RpcError> {
+        let parent_there = parent_thread.filter(|p| p.device_id.trim() == target);
+        let cloud = pacific_proto::is_cloud_device(&target, "");
+        if parent_there.is_none() {
+            if cloud {
+                return Err(refused(format!(
+                    "forbidden: '{target}' is another thread's Cloud machine; start the thread on Cloud to give it its own"
+                )));
+            }
+            let known = self.workspace.read_devices().map_err(|e| refused(e.to_string()))?;
+            if !known.iter().any(|d| d.id == target) {
+                return Err(refused(format!("forbidden: unknown deviceId '{target}'")));
+            }
+        }
+        let parent_space = space_of(parent_thread);
+        let mut space = None;
+        if let Some(id) = req_space.or(parent_space) {
+            let row = self.space_row(id)?;
+            let belongs = row.as_ref().is_some_and(|s| s.device_id == target)
+                || (cloud && parent_there.is_some() && parent_space == Some(id));
+            if belongs {
+                space = row;
+            } else if req_space.is_some() {
+                return Err(refused(format!(
+                    "forbidden: spaceId '{id}' is not a project on device '{target}'"
+                )));
+            }
+        }
+        let parent_cwd = parent_there
+            .and_then(|p| p.cwd.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let same_project = req_space.is_none() || req_space == parent_space;
+        let parent_cwd = parent_cwd.filter(|_| same_project);
+        let cwd = match req_cwd {
+            Some(cwd) => {
+                let inside = space
+                    .as_ref()
+                    .map(|s| s.path.trim())
+                    .into_iter()
+                    .chain(parent_cwd)
+                    .any(|root| names_path_within(root, cwd));
+                let projectless =
+                    space.is_none() && pacific_proto::projectless::is_projectless_cwd(Some(cwd));
+                if !inside && !projectless {
+                    return Err(refused(format!(
+                        "forbidden: cwd '{cwd}' is outside the thread's project on device '{target}'; name a project there that contains it"
+                    )));
+                }
+                Some(cwd.to_owned())
+            }
+            None => parent_cwd.map(str::to_owned),
+        };
+        Ok(CreateChatContainment {
+            space_id: space.map(|s| s.id),
+            device_id: Some(target),
+            cwd,
+        })
+    }
+
     pub(super) fn validate_agent_create_chat_containment(
         &self,
         agent_thread: &str,
@@ -83,14 +202,19 @@ impl EngineRpc {
             });
         }
 
-        let parent_space = parent_thread
-            .and_then(|c| c.space_id.as_deref())
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        let caller_space = caller_thread
-            .and_then(|c| c.space_id.as_deref())
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
+        if let Some(target) =
+            self.target_elsewhere(parent_thread, caller_thread, req_space, req_device)?
+        {
+            return self.contain_elsewhere(
+                target,
+                parent_thread.or(caller_thread),
+                req_space,
+                req_cwd,
+            );
+        }
+
+        let parent_space = space_of(parent_thread);
+        let caller_space = space_of(caller_thread);
 
         let eff_space = match (parent_space, caller_space, req_space) {
             (Some(ps), Some(cs), Some(rs)) => {
@@ -126,38 +250,13 @@ impl EngineRpc {
             (None, None, None) => None,
         };
 
-        let eff_device = if let Some(rd) = req_device {
-            let parent_dev = parent_thread
-                .map(|c| c.device_id.trim())
-                .filter(|s| !s.is_empty());
-            let caller_dev = caller_thread
-                .map(|c| c.device_id.trim())
-                .filter(|s| !s.is_empty());
-            match (parent_dev, caller_dev) {
-                (Some(pd), Some(cd)) => {
-                    if rd != pd || rd != cd {
-                        return Err(refused(format!(
-                            "forbidden: deviceId '{rd}' does not match parent thread's device '{pd}'"
-                        )));
-                    }
-                }
-                (Some(pd), None) | (None, Some(pd)) => {
-                    if rd != pd {
-                        return Err(refused(format!(
-                            "forbidden: deviceId '{rd}' does not match parent thread's device '{pd}'"
-                        )));
-                    }
-                }
-                (None, None) => {
-                    return Err(refused(format!(
-                        "forbidden: unknown calling thread cannot specify deviceId '{rd}'"
-                    )));
-                }
-            }
-            Some(rd.to_owned())
-        } else {
-            None
-        };
+        if let Some(rd) = req_device
+            && device_of(parent_thread).or(device_of(caller_thread)).is_none()
+        {
+            return Err(refused(format!(
+                "forbidden: unknown calling thread cannot specify deviceId '{rd}'"
+            )));
+        }
 
         let eff_cwd = if let Some(raw_cwd) = req_cwd {
             let canon = std::fs::canonicalize(raw_cwd).map_err(|e| {
@@ -207,7 +306,7 @@ impl EngineRpc {
 
         Ok(CreateChatContainment {
             space_id: eff_space,
-            device_id: eff_device,
+            device_id: req_device.map(str::to_owned),
             cwd: eff_cwd,
         })
     }
@@ -568,6 +667,7 @@ impl EngineRpc {
 
 #[cfg(test)]
 mod tests {
+    use super::names_path_within;
     use serde_json::{Value, json};
     use crate::registry::HarnessRegistry;
     use pacific_proto::{HarnessId, agent_messages};
@@ -601,6 +701,83 @@ mod tests {
 
     fn agent(thread: &str) -> Caller {
         Caller::Agent { thread: Some(thread.into()) }
+    }
+
+    #[test]
+    fn paths_on_another_device_are_compared_by_name() {
+        assert!(names_path_within("/w/app", "/w/app"));
+        assert!(names_path_within("/w/app/", "/w/app/src"));
+        assert!(names_path_within(r"C:\w\app", r"C:\w\app\src"));
+        assert!(!names_path_within("/w/app", "/w/app-two"));
+        assert!(!names_path_within("/w/app", "/w/app/../other"));
+        assert!(!names_path_within("/w/app", r"/w/app\src"));
+        assert!(!names_path_within("/w/app", "w/app"));
+        assert!(!names_path_within("", "etc"));
+    }
+
+    #[tokio::test]
+    async fn an_agent_starts_a_child_on_another_device() {
+        let (_temp, core) = core().await;
+        thread(&core, "lead", "Lead", "workspace-write", "supervised").await;
+        let own = core.workspace.read_devices().unwrap().remove(0);
+        core.workspace.upsert_device_row(&pacific_proto::Device {
+            id: "studio".into(),
+            name: "Studio".into(),
+            ..own
+        });
+        core.workspace.create_space("far", "studio", "/work/app", None, false).unwrap();
+        core.workspace.create_space("near", &core.device_id, "/work/near", None, false).unwrap();
+        let rpc = core.rpc_service();
+        let create = |by: &str, id: &str, extra: Value| {
+            let mut op = json!({"op":"createChat", "chatId":id, "parentChatId":by,
+                "config":{"harness":"codex","sandbox":"danger-full-access","access":"full-access"}});
+            op.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            with_caller(agent(by), rpc.handle(methods::MUTATE, op))
+        };
+        let row = |id: &str| core.workspace.thread(id).unwrap().unwrap();
+
+        create("lead", "in-project", json!({"deviceId":"studio", "spaceId":"far"})).await.unwrap();
+        let child = row("in-project");
+        assert_eq!(child.device_id, "studio");
+        assert_eq!(child.space_id.as_deref(), Some("far"));
+        assert_eq!(child.cwd.as_deref(), Some("/work/app"));
+        assert_eq!(child.parent_thread_id.as_deref(), Some("lead"));
+        let config = child.config.unwrap();
+        assert_eq!(config.sandbox, pacific_proto::SandboxLevel::WorkspaceWrite);
+        assert_eq!(config.access, pacific_proto::AccessMode::Supervised);
+
+        create("lead", "by-project", json!({"spaceId":"far", "cwd":"/work/app/src"})).await.unwrap();
+        assert_eq!(row("by-project").device_id, "studio");
+        assert_eq!(row("by-project").cwd.as_deref(), Some("/work/app/src"));
+
+        create("lead", "no-project", json!({"deviceId":"studio"})).await.unwrap();
+        assert_eq!(row("no-project").device_id, "studio");
+        assert_eq!(row("no-project").space_id, None);
+        assert!(pacific_proto::projectless::is_projectless_cwd(row("no-project").cwd.as_deref()));
+
+        // A child over there works in its own project, and can start one back here.
+        create("in-project", "beside", json!({})).await.unwrap();
+        assert_eq!(row("beside").device_id, "studio");
+        create("in-project", "back", json!({"deviceId":core.device_id})).await.unwrap();
+        assert_eq!(row("back").device_id, core.device_id);
+        assert_eq!(row("back").space_id, None);
+
+        // The lead starts one under its child: the child's device and folder carry over.
+        create("lead", "under", json!({"parentChatId":"by-project"})).await.unwrap();
+        assert_eq!(row("under").device_id, "studio");
+        assert_eq!(row("under").cwd.as_deref(), Some("/work/app/src"));
+
+        for (id, extra) in [
+            ("unknown-device", json!({"deviceId":"nowhere"})),
+            ("cloud-machine", json!({"deviceId":"cloud-s-someone"})),
+            ("wrong-project", json!({"deviceId":"studio", "spaceId":"near"})),
+            ("outside", json!({"deviceId":"studio", "spaceId":"far", "cwd":"/etc"})),
+            ("climbs-out", json!({"deviceId":"studio", "spaceId":"far", "cwd":"/work/app/../x"})),
+            ("no-project-folder", json!({"deviceId":"studio", "cwd":"/etc"})),
+        ] {
+            assert!(create("lead", id, extra).await.is_err(), "{id} should be refused");
+            assert!(core.workspace.thread(id).unwrap().is_none());
+        }
     }
 
     #[tokio::test]

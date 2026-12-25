@@ -539,7 +539,7 @@ async fn threads_run_on_cloud_get_their_own_session_machines() {
             op["deviceId"] = serde_json::json!(device);
         }
         pacific_rpc::with_caller(
-            pacific_rpc::Caller::Agent { thread: None },
+            pacific_rpc::Caller::Agent { thread: Some("thread-1".into()) },
             rpc.handle(methods::MUTATE, op),
         )
     };
@@ -590,7 +590,7 @@ async fn threads_run_on_cloud_get_their_own_session_machines() {
     .unwrap();
     assert_eq!(session_bodies("thread-isolated")[0]["reach"], "isolated");
     pacific_rpc::with_caller(
-        pacific_rpc::Caller::Agent { thread: None },
+        pacific_rpc::Caller::Agent { thread: Some("side-here".into()) },
         rpc.handle(
             methods::MUTATE,
             serde_json::json!({

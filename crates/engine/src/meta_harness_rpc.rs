@@ -5844,7 +5844,7 @@ mod tests {
             .await;
         assert!(etc_cwd.is_err(), "expected cwd=/etc createChat to be refused");
 
-        // Mismatched deviceId refused.
+        // A project named with a device it isn't on is refused.
         let bad_dev = svc
             .handle(
                 methods::MUTATE,
@@ -5858,7 +5858,7 @@ mod tests {
                 }),
             )
             .await;
-        assert!(bad_dev.is_err(), "expected mismatched deviceId createChat to be refused");
+        assert!(bad_dev.is_err(), "expected a project on another device to be refused");
 
         // Omitted spaceId defaults to parent's space-a and valid sub-cwd is allowed.
         svc.handle(
