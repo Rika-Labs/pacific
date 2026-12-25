@@ -289,6 +289,13 @@ async fn prepare_checkout_with(
                 .as_deref()
                 .is_some_and(|baked| head_sha.as_deref() == Some(baked));
             if let Some(data_dir) = data_dir {
+                apply_boot_handoff_if_needed(
+                    session,
+                    path,
+                    data_dir,
+                    snapshot_notify.as_ref().map(|(id, t)| (*id, t.clone())),
+                )
+                .await;
                 if !sha_matches {
                     let setup_outcome = crate::cloud_hooks::run_setup(
                         path,
@@ -329,6 +336,7 @@ async fn prepare_checkout_with(
             record_setup("update", format!("Updated Pacific to {version}"));
         }
         if let Some(data_dir) = data_dir {
+            apply_boot_handoff_if_needed(session, path, data_dir, snapshot_notify).await;
             let _ = crate::cloud_hooks::run_resume(
                 path,
                 data_dir,
@@ -452,6 +460,13 @@ async fn prepare_checkout_with(
     }
     tracing::info!(repo, path = %path.display(), branch, "runner: session checkout ready");
     if let Some(data_dir) = data_dir {
+        apply_boot_handoff_if_needed(
+            session,
+            path,
+            data_dir,
+            snapshot_notify.as_ref().map(|(id, t)| (*id, t.clone())),
+        )
+        .await;
         let setup_outcome = crate::cloud_hooks::run_setup(
             path,
             data_dir,
@@ -485,6 +500,106 @@ async fn prepare_checkout_with(
         .await;
     }
     Ok(())
+}
+
+async fn apply_boot_handoff_if_needed(
+    session: &CloudSession,
+    path: &Path,
+    data_dir: &Path,
+    snapshot_notify: Option<(&RunnerIdentity, Arc<dyn pacific_rpc::TokenSource>)>,
+) {
+    let Some(handoff_epoch) = session.handoff_epoch else {
+        return;
+    };
+    let Some((identity, tokens)) = snapshot_notify else {
+        return;
+    };
+    if crate::rpc::handoff_rpc::read_handoff_applied_marker(
+        data_dir,
+        &session.chat_id,
+        handoff_epoch,
+    )
+    .is_some()
+    {
+        return;
+    }
+    let cloud =
+        crate::cloud_client::CloudClient::new(identity.edge_url(), &session.account, tokens.clone());
+    let step = begin_step(
+        pacific_proto::CLOUD_STAGE_HANDOFF,
+        "Applying workspace handoff".into(),
+        None,
+    );
+    match cloud
+        .get_handoff_bundle(&session.chat_id, handoff_epoch)
+        .await
+    {
+        Ok((bundle_bytes, header_sha)) => {
+            let roots = crate::rpc::handoff_rpc::default_native_session_roots(data_dir);
+            let target_dir = path.to_path_buf();
+            let worktrees_root = data_dir.join("worktrees");
+            let chat_id = session.chat_id.clone();
+            match tokio::task::spawn_blocking(move || {
+                crate::handoff::apply_handoff_bundle(
+                    &bundle_bytes,
+                    header_sha.as_deref(),
+                    &target_dir,
+                    &worktrees_root,
+                    &chat_id,
+                    &roots,
+                )
+            })
+            .await
+            {
+                Ok(Ok(applied)) => {
+                    crate::rpc::handoff_rpc::write_handoff_applied_marker(
+                        data_dir,
+                        &session.chat_id,
+                        handoff_epoch,
+                        &applied,
+                    );
+                    finish_step(step, "Applied workspace handoff".into(), None, true);
+                }
+                Ok(Err(err)) => {
+                    tracing::warn!(
+                        chat = %session.chat_id,
+                        epoch = handoff_epoch,
+                        error = %err,
+                        "runner: handoff bundle apply failed on boot"
+                    );
+                    finish_step(
+                        step,
+                        "Workspace handoff failed".into(),
+                        Some(err.to_string()),
+                        false,
+                    );
+                }
+                Err(err) => {
+                    tracing::warn!(error = %err, "runner: handoff apply task panicked");
+                    finish_step(
+                        step,
+                        "Workspace handoff failed".into(),
+                        Some(err.to_string()),
+                        false,
+                    );
+                }
+            }
+        }
+        Err(err) => {
+            tracing::warn!(
+                chat = %session.chat_id,
+                epoch = handoff_epoch,
+                error = %err,
+                "runner: could not fetch handoff bundle on boot"
+            );
+            finish_step(
+                step,
+                "Could not download workspace handoff".into(),
+                Some(err.to_string()),
+                false,
+            );
+        }
+    }
 }
 
 async fn pushed_session_branch(path: &Path, branch: &str) -> Option<String> {

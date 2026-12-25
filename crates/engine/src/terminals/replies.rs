@@ -2,6 +2,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::{Config, Term};
 use alacritty_terminal::vte::ansi::Processor;
 
@@ -47,7 +48,7 @@ impl HostReplies {
     pub fn new(cols: u16, rows: u16) -> Self {
         let answers = Answers::default();
         let config = Config {
-            scrolling_history: 0,
+            scrolling_history: 500,
             ..Config::default()
         };
         Self {
@@ -55,6 +56,35 @@ impl HostReplies {
             parser: Processor::new(),
             answers,
         }
+    }
+
+    pub fn read_screen(&self, max_lines: usize) -> Vec<String> {
+        let limit = if max_lines == 0 { 120 } else { max_lines.min(500) };
+        let grid = self.term.grid();
+        let cols = grid.columns();
+        let screen_lines = grid.screen_lines() as i32;
+        let history = grid.history_size() as i32;
+        let mut lines = Vec::with_capacity(limit.min((history + screen_lines).max(0) as usize));
+        for row in -history..screen_lines {
+            let line = Line(row);
+            let mut text = String::with_capacity(cols);
+            for col in 0..cols {
+                let cell = &grid[line][Column(col)];
+                if cell.flags.contains(alacritty_terminal::term::cell::Flags::WIDE_CHAR_SPACER) {
+                    continue;
+                }
+                text.push(cell.c);
+            }
+            let trimmed = text.trim_end();
+            lines.push(trimmed.to_owned());
+        }
+        while lines.last().is_some_and(String::is_empty) {
+            lines.pop();
+        }
+        if lines.len() > limit {
+            lines.drain(..lines.len() - limit);
+        }
+        lines
     }
 
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<u8> {
@@ -156,5 +186,15 @@ mod tests {
         host.resize(100, 30);
         assert_eq!(host.feed(b"\x1b[999;999H\x1b[6n"), b"\x1b[30;100R");
         assert_eq!(host.feed(b"\x1b[?2026h\x1b[1;1H\x1b[6n"), b"\x1b[1;1R");
+    }
+
+    #[test]
+    fn read_screen_captures_rendered_lines_and_scrollback_limit() {
+        let mut host = HostReplies::new(40, 4);
+        host.feed(b"line 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\n");
+        let all = host.read_screen(120);
+        assert_eq!(all, vec!["line 1", "line 2", "line 3", "line 4", "line 5"]);
+        let tail = host.read_screen(2);
+        assert_eq!(tail, vec!["line 4", "line 5"]);
     }
 }

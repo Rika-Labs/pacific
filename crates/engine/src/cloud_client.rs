@@ -4,7 +4,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde::de::DeserializeOwned;
 use pacific_proto::{
-    BillingLink, BillingStatus, CloudReach, CloudSession, CloudSessions, CloudStatus, CloudUsage,
+    BillingLink, BillingStatus, CloudDelegatePlacement, CloudHostPreviewResult, CloudReach,
+    CloudSession, CloudSessions, CloudSnapshotInfo, CloudSnapshots, CloudStatus, CloudUsage,
     GithubConnectProgress, GithubDeviceFlow, GithubRepo, HarnessId, VaultAccount,
     VaultAccountProfile, VaultProvider, VaultStatus,
 };
@@ -221,6 +222,19 @@ impl CloudClient {
         branch: Option<&str>,
         reach: Option<CloudReach>,
     ) -> Result<CloudSession, EngineError> {
+        self.create_session_with_placement(chat_id, space_id, repo, branch, reach, None)
+            .await
+    }
+
+    pub async fn create_session_with_placement(
+        &self,
+        chat_id: &str,
+        space_id: &str,
+        repo: &GithubRepo,
+        branch: Option<&str>,
+        reach: Option<CloudReach>,
+        placement: Option<CloudDelegatePlacement>,
+    ) -> Result<CloudSession, EngineError> {
         let mut body = serde_json::json!({
             "chatId": chat_id,
             "spaceId": space_id,
@@ -235,6 +249,10 @@ impl CloudClient {
         }
         if let Some(reach) = reach {
             body["reach"] = reach.as_str().into();
+        }
+        if let Some(placement) = placement {
+            body["placement"] = serde_json::to_value(placement)
+                .unwrap_or_else(|_| serde_json::Value::String("fresh".into()));
         }
         self.target()?
             .call::<CloudSession>(
@@ -371,6 +389,26 @@ impl CloudClient {
         config: Option<&pacific_proto::ChatConfig>,
         child_kind: Option<pacific_proto::ChildKind>,
     ) -> Result<CloudSession, EngineError> {
+        self.create_child_session_with_placement(
+            chat_id,
+            parent_chat_id,
+            branch,
+            config,
+            child_kind,
+            None,
+        )
+        .await
+    }
+
+    pub async fn create_child_session_with_placement(
+        &self,
+        chat_id: &str,
+        parent_chat_id: &str,
+        branch: Option<&str>,
+        config: Option<&pacific_proto::ChatConfig>,
+        child_kind: Option<pacific_proto::ChildKind>,
+        placement: Option<CloudDelegatePlacement>,
+    ) -> Result<CloudSession, EngineError> {
         require_id(chat_id, "chatId")?;
         require_id(parent_chat_id, "parentChatId")?;
         let mut body = serde_json::json!({ "chatId": chat_id, "parentChatId": parent_chat_id });
@@ -384,6 +422,10 @@ impl CloudClient {
         if let Some(child_kind) = child_kind {
             body["childKind"] = serde_json::Value::String(child_kind.as_str().to_owned());
         }
+        if let Some(placement) = placement {
+            body["placement"] = serde_json::to_value(placement)
+                .unwrap_or_else(|_| serde_json::Value::String("fresh".into()));
+        }
         self.target()?
             .call::<CloudSession>(
                 reqwest::Method::POST,
@@ -391,6 +433,245 @@ impl CloudClient {
                 &[],
                 Some(body),
                 "Start a Cloud session",
+            )
+            .await
+            .map_err(Failure::into_error)
+    }
+
+    pub async fn put_handoff_bundle(
+        &self,
+        chat_id: &str,
+        epoch: u64,
+        bytes: Vec<u8>,
+        sha256_hex: &str,
+    ) -> Result<(), EngineError> {
+        require_id(chat_id, "chatId")?;
+        let epoch_s = epoch.to_string();
+        let target = self.target()?;
+        let url = target.url(&["handoff", chat_id, &epoch_s], &[])?;
+        let token = target.token.token().await.map_err(token_error).map_err(Failure::into_error)?;
+        let response = target
+            .http
+            .put(url)
+            .bearer_auth(token)
+            .header(CLOUD_STATES_HEADER, CLOUD_STATES_UNDERSTOOD)
+            .header("content-type", "application/octet-stream")
+            .header("x-pacific-sha256", sha256_hex)
+            .body(bytes)
+            .send()
+            .await
+            .map_err(|e| {
+                EngineError::Other(format!(
+                    "Upload handoff bundle failed: {}",
+                    describe_http_error(e)
+                ))
+            })?;
+        let status = response.status().as_u16();
+        let body = response.bytes().await.unwrap_or_default();
+        if !(200..300).contains(&status) {
+            return Err(edge_error(status, &body, "Upload handoff bundle"));
+        }
+        Ok(())
+    }
+
+    pub async fn get_handoff_bundle(
+        &self,
+        chat_id: &str,
+        epoch: u64,
+    ) -> Result<(Vec<u8>, Option<String>), EngineError> {
+        require_id(chat_id, "chatId")?;
+        let epoch_s = epoch.to_string();
+        let target = self.target()?;
+        let url = target.url(&["handoff", chat_id, &epoch_s], &[])?;
+        let token = target.token.token().await.map_err(token_error).map_err(Failure::into_error)?;
+        let response = target
+            .http
+            .get(url)
+            .bearer_auth(token)
+            .header(CLOUD_STATES_HEADER, CLOUD_STATES_UNDERSTOOD)
+            .send()
+            .await
+            .map_err(|e| {
+                EngineError::Other(format!(
+                    "Download handoff bundle failed: {}",
+                    describe_http_error(e)
+                ))
+            })?;
+        let status = response.status().as_u16();
+        let sha_header = response
+            .headers()
+            .get("x-pacific-sha256")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        let body = response.bytes().await.map_err(|e| {
+            EngineError::Other(format!(
+                "Download handoff bundle: reply cut off: {}",
+                describe_http_error(e)
+            ))
+        })?;
+        if !(200..300).contains(&status) {
+            return Err(edge_error(status, &body, "Download handoff bundle"));
+        }
+        Ok((body.to_vec(), sha_header))
+    }
+
+    pub async fn delete_handoff_bundle(
+        &self,
+        chat_id: &str,
+        epoch: u64,
+    ) -> Result<(), EngineError> {
+        require_id(chat_id, "chatId")?;
+        let epoch_s = epoch.to_string();
+        match self
+            .target()?
+            .call_raw(
+                reqwest::Method::DELETE,
+                &["handoff", chat_id, &epoch_s],
+                &[],
+                None,
+                "Delete handoff bundle",
+            )
+            .await
+        {
+            Ok(_) | Err(Failure::Missing(..)) => Ok(()),
+            Err(Failure::Error(err)) => Err(err),
+        }
+    }
+
+    pub async fn move_chat_host(
+        &self,
+        body: serde_json::Value,
+    ) -> Result<serde_json::Value, EngineError> {
+        self.target()?
+            .call::<serde_json::Value>(
+                reqwest::Method::POST,
+                &["registry", "move-host"],
+                &[],
+                Some(body),
+                "Move chat host",
+            )
+            .await
+            .map_err(Failure::into_error)
+    }
+
+    pub async fn attach_cloud_session(
+        &self,
+        chat_id: &str,
+        body: serde_json::Value,
+    ) -> Result<AttachCloudSessionResult, EngineError> {
+        require_id(chat_id, "chatId")?;
+        self.target()?
+            .call::<AttachCloudSessionResult>(
+                reqwest::Method::POST,
+                &["cloud", "sessions", chat_id, "attach"],
+                &[],
+                Some(body),
+                "Attach Cloud session",
+            )
+            .await
+            .map_err(Failure::into_error)
+    }
+
+    pub async fn detach_cloud_session(
+        &self,
+        chat_id: &str,
+        force: bool,
+    ) -> Result<serde_json::Value, EngineError> {
+        require_id(chat_id, "chatId")?;
+        self.target()?
+            .call::<serde_json::Value>(
+                reqwest::Method::POST,
+                &["cloud", "sessions", chat_id, "detach"],
+                &[],
+                Some(serde_json::json!({ "force": force })),
+                "Detach Cloud session",
+            )
+            .await
+            .map_err(Failure::into_error)
+    }
+
+    pub async fn keep_awake(
+        &self,
+        chat_id: &str,
+        hours: f64,
+    ) -> Result<CloudSession, EngineError> {
+        require_id(chat_id, "chatId")?;
+        self.target()?
+            .call::<CloudSession>(
+                reqwest::Method::POST,
+                &["cloud", "sessions", chat_id, "keep-awake"],
+                &[],
+                Some(serde_json::json!({ "hours": hours })),
+                "Keep Cloud session awake",
+            )
+            .await
+            .map_err(Failure::into_error)
+    }
+
+    pub async fn host_preview_port(
+        &self,
+        chat_id: &str,
+        port: u16,
+        title: Option<&str>,
+    ) -> Result<CloudHostPreviewResult, EngineError> {
+        require_id(chat_id, "chatId")?;
+        let mut body = serde_json::json!({ "port": port });
+        if let Some(title) = title.filter(|t| !t.trim().is_empty()) {
+            body["title"] = serde_json::Value::String(title.to_owned());
+        }
+        self.target()?
+            .call::<CloudHostPreviewResult>(
+                reqwest::Method::POST,
+                &["cloud", "sessions", chat_id, "host-port"],
+                &[],
+                Some(body),
+                "Host Cloud preview port",
+            )
+            .await
+            .map_err(Failure::into_error)
+    }
+
+    pub async fn list_snapshots(&self) -> Result<CloudSnapshots, EngineError> {
+        let Some(target) = self.target.as_deref() else {
+            return Ok(CloudSnapshots::default());
+        };
+        match target
+            .call::<CloudSnapshots>(
+                reqwest::Method::GET,
+                &["cloud", "snapshots"],
+                &[],
+                None,
+                "Cloud project snapshots",
+            )
+            .await
+        {
+            Ok(snaps) => Ok(CloudSnapshots {
+                available: true,
+                ..snaps
+            }),
+            Err(Failure::Missing(..)) => Ok(CloudSnapshots::default()),
+            Err(Failure::Error(error)) => Err(error),
+        }
+    }
+
+    pub async fn rebuild_snapshot(
+        &self,
+        repo: &str,
+        base_branch: Option<&str>,
+        force: bool,
+    ) -> Result<CloudSnapshotInfo, EngineError> {
+        let mut body = serde_json::json!({ "repo": repo, "force": force });
+        if let Some(branch) = base_branch.filter(|b| !b.trim().is_empty()) {
+            body["branch"] = serde_json::Value::String(branch.to_owned());
+        }
+        let path = if force { "rebuild" } else { "notify" };
+        self.target()?
+            .call::<CloudSnapshotInfo>(
+                reqwest::Method::POST,
+                &["cloud", "snapshots", path],
+                &[],
+                Some(body),
+                "Rebuild Cloud project snapshot",
             )
             .await
             .map_err(Failure::into_error)
@@ -920,6 +1201,9 @@ pub(crate) fn handles(method: &str) -> bool {
             | methods::CLOUD_SESSION_SLEEP
             | methods::CLOUD_SESSION_RETRY
             | methods::CLOUD_SESSION_DELETE
+            | methods::CLOUD_KEEP_AWAKE
+            | methods::CLOUD_SNAPSHOT_STATUS
+            | methods::CLOUD_REBUILD_SNAPSHOT
             | methods::VAULT_STATUS
             | methods::VAULT_CONNECT_CODEX
             | methods::VAULT_CONNECT_CLAUDE
@@ -950,6 +1234,40 @@ struct ReachParams {
 struct ChatReachParams {
     chat_id: String,
     reach: CloudReach,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachCloudSessionResult {
+    pub session: CloudSession,
+    #[serde(default)]
+    pub reused: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct KeepAwakeParams {
+    chat_id: String,
+    #[serde(default = "default_keep_awake_hours")]
+    hours: f64,
+}
+
+fn default_keep_awake_hours() -> f64 {
+    4.0
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RebuildSnapshotParams {
+    repo: String,
+    #[serde(default)]
+    branch: Option<String>,
+    #[serde(default = "default_true")]
+    force: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Deserialize)]
@@ -1122,6 +1440,22 @@ pub(crate) async fn dispatch(
         methods::CLOUD_SESSION_DELETE => {
             let p: ChatParams = params(raw)?;
             RpcReply::value(&cloud.delete_session(&p.chat_id).await.map_err(failed)?)
+        }
+        methods::CLOUD_KEEP_AWAKE => {
+            let p: KeepAwakeParams = params(raw)?;
+            RpcReply::value(&cloud.keep_awake(&p.chat_id, p.hours).await.map_err(failed)?)
+        }
+        methods::CLOUD_SNAPSHOT_STATUS => {
+            RpcReply::value(&cloud.list_snapshots().await.map_err(failed)?)
+        }
+        methods::CLOUD_REBUILD_SNAPSHOT => {
+            let p: RebuildSnapshotParams = params(raw)?;
+            RpcReply::value(
+                &cloud
+                    .rebuild_snapshot(&p.repo, p.branch.as_deref(), p.force)
+                    .await
+                    .map_err(failed)?,
+            )
         }
         methods::CLOUD_USAGE => {
             let p: UsageParams = params(raw)?;

@@ -207,6 +207,7 @@ fn catalog() -> Vec<ToolDef> {
                     "branch": { "type": "string", "description": "Branch label to record on the chat." },
                     "cwd": { "type": "string", "description": "Working directory override (an existing worktree path). Defaults to the project folder." },
                     "cloud": { "type": "boolean", "default": false, "description": "Run on a Cloud machine of its own (cloning the project's GitHub repository) instead of the project's device. From a Cloud chat, the child clones the same repository; without cloud it shares this machine, unless device or project names another of the person's devices." },
+                    "placement": { "type": "string", "enum": ["shared", "fresh"], "description": "When cloud is true: 'shared' reuses the parent Cloud VM ($0 extra compute, sees uncommitted files); 'fresh' provisions a dedicated Cloud VM." },
                     "prompt": { "type": "string", "description": "First message to send right away." },
                     "wait": { "type": "boolean", "default": false, "description": "With prompt: block until the first turn finishes and return the reply." },
                     "timeout_secs": { "type": "integer", "minimum": 1, "maximum": 3600, "default": 600 }
@@ -269,6 +270,26 @@ fn catalog() -> Vec<ToolDef> {
             input_schema: chat_key_schema(json!({
                 "archived": { "type": "boolean", "default": true }
             })),
+        },
+        ToolDef {
+            name: "move_chat",
+            description: "Move a chat between this device and Cloud (or another device), transferring git commits, staged/unstaged/untracked changes, and conversation context in place.",
+            input_schema: chat_key_schema(json!({
+                "target": { "type": "string", "description": "Destination: 'cloud', 'local', or a device id/exact name." },
+                "stop_active_turn": { "type": "boolean", "default": false, "description": "Interrupt an active turn on the source host before moving." }
+            })),
+        },
+        ToolDef {
+            name: "read_terminal",
+            description: "Read the rendered screen buffer (and recent scrollback lines) from an open terminal session.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "terminal_id": { "type": "string", "description": "Specific terminal id to read." },
+                    "chat_id": { "type": "string", "description": "Chat id whose most recently active open terminal should be read." },
+                    "lines": { "type": "integer", "minimum": 1, "maximum": 500, "default": 120, "description": "Maximum number of trailing lines to return (default 120, max 500)." }
+                }
+            }),
         },
     ];
     for (name, single, description) in [
@@ -813,6 +834,8 @@ struct CreateChatArgs {
     cwd: Option<String>,
     #[serde(default)]
     cloud: bool,
+    #[serde(default)]
+    placement: Option<pacific_proto::CloudDelegatePlacement>,
     prompt: Option<String>,
     #[serde(default)]
     wait: bool,
@@ -820,6 +843,21 @@ struct CreateChatArgs {
     #[serde(default)]
     wake: delegation::Wake,
     timeout_secs: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct MoveChatArgs {
+    chat: String,
+    target: String,
+    #[serde(default)]
+    stop_active_turn: bool,
+}
+
+#[derive(Deserialize)]
+struct ReadTerminalArgs {
+    terminal_id: Option<String>,
+    chat_id: Option<String>,
+    lines: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -1229,6 +1267,8 @@ impl Tools {
             "interrupt_chat" => self.interrupt_chat(parse(args)?).await,
             "respond_to_input" => self.respond_to_input(parse(args)?).await,
             "archive_chat" => self.archive_chat(parse(args)?).await,
+            "move_chat" => self.move_chat(parse(args)?).await,
+            "read_terminal" => self.read_terminal(parse(args)?).await,
             delegation::TASK_STATUS if self.has(name) => self.task_status(parse(args)?).await,
             delegation::CANCEL_TASK if self.has(name) => self.cancel_task(parse(args)?).await,
             SHOW_VISUAL => self.show_visual(parse(args)?).await,
@@ -1887,6 +1927,9 @@ impl Tools {
         }
         if args.cloud {
             mutate["cloud"] = json!(true);
+            if let Some(placement) = args.placement {
+                mutate["placement"] = json!(placement);
+            }
         }
         let created = self.pacific.mutate(mutate).await?;
         let (device_id, cwd) = if args.cloud {
@@ -2140,6 +2183,47 @@ impl Tools {
         };
         self.acknowledge_turn(&chat, &turn).await;
         Ok(json!({ "chatId": chat.id, "title": chat.title, "turn": turn }))
+    }
+
+    async fn move_chat(&self, args: MoveChatArgs) -> anyhow::Result<Value> {
+        let chat = self.pacific.resolve_chat(&args.chat).await?;
+        let target = if matches!(args.target.as_str(), "cloud" | "local") {
+            args.target
+        } else {
+            self.pacific
+                .resolve_device_id(Some(&args.target))
+                .await
+                .unwrap_or(args.target)
+        };
+        self.pacific
+            .call(
+                pacific_rpc::methods::MOVE_CHAT_HOST,
+                json!({
+                    "chatId": chat.id,
+                    "target": target,
+                    "stopActiveTurn": args.stop_active_turn,
+                }),
+            )
+            .await
+    }
+
+    async fn read_terminal(&self, args: ReadTerminalArgs) -> anyhow::Result<Value> {
+        let mut params = json!({
+            "lines": args.lines.unwrap_or(120).clamp(1, 500),
+        });
+        if let Some(id) = args.terminal_id.filter(|s| !s.trim().is_empty()) {
+            params["terminalId"] = json!(id);
+        }
+        if let Some(chat_id) = args.chat_id.filter(|s| !s.trim().is_empty()) {
+            params["chatId"] = json!(chat_id);
+        }
+        anyhow::ensure!(
+            params.get("terminalId").is_some() || params.get("chatId").is_some(),
+            "read_terminal requires terminal_id or chat_id"
+        );
+        self.pacific
+            .call(pacific_rpc::methods::READ_TERMINAL_SCREEN, params)
+            .await
     }
 
     async fn archive_chat(&self, args: ArchiveArgs) -> anyhow::Result<Value> {
@@ -4776,5 +4860,44 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.contains("channel_not_found"), "unexpected err: {err}");
+    }
+
+    #[test]
+    fn move_chat_read_terminal_and_placement_schemas_are_exposed() {
+        let defs = catalog();
+        let create = defs.iter().find(|d| d.name == "create_chat").unwrap();
+        assert_eq!(
+            create.input_schema["properties"]["placement"]["enum"],
+            json!(["shared", "fresh"])
+        );
+        let batch = defs.iter().find(|d| d.name == "create_chats").unwrap();
+        assert_eq!(
+            batch.input_schema["properties"]["requests"]["items"]["properties"]["placement"]["enum"],
+            json!(["shared", "fresh"])
+        );
+        let move_chat = defs.iter().find(|d| d.name == "move_chat").unwrap();
+        assert!(move_chat.input_schema["properties"].get("target").is_some());
+        assert!(move_chat.input_schema["properties"].get("stop_active_turn").is_some());
+        let read_term = defs.iter().find(|d| d.name == "read_terminal").unwrap();
+        assert!(read_term.input_schema["properties"].get("terminal_id").is_some());
+        assert!(read_term.input_schema["properties"].get("chat_id").is_some());
+        assert_eq!(read_term.input_schema["properties"]["lines"]["maximum"], 500);
+    }
+
+    #[test]
+    fn create_chat_args_deserialize_placement() {
+        let parsed: CreateChatArgs =
+            serde_json::from_value(json!({ "cloud": true, "placement": "shared" })).unwrap();
+        assert!(parsed.cloud);
+        assert_eq!(
+            parsed.placement,
+            Some(pacific_proto::CloudDelegatePlacement::Shared)
+        );
+        let fresh: CreateChatArgs =
+            serde_json::from_value(json!({ "cloud": true, "placement": "fresh" })).unwrap();
+        assert_eq!(
+            fresh.placement,
+            Some(pacific_proto::CloudDelegatePlacement::Fresh)
+        );
     }
 }
