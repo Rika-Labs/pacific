@@ -14,6 +14,16 @@ const own = new Map<string, number>();
 
 export const gatedChat = (chatId: string): string => chatId.split("--sub--", 1)[0] || chatId;
 
+export const invalidateRunnerChatCache = (
+  orgId: string,
+  userId: string,
+  deviceId: string,
+  chatId: string
+): void => {
+  own.delete(`${orgId}/${userId}/${deviceId}/chat/${gatedChat(chatId)}`);
+  own.delete(`${orgId}/${userId}/${deviceId}/chat/${chatId}`);
+};
+
 export type RunnerAdmission = { readonly refused: Response } | { readonly refused?: undefined; readonly epoch?: number };
 
 const ADMITTED: RunnerAdmission = {};

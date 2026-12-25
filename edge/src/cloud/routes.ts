@@ -551,7 +551,7 @@ export const handleCloudRoute = async (
       const body = await readJsonBody(request, MAX_RUNNER_BODY);
       if (!isObject(body)) return jsonError(400, "bad_request", "Body must be a JSON object.");
       if (auth.kind === "runner") {
-        const { chatId, parentChatId, branch, config, childKind } = body;
+        const { chatId, parentChatId, branch, config, childKind, placement, forkFromParent } = body;
         if (parentChatId === undefined) {
           return jsonError(403, "forbidden", "A Cloud machine starts sessions only for the chat it hosts.");
         }
@@ -564,7 +564,36 @@ export const handleCloudRoute = async (
         if (childKind !== undefined && !isChildKind(childKind)) {
           return jsonError(400, "bad_request", "Expected childKind 'side' or 'subagent'.");
         }
-        return sessionRpc(() => stub.createChildSession(caller, chatId, parentChatId, edgeUrl, branch, config, childKind));
+        if (placement !== undefined && !isPlacement(placement)) {
+          return jsonError(400, "bad_request", "Expected placement 'shared' or 'fresh'.");
+        }
+        if (forkFromParent !== undefined && typeof forkFromParent !== "boolean") {
+          return jsonError(400, "bad_request", "Expected forkFromParent boolean.");
+        }
+        return sessionRpc(() =>
+          stub.createChildSession(caller, chatId, parentChatId, edgeUrl, branch, config, childKind, placement, forkFromParent)
+        );
+      }
+      if (body.parentChatId !== undefined) {
+        const { chatId, parentChatId, branch, config, childKind, placement, forkFromParent } = body;
+        if (typeof chatId !== "string" || !ID_RE.test(chatId)) return jsonError(400, "bad_request", "Bad chatId.");
+        if (typeof parentChatId !== "string" || !ID_RE.test(parentChatId)) return jsonError(400, "bad_request", "Bad parentChatId.");
+        if (branch !== undefined && (typeof branch !== "string" || branch.length > 255)) return jsonError(400, "bad_request", "Bad branch.");
+        if (config !== undefined && !isChildConfig(config)) {
+          return jsonError(400, "bad_request", "Expected config {harness: codex | claude-code, …}.");
+        }
+        if (childKind !== undefined && !isChildKind(childKind)) {
+          return jsonError(400, "bad_request", "Expected childKind 'side' or 'subagent'.");
+        }
+        if (placement !== undefined && !isPlacement(placement)) {
+          return jsonError(400, "bad_request", "Expected placement 'shared' or 'fresh'.");
+        }
+        if (forkFromParent !== undefined && typeof forkFromParent !== "boolean") {
+          return jsonError(400, "bad_request", "Expected forkFromParent boolean.");
+        }
+        return sessionRpc(() =>
+          stub.createChildSession(caller, chatId, parentChatId, edgeUrl, branch, config, childKind, placement, forkFromParent)
+        );
       }
       const { chatId, spaceId, repo, branch, reach } = body;
       if (typeof chatId !== "string" || !ID_RE.test(chatId)) return jsonError(400, "bad_request", "Bad chatId.");
@@ -588,6 +617,48 @@ export const handleCloudRoute = async (
         return sessionRpc(() => stub.wakeSession(caller, chatId, options));
       }
       if (rest[2] === "sleep") return sessionRpc(() => stub.sleepSession(caller, chatId));
+      if (rest[2] === "detach") {
+        if (auth.kind === "runner") return jsonError(403, "forbidden", "Runner tokens cannot detach sessions.");
+        const body = await readJsonBody(request, MAX_RUNNER_BODY);
+        const force = isObject(body) && body.force === true;
+        return rpc(() => stub.detachToLocal(caller, chatId, { force }));
+      }
+      if (rest[2] === "attach") {
+        if (auth.kind === "runner") return jsonError(403, "forbidden", "Runner tokens cannot attach sessions.");
+        if (!cloudAvailable(env)) return unavailable();
+        if (!isEdgeOrigin(edgeUrl)) return jsonError(500, "misconfigured", "Bad CLOUD_EDGE_URL.");
+        const body = await readJsonBody(request, MAX_RUNNER_BODY);
+        if (!isObject(body)) return jsonError(400, "bad_request", "Body must be a JSON object.");
+        const picked = machineOfBody(body);
+        if (picked === "bad") return jsonError(400, "bad_request", BAD_MACHINE);
+        const { repo, branch, reach, handoffEpoch, spaceId } = body;
+        if (branch !== undefined && (typeof branch !== "string" || branch.length > 255)) {
+          return jsonError(400, "bad_request", "Bad branch.");
+        }
+        if (reach !== undefined && !isRunnerReach(reach)) return jsonError(400, "bad_request", BAD_REACH);
+        if (spaceId !== undefined && (typeof spaceId !== "string" || !ID_RE.test(spaceId))) {
+          return jsonError(400, "bad_request", "Bad spaceId.");
+        }
+        if (
+          handoffEpoch !== undefined &&
+          (typeof handoffEpoch !== "number" || !Number.isSafeInteger(handoffEpoch) || handoffEpoch < 0)
+        ) {
+          return jsonError(400, "bad_request", "Bad handoffEpoch.");
+        }
+        if (repo !== undefined && !isObject(repo)) {
+          return jsonError(400, "bad_request", "Expected repo {fullName, cloneUrl, defaultBranch}.");
+        }
+        return rpc(() =>
+          stub.attachLocalChat(caller, chatId, edgeUrl, {
+            ...(repo !== undefined ? { repo: repo as unknown as RepoInput } : {}),
+            ...(branch !== undefined ? { branch } : {}),
+            ...picked,
+            ...(reach !== undefined ? { reach } : {}),
+            ...(handoffEpoch !== undefined ? { handoffEpoch } : {}),
+            ...(spaceId !== undefined ? { spaceId } : {})
+          })
+        );
+      }
       if (rest[2] === "keep-awake") {
         const body = await readJsonBody(request, MAX_RUNNER_BODY);
         const rawHours = isObject(body) && body.hours !== undefined ? body.hours : 4;
@@ -652,3 +723,6 @@ const isChildConfig = (config: unknown): config is Record<string, unknown> =>
 
 const isChildKind = (value: unknown): value is "side" | "subagent" =>
   value === "side" || value === "subagent";
+
+const isPlacement = (value: unknown): value is "shared" | "fresh" =>
+  value === "shared" || value === "fresh";

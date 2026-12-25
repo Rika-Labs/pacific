@@ -233,6 +233,20 @@ export class ProvisionWorkflow extends WorkflowEntrypoint<Env, ProvisionParams> 
       let sandboxId = p.sandboxId;
       if (!sandboxId) {
         const created = await step.do("create-sandbox", { ...PROVIDER_STEP, sensitive: "output" }, async () => {
+          if (p.forkFromSandboxId && provider.fork) {
+            try {
+              const forked = await provider.fork(p.forkFromSandboxId, {
+                idempotencyKey: `${p.deviceId}-g${p.generation}`,
+                machine,
+                ttlSeconds,
+                env: { ...env },
+                noEnv: false
+              });
+              return { id: forked.sandboxId, createdAt: forked.createdAt ?? Date.now() };
+            } catch (e) {
+              console.warn("cloud provision: fork failed, falling back to create", p.forkFromSandboxId, String(e));
+            }
+          }
           const sandbox = await providerCall("create the Cloud sandbox", () =>
             provider.create({
               idempotencyKey: `${p.deviceId}-g${p.generation}`,
