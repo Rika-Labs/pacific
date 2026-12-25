@@ -280,10 +280,18 @@ describe("wake timing", () => {
   it("takes a known stage from a runner, or none", () => {
     expect(parseWakeStage({ stage: "updating" })).toEqual({ stage: "updating" });
     expect(parseWakeStage({ stage: "slow" })).toEqual({ stage: "slow" });
+    expect(parseWakeStage({ stage: "setup" })).toEqual({ stage: "setup" });
+    expect(parseWakeStage({ stage: "resume" })).toEqual({ stage: "resume" });
+    expect(parseWakeStage({ stage: "handoff" })).toEqual({ stage: "handoff" });
     expect(parseWakeStage({ stage: null })).toEqual({ stage: null });
     expect(parseWakeStage({})).toEqual({ stage: null });
     expect(parseWakeStage({ stage: "hacking" })).toBeUndefined();
     expect(parseWakeStage("updating")).toBeUndefined();
+  });
+
+  it("propagates wakeKind from trace or stages", () => {
+    expect(wakeTiming({ requested: 10, wakeKind: "warm" }).wakeKind).toBe("warm");
+    expect(wakeTiming({ requested: 10, stages: { started: 11, wakeKind: "cold" } }).wakeKind).toBe("cold");
   });
 
   it("writes what it has when the engine reports nothing", () => {

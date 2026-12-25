@@ -1,6 +1,6 @@
 import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { START_ENGINE_COMMAND } from "../../src/cloud/install-script";
+import { WAKE_OR_START_COMMAND } from "../../src/cloud/install-script";
 import { listLedger, listSandboxes } from "../../src/cloud/metering";
 import { cloudAccountName, FAST_STALE_MIN_MS, HEARTBEAT_STALE_MS } from "../../src/cloud/policy";
 import { BOAT_IMAGE_GIB } from "../../src/cloud/providers/boat";
@@ -723,7 +723,7 @@ describe("a machine that goes dark during a turn", () => {
       .poll(async () => {
         const calls = (await boatState()).calls.filter((c) => c.sandboxId === s.sandboxId);
         const resume = calls.map((c) => c.path.endsWith("/resume")).lastIndexOf(true);
-        return resume >= 0 && calls.slice(resume).some((c) => c.body?.command === START_ENGINE_COMMAND);
+        return resume >= 0 && calls.slice(resume).some((c) => c.body?.command === WAKE_OR_START_COMMAND);
       })
       .toBe(true);
     await runnerToken(u, s.deviceId, s.key);

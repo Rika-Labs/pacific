@@ -2,6 +2,7 @@ import type { VaultRpc } from "../vault/src/api";
 import type { AccountPurgeParams } from "./account-purge";
 import type { CloudAccount, LifecycleParams, ProvisionParams } from "./cloud/cloud-account";
 import type { CloudIndex } from "./cloud/cloud-index";
+import type { ProjectBakery, SnapshotBuildParams } from "./cloud/project-bakery";
 
 export interface Env {
   SESSION_ROOMS: DurableObjectNamespace;
@@ -69,10 +70,13 @@ export interface Env {
   CLOUD_ACCOUNTS?: DurableObjectNamespace<CloudAccount>;
   /** The billing walk list (`index1`). */
   CLOUD_INDEX?: DurableObjectNamespace<CloudIndex>;
+  /** Per-org project snapshot bakery (`bakery1/{orgId}`). */
+  PROJECT_BAKERY?: DurableObjectNamespace<ProjectBakery>;
   CLOUD_PROVISION?: Workflow<ProvisionParams>;
   CLOUD_WAKE?: Workflow<LifecycleParams>;
   CLOUD_SLEEP?: Workflow<LifecycleParams>;
   CLOUD_DELETE?: Workflow<LifecycleParams>;
+  CLOUD_SNAPSHOT_BUILD?: Workflow<SnapshotBuildParams>;
   ACCOUNT_PURGE?: Workflow<AccountPurgeParams>;
   /** pacific-vault's `VaultApi` entrypoint (service binding; no HTTP). */
   VAULT?: VaultRpc;
@@ -87,7 +91,9 @@ export interface Env {
   BOAT_API_KEY?: string;
   /** Default `https://boat.dev/api/v1`. */
   BOAT_API_BASE?: string;
-  /** Idle minutes before an unused Cloud session sleeps (default 20). */
+  /** Signing secret for Boat signed webhooks (`POST /webhooks/boat`). */
+  BOAT_WEBHOOK_SECRET?: string;
+  /** Idle minutes before an unused Cloud session sleeps (default 5). */
   CLOUD_IDLE_MINUTES?: string;
   /** Seconds before a wake reads `slow` and a stuck resume is kicked (default 45). */
   CLOUD_WAKE_SLOW_SECONDS?: string;

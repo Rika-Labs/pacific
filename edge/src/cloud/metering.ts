@@ -275,7 +275,8 @@ export type LedgerEvent =
   | "refresh"
   | "wake_timing"
   | "wake_slow"
-  | "store_recovered";
+  | "store_recovered"
+  | "keep_awake";
 
 export interface LedgerEntry {
   readonly at: number;

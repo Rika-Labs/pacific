@@ -26,7 +26,7 @@ import {
 } from "./models";
 
 const MAX_USAGE_DAYS = 366;
-import { CLOUD_DEVICE_PREFIX, MACHINES, cloudAccountName, machineName, parseMachine } from "./policy";
+import { CLOUD_DEVICE_PREFIX, MACHINES, cloudAccountName, machineName, parseMachine, projectBakeryName } from "./policy";
 import { MAX_PACKS, billingAvailable, parseEvent, planById, verifySignature, type StripeEnv } from "./stripe";
 import { sandboxProvider, type ProviderEnv } from "./providers";
 import { parseEngineTiming, parseWakeStage } from "./wake";
@@ -40,10 +40,12 @@ const MAX_COUNT = 100_000;
 type CloudEnv = Pick<
   Env,
   | "CLOUD_ACCOUNTS"
+  | "PROJECT_BAKERY"
   | "CLOUD_PROVISION"
   | "CLOUD_WAKE"
   | "CLOUD_SLEEP"
   | "CLOUD_DELETE"
+  | "CLOUD_SNAPSHOT_BUILD"
   | "RUNNER_JWT_PRIVATE_KEY"
   | "AUTH_MODE"
   | "CLOUD_EDGE_URL"
@@ -81,6 +83,9 @@ const reply = <T>(result: CloudResult<T>): Response =>
 
 const accountStub = (ns: NonNullable<Env["CLOUD_ACCOUNTS"]>, orgId: string, userId: string) =>
   ns.get(ns.idFromName(cloudAccountName(orgId, userId)));
+
+const bakeryStub = (ns: Env["PROJECT_BAKERY"], orgId: string) =>
+  ns ? ns.get(ns.idFromName(projectBakeryName(orgId))) : undefined;
 
 export const cloudAvailable = (env: CloudEnv): boolean =>
   Boolean(
@@ -486,6 +491,53 @@ export const handleCloudRoute = async (
     return rpc(() => stub.setDefaultReach(caller, reach));
   }
 
+  if (rest[0] === "snapshots") {
+    const bakery = bakeryStub(env.PROJECT_BAKERY, orgId);
+    if (!bakery) return jsonError(503, "unavailable", "Project snapshots are not configured on this server.");
+    if (rest.length === 1 && request.method === "GET") {
+      if (auth.kind === "runner") return jsonError(403, "forbidden", "Runner tokens cannot list snapshots.");
+      return json({ snapshots: await bakery.list() });
+    }
+    if (rest.length === 2 && (rest[1] === "rebuild" || rest[1] === "notify") && request.method === "POST") {
+      const force = rest[1] === "rebuild";
+      if (force && auth.kind === "runner") return jsonError(403, "forbidden", "Runner tokens cannot force rebuild snapshots.");
+      const body = await readJsonBody(request, MAX_RUNNER_BODY);
+      if (!isObject(body)) return jsonError(400, "bad_request", "Body must be a JSON object.");
+      const repoObj = isObject(body.repo) ? body.repo : undefined;
+      const repoFullName = typeof repoObj?.fullName === "string" ? repoObj.fullName : typeof body.repo === "string" ? body.repo : undefined;
+      const cloneUrl =
+        typeof repoObj?.cloneUrl === "string"
+          ? repoObj.cloneUrl
+          : repoFullName
+            ? `https://github.com/${repoFullName}.git`
+            : undefined;
+      const baseBranch =
+        typeof body.branch === "string"
+          ? body.branch
+          : typeof repoObj?.defaultBranch === "string"
+            ? repoObj.defaultBranch
+            : "main";
+      if (!repoFullName || !cloneUrl) {
+        return jsonError(400, "bad_request", "Expected {repo: {fullName, cloneUrl, defaultBranch?}, branch?}.");
+      }
+      const cloneToken = typeof body.cloneToken === "string" && body.cloneToken.length > 0 ? body.cloneToken : undefined;
+      const picked = machineOfBody(body);
+      if (picked === "bad") return jsonError(400, "bad_request", BAD_MACHINE);
+      return rpc(() =>
+        bakery.requestBuild({
+          orgId,
+          repoFullName,
+          cloneUrl,
+          baseBranch,
+          force,
+          ...(cloneToken ? { cloneToken } : {}),
+          ...(picked.machine ? { machine: picked.machine } : {})
+        })
+      );
+    }
+    return jsonError(404, "not_found", "Not found.");
+  }
+
   if (rest[0] === "sessions") {
     const sessionRpc = <T>(run: () => Promise<CloudResult<T>>) =>
       rpc(async () => {
@@ -536,6 +588,23 @@ export const handleCloudRoute = async (
         return sessionRpc(() => stub.wakeSession(caller, chatId, options));
       }
       if (rest[2] === "sleep") return sessionRpc(() => stub.sleepSession(caller, chatId));
+      if (rest[2] === "keep-awake") {
+        const body = await readJsonBody(request, MAX_RUNNER_BODY);
+        const rawHours = isObject(body) && body.hours !== undefined ? body.hours : 4;
+        if (typeof rawHours !== "number" || !Number.isFinite(rawHours)) {
+          return jsonError(400, "bad_request", "Expected {hours?: number}.");
+        }
+        return sessionRpc(() => stub.keepAwake(caller, chatId, rawHours));
+      }
+      if (rest[2] === "host-port") {
+        const body = await readJsonBody(request, MAX_RUNNER_BODY);
+        if (!isObject(body) || typeof body.port !== "number" || !Number.isInteger(body.port)) {
+          return jsonError(400, "bad_request", "Expected {port: integer, title?: string}.");
+        }
+        const port = body.port;
+        const title = typeof body.title === "string" && body.title.length > 0 && body.title.length <= 120 ? body.title : undefined;
+        return rpc(() => stub.hostPort(caller, chatId, port, title));
+      }
       if (rest[2] === "reach") {
         const body = await readJsonBody(request, MAX_RUNNER_BODY);
         if (!isObject(body) || !isRunnerReach(body.reach)) return jsonError(400, "bad_request", BAD_REACH);

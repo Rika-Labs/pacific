@@ -13,10 +13,11 @@ import {
   roundDollars
 } from "./metering";
 import { cloudAccountName, machineName } from "./policy";
+import { gcUnusedSnapshots } from "./project-bakery";
 import { configuredProviders, type ProviderEnv } from "./providers";
 import type { ListedSandbox } from "./sandbox-provider";
 
-type BillingEnv = Pick<Env, "CLOUD_ACCOUNTS" | "CLOUD_INDEX" | "BLOBS" | "ADMIN_TOKEN"> & ProviderEnv;
+type BillingEnv = Pick<Env, "CLOUD_ACCOUNTS" | "CLOUD_INDEX" | "PROJECT_BAKERY" | "BLOBS" | "ADMIN_TOKEN"> & ProviderEnv;
 
 export interface UsageExport {
   readonly month: string;
@@ -322,6 +323,11 @@ export const runCloudCron = async (env: BillingEnv, scheduledTime: number): Prom
       await scanOrphans(env, scheduledTime);
     } catch (e) {
       console.warn("cloud cron: orphan scan failed", String(e));
+    }
+    try {
+      await gcUnusedSnapshots(env, scheduledTime);
+    } catch (e) {
+      console.warn("cloud cron: snapshot GC failed", String(e));
     }
   }
   try {

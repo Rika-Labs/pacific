@@ -4,11 +4,17 @@ import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  BOAT_PRE_STOP_SCRIPT,
   CLOUD_BOOT_UNIT,
   CLOUD_INSTALL_SCRIPT,
+  DEFAULT_BOATIGNORE,
+  DEFAULT_PLAYBOOK_JSON,
+  QUIESCE_ABORT_PARK_COMMAND,
+  QUIESCE_PARK_COMMAND,
   REPAIR_ENGINE_SCRIPT,
   START_ENGINE_COMMAND,
   STOP_ENGINE_COMMAND,
+  WAKE_OR_START_COMMAND,
   installCommand,
   type SessionEnv
 } from "../../src/cloud/install-script";
@@ -107,6 +113,10 @@ describe("cloud install script", { timeout: 60_000 }, () => {
       `[Service]\nExecStartPre=-${join(data, "repair-engine")}\n`
     );
     expect(readFileSync(join(units, "pacific-cloud.service"), "utf8")).toContain("\nOOMPolicy=continue\n");
+    expect(readFileSync(join(home, ".boatignore"), "utf8")).toBe(DEFAULT_BOATIGNORE);
+    expect(readFileSync(join(home, ".boat", "pre-stop"), "utf8")).toBe(BOAT_PRE_STOP_SCRIPT);
+    expect(statSync(join(home, ".boat", "pre-stop")).mode & 0o777).toBe(0o755);
+    expect(readFileSync(join(home, ".ascii", "playbook.json"), "utf8")).toBe(DEFAULT_PLAYBOOK_JSON);
     const envFile = join(data, "env");
     expect(statSync(envFile).mode & 0o777).toBe(0o600);
     expect(readFileSync(envFile, "utf8")).toBe(
@@ -137,7 +147,9 @@ describe("cloud install script", { timeout: 60_000 }, () => {
     expect(calls()).toContain("systemctl restart pacific-cloud.service");
 
     clearCalls();
+    writeFileSync(join(home, ".ascii", "playbook.json"), '{"paths":["learned.file"]}\n');
     run("org.user.cloud-1.codeA");
+    expect(readFileSync(join(home, ".ascii", "playbook.json"), "utf8")).toBe('{"paths":["learned.file"]}\n');
     expect(calls().filter((c) => c.startsWith("curl"))).toHaveLength(1);
     expect(calls()).toContain("systemctl start pacific-cloud.service");
     expect(calls()).not.toContain("systemctl restart pacific-cloud.service");
@@ -203,62 +215,33 @@ describe("cloud install script", { timeout: 60_000 }, () => {
   });
 
   describe("the sleep's stop command", () => {
-    const OLD_UNIT = (fresh: string) =>
-      fresh
-        .replace("StartLimitIntervalSec=0\n", "After=network-online.target\nWants=network-online.target\n")
-        .replace("RestartSec=1\n", "RestartSec=5\n");
     const stop = (env: Record<string, string>) =>
       execFileSync("sh", ["-c", STOP_ENGINE_COMMAND], {
         env: { PATH: `${join(root, "bin")}:/usr/bin:/bin`, ...env },
         encoding: "utf8"
       });
 
-    it("brings an older machine's units up to date before the snapshot, then stops the engine", () => {
+    it("stops the engine directly without unit rewriting, daemon-reload, or sync overhead", () => {
       const { units, run, calls, clearCalls } = setup();
       run("org.user.cloud-1.codeA");
-      const path = join(units, "pacific-cloud.service");
-      const fresh = readFileSync(path, "utf8");
-      writeFileSync(path, OLD_UNIT(fresh));
-      rmSync(join(units, "pacific-cloud-boot.service"));
       clearCalls();
 
       stop({ PACIFIC_CLOUD_UNIT_DIR: units });
-
-      expect(readFileSync(path, "utf8")).toBe(fresh);
-      expect(readFileSync(join(units, "pacific-cloud-boot.service"), "utf8")).toBe(CLOUD_BOOT_UNIT);
-      expect(calls()).toEqual([
-        "systemctl daemon-reload",
-        "systemctl enable pacific-cloud-boot.service",
-        "systemctl start pacific-cloud-boot.service",
-        "systemctl stop pacific-cloud.service",
-        "sync"
-      ]);
-      stop({ PACIFIC_CLOUD_UNIT_DIR: units });
-      expect(readFileSync(path, "utf8")).toBe(fresh);
-      expect(calls().slice(-2)).toEqual(["systemctl stop pacific-cloud.service", "sync"]);
+      expect(calls()).toEqual(["systemctl stop pacific-cloud.service"]);
+      expect(STOP_ENGINE_COMMAND).not.toContain("awk");
+      expect(STOP_ENGINE_COMMAND).not.toContain("daemon-reload");
     });
 
-    it("still stops the engine when nothing can be upgraded, and answers with the stop's status", () => {
+    it("propagates the stop exit status", () => {
       const { units, calls, clearCalls } = setup();
-      clearCalls();
-      stop({ PACIFIC_CLOUD_UNIT_DIR: units });
-      expect(calls()).toEqual(["systemctl stop pacific-cloud.service", "sync"]);
-
-      const path = join(units, "pacific-cloud.service");
-      writeFileSync(path, "[Unit]\nDescription=Pacific Cloud engine\n");
-      clearCalls();
-      stop({ PACIFIC_CLOUD_UNIT_DIR: units });
-      expect(readFileSync(path, "utf8")).toBe("[Unit]\nDescription=Pacific Cloud engine\n");
-      expect(calls().slice(-2)).toEqual(["systemctl stop pacific-cloud.service", "sync"]);
-
-      writeFileSync(join(root, "bin", "systemctl"), `#!/bin/sh\ncase "$1" in stop) exit 3;; *) exit 0;; esac\n`);
+      writeFileSync(join(root, "bin", "systemctl"), `#!/bin/sh\necho "systemctl $*" >> "${join(root, "calls.log")}"\ncase "$1" in stop) exit 3;; *) exit 0;; esac\n`);
       clearCalls();
       expect(() => stop({ PACIFIC_CLOUD_UNIT_DIR: units })).toThrow();
-      expect(calls().at(-1)).toBe("sync");
+      expect(calls()).toEqual(["systemctl stop pacific-cloud.service"]);
     });
   });
 
-  it("starts the engine without waiting on it, and reloads once for a unit systemd hasn't read", () => {
+  it("starts the engine on the hot path without repair overhead, and reloads once if needed", () => {
     const { home, units, calls, clearCalls } = setup();
     mkdirSync(join(home, ".pacific"), { recursive: true });
     const start = () =>
@@ -266,17 +249,16 @@ describe("cloud install script", { timeout: 60_000 }, () => {
         env: { PATH: `${join(root, "bin")}:/usr/bin:/bin`, PACIFIC_CLOUD_HOME: home, PACIFIC_CLOUD_UNIT_DIR: units },
         encoding: "utf8"
       });
-    clearCalls();
-    start();
-    expect(calls()).toEqual(["systemctl daemon-reload", "systemctl start --no-block pacific-cloud.service"]);
-    expect(readFileSync(join(home, ".pacific", "repair-engine"), "utf8")).toBe(REPAIR_ENGINE_SCRIPT);
-    expect(readFileSync(join(units, "pacific-cloud.service.d", "repair-engine.conf"), "utf8")).toContain("ExecStartPre=-");
-    expect(readFileSync(join(units, "pacific-cloud.service.d", "oom-policy.conf"), "utf8")).toBe(
-      "[Service]\nOOMPolicy=continue\n"
-    );
+    expect(START_ENGINE_COMMAND).not.toContain("base64 -d");
+    expect(WAKE_OR_START_COMMAND).not.toContain("base64 -d");
+    expect(WAKE_OR_START_COMMAND).toContain("wake");
+    expect(QUIESCE_PARK_COMMAND).toContain("quiesce --park");
+    expect(QUIESCE_ABORT_PARK_COMMAND).toContain("wake --abort-sleep || true");
+
     clearCalls();
     start();
     expect(calls()).toEqual(["systemctl start --no-block pacific-cloud.service"]);
+    expect(existsSync(join(home, ".pacific", "repair-engine"))).toBe(false);
 
     writeFileSync(
       join(root, "bin", "systemctl"),
@@ -292,15 +274,24 @@ describe("cloud install script", { timeout: 60_000 }, () => {
   });
 
   it("builds a quote-safe command and refuses values that could break out", () => {
-    const command = installCommand(session("org_1.user_1.cloud-abc.Zm9v-_x", "https://edge.pacific.rikalabs.sh"));
+    const command = installCommand(
+      session("org_1.user_1.cloud-abc.Zm9v-_x", "https://edge.pacific.rikalabs.sh", {
+        PACIFIC_CLOUD_SNAPSHOT_SHA: "abc1234deadbeef",
+        PACIFIC_CLOUD_HANDOFF_EPOCH: "42"
+      })
+    );
     expect(command).toContain("PACIFIC_RUNNER_ENROLL='org_1.user_1.cloud-abc.Zm9v-_x'");
     expect(command).toContain("PACIFIC_EDGE_URL='https://edge.pacific.rikalabs.sh'");
     expect(command).toContain("PACIFIC_CLOUD_REPO='https://github.com/acme/app.git'");
+    expect(command).toContain("PACIFIC_CLOUD_SNAPSHOT_SHA='abc1234deadbeef'");
+    expect(command).toContain("PACIFIC_CLOUD_HANDOFF_EPOCH='42'");
     expect(() => installCommand(session("org.user.dev.co'de", "https://edge.pacific.rikalabs.sh"))).toThrow();
     expect(() => installCommand(session("org.user.dev.code", "https://edge.pacific.rikalabs.sh/x'; rm -rf /"))).toThrow();
     expect(() => installCommand(session("org.user.dev.code", "https://edge.test", { PACIFIC_CLOUD_REPO: "https://github.com/a/b'; id" }))).toThrow();
     expect(() => installCommand(session("org.user.dev.code", "https://edge.test", { PACIFIC_CLOUD_PATH: "/home/user/../../etc" }))).toThrow();
     expect(() => installCommand(session("org.user.dev.code", "https://edge.test", { PACIFIC_CLOUD_BRANCH: "main; reboot" }))).toThrow();
+    expect(() => installCommand(session("org.user.dev.code", "https://edge.test", { PACIFIC_CLOUD_SNAPSHOT_SHA: "bad;sha" }))).toThrow();
+    expect(() => installCommand(session("org.user.dev.code", "https://edge.test", { PACIFIC_CLOUD_HANDOFF_EPOCH: "not-a-num" }))).toThrow();
   });
 
   it("runs end to end through the command wrapper", () => {

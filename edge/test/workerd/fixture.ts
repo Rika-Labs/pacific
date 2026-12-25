@@ -11,6 +11,7 @@ import {
   handleCloudRoute,
   handleRunnerPublicRoute
 } from "../../src/cloud/routes";
+import { handleBoatWebhookRoute } from "../../src/cloud/webhooks";
 import type { Env } from "../../src/env";
 import { dialDeviceRoom } from "../../src/device-link";
 import { deviceParam, forward, isRegistryRowsSafeToRetry } from "../../src/forward";
@@ -33,6 +34,7 @@ export { PreviewRoom } from "../../src/preview-room";
 export { RegistryRoom } from "../../src/registry-room";
 export { CloudAccount } from "../../src/cloud/cloud-account";
 export { CloudIndex } from "../../src/cloud/cloud-index";
+export { ProjectBakery, SnapshotBuildWorkflow } from "../../src/cloud/project-bakery";
 export { UserDirectory } from "../../src/user-directory";
 export { PrReviewer } from "../../src/pr-reviewer-do";
 export { DeleteWorkflow, ProvisionWorkflow, SleepWorkflow, WakeWorkflow } from "../../src/cloud/workflows";
@@ -375,6 +377,8 @@ const routeFixture = async (request: Request, env: Env, ctx: ExecutionContext, u
     if (admin) return admin;
     const billing = await handleBillingPublicRoute(request, env, url);
     if (billing) return billing;
+    const boatWebhook = await handleBoatWebhookRoute(request, env, url);
+    if (boatWebhook) return boatWebhook;
     const runner = await handleRunnerPublicRoute(request, env, url);
     if (runner) return runner;
     const users = await handleUserDirectoryRoute(request, env, url);
