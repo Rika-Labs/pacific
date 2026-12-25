@@ -63,14 +63,28 @@ impl EngineRpc {
             return Ok(params);
         }
         if method == methods::MOVE_CHAT_HOST {
+            let Some(own_thread) = thread.as_deref() else {
+                return Err(refused(
+                    "Only an agent running in a Pacific thread with full access can move its thread between machines",
+                ));
+            };
             let threads = self.workspace.read_threads().unwrap_or_default();
-            let calling = thread.as_deref().map(|id| self.calling(id, &threads));
-            let full = calling.as_ref().is_none_or(|c| {
-                c.ceiling.is_none_or(|(_, access)| access == AccessMode::FullAccess)
-            });
+            let calling = self.calling(own_thread, &threads);
+            let full = calling
+                .ceiling
+                .is_none_or(|(_, access)| access == AccessMode::FullAccess);
             if !full {
                 return Err(refused(
                     "Moving a thread between machines requires full access. Ask the person to give this thread full access or move it themselves",
+                ));
+            }
+            let target_chat = params
+                .get("chatId")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty());
+            if target_chat != Some(own_thread) {
+                return Err(refused(
+                    "An agent can only move its own thread between machines",
                 ));
             }
             return Ok(params);
@@ -78,7 +92,7 @@ impl EngineRpc {
         if method == methods::READ_TERMINAL_SCREEN {
             let threads = self.workspace.read_threads().unwrap_or_default();
             let calling = thread.as_deref().map(|id| self.calling(id, &threads));
-            let full = calling.as_ref().is_none_or(|c| {
+            let full = calling.as_ref().is_some_and(|c| {
                 c.ceiling.is_none_or(|(_, access)| access == AccessMode::FullAccess)
             });
             if !full {
@@ -665,6 +679,33 @@ mod tests {
         })
         .await;
         assert!(move_ok.is_ok());
+
+        let move_cross_denied = with_caller(agent("free"), async {
+            rpc.agent_gate(
+                methods::MOVE_CHAT_HOST,
+                json!({"chatId": "careful", "target": "cloud"}),
+            )
+        })
+        .await;
+        assert!(move_cross_denied.is_err());
+
+        let move_no_thread_denied = with_caller(Caller::Agent { thread: None }, async {
+            rpc.agent_gate(
+                methods::MOVE_CHAT_HOST,
+                json!({"chatId": "free", "target": "cloud"}),
+            )
+        })
+        .await;
+        assert!(move_no_thread_denied.is_err());
+
+        let term_no_thread_denied = with_caller(Caller::Agent { thread: None }, async {
+            rpc.agent_gate(
+                methods::READ_TERMINAL_SCREEN,
+                json!({"chatId": "free", "lines": 50}),
+            )
+        })
+        .await;
+        assert!(term_no_thread_denied.is_err());
 
         let cross_term_denied = with_caller(agent("careful"), async {
             rpc.agent_gate(

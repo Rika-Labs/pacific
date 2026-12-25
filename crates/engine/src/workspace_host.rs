@@ -420,14 +420,17 @@ impl WorkspaceHost {
                             return;
                         }
                         let Some(inner) = weak.upgrade() else { return };
-                        if inner
-                            .join_generation
-                            .load(std::sync::atomic::Ordering::SeqCst)
-                            != generation
                         {
-                            return;
+                            let mut room = lock(&inner.room);
+                            if inner
+                                .join_generation
+                                .load(std::sync::atomic::Ordering::SeqCst)
+                                != generation
+                            {
+                                return;
+                            }
+                            *room = Some(client.clone());
                         }
-                        *lock(&inner.room) = Some(client.clone());
                         inner
                             .room_joined_at
                             .store(now_ms(), std::sync::atomic::Ordering::Relaxed);

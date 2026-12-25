@@ -56,7 +56,8 @@ const SYNC_CATCH_UP_QUANTUM_MS: i64 = 300_000;
 const REOPEN_REFRESH_SPACING_MS: i64 = 15_000;
 const REOPEN_REFRESH_DEADLINE_MS: i64 = 20_000;
 const QUIESCE_LEASE: std::time::Duration = std::time::Duration::from_secs(180);
-const PARK_WATCHDOG_LEASE: std::time::Duration = std::time::Duration::from_secs(20 * 60);
+pub(crate) const PARK_WATCHDOG_LEASE: std::time::Duration =
+    std::time::Duration::from_secs(20 * 60);
 
 #[cfg(test)]
 static SYNC_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -1884,6 +1885,16 @@ impl DocHost {
         park: bool,
         force_checkpoint: bool,
     ) -> Result<(), String> {
+        self.quiesce_for_sleep_managed(park, force_checkpoint, true)
+            .await
+    }
+
+    pub async fn quiesce_for_sleep_managed(
+        &self,
+        park: bool,
+        force_checkpoint: bool,
+        spawn_internal_watchdog: bool,
+    ) -> Result<(), String> {
         let generation = self.inner.quiesce_generation.fetch_add(1, Ordering::SeqCst) + 1;
         self.inner.quiesced.store(true, Ordering::SeqCst);
         let dispatch_wait = if force_checkpoint {
@@ -1936,19 +1947,21 @@ impl DocHost {
             // Stay parked across Boat's 10-minute warm-machine window until wake_from_park(),
             // with a 20-minute wall-time safety valve in case both stop and abort-park fail.
             self.inner.parked.store(true, Ordering::SeqCst);
-            let host = self.clone();
-            self.spawn_worker(async move {
-                tokio::time::sleep(PARK_WATCHDOG_LEASE).await;
-                if host.inner.quiesce_generation.load(Ordering::SeqCst) == generation
-                    && host.inner.parked.load(Ordering::SeqCst)
-                {
-                    tracing::warn!(
-                        "park watchdog lease expired after {}s without wake; self-unparking",
-                        PARK_WATCHDOG_LEASE.as_secs()
-                    );
-                    host.wake_from_park();
-                }
-            });
+            if spawn_internal_watchdog {
+                let host = self.clone();
+                self.spawn_worker(async move {
+                    tokio::time::sleep(PARK_WATCHDOG_LEASE).await;
+                    if host.inner.quiesce_generation.load(Ordering::SeqCst) == generation
+                        && host.inner.parked.load(Ordering::SeqCst)
+                    {
+                        tracing::warn!(
+                            "park watchdog lease expired after {}s without wake; self-unparking",
+                            PARK_WATCHDOG_LEASE.as_secs()
+                        );
+                        host.wake_from_park();
+                    }
+                });
+            }
             return Ok(());
         }
         let host = self.clone();
@@ -1964,6 +1977,10 @@ impl DocHost {
             }
         });
         Ok(())
+    }
+
+    pub fn quiesce_generation(&self) -> u64 {
+        self.inner.quiesce_generation.load(Ordering::SeqCst)
     }
 
     pub fn is_parked(&self) -> bool {
@@ -2004,7 +2021,7 @@ impl DocHost {
             if sessions.turn_in_flight(chat_id) {
                 return Err("chat has an active turn in flight".into());
             }
-            if sessions.background_count() > 0 {
+            if sessions.background_count_for(chat_id) > 0 {
                 return Err("chat has background work running".into());
             }
         }

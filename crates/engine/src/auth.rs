@@ -1023,7 +1023,8 @@ impl Auth {
         }
         let generation = {
             let retry = lock(&self.inner.refresh_retry);
-            if organization_id.is_none()
+            if !force
+                && organization_id.is_none()
                 && let Some(failure) = &retry.failure
                 && !failure.remaining().is_zero()
             {

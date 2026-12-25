@@ -1423,6 +1423,29 @@ impl EngineRpc {
                 row_written: true,
             }));
         }
+        if let Some(parent) = parent_thread_id
+            && let Some(parent_row) = self.workspace.thread(parent).map_err(failed)?
+            && on_cloud(&parent_row.device_id)
+        {
+            let started = self
+                .cloud()
+                .create_child_session_with_placement(
+                    thread_id,
+                    parent,
+                    branch,
+                    config,
+                    child_kind,
+                    placement,
+                )
+                .await
+                .map_err(|e| RpcError::Failed(format!("Couldn't start a Cloud session: {e}")))?;
+            self.await_thread_row(thread_id).await?;
+            return Ok(Some(CloudHost {
+                device_id: started.device_id,
+                cwd: started.path,
+                row_written: true,
+            }));
+        }
         let space_id =
             space_id.ok_or_else(|| RpcError::Failed("Cloud sessions run in a project.".into()))?;
         let space = self

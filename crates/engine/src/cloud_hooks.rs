@@ -3,7 +3,7 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{OnceLock, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use pacific_proto::CloudHookLogResult;
@@ -13,14 +13,38 @@ const PIPE_DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 const LOGIN_PATH_TIMEOUT: Duration = Duration::from_secs(5);
 
 static EXTRA_PATH_DIRS: OnceLock<RwLock<Vec<PathBuf>>> = OnceLock::new();
-static RESUME_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+static RESUME_LOCK: OnceLock<Arc<tokio::sync::Mutex<()>>> = OnceLock::new();
 
 fn extra_path_store() -> &'static RwLock<Vec<PathBuf>> {
     EXTRA_PATH_DIRS.get_or_init(|| RwLock::new(Vec::new()))
 }
 
-fn resume_lock() -> &'static tokio::sync::Mutex<()> {
-    RESUME_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+fn resume_lock() -> Arc<tokio::sync::Mutex<()>> {
+    RESUME_LOCK
+        .get_or_init(|| Arc::new(tokio::sync::Mutex::new(())))
+        .clone()
+}
+
+/// Prepends safe directories (such as Boat's pre-installed CLI dirs) to the
+/// in-process augmented `PATH` without mutating process-global env via `unsafe set_var`.
+pub fn prepend_extra_path_dirs(dirs: &[PathBuf]) {
+    if dirs.is_empty() {
+        return;
+    }
+    let mut store = extra_path_store()
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut prepend = Vec::new();
+    for dir in dirs {
+        let raw = dir.to_string_lossy();
+        if is_safe_path_dir(&raw) && !store.contains(dir) && !prepend.contains(dir) {
+            prepend.push(dir.clone());
+        }
+    }
+    if !prepend.is_empty() {
+        prepend.append(&mut *store);
+        *store = prepend;
+    }
 }
 
 /// Returns the process `PATH` augmented with safe directories discovered after `.agents/setup`,
@@ -209,12 +233,14 @@ fn is_safe_path_dir(entry: &str) -> bool {
     if !path.is_absolute() {
         return false;
     }
-    // Skip world-writable temp directories and relative markers.
+    // Skip world-writable temp/shm directories and relative markers.
     if entry == "."
         || entry == "/tmp"
         || entry.starts_with("/tmp/")
         || entry == "/var/tmp"
         || entry.starts_with("/var/tmp/")
+        || entry == "/dev/shm"
+        || entry.starts_with("/dev/shm/")
     {
         return false;
     }
@@ -252,15 +278,16 @@ fn persist_added_path(added: &[String], data_dir: &Path) {
         shell_quote_single(&format!("{joined}:"))
     );
 
-    // Best-effort write to /etc/profile.d/pacific-agents-path.sh; fall back to data_dir/agents-path.sh.
+    // Best-effort write to /etc/profile.d/pacific-agents-path.sh (0o644);
+    // fall back to data_dir/agents-path.sh (0o600).
     let system_path = Path::new("/etc/profile.d/pacific-agents-path.sh");
-    let wrote_system = std::fs::write(system_path, &script).is_ok();
+    let wrote_system = write_script_with_mode(system_path, &script, 0o644).is_ok();
     if !wrote_system {
         let fallback = data_dir.join("agents-path.sh");
         if let Some(parent) = fallback.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        if let Err(err) = std::fs::write(&fallback, &script) {
+        if let Err(err) = write_script_with_mode(&fallback, &script, 0o600) {
             tracing::warn!(error = %err, "cloud_hooks: could not persist added PATH dirs");
         }
     }
@@ -297,6 +324,25 @@ async fn terminate_process_group(pid: u32) {
 #[cfg(not(unix))]
 async fn terminate_process_group(_pid: u32) {}
 
+fn write_script_with_mode(path: &Path, content: &str, mode: u32) -> std::io::Result<()> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create(true).write(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(mode).custom_flags(libc::O_NOFOLLOW);
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+    let mut file = opts.open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = file.set_permissions(std::fs::Permissions::from_mode(mode));
+    }
+    file.write_all(content.as_bytes())
+}
+
 fn open_replaced_log(data_dir: &Path, hook: &str) -> (PathBuf, Option<std::fs::File>) {
     let path = log_path_for(data_dir, hook);
     if let Some(parent) = path.parent() {
@@ -307,7 +353,7 @@ fn open_replaced_log(data_dir: &Path, hook: &str) -> (PathBuf, Option<std::fs::F
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
+        opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
     let file = opts.open(&path).ok();
     #[cfg(unix)]
@@ -426,22 +472,36 @@ pub async fn run_setup(repo_root: &Path, data_dir: &Path, opts: SetupOpts) -> Ho
         let leader_pid = pid;
         let wait_fut = async move {
             if let Some(p) = leader_pid {
-                let _ = tokio::task::spawn_blocking(move || unsafe {
-                    let mut info: libc::siginfo_t = std::mem::zeroed();
-                    let _ = libc::waitid(
-                        libc::P_PID,
-                        p as libc::id_t,
-                        &mut info,
-                        libc::WEXITED | libc::WNOWAIT,
-                    );
+                tokio::task::spawn_blocking(move || unsafe {
+                    loop {
+                        let mut info: libc::siginfo_t = std::mem::zeroed();
+                        let rc = libc::waitid(
+                            libc::P_PID,
+                            p as libc::id_t,
+                            &mut info,
+                            libc::WEXITED | libc::WNOWAIT,
+                        );
+                        if rc == -1
+                            && std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR)
+                        {
+                            continue;
+                        }
+                        return rc;
+                    }
                 })
-                .await;
+                .await
+                .unwrap_or(-1)
+            } else {
+                -1
             }
         };
         match tokio::time::timeout(opts.timeout, wait_fut).await {
-            Ok(()) => {
-                // Leader exited and is still unreaped (WNOWAIT), so killing -pgid cannot race PID reuse.
-                if let Some(pid) = pid {
+            Ok(rc) => {
+                // Only terminate -pgid when waitid succeeded (leader exited and is still
+                // unreaped via WNOWAIT), so killing -pgid cannot race PID reuse.
+                if rc == 0
+                    && let Some(pid) = pid
+                {
                     terminate_process_group(pid).await;
                 }
                 let code = match child.wait().await {
@@ -532,7 +592,16 @@ pub async fn run_setup(repo_root: &Path, data_dir: &Path, opts: SetupOpts) -> Ho
 }
 
 pub async fn run_resume(repo_root: &Path, data_dir: &Path, opts: ResumeOpts) -> HookOutcome {
-    let _resume_guard = resume_lock().lock().await;
+    let lock = resume_lock();
+    let resume_guard = match lock.try_lock_owned() {
+        Ok(guard) => guard,
+        Err(_) => {
+            tracing::debug!("cloud_hooks: .agents/resume already running; coalescing");
+            return HookOutcome::Backgrounded {
+                log_path: log_path_for(data_dir, "resume"),
+            };
+        }
+    };
     let script = hook_path(repo_root, "resume");
     if !is_executable(&script) {
         return HookOutcome::Skipped;
@@ -669,6 +738,7 @@ pub async fn run_resume(repo_root: &Path, data_dir: &Path, opts: ResumeOpts) -> 
             );
             let bg_log = log_path.clone();
             tokio::spawn(async move {
+                let _resume_guard = resume_guard;
                 match child.wait().await {
                     Ok(status) if status.success() => {
                         tracing::info!(log = %bg_log.display(), "cloud_hooks: background .agents/resume finished");
@@ -744,7 +814,7 @@ mod tests {
     fn diff_path_dirs_finds_only_new_entries_in_order() {
         let added = diff_path_dirs(
             "/usr/bin:/bin",
-            "/opt/mise/bin:/usr/bin:/root/.cargo/bin:/opt/mise/bin:.:/tmp/evil:/bad\nline",
+            "/opt/mise/bin:/usr/bin:/root/.cargo/bin:/opt/mise/bin:.:/tmp/evil:/dev/shm:/dev/shm/bin:/bad\nline",
         );
         assert_eq!(added, vec!["/opt/mise/bin", "/root/.cargo/bin"]);
     }

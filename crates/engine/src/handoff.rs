@@ -20,10 +20,12 @@ const UNSTAGED_PATCH_ENTRY: &str = "unstaged.patch";
 const UNTRACKED_TAR_ENTRY: &str = "untracked.tar";
 const HARNESS_SESSION_TAR_ENTRY: &str = "harness-session.tar";
 
+const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const MAX_OUTER_DECOMPRESSED_BYTES: u64 = (MAX_BUNDLE_BYTES as u64) * 4;
 const MAX_HARNESS_SESSION_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_UNTRACKED_ENTRIES: usize = 10_000;
 const MAX_UNTRACKED_TOTAL_BYTES: u64 = (MAX_BUNDLE_BYTES as u64) * 2;
+const MAX_STDERR_BYTES: u64 = 1024 * 1024;
 const MAX_JSONL_LINE_BYTES: usize = 8 * 1024 * 1024;
 const GIT_COMMAND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
@@ -310,13 +312,25 @@ pub fn build_handoff_bundle(
         None
     };
 
-    let staged_patch = git_stdout_bytes(repo_dir, &["diff", "--cached", "--binary"])?;
-    let unstaged_patch = git_stdout_bytes(repo_dir, &["diff", "--binary"])?;
+    let staged_patch = git_stdout_bytes(
+        repo_dir,
+        &["diff", "--no-ext-diff", "--no-textconv", "--cached", "--binary"],
+    )?;
+    let unstaged_patch = git_stdout_bytes(
+        repo_dir,
+        &["diff", "--no-ext-diff", "--no-textconv", "--binary"],
+    )?;
 
     let mut changed_paths: BTreeSet<String> = BTreeSet::new();
     for raw in [
-        git_stdout_bytes(repo_dir, &["diff", "--cached", "--name-only", "-z"])?,
-        git_stdout_bytes(repo_dir, &["diff", "--name-only", "-z"])?,
+        git_stdout_bytes(
+            repo_dir,
+            &["diff", "--no-ext-diff", "--no-textconv", "--cached", "--name-only", "-z"],
+        )?,
+        git_stdout_bytes(
+            repo_dir,
+            &["diff", "--no-ext-diff", "--no-textconv", "--name-only", "-z"],
+        )?,
     ] {
         for path in split_nul_utf8(&raw) {
             if !path.is_empty() {
@@ -562,7 +576,7 @@ pub fn apply_handoff_bundle(
     let mut commits_bundle: Option<Vec<u8>> = None;
     let mut staged_patch: Option<Vec<u8>> = None;
     let mut unstaged_patch: Option<Vec<u8>> = None;
-    let mut untracked_tar: Option<Vec<u8>> = None;
+    let mut untracked_tar_file: Option<tempfile::NamedTempFile> = None;
     let mut harness_session_tar: Option<Vec<u8>> = None;
 
     {
@@ -585,27 +599,55 @@ pub fn apply_handoff_bundle(
             if !entry.header().entry_type().is_file() {
                 return Err(HandoffError::UnsafeArchivePath(raw_path));
             }
+            let entry_cap = match raw_path.as_str() {
+                MANIFEST_ENTRY => MAX_MANIFEST_BYTES,
+                COMMITS_BUNDLE_ENTRY | STAGED_PATCH_ENTRY | UNSTAGED_PATCH_ENTRY => {
+                    MAX_BUNDLE_BYTES as u64
+                }
+                UNTRACKED_TAR_ENTRY => MAX_UNTRACKED_TOTAL_BYTES + (MAX_UNTRACKED_ENTRIES as u64 * 1024),
+                HARNESS_SESSION_TAR_ENTRY => MAX_HARNESS_SESSION_BYTES + (1024 * 1024),
+                _ => return Err(HandoffError::UnsafeArchivePath(raw_path)),
+            };
             let size = entry.header().size()?;
+            if size > entry_cap {
+                return Err(HandoffError::BundleTooLarge);
+            }
             total_read = total_read.saturating_add(size);
             if total_read > MAX_OUTER_DECOMPRESSED_BYTES {
                 return Err(HandoffError::BundleTooLarge);
             }
-            let mut buf = Vec::new();
-            entry
-                .by_ref()
-                .take(MAX_OUTER_DECOMPRESSED_BYTES + 1)
-                .read_to_end(&mut buf)?;
-            if buf.len() as u64 > MAX_OUTER_DECOMPRESSED_BYTES {
-                return Err(HandoffError::BundleTooLarge);
-            }
-            match raw_path.as_str() {
-                MANIFEST_ENTRY => manifest_bytes = Some(buf),
-                COMMITS_BUNDLE_ENTRY => commits_bundle = Some(buf),
-                STAGED_PATCH_ENTRY => staged_patch = Some(buf),
-                UNSTAGED_PATCH_ENTRY => unstaged_patch = Some(buf),
-                UNTRACKED_TAR_ENTRY => untracked_tar = Some(buf),
-                HARNESS_SESSION_TAR_ENTRY => harness_session_tar = Some(buf),
-                _ => return Err(HandoffError::UnsafeArchivePath(raw_path)),
+            if raw_path == UNTRACKED_TAR_ENTRY {
+                // Stream untracked.tar directly to disk instead of buffering in RAM.
+                let mut tmp = tempfile::NamedTempFile::new()?;
+                let copied = std::io::copy(
+                    &mut entry.by_ref().take(entry_cap + 1),
+                    tmp.as_file_mut(),
+                )?;
+                if copied > entry_cap {
+                    return Err(HandoffError::BundleTooLarge);
+                }
+                use std::io::{Seek, SeekFrom};
+                tmp.as_file_mut().seek(SeekFrom::Start(0))?;
+                if copied > 0 {
+                    untracked_tar_file = Some(tmp);
+                }
+            } else {
+                let mut buf = Vec::new();
+                entry
+                    .by_ref()
+                    .take(entry_cap + 1)
+                    .read_to_end(&mut buf)?;
+                if buf.len() as u64 > entry_cap {
+                    return Err(HandoffError::BundleTooLarge);
+                }
+                match raw_path.as_str() {
+                    MANIFEST_ENTRY => manifest_bytes = Some(buf),
+                    COMMITS_BUNDLE_ENTRY => commits_bundle = Some(buf),
+                    STAGED_PATCH_ENTRY => staged_patch = Some(buf),
+                    UNSTAGED_PATCH_ENTRY => unstaged_patch = Some(buf),
+                    HARNESS_SESSION_TAR_ENTRY => harness_session_tar = Some(buf),
+                    _ => return Err(HandoffError::UnsafeArchivePath(raw_path)),
+                }
             }
         }
     }
@@ -636,12 +678,18 @@ pub fn apply_handoff_bundle(
         manifest.branch.as_deref(),
     )?;
 
+    let orig_branch = git_current_branch(&landing_dir).ok().flatten();
     let orig_head = git_stdout_trimmed(&landing_dir, &["rev-parse", "HEAD"]).ok();
     struct ApplyRollbackGuard {
         repo_root: PathBuf,
         landing_dir: PathBuf,
         created_worktree: bool,
+        orig_branch: Option<String>,
         orig_head: Option<String>,
+        target_branch_name: Option<String>,
+        target_branch_prev_sha: Option<String>,
+        created_untracked: Vec<PathBuf>,
+        created_dirs: Vec<PathBuf>,
         committed: bool,
     }
     impl Drop for ApplyRollbackGuard {
@@ -649,11 +697,48 @@ pub fn apply_handoff_bundle(
             if self.committed {
                 return;
             }
+            for file in &self.created_untracked {
+                let _ = std::fs::remove_file(file);
+            }
+            for dir in self.created_dirs.iter().rev() {
+                let _ = std::fs::remove_dir(dir);
+            }
             if self.created_worktree {
                 let wt = self.landing_dir.to_string_lossy().into_owned();
                 let _ = git_command(&self.repo_root, &["worktree", "remove", "--force", &wt]);
-            } else if let Some(ref head) = self.orig_head {
-                let _ = git_command(&self.landing_dir, &["reset", "--hard", head]);
+            } else {
+                match (self.orig_branch.as_deref(), self.orig_head.as_deref()) {
+                    (Some(branch), Some(head)) => {
+                        let _ = git_command(&self.landing_dir, &["checkout", "--force", "-B", branch, head]);
+                        let _ = git_command(&self.landing_dir, &["reset", "--hard", head]);
+                    }
+                    (Some(branch), None) => {
+                        let _ = git_command(&self.landing_dir, &["checkout", "--force", branch]);
+                    }
+                    (None, Some(head)) => {
+                        let _ = git_command(&self.landing_dir, &["checkout", "--force", "--detach", head]);
+                        let _ = git_command(&self.landing_dir, &["reset", "--hard", head]);
+                    }
+                    (None, None) => {}
+                }
+            }
+            if let Some(ref tb) = self.target_branch_name
+                && self.orig_branch.as_deref() != Some(tb.as_str())
+            {
+                let ref_name = format!("refs/heads/{tb}");
+                let git_dir = if self.created_worktree {
+                    &self.repo_root
+                } else {
+                    &self.landing_dir
+                };
+                match self.target_branch_prev_sha.as_deref() {
+                    Some(prev) => {
+                        let _ = git_command(git_dir, &["update-ref", &ref_name, prev]);
+                    }
+                    None => {
+                        let _ = git_command(git_dir, &["update-ref", "-d", &ref_name]);
+                    }
+                }
             }
         }
     }
@@ -661,7 +746,12 @@ pub fn apply_handoff_bundle(
         repo_root: target_dir.to_path_buf(),
         landing_dir: landing_dir.clone(),
         created_worktree,
+        orig_branch,
         orig_head,
+        target_branch_name: None,
+        target_branch_prev_sha: None,
+        created_untracked: Vec::new(),
+        created_dirs: Vec::new(),
         committed: false,
     };
 
@@ -698,6 +788,10 @@ pub fn apply_handoff_bundle(
                     )?;
                     None
                 } else {
+                    let ref_name = format!("refs/heads/{fallback_branch}");
+                    rollback.target_branch_prev_sha =
+                        git_try_rev_parse(&landing_dir, &ref_name).ok().flatten();
+                    rollback.target_branch_name = Some(fallback_branch.clone());
                     run_git_ok(
                         &landing_dir,
                         &["checkout", "-B", &fallback_branch, &manifest.head_sha],
@@ -706,6 +800,10 @@ pub fn apply_handoff_bundle(
                     Some(fallback_branch)
                 }
             } else {
+                let ref_name = format!("refs/heads/{target_branch}");
+                rollback.target_branch_prev_sha =
+                    git_try_rev_parse(&landing_dir, &ref_name).ok().flatten();
+                rollback.target_branch_name = Some(target_branch.to_owned());
                 run_git_ok(
                     &landing_dir,
                     &["checkout", "-B", target_branch, &manifest.head_sha],
@@ -746,8 +844,13 @@ pub fn apply_handoff_bundle(
         )?;
     }
 
-    if let Some(untracked_bytes) = untracked_tar.as_deref().filter(|b| !b.is_empty()) {
-        unpack_untracked_tar(untracked_bytes, &landing_dir)?;
+    if let Some(mut untracked_file) = untracked_tar_file {
+        unpack_untracked_tar_from_reader(
+            untracked_file.as_file_mut(),
+            &landing_dir,
+            &mut rollback.created_untracked,
+            &mut rollback.created_dirs,
+        )?;
     }
 
     let (native_session_transferred, native_session_id) = match (
@@ -787,9 +890,45 @@ pub fn apply_handoff_bundle(
     })
 }
 
+#[cfg(test)]
 fn unpack_untracked_tar(tar_bytes: &[u8], landing_dir: &Path) -> Result<(), HandoffError> {
+    let mut files = Vec::new();
+    let mut dirs = Vec::new();
+    unpack_untracked_tar_from_reader(tar_bytes, landing_dir, &mut files, &mut dirs)
+}
+
+fn ensure_parent_dirs_tracked(
+    landing_dir: &Path,
+    parent: &Path,
+    created_dirs: &mut Vec<PathBuf>,
+) -> std::io::Result<()> {
+    let mut missing = Vec::new();
+    let mut cur = parent;
+    while cur != landing_dir && !cur.exists() {
+        missing.push(cur.to_path_buf());
+        match cur.parent() {
+            Some(p) => cur = p,
+            None => break,
+        }
+    }
+    for dir in missing.into_iter().rev() {
+        match std::fs::create_dir(&dir) {
+            Ok(()) => created_dirs.push(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+fn unpack_untracked_tar_from_reader<R: Read>(
+    reader: R,
+    landing_dir: &Path,
+    created_files: &mut Vec<PathBuf>,
+    created_dirs: &mut Vec<PathBuf>,
+) -> Result<(), HandoffError> {
     let landing_canon = std::fs::canonicalize(landing_dir)?;
-    let mut archive = tar::Archive::new(tar_bytes);
+    let mut archive = tar::Archive::new(reader);
     let mut entry_count = 0usize;
     let mut total_written = 0u64;
     for entry_res in archive.entries()? {
@@ -814,24 +953,34 @@ fn unpack_untracked_tar(tar_bytes: &[u8], landing_dir: &Path) -> Result<(), Hand
         let parent = dest
             .parent()
             .ok_or_else(|| HandoffError::UnsafeArchivePath(raw_path.clone()))?;
-        std::fs::create_dir_all(parent)?;
+        ensure_parent_dirs_tracked(landing_dir, parent, created_dirs)?;
         let parent_canon = std::fs::canonicalize(parent)?;
         if !parent_canon.starts_with(&landing_canon) {
             return Err(HandoffError::UnsafeArchivePath(raw_path));
         }
-        if let Ok(existing_meta) = std::fs::symlink_metadata(&dest)
-            && existing_meta.file_type().is_symlink()
-        {
-            return Err(HandoffError::UnsafeArchivePath(raw_path));
-        }
+        let existed = match std::fs::symlink_metadata(&dest) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err(HandoffError::UnsafeArchivePath(raw_path));
+                }
+                true
+            }
+            Err(_) => false,
+        };
         let raw_mode = entry.header().mode().unwrap_or(0o644) & 0o777;
         // Never allow group/world-writable or suid/sgid bits.
         let safe_mode = if raw_mode & 0o111 != 0 { 0o755 } else { 0o644 };
-        let mut out_file = std::fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(&dest)?;
+        let mut open_opts = std::fs::OpenOptions::new();
+        open_opts.create(true).write(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            open_opts.mode(safe_mode).custom_flags(libc::O_NOFOLLOW);
+        }
+        let mut out_file = open_opts.open(&dest)?;
+        if !existed {
+            created_files.push(dest.clone());
+        }
         let written = std::io::copy(&mut entry.by_ref().take(MAX_UNTRACKED_FILE_BYTES + 1), &mut out_file)?;
         if written > MAX_UNTRACKED_FILE_BYTES {
             drop(out_file);
@@ -894,11 +1043,21 @@ fn export_claude_session(
     };
 
     let main_file = project_dir.join(&session_filename);
+    let main_meta = std::fs::symlink_metadata(&main_file)?;
+    if !main_meta.file_type().is_file() {
+        return Ok(None);
+    }
+    let mut total_bytes = main_meta.len();
+    if total_bytes > MAX_HARNESS_SESSION_BYTES {
+        return Err(HandoffError::BundleTooLarge);
+    }
     let mut files = vec![(session_filename.clone(), std::fs::read(&main_file)?)];
 
     let sidecar_dir = project_dir.join(&req.session_id);
-    if sidecar_dir.is_dir() {
-        collect_files_recursive(&project_dir, &sidecar_dir, &mut files)?;
+    if let Ok(sidecar_meta) = std::fs::symlink_metadata(&sidecar_dir)
+        && sidecar_meta.file_type().is_dir()
+    {
+        collect_files_recursive(&project_dir, &sidecar_dir, &mut total_bytes, &mut files)?;
     }
 
     let mut file_names = Vec::with_capacity(files.len());
@@ -1062,7 +1221,15 @@ fn import_native_session(
                 rel_path.display().to_string(),
             ));
         }
-        std::fs::write(&dest, data)?;
+        let mut open_opts = std::fs::OpenOptions::new();
+        open_opts.create(true).write(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            open_opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+        }
+        let mut out_file = open_opts.open(&dest)?;
+        out_file.write_all(&data)?;
         set_file_mode(&dest, 0o600);
     }
     Ok(true)
@@ -1139,6 +1306,7 @@ fn collect_matching_codex_files(
 fn collect_files_recursive(
     base: &Path,
     dir: &Path,
+    total_bytes: &mut u64,
     out: &mut Vec<(String, Vec<u8>)>,
 ) -> Result<(), HandoffError> {
     let mut entries: Vec<_> = std::fs::read_dir(dir)?.collect::<Result<Vec<_>, _>>()?;
@@ -1150,8 +1318,12 @@ fn collect_files_recursive(
             continue;
         }
         if meta.file_type().is_dir() {
-            collect_files_recursive(base, &path, out)?;
+            collect_files_recursive(base, &path, total_bytes, out)?;
         } else if meta.file_type().is_file() {
+            *total_bytes = total_bytes.saturating_add(meta.len());
+            if *total_bytes > MAX_HARNESS_SESSION_BYTES {
+                return Err(HandoffError::BundleTooLarge);
+            }
             let rel = path
                 .strip_prefix(base)
                 .map_err(|_| HandoffError::UnsafeArchivePath(path.display().to_string()))?;
@@ -1205,7 +1377,17 @@ fn validate_branch_name(branch: &str) -> Result<(), HandoffError> {
         )));
     }
     let output = Command::new("git")
-        .args(["check-ref-format", "--branch", branch])
+        .args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "diff.external=",
+            "check-ref-format",
+            "--branch",
+            branch,
+        ])
         .output()?;
     if !output.status.success() {
         return Err(HandoffError::GitFailed(format!(
@@ -1416,6 +1598,14 @@ fn branch_checked_out_in_other_worktree(
 
 fn git_command(repo_dir: &Path, args: &[&str]) -> Result<std::process::Output, HandoffError> {
     let mut child = Command::new("git")
+        .args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "diff.external=",
+        ])
         .arg("-C")
         .arg(repo_dir)
         .args(args)
@@ -1425,17 +1615,19 @@ fn git_command(repo_dir: &Path, args: &[&str]) -> Result<std::process::Output, H
         .spawn()?;
     let mut stdout_pipe = child.stdout.take();
     let mut stderr_pipe = child.stderr.take();
+    let out_cap = (MAX_BUNDLE_BYTES as u64) + 1;
+    let err_cap = MAX_STDERR_BYTES + 1;
     let out_handle = std::thread::spawn(move || {
         let mut buf = Vec::new();
         if let Some(ref mut r) = stdout_pipe {
-            let _ = r.read_to_end(&mut buf);
+            let _ = r.take(out_cap).read_to_end(&mut buf);
         }
         buf
     });
     let err_handle = std::thread::spawn(move || {
         let mut buf = Vec::new();
         if let Some(ref mut r) = stderr_pipe {
-            let _ = r.read_to_end(&mut buf);
+            let _ = r.take(err_cap).read_to_end(&mut buf);
         }
         buf
     });
@@ -1456,6 +1648,9 @@ fn git_command(repo_dir: &Path, args: &[&str]) -> Result<std::process::Output, H
         std::thread::sleep(std::time::Duration::from_millis(10));
     };
     let stdout = out_handle.join().unwrap_or_default();
+    if stdout.len() > MAX_BUNDLE_BYTES {
+        return Err(HandoffError::BundleTooLarge);
+    }
     let stderr = err_handle.join().unwrap_or_default();
     Ok(std::process::Output {
         status,
