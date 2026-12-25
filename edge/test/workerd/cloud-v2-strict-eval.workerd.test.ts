@@ -555,18 +555,20 @@ describe("Strict Eval 3: ProjectBakery & SnapshotBuildWorkflow zero-secret & rel
     const buildCmds = st.calls
       .filter((c) => c.sandboxId === saved.sandboxId && c.path.endsWith("/commands"))
       .map((c) => decodeWrappedScript(String(c.body?.command ?? "")));
+    const fetchScript = buildCmds.find((c) => c.includes("PACIFIC_HEAD_SHA="))!;
     const setupScript = buildCmds.find((c) => c.includes("PACIFIC_CLOUD_PREWARM=1"))!;
+    expect(fetchScript).toBeDefined();
     expect(setupScript).toBeDefined();
     expect(setupScript).toContain("PACIFIC_CLOUD=1");
     expect(setupScript).toContain("PACIFIC_CLOUD_PREWARM=1");
-    // Caller-supplied cloneToken must NEVER be used; token is minted via Vault inside fetch-and-setup
+    // Caller-supplied cloneToken must NEVER be used; token is minted via Vault inside fetch-repo ONLY
+    expect(fetchScript).not.toContain(btoa(secretToken));
+    expect(fetchScript).toContain(btoa("ghs_vault_ro_clone_tok"));
+    expect(fetchScript).toContain("cleanup_tok\nunset GIT_ASKPASS");
+    // run-setup must have ZERO clone token anywhere
     expect(setupScript).not.toContain(btoa(secretToken));
-    expect(setupScript).toContain(btoa("ghs_vault_ro_clone_tok"));
-    // Token cleanup must run BEFORE .agents/setup
-    const cleanupIdx = setupScript.indexOf("cleanup_tok\nunset GIT_ASKPASS");
-    const setupIdx = setupScript.indexOf("PACIFIC_CLOUD_PREWARM=1");
-    expect(cleanupIdx).toBeGreaterThan(0);
-    expect(cleanupIdx).toBeLessThan(setupIdx);
+    expect(setupScript).not.toContain(btoa("ghs_vault_ro_clone_tok"));
+    expect(setupScript).not.toContain("GIT_ASKPASS");
     expect(buildCmds.join("\n")).not.toContain("AMP_ORB");
     expect(SECRET_SCRUB_AND_VERIFY_COMMAND).not.toContain("AMP_ORB");
 

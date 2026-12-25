@@ -7,7 +7,8 @@ import {
   RETIRED_SNAPSHOT_GRACE_MS,
   SECRET_SCRUB_AND_VERIFY_COMMAND,
   UNUSED_SNAPSHOT_GC_MS,
-  buildFetchAndSetupCommand,
+  buildFetchRepoCommand,
+  buildRunSetupCommand,
   projectBakeryStub,
   redactSecrets,
   validateSnapshotRepo,
@@ -79,8 +80,8 @@ const decodeWrappedScript = (cmd: string): string => {
 };
 
 describe("R2-Edge: ProjectBakery cloneToken isolation, scrubbing & redaction", () => {
-  it("strips inherited git config, uses GIT_CONFIG_NOSYSTEM/GLOBAL=/dev/null & safe -c flags, mktemp & shred", () => {
-    const cmd = buildFetchAndSetupCommand({
+  it("strips inherited git config, uses GIT_CONFIG_NOSYSTEM/GLOBAL/ATTR_NOSYSTEM & safe -c flags, mktemp & shred", () => {
+    const cmd = buildFetchRepoCommand({
       cloneUrl: "https://github.com/acme/app.git",
       baseBranch: "main",
       repoDir: "app",
@@ -88,9 +89,11 @@ describe("R2-Edge: ProjectBakery cloneToken isolation, scrubbing & redaction", (
     });
     const script = decodeWrappedScript(cmd);
     expect(script).toContain('rm -rf "$HOME/.gitconfig" "$HOME/.config/git"');
-    expect(script).toContain("GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git");
+    expect(script).toContain("GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 git");
     expect(script).toContain("-c core.hooksPath=/dev/null");
     expect(script).toContain("-c core.fsmonitor=false");
+    expect(script).toContain("-c core.sshCommand=/bin/false");
+    expect(script).toContain("-c protocol.ext.allow=never");
     expect(script).toContain("-c credential.helper=");
     expect(script).toContain("-c http.extraHeader=");
     expect(script).toContain("mktemp /tmp/.pacific-clone-token-XXXXXX");
@@ -100,6 +103,10 @@ describe("R2-Edge: ProjectBakery cloneToken isolation, scrubbing & redaction", (
     expect(script).toContain('chmod 600 "$tok_file"');
     expect(script).toContain("shred -u");
     expect(script).toContain("rm -f");
+    expect(cmd).toContain("trap 'rm -f \"$f\"' EXIT");
+    const setupScript = decodeWrappedScript(buildRunSetupCommand({ repoDir: "app" }));
+    expect(setupScript).not.toContain("ghs_secret_r2_tok");
+    expect(setupScript).not.toContain("GIT_ASKPASS");
   });
 
   it("expands SECRET_SCRUB_AND_VERIFY_COMMAND targets, recursive .git/config scan, and redactSecrets patterns", () => {
@@ -116,11 +123,23 @@ describe("R2-Edge: ProjectBakery cloneToken isolation, scrubbing & redaction", (
       "$HOME/.bash_history",
       "$HOME/.zsh_history",
       "$HOME/.local/share/keyrings",
-      "find \"$HOME\" -maxdepth 4 -name config -path '*/.git/config'",
-      "x-access-token|ghs_|ghp_|github_pat_|Authorization:|Bearer |Basic |insteadOf|credential\\.helper|hooksPath|fsmonitor|sshCommand|extraHeader"
+      "find \"$HOME\" -name config -path '*/.git/config'",
+      "git config --file \"$cfg\" --list",
+      "grep -Eiq",
+      "credential\\..*helper",
+      "include\\.",
+      "includeIf\\.",
+      "filter\\.",
+      "alias\\.",
+      "gitProxy",
+      "http\\..*proxy",
+      "sslVerify",
+      "askPass",
+      "diff\\.external"
     ]) {
       expect(SECRET_SCRUB_AND_VERIFY_COMMAND).toContain(target);
     }
+    expect(SECRET_SCRUB_AND_VERIFY_COMMAND).not.toContain("-maxdepth 4");
 
     const input =
       "pat=github_pat_11ABCDEF_xyz x-access-token:tok123@github.com Basic dXNlcjpwYXNzMTIzNDU= aws=AKIAIOSFODNN7EXAMPLE gcp=AIzaSyA12345678901234567890123456789012 raw=custom_literal_tok";
@@ -421,9 +440,17 @@ describe("R2-Edge: fork noEnv:true, scrub hardening, sharedSandbox retry/attach 
           const forkCall = st.calls.find((c) => c.method === "POST" && c.path === `/sandboxes/${main.sandboxId}/fork`);
           if (!forkCall) return false;
           expect(forkCall.body?.noEnv).toBe(true);
-          expect((forkCall.body?.env as Record<string, string> | undefined)?.PACIFIC_FORK_PENDING_SCRUB).toBe("1");
-          const childSandbox = st.sandboxes.find((sb) => sb.env.PACIFIC_CLOUD_CHAT === forkedChild);
+          expect(forkCall.body?.env).toEqual({ PACIFIC_FORK_PENDING_SCRUB: "1" });
+          const childSandbox = st.sandboxes.find((sb) =>
+            st.calls.some(
+              (c) =>
+                c.sandboxId === sb.id &&
+                c.path.endsWith("/commands") &&
+                String(c.body?.command ?? "").includes(`.${child.deviceId}.`)
+            )
+          );
           if (!childSandbox) return false;
+          expect(childSandbox.env).toEqual({ PACIFIC_FORK_PENDING_SCRUB: "1" });
           const scrubCmd = st.calls
             .filter((c) => c.sandboxId === childSandbox.id && c.path.endsWith("/commands"))
             .map((c) => String(c.body?.command ?? ""))

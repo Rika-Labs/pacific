@@ -180,7 +180,8 @@ describe("Cloud delegates", () => {
       repo: { fullName: "someone/else", cloneUrl: "https://github.com/someone/else.git", defaultBranch: "main" }
     });
     expect(asUser.status).toBe(403);
-    expect((await startChild(u, runner, `x-${rand()}`, main.chatId, { config: { harness: "cursor" } })).status).toBe(400);
+    expect((await startChild(u, runner, `x-${rand()}`, main.chatId, { config: { harness: "cursor" }, placement: "shared" })).status).toBe(200);
+    expect((await startChild(u, runner, `x-${rand()}`, main.chatId, { config: { harness: "unknown-harness" } })).status).toBe(400);
 
     const child = `child-${rand()}`;
     const { deviceId } = (await (await startChild(u, runner, child, main.chatId)).json()) as { deviceId: string };

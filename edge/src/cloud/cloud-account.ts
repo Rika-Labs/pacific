@@ -423,8 +423,10 @@ const BOAT_RESERVED_PORTS = new Set([22, 6080, 8090, 8911]);
 const isBoatReservedPort = (port: number): boolean =>
   BOAT_RESERVED_PORTS.has(port) || (port >= 47984 && port <= 48010);
 
-const isHttpsUrl = (raw: string): boolean => {
-  if (raw.length === 0 || /[\s\u0000-\u001f\u007f]/.test(raw)) return false;
+const DNS_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+export const isHttpsUrl = (raw: string): boolean => {
+  if (raw.length === 0 || raw.length > 1024 || /[\s\u0000-\u001f\u007f]/.test(raw)) return false;
   try {
     const parsed = new URL(raw);
     if (parsed.protocol !== "https:") return false;
@@ -434,6 +436,8 @@ const isHttpsUrl = (raw: string): boolean => {
     if (!host.endsWith(".on.boat.dev")) return false;
     const sub = host.slice(0, -".on.boat.dev".length);
     if (!sub || sub.startsWith(".") || sub.endsWith(".")) return false;
+    const labels = sub.split(".");
+    if (!labels.every((label) => DNS_LABEL_RE.test(label))) return false;
     return true;
   } catch {
     return false;
@@ -1742,9 +1746,12 @@ export class CloudAccount extends DurableObject<Env> {
         return { ok: true, value: { session: woken.value, reused: true } };
       }
       if (host.state === "error" && !host.runnerKey && this.acct.state === "ready") {
-        const prov = await this.beginProvision(caller, host, edgeUrl, {
-          ...(options.handoffEpoch !== undefined ? { handoffEpoch: options.handoffEpoch } : {})
-        });
+        const prov = await this.beginProvision(
+          caller,
+          host,
+          edgeUrl,
+          host === existing && options.handoffEpoch !== undefined ? { handoffEpoch: options.handoffEpoch } : {}
+        );
         if (!prov.ok) return prov;
         return { ok: true, value: { session: this.sessionView(existing), reused: true } };
       }
@@ -1876,6 +1883,10 @@ export class CloudAccount extends DurableObject<Env> {
             const info = await provider.get(s.sandboxId);
             if (info.state !== "stopped") return { handled: false };
           } catch {
+            return { handled: false };
+          }
+          const cur = this.sessions.get(s.chatId);
+          if (cur !== s || cur.sandboxId !== event.sandboxId || cur.pendingDelete || cur.state === "deleting") {
             return { handled: false };
           }
         }

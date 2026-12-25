@@ -373,11 +373,14 @@ export const createBoatFake = () => {
           }
           return reply(200, { ok: true, type: "command.finished", success: true, exitCode: 0, stdout: "SCRUB_VERIFIED=ok\n", stderr: "", timedOut: false });
         }
+        if (decoded.includes("PACIFIC_HEAD_SHA=")) {
+          return reply(200, { ok: true, type: "command.finished", success: true, exitCode: 0, stdout: "PACIFIC_HEAD_SHA=abc1234deadbeef\n", stderr: "", timedOut: false });
+        }
         if (decoded.includes("PACIFIC_CLOUD_PREWARM=1")) {
           if (sandbox.setupExit !== undefined && sandbox.setupExit !== 0) {
             return reply(200, { ok: true, type: "command.finished", success: false, exitCode: sandbox.setupExit, stdout: "", stderr: "setup boom", timedOut: false });
           }
-          return reply(200, { ok: true, type: "command.finished", success: true, exitCode: 0, stdout: "PACIFIC_HEAD_SHA=abc1234deadbeef\nPACIFIC_SETUP_HASH=feedface0123\n", stderr: "", timedOut: false });
+          return reply(200, { ok: true, type: "command.finished", success: true, exitCode: 0, stdout: "PACIFIC_SETUP_HASH=feedface0123\n", stderr: "", timedOut: false });
         }
         if (cmd.includes("__HTTP_STATUS__:")) {
           const payload =

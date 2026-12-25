@@ -150,6 +150,10 @@ describe("cloud install script", { timeout: 60_000 }, () => {
     expect(unit).toContain(`EnvironmentFile=${envFile}`);
     expect(unit).toContain(`ExecStart=${join(data, "app", "current", "pacific")} headless`);
     expect(unit).toContain("Restart=always");
+    expect(unit).toContain("RestartPreventExitStatus=78");
+    expect(unit).toContain('ExecStartPre=/bin/sh -c \'if [ "${PACIFIC_FORK_PENDING_SCRUB:-}" = "1" ] || tr "\\0" "\\n" </proc/1/environ 2>/dev/null | grep -qx "PACIFIC_FORK_PENDING_SCRUB=1"; then exit 78; fi\'');
+    expect(unit).not.toContain("[Install]");
+    expect(unit).not.toContain("WantedBy=multi-user.target");
     expect(calls().filter((c) => c.startsWith("curl"))).toHaveLength(2);
     expect(calls().find((c) => c.includes(".tar.gz"))).toMatch(/--retry 3 .*--speed-limit \d+ --speed-time \d+/);
     expect(calls()).toContain("systemctl restart pacific-cloud.service");
@@ -163,7 +167,9 @@ describe("cloud install script", { timeout: 60_000 }, () => {
     expect(calls().filter((c) => c.startsWith("curl"))).toHaveLength(1);
     expect(calls()).toContain("systemctl start pacific-cloud.service");
     expect(calls()).not.toContain("systemctl restart pacific-cloud.service");
-    expect(calls()).toContain("systemctl enable pacific-cloud.service pacific-cloud-boot.service");
+    expect(calls()).toContain("systemctl disable pacific-cloud.service");
+    expect(calls()).toContain("systemctl enable pacific-cloud-boot.service");
+    expect(calls()).not.toContain("systemctl enable pacific-cloud.service pacific-cloud-boot.service");
     expect(calls()).toContain("systemctl start pacific-cloud-boot.service");
 
     clearCalls();
