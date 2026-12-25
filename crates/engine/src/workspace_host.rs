@@ -125,6 +125,7 @@ struct WorkspaceHostInner {
     peer_alive: Mutex<Option<PeerAliveHook>>,
     presence_watch: Mutex<PresenceWatch>,
     room_joined_at: std::sync::atomic::AtomicI64,
+    join_generation: std::sync::atomic::AtomicU64,
     local_unsaved: AtomicBool,
     registry_base: Mutex<Option<RegistryBase>>,
     published: Mutex<Option<PublishedVersions>>,
@@ -303,6 +304,7 @@ impl WorkspaceHost {
                 peer_alive: Mutex::new(None),
                 presence_watch: Mutex::new(PresenceWatch::default()),
                 room_joined_at: std::sync::atomic::AtomicI64::new(0),
+                join_generation: std::sync::atomic::AtomicU64::new(0),
                 local_unsaved: AtomicBool::new(false),
                 registry_base: Mutex::new(None),
                 published: Mutex::new(None),
@@ -345,6 +347,11 @@ impl WorkspaceHost {
         mut token_changes: Option<tokio::sync::watch::Receiver<u64>>,
         token: Option<Arc<dyn pacific_rpc::TokenSource>>,
     ) {
+        let generation = self
+            .inner
+            .join_generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
         self.mutate(|doc| doc.set_local_only(false));
         let org_id = self.inner.config.org_id.clone();
         let reg = self.inner.reg.clone();
@@ -355,9 +362,17 @@ impl WorkspaceHost {
             let mut online = pacific_sync::wake::subscribe_online();
             let mut backoff = JOIN_RETRY_BASE;
             loop {
-                if weak.upgrade().is_none() {
+                let Some(inner) = weak.upgrade() else {
+                    return;
+                };
+                if inner
+                    .join_generation
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                    != generation
+                {
                     return;
                 }
+                drop(inner);
                 let tuning = RegistryTuning {
                     probe_quiet: REGISTRY_PROBE_QUIET,
                     ..RegistryTuning::default()
@@ -384,6 +399,13 @@ impl WorkspaceHost {
                             return;
                         }
                         let Some(inner) = weak.upgrade() else { return };
+                        if inner
+                            .join_generation
+                            .load(std::sync::atomic::Ordering::SeqCst)
+                            != generation
+                        {
+                            return;
+                        }
                         *lock(&inner.room) = Some(client.clone());
                         inner
                             .room_joined_at
@@ -409,7 +431,12 @@ impl WorkspaceHost {
                                 }
                             }
                         }
-                        if let Some(inner) = weak.upgrade() {
+                        if let Some(inner) = weak.upgrade()
+                            && inner
+                                .join_generation
+                                .load(std::sync::atomic::Ordering::SeqCst)
+                                == generation
+                        {
                             *lock(&inner.room) = None;
                         }
                         return;
@@ -442,7 +469,17 @@ impl WorkspaceHost {
     }
 
     pub fn disconnect_edge(&self) {
+        self.inner
+            .join_generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         lock(&self.inner.room).take();
+    }
+
+    pub fn reconnect_edge(&self) {
+        if self.inner.config.edge.is_none() {
+            return;
+        }
+        self.join_room();
     }
 
     pub fn set_peer_alive_hook(&self, hook: PeerAliveHook) {

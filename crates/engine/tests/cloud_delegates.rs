@@ -98,6 +98,8 @@ async fn a_cloud_machine_starts_delegates_of_its_own_chat() {
         repo: Some("acme/app".into()),
         path: Some("/home/user/app".into()),
         branch: None,
+        snapshot_sha: None,
+        handoff_epoch: None,
     }));
     let (edge_url, seen) = edge().await;
     let dir = tempfile::tempdir().unwrap();
