@@ -1,4 +1,4 @@
-//! Strict, adversarial, end-to-end Rust evaluation suite for Pacific Cloud v2.
+//! End-to-end Cloud scenarios, adversarial ones included.
 //!
 //! Uses real git repos (`git init --bare` + source + target), real child processes
 //! for `.agents/setup` and `.agents/resume`, real SQLite WAL stores, real Loro CRDT
@@ -274,7 +274,7 @@ fn complete_assistant_texts(core: &EngineCore, chat_id: &str) -> Vec<String> {
 // ============================================================================
 
 #[tokio::test(flavor = "multi_thread")]
-async fn inv1_park_refuses_busy_holds_while_parked_checkpoints_wal_and_wakes_losslessly() {
+async fn park_refuses_busy_holds_while_parked_checkpoints_wal_and_wakes_losslessly() {
     let tmp = tempfile::tempdir().unwrap();
     let chat = "chat-park-eval";
     let harness = Arc::new(RecordingHarness::new(HarnessId::Mock, "sess-park"));
@@ -289,9 +289,9 @@ async fn inv1_park_refuses_busy_holds_while_parked_checkpoints_wal_and_wakes_los
     queue_run(&core, chat, "m-busy", "waiting before park", None, None);
     let busy_err = core
         .doc_host
-        .quiesce_for_sleep_opts(true, false)
+        .park(false)
         .await
-        .expect_err("waiting command in chat doc must cause quiesce_for_sleep_opts(true, false) to refuse");
+        .expect_err("waiting command in chat doc must cause park(false) to refuse");
     assert!(
         busy_err.contains("waiting"),
         "expected waiting-command refusal, got: {busy_err}"
@@ -309,7 +309,7 @@ async fn inv1_park_refuses_busy_holds_while_parked_checkpoints_wal_and_wakes_los
     // Idle engine: park-not-kill succeeds and marks parked + quiesced.
     assert_eq!(core.doc_host.wake_epoch(), 0);
     core.doc_host
-        .quiesce_for_sleep_opts(true, false)
+        .park(false)
         .await
         .expect("idle engine must park cleanly");
     assert!(core.doc_host.is_parked(), "parked flag must be true");
@@ -427,7 +427,7 @@ impl Steps for EvalSteps {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn inv2_decoupled_wake_update_defers_normal_and_gates_breaking_min_cloud_version() {
+async fn decoupled_wake_update_defers_normal_and_gates_breaking_min_cloud_version() {
     // 1. Normal newer update returns "deferredToBackground" immediately (< 200ms).
     let steps = EvalSteps::new(Found::Deferred("99.0.0".into()));
     let started = Instant::now();
@@ -492,7 +492,7 @@ async fn inv2_decoupled_wake_update_defers_normal_and_gates_breaking_min_cloud_v
 }
 
 #[test]
-fn inv2_ensure_boatignore_is_idempotent_and_preserves_custom_patterns_above_and_below() {
+fn ensure_boatignore_is_idempotent_and_preserves_custom_patterns_above_and_below() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
     let boatignore = home.join(".boatignore");
@@ -551,7 +551,7 @@ fn pid_alive(pid: libc::pid_t) -> bool {
 
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
-async fn inv3_setup_env_strips_amp_orb_kills_orphan_group_and_handles_exit_and_timeout() {
+async fn setup_env_strips_amp_orb_kills_orphan_group_and_handles_exit_and_timeout() {
     let _serial = ENV_SERIAL.lock().await;
     let _restore = EnvRestore::set(&[("AMP_ORB", "1"), ("AMP_ORB_TOKEN", "should-be-stripped")]);
 
@@ -677,7 +677,7 @@ async fn inv3_setup_env_strips_amp_orb_kills_orphan_group_and_handles_exit_and_t
 
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
-async fn inv3_resume_env_wake_kinds_and_background_detachment_plus_log_traversal_rejection() {
+async fn resume_env_wake_kinds_and_background_detachment_plus_log_traversal_rejection() {
     let _serial = ENV_SERIAL.lock().await;
     let _restore = EnvRestore::set(&[("AMP_ORB", "1"), ("AMP_ORB_EXTRA", "leak")]);
 
@@ -860,12 +860,12 @@ fn craft_tar_gz(entries: &[(&str, tar::EntryType, &[u8])]) -> Vec<u8> {
 }
 
 #[test]
-fn inv4_real_git_bundle_roundtrip_excludes_secrets_oversized_and_escaping_symlinks() {
+fn real_git_bundle_roundtrip_excludes_secrets_oversized_and_escaping_symlinks() {
     let (tmp, origin, src, dst) = init_real_git_topology();
     let origin_refs_before = git(&origin, &["for-each-ref"]);
 
-    // Branch feat/cloud-v2 with 3 unpushed commits.
-    git(&src, &["checkout", "-b", "feat/cloud-v2"]);
+    // Branch feat/cloud with 3 unpushed commits.
+    git(&src, &["checkout", "-b", "feat/cloud"]);
     for i in 1..=3 {
         std::fs::write(src.join(format!("c{i}.txt")), format!("commit {i}\n")).unwrap();
         git(&src, &["add", &format!("c{i}.txt")]);
@@ -905,7 +905,7 @@ fn inv4_real_git_bundle_roundtrip_excludes_secrets_oversized_and_escaping_symlin
 
     let built = build_handoff_bundle(&src, None).expect("build_handoff_bundle");
     assert_eq!(built.manifest.version, HANDOFF_VERSION);
-    assert_eq!(built.manifest.branch.as_deref(), Some("feat/cloud-v2"));
+    assert_eq!(built.manifest.branch.as_deref(), Some("feat/cloud"));
     assert_eq!(built.manifest.head_sha, expected_head);
     assert_eq!(built.manifest.unpushed_commits, 3);
     assert!(
@@ -938,8 +938,8 @@ fn inv4_real_git_bundle_roundtrip_excludes_secrets_oversized_and_escaping_symlin
     assert_eq!(git(&origin, &["for-each-ref"]), origin_refs_before);
 
     assert!(!applied.created_worktree);
-    assert_eq!(applied.branch.as_deref(), Some("feat/cloud-v2"));
-    assert_eq!(git(&dst, &["symbolic-ref", "--short", "HEAD"]), "feat/cloud-v2");
+    assert_eq!(applied.branch.as_deref(), Some("feat/cloud"));
+    assert_eq!(git(&dst, &["symbolic-ref", "--short", "HEAD"]), "feat/cloud");
     assert_eq!(git(&dst, &["rev-parse", "HEAD"]), expected_head);
     for i in 1..=3 {
         assert_eq!(
@@ -970,7 +970,7 @@ fn inv4_real_git_bundle_roundtrip_excludes_secrets_oversized_and_escaping_symlin
 }
 
 #[test]
-fn inv4_sha_tampering_and_tar_slip_attacks_are_strictly_rejected() {
+fn sha_tampering_and_tar_slip_attacks_are_strictly_rejected() {
     let (tmp, _origin, src, dst) = init_real_git_topology();
     let built = build_handoff_bundle(&src, None).expect("build");
     let wts = tmp.path().join("wts");
@@ -1059,7 +1059,7 @@ fn inv4_sha_tampering_and_tar_slip_attacks_are_strictly_rejected() {
 }
 
 #[test]
-fn inv4_real_merge_rebase_and_cherry_pick_conflicts_are_strictly_refused() {
+fn real_merge_rebase_and_cherry_pick_conflicts_are_strictly_refused() {
     let (_tmp, _origin, src, _dst) = init_real_git_topology();
     std::fs::write(src.join("conflict.txt"), "base\n").unwrap();
     git(&src, &["add", "conflict.txt"]);
@@ -1114,7 +1114,7 @@ fn inv4_real_merge_rebase_and_cherry_pick_conflicts_are_strictly_refused() {
 }
 
 #[test]
-fn inv4_dirty_target_repo_never_clobbers_local_work_and_uses_sibling_worktree() {
+fn dirty_target_repo_never_clobbers_local_work_and_uses_sibling_worktree() {
     let (tmp, _origin, src, dst) = init_real_git_topology();
     git(&src, &["checkout", "-b", "feat/incoming"]);
     std::fs::write(src.join("incoming.txt"), "from cloud\n").unwrap();
@@ -1155,7 +1155,7 @@ fn inv4_dirty_target_repo_never_clobbers_local_work_and_uses_sibling_worktree() 
 // ============================================================================
 
 #[tokio::test(flavor = "multi_thread")]
-async fn inv5_tier_b_all_11_cloud_harnesses_and_latest_switch_and_dedupe() {
+async fn tier_b_all_11_cloud_harnesses_and_latest_switch_and_dedupe() {
     assert_eq!(CLOUD_HARNESSES.len(), 11, "expected 11 cloud harnesses: {CLOUD_HARNESSES:?}");
 
     let tmp = tempfile::tempdir().unwrap();
@@ -1297,7 +1297,7 @@ async fn inv5_tier_b_all_11_cloud_harnesses_and_latest_switch_and_dedupe() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn inv5_host_epoch_fences_cloud_host_and_drops_command_draining() {
+async fn host_epoch_fences_cloud_host_and_drops_command_draining() {
     let tmp = tempfile::tempdir().unwrap();
     let chat = "chat-epoch-fence";
     let harness = Arc::new(RecordingHarness::new(HarnessId::Mock, "sess-fence"));
@@ -1357,7 +1357,7 @@ async fn inv5_host_epoch_fences_cloud_host_and_drops_command_draining() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn inv5_tier_a_claude_and_codex_jsonl_roundtrip_corrupt_fallback_and_concise_notice() {
+async fn tier_a_claude_and_codex_jsonl_roundtrip_corrupt_fallback_and_concise_notice() {
     let (tmp, _origin, src, dst) = init_real_git_topology();
 
     // Verify remap_jsonl_cwd across exact /home/user/repo -> /Users/dev/work/repo paths.
@@ -1449,7 +1449,7 @@ async fn inv5_tier_a_claude_and_codex_jsonl_roundtrip_corrupt_fallback_and_conci
     .unwrap();
     assert_eq!(sidecar_out["uuid"], "s-uuid-2");
     assert_eq!(sidecar_out["cwd"], dst_cwd_str.as_ref());
-    // Prose inside `message` string must NOT be rewritten (R1-A M2).
+    // Prose inside `message` string must NOT be rewritten.
     assert_eq!(sidecar_out["message"], format!("read {src_cwd_str}/unstaged.txt"));
 
     // --- Codex rollout JSONL round-trip ---
@@ -1590,7 +1590,7 @@ async fn inv5_tier_a_claude_and_codex_jsonl_roundtrip_corrupt_fallback_and_conci
 // ============================================================================
 
 #[tokio::test(flavor = "multi_thread")]
-async fn inv6_cloud_peer_is_strictly_refused_all_four_handoff_rpcs_on_local_mac() {
+async fn cloud_peer_is_strictly_refused_all_four_handoff_rpcs_on_local_mac() {
     let tmp = tempfile::tempdir().unwrap();
     let core = assemble_core(tmp.path(), "mac-local-gate", vec![]);
     let rpc = core.rpc_service();
@@ -1630,7 +1630,7 @@ async fn inv6_cloud_peer_is_strictly_refused_all_four_handoff_rpcs_on_local_mac(
 }
 
 #[test]
-fn inv6_preview_catalog_validates_public_urls_and_preserves_across_replace_local() {
+fn preview_catalog_validates_public_urls_and_preserves_across_replace_local() {
     let tmp = tempfile::tempdir().unwrap();
     let catalog = Catalog::open(
         tmp.path().join("previews.json"),
@@ -1700,7 +1700,7 @@ fn inv6_preview_catalog_validates_public_urls_and_preserves_across_replace_local
 }
 
 #[test]
-fn inv6_cross_layer_cloud_snapshot_info_and_cloud_session_deserialization() {
+fn cross_layer_cloud_snapshot_info_and_cloud_session_deserialization() {
     // CloudSnapshotInfo accepts Edge's `repoFullName` alias.
     let snap_json = serde_json::json!({
         "repoFullName": "rika-labs/pacific",
@@ -1720,7 +1720,7 @@ fn inv6_cross_layer_cloud_snapshot_info_and_cloud_session_deserialization() {
     assert_eq!(snap.baked_sha.as_deref(), Some("abc123"));
     assert_eq!(snap.status, "ready");
 
-    // CloudSession with all v2 fields.
+    // CloudSession with every field.
     let v2_json = serde_json::json!({
         "chatId": "c-v2",
         "deviceId": "cloud-abc",
@@ -1755,7 +1755,7 @@ fn inv6_cross_layer_cloud_snapshot_info_and_cloud_session_deserialization() {
     assert_eq!(v2.snapshot_name.as_deref(), Some("snap-v2-001"));
     assert_eq!(v2.snapshot_sha.as_deref(), Some("def456"));
 
-    // Old Edge JSON missing all v2 fields deserializes cleanly with defaults.
+    // JSON missing the optional fields deserializes cleanly with defaults.
     let old_json = serde_json::json!({
         "chatId": "c-old",
         "deviceId": "cloud-old",
@@ -1776,7 +1776,7 @@ fn inv6_cross_layer_cloud_snapshot_info_and_cloud_session_deserialization() {
 
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
-async fn inv6_terminals_read_screen_captures_real_pty_and_caps_at_500_lines() {
+async fn terminals_read_screen_captures_real_pty_and_caps_at_500_lines() {
     let terminals = pacific_engine::Terminals::new();
     let dir = tempfile::tempdir().unwrap();
     let session = terminals

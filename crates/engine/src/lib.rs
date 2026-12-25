@@ -815,29 +815,20 @@ impl RpcService for HeadlessRpc {
     async fn handle(&self, method: &str, params: serde_json::Value) -> Result<RpcReply, RpcError> {
         if method == methods::QUIESCE_FOR_SLEEP {
             let _sleep_guard = self.sleep_op_lock.lock().await;
-            let park = params
-                .get("park")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
             let force_checkpoint = params
                 .get("forceCheckpoint")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
-            if self.doc_host.is_parked() && park {
-                return RpcReply::value(&serde_json::json!({
-                    "quiesced": true,
-                    "parked": true,
-                    "checkpointed": true
-                }));
+            if self.doc_host.is_parked() {
+                return RpcReply::value(&serde_json::json!({ "parked": true, "checkpointed": true }));
             }
-            let was_parked = self.doc_host.is_parked();
             return RpcReply::value(
                 &match self
                     .doc_host
-                    .quiesce_for_sleep_managed(park, force_checkpoint, !park)
+                    .park(force_checkpoint)
                     .await
                 {
-                    Ok(()) if park => {
+                    Ok(()) => {
                         if let Some(prev) = self
                             .park_watchdog
                             .lock()
@@ -919,41 +910,9 @@ impl RpcService for HeadlessRpc {
                                 slot.take();
                             }
                         });
-                        serde_json::json!({
-                            "quiesced": true,
-                            "parked": true,
-                            "checkpointed": checkpointed
-                        })
+                        serde_json::json!({ "parked": true, "checkpointed": checkpointed })
                     }
-                    Ok(()) => {
-                        if !was_parked
-                            && let Some(prev) = self
-                                .park_watchdog
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                .take()
-                        {
-                            prev.cancel();
-                        }
-                        cloud_disk::pre_sleep_cleanup(&self.data_dir).await;
-                        let doc_host = self.doc_host.clone();
-                        let checkpointed = tokio::task::spawn_blocking(move || {
-                            doc_host.flush_all();
-                            doc_host.checkpoint_store()
-                        })
-                        .await
-                        .unwrap_or(false);
-                        if was_parked {
-                            serde_json::json!({
-                                "quiesced": true,
-                                "parked": true,
-                                "checkpointed": checkpointed
-                            })
-                        } else {
-                            serde_json::json!({ "quiesced": true, "checkpointed": checkpointed })
-                        }
-                    }
-                    Err(busy) => serde_json::json!({ "quiesced": false, "busy": busy }),
+                    Err(busy) => serde_json::json!({ "parked": false, "busy": busy }),
                 },
             );
         }

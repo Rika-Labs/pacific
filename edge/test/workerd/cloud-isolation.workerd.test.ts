@@ -100,7 +100,7 @@ const decodeWrappedScript = (cmd: string): string => {
   return m ? atob(m[1]!) : cmd;
 };
 
-describe("R1-Edge regressions: ProjectBakery isolation, SSRF, Vault token, fencing & scrubbing", () => {
+describe("ProjectBakery isolation, SSRF, Vault token, fencing & scrubbing", () => {
   it("isolates ProjectBakery per (orgId, userId) so User A cannot see or poison User B's snapshots", async () => {
     const orgId = `org-iso-${rand()}`;
     const userA: TestUser = { userId: `ua-${rand()}`, orgId };
@@ -127,7 +127,7 @@ describe("R1-Edge regressions: ProjectBakery isolation, SSRF, Vault token, fenci
   });
 
   it("blocks SSRF/non-GitHub cloneUrls on /snapshots/rebuild and forces session-derived repo on runner /snapshots/notify", async () => {
-    const u = newUser("r1-ssrf");
+    const u = newUser("ssrf");
     const user = userBearer(u);
 
     for (const badUrl of [
@@ -276,9 +276,9 @@ describe("R1-Edge regressions: ProjectBakery isolation, SSRF, Vault token, fenci
   });
 });
 
-describe("R1-Edge regressions: Boat webhook hardening & out-of-order safety", () => {
+describe("Boat webhook hardening & out-of-order safety", () => {
   it("validates webhook header/body event match, timestamp format, and ignores stale sandbox.archived", async () => {
-    const u = newUser("r1-wh");
+    const u = newUser("wh");
     const s = await readySession(u);
     const nowSec = Math.floor(Date.now() / 1000);
 
@@ -379,9 +379,9 @@ describe("R1-Edge regressions: Boat webhook hardening & out-of-order safety", ()
   });
 });
 
-describe("R1-Edge regressions: Handoff write-once, uncached auth, move-host & parentChatId", () => {
+describe("Handoff write-once, uncached auth, move-host & parentChatId", () => {
   it("enforces write-once PUT (409 on different SHA), uncached runner epoch check, move-host branch:null & child revocation", async () => {
-    const u = newUser("r1-hf");
+    const u = newUser("hf");
     const user = userBearer(u);
     const main = await readySession(u);
     const mac = `mac-${rand()}`;
@@ -478,9 +478,9 @@ describe("R1-Edge regressions: Handoff write-once, uncached auth, move-host & pa
   });
 });
 
-describe("R1-Edge regressions: hostPort safety, sharedSandbox lifecycle & fork scrubbing", () => {
+describe("hostPort safety, sharedSandbox lifecycle & fork scrubbing", () => {
   it("rejects reserved Boat ports and runner privileged ports <1024", async () => {
-    const u = newUser("r1-hp");
+    const u = newUser("hp");
     const s = await readySession(u);
     const runner = `Bearer ${await runnerToken(u, s.deviceId, s.key)}`;
 
@@ -493,7 +493,7 @@ describe("R1-Edge regressions: hostPort safety, sharedSandbox lifecycle & fork s
   });
 
   it("derives shared child state from parent and cascade-deletes shared children when parent is deleted", async () => {
-    const u = newUser("r1-sh");
+    const u = newUser("sh");
     const main = await readySession(u);
     const runner = `Bearer ${await runnerToken(u, main.deviceId, main.key)}`;
     const childId = `sh-child-${rand()}`;
@@ -519,7 +519,7 @@ describe("R1-Edge regressions: hostPort safety, sharedSandbox lifecycle & fork s
   });
 
   it("scrubs forked child identity before install-engine and uses distinct -fork idempotency key", async () => {
-    const u = newUser("r1-fork");
+    const u = newUser("fork");
     const main = await readySession(u);
     const runner = `Bearer ${await runnerToken(u, main.deviceId, main.key)}`;
     const forkedChild = `fk-child-${rand()}`;

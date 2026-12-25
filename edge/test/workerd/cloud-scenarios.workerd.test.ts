@@ -9,8 +9,8 @@ import {
   handoffKey
 } from "../../src/cloud/handoff";
 import {
-  QUIESCE_ABORT_PARK_COMMAND,
-  QUIESCE_PARK_COMMAND,
+  ABORT_PARK_COMMAND,
+  PARK_ENGINE_COMMAND,
   STOP_ENGINE_COMMAND,
   WAKE_OR_START_COMMAND
 } from "../../src/cloud/install-script";
@@ -172,8 +172,8 @@ const vaultCalls = async () => {
   return res as { method: string; args: unknown[] }[];
 };
 
-describe("Strict Eval 1: Warm park vs cold wake & nudge safety", () => {
-  it("parks via quiesce --park without systemctl stop, sets warmUntil ~10m ahead, and records wakeKind warm vs cold (resize & expired)", async () => {
+describe("Warm park vs cold wake & nudge safety", () => {
+  it("parks without systemctl stop, sets warmUntil ~10m ahead, and records wakeKind warm vs cold (resize & expired)", async () => {
     const u = newUser("s1-warm");
     const s = await readySession(u);
 
@@ -188,7 +188,7 @@ describe("Strict Eval 1: Warm park vs cold wake & nudge safety", () => {
     const sleepCmds = (await boatState()).calls
       .filter((c) => c.sandboxId === s.sandboxId && c.path.endsWith("/commands"))
       .map((c) => String(c.body?.command ?? ""));
-    expect(sleepCmds).toContain(QUIESCE_PARK_COMMAND);
+    expect(sleepCmds).toContain(PARK_ENGINE_COMMAND);
     expect(sleepCmds).not.toContain(STOP_ENGINE_COMMAND);
     expect(sleepCmds.some((c) => c.includes("systemctl stop pacific-cloud"))).toBe(false);
 
@@ -252,10 +252,10 @@ describe("Strict Eval 1: Warm park vs cold wake & nudge safety", () => {
     expect(wakes3.at(-1)?.wakeKind).toBe("cold");
   });
 
-  it("declines sleep on quiesce exit 75, keeps session ready, and never calls Boat POST /stop", async () => {
+  it("declines sleep when the engine is busy (exit 75), keeps session ready, and never calls Boat POST /stop", async () => {
     const u = newUser("s1-busy");
     const s = await readySession(u);
-    await boatControl("__set", { sandboxId: s.sandboxId, quiesceExit: 75 });
+    await boatControl("__set", { sandboxId: s.sandboxId, parkExit: 75 });
 
     const beforeStops = (await boatState()).calls.filter(
       (c) => c.sandboxId === s.sandboxId && c.method === "POST" && c.path.endsWith("/stop")
@@ -266,7 +266,7 @@ describe("Strict Eval 1: Warm park vs cold wake & nudge safety", () => {
     await expect
       .poll(async () =>
         (await boatState()).calls.some(
-          (c) => c.sandboxId === s.sandboxId && c.body?.command === QUIESCE_PARK_COMMAND
+          (c) => c.sandboxId === s.sandboxId && c.body?.command === PARK_ENGINE_COMMAND
         )
       )
       .toBe(true);
@@ -280,7 +280,7 @@ describe("Strict Eval 1: Warm park vs cold wake & nudge safety", () => {
     expect(afterStops).toBe(beforeStops);
   });
 
-  it("runs QUIESCE_ABORT_PARK_COMMAND if Boat POST /stop fails after quiesce --park succeeded", async () => {
+  it("runs ABORT_PARK_COMMAND if Boat POST /stop fails after the engine parked", async () => {
     const u = newUser("s1-abort");
     const s = await readySession(u);
     await boatControl("__fail", {
@@ -296,7 +296,7 @@ describe("Strict Eval 1: Warm park vs cold wake & nudge safety", () => {
     await expect
       .poll(async () =>
         (await boatState()).calls.some(
-          (c) => c.sandboxId === s.sandboxId && c.body?.command === QUIESCE_ABORT_PARK_COMMAND
+          (c) => c.sandboxId === s.sandboxId && c.body?.command === ABORT_PARK_COMMAND
         ),
         { timeout: 15_000, interval: 50 }
       )
@@ -305,11 +305,11 @@ describe("Strict Eval 1: Warm park vs cold wake & nudge safety", () => {
     const cmds = (await boatState()).calls
       .filter((c) => c.sandboxId === s.sandboxId && c.path.endsWith("/commands"))
       .map((c) => String(c.body?.command ?? ""));
-    const parkIdx = cmds.indexOf(QUIESCE_PARK_COMMAND);
-    const abortIdx = cmds.indexOf(QUIESCE_ABORT_PARK_COMMAND);
+    const parkIdx = cmds.indexOf(PARK_ENGINE_COMMAND);
+    const abortIdx = cmds.indexOf(ABORT_PARK_COMMAND);
     expect(parkIdx).toBeGreaterThanOrEqual(0);
     expect(abortIdx).toBeGreaterThan(parkIdx);
-    expect(QUIESCE_ABORT_PARK_COMMAND).toContain('pacific" wake --abort-sleep');
+    expect(ABORT_PARK_COMMAND).toContain('pacific" wake --abort-sleep');
   });
 
   it("wakes cleanly on nudges sent while stopping and while sleeping without dropping or double-consuming", async () => {
@@ -373,7 +373,7 @@ describe("Strict Eval 1: Warm park vs cold wake & nudge safety", () => {
   });
 });
 
-describe("Strict Eval 2: Boat signed webhooks adversarial security & transitions", () => {
+describe("Boat signed webhooks adversarial security & transitions", () => {
   it("rejects missing, invalid hex, tampered body, mismatched timestamp, stale (>300s), and future (>300s) signatures", async () => {
     const u = newUser("s2-sig");
     const s = await readySession(u);
@@ -510,7 +510,7 @@ describe("Strict Eval 2: Boat signed webhooks adversarial security & transitions
   });
 });
 
-describe("Strict Eval 3: ProjectBakery & SnapshotBuildWorkflow zero-secret & reliability", () => {
+describe("ProjectBakery & SnapshotBuildWorkflow zero-secret & reliability", () => {
   it("builds with noEnv:true, zero secrets in env, PACIFIC_CLOUD=1, PACIFIC_CLOUD_PREWARM=1, zero AMP_ORB, rate-limits & auth-gates", async () => {
     const orgId = `org-s3-${rand()}`;
     const u: TestUser = { userId: `u-s3-${rand()}`, orgId };
@@ -737,7 +737,7 @@ describe("Strict Eval 3: ProjectBakery & SnapshotBuildWorkflow zero-secret & rel
   });
 });
 
-describe("Strict Eval 4: MoveChatHost CAS, immediate revocation, dormant VMs & R2 handoff security", () => {
+describe("MoveChatHost CAS, immediate revocation, dormant VMs & R2 handoff security", () => {
   it("resolves concurrent move-host CAS race with exactly one 200 (epoch 1) and one 409 host_epoch_conflict", async () => {
     const u = newUser("s4-cas");
     const user = userBearer(u);
@@ -974,7 +974,7 @@ describe("Strict Eval 4: MoveChatHost CAS, immediate revocation, dormant VMs & R
   });
 });
 
-describe("Strict Eval 5: Keep awake 4h, Boat host ports & shared-vs-fresh placement", () => {
+describe("Keep awake 4h, Boat host ports & shared-vs-fresh placement", () => {
   it("clamps keep-awake to 4h, extends Boat TTL, prevents idle sleep, rejects 402 at 0 credits, and allows CLOUD_UNLIMITED", async () => {
     const u = newUser("s5-ka");
     const s = await readySession(u);

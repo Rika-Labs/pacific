@@ -324,14 +324,9 @@ fn move_chat_value(r: &Json) -> Value {
 }
 
 fn setup_run_value(r: &Json) -> Value {
-    let outcome = if r["outcome"].is_string() {
-        &r["outcome"]
-    } else {
-        &r["status"]
-    };
     Value::record([
         ("ok", r["ok"].as_bool().map_or(Value::Nil, Value::Bool)),
-        ("outcome", str_or_nil(outcome)),
+        ("outcome", str_or_nil(&r["outcome"])),
         ("exit_code", num(&r["exitCode"])),
         ("timed_out", r["timedOut"].as_bool().map_or(Value::Nil, Value::Bool)),
         ("log_path", str_or_nil(&r["logPath"])),
@@ -635,7 +630,7 @@ mod tests {
     }
 
     #[test]
-    fn session_v2_fields_and_action_values_serialize_cleanly() {
+    fn session_fields_and_action_values_serialize_cleanly() {
         let session = json!({
             "chatId": "c2",
             "deviceId": "cloud-s2",
@@ -698,7 +693,7 @@ mod tests {
     }
 
     #[test]
-    fn setup_run_value_reads_engine_outcome_and_legacy_status() {
+    fn setup_run_value_reads_the_engines_outcome() {
         let ok = json!({
             "ok": true,
             "outcome": "succeeded",
@@ -727,16 +722,6 @@ mod tests {
         assert_eq!(out["exit_code"], 127.0);
         assert_eq!(out["timed_out"], true);
         assert_eq!(out["duration_ms"], 300000.0);
-
-        let legacy = json!({
-            "status": "ok",
-            "exitCode": 0,
-            "logPath": "~/.pacific/logs/setup.log",
-        });
-        let out: Json = serde_json::from_str(&setup_run_value(&legacy).to_json()).unwrap();
-        assert!(out["ok"].is_null());
-        assert_eq!(out["outcome"], "ok");
-        assert_eq!(out["exit_code"], 0.0);
     }
 
     #[test]

@@ -639,11 +639,7 @@ describe("disconnecting one login", () => {
 });
 
 describe("what's already stored", () => {
-  const restart = (instance: unknown) => {
-    const object = instance as { migrateSingleRecord(): void; settleGithubLogins(): void };
-    object.migrateSingleRecord();
-    object.settleGithubLogins();
-  };
+  const restart = (instance: unknown) => (instance as { settleGithubLogins(): void }).settleGithubLogins();
 
   const toLegacy = (userId: string) =>
     runInDurableObject(accountStub(env, userId, "github"), (_instance, state) => {
@@ -658,41 +654,6 @@ describe("what's already stored", () => {
     await toLegacy(userId);
     expect(value(await vault().githubRepos(caller)).map((r) => r.fullName)).toEqual(["work-org/api"]);
     expect(value(await grant(await session(), "work-org/api"))).toMatchObject({ account: "only-me", generation: 1 });
-  });
-
-  it("the single-record layout migrates into a login that signs in to itself", async () => {
-    const { caller, userId, parent, session, grant } = await cloudUser();
-    const only = person("only-me", 1, [workInstall], { "work-org/api": true });
-    const github = fakeGithub(only);
-    await connect(caller, github, only, [parent]);
-    const stub = accountStub(env, userId, "github");
-    await runInDurableObject(stub, (instance, state) => {
-      const sql = state.storage.sql;
-      const row = sql.exec<Record<string, SqlStorageValue>>("SELECT * FROM accounts").toArray()[0]!;
-      sql.exec(
-        `CREATE TABLE record (id INTEGER PRIMARY KEY CHECK (id = 1), generation INTEGER NOT NULL, status TEXT NOT NULL,
-           account TEXT, authorized_devices TEXT NOT NULL, envelope TEXT NOT NULL, updated_at INTEGER NOT NULL,
-           hard_expires_at INTEGER, last_refresh_at INTEGER, last_attempt_at INTEGER, last_error TEXT, failures INTEGER NOT NULL DEFAULT 0)`
-      );
-      sql.exec(
-        "INSERT INTO record (id, generation, status, account, authorized_devices, envelope, updated_at) VALUES (1, ?, ?, ?, ?, ?, ?)",
-        row.generation,
-        row.status,
-        row.account,
-        row.authorized_devices,
-        row.envelope,
-        row.updated_at
-      );
-      sql.exec("DELETE FROM accounts");
-      sql.exec("DELETE FROM meta WHERE key = 'active'");
-      restart(instance);
-    });
-
-    const migrated = value(await vault().accounts(caller, "github"));
-    expect(migrated).toEqual([expect.objectContaining({ account: "only-me", active: true, status: "connected" })]);
-    expect(value(await grant(await session(), "work-org/api")).account).toBe("only-me");
-    expect(await connect(caller, github, only, [parent])).toMatchObject({ alreadyConnected: true });
-    expect(value(await vault().accounts(caller, "github")).map((a) => a.slot)).toEqual([migrated[0]!.slot]);
   });
 
   it("merges a login stored twice, keeping the newest and a working session's standing", async () => {

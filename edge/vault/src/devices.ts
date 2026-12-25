@@ -4,7 +4,6 @@ import { fromBase64Url, utf8 } from "./encoding";
 import type { Env } from "./env";
 import { isPurged, purgedFailure, wipe } from "./purge";
 import { fail, ok, type VaultFailure } from "./result";
-import { oldSigned } from "./upstream-names";
 
 export const GRANT_WINDOW_MS = 120_000;
 const AUDIT_RETAIN_MS = 400 * 24 * 60 * 60_000;
@@ -37,6 +36,8 @@ export type AuditEvent =
   | "github_connect"
   | "github_repo_token"
   | "github_revoke"
+  | "snapshot_clone_token"
+  | "snapshot_clone_token_denied"
   | "conn_put"
   | "conn_update"
   | "conn_delete"
@@ -270,9 +271,7 @@ export class VaultDevices extends DurableObject<Env> {
     try {
       const key = await this.verifyKey(device.public_key);
       const message = grantMessage(userId, request.deviceId, subject, request.ts);
-      for (const signed of [message, oldSigned(message)]) {
-        valid ||= await crypto.subtle.verify({ name: "Ed25519" }, key, signature, utf8(signed));
-      }
+      valid = await crypto.subtle.verify({ name: "Ed25519" }, key, signature, utf8(message));
     } catch {
       valid = false;
     }

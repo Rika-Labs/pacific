@@ -1,9 +1,7 @@
 import { SignJWT, decodeJwt, importJWK, jwtVerify, type JWK } from "jose";
 import type { Env } from "./env";
-import { OLD_RUNNER_ISSUER } from "./upstream-names";
 
 export const RUNNER_ISSUER = "pacific-edge";
-const ISSUERS = [RUNNER_ISSUER, OLD_RUNNER_ISSUER];
 export const RUNNER_TOKEN_TTL_MS = 60 * 60 * 1000;
 
 export interface RunnerIdentity {
@@ -67,7 +65,7 @@ export const mintRunnerToken = async (
 
 export const claimsRunnerIssuer = (token: string): boolean => {
   try {
-    return ISSUERS.includes(decodeJwt(token).iss ?? "");
+    return decodeJwt(token).iss === RUNNER_ISSUER;
   } catch {
     return false;
   }
@@ -80,7 +78,7 @@ export const verifyRunnerJwt = async (
   try {
     const { key } = await importKey(publicKeyJwk);
     const { payload } = await jwtVerify(token, key, {
-      issuer: ISSUERS,
+      issuer: RUNNER_ISSUER,
       algorithms: ["ES256"]
     });
     const { sub, org_id: orgId, dev: deviceId, cld, kind } = payload;

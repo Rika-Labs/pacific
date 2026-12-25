@@ -1,7 +1,7 @@
 import { env, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import type { Env } from "../../src/env";
-import { QUIESCE_PARK_COMMAND, STOP_ENGINE_COMMAND, WAKE_OR_START_COMMAND } from "../../src/cloud/install-script";
+import { PARK_ENGINE_COMMAND, STOP_ENGINE_COMMAND, WAKE_OR_START_COMMAND } from "../../src/cloud/install-script";
 import { cloudAccountName } from "../../src/cloud/policy";
 import { projectBakeryStub, projectSnapshotName, type ProjectSnapshotRecord } from "../../src/cloud/project-bakery";
 import {
@@ -137,7 +137,7 @@ describe("park-on-sleep and warm wake", () => {
     expect(sleeping.warmUntil).toBeGreaterThan(Date.now());
 
     const calls = (await boatState()).calls.filter((c) => c.sandboxId === s.sandboxId && c.method === "POST");
-    expect(calls.some((c) => c.body?.command === QUIESCE_PARK_COMMAND)).toBe(true);
+    expect(calls.some((c) => c.body?.command === PARK_ENGINE_COMMAND)).toBe(true);
     expect(calls.some((c) => c.body?.command === STOP_ENGINE_COMMAND)).toBe(false);
 
     expect((await call("POST", `/cloud/${u.orgId}/sessions/${s.chatId}/wake`, userBearer(u), {})).status).toBe(200);

@@ -12,7 +12,7 @@ interface FakeSandbox {
   deleted: boolean;
   rate: number;
   runningReads: number;
-  quiesceExit?: number;
+  parkExit?: number;
   setupExit?: number;
   scrubFail?: boolean;
   dataExpiredAt?: string | null;
@@ -150,7 +150,7 @@ export const createBoatFake = () => {
         body.rate === undefined ? {} : { rate: body.rate },
         body.state === undefined ? {} : { state: body.state },
         body.runningReads === undefined ? {} : { runningReads: body.runningReads },
-        body.quiesceExit === undefined ? {} : { quiesceExit: body.quiesceExit },
+        body.parkExit === undefined ? {} : { parkExit: body.parkExit },
         body.setupExit === undefined ? {} : { setupExit: body.setupExit },
         body.scrubFail === undefined ? {} : { scrubFail: body.scrubFail },
         body.dataExpiredAt === undefined ? {} : { dataExpiredAt: body.dataExpiredAt },
@@ -399,10 +399,9 @@ export const createBoatFake = () => {
             timedOut: false
           });
         }
-        const quiesce = cmd.includes(" quiesce");
-        const isPark = cmd.includes("quiesce --park");
-        const exitCode = quiesce ? (sandbox.quiesceExit ?? 0) : 0;
-        const stdout = exitCode === 0 ? (isPark ? "parked\n" : "ok") : "";
+        const park = cmd.includes(" quiesce");
+        const exitCode = park ? (sandbox.parkExit ?? 0) : 0;
+        const stdout = exitCode === 0 ? (park ? "parked\n" : "ok") : "";
         return reply(200, { ok: true, type: "command.finished", success: exitCode === 0, exitCode, stdout, stderr: exitCode === 0 ? "" : "busy: a turn is in flight", timedOut: false });
       }
       case "GET usage": {

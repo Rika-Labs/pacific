@@ -34,10 +34,15 @@ pub fn run_engine_command(command: EngineCommand) -> anyhow::Result<()> {
             let config = engine_config_from_env();
             runtime.block_on(ipc_cli::sync_cli(config.ipc_port, &config.data_dir))
         }
-        EngineCommand::Quiesce => {
+        EngineCommand::Quiesce { force_checkpoint } => {
             let runtime = tokio::runtime::Runtime::new()?;
             let config = engine_config_from_env();
-            runtime.block_on(ipc_cli::quiesce_cli(config.ipc_port, &config.data_dir))
+            runtime.block_on(ipc_cli::quiesce_cli(config.ipc_port, &config.data_dir, force_checkpoint))
+        }
+        EngineCommand::Wake { abort_sleep } => {
+            let runtime = tokio::runtime::Runtime::new()?;
+            let config = engine_config_from_env();
+            runtime.block_on(ipc_cli::wake_cli(config.ipc_port, &config.data_dir, abort_sleep))
         }
         EngineCommand::Mcp => crate::run_mcp(),
         EngineCommand::McpPool(args) => pacific_mcp::cli::run_mcp_command(&args),

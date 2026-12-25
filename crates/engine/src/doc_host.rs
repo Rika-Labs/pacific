@@ -1876,37 +1876,26 @@ impl DocHost {
         (!self.inner.quiesced.load(Ordering::SeqCst)).then_some(guard)
     }
 
-    pub async fn quiesce_for_sleep(&self) -> Result<(), String> {
-        self.quiesce_for_sleep_opts(false, false).await
-    }
-
-    pub async fn quiesce_for_sleep_opts(
-        &self,
-        park: bool,
-        force_checkpoint: bool,
-    ) -> Result<(), String> {
-        self.quiesce_for_sleep_managed(park, force_checkpoint, true)
-            .await
-    }
-
-    pub async fn quiesce_for_sleep_managed(
-        &self,
-        park: bool,
-        force_checkpoint: bool,
-        spawn_internal_watchdog: bool,
-    ) -> Result<(), String> {
-        let was_parked = self.inner.parked.load(Ordering::SeqCst);
-        let generation = if was_parked && !park {
-            self.inner.quiesce_generation.load(Ordering::SeqCst)
-        } else {
-            self.inner.quiesce_generation.fetch_add(1, Ordering::SeqCst) + 1
-        };
+    /// Stops new work and marks the engine parked, so the machine can be stopped with its
+    /// processes in memory. Busy work refuses it, unless `force_checkpoint`: the machine is being
+    /// stopped regardless. It stays parked until `wake_from_park`; the caller keeps the lease
+    /// (`PARK_WATCHDOG_LEASE`) for a stop that never comes.
+    pub async fn park(&self, force_checkpoint: bool) -> Result<(), String> {
+        if self.is_parked() {
+            return Ok(());
+        }
+        self.inner.quiesce_generation.fetch_add(1, Ordering::SeqCst);
         self.inner.quiesced.store(true, Ordering::SeqCst);
-        let dispatch_wait = if force_checkpoint {
-            std::time::Duration::from_secs(2)
-        } else {
-            std::time::Duration::from_secs(10)
-        };
+        if let Err(why) = self.settle_for_park(force_checkpoint).await {
+            self.lift_quiesce();
+            return Err(why);
+        }
+        self.inner.parked.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    async fn settle_for_park(&self, force_checkpoint: bool) -> Result<(), String> {
+        let dispatch_wait = std::time::Duration::from_secs(if force_checkpoint { 2 } else { 10 });
         let deadline = tokio::time::Instant::now() + dispatch_wait;
         while self.inner.dispatching.load(Ordering::SeqCst) > 0 {
             if tokio::time::Instant::now() >= deadline {
@@ -1914,79 +1903,30 @@ impl DocHost {
                     tracing::warn!("force-checkpoint parking while dispatch is still draining");
                     break;
                 }
-                if !was_parked {
-                    self.lift_quiesce();
-                }
                 return Err("work is still being dispatched".into());
             }
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
         if !force_checkpoint {
-            let running = self
-                .sessions()
-                .map_or(0, |sessions| sessions.active_count());
-            let background = self
-                .sessions()
-                .map_or(0, |sessions| sessions.background_count());
-            let busy = if running > 0 {
-                Some(format!("{running} chat(s) have a turn in flight"))
-            } else if background > 0 {
-                Some(format!("{background} chat(s) have background work running"))
-            } else if self.has_waiting_commands() {
-                Some("a message is waiting to run".to_string())
-            } else {
-                None
-            };
-            if let Some(why) = busy {
-                if !was_parked {
-                    self.lift_quiesce();
-                }
-                return Err(why);
+            let sessions = self.sessions();
+            let running = sessions.as_ref().map_or(0, |s| s.active_count());
+            let background = sessions.as_ref().map_or(0, |s| s.background_count());
+            if running > 0 {
+                return Err(format!("{running} chat(s) have a turn in flight"));
+            }
+            if background > 0 {
+                return Err(format!("{background} chat(s) have background work running"));
+            }
+            if self.has_waiting_commands() {
+                return Err("a message is waiting to run".into());
             }
         }
         if let Err(why) = self.checkpoint_relayed_threads_for_sleep().await {
-            if force_checkpoint {
-                tracing::warn!(error = %why, "force-checkpoint parking despite thread checkpoint error");
-            } else {
-                if !was_parked {
-                    self.lift_quiesce();
-                }
+            if !force_checkpoint {
                 return Err(why);
             }
+            tracing::warn!(error = %why, "force-checkpoint parking despite thread checkpoint error");
         }
-        if park {
-            // Stay parked across Boat's 10-minute warm-machine window until wake_from_park(),
-            // with a 20-minute wall-time safety valve in case both stop and abort-park fail.
-            self.inner.parked.store(true, Ordering::SeqCst);
-            if spawn_internal_watchdog {
-                let host = self.clone();
-                self.spawn_worker(async move {
-                    tokio::time::sleep(PARK_WATCHDOG_LEASE).await;
-                    if host.inner.quiesce_generation.load(Ordering::SeqCst) == generation
-                        && host.inner.parked.load(Ordering::SeqCst)
-                    {
-                        tracing::warn!(
-                            "park watchdog lease expired after {}s without wake; self-unparking",
-                            PARK_WATCHDOG_LEASE.as_secs()
-                        );
-                        host.wake_from_park();
-                    }
-                });
-            }
-            return Ok(());
-        }
-        let host = self.clone();
-        self.spawn_worker(async move {
-            tokio::time::sleep(QUIESCE_LEASE).await;
-            if host.inner.quiesce_generation.load(Ordering::SeqCst) == generation
-                && !host.inner.parked.load(Ordering::SeqCst)
-            {
-                tracing::warn!(
-                    "quiesced for a sleep that never stopped this engine; resuming work"
-                );
-                host.lift_quiesce();
-            }
-        });
         Ok(())
     }
 
@@ -9544,7 +9484,7 @@ mod park_wake_tests {
         assert!(!host.is_quiesced());
         assert_eq!(host.wake_epoch(), 0);
 
-        host.quiesce_for_sleep_opts(true, false).await.unwrap();
+        host.park(false).await.unwrap();
         assert!(host.is_parked());
         assert!(host.is_quiesced());
 
@@ -9559,7 +9499,7 @@ mod park_wake_tests {
         assert!(!host.wake_from_park());
 
         // Force-checkpoint park works even if waiting commands exist.
-        host.quiesce_for_sleep_opts(true, true).await.unwrap();
+        host.park(true).await.unwrap();
         assert!(host.is_parked());
         assert!(host.is_quiesced());
         assert!(host.wake_from_park());

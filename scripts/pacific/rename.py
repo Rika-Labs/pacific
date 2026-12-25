@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 LEFT = re.compile(
     r"^scripts/pacific/"
     r"|^crates/proto/src/upstream_names\.rs$"  # reads chats saved before the rename
-    r"|^edge/((?:vault/)?src/upstream-names|test/(?:unit|workerd)/upstream-names[.\w]*\.test|vault/test/workerd/agents\.workerd\.test)\.ts$"  # and Cloud machines made then
+    r"|^edge/((?:vault/)?src/upstream-names|test/workerd/upstream-names[.\w]*\.test)\.ts$"  # and the edge's side of the same
     r"|^edge/migrations/"  # already applied to the database
     r"|^\.github/FUNDING\.yml$"
     r"|^LICENSE|LICENSE\.txt$|^THIRD_PARTY_NOTICES\.md$"

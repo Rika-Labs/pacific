@@ -57,9 +57,17 @@ enum Command {
     Sync,
     #[command(
         hide = true,
-        about = "Cloud sleep handshake: ask the running engine to start no new work. Exits 0 when quiesced, 75 when busy (a turn in flight, a message waiting) — the edge then keeps the machine awake."
+        about = "Cloud sleep handshake: park the running engine so its machine can be stopped with it in memory. Exits 0 when parked, 75 when busy (a turn in flight, a message waiting) — the edge then keeps the machine awake."
     )]
-    Quiesce,
+    Quiesce {
+        #[arg(long, help = "Park even when busy: the machine is stopping regardless.")]
+        force_checkpoint: bool,
+    },
+    #[command(hide = true, about = "Bring a parked Cloud engine back to work.")]
+    Wake {
+        #[arg(long, help = "The sleep was called off: the machine never stopped.")]
+        abort_sleep: bool,
+    },
     #[cfg(target_os = "linux")]
     #[command(about = "Trigger an Appshot in the running headed instance (desktop shortcut fallback).")]
     Appshot,
@@ -390,7 +398,8 @@ pub enum EngineCommand {
     Logout,
     Status,
     Sync,
-    Quiesce,
+    Quiesce { force_checkpoint: bool },
+    Wake { abort_sleep: bool },
     Mcp,
     McpServers(McpCommand),
     McpPool(Vec<String>),
@@ -488,7 +497,8 @@ pub fn run(version: &'static str, engines: Engines) -> Launch {
         Some(Command::Logout) => engine(EngineCommand::Logout),
         Some(Command::Status) => engine(EngineCommand::Status),
         Some(Command::Sync) => engine(EngineCommand::Sync),
-        Some(Command::Quiesce) => engine(EngineCommand::Quiesce),
+        Some(Command::Quiesce { force_checkpoint }) => engine(EngineCommand::Quiesce { force_checkpoint }),
+        Some(Command::Wake { abort_sleep }) => engine(EngineCommand::Wake { abort_sleep }),
         Some(Command::Mcp { command: None }) => engine(EngineCommand::Mcp),
         Some(Command::Mcp { command: Some(McpCommand::Servers { args }) }) => {
             let mut full = vec!["servers".to_owned()];
@@ -547,7 +557,8 @@ impl Command {
             | Self::Logout
             | Self::Status
             | Self::Sync
-            | Self::Quiesce
+            | Self::Quiesce { .. }
+            | Self::Wake { .. }
             | Self::Mcp { .. }
             | Self::Tool { .. }
             | Self::Plugin { .. }

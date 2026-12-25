@@ -57,10 +57,6 @@ pub fn is_cloud_device(device_id: &str, platform: &str) -> bool {
     platform == CLOUD_PLATFORM || device_id.starts_with(CLOUD_DEVICE_PREFIX)
 }
 
-pub const CLOUD_STATES_HEADER: &str = "x-pacific-cloud-states";
-
-pub const CLOUD_STATES_UNDERSTOOD: &str = "data_expired";
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CloudState {
@@ -516,16 +512,6 @@ impl VaultProvider {
     }
 }
 
-pub const VAULT_PROVIDERS_HEADER: &str = "x-pacific-vault-providers";
-
-pub fn vault_providers_understood() -> String {
-    VaultProvider::ALL
-        .iter()
-        .map(|p| p.as_str())
-        .collect::<Vec<_>>()
-        .join(",")
-}
-
 fn known_connections<'de, D>(deserializer: D) -> Result<Vec<VaultConnection>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -702,11 +688,6 @@ mod tests {
         .unwrap();
         let providers: Vec<_> = status.connections.iter().map(|c| c.provider).collect();
         assert_eq!(providers, vec![VaultProvider::Codex, VaultProvider::Grok]);
-        assert!(
-            vault_providers_understood()
-                .split(',')
-                .all(|p| VaultProvider::parse(p).is_some())
-        );
     }
 
     #[test]
@@ -731,10 +712,6 @@ mod tests {
         assert_eq!(unknown, CloudState::Unknown);
         let expired: CloudState = serde_json::from_str(r#""data_expired""#).unwrap();
         assert_eq!(expired, CloudState::DataExpired);
-        for state in CLOUD_STATES_UNDERSTOOD.split(',') {
-            let parsed: CloudState = serde_json::from_value(state.trim().into()).unwrap();
-            assert_ne!(parsed, CloudState::Unknown, "{state}");
-        }
         let status: CloudStatus = serde_json::from_str(r#"{"state":"sleeping"}"#).unwrap();
         assert_eq!(status.state, CloudState::Sleeping);
         assert!(!status.available);

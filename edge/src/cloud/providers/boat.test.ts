@@ -137,14 +137,9 @@ describe("Boat provider wire format", () => {
     expect((new BoatProvider({ apiKey: "k" })).capabilities.stoppedRetentionMs).toBe(14 * 24 * 60 * 60_000);
   });
 
-  it("advertises warm resume, saved snapshots, webhooks, and hostPorts capabilities", () => {
+  it("keeps a stopped machine warm for ten minutes", () => {
     const boat = new BoatProvider({ apiKey: "k" });
-    expect(boat.capabilities).toMatchObject({
-      warmResumeWindowMs: BOAT_WARM_RESUME_WINDOW_MS,
-      savedSnapshots: true,
-      webhooks: true,
-      hostPorts: true
-    });
+    expect(boat.capabilities.warmResumeWindowMs).toBe(BOAT_WARM_RESUME_WINDOW_MS);
     expect(BOAT_WARM_RESUME_WINDOW_MS).toBe(10 * 60_000);
   });
 

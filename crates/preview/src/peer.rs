@@ -1,4 +1,3 @@
-use pacific_proto::upstream_names::PREVIEW_CHANNEL;
 use crate::mux::{Connector, Mux, PeerScoped, Stream, Transport};
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
@@ -22,6 +21,8 @@ use webrtc::{
         RTCPeerConnectionState, RTCSessionDescription, SettingEngine,
     },
 };
+
+const PREVIEW_CHANNEL: &str = "pacific-preview-v1";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

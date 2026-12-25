@@ -1,45 +1,29 @@
-const QUIESCE_BUSY_EXIT: i32 = 75;
+const PARK_BUSY_EXIT: i32 = 75;
 
-pub async fn quiesce_cli(ipc_port: u16, data_dir: &std::path::Path) -> anyhow::Result<()> {
-    quiesce_cli_opts(ipc_port, data_dir, false, false).await
-}
-
-pub async fn quiesce_cli_opts(
+pub async fn quiesce_cli(
     ipc_port: u16,
     data_dir: &std::path::Path,
-    park: bool,
     force_checkpoint: bool,
 ) -> anyhow::Result<()> {
     let client = pacific_rpc::connect_ipc(ipc_port, Some(data_dir))
         .await
         .map_err(|e| anyhow::anyhow!("no engine listening on 127.0.0.1:{ipc_port} ({e})"))?;
-    let mut params = serde_json::Map::new();
-    if park {
-        params.insert("park".into(), serde_json::Value::Bool(true));
-    }
-    if force_checkpoint {
-        params.insert("forceCheckpoint".into(), serde_json::Value::Bool(true));
-    }
     let reply = client
         .call(
             pacific_rpc::methods::QUIESCE_FOR_SLEEP,
-            serde_json::Value::Object(params),
+            serde_json::json!({ "forceCheckpoint": force_checkpoint }),
         )
         .await
         .map_err(|e| anyhow::anyhow!("QuiesceForSleep failed: {e}"))?;
-    if reply["quiesced"].as_bool() == Some(true) {
-        if reply["parked"].as_bool() == Some(true) {
-            println!("parked");
-        } else {
-            println!("quiesced");
-        }
+    if reply["parked"].as_bool() == Some(true) {
+        println!("parked");
         return Ok(());
     }
     eprintln!(
         "busy: {}",
         reply["busy"].as_str().unwrap_or("the engine is busy")
     );
-    std::process::exit(QUIESCE_BUSY_EXIT);
+    std::process::exit(PARK_BUSY_EXIT);
 }
 
 pub async fn wake_cli(

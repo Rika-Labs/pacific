@@ -11,7 +11,6 @@ import {
 import { BytesReader, BytesWriter } from "loro-protocol";
 import { createBlobStore, getJsonBlob, putJsonBlob, type BlobStore } from "./blobs";
 import { AUTH_USER_HEADER, CALLER_DEVICE_HEADER, type Env } from "./env";
-import { OLD_CALLER_DEVICE_HEADER } from "./upstream-names";
 import { isPurged, PURGE_PATH, PURGED_CLOSE_CODE, purgedResponse, wipeRoom } from "./room-purge";
 import { RUNNER_DROP_PATH, admittedRunner, applyDrop, parseDrop, revoked, runnerDroppedKey, type RunnerDrop } from "./runner-revocation";
 
@@ -449,7 +448,7 @@ export class DeviceRoom implements DurableObject {
         this.resetNudgeRetries();
         this.replayNudges(pair[1], state, replacedHost ? "always-clear" : "reconcile-if-pending");
       }
-      const headers = callerDevice ? { [CALLER_DEVICE_HEADER]: callerDevice, [OLD_CALLER_DEVICE_HEADER]: callerDevice } : undefined;
+      const headers = callerDevice ? { [CALLER_DEVICE_HEADER]: callerDevice } : undefined;
       return new Response(null, { status: 101, webSocket: pair[0], headers });
     }
 

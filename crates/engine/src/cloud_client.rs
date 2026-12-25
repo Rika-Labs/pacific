@@ -9,7 +9,6 @@ use pacific_proto::{
     GithubConnectProgress, GithubDeviceFlow, GithubRepo, HarnessId, VaultAccount,
     VaultAccountProfile, VaultProvider, VaultStatus,
 };
-use pacific_proto::{CLOUD_STATES_HEADER, CLOUD_STATES_UNDERSTOOD};
 
 #[derive(Deserialize)]
 struct AccountList {
@@ -497,7 +496,6 @@ impl CloudClient {
             .http
             .put(url)
             .bearer_auth(token)
-            .header(CLOUD_STATES_HEADER, CLOUD_STATES_UNDERSTOOD)
             .header("content-type", "application/octet-stream")
             .header("x-pacific-sha256", sha256_hex)
             .body(bytes)
@@ -551,7 +549,6 @@ impl CloudClient {
             .http
             .get(url)
             .bearer_auth(token)
-            .header(CLOUD_STATES_HEADER, CLOUD_STATES_UNDERSTOOD)
             .send()
             .await
             .map_err(|e| {
@@ -1863,12 +1860,7 @@ impl Target {
         let mut request = self
             .http
             .request(method, url)
-            .bearer_auth(token)
-            .header(CLOUD_STATES_HEADER, CLOUD_STATES_UNDERSTOOD)
-            .header(
-                pacific_proto::VAULT_PROVIDERS_HEADER,
-                pacific_proto::vault_providers_understood(),
-            );
+            .bearer_auth(token);
         if let Some(body) = body {
             request = request.json(&body);
         }
@@ -1914,12 +1906,7 @@ impl Target {
         let mut request = self
             .http
             .request(method, url)
-            .bearer_auth(token)
-            .header(CLOUD_STATES_HEADER, CLOUD_STATES_UNDERSTOOD)
-            .header(
-                pacific_proto::VAULT_PROVIDERS_HEADER,
-                pacific_proto::vault_providers_understood(),
-            );
+            .bearer_auth(token);
         if let Some(body) = body {
             request = request.json(&body);
         }
@@ -2077,8 +2064,6 @@ mod tests {
         method: String,
         target: String,
         authorization: Option<String>,
-        cloud_states: Option<String>,
-        vault_providers: Option<String>,
         body: serde_json::Value,
     }
 
@@ -2120,8 +2105,6 @@ mod tests {
                         let target = request_line.next().unwrap_or("").to_string();
                         let mut length = 0usize;
                         let mut authorization = None;
-                        let mut cloud_states = None;
-                        let mut vault_providers = None;
                         for line in lines {
                             if let Some((name, value)) = line.split_once(':') {
                                 let value = value.trim();
@@ -2129,12 +2112,6 @@ mod tests {
                                     length = value.parse().unwrap_or(0);
                                 } else if name.eq_ignore_ascii_case("authorization") {
                                     authorization = Some(value.to_string());
-                                } else if name.eq_ignore_ascii_case(CLOUD_STATES_HEADER) {
-                                    cloud_states = Some(value.to_string());
-                                } else if name
-                                    .eq_ignore_ascii_case(pacific_proto::VAULT_PROVIDERS_HEADER)
-                                {
-                                    vault_providers = Some(value.to_string());
                                 }
                             }
                         }
@@ -2154,8 +2131,6 @@ mod tests {
                             method,
                             target,
                             authorization,
-                            cloud_states,
-                            vault_providers,
                             body,
                         });
                         let reply = reply.to_string();
@@ -2402,21 +2377,6 @@ mod tests {
         assert_eq!(
             busy.to_string(),
             "All 5 of your Cloud sessions that may run at once are busy."
-        );
-        assert!(
-            edge.requests()
-                .iter()
-                .all(|r| r.cloud_states.as_deref() == Some(CLOUD_STATES_UNDERSTOOD)),
-            "{:?}",
-            edge.requests()
-        );
-        let understood = pacific_proto::vault_providers_understood();
-        assert!(
-            edge.requests()
-                .iter()
-                .all(|r| r.vault_providers.as_deref() == Some(understood.as_str())),
-            "{:?}",
-            edge.requests()
         );
         let _ = client.wake_session("thread-1", Some("xlarge"), None).await;
         let _ = client.wake_session("thread-1", Some("large"), Some(false)).await;

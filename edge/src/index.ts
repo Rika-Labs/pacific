@@ -46,7 +46,6 @@ import { handlePublicPagesHost, isPublicPagesHost } from "./public-pages";
 import { PrReviewer } from "./pr-reviewer-do";
 import { captureWorkerError, handleErrorIngest, runErrorRetentionCron, withEdgeFetchErrorHandling } from "./errors";
 import installSh from "./install.sh";
-import { withTodaysHeaders } from "./upstream-names";
 
 export { SessionRoom, DeviceRoom, RegistryRoom, ThreadRoom as ChatRoom, PreviewRoom, CloudAccount, CloudIndex, ProjectBakery, UserDirectory, PrReviewer };
 export { ProvisionWorkflow, WakeWorkflow, SleepWorkflow, DeleteWorkflow, SnapshotBuildWorkflow, AccountPurgeWorkflow };
@@ -328,7 +327,6 @@ const routeFetch = async (request: Request, env: Env, ctx: ExecutionContext, url
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    request = withTodaysHeaders(request);
     const url = new URL(request.url);
     return withEdgeFetchErrorHandling(request, env, ctx, url, () => routeFetch(request, env, ctx, url));
   },
