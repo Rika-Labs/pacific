@@ -66,6 +66,19 @@ export type Fixed = {
 	reach: string?,
 }
 export type Sizes = { rest: number, target: number, presented: number, active: boolean, ready: boolean, settling: boolean, context: number }
+export type MoveTarget = { id: string, label: string, cloud: boolean?, stop_active: boolean? }
+export type CloudActions = {
+	warm_label: (() -> string?)?,
+	keep_awake_label: (() -> string)?,
+	keep_awake_active: (() -> boolean)?,
+	on_keep_awake: (() -> ())?,
+	move_targets: (() -> { MoveTarget })?,
+	moving_busy: (() -> boolean)?,
+	on_move: ((target: string, stop_active: boolean?) -> ())?,
+	setup_busy: (() -> boolean)?,
+	on_run_setup: (() -> ())?,
+	on_view_log: ((hook: string) -> ())?,
+}
 export type Props = {
 	on_sizes: ((sizes: Sizes) -> ())?,
 	value: State<string>,
@@ -104,6 +117,7 @@ export type Props = {
 	on_reach: ((reach: string) -> ())?,
 	reach: State<string?>?,
 	reach_default: (() -> string?)?,
+	cloud_actions: CloudActions?,
 	on_send: ((text: string) -> ())?,
 	on_stop: (() -> ())?,
 	on_escape: (() -> boolean)?,
@@ -446,6 +460,7 @@ export type Project = {
 	disabled: boolean?,
 	description: string?,
 	plain: boolean?,
+	tag: string?,
 }
 local NO_PROJECT = "none"
 
@@ -518,6 +533,7 @@ local function work_in(
 					warn = p.warn,
 					disabled = p.disabled,
 					description = p.description,
+					tag = p.tag,
 				})
 			end
 			return out
@@ -577,7 +593,7 @@ local function work_in(
 	return ui.column { w_full = true, gap = "$pacific.list.gap", table.unpack(rows) }
 end
 
-local function fixed_work_in(corridor: Menu.Corridor, fixed: () -> Fixed?, on_reach: ((reach: string) -> ())?): Node
+local function fixed_work_in(corridor: Menu.Corridor, fixed: () -> Fixed?, on_reach: ((reach: string) -> ())?, cloud_actions: CloudActions?): Node
 	local f_state = ui.computed(function(): Fixed
 		return fixed() or { worktree = false }
 	end)
@@ -620,6 +636,170 @@ local function fixed_work_in(corridor: Menu.Corridor, fixed: () -> Fixed?, on_re
 				return f().cloud == true and f().reach ~= nil
 			end, submenu(corridor, locale.t("ds.composer.reach.label"), reach, REACHES, 1, nil, nil, nil, on_reach))
 		)
+	end
+	if cloud_actions then
+		if cloud_actions.warm_label then
+			local warm_label = cloud_actions.warm_label
+			table.insert(
+				rows,
+				ui.show(function(): boolean
+					return f().cloud == true and warm_label() ~= nil
+				end, ui.row {
+					px = "$space.2",
+					py = "$pacific.space.hair",
+					gap = "$space.2",
+					items = "center",
+					ui.div { color = "$accent", Icon { name = "check-circle", size = 12 } },
+					ui.text {
+						function(): string
+							return warm_label() or ""
+						end,
+						text_size = "$font.size.xs",
+						color = "$text.secondary",
+					},
+				})
+			)
+		end
+		if cloud_actions.on_keep_awake and cloud_actions.keep_awake_label then
+			local on_keep_awake = cloud_actions.on_keep_awake
+			local keep_awake_label = cloud_actions.keep_awake_label
+			local keep_awake_active = cloud_actions.keep_awake_active
+			table.insert(
+				rows,
+				ui.show(function(): boolean
+					return f().cloud == true
+				end, ui.menu_item(Menu.look {
+					label = keep_awake_label,
+					on_click = on_keep_awake,
+					glyph("clock-circle", function(): string
+						return if keep_awake_active and keep_awake_active() then "$accent" else "$text.secondary"
+					end),
+					ui.text {
+						keep_awake_label,
+						text_size = "$font.size.md",
+						color = function(): string
+							return if keep_awake_active and keep_awake_active() then "$accent" else "$text.primary"
+						end,
+						grow = 1,
+					},
+				}))
+			)
+		end
+		if cloud_actions.move_targets and cloud_actions.on_move then
+			local move_targets = ui.computed(cloud_actions.move_targets)
+			local on_move = cloud_actions.on_move
+			local moving_busy = cloud_actions.moving_busy
+			table.insert(
+				rows,
+				ui.show(function(): boolean
+					return #move_targets:get() > 0
+				end, ui.column {
+					w_full = true,
+					gap = "$pacific.list.gap",
+					Menu.Rule {},
+					ui.each(move_targets, function(_t: MoveTarget, _i: number, t: State<MoveTarget>): Node
+						return ui.menu_item(Menu.look {
+							label = function(): string
+								return t:get().label
+							end,
+							disabled = function(): boolean
+								return moving_busy ~= nil and moving_busy()
+							end,
+							on_click = function()
+								local cur = t:peek()
+								if cur then
+									on_move(cur.id, cur.stop_active)
+								end
+							end,
+							glyph(function(): Icon.Name
+								return if t:get().cloud then "cloud" else "laptop"
+							end, "$text.secondary"),
+							ui.text {
+								function(): string
+									return if moving_busy and moving_busy()
+										then locale.s("thread.cloud_machine.moving_chat")
+										else t:get().label
+								end,
+								text_size = "$font.size.md",
+								color = "$text.primary",
+								truncate = true,
+								grow = 1,
+							},
+						})
+					end, {
+						key = function(t: MoveTarget): string
+							return t.id
+						end,
+						w_full = true,
+					}),
+				})
+			)
+		end
+		if cloud_actions.on_run_setup or cloud_actions.on_view_log then
+			local setup_busy = cloud_actions.setup_busy
+			local on_run_setup = cloud_actions.on_run_setup
+			local on_view_log = cloud_actions.on_view_log
+			table.insert(
+				rows,
+				ui.show(function(): boolean
+					return f().cloud == true
+				end, ui.column {
+					w_full = true,
+					gap = "$pacific.list.gap",
+					Menu.Rule {},
+					if on_run_setup
+						then ui.menu_item(Menu.look {
+							label = locale.t("thread.cloud_machine.run_setup_again"),
+							disabled = function(): boolean
+								return setup_busy ~= nil and setup_busy()
+							end,
+							on_click = on_run_setup,
+							glyph("refresh", "$text.secondary"),
+							ui.text {
+								function(): string
+									return if setup_busy and setup_busy()
+										then locale.s("thread.cloud_machine.running_setup")
+										else locale.s("thread.cloud_machine.run_setup_again")
+								end,
+								text_size = "$font.size.md",
+								color = "$text.primary",
+								grow = 1,
+							},
+						})
+						else nil,
+					if on_view_log
+						then ui.menu_item(Menu.look {
+							label = locale.t("thread.cloud_machine.view_setup_log"),
+							on_click = function()
+								on_view_log("setup")
+							end,
+							glyph("file-code", "$text.secondary"),
+							ui.text {
+								locale.t("thread.cloud_machine.view_setup_log"),
+								text_size = "$font.size.md",
+								color = "$text.primary",
+								grow = 1,
+							},
+						})
+						else nil,
+					if on_view_log
+						then ui.menu_item(Menu.look {
+							label = locale.t("thread.cloud_machine.view_resume_log"),
+							on_click = function()
+								on_view_log("resume")
+							end,
+							glyph("terminal", "$text.secondary"),
+							ui.text {
+								locale.t("thread.cloud_machine.view_resume_log"),
+								text_size = "$font.size.md",
+								color = "$text.primary",
+								grow = 1,
+							},
+						})
+						else nil,
+				})
+			)
+		end
 	end
 	return ui.column { w_full = true, gap = "$pacific.list.gap", table.unpack(rows) }
 end
@@ -2176,7 +2356,7 @@ return ui.component(function(props: Props): Node
 					end,
 					width = 280,
 					corridor = static_corridor,
-					head = fixed_work_in(static_corridor, fixed, props.on_reach),
+					head = fixed_work_in(static_corridor, fixed, props.on_reach, props.cloud_actions),
 					trigger = function(menu: Dropdown.Menu): Node
 						return chip(menu, function(): string
 							local f = fixed()

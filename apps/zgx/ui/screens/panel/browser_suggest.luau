@@ -269,7 +269,8 @@ function M.rows(opts: { typed: string, done: string?, done_url: string?, profile
 	end
 	local words = words_of(typed)
 	for _, sv in opts.previews do
-		local hay = string.lower(`{sv.name or ""} {sv.url or ""} :{sv.port or ""} localhost`)
+		local display_url = if type(sv.url) == "string" then (string.gsub(sv.url, "[?#].*", "")) else ""
+		local hay = string.lower(`{sv.name or ""} {display_url} :{sv.port or ""} localhost`)
 		local all = true
 		for _, w in words do
 			if not string.find(hay, w, 1, true) then
@@ -278,13 +279,14 @@ function M.rows(opts: { typed: string, done: string?, done_url: string?, profile
 			end
 		end
 		if all and type(sv.url) == "string" then
+			local short = data.short(display_url)
 			add({
-				key = `preview:{sv.id or sv.url}`,
+				key = `preview:{sv.id or display_url}`,
 				kind = "preview",
 				url = sv.url,
-				fill = data.short(sv.url),
-				title = tostring(sv.name or data.short(sv.url)),
-				detail = data.short(sv.url),
+				fill = short,
+				title = tostring(if sv.name and sv.name ~= "" then sv.name else short),
+				detail = short,
 			})
 		end
 	end

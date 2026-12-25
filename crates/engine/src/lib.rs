@@ -38,6 +38,7 @@ mod thread_persistence;
 mod cloud_accounts;
 pub mod cloud_client;
 pub mod cloud_disk;
+pub mod cloud_hooks;
 pub mod commands;
 pub mod commit_credit;
 pub mod coordination;
@@ -50,6 +51,7 @@ pub mod diff_sync;
 pub mod doc_host;
 mod fs_watch;
 mod git_tree;
+pub mod handoff;
 pub mod harness_updates;
 pub(crate) mod home_index;
 mod http_error;
@@ -210,6 +212,9 @@ pub struct EngineCore {
     updater: std::sync::Mutex<Option<pacific_update::Updater>>,
     updater_wake: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
     cloud: std::sync::Mutex<Option<runner::CloudRunner>>,
+    cloud_preview_cancel: std::sync::Mutex<Option<tokio_util::sync::CancellationToken>>,
+    cloud_preview_paused: Arc<std::sync::atomic::AtomicBool>,
+    cloud_preview_resume: Arc<tokio::sync::Notify>,
     _agent_ledger: pacific_harness::process::registry::Attachment,
     _instance_lock: InstanceLock,
 }
@@ -504,6 +509,9 @@ impl EngineCore {
             updater: std::sync::Mutex::new(None),
             updater_wake: std::sync::Mutex::new(None),
             cloud: std::sync::Mutex::new(None),
+            cloud_preview_cancel: std::sync::Mutex::new(None),
+            cloud_preview_paused: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            cloud_preview_resume: Arc::new(tokio::sync::Notify::new()),
             viewport_focus,
             _agent_ledger: agent_ledger,
             _instance_lock: lock,
@@ -673,13 +681,27 @@ impl EngineCore {
         Arc::new(rpc)
     }
 
-    pub fn disconnect_edge(&self) {
-        self.previews.stop();
+    pub fn park_edge(&self) {
+        self.cloud_preview_paused
+            .store(true, std::sync::atomic::Ordering::SeqCst);
         if let Some(links) = self.links() {
             links.disconnect_all();
         }
         self.doc_host.disconnect_edge();
         self.workspace.disconnect_edge();
+    }
+
+    pub fn reconnect_edge(&self) {
+        self.cloud_preview_paused
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        self.cloud_preview_resume.notify_waiters();
+        self.workspace.reconnect_edge();
+        self.doc_host.reconnect_edge();
+    }
+
+    pub fn disconnect_edge(&self) {
+        self.previews.stop();
+        self.park_edge();
     }
 
     pub fn set_cloud(&self, cloud: runner::CloudRunner) {
@@ -706,6 +728,14 @@ impl EngineCore {
     }
 
     pub async fn shutdown(&self) {
+        if let Some(cancel) = self
+            .cloud_preview_cancel
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
+            cancel.cancel();
+        }
         self.cloud
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -762,39 +792,249 @@ pub struct Engine {
 }
 
 pub struct EngineRuntime {
-    core: EngineCore,
-    host_relay: std::sync::Mutex<Option<pacific_rpc::HostRelay>>,
+    core: Arc<EngineCore>,
+    host_relay: Arc<std::sync::Mutex<Option<pacific_rpc::HostRelay>>>,
+    edge_url: Option<String>,
     notifier: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
 struct HeadlessRpc {
     inner: Arc<dyn RpcService>,
+    core: Arc<EngineCore>,
     doc_host: DocHost,
+    host_relay: Arc<std::sync::Mutex<Option<pacific_rpc::HostRelay>>>,
+    edge_url: Option<String>,
     stop_tx: tokio::sync::mpsc::UnboundedSender<()>,
     data_dir: PathBuf,
+    sleep_op_lock: Arc<tokio::sync::Mutex<()>>,
+    park_watchdog: Arc<std::sync::Mutex<Option<tokio_util::sync::CancellationToken>>>,
 }
 
 #[async_trait]
 impl RpcService for HeadlessRpc {
     async fn handle(&self, method: &str, params: serde_json::Value) -> Result<RpcReply, RpcError> {
         if method == methods::QUIESCE_FOR_SLEEP {
-            return RpcReply::value(&match self.doc_host.quiesce_for_sleep().await {
-                Ok(()) => {
-                    cloud_disk::pre_sleep_cleanup(&self.data_dir).await;
-                    let doc_host = self.doc_host.clone();
-                    let checkpointed = tokio::task::spawn_blocking(move || {
-                        doc_host.flush_all();
-                        doc_host.checkpoint_store()
-                    })
+            let _sleep_guard = self.sleep_op_lock.lock().await;
+            let park = params
+                .get("park")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let force_checkpoint = params
+                .get("forceCheckpoint")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if self.doc_host.is_parked() && park {
+                return RpcReply::value(&serde_json::json!({
+                    "quiesced": true,
+                    "parked": true,
+                    "checkpointed": true
+                }));
+            }
+            let was_parked = self.doc_host.is_parked();
+            return RpcReply::value(
+                &match self
+                    .doc_host
+                    .quiesce_for_sleep_managed(park, force_checkpoint, !park)
                     .await
-                    .unwrap_or(false);
-                    serde_json::json!({ "quiesced": true, "checkpointed": checkpointed })
+                {
+                    Ok(()) if park => {
+                        if let Some(prev) = self
+                            .park_watchdog
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .take()
+                        {
+                            prev.cancel();
+                        }
+                        // Drop Edge WebSockets and HostRelay BEFORE flushing and WAL-checkpointing
+                        // SQLite so zero sync writes can land after the snapshot checkpoint.
+                        self.host_relay
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .take();
+                        self.core.park_edge();
+                        let doc_host = self.doc_host.clone();
+                        let workspace = self.core.workspace.clone();
+                        let checkpointed = tokio::task::spawn_blocking(move || {
+                            doc_host.flush_all();
+                            workspace.flush();
+                            doc_host.checkpoint_store()
+                        })
+                        .await
+                        .unwrap_or(false);
+                        // Spawn a cancellable park watchdog that restores Edge, HostRelay,
+                        // and DocHost cleanly if neither VM stop nor WAKE_FROM_SLEEP occurs.
+                        let cancel = tokio_util::sync::CancellationToken::new();
+                        let watchdog_gen = self.doc_host.quiesce_generation();
+                        *self
+                            .park_watchdog
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                            Some(cancel.clone());
+                        let w_cancel = cancel;
+                        let w_lock = self.sleep_op_lock.clone();
+                        let w_doc_host = self.doc_host.clone();
+                        let w_core = self.core.clone();
+                        let w_relay = self.host_relay.clone();
+                        let w_edge_url = self.edge_url.clone();
+                        let w_slot = self.park_watchdog.clone();
+                        tokio::spawn(async move {
+                            tokio::select! {
+                                _ = w_cancel.cancelled() => return,
+                                _ = tokio::time::sleep(doc_host::PARK_WATCHDOG_LEASE) => {}
+                            }
+                            let _guard = w_lock.lock().await;
+                            if w_cancel.is_cancelled()
+                                || w_doc_host.quiesce_generation() != watchdog_gen
+                                || !w_doc_host.is_parked()
+                            {
+                                return;
+                            }
+                            tracing::warn!(
+                                "park watchdog lease expired after {}s without wake; reconnecting edge and unparking",
+                                doc_host::PARK_WATCHDOG_LEASE.as_secs()
+                            );
+                            if let Err(err) = w_core.auth().refresh_runner_after_wake().await {
+                                tracing::warn!(
+                                    error = %err,
+                                    "park watchdog: runner token refresh failed; will retry"
+                                );
+                            }
+                            pacific_sync::wake::notify_wake();
+                            pacific_sync::wake::notify_online();
+                            w_core.reconnect_edge();
+                            if let Some(edge_url) = w_edge_url.as_deref() {
+                                let mut relay = w_relay
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                if relay.is_none() {
+                                    *relay = Some(w_core.start_host_relay(edge_url));
+                                }
+                            }
+                            w_doc_host.wake_from_park();
+                            let mut slot = w_slot
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            if slot.as_ref().is_some_and(|t| t.is_cancelled()) {
+                                slot.take();
+                            }
+                        });
+                        serde_json::json!({
+                            "quiesced": true,
+                            "parked": true,
+                            "checkpointed": checkpointed
+                        })
+                    }
+                    Ok(()) => {
+                        if !was_parked
+                            && let Some(prev) = self
+                                .park_watchdog
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .take()
+                        {
+                            prev.cancel();
+                        }
+                        cloud_disk::pre_sleep_cleanup(&self.data_dir).await;
+                        let doc_host = self.doc_host.clone();
+                        let checkpointed = tokio::task::spawn_blocking(move || {
+                            doc_host.flush_all();
+                            doc_host.checkpoint_store()
+                        })
+                        .await
+                        .unwrap_or(false);
+                        if was_parked {
+                            serde_json::json!({
+                                "quiesced": true,
+                                "parked": true,
+                                "checkpointed": checkpointed
+                            })
+                        } else {
+                            serde_json::json!({ "quiesced": true, "checkpointed": checkpointed })
+                        }
+                    }
+                    Err(busy) => serde_json::json!({ "quiesced": false, "busy": busy }),
+                },
+            );
+        }
+        if method == methods::WAKE_FROM_SLEEP {
+            let _sleep_guard = self.sleep_op_lock.lock().await;
+            if let Some(watchdog) = self
+                .park_watchdog
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take()
+            {
+                watchdog.cancel();
+            }
+            let abort_sleep = params
+                .get("abortSleep")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let was_parked = self.doc_host.is_parked();
+            let wake_epoch = self.doc_host.next_wake_epoch();
+            // Draw fresh entropy from the OS CSPRNG after VM restore.
+            let mut entropy = [0u8; 8];
+            let _ = ring::rand::SecureRandom::fill(
+                &ring::rand::SystemRandom::new(),
+                &mut entropy,
+            );
+            tracing::info!(
+                was_parked,
+                abort_sleep,
+                wake_epoch,
+                nonce = u64::from_le_bytes(entropy),
+                "wake: resuming from sleep"
+            );
+            if let Err(err) = self.core.auth().refresh_runner_after_wake().await {
+                tracing::warn!(error = %err, "wake: runner token refresh failed; will retry");
+            }
+            pacific_sync::wake::notify_wake();
+            pacific_sync::wake::notify_online();
+            self.core.reconnect_edge();
+            if let Some(edge_url) = self.edge_url.as_deref() {
+                let mut relay = self
+                    .host_relay
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if relay.is_none() {
+                    *relay = Some(self.core.start_host_relay(edge_url));
                 }
-                Err(busy) => serde_json::json!({ "quiesced": false, "busy": busy }),
-            });
+            }
+            if !abort_sleep
+                && let Some(session) = runner::session()
+                && let Some(repo_path) = session.path.as_deref()
+            {
+                let path = Path::new(repo_path);
+                if path.join(".git").exists() {
+                    let _ = cloud_hooks::run_resume(
+                        path,
+                        &self.data_dir,
+                        cloud_hooks::ResumeOpts {
+                            chat_id: Some(session.thread_id.clone()),
+                            wake_kind: cloud_hooks::WakeKind::Warm,
+                            ..cloud_hooks::ResumeOpts::default()
+                        },
+                    )
+                    .await;
+                }
+            }
+            self.doc_host.wake_from_park();
+            return RpcReply::value(&serde_json::json!({
+                "woke": true,
+                "wasParked": was_parked
+            }));
         }
         if method != methods::STOP_ENGINE {
             return self.inner.handle(method, params).await;
+        }
+        if let Some(watchdog) = self
+            .park_watchdog
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
+            watchdog.cancel();
         }
 
         let stop_tx = self.stop_tx.clone();
@@ -813,6 +1053,27 @@ impl EngineRuntime {
 
     pub fn workspace_scope(&self) -> WorkspaceScope {
         self.core.workspace_scope()
+    }
+
+    pub fn park_edge(&self) {
+        self.host_relay
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        self.core.park_edge();
+    }
+
+    pub fn reconnect_edge(&self) {
+        self.core.reconnect_edge();
+        if let Some(edge_url) = self.edge_url.as_deref() {
+            let mut relay = self
+                .host_relay
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if relay.is_none() {
+                *relay = Some(self.core.start_host_relay(edge_url));
+            }
+        }
     }
 
     pub fn disconnect_edge(&self) {
@@ -1049,12 +1310,16 @@ impl Engine {
                     .linking(commit_workspace),
             ));
         if let Some(identity) = auth.runner_identity() {
-            if runner::is_cloud_platform()
-                && let Some((dir, (major, minor, patch))) = pacific_harness::newest_node_dir()
-            {
-                tracing::info!(dir = %dir.display(), version = %format!("{major}.{minor}.{patch}"),
-                    "agents run on the machine's newest Node");
-                pacific_harness::prefer_node_dir(dir);
+            if runner::is_cloud_platform() {
+                let cli_dirs = runner::prefer_system_cli_dirs();
+                if !cli_dirs.is_empty() {
+                    tracing::info!(dirs = ?cli_dirs, "runner: honoring pre-installed system CLIs");
+                }
+                if let Some((dir, (major, minor, patch))) = pacific_harness::newest_node_dir() {
+                    tracing::info!(dir = %dir.display(), version = %format!("{major}.{minor}.{patch}"),
+                        "agents run on the machine's newest Node");
+                    pacific_harness::prefer_node_dir(dir);
+                }
             }
             let tokens: Arc<dyn pacific_rpc::TokenSource> = Arc::new(auth.clone());
             wake_trace::report_to(identity.edge_url(), tokens.clone());
@@ -1076,12 +1341,15 @@ impl Engine {
                 .set_catalog_publisher(Arc::new(publisher.clone()));
             publisher.prime();
             let sessions = core.sessions.clone();
+            let sessions_for_disk = core.sessions.clone();
+            let disk_data_dir = config.data_dir.clone();
             let commands = core.commands.clone();
             let activity = runner::RelayActivity::default();
             let heartbeat = runner::spawn_heartbeat(
                 identity.edge_url(),
-                tokens,
+                tokens.clone(),
                 Arc::new(move || {
+                    cloud_disk::maybe_idle_cleanup(&disk_data_dir, &sessions_for_disk);
                     let mut counts = sessions.run_counts();
                     counts.background += commands.running();
                     counts
@@ -1101,11 +1369,26 @@ impl Engine {
             {
                 runner::begin_setup();
                 let broker = broker.clone();
+                let data_dir = config.data_dir.clone();
+                let worktrees_root =
+                    PathBuf::from(core.repos.worktree_settings().effective_directory);
+                let identity = identity.clone();
+                let tokens = tokens.clone();
                 tokio::spawn(async move {
-                    if let Err(err) = runner::prepare_checkout(session, Some(&broker)).await {
+                    if let Err(err) = runner::prepare_checkout_for_cloud(
+                        session,
+                        Some(&broker),
+                        &data_dir,
+                        Some(worktrees_root.as_path()),
+                        Some((&identity, tokens)),
+                    )
+                    .await
+                    {
                         tracing::error!(error = %err, "runner: session checkout failed");
                     }
                 });
+            } else {
+                runner::mark_boot_resume_ready();
             }
             core.set_cloud(runner::CloudRunner::new(broker, activity, heartbeat));
         }
@@ -1161,6 +1444,170 @@ impl Engine {
         });
         tokio::task::yield_now().await;
         core.previews.start(projects, preview_signaling).await?;
+        if runner::is_cloud_platform()
+            && let Some(cloud_session) = runner::session()
+        {
+            let catalog = core.previews.catalog().clone();
+            let device_id = core.device_id.clone();
+            let chat_id = cloud_session.thread_id.clone();
+            let cloud_client = match auth.runner_identity() {
+                Some(identity) => cloud_client::CloudClient::new(
+                    identity.edge_url(),
+                    identity.org_id(),
+                    Arc::new(auth.clone()),
+                ),
+                None => cloud_client::CloudClient::unavailable(),
+            };
+            let preview_cancel = tokio_util::sync::CancellationToken::new();
+            *core
+                .cloud_preview_cancel
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(preview_cancel.clone());
+            let preview_paused = core.cloud_preview_paused.clone();
+            let preview_resume = core.cloud_preview_resume.clone();
+            tokio::spawn(async move {
+                let mut rx = catalog.subscribe();
+                let mut published = std::collections::HashSet::<u16>::new();
+                let mut failed_backoff =
+                    std::collections::HashMap::<u16, (u32, tokio::time::Instant)>::new();
+                loop {
+                    if preview_cancel.is_cancelled() {
+                        break;
+                    }
+                    let resumed = preview_resume.notified();
+                    tokio::pin!(resumed);
+                    resumed.as_mut().enable();
+                    if preview_paused.load(std::sync::atomic::Ordering::SeqCst) {
+                        tokio::select! {
+                            _ = preview_cancel.cancelled() => break,
+                            _ = &mut resumed => continue,
+                        }
+                    }
+                    let now = tokio::time::Instant::now();
+                    let (active_ports, pending): (std::collections::HashSet<u16>, Vec<(u16, String)>) = {
+                        let snap = rx.borrow_and_update();
+                        let active: std::collections::HashSet<u16> = snap
+                            .services
+                            .iter()
+                            .filter(|s| s.device_id == device_id)
+                            .map(|s| s.port)
+                            .collect();
+                        let pending = snap
+                            .services
+                            .iter()
+                            .filter(|s| {
+                                s.device_id == device_id
+                                    && s.public_url.is_none()
+                                    && !published.contains(&s.port)
+                                    && failed_backoff
+                                        .get(&s.port)
+                                        .is_none_or(|(_, retry_at)| now >= *retry_at)
+                            })
+                            .map(|s| (s.port, s.name.clone()))
+                            .collect();
+                        (active, pending)
+                    };
+                    let vanished: Vec<u16> = published
+                        .iter()
+                        .copied()
+                        .filter(|p| !active_ports.contains(p))
+                        .collect();
+                    for port in vanished {
+                        published.remove(&port);
+                        catalog.clear_public_url(port);
+                    }
+                    failed_backoff.retain(|p, _| active_ports.contains(p));
+                    for (port, title) in pending {
+                        if preview_cancel.is_cancelled()
+                            || preview_paused.load(std::sync::atomic::Ordering::SeqCst)
+                        {
+                            break;
+                        }
+                        if pacific_preview::cloud_host::is_privileged_or_reserved_boat_port(port) {
+                            continue;
+                        }
+                        let url = if cloud_client.is_available() {
+                            match cloud_client
+                                .host_preview_port_detailed(&chat_id, port, Some(&title))
+                                .await
+                            {
+                                Ok(res) => Some(res.url),
+                                Err(err) if err.is_unavailable_for_local_fallback() => {
+                                    tracing::debug!(
+                                        port,
+                                        error = %err.into_engine_error(),
+                                        "cloud preview: edge host-port unavailable, trying local boat host"
+                                    );
+                                    pacific_preview::cloud_host::try_local_boat_host(port).await
+                                }
+                                Err(err) => {
+                                    tracing::warn!(
+                                        port,
+                                        error = %err.into_engine_error(),
+                                        "cloud preview: edge host-port refused; not falling back to local boat host"
+                                    );
+                                    None
+                                }
+                            }
+                        } else {
+                            pacific_preview::cloud_host::try_local_boat_host(port).await
+                        };
+                        if preview_cancel.is_cancelled()
+                            || preview_paused.load(std::sync::atomic::Ordering::SeqCst)
+                        {
+                            break;
+                        }
+                        let still_active = rx
+                            .borrow()
+                            .services
+                            .iter()
+                            .any(|s| s.device_id == device_id && s.port == port);
+                        if !still_active {
+                            failed_backoff.remove(&port);
+                            continue;
+                        }
+                        if let Some(url) = url {
+                            failed_backoff.remove(&port);
+                            published.insert(port);
+                            catalog.set_public_url(port, url);
+                        } else {
+                            let attempts = failed_backoff
+                                .get(&port)
+                                .map_or(1, |(n, _)| n.saturating_add(1));
+                            let delay_secs = (5u64.saturating_mul(1u64 << (attempts - 1).min(4)))
+                                .min(60);
+                            failed_backoff.insert(
+                                port,
+                                (
+                                    attempts,
+                                    tokio::time::Instant::now()
+                                        + std::time::Duration::from_secs(delay_secs),
+                                ),
+                            );
+                        }
+                    }
+                    let next_retry = failed_backoff
+                        .values()
+                        .map(|(_, at)| *at)
+                        .min();
+                    tokio::select! {
+                        _ = preview_cancel.cancelled() => break,
+                        _ = preview_resume.notified() => {}
+                        _ = async {
+                            match next_retry {
+                                Some(at) => tokio::time::sleep_until(at).await,
+                                None => std::future::pending().await,
+                            }
+                        } => {}
+                        changed = rx.changed() => {
+                            if changed.is_err() {
+                                break;
+                            }
+                        }
+                    }
+                }
+            });
+        }
         let quiescent = core.update_quiescence(runner::is_cloud_platform());
         core.harness_updates.set_compatibility_feed(format!(
             "{}/releases/harness-compatibility.json",
@@ -1223,11 +1670,13 @@ impl Engine {
             core.start_host_relay(&edge.url)
         });
 
+        let edge_url = edge.as_ref().map(|edge| edge.url.clone());
         let notifier = desktop_notify::enabled()
             .then(|| desktop_notify::spawn(&core, config.data_dir.clone()));
         Ok(EngineRuntime {
-            core,
-            host_relay: std::sync::Mutex::new(host_relay),
+            core: Arc::new(core),
+            host_relay: Arc::new(std::sync::Mutex::new(host_relay)),
+            edge_url,
             notifier: std::sync::Mutex::new(notifier),
         })
     }
@@ -1276,9 +1725,14 @@ impl Engine {
         let (stop_tx, mut stop_rx) = tokio::sync::mpsc::unbounded_channel();
         let service: Arc<dyn RpcService> = Arc::new(HeadlessRpc {
             inner: runtime.core().rpc_service(),
+            core: runtime.core.clone(),
             doc_host: runtime.core().doc_host.clone(),
+            host_relay: runtime.host_relay.clone(),
+            edge_url: runtime.edge_url.clone(),
             stop_tx,
             data_dir: config.data_dir.clone(),
+            sleep_op_lock: Arc::new(tokio::sync::Mutex::new(())),
+            park_watchdog: Arc::new(std::sync::Mutex::new(None)),
         });
         let server = serve_ipc(config.ipc_port, &config.data_dir, service).await?;
         runtime

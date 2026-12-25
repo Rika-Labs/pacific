@@ -4,6 +4,7 @@ local sessions = require("@account/sessions")
 local cloud = require("@account/cloud")
 local route = require("@app/screens/shell/route")
 local cloud_projects = require("@app/screens/shell/cloud_projects")
+local cloud_machine = require("@app/screens/thread/cloud_machine")
 local store = require("@app/screens/thread/store")
 
 local M = {}
@@ -165,6 +166,16 @@ function M.bind(c: Choices)
 			end
 		end
 		local listed: { [string]: boolean } = {}
+		local function snapshot_tag(p: sessions.Project): string?
+			if c.device:get() ~= M.CLOUD then
+				return nil
+			end
+			local repo = cloud_repo(p)
+			if not repo then
+				return nil
+			end
+			return cloud_machine.snapshot_badge(cloud.snapshot_for(repo.name, repo.branch))
+		end
 		for _, p in list do
 			local key = if lives_on_cloud(p) then cloud_projects.key(p) else nil
 			local group = if key then copies[key] else nil
@@ -181,11 +192,11 @@ function M.bind(c: Choices)
 					end
 				end
 				local l = route.look(lead.id) or { hue = route.hue(lead.id) }
-				table.insert(out, { value = value, label = lead.name, hue = l.hue, src = l.src, emoji = l.emoji, project = lead.id, plain = not lead.git or nil })
+				table.insert(out, { value = value, label = lead.name, hue = l.hue, src = l.src, emoji = l.emoji, project = lead.id, plain = not lead.git or nil, tag = snapshot_tag(lead) })
 				continue
 			end
 			local l = route.look(p.id) or { hue = route.hue(p.id) }
-			table.insert(out, { value = p.id, label = p.name, hue = l.hue, src = l.src, emoji = l.emoji, project = p.id, plain = not p.git or nil })
+			table.insert(out, { value = p.id, label = p.name, hue = l.hue, src = l.src, emoji = l.emoji, project = p.id, plain = not p.git or nil, tag = snapshot_tag(p) })
 		end
 		if chosen and chosen ~= M.NO_PROJECT then
 			local found = false
@@ -229,6 +240,9 @@ function M.bind(c: Choices)
 	ui.effect(function()
 		if not c.active() or not on_cloud() or cloud.now:get().phase ~= "ready" then
 			return
+		end
+		if cloud_offered() then
+			cloud.load_snapshots()
 		end
 		if not cloud_offered() then
 			local p = project_row(c.project:peek())

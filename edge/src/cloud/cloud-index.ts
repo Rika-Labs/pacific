@@ -20,12 +20,24 @@ export interface CloudOrphan {
   readonly lastSeenAt: number;
 }
 
+export interface SandboxIndexRef extends SandboxRef {
+  readonly chatId?: string;
+}
+
 export interface RegisterRequest {
   readonly orgId: string;
   readonly userId: string;
   readonly deviceId?: string;
-  readonly sandboxes: readonly SandboxRef[];
+  readonly sandboxes: readonly SandboxIndexRef[];
 }
+
+export interface SandboxLookup {
+  readonly orgId: string;
+  readonly userId: string;
+  readonly chatId?: string;
+}
+
+const WEBHOOK_DELIVERY_TTL_MS = 24 * 60 * 60_000;
 
 export class CloudIndex extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
@@ -35,13 +47,51 @@ export class CloudIndex extends DurableObject<Env> {
       org_id TEXT NOT NULL, user_id TEXT NOT NULL, device_id TEXT, updated_at INTEGER NOT NULL,
       PRIMARY KEY (org_id, user_id))`);
     sql.exec(`CREATE TABLE IF NOT EXISTS sandboxes (
-      provider TEXT NOT NULL, sandbox_id TEXT NOT NULL, org_id TEXT NOT NULL, user_id TEXT NOT NULL,
+      provider TEXT NOT NULL, sandbox_id TEXT NOT NULL, org_id TEXT NOT NULL, user_id TEXT NOT NULL, chat_id TEXT,
       PRIMARY KEY (provider, sandbox_id))`);
+    const cols = [...sql.exec("PRAGMA table_info(sandboxes)")].map((row) => row.name as string);
+    if (!cols.includes("chat_id")) {
+      sql.exec("ALTER TABLE sandboxes ADD COLUMN chat_id TEXT");
+    }
     sql.exec(`CREATE TABLE IF NOT EXISTS orphans (
       provider TEXT NOT NULL, sandbox_id TEXT NOT NULL, state TEXT NOT NULL,
       first_seen_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL,
       PRIMARY KEY (provider, sandbox_id))`);
     sql.exec(`CREATE TABLE IF NOT EXISTS exports (month TEXT PRIMARY KEY, written_at INTEGER NOT NULL)`);
+    sql.exec(`CREATE TABLE IF NOT EXISTS webhook_deliveries (
+      delivery_id TEXT PRIMARY KEY, received_at INTEGER NOT NULL)`);
+    sql.exec("CREATE INDEX IF NOT EXISTS webhook_deliveries_received ON webhook_deliveries (received_at)");
+    sql.exec(`CREATE TABLE IF NOT EXISTS bakery_accounts (
+      org_id TEXT NOT NULL, user_id TEXT NOT NULL, updated_at INTEGER NOT NULL,
+      PRIMARY KEY (org_id, user_id))`);
+    const oldBakeryTable = [
+      ...sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'bakery_orgs'")
+    ];
+    if (oldBakeryTable.length > 0) {
+      sql.exec(`INSERT OR IGNORE INTO bakery_accounts (org_id, user_id, updated_at)
+        SELECT d.org_id, d.user_id, b.updated_at
+        FROM bakery_orgs b
+        JOIN devices d ON d.org_id = b.org_id`);
+    }
+  }
+
+  registerBakeryAccount(orgId: string, userId: string, nowMs = Date.now()): void {
+    this.ctx.storage.sql.exec(
+      `INSERT INTO bakery_accounts (org_id, user_id, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT (org_id, user_id) DO UPDATE SET updated_at = excluded.updated_at`,
+      orgId,
+      userId,
+      nowMs
+    );
+  }
+
+  bakeryAccounts(): { orgId: string; userId: string }[] {
+    return [
+      ...this.ctx.storage.sql.exec("SELECT org_id, user_id FROM bakery_accounts ORDER BY org_id, user_id")
+    ].map((row) => ({
+      orgId: row.org_id as string,
+      userId: row.user_id as string
+    }));
   }
 
   register(request: RegisterRequest): void {
@@ -58,14 +108,47 @@ export class CloudIndex extends DurableObject<Env> {
     );
     for (const ref of request.sandboxes) {
       sql.exec(
-        "INSERT OR IGNORE INTO sandboxes (provider, sandbox_id, org_id, user_id) VALUES (?, ?, ?, ?)",
+        `INSERT INTO sandboxes (provider, sandbox_id, org_id, user_id, chat_id) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (provider, sandbox_id) DO UPDATE SET chat_id = COALESCE(excluded.chat_id, sandboxes.chat_id)`,
         ref.provider,
         ref.sandboxId,
         request.orgId,
-        request.userId
+        request.userId,
+        ref.chatId ?? null
       );
       sql.exec("DELETE FROM orphans WHERE provider = ? AND sandbox_id = ?", ref.provider, ref.sandboxId);
     }
+  }
+
+  lookupSandbox(provider: string, sandboxId: string): SandboxLookup | undefined {
+    const row = [
+      ...this.ctx.storage.sql.exec(
+        "SELECT org_id, user_id, chat_id FROM sandboxes WHERE provider = ? AND sandbox_id = ?",
+        provider,
+        sandboxId
+      )
+    ][0];
+    if (!row) return undefined;
+    return {
+      orgId: row.org_id as string,
+      userId: row.user_id as string,
+      ...(row.chat_id === null || row.chat_id === undefined ? {} : { chatId: row.chat_id as string })
+    };
+  }
+
+  claimWebhookDelivery(deliveryId: string, nowMs = Date.now()): { readonly claimed: boolean } {
+    const sql = this.ctx.storage.sql;
+    sql.exec("DELETE FROM webhook_deliveries WHERE received_at < ?", nowMs - WEBHOOK_DELIVERY_TTL_MS);
+    const cursor = sql.exec(
+      "INSERT OR IGNORE INTO webhook_deliveries (delivery_id, received_at) VALUES (?, ?)",
+      deliveryId,
+      nowMs
+    );
+    return { claimed: cursor.rowsWritten > 0 };
+  }
+
+  releaseWebhookDelivery(deliveryId: string): void {
+    this.ctx.storage.sql.exec("DELETE FROM webhook_deliveries WHERE delivery_id = ?", deliveryId);
   }
 
   entries(): CloudIndexEntry[] {

@@ -619,6 +619,8 @@ pub(crate) fn seed(
             parent_thread_id: demo.parent.map(str::to_owned),
             child_kind: demo.delegated.then_some(ChildKind::Subagent),
             sleep: None,
+            host_epoch: 0,
+            dormant_cloud_device_id: None,
             role: demo.is_space.then_some(pacific_proto::ThreadRole::Coordinator),
             goal: demo.goal.map(str::to_owned),
             coordinator_id: demo.coordinator.map(str::to_owned),

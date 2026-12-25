@@ -149,21 +149,21 @@ fn catalog() -> Vec<ToolDef> {
         },
         ToolDef {
             name: DEVICE_STATS,
-            description: "One device's machine stats, asked live of that device (local when omitted): OS (name, version, kernel, architecture), CPU (model, physical and logical cores), memory (total and available bytes), storage (the volumes holding Pacific's data and the home folder, plus every local volume: mount point, filesystem, total/available/used bytes), GPU names where the platform says them cheaply, uptime, load average (Unix), battery, and the Pacific engine version. Any field is null when that machine can't say. Another device answers within about 5 s, or the error says it's offline (with when it was last seen) or its Pacific is too old. Reports are cached for 5 s.",
+            description: "Live machine stats for a device (local if omitted): OS, CPU, memory, storage volumes, GPU, uptime, load, battery, and engine version (null if unavailable; cached 5 s).",
             input_schema: json!({ "type": "object", "properties": { "device": device_schema() } }),
         },
         ToolDef {
             name: "list_harnesses",
-            description: "Agent harnesses (claude-code, codex, cursor, …) on the chosen device (local when omitted). `connected` = installed, enabled and not known to be signed out: those are the providers you can delegate to, whichever provider you are. `signedIn` is null when the login state is unknown.",
+            description: "Agent harnesses on a device (local if omitted). `connected` = installed, enabled, and not signed out; `signedIn` is null if unknown.",
             input_schema: json!({ "type": "object", "properties": { "device": device_schema() } }),
         },
         ToolDef {
             name: "list_models",
-            description: "Models a harness offers on the chosen device (local engine when omitted). Model ids are harness-specific strings; pass one to create_thread.",
+            description: "Models a harness offers on a device (local if omitted) for create_thread.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "harness": { "type": "string", "description": "Harness id, e.g. claude-code or codex." },
+                    "harness": { "type": "string" },
                     "device": device_schema()
                 },
                 "required": ["harness"]
@@ -176,7 +176,7 @@ fn catalog() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "create_thread",
-            description: "Create a child thread (kind subagent, default with parent/origin), side thread (kind side), or standalone thread (kind standalone). Subagents nest up to the tree's depth limit (default 3) and report vertically. Supports isolation (shared|worktree|cloud), stacked_on, draft, labels, and wake.",
+            description: "Create a subagent (default with parent/origin), side, or standalone thread. Supports cloud, placement (shared|fresh), isolation (shared|worktree|cloud), stacked_on, draft, labels, and wake.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -194,6 +194,7 @@ fn catalog() -> Vec<ToolDef> {
                     "branch": { "type": "string" },
                     "cwd": { "type": "string" },
                     "cloud": { "type": "boolean", "default": false },
+                    "placement": { "type": "string", "enum": ["shared", "fresh"] },
                     "isolation": { "type": "string", "enum": ["shared", "worktree", "cloud"] },
                     "stacked_on": { "type": "string" },
                     "draft": { "type": "boolean", "default": false },
@@ -271,17 +272,37 @@ fn catalog() -> Vec<ToolDef> {
                 "archived": { "type": "boolean", "default": true }
             })),
         },
+        ToolDef {
+            name: "move_thread",
+            description: "Move a thread between this device and Cloud/another device in place (git + context). Desktop/mobile only; Cloud rejects direct moves.",
+            input_schema: thread_key_schema(json!({
+                "target": { "type": "string" },
+                "stop_active_turn": { "type": "boolean", "default": false }
+            })),
+        },
+        ToolDef {
+            name: "read_terminal",
+            description: "Read rendered screen buffer and scrollback (default 120, max 500 lines) from an open terminal.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "terminal_id": { "type": "string" },
+                    "thread_id": { "type": "string" },
+                    "lines": { "type": "integer", "minimum": 1, "maximum": 500, "default": 120 }
+                }
+            }),
+        },
     ];
     for (name, single, description) in [
         (
             "create_threads",
             "create_thread",
-            "Create multiple threads concurrently: subagents of your thread by default, or side/standalone threads (kind per request, as create_thread). Put each thread's prompt in its request to start all work together. Prefer this for parallel delegation, including harnesses that execute tool calls sequentially. Each request has create_thread arguments; wait defaults to false. Results preserve request order and include per-request errors; successful requests are not rolled back.",
+            "Create multiple threads concurrently (same args per request as create_thread; wait defaults to false). Results preserve order with per-request errors.",
         ),
         (
             "send_messages",
             "send_message",
-            "Send messages to multiple independent threads concurrently. Prefer this to delegate parallel work to existing threads. Each request has send_message arguments; wait defaults to false. If wait=true, requests still run concurrently. Results preserve request order and include per-request errors; successful sends are not rolled back. Do not include dependent messages to the same thread.",
+            "Send messages to multiple independent threads concurrently (same args per request as send_message; wait defaults to false). Results preserve order.",
         ),
     ] {
         let mut item_schema = tools
@@ -837,6 +858,8 @@ struct CreateThreadArgs {
     base: Option<String>,
     #[serde(default)]
     cloud: bool,
+    #[serde(default)]
+    placement: Option<pacific_proto::CloudDelegatePlacement>,
     isolation: Option<String>,
     stacked_on: Option<String>,
     #[serde(default)]
@@ -850,6 +873,23 @@ struct CreateThreadArgs {
     #[serde(default)]
     wake: delegation::Wake,
     timeout_secs: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct MoveChatArgs {
+    #[serde(alias = "chat")]
+    thread: String,
+    target: String,
+    #[serde(default)]
+    stop_active_turn: bool,
+}
+
+#[derive(Deserialize)]
+struct ReadTerminalArgs {
+    terminal_id: Option<String>,
+    #[serde(alias = "chat_id")]
+    thread_id: Option<String>,
+    lines: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -1566,6 +1606,8 @@ impl Tools {
             "interrupt_thread" => Box::pin(self.interrupt_thread(parse(args)?)).await,
             "respond_to_input" => Box::pin(self.respond_to_input(parse(args)?)).await,
             "archive_thread" => Box::pin(self.archive_thread(parse(args)?)).await,
+            "move_thread" => Box::pin(self.move_chat(parse(args)?)).await,
+            "read_terminal" => Box::pin(self.read_terminal(parse(args)?)).await,
             delegation::TASK_STATUS if self.has(name) => Box::pin(self.task_status(parse(args)?)).await,
             delegation::CANCEL_TASK if self.has(name) => Box::pin(self.cancel_task(parse(args)?)).await,
             artifacts::SAVE_ARTIFACT if self.has(name) => Box::pin(self.save_artifact(parse(args)?)).await,
@@ -2310,6 +2352,9 @@ impl Tools {
         }
         if is_cloud {
             mutate["cloud"] = json!(true);
+            if let Some(placement) = args.placement {
+                mutate["placement"] = json!(placement);
+            }
         }
         let created = self.pacific.mutate(mutate).await?;
         let (device_id, cwd) = if is_cloud {
@@ -2403,6 +2448,8 @@ impl Tools {
                 last_seen_at: None,
                 room_gen: None,
                 sleep: None,
+                host_epoch: 0,
+                dormant_cloud_device_id: None,
                 root_chat_id,
                 depth: child_depth,
                 tree_path: None,
@@ -2604,6 +2651,47 @@ impl Tools {
         };
         self.acknowledge_turn(&thread, &turn).await;
         Ok(json!({ "threadId": thread.id, "title": thread.title, "turn": turn }))
+    }
+
+    async fn move_chat(&self, args: MoveChatArgs) -> anyhow::Result<Value> {
+        let thread = self.pacific.resolve_thread(&args.thread).await?;
+        let target = if matches!(args.target.as_str(), "cloud" | "local") {
+            args.target
+        } else {
+            self.pacific
+                .resolve_device_id(Some(&args.target))
+                .await
+                .unwrap_or(args.target)
+        };
+        self.pacific
+            .call(
+                pacific_rpc::methods::MOVE_CHAT_HOST,
+                json!({
+                    "chatId": thread.id,
+                    "target": target,
+                    "stopActiveTurn": args.stop_active_turn,
+                }),
+            )
+            .await
+    }
+
+    async fn read_terminal(&self, args: ReadTerminalArgs) -> anyhow::Result<Value> {
+        let mut params = json!({
+            "lines": args.lines.unwrap_or(120).clamp(1, 500),
+        });
+        if let Some(id) = args.terminal_id.filter(|s| !s.trim().is_empty()) {
+            params["terminalId"] = json!(id);
+        }
+        if let Some(thread_id) = args.thread_id.filter(|s| !s.trim().is_empty()) {
+            params["chatId"] = json!(thread_id);
+        }
+        anyhow::ensure!(
+            params.get("terminalId").is_some() || params.get("chatId").is_some(),
+            "read_terminal requires terminal_id or thread_id"
+        );
+        self.pacific
+            .call(pacific_rpc::methods::READ_TERMINAL_SCREEN, params)
+            .await
     }
 
     async fn archive_thread(&self, args: ArchiveArgs) -> anyhow::Result<Value> {
@@ -5634,6 +5722,49 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.contains("channel_not_found"), "unexpected err: {err}");
+    }
+
+    #[test]
+    fn move_chat_read_terminal_and_placement_schemas_are_exposed() {
+        let defs = catalog();
+        let create = defs.iter().find(|d| d.name == "create_thread").unwrap();
+        assert_eq!(
+            create.input_schema["properties"]["placement"]["enum"],
+            json!(["shared", "fresh"])
+        );
+        let batch = defs.iter().find(|d| d.name == "create_threads").unwrap();
+        assert_eq!(
+            batch.input_schema["properties"]["requests"]["items"]["properties"]["placement"]["enum"],
+            json!(["shared", "fresh"])
+        );
+        let move_thread = defs.iter().find(|d| d.name == "move_thread").unwrap();
+        assert!(move_thread.input_schema["properties"].get("target").is_some());
+        assert!(move_thread.input_schema["properties"].get("stop_active_turn").is_some());
+        let read_term = defs.iter().find(|d| d.name == "read_terminal").unwrap();
+        assert!(read_term.input_schema["properties"].get("terminal_id").is_some());
+        assert!(read_term.input_schema["properties"].get("thread_id").is_some());
+        assert!(read_term.input_schema["properties"].get("chat_id").is_none());
+        assert_eq!(read_term.input_schema["properties"]["lines"]["maximum"], 500);
+        let parsed_alias: ReadTerminalArgs =
+            serde_json::from_value(json!({ "chat_id": "legacy-id" })).unwrap();
+        assert_eq!(parsed_alias.thread_id.as_deref(), Some("legacy-id"));
+    }
+
+    #[test]
+    fn create_chat_args_deserialize_placement() {
+        let parsed: CreateThreadArgs =
+            serde_json::from_value(json!({ "cloud": true, "placement": "shared" })).unwrap();
+        assert!(parsed.cloud);
+        assert_eq!(
+            parsed.placement,
+            Some(pacific_proto::CloudDelegatePlacement::Shared)
+        );
+        let fresh: CreateThreadArgs =
+            serde_json::from_value(json!({ "cloud": true, "placement": "fresh" })).unwrap();
+        assert_eq!(
+            fresh.placement,
+            Some(pacific_proto::CloudDelegatePlacement::Fresh)
+        );
     }
 
     #[tokio::test]

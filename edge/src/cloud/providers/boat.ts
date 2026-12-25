@@ -2,6 +2,7 @@ import {
   SandboxError,
   type CreateSandbox,
   type ExecResult,
+  type HostedPortInfo,
   type ListedSandbox,
   type SandboxAction,
   type SandboxErrorKind,
@@ -10,7 +11,8 @@ import {
   type SandboxMachine,
   type SandboxProvider,
   type SandboxState,
-  type SandboxUsage
+  type SandboxUsage,
+  type SavedSnapshotInfo
 } from "../sandbox-provider";
 
 export type BoatFetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -49,6 +51,10 @@ const ACTIONS: Record<string, SandboxAction> = {
   "sandbox.stop": "stop",
   "sandbox.resume": "resume",
   "sandbox.delete": "delete",
+  "sandbox.fork": "fork",
+  "sandbox.host": "host",
+  "snapshot.read": "snapshot",
+  "snapshot.write": "snapshot",
   exec: "exec"
 };
 
@@ -64,6 +70,7 @@ const CONFIG = new Set([
 ]);
 
 export const boatErrorKind = (status: number, code: string): SandboxErrorKind => {
+  if (status === 501) return "fatal";
   if (status === 0 || status === 408 || status === 425 || status >= 500) return "retryable";
   if (status === 409 && (code === "idempotency_in_progress" || code === "boat_starting")) return "retryable";
   if (status === 409 && code === "sandbox_starting") return "retryable";
@@ -119,18 +126,100 @@ interface BoatSandbox {
   dataExpiredAt?: string | null;
   stoppedAt?: string | null;
   healthReason?: string | null;
+  healthCode?: string | null;
   hydrated?: boolean | null;
 }
 
+interface BoatSavedSnapshot {
+  name?: string;
+  sizeBytes?: number | null;
+  size?: number | null;
+  createdAt?: string | null;
+  state?: string | null;
+  status?: string | null;
+}
+
 const STOPPED_RETENTION_MS = 14 * 24 * 60 * 60_000;
+export const BOAT_WARM_RESUME_WINDOW_MS = 10 * 60_000;
+const WEBHOOK_TOLERANCE_SECONDS = 300;
+const HEX64_RE = /^[a-f0-9]{64}$/i;
 
 export const BOAT_IMAGE_GIB = 20.5;
 
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
 
+const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+
 const parseTime = (value: string | null | undefined): number | undefined => {
   const t = Date.parse(value ?? "");
   return Number.isFinite(t) ? t : undefined;
+};
+
+const hexToBytes = (hex: string): Uint8Array => {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++) {
+    bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return bytes;
+};
+
+const timingSafeEqualBytes = (a: Uint8Array, b: Uint8Array): boolean => {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i]! ^ b[i]!;
+  return diff === 0;
+};
+
+const parseSnapshot = (name: string, raw: { snapshot?: BoatSavedSnapshot; savedSnapshot?: BoatSavedSnapshot } & BoatSavedSnapshot): SavedSnapshotInfo => {
+  const snap = raw.snapshot ?? raw.savedSnapshot ?? raw;
+  const createdAt = parseTime(snap.createdAt);
+  const sizeBytes = num(snap.sizeBytes) ?? num(snap.size);
+  const state = str(snap.state) ?? str(snap.status);
+  return {
+    name: str(snap.name) ?? name,
+    ...(sizeBytes === undefined ? {} : { sizeBytes }),
+    ...(createdAt === undefined ? {} : { createdAt }),
+    ...(state === undefined ? {} : { state })
+  };
+};
+
+/**
+ * Verifies Boat's HMAC-SHA256 webhook signature:
+ * `X-Ascii-Signature: v1=<hex>` over `${deliveryId}.${timestamp}.${rawBody}`
+ * with constant-time compare and ±300s timestamp tolerance.
+ */
+export const verifyBoatWebhookSignature = async (
+  secret: string,
+  deliveryId: string,
+  timestamp: string,
+  rawBody: string | Uint8Array,
+  signatureHeader: string | null | undefined,
+  nowMs = Date.now()
+): Promise<boolean> => {
+  if (!secret || !deliveryId || !timestamp || !signatureHeader) return false;
+  if (!/^\d{1,12}$/.test(timestamp)) return false;
+  const issuedAt = Number(timestamp);
+  if (!Number.isSafeInteger(issuedAt) || Math.abs(nowMs / 1000 - issuedAt) > WEBHOOK_TOLERANCE_SECONDS) return false;
+  if (!signatureHeader.startsWith("v1=")) return false;
+  const suppliedHex = signatureHeader.slice(3);
+  if (!HEX64_RE.test(suppliedHex)) return false;
+
+  const encoder = new TextEncoder();
+  const prefix = encoder.encode(`${deliveryId}.${timestamp}.`);
+  const bodyBytes = typeof rawBody === "string" ? encoder.encode(rawBody) : rawBody;
+  const payload = new Uint8Array(prefix.length + bodyBytes.length);
+  payload.set(prefix, 0);
+  payload.set(bodyBytes, prefix.length);
+
+  const key = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const expected = new Uint8Array(await crypto.subtle.sign("HMAC", key, payload));
+  return timingSafeEqualBytes(expected, hexToBytes(suppliedHex));
 };
 
 export class BoatProvider implements SandboxProvider {
@@ -139,7 +228,11 @@ export class BoatProvider implements SandboxProvider {
     ttlRequired: false,
     maxTtlSeconds: 2_592_000,
     stoppedRetentionMs: STOPPED_RETENTION_MS,
-    diskOverheadGiB: BOAT_IMAGE_GIB
+    diskOverheadGiB: BOAT_IMAGE_GIB,
+    warmResumeWindowMs: BOAT_WARM_RESUME_WINDOW_MS,
+    savedSnapshots: true,
+    webhooks: true,
+    hostPorts: true
   };
   private readonly base: string;
   private readonly apiKey: string;
@@ -211,6 +304,9 @@ export class BoatProvider implements SandboxProvider {
   }
 
   async create(request: CreateSandbox): Promise<{ sandboxId: string; createdAt?: number }> {
+    const noEnv = request.noEnv ?? true;
+    const env = request.env ?? {};
+    const hasEnv = Object.keys(env).length > 0;
     const sandbox = BoatProvider.sandboxOf(
       await this.request(
         "POST",
@@ -218,8 +314,8 @@ export class BoatProvider implements SandboxProvider {
         {
           type: request.machine,
           ttlSeconds: request.ttlSeconds,
-          noEnv: true,
-          env: request.env,
+          noEnv,
+          ...(noEnv && !hasEnv ? {} : { env }),
           ...(request.from ? { from: request.from } : {})
         },
         { "idempotency-key": request.idempotencyKey }
@@ -231,18 +327,20 @@ export class BoatProvider implements SandboxProvider {
 
   async get(sandboxId: string): Promise<SandboxInfo> {
     try {
-      const sandbox = BoatProvider.sandboxOf(await this.request("GET", this.path(sandboxId)));
+      const sandbox = BoatProvider.sandboxOf(await this.request("GET", this.path(sandboxId, "?include=healthCode")));
       const state = boatState(sandbox.state);
       const failure: SandboxFailure | undefined = sandbox.dataExpiredAt
         ? { kind: "data_expired" }
         : (boatFailure(undefined, sandbox.error) ?? boatFailure(undefined, sandbox.healthReason));
       const stoppedAt = parseTime(sandbox.stoppedAt);
+      const healthCode = str(sandbox.healthCode);
       return {
         state,
         ...(sandbox.error && state === "error" ? { error: sandbox.error } : {}),
         ...(failure ? { failure } : {}),
         ...(stoppedAt === undefined ? {} : { stoppedAt }),
-        ...(typeof sandbox.hydrated === "boolean" ? { hydrated: sandbox.hydrated } : {})
+        ...(typeof sandbox.hydrated === "boolean" ? { hydrated: sandbox.hydrated } : {}),
+        ...(healthCode ? { healthCode } : {})
       };
     } catch (e) {
       if (e instanceof SandboxError && e.kind === "notFound") return { state: "deleted" as const };
@@ -311,6 +409,85 @@ export class BoatProvider implements SandboxProvider {
       dollars: reply.dollars,
       machine: str(reply.sandboxType) ?? "default",
       running: reply.running === true
+    };
+  }
+
+  async saveSnapshot(sandboxId: string, name: string): Promise<SavedSnapshotInfo> {
+    const reply = await this.request<{ snapshot?: BoatSavedSnapshot; savedSnapshot?: BoatSavedSnapshot } & BoatSavedSnapshot>(
+      "POST",
+      "/saved-snapshots",
+      { sandboxId, name }
+    );
+    return parseSnapshot(name, reply);
+  }
+
+  async getSnapshot(name: string): Promise<SavedSnapshotInfo | undefined> {
+    try {
+      const reply = await this.request<{ snapshot?: BoatSavedSnapshot; savedSnapshot?: BoatSavedSnapshot } & BoatSavedSnapshot>(
+        "GET",
+        `/saved-snapshots/${encodeURIComponent(name)}`
+      );
+      return parseSnapshot(name, reply);
+    } catch (e) {
+      if (e instanceof SandboxError && e.kind === "notFound") return undefined;
+      throw e;
+    }
+  }
+
+  async deleteSnapshot(name: string): Promise<void> {
+    try {
+      await this.request("DELETE", `/saved-snapshots/${encodeURIComponent(name)}`);
+    } catch (e) {
+      if (!(e instanceof SandboxError && e.kind === "notFound")) throw e;
+    }
+  }
+
+  async fork(
+    sandboxId: string,
+    options: {
+      readonly idempotencyKey?: string;
+      readonly env?: Record<string, string>;
+      readonly machine?: SandboxMachine;
+      readonly ttlSeconds?: number | null;
+      readonly noEnv?: boolean;
+    } = {}
+  ): Promise<{ readonly sandboxId: string; readonly createdAt?: number }> {
+    const hasEnv = options.env !== undefined && Object.keys(options.env).length > 0;
+    const body: Record<string, unknown> = {
+      ...(options.machine ? { type: options.machine } : {}),
+      ...(options.ttlSeconds === undefined ? {} : { ttlSeconds: options.ttlSeconds }),
+      ...(options.noEnv === undefined ? {} : { noEnv: options.noEnv }),
+      ...(hasEnv ? { env: options.env } : {})
+    };
+    const headers: Record<string, string> = options.idempotencyKey ? { "idempotency-key": options.idempotencyKey } : {};
+    const sandbox = BoatProvider.sandboxOf(await this.request("POST", this.path(sandboxId, "/fork"), body, headers));
+    const createdAt = parseTime(sandbox.createdAt);
+    return createdAt === undefined ? { sandboxId: sandbox.id } : { sandboxId: sandbox.id, createdAt };
+  }
+
+  async hostPort(
+    sandboxId: string,
+    port: number,
+    options?: { readonly title?: string; readonly localhost?: boolean }
+  ): Promise<HostedPortInfo> {
+    const reply = await this.request<{ url?: unknown; port?: unknown; title?: unknown }>(
+      "POST",
+      this.path(sandboxId, "/host"),
+      {
+        port,
+        localhost: options?.localhost ?? true,
+        ...(options?.title ? { title: options.title } : {})
+      }
+    );
+    const url = str(reply.url);
+    if (!url) {
+      throw new SandboxError("retryable", "Boat host reply had no URL", "invalid_json_response", PROVIDER, "host");
+    }
+    const title = str(reply.title) ?? options?.title;
+    return {
+      port: num(reply.port) ?? port,
+      url,
+      ...(title ? { title } : {})
     };
   }
 

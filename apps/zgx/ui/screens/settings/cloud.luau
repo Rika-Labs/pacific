@@ -17,6 +17,7 @@ M.ROWS = {
 	{ key = "reach", title = ui.t("settings.cloud.reach.title"), terms = ui.t("settings.cloud.reach.terms") },
 	{ key = "github", title = "GitHub", terms = ui.t("settings.cloud.github.terms") },
 	{ key = "repos", title = ui.t("settings.cloud.repos.title"), terms = ui.t("settings.cloud.repos.terms") },
+	{ key = "snapshots", title = ui.t("settings.cloud.snapshots.title"), terms = ui.t("settings.cloud.snapshots.terms") },
 }
 M.TERMS = ui.t("settings.cloud.terms")
 
@@ -742,6 +743,141 @@ local function repositories(): Node
 	)
 end
 
+local function snapshots_section(): Node
+	local list = ui.computed(function(): { cloud.Snapshot }
+		return cloud.snapshots:get()
+	end)
+	local function short_sha(sha: string?): string
+		if not sha or sha == "" then
+			return ui.t("settings.cloud.snapshots.no_sha"):get()
+		end
+		return string.sub(sha, 1, 7)
+	end
+	local function built_when(ts: number?): string?
+		if not ts or ts <= 0 then
+			return nil
+		end
+		local ago = machine_logic.age_words(math.max(0, os.time() - ts))
+		return ui.t("settings.cloud.snapshots.built", { when = ago }):get()
+	end
+	return ui.show(
+		function(): boolean
+			return cloud.snapshots_available:get() or #list:get() > 0 or cloud.snapshots_failure:get() ~= nil
+		end,
+		ds.Settings.Section {
+			title = ui.t("settings.cloud.snapshots.title"),
+			description = ui.t("settings.cloud.snapshots.description"),
+			trail = ds.IconButton {
+				icon = "refresh",
+				label = ui.t("settings.cloud.snapshots.refresh"),
+				size = "sm",
+				on_click = function()
+					cloud.load_snapshots(true)
+				end,
+			},
+			row(
+				"snapshots",
+				ui.column {
+					w_full = true,
+					gap = "$space.2",
+					ui.show(function(): boolean
+						return cloud.snapshots_failure:get() ~= nil
+					end, ds.Callout {
+						tone = "warning",
+						title = ui.t("settings.cloud.snapshots.load_failed_title"),
+						body = function(): string
+							local why = cloud.snapshots_failure:get()
+							return if why == "offline"
+								then ui.t("settings.engine.offline"):get()
+								elseif why == "outdated" then ui.t("settings.cloud.snapshots.load_failed_outdated"):get()
+								else ui.t("settings.cloud.snapshots.load_failed"):get()
+						end,
+						action = {
+							label = ui.t("common.retry") :: any,
+							on_click = function()
+								cloud.load_snapshots(true)
+							end,
+						},
+					}),
+					ui.show(function(): boolean
+						return cloud.snapshots_failure:get() == nil and #list:get() == 0
+					end, ds.Settings.Group {
+						ds.Settings.Row {
+							label = ui.t("settings.cloud.snapshots.empty"),
+							description = ui.t("settings.cloud.snapshots.empty_description"),
+							icon = "cloud",
+						},
+					}),
+					ds.Settings.Each(list, function(_s: cloud.Snapshot, _i: number, snap: State<cloud.Snapshot>): Node
+						local function tone(): any
+							local st = snap:get().status
+							if st == "ready" then
+								return "success"
+							elseif st == "building" then
+								return "warning"
+							elseif st == "failed" then
+								return "danger"
+							end
+							return "neutral"
+						end
+						local function status_label(): string
+							local st = snap:get().status
+							if st == "ready" then
+								return ui.t("settings.cloud.snapshots.ready"):get()
+							elseif st == "building" then
+								return ui.t("settings.cloud.snapshots.building"):get()
+							elseif st == "failed" then
+								return ui.t("settings.cloud.snapshots.failed"):get()
+							end
+							return st
+						end
+						return ds.Settings.Row {
+							icon = "git-branch",
+							label = function(): string
+								local cur = snap:get()
+								return `{cur.repo} ({cur.base_branch})`
+							end,
+							description = function(): string
+								local cur = snap:get()
+								local bits = { short_sha(cur.baked_sha) }
+								local when = built_when(cur.built_at)
+								if when then
+									table.insert(bits, when)
+								end
+								if cur.last_error and cur.last_error ~= "" then
+									table.insert(bits, cur.last_error)
+								end
+								return table.concat(bits, " · ")
+							end,
+							badge = ds.Badge { status_label, tone = tone, size = "sm" },
+							control = ds.Button {
+								function(): string
+									return if snap:get().status == "building"
+										then ui.t("settings.cloud.snapshots.rebuilding"):get()
+										else ui.t("settings.cloud.snapshots.rebuild"):get()
+								end,
+								tone = "secondary",
+								size = "sm",
+								disabled = function(): boolean
+									return snap:get().status == "building"
+								end,
+								on_click = function()
+									local cur = snap:peek()
+									cloud.rebuild_snapshot(cur.repo, cur.base_branch, true)
+								end,
+							},
+						}
+					end, {
+						key = function(s: cloud.Snapshot): string
+							return `{s.repo}:{s.base_branch}`
+						end,
+					}),
+				}
+			),
+		}
+	)
+end
+
 local function unreachable(): Node
 	return ui.show(function(): boolean
 		local now = cloud.now:get()
@@ -762,6 +898,7 @@ end
 
 function M.view(): Node
 	cloud.load()
+	cloud.load_snapshots()
 	github.load()
 	return ds.Settings.Page {
 		title = ui.t("settings.cloud.title"),
@@ -789,6 +926,7 @@ function M.view(): Node
 			default_reach(),
 			github_section(),
 			repositories(),
+			snapshots_section(),
 		}),
 	}
 end

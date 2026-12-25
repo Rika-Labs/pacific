@@ -1177,6 +1177,94 @@ local function Composer(): Node
 			end,
 			reach = reach,
 			reach_default = cloud.reach,
+			cloud_actions = {
+				warm_label = machine.warm_label,
+				keep_awake_label = machine.keep_awake_label,
+				keep_awake_active = machine.keep_awake_active,
+				on_keep_awake = function()
+					machine.keep_awake(if machine.keep_awake_active() then 0 else 4)
+				end,
+				move_targets = function(): { ds.ComposerMoveTarget }
+					local s = open()
+					if not s then
+						return {}
+					end
+					local is_cloud = cloud.on_device((s :: any).device)
+					local stop_active = running:get()
+					local out: { ds.ComposerMoveTarget } = {}
+					local function label_with_stop(base: string): string
+						return if stop_active then `{base} ({ui.t("thread.cloud_machine.stop_turn_and_move"):get()})` else base
+					end
+					if is_cloud then
+						local here_id = sessions.now:get().here
+						if here_id then
+							local here_name: string? = nil
+							for _, d in sessions.devices:get() or {} do
+								if d.id == here_id and type(d.name) == "string" and d.name ~= "" then
+									here_name = d.name
+									break
+								end
+							end
+							local here_label = if here_name
+								then ui.t("thread.cloud_machine.continue_on_device", { device = here_name }):get()
+								else ui.t("thread.cloud_machine.continue_on_this_device"):get()
+							table.insert(out, {
+								id = here_id,
+								label = label_with_stop(here_label),
+								cloud = false,
+								stop_active = stop_active,
+							})
+						end
+						for _, d in sessions.computers(sessions.devices:get()) do
+							if d.id ~= here_id and d.online then
+								table.insert(out, {
+									id = d.id,
+									label = label_with_stop(ui.t("thread.cloud_machine.continue_on_device", { device = d.name }):get()),
+									cloud = false,
+									stop_active = stop_active,
+								})
+							end
+						end
+					elseif cloud.on() then
+						local existing = cloud.session_for(s.id, nil)
+						local has_dormant = (type((s :: any).dormant_cloud_device_id) == "string" and (s :: any).dormant_cloud_device_id ~= "")
+							or (existing ~= nil and existing.state ~= "deleting" and existing.state ~= "data_expired")
+						local can_cloud = has_dormant
+						if not can_cloud and s.project then
+							for _, p in sessions.projects:get() do
+								if p.id == s.project then
+									can_cloud = cloud.reaches(p.github) ~= nil
+										or (string.sub(p.device, 1, 6) == "cloud-" and type(p.github) == "string" and p.github ~= "")
+									break
+								end
+							end
+						end
+						if can_cloud then
+							table.insert(out, {
+								id = "cloud",
+								label = label_with_stop(ui.t("thread.cloud_machine.continue_on_cloud"):get()),
+								cloud = true,
+								stop_active = stop_active,
+							})
+						end
+					end
+					return out
+				end,
+				moving_busy = function(): boolean
+					local mv = machine.moving()
+					return mv ~= nil and mv.busy == true
+				end,
+				on_move = function(target: string, stop_active: boolean?)
+					machine.move_chat(target, stop_active)
+				end,
+				setup_busy = function(): boolean
+					return machine.setup_busy:get()
+				end,
+				on_run_setup = machine.run_setup_again,
+				on_view_log = function(hook: string)
+					machine.open_hook_log(hook)
+				end,
+			},
 			cargo = shared.cargo,
 			on_remove_cargo = shared.remove_cargo,
 			cargo_chip = Carried.chip_spec,
@@ -1472,6 +1560,21 @@ local function Composer(): Node
 			end)
 		end
 	end)
+	local hook_log_open: any = {
+		get = function(): boolean
+			local log = machine.hook_log:get()
+			return log.open and (log.thread == nil or log.thread == session_id:get())
+		end,
+		peek = function(): boolean
+			local log = machine.hook_log:peek()
+			return log.open and (log.thread == nil or log.thread == session_id:peek())
+		end,
+		set = function(_self: any, open_now: boolean)
+			if not open_now then
+				machine.close_hook_log()
+			end
+		end,
+	}
 	return ui.overlay {
 		ref = page,
 		opacity = function(): number
@@ -1541,6 +1644,48 @@ local function Composer(): Node
 		},
 		DropOverlay { shown = shared.carrying, id = "thread-drop" },
 		DropOverlay { shown = shared.carrying_session, id = "thread-drop-mention", label = ui.t("thread.composer.drop_to_mention") :: any },
+		ds.Dialog {
+			open = hook_log_open,
+			size = "lg",
+			title = function(): string
+				local h = machine.hook_log:get().hook
+				return ui.t(if h == "resume" then "thread.cloud_machine.hook_log_resume_title" else "thread.cloud_machine.hook_log_setup_title"):get()
+			end,
+			body = function(): string
+				local log = machine.hook_log:get()
+				if log.path and log.path ~= "" then
+					return log.path
+				end
+				return ""
+			end,
+			cancel = ui.t("thread.cloud_machine.hook_log_close"),
+			ui.column {
+				w_full = true,
+				max_h = 380,
+				p = "$space.3",
+				rounded = "$radius.md",
+				bg = "$pacific.secondary.bg",
+				overflow = "scroll",
+				ui.text {
+					function(): string
+						local log = machine.hook_log:get()
+						if log.loading then
+							return ui.t("thread.cloud_machine.hook_log_loading"):get()
+						elseif log.error then
+							return ui.t("thread.cloud_machine.hook_log_failed"):get() .. `: {log.error}`
+						elseif not log.exists or log.content == "" then
+							return ui.t("thread.cloud_machine.hook_log_empty"):get()
+						end
+						return log.content
+					end,
+					literal = true,
+					wrap = true,
+					selectable = true,
+					text_size = "$font.size.xs",
+					color = "$text.primary",
+				},
+			},
+		},
 	}
 end
 

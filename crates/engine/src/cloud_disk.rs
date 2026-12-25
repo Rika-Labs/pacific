@@ -27,6 +27,128 @@ const PACKAGE_CACHES: &[&str] = &[
 
 const CODEX_CACHES: &[&str] = &["cache", "plugins/cache"];
 
+pub const BOATIGNORE_START: &str = "# pacific-managed-start";
+pub const BOATIGNORE_END: &str = "# pacific-managed-end";
+
+pub const BOATIGNORE_ENTRIES: &[&str] = &[
+    ".pacific/cloud/codex-home/cache/",
+    ".pacific/cloud/codex-home/plugins/cache/",
+    ".pacific/.download.*",
+    ".pacific/.repair.*",
+    ".pacific/logs/*.old",
+    ".npm/_cacache/",
+    ".bun/install/cache/",
+    ".cargo/registry/cache/",
+    ".cargo/registry/src/",
+    ".cache/pip/",
+    ".cache/uv/",
+    ".cache/go-build/",
+    "**/target/*/incremental/",
+];
+
+const IDLE_CLEANUP_MIN_INTERVAL_SECS: u64 = 15 * 60;
+static LAST_IDLE_CLEANUP_SECS: AtomicU64 = AtomicU64::new(0);
+
+/// Idempotently writes Pacific's managed `.boatignore` block in `home/.boatignore`,
+/// preserving any user-authored lines outside the managed markers.
+/// Returns `Ok(true)` if the file was created or updated, `Ok(false)` if unchanged.
+pub fn ensure_boatignore(home: &Path) -> std::io::Result<bool> {
+    let path = home.join(".boatignore");
+    let existing = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(err) => return Err(err),
+    };
+    let updated = merge_boatignore(&existing);
+    if updated == existing {
+        return Ok(false);
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("boatignore.tmp");
+    std::fs::write(&tmp, updated.as_bytes())?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(true)
+}
+
+fn merge_boatignore(existing: &str) -> String {
+    let mut managed = String::new();
+    managed.push_str(BOATIGNORE_START);
+    managed.push('\n');
+    for entry in BOATIGNORE_ENTRIES {
+        managed.push_str(entry);
+        managed.push('\n');
+    }
+    managed.push_str(BOATIGNORE_END);
+
+    if let (Some(start), Some(end)) = (existing.find(BOATIGNORE_START), existing.find(BOATIGNORE_END))
+        && end >= start
+    {
+        let after_end = end + BOATIGNORE_END.len();
+        let before = &existing[..start];
+        let after = &existing[after_end..];
+        let mut out = String::with_capacity(existing.len() + managed.len());
+        out.push_str(before);
+        out.push_str(&managed);
+        if after.is_empty() {
+            out.push('\n');
+        } else {
+            out.push_str(after);
+        }
+        return out;
+    }
+
+    let mut out = String::new();
+    if !existing.is_empty() {
+        out.push_str(existing);
+        if !existing.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push('\n');
+    }
+    out.push_str(&managed);
+    out.push('\n');
+    out
+}
+
+/// Runs `pre_sleep_cleanup` asynchronously ONLY when no sessions are active and
+/// disk usage is at or above the 80% warning threshold. Never blocks the caller.
+pub fn maybe_idle_cleanup(data_dir: &Path, sessions: &crate::sessions::SessionsEngine) {
+    if sessions.any_active() {
+        return;
+    }
+    let Some(usage) = machine_usage() else {
+        return;
+    };
+    if !over_warn(usage, capacity_bytes()) {
+        return;
+    }
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let prev = LAST_IDLE_CLEANUP_SECS.load(Ordering::Relaxed);
+    if prev != 0 && now_secs.saturating_sub(prev) < IDLE_CLEANUP_MIN_INTERVAL_SECS {
+        return;
+    }
+    if LAST_IDLE_CLEANUP_SECS
+        .compare_exchange(prev, now_secs, Ordering::SeqCst, Ordering::Relaxed)
+        .is_err()
+    {
+        return;
+    }
+    let data_dir = data_dir.to_path_buf();
+    tracing::info!(
+        used_bytes = usage.used_bytes,
+        total_bytes = usage.total_bytes,
+        "cloud: disk >= 80% while idle; running async cache cleanup"
+    );
+    tokio::spawn(async move {
+        pre_sleep_cleanup(&data_dir).await;
+    });
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DiskUsage {
     pub used_bytes: u64,
@@ -610,5 +732,32 @@ mod tests {
         assert!(usage.total_bytes > 0);
         assert!(usage.used_bytes <= usage.total_bytes);
         assert!(usage_of(Path::new("/no/such/path")).is_none());
+    }
+
+    #[test]
+    fn boatignore_is_idempotent_and_preserves_user_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+
+        assert!(ensure_boatignore(home).unwrap());
+        let first = std::fs::read_to_string(home.join(".boatignore")).unwrap();
+        assert!(first.contains(BOATIGNORE_START));
+        assert!(first.contains(BOATIGNORE_END));
+        assert!(first.contains(".npm/_cacache/"));
+        assert!(first.contains("**/target/*/incremental/"));
+
+        // Second call is a no-op.
+        assert!(!ensure_boatignore(home).unwrap());
+
+        // User lines outside markers survive updates.
+        let customized = format!("my-local-cache/\n\n{BOATIGNORE_START}\nstale/\n{BOATIGNORE_END}\nkeep-me/\n");
+        std::fs::write(home.join(".boatignore"), customized).unwrap();
+        assert!(ensure_boatignore(home).unwrap());
+        let merged = std::fs::read_to_string(home.join(".boatignore")).unwrap();
+        assert!(merged.contains("my-local-cache/"));
+        assert!(merged.contains("keep-me/"));
+        assert!(!merged.contains("stale/"));
+        assert!(merged.contains(".cargo/registry/cache/"));
+        assert!(!ensure_boatignore(home).unwrap());
     }
 }

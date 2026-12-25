@@ -680,6 +680,10 @@ pub(crate) struct RawThread {
     slept_at: Option<i64>,
     #[serde(default)]
     sleep_woke_at: Option<i64>,
+    #[serde(default)]
+    host_epoch: u64,
+    #[serde(default)]
+    dormant_cloud_device_id: Option<String>,
     #[serde(default, deserialize_with = "pacific_proto::lenient_thread_role")]
     role: Option<pacific_proto::ThreadRole>,
     #[serde(default)]
@@ -816,6 +820,8 @@ impl From<RawThread> for Thread {
                 at: dt(raw.slept_at.unwrap_or(until)),
                 woke_at: raw.sleep_woke_at.map(dt),
             }),
+            host_epoch: raw.host_epoch,
+            dormant_cloud_device_id: raw.dormant_cloud_device_id,
             role: raw.role,
             goal: raw.goal,
             coordinator_id: raw.coordinator_id,
@@ -979,6 +985,8 @@ mod tests {
             last_seen_at: None,
             room_gen: None,
             sleep: None,
+            host_epoch: 0,
+            dormant_cloud_device_id: None,
             role: None,
             goal: None,
             coordinator_id: None,

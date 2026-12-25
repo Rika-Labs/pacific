@@ -14,6 +14,16 @@ const own = new Map<string, number>();
 
 export const gatedThread = (threadId: string): string => threadId.split("--sub--", 1)[0] || threadId;
 
+export const invalidateRunnerChatCache = (
+  orgId: string,
+  userId: string,
+  deviceId: string,
+  chatId: string
+): void => {
+  own.delete(`${orgId}/${userId}/${deviceId}/chat/${gatedThread(chatId)}`);
+  own.delete(`${orgId}/${userId}/${deviceId}/chat/${chatId}`);
+};
+
 export type RunnerAdmission = { readonly refused: Response } | { readonly refused?: undefined; readonly epoch?: number };
 
 const ADMITTED: RunnerAdmission = {};

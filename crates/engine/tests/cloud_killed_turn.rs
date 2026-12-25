@@ -326,6 +326,8 @@ fn on_a_cloud_machine() {
         repo: None,
         path: None,
         branch: None,
+        snapshot_sha: None,
+        handoff_epoch: None,
     }));
 }
 

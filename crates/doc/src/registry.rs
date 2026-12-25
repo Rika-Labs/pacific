@@ -1458,6 +1458,18 @@ impl RegistryDoc {
                 thread.room_gen.map(|g| json!(g)).unwrap_or(Value::Null),
             ),
             ("childKind", opt_str(thread.child_kind.map(pacific_proto::ChildKind::as_str))),
+            (
+                "hostEpoch",
+                if thread.host_epoch > 0 {
+                    json!(thread.host_epoch)
+                } else {
+                    Value::Null
+                },
+            ),
+            (
+                "dormantCloudDeviceId",
+                opt_str(thread.dormant_cloud_device_id.as_deref()),
+            ),
             ("rootChatId", opt_str(thread.root_chat_id.as_deref())),
             ("depth", if thread.depth > 0 { json!(thread.depth) } else { Value::Null }),
             ("treePath", opt_str(thread.tree_path.as_deref())),
@@ -1755,6 +1767,31 @@ impl RegistryDoc {
             OpKind::Update,
             fields([("deviceId", json!(device_id))]),
         );
+        Ok(true)
+    }
+
+    pub fn set_chat_host_moved(
+        &mut self,
+        thread_id: &str,
+        device_id: &str,
+        cwd: Option<&str>,
+        branch: Option<&str>,
+        host_epoch: u64,
+        dormant_cloud_device_id: Option<&str>,
+    ) -> Result<bool, DocError> {
+        if !self.row_exists(KIND_THREADS, thread_id) {
+            return Ok(false);
+        }
+        let mut set = fields([
+            ("deviceId", json!(device_id)),
+            ("hostEpoch", json!(host_epoch)),
+            ("dormantCloudDeviceId", opt_str(dormant_cloud_device_id)),
+        ]);
+        if let Some(cwd) = cwd {
+            set.insert("cwd".into(), json!(cwd));
+        }
+        set.insert("branch".into(), opt_str(branch));
+        self.write(KIND_THREADS, thread_id, OpKind::Update, set);
         Ok(true)
     }
 

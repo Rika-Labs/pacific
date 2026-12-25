@@ -196,6 +196,26 @@ pub enum SubagentStatus {
     Failed,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostHandoffMeta {
+    pub from_device_id: String,
+    pub to_device_id: String,
+    pub host_epoch: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub unpushed_commits: u32,
+    #[serde(default)]
+    pub changed_files: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_files: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub native_session_transferred: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum MessagePart {
@@ -293,10 +313,23 @@ pub enum MessagePart {
         from_harness: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to_harness: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        switch_kind: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        handoff: Option<HostHandoffMeta>,
     },
 }
 
 impl MessagePart {
+    pub fn is_machine_switch(&self) -> bool {
+        matches!(
+            self,
+            MessagePart::Switch {
+                switch_kind: Some(kind),
+                ..
+            } if kind == "machine"
+        )
+    }
     pub fn id(&self) -> &str {
         match self {
             MessagePart::Text { id, .. }

@@ -2,7 +2,7 @@ import { SELF, env, introspectWorkflow, runDurableObjectAlarm, runInDurableObjec
 import { describe, expect, it } from "vitest";
 import { authenticate } from "../../src/auth";
 import { handleAuthRoute } from "../../src/auth-routes";
-import { QUIESCE_ENGINE_COMMAND, START_ENGINE_COMMAND, STOP_ENGINE_COMMAND } from "../../src/cloud/install-script";
+import { QUIESCE_PARK_COMMAND, STOP_ENGINE_COMMAND, WAKE_OR_START_COMMAND } from "../../src/cloud/install-script";
 import { dayKey, dayStart, listLedger, listSandboxes, listUsage, upsertUsage } from "../../src/cloud/metering";
 import { MACHINES, cloudAccountName } from "../../src/cloud/policy";
 import type { Env } from "../../src/env";
@@ -118,7 +118,7 @@ describe("sessions get their own machines", () => {
       (c) => c.method === "POST" && c.path === "/sandboxes" && c.headers["idempotency-key"]?.startsWith(first.deviceId)
     );
     expect(creates).toHaveLength(1);
-    expect(creates[0]!.headers["idempotency-key"]).toMatch(new RegExp(`^${first.deviceId}-g\\d+$`));
+    expect(creates[0]!.headers["idempotency-key"]).toMatch(new RegExp(`^${first.deviceId}-g\\d+-create$`));
     expect(creates[0]!.body).toMatchObject({ noEnv: true, ttlSeconds: 7200, type: "default" });
     expect(sandbox.env).toMatchObject({
       PACIFIC_EDGE_URL: "https://edge.test",
@@ -205,12 +205,13 @@ describe("sessions get their own machines", () => {
     const boat = await boatState();
     expect(boat.sandboxes.find((s) => s.id === b.sandboxId)?.state).not.toBe("archived");
     const calls = boat.calls.filter((c) => c.sandboxId === a.sandboxId && c.method === "POST");
-    const quiesce = calls.findIndex((c) => c.path.endsWith("/commands") && c.body?.command === QUIESCE_ENGINE_COMMAND);
+    const quiesce = calls.findIndex((c) => c.path.endsWith("/commands") && c.body?.command === QUIESCE_PARK_COMMAND);
     const stopEngine = calls.findIndex((c) => c.path.endsWith("/commands") && c.body?.command === STOP_ENGINE_COMMAND);
     const stop = calls.findIndex((c) => c.path.endsWith("/stop"));
     expect(quiesce).toBeGreaterThanOrEqual(0);
-    expect(stopEngine).toBeGreaterThan(quiesce);
-    expect(stop).toBeGreaterThan(stopEngine);
+    // Boat keeps the warm VM in RAM when parked cleanly — systemctl stop is skipped!
+    expect(stopEngine).toBe(-1);
+    expect(stop).toBeGreaterThan(quiesce);
   });
 
   it("keeps a machine awake when its engine is busy, and sleeps it once idle", async () => {
@@ -616,7 +617,7 @@ describe("idle sleep, waking on sends and the awake cap", () => {
       .poll(async () => {
         const calls = (await boatState()).calls.filter((c) => c.sandboxId === sandboxId);
         const resume = calls.findIndex((c) => c.path.endsWith("/resume"));
-        const start = calls.findIndex((c) => c.path.endsWith("/commands") && c.body?.command === START_ENGINE_COMMAND);
+        const start = calls.findIndex((c) => c.path.endsWith("/commands") && c.body?.command === WAKE_OR_START_COMMAND);
         return resume >= 0 && start > resume;
       })
       .toBe(true);
@@ -782,7 +783,7 @@ describe("idle sleep, waking on sends and the awake cap", () => {
       await call("POST", `/device/${deviceId}/nudge`, userBearer(u), { chatId: threadId });
       await waitForSession(u, threadId, "starting");
       await expect
-        .poll(async () => (await boatState()).calls.filter((c) => c.sandboxId === sandboxId && c.path.endsWith("/commands") && c.body?.command === START_ENGINE_COMMAND).length, { timeout: 15_000 })
+        .poll(async () => (await boatState()).calls.filter((c) => c.sandboxId === sandboxId && c.path.endsWith("/commands") && c.body?.command === WAKE_OR_START_COMMAND).length, { timeout: 15_000 })
         .toBeGreaterThanOrEqual(2);
       await runnerToken(u, deviceId, key);
       await waitForSession(u, threadId, "ready");

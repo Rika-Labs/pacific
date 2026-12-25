@@ -173,6 +173,8 @@ struct WorkspaceHostInner {
     peer_alive: Mutex<Option<PeerAliveHook>>,
     presence_watch: Mutex<PresenceWatch>,
     room_joined_at: std::sync::atomic::AtomicI64,
+    join_generation: std::sync::atomic::AtomicU64,
+    join_cancel: Mutex<tokio_util::sync::CancellationToken>,
     local_unsaved: AtomicBool,
     registry_base: Mutex<Option<RegistryBase>>,
     published: Mutex<Option<PublishedVersions>>,
@@ -356,6 +358,8 @@ impl WorkspaceHost {
                 peer_alive: Mutex::new(None),
                 presence_watch: Mutex::new(PresenceWatch::default()),
                 room_joined_at: std::sync::atomic::AtomicI64::new(0),
+                join_generation: std::sync::atomic::AtomicU64::new(0),
+                join_cancel: Mutex::new(tokio_util::sync::CancellationToken::new()),
                 local_unsaved: AtomicBool::new(false),
                 registry_base: Mutex::new(None),
                 published: Mutex::new(None),
@@ -398,6 +402,17 @@ impl WorkspaceHost {
         mut token_changes: Option<tokio::sync::watch::Receiver<u64>>,
         token: Option<Arc<dyn pacific_rpc::TokenSource>>,
     ) {
+        let generation = self
+            .inner
+            .join_generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        let cancel = tokio_util::sync::CancellationToken::new();
+        {
+            let mut slot = lock(&self.inner.join_cancel);
+            slot.cancel();
+            *slot = cancel.clone();
+        }
         self.mutate(|doc| doc.set_local_only(false));
         let org_id = self.inner.config.org_id.clone();
         let reg = self.inner.reg.clone();
@@ -408,36 +423,62 @@ impl WorkspaceHost {
             let mut online = pacific_sync::wake::subscribe_online();
             let mut backoff = JOIN_RETRY_BASE;
             loop {
-                if weak.upgrade().is_none() {
+                if cancel.is_cancelled() {
                     return;
                 }
+                let Some(inner) = weak.upgrade() else {
+                    return;
+                };
+                if inner
+                    .join_generation
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                    != generation
+                {
+                    return;
+                }
+                drop(inner);
                 let tuning = RegistryTuning {
                     probe_quiet: REGISTRY_PROBE_QUIET,
                     ..RegistryTuning::default()
                 };
-                let result = if token.is_some() {
-                    RegistryClient::connect_via_transport(
-                        url.clone(),
-                        reg.clone(),
-                        &device_id,
-                        tuning,
-                        Arc::new(WsDerivedRegistryTransport::new(url.clone())),
-                    )
-                    .await
-                } else {
-                    RegistryClient::connect_via_tuned(url.clone(), reg.clone(), &device_id, tuning)
-                        .await
+                let result = tokio::select! {
+                    _ = cancel.cancelled() => return,
+                    res = async {
+                        if token.is_some() {
+                            RegistryClient::connect_via_transport(
+                                url.clone(),
+                                reg.clone(),
+                                &device_id,
+                                tuning,
+                                Arc::new(WsDerivedRegistryTransport::new(url.clone())),
+                            )
+                            .await
+                        } else {
+                            RegistryClient::connect_via_tuned(url.clone(), reg.clone(), &device_id, tuning)
+                                .await
+                        }
+                    } => res,
                 };
                 match result {
                     Ok(client) => {
                         let client = Arc::new(client);
                         client.set_presence(now_ms());
                         let mut events = client.events();
-                        if token_revoked(&token).await {
+                        if cancel.is_cancelled() || token_revoked(&token).await {
                             return;
                         }
                         let Some(inner) = weak.upgrade() else { return };
-                        *lock(&inner.room) = Some(client.clone());
+                        {
+                            let mut room = lock(&inner.room);
+                            if inner
+                                .join_generation
+                                .load(std::sync::atomic::Ordering::SeqCst)
+                                != generation
+                            {
+                                return;
+                            }
+                            *room = Some(client.clone());
+                        }
                         inner
                             .room_joined_at
                             .store(now_ms(), std::sync::atomic::Ordering::Relaxed);
@@ -447,6 +488,9 @@ impl WorkspaceHost {
                         drop(client);
                         loop {
                             tokio::select! {
+                                _ = cancel.cancelled() => {
+                                    break;
+                                }
                                 event = events.recv() => {
                                     let Some(inner) = weak.upgrade() else { return };
                                     if !inner.on_registry_event(event) {
@@ -463,7 +507,14 @@ impl WorkspaceHost {
                             }
                         }
                         if let Some(inner) = weak.upgrade() {
-                            *lock(&inner.room) = None;
+                            let mut room = lock(&inner.room);
+                            if inner
+                                .join_generation
+                                .load(std::sync::atomic::Ordering::SeqCst)
+                                == generation
+                            {
+                                *room = None;
+                            }
                         }
                         return;
                     }
@@ -474,6 +525,7 @@ impl WorkspaceHost {
                 }
                 while online.try_recv().is_ok() {}
                 tokio::select! {
+                    _ = cancel.cancelled() => return,
                     _ = tokio::time::sleep(backoff + join_retry_jitter()) => {
                         backoff = (backoff * 2).min(JOIN_RETRY_CAP);
                     }
@@ -495,7 +547,18 @@ impl WorkspaceHost {
     }
 
     pub fn disconnect_edge(&self) {
+        self.inner
+            .join_generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        lock(&self.inner.join_cancel).cancel();
         lock(&self.inner.room).take();
+    }
+
+    pub fn reconnect_edge(&self) {
+        if self.inner.config.edge.is_none() {
+            return;
+        }
+        self.join_room();
     }
 
     pub fn set_peer_alive_hook(&self, hook: PeerAliveHook) {
@@ -1065,6 +1128,8 @@ impl WorkspaceHost {
             child_kind: child_kind.filter(|_| parent.is_some()),
             parent_thread_id: parent,
             sleep: None,
+            host_epoch: 0,
+            dormant_cloud_device_id: None,
             role: coordination.role,
             goal: coordination.goal.as_deref().and_then(goal_text),
             coordinator_id: coordination.coordinator_id,
@@ -1372,6 +1437,27 @@ impl WorkspaceHost {
 
     pub fn set_thread_host(&self, thread_id: &str, device_id: &str) -> Result<bool, EngineError> {
         Ok(self.mutate(|doc| doc.set_thread_host(thread_id, device_id))?)
+    }
+
+    pub fn set_chat_host_moved(
+        &self,
+        chat_id: &str,
+        device_id: &str,
+        cwd: Option<&str>,
+        branch: Option<&str>,
+        host_epoch: u64,
+        dormant_cloud_device_id: Option<&str>,
+    ) -> Result<bool, EngineError> {
+        Ok(self.mutate(|doc| {
+            doc.set_chat_host_moved(
+                chat_id,
+                device_id,
+                cwd,
+                branch,
+                host_epoch,
+                dormant_cloud_device_id,
+            )
+        })?)
     }
 
     pub fn import_thread_row(&self, thread: &Thread) -> Result<(), EngineError> {

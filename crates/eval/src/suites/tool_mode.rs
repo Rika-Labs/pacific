@@ -702,6 +702,8 @@ fn make_chat(id: &str, root_id: &str, title: &str, branch: &str, depth: u8, labe
         parent_thread_id: (depth > 0).then(|| root_id.to_owned()),
         child_kind: None,
         sleep: None,
+        host_epoch: 0,
+        dormant_cloud_device_id: None,
         role: None,
         goal: None,
         coordinator_id: None,

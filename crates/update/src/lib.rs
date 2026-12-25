@@ -67,6 +67,8 @@ pub struct Manifest {
     pub engine_version: Option<String>,
     #[serde(default, rename = "minimumMacOS", skip_serializing_if = "Option::is_none")]
     pub minimum_macos: Option<String>,
+    #[serde(default, rename = "minCloudVersion", skip_serializing_if = "Option::is_none")]
+    pub min_cloud_version: Option<String>,
     #[serde(skip)]
     pub channel: Channel,
 }
@@ -190,11 +192,26 @@ fn parse_version(v: &str) -> Option<Version> {
     Some(Version { core, pre })
 }
 
+fn parse_semver(v: &str) -> Option<Version> {
+    let v = v.trim();
+    let base = v.split_once('+').map_or(v, |(main, _)| main);
+    parse_version(base)
+}
+
 pub fn version_newer(latest: &str, current: &str) -> bool {
     match (parse_version(latest), parse_version(current)) {
         (Some(l), Some(c)) => l > c,
         _ => false,
     }
+}
+
+pub fn manifest_requires_cloud_update(manifest: &Manifest, current: &str) -> bool {
+    manifest.min_cloud_version.as_deref().is_some_and(|min| {
+        match (parse_semver(min), parse_semver(current)) {
+            (Some(l), Some(c)) => l > c,
+            _ => false,
+        }
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2216,9 +2233,19 @@ pub fn strip_cloud_unused(dir: &Path) {
 }
 
 pub fn strip_cloud_unused_installed(app_root: &Path) {
-    if on_cloud() {
-        strip_unused_from_versions(app_root);
+    if !on_cloud() {
+        return;
     }
+    #[cfg(unix)]
+    let _lock = match try_lock_install_root_checked(app_root) {
+        Ok(Some(lock)) => lock,
+        Ok(None) => return,
+        Err(err) => {
+            tracing::debug!(error = %err, "skipping cloud unused strip; could not acquire .install.lock");
+            return;
+        }
+    };
+    strip_unused_from_versions(app_root);
 }
 
 fn strip_unused_from_versions(app_root: &Path) {

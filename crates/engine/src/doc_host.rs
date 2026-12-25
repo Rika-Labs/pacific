@@ -56,6 +56,8 @@ const SYNC_CATCH_UP_QUANTUM_MS: i64 = 300_000;
 const REOPEN_REFRESH_SPACING_MS: i64 = 15_000;
 const REOPEN_REFRESH_DEADLINE_MS: i64 = 20_000;
 const QUIESCE_LEASE: std::time::Duration = std::time::Duration::from_secs(180);
+pub(crate) const PARK_WATCHDOG_LEASE: std::time::Duration =
+    std::time::Duration::from_secs(20 * 60);
 
 #[cfg(test)]
 static SYNC_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -275,6 +277,11 @@ struct DocHostInner {
     config: DocHostConfig,
     sessions: Mutex<Option<SessionsEngine>>,
     quiesced: AtomicBool,
+    quiesced_chats: Mutex<HashMap<String, (u64, std::time::Instant)>>,
+    chat_quiesce_gen: AtomicU64,
+    observed_host_epochs: Mutex<HashMap<String, u64>>,
+    parked: AtomicBool,
+    wake_epoch: AtomicU64,
     boot_recovery_finished: AtomicBool,
     quiesce_generation: AtomicU64,
     #[cfg(test)]
@@ -758,7 +765,11 @@ pub(crate) fn latest_switch(
     for entry in entries.iter().rev().map(std::borrow::Borrow::borrow) {
         for part in &entry.parts {
             match part {
-                MessagePart::Switch { to_harness, .. } => {
+                MessagePart::Switch {
+                    to_harness,
+                    switch_kind,
+                    ..
+                } if switch_kind.as_deref() != Some("machine") => {
                     return Some(to_harness.as_deref().and_then(HarnessId::from_slug));
                 }
                 MessagePart::Fork { .. } => return None,
@@ -1571,6 +1582,8 @@ impl ThreadDocHandle {
                 to: to.to_string(),
                 from_harness: Some(from_id.as_str().to_owned()),
                 to_harness: Some(to_id.as_str().to_owned()),
+                switch_kind: None,
+                handoff: None,
             }],
             created_at,
             device_id: self.device_id.clone(),
@@ -1580,6 +1593,59 @@ impl ThreadDocHandle {
             reactions: Vec::new(),
         })?;
         self.doc.mark_provider_switched()?;
+        Ok(true)
+    }
+
+    pub fn write_machine_switch(
+        &self,
+        from_label: &str,
+        to_label: &str,
+        meta: &pacific_doc::HostHandoffMeta,
+        created_at: i64,
+    ) -> Result<bool, DocError> {
+        let entries = self.doc.read_entries_shared()?;
+        let already = entries.iter().any(|entry| {
+            entry.parts.iter().any(|part| {
+                matches!(
+                    part,
+                    MessagePart::Switch {
+                        switch_kind: Some(kind),
+                        handoff: Some(existing),
+                        ..
+                    } if kind == "machine" && existing.host_epoch == meta.host_epoch
+                )
+            })
+        });
+        if already {
+            return Ok(false);
+        }
+        let id = format!("switch:machine:{}:{created_at}", meta.host_epoch);
+        self.doc.push_message(&SessionMessageEntry {
+            id: id.clone(),
+            role: MessageRole::System,
+            parts: vec![MessagePart::Switch {
+                id,
+                from: from_label.to_string(),
+                to: to_label.to_string(),
+                from_harness: None,
+                to_harness: None,
+                switch_kind: Some("machine".to_owned()),
+                handoff: Some(meta.clone()),
+            }],
+            created_at,
+            device_id: self.device_id.clone(),
+            status: Some(MessageStatus::Complete),
+            continuation_of: None,
+            duration_ms: None,
+            reactions: Vec::new(),
+        })?;
+        if self
+            .doc
+            .host_moved()
+            .is_none_or(|existing| meta.host_epoch > existing.host_epoch)
+        {
+            self.doc.mark_host_moved(meta)?;
+        }
         Ok(true)
     }
 
@@ -1712,6 +1778,11 @@ impl DocHost {
                 config,
                 sessions: Mutex::new(None),
                 quiesced: AtomicBool::new(false),
+                quiesced_chats: Mutex::new(HashMap::new()),
+                chat_quiesce_gen: AtomicU64::new(0),
+                observed_host_epochs: Mutex::new(HashMap::new()),
+                parked: AtomicBool::new(false),
+                wake_epoch: AtomicU64::new(0),
                 boot_recovery_finished: AtomicBool::new(false),
                 quiesce_generation: AtomicU64::new(0),
                 #[cfg(test)]
@@ -1806,43 +1877,110 @@ impl DocHost {
     }
 
     pub async fn quiesce_for_sleep(&self) -> Result<(), String> {
-        let generation = self.inner.quiesce_generation.fetch_add(1, Ordering::SeqCst) + 1;
+        self.quiesce_for_sleep_opts(false, false).await
+    }
+
+    pub async fn quiesce_for_sleep_opts(
+        &self,
+        park: bool,
+        force_checkpoint: bool,
+    ) -> Result<(), String> {
+        self.quiesce_for_sleep_managed(park, force_checkpoint, true)
+            .await
+    }
+
+    pub async fn quiesce_for_sleep_managed(
+        &self,
+        park: bool,
+        force_checkpoint: bool,
+        spawn_internal_watchdog: bool,
+    ) -> Result<(), String> {
+        let was_parked = self.inner.parked.load(Ordering::SeqCst);
+        let generation = if was_parked && !park {
+            self.inner.quiesce_generation.load(Ordering::SeqCst)
+        } else {
+            self.inner.quiesce_generation.fetch_add(1, Ordering::SeqCst) + 1
+        };
         self.inner.quiesced.store(true, Ordering::SeqCst);
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        let dispatch_wait = if force_checkpoint {
+            std::time::Duration::from_secs(2)
+        } else {
+            std::time::Duration::from_secs(10)
+        };
+        let deadline = tokio::time::Instant::now() + dispatch_wait;
         while self.inner.dispatching.load(Ordering::SeqCst) > 0 {
             if tokio::time::Instant::now() >= deadline {
-                self.lift_quiesce();
+                if force_checkpoint {
+                    tracing::warn!("force-checkpoint parking while dispatch is still draining");
+                    break;
+                }
+                if !was_parked {
+                    self.lift_quiesce();
+                }
                 return Err("work is still being dispatched".into());
             }
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
-        let running = self
-            .sessions()
-            .map_or(0, |sessions| sessions.active_count());
-        let background = self
-            .sessions()
-            .map_or(0, |sessions| sessions.background_count());
-        let busy = if running > 0 {
-            Some(format!("{running} chat(s) have a turn in flight"))
-        } else if background > 0 {
-            Some(format!("{background} chat(s) have background work running"))
-        } else if self.has_waiting_commands() {
-            Some("a message is waiting to run".to_string())
-        } else {
-            None
-        };
-        if let Some(why) = busy {
-            self.lift_quiesce();
-            return Err(why);
+        if !force_checkpoint {
+            let running = self
+                .sessions()
+                .map_or(0, |sessions| sessions.active_count());
+            let background = self
+                .sessions()
+                .map_or(0, |sessions| sessions.background_count());
+            let busy = if running > 0 {
+                Some(format!("{running} chat(s) have a turn in flight"))
+            } else if background > 0 {
+                Some(format!("{background} chat(s) have background work running"))
+            } else if self.has_waiting_commands() {
+                Some("a message is waiting to run".to_string())
+            } else {
+                None
+            };
+            if let Some(why) = busy {
+                if !was_parked {
+                    self.lift_quiesce();
+                }
+                return Err(why);
+            }
         }
         if let Err(why) = self.checkpoint_relayed_threads_for_sleep().await {
-            self.lift_quiesce();
-            return Err(why);
+            if force_checkpoint {
+                tracing::warn!(error = %why, "force-checkpoint parking despite thread checkpoint error");
+            } else {
+                if !was_parked {
+                    self.lift_quiesce();
+                }
+                return Err(why);
+            }
+        }
+        if park {
+            // Stay parked across Boat's 10-minute warm-machine window until wake_from_park(),
+            // with a 20-minute wall-time safety valve in case both stop and abort-park fail.
+            self.inner.parked.store(true, Ordering::SeqCst);
+            if spawn_internal_watchdog {
+                let host = self.clone();
+                self.spawn_worker(async move {
+                    tokio::time::sleep(PARK_WATCHDOG_LEASE).await;
+                    if host.inner.quiesce_generation.load(Ordering::SeqCst) == generation
+                        && host.inner.parked.load(Ordering::SeqCst)
+                    {
+                        tracing::warn!(
+                            "park watchdog lease expired after {}s without wake; self-unparking",
+                            PARK_WATCHDOG_LEASE.as_secs()
+                        );
+                        host.wake_from_park();
+                    }
+                });
+            }
+            return Ok(());
         }
         let host = self.clone();
         self.spawn_worker(async move {
             tokio::time::sleep(QUIESCE_LEASE).await;
-            if host.inner.quiesce_generation.load(Ordering::SeqCst) == generation {
+            if host.inner.quiesce_generation.load(Ordering::SeqCst) == generation
+                && !host.inner.parked.load(Ordering::SeqCst)
+            {
                 tracing::warn!(
                     "quiesced for a sleep that never stopped this engine; resuming work"
                 );
@@ -1852,8 +1990,115 @@ impl DocHost {
         Ok(())
     }
 
+    pub fn quiesce_generation(&self) -> u64 {
+        self.inner.quiesce_generation.load(Ordering::SeqCst)
+    }
+
+    pub fn is_parked(&self) -> bool {
+        self.inner.parked.load(Ordering::SeqCst)
+    }
+
+    pub fn is_quiesced(&self) -> bool {
+        self.inner.quiesced.load(Ordering::SeqCst)
+    }
+
+    pub fn wake_epoch(&self) -> u64 {
+        self.inner.wake_epoch.load(Ordering::SeqCst)
+    }
+
+    pub fn next_wake_epoch(&self) -> u64 {
+        self.inner.wake_epoch.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    pub fn wake_from_park(&self) -> bool {
+        let was_parked = self.inner.parked.swap(false, Ordering::SeqCst);
+        self.lift_quiesce();
+        was_parked
+    }
+
     pub fn hold_work(&self) {
         self.inner.quiesced.store(true, Ordering::SeqCst);
+    }
+
+    pub fn quiesce_chat(&self, chat_id: &str) -> Result<(), String> {
+        self.quiesce_chat_with_gen(chat_id).map(|_| ())
+    }
+
+    pub fn quiesce_chat_with_gen(&self, chat_id: &str) -> Result<u64, String> {
+        if self.inner.dispatching.load(Ordering::SeqCst) > 0 {
+            return Err("work is still being dispatched".into());
+        }
+        if let Some(sessions) = self.sessions() {
+            if sessions.turn_in_flight(chat_id) {
+                return Err("chat has an active turn in flight".into());
+            }
+            if sessions.background_count_for(chat_id) > 0 {
+                return Err("chat has background work running".into());
+            }
+        }
+        let token = self
+            .inner
+            .chat_quiesce_gen
+            .fetch_add(1, Ordering::SeqCst)
+            + 1;
+        lock(&self.inner.quiesced_chats)
+            .insert(chat_id.to_owned(), (token, std::time::Instant::now()));
+        let host = self.clone();
+        let cid = chat_id.to_owned();
+        self.spawn_worker(async move {
+            tokio::time::sleep(QUIESCE_LEASE).await;
+            host.lift_chat_quiesce_gen(&cid, token);
+        });
+        Ok(token)
+    }
+
+    pub fn is_chat_quiesced(&self, chat_id: &str) -> bool {
+        let mut map = lock(&self.inner.quiesced_chats);
+        match map.get(chat_id) {
+            Some((_, started)) if started.elapsed() < QUIESCE_LEASE => true,
+            Some(_) => {
+                map.remove(chat_id);
+                false
+            }
+            None => false,
+        }
+    }
+
+    pub fn lift_chat_quiesce(&self, chat_id: &str) {
+        let removed = lock(&self.inner.quiesced_chats).remove(chat_id).is_some();
+        if !removed || self.is_quiesced() || !self.is_host(chat_id) {
+            return;
+        }
+        let handle = lock(&self.inner.handles).get(chat_id).cloned();
+        if let Some(handle) = handle {
+            let host = self.clone();
+            self.spawn_worker(async move {
+                host.drain_commands(&handle).await;
+                host.drain_queue(&handle).await;
+            });
+        }
+    }
+
+    pub fn lift_chat_quiesce_gen(&self, chat_id: &str, expected_gen: u64) {
+        let removed = {
+            let mut map = lock(&self.inner.quiesced_chats);
+            if map.get(chat_id).is_some_and(|(g, _)| *g == expected_gen) {
+                map.remove(chat_id).is_some()
+            } else {
+                false
+            }
+        };
+        if !removed || self.is_quiesced() || !self.is_host(chat_id) {
+            return;
+        }
+        let handle = lock(&self.inner.handles).get(chat_id).cloned();
+        if let Some(handle) = handle {
+            let host = self.clone();
+            self.spawn_worker(async move {
+                host.drain_commands(&handle).await;
+                host.drain_queue(&handle).await;
+            });
+        }
     }
 
     pub fn lift_quiesce(&self) {
@@ -5064,10 +5309,13 @@ impl DocHost {
         let Some(sessions) = self.sessions() else {
             return;
         };
-        if !self.is_host(&handle.thread_id) {
+        if !self.is_host(&handle.thread_id) || self.is_chat_quiesced(&handle.thread_id) {
             return;
         }
         let _drain = handle.drain_lock.lock().await;
+        if !self.is_host(&handle.thread_id) || self.is_chat_quiesced(&handle.thread_id) {
+            return;
+        }
         self.thaw_recovered_queue(handle, &sessions);
         if handle.queue_paused.load(Ordering::Acquire) {
             return;
@@ -6227,7 +6475,30 @@ impl DocHost {
     }
 
     fn is_host(&self, thread_id: &str) -> bool {
-        self.workspace().is_none_or(|ws| ws.is_host(thread_id))
+        let Some(ws) = self.workspace() else {
+            return true;
+        };
+        let Ok(Some(thread)) = ws.thread(thread_id) else {
+            return ws.is_host(thread_id);
+        };
+        let mut epochs = lock(&self.inner.observed_host_epochs);
+        if let Some(prev_epoch) = epochs.get(thread_id).copied() {
+            if thread.host_epoch < prev_epoch {
+                tracing::warn!(
+                    thread = %thread_id,
+                    observed = prev_epoch,
+                    seen = thread.host_epoch,
+                    "hostEpoch regressed; fencing thread host"
+                );
+                return false;
+            }
+            if thread.host_epoch > prev_epoch {
+                epochs.insert(thread_id.to_owned(), thread.host_epoch);
+            }
+        } else {
+            epochs.insert(thread_id.to_owned(), thread.host_epoch);
+        }
+        thread.device_id == self.inner.config.device_id
     }
 
     pub(crate) fn harness_for(&self, thread_id: &str) -> HarnessId {
@@ -6250,6 +6521,9 @@ impl DocHost {
     }
 
     async fn drain_command_kind(&self, handle: &Arc<ThreadDocHandle>, controls_only: bool) {
+        if controls_only && self.inner.parked.load(Ordering::SeqCst) {
+            return;
+        }
         let _dispatch = if controls_only {
             None
         } else {
@@ -6261,7 +6535,7 @@ impl DocHost {
         let Some(sessions) = self.sessions() else {
             return;
         };
-        if !self.is_host(&handle.thread_id) {
+        if !self.is_host(&handle.thread_id) || self.is_chat_quiesced(&handle.thread_id) {
             return;
         }
         let mut prompt_guard = if controls_only {
@@ -6271,6 +6545,9 @@ impl DocHost {
         };
         let mut skipped: HashSet<String> = HashSet::new();
         loop {
+            if !self.is_host(&handle.thread_id) || self.is_chat_quiesced(&handle.thread_id) {
+                return;
+            }
             let commands = match handle.doc.read_commands() {
                 Ok(commands) => commands,
                 Err(err) => {
@@ -7245,8 +7522,33 @@ impl DocHost {
         self.inner.edge_disconnected.store(true, Ordering::Release);
         let handles: Vec<_> = lock(&self.inner.handles).values().cloned().collect();
         for handle in handles {
+            lock(&handle.sync_cancel).cancel();
             lock(&handle.thread2).take();
+            handle.sync_started.store(false, Ordering::Release);
+            handle.sync_requested.store(true, Ordering::Release);
         }
+    }
+
+    pub fn reconnect_edge(&self) {
+        self.inner.edge_disconnected.store(false, Ordering::Release);
+        if self.inner.config.edge.is_none() {
+            return;
+        }
+        let handles: Vec<_> = lock(&self.inner.handles).values().cloned().collect();
+        for handle in handles {
+            if !handle.sync_started.load(Ordering::Acquire) {
+                handle.sync_requested.store(true, Ordering::Release);
+                handle.sync_last_started.store(0, Ordering::Release);
+                let _ = handle.sync_wait_since.compare_exchange(
+                    0,
+                    now_ms(),
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                );
+            }
+        }
+        self.inner.sync_kick.notify_one();
+        self.inner.remote_wake_kick.notify_one();
     }
 }
 
@@ -9221,3 +9523,158 @@ mod remote_delivery;
 
 #[path = "doc_host_attachments.rs"]
 mod attachment_store;
+
+#[cfg(test)]
+mod park_wake_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn park_quiesce_sets_parked_and_wake_from_park_clears_and_lifts() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(DocsStore::open(&dir.path().join("docs.sqlite")).unwrap());
+        let host = DocHost::new(
+            store,
+            DocHostConfig {
+                device_id: "cloud-1".into(),
+                default_harness: HarnessId::Mock,
+                edge: None,
+            },
+        );
+        assert!(!host.is_parked());
+        assert!(!host.is_quiesced());
+        assert_eq!(host.wake_epoch(), 0);
+
+        host.quiesce_for_sleep_opts(true, false).await.unwrap();
+        assert!(host.is_parked());
+        assert!(host.is_quiesced());
+
+        assert_eq!(host.next_wake_epoch(), 1);
+        assert_eq!(host.wake_epoch(), 1);
+
+        assert!(host.wake_from_park());
+        assert!(!host.is_parked());
+        assert!(!host.is_quiesced());
+
+        // Second wake reports it was not parked.
+        assert!(!host.wake_from_park());
+
+        // Force-checkpoint park works even if waiting commands exist.
+        host.quiesce_for_sleep_opts(true, true).await.unwrap();
+        assert!(host.is_parked());
+        assert!(host.is_quiesced());
+        assert!(host.wake_from_park());
+
+        host.shutdown_workers().await;
+    }
+
+    #[tokio::test]
+    async fn per_chat_quiesce_lift_and_machine_switch_preserve_latest_switch() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(DocsStore::open(&dir.path().join("docs.sqlite")).unwrap());
+        let host = DocHost::new(
+            store,
+            DocHostConfig {
+                device_id: "mac-1".into(),
+                default_harness: HarnessId::Mock,
+                edge: None,
+            },
+        );
+        assert!(!host.is_chat_quiesced("chat-1"));
+        host.quiesce_chat("chat-1").unwrap();
+        assert!(host.is_chat_quiesced("chat-1"));
+        assert!(!host.is_chat_quiesced("chat-2"));
+        host.lift_chat_quiesce("chat-1");
+        assert!(!host.is_chat_quiesced("chat-1"));
+
+        let handle = host.open("chat-1").unwrap();
+        handle
+            .doc()
+            .push_message(&SessionMessageEntry {
+                id: "u1".into(),
+                role: MessageRole::User,
+                parts: vec![MessagePart::Text {
+                    id: "t1".into(),
+                    text: "hello".into(),
+                }],
+                created_at: 1,
+                device_id: "mac-1".into(),
+                status: Some(MessageStatus::Complete),
+                continuation_of: None,
+                duration_ms: None,
+                reactions: Vec::new(),
+            })
+            .unwrap();
+        assert!(
+            handle
+                .write_provider_switch((HarnessId::Codex, "Codex"), (HarnessId::ClaudeCode, "Claude"), 2, None)
+                .unwrap()
+        );
+        let meta = pacific_doc::HostHandoffMeta {
+            from_device_id: "mac-1".into(),
+            to_device_id: "cloud-1".into(),
+            host_epoch: 1,
+            branch: Some("feat/move".into()),
+            cwd: Some("/workspace/repo".into()),
+            unpushed_commits: 2,
+            changed_files: 1,
+            skipped_files: Vec::new(),
+            native_session_transferred: false,
+        };
+        assert!(handle.write_machine_switch("Mac", "Cloud", &meta, 3).unwrap());
+        // Duplicate epoch write is a no-op.
+        assert!(!handle.write_machine_switch("Mac", "Cloud", &meta, 4).unwrap());
+        assert_eq!(handle.doc().host_moved(), Some(meta));
+        let entries = handle.doc().read_entries().unwrap();
+        assert_eq!(latest_switch(&entries), Some(Some(HarnessId::ClaudeCode)));
+
+        host.shutdown_workers().await;
+    }
+
+    #[tokio::test]
+    async fn host_epoch_fences_stale_or_moved_chats() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(DocsStore::open(&dir.path().join("docs.sqlite")).unwrap());
+        let ws = crate::workspace_host::WorkspaceHost::open(
+            store.clone(),
+            crate::workspace_host::WorkspaceHostConfig {
+                device_id: "mac-1".into(),
+                device_name: "Mac".into(),
+                platform: "macos".into(),
+                org_id: "org-1".into(),
+                user_id: "user-1".into(),
+                edge: None,
+                local_only: true,
+            },
+        )
+        .unwrap();
+        ws.create_thread_hosted("c1", None, Some("mac-1"), None, None, None, None, None)
+            .unwrap();
+        let host = DocHost::new(
+            store,
+            DocHostConfig {
+                device_id: "mac-1".into(),
+                default_harness: HarnessId::Mock,
+                edge: None,
+            },
+        );
+        host.set_workspace(ws.clone());
+        assert!(host.is_host("c1"));
+
+        // Move chat to cloud at epoch 1 -> mac-1 must be fenced immediately.
+        ws.set_chat_host_moved("c1", "cloud-1", Some("/work"), Some("main"), 1, None)
+            .unwrap();
+        assert!(!host.is_host("c1"));
+
+        // Stale regression back to mac-1 at epoch 0 -> still fenced!
+        ws.set_chat_host_moved("c1", "mac-1", Some("/local"), Some("main"), 0, None)
+            .unwrap();
+        assert!(!host.is_host("c1"));
+
+        // Legitimate move back to mac-1 at epoch 2 -> mac-1 hosts again!
+        ws.set_chat_host_moved("c1", "mac-1", Some("/local"), Some("main"), 2, Some("cloud-1"))
+            .unwrap();
+        assert!(host.is_host("c1"));
+
+        host.shutdown_workers().await;
+    }
+}

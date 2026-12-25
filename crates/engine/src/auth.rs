@@ -226,6 +226,14 @@ impl AccessEntry {
             .unwrap_or(Duration::ZERO);
         self.ttl.saturating_sub(monotonic.max(wall))
     }
+
+    fn clock_jumped(&self, tolerance: Duration) -> bool {
+        let monotonic = self.got_at.elapsed();
+        match std::time::SystemTime::now().duration_since(self.got_wall) {
+            Ok(wall) => wall.abs_diff(monotonic) > tolerance,
+            Err(_) => true,
+        }
+    }
 }
 
 struct AuthInner {
@@ -945,8 +953,16 @@ impl Auth {
     }
 
     async fn refresh(&self, organization_id: Option<&str>) -> Result<Option<String>, EngineError> {
-        if organization_id.is_some() {
-            return self.refresh_serialized(organization_id).await;
+        self.refresh_inner(organization_id, false).await
+    }
+
+    async fn refresh_inner(
+        &self,
+        organization_id: Option<&str>,
+        force: bool,
+    ) -> Result<Option<String>, EngineError> {
+        if organization_id.is_some() || force {
+            return self.refresh_serialized(organization_id, force).await;
         }
         let flight = {
             let mut active = lock(&self.inner.refresh_flight);
@@ -956,7 +972,7 @@ impl Auth {
                 let auth = self.clone();
                 let task = tokio::spawn(async move {
                     let result = auth
-                        .refresh_serialized(None)
+                        .refresh_serialized(None, false)
                         .await
                         .map_err(|e| e.to_string());
                     *lock(&auth.inner.refresh_flight) = None;
@@ -988,6 +1004,7 @@ impl Auth {
     async fn refresh_serialized(
         &self,
         organization_id: Option<&str>,
+        force: bool,
     ) -> Result<Option<String>, EngineError> {
         let _gate = self.inner.refresh_gate.lock().await;
         if self
@@ -997,7 +1014,8 @@ impl Auth {
         {
             return Ok(None);
         }
-        if organization_id.is_none()
+        if !force
+            && organization_id.is_none()
             && let Some(entry) = &*lock(&self.inner.access)
             && entry.remaining() > TOKEN_SLACK
         {
@@ -1005,7 +1023,8 @@ impl Auth {
         }
         let generation = {
             let retry = lock(&self.inner.refresh_retry);
-            if organization_id.is_none()
+            if !force
+                && organization_id.is_none()
                 && let Some(failure) = &retry.failure
                 && !failure.remaining().is_zero()
             {
@@ -1163,6 +1182,30 @@ impl Auth {
             .token_tx
             .send_modify(|epoch| *epoch = epoch.wrapping_add(1));
         Ok(Some(tokens.access_token))
+    }
+
+    /// Forces an immediate runner JWT refresh after a warm wake if the cached
+    /// token is missing, within 10 minutes of expiry, or the wall clock jumped.
+    pub async fn refresh_runner_after_wake(&self) -> Result<(), EngineError> {
+        if self.inner.runner.is_none() {
+            return Ok(());
+        }
+        const NEAR_EXPIRY: Duration = Duration::from_secs(10 * 60);
+        const CLOCK_JUMP_TOLERANCE: Duration = Duration::from_secs(5);
+        let should_refresh = {
+            let entry = lock(&self.inner.access);
+            match entry.as_ref() {
+                None => true,
+                Some(entry) => {
+                    entry.remaining() < NEAR_EXPIRY || entry.clock_jumped(CLOCK_JUMP_TOLERANCE)
+                }
+            }
+        };
+        if !should_refresh {
+            return Ok(());
+        }
+        // Keep the existing cached token intact until refresh succeeds (force bypasses cache).
+        self.refresh_inner(None, true).await.map(|_| ())
     }
 
     async fn runner_access_token(&self) -> Result<String, TokenError> {

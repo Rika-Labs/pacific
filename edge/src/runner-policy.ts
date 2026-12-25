@@ -11,7 +11,17 @@ export const runnerRefusal = (auth: Verified, method: string, url: URL): string 
     const sessions = parts[2] === "sessions";
     if (sessions && parts.length === 3 && method === "POST") return undefined;
     if (sessions && parts.length === 4 && method === "DELETE") return undefined;
-    if (sessions && parts.length === 5 && method === "POST" && (parts[4] === "wake" || parts[4] === "sleep")) return undefined;
+    if (
+      sessions &&
+      parts.length === 5 &&
+      method === "POST" &&
+      (parts[4] === "wake" || parts[4] === "sleep" || parts[4] === "host-port")
+    ) {
+      return undefined;
+    }
+    if (parts[2] === "snapshots" && parts[3] === "notify" && parts.length === 4 && method === "POST") {
+      return undefined;
+    }
     return "runner tokens cannot manage the account";
   }
   if (LEGACY_ROOTS.has(root)) return "runner tokens cannot use the legacy rooms";
@@ -45,6 +55,9 @@ export const runnerRefusal = (auth: Verified, method: string, url: URL): string 
     case "chat2":
     case "blob":
       return undefined;
+    case "handoff":
+      if (parts.length === 4 && parts[1] === auth.orgId && (method === "PUT" || method === "GET")) return undefined;
+      return "runner tokens may only transfer handoff bundles";
     case "runner":
       return undefined;
     case "attachments":

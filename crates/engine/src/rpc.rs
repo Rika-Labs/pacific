@@ -1,5 +1,6 @@
 mod agent_gate;
 mod device_stats;
+pub(crate) mod handoff_rpc;
 mod remote_plugins;
 mod voice_thread;
 mod voice_remote;
@@ -826,6 +827,8 @@ enum MutateParams {
         #[serde(default)]
         cloud_reach: Option<pacific_proto::CloudReach>,
         #[serde(default)]
+        placement: Option<pacific_proto::CloudDelegatePlacement>,
+        #[serde(default)]
         root_chat_id: Option<String>,
         #[serde(default)]
         depth: Option<u8>,
@@ -1638,7 +1641,8 @@ impl EngineRpc {
         RpcReply::value(&refs)
     }
 
-    async fn cloud_thread_host(
+    #[allow(clippy::too_many_arguments)]
+    async fn cloud_chat_host_with_placement(
         &self,
         thread_id: &str,
         space_id: Option<&str>,
@@ -1649,6 +1653,7 @@ impl EngineRpc {
         cloud: bool,
         reach: Option<pacific_proto::CloudReach>,
         config: Option<&ThreadConfig>,
+        placement: Option<pacific_proto::CloudDelegatePlacement>,
     ) -> Result<Option<CloudHost>, RpcError> {
         let failed = |e: crate::EngineError| RpcError::Failed(e.to_string());
         let on_cloud = |device_id: &str| device_id.starts_with(pacific_proto::CLOUD_DEVICE_PREFIX);
@@ -1694,7 +1699,37 @@ impl EngineRpc {
             }
             let started = self
                 .cloud()
-                .create_child_session(thread_id, parent, branch, config, child_kind)
+                .create_child_session_with_placement(
+                    thread_id,
+                    parent,
+                    branch,
+                    config,
+                    child_kind,
+                    placement,
+                )
+                .await
+                .map_err(|e| RpcError::Failed(format!("Couldn't start a Cloud session: {e}")))?;
+            self.await_thread_row(thread_id).await?;
+            return Ok(Some(CloudHost {
+                device_id: started.device_id,
+                cwd: started.path,
+                row_written: true,
+            }));
+        }
+        if let Some(parent) = parent_thread_id
+            && let Some(parent_row) = self.workspace.thread(parent).map_err(failed)?
+            && on_cloud(&parent_row.device_id)
+        {
+            let started = self
+                .cloud()
+                .create_child_session_with_placement(
+                    thread_id,
+                    parent,
+                    branch,
+                    config,
+                    child_kind,
+                    placement,
+                )
                 .await
                 .map_err(|e| RpcError::Failed(format!("Couldn't start a Cloud session: {e}")))?;
             self.await_thread_row(thread_id).await?;
@@ -1727,7 +1762,7 @@ impl EngineRpc {
                 ))
             })?;
         let session = cloud_client
-            .create_session(thread_id, space_id, &repo, branch, reach)
+            .create_session_with_placement(thread_id, space_id, &repo, branch, reach, None)
             .await
             .map_err(|e| RpcError::Failed(format!("Couldn't start a Cloud session: {e}")))?;
         Ok(Some(CloudHost {
@@ -2146,6 +2181,32 @@ impl EngineRpc {
             .map_err(older_key_engine)
     }
 
+    fn cloud_hook_target(&self, params: &serde_json::Value) -> Option<String> {
+        if crate::runner::is_cloud_platform() {
+            return None;
+        }
+        let local = self.workspace.device_id();
+        if let Some(device_id) = params.get("deviceId").and_then(|v| v.as_str())
+            && !device_id.is_empty()
+            && device_id != local
+        {
+            return Some(device_id.to_string());
+        }
+        if let Some(chat_id) = params.get("chatId").and_then(|v| v.as_str())
+            && let Some(chat) = self
+                .workspace
+                .watch_threads()
+                .borrow()
+                .iter()
+                .find(|c| c.id == chat_id)
+            && !chat.device_id.is_empty()
+            && chat.device_id != local
+        {
+            return Some(chat.device_id.clone());
+        }
+        None
+    }
+
     async fn forward(
         &self,
         target: &str,
@@ -2463,6 +2524,7 @@ impl EngineRpc {
                 child_kind,
                 cloud: _,
                 cloud_reach: _,
+                placement: _,
                 root_chat_id,
                 depth,
                 tree_path,
@@ -3167,6 +3229,12 @@ fn forwardable(method: &str) -> bool {
             | methods::LIST_REPOS
             | methods::ADD_REPO
             | methods::CLONE_REPO
+            | methods::CLOUD_RUN_SETUP_AGAIN
+            | methods::CLOUD_READ_HOOK_LOG
+            | methods::CLOUD_HOST_PREVIEW_PORT
+            | methods::PREPARE_HANDOFF_BUNDLE
+            | methods::APPLY_HANDOFF_BUNDLE
+            | methods::ABORT_HANDOFF_QUIESCE
             | methods::LIST_GITHUB_REPOS
             | methods::CREATE_REPO
             | methods::LIST_BRANCHES
@@ -3224,6 +3292,7 @@ fn forwardable(method: &str) -> bool {
             | methods::RESIZE_TERMINAL
             | methods::CLOSE_TERMINAL
             | methods::TERMINAL_STATUS
+            | methods::READ_TERMINAL_SCREEN
             | methods::RUN_COMMAND
             | methods::READ_COMMAND_OUTPUT
             | methods::STOP_COMMAND
@@ -4164,6 +4233,123 @@ impl RpcService for EngineRpc {
         match method {
             methods::ENGINE_INFO => RpcReply::value(&self.engine_info),
             methods::LIST_CLOUD_BRANCHES => Box::pin(self.cloud_branches(params)).await,
+            methods::CLOUD_RUN_SETUP_AGAIN => {
+                handoff_rpc::refuse_cloud_peer(method)?;
+                if let Some(target) = self.cloud_hook_target(&params) {
+                    return Box::pin(self.forward(&target, method, params)).await;
+                }
+                if !crate::runner::is_cloud_platform() {
+                    return Err(RpcError::Failed(
+                        "CloudRunSetupAgain can only execute inside a Cloud machine.".into(),
+                    ));
+                }
+                let chat_id = params
+                    .get("chatId")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+                    .or_else(|| crate::runner::session().map(|s| s.thread_id.clone()));
+                // Never accept arbitrary caller-supplied cwd; resolve strictly from runner session
+                // or the registered thread's own cwd.
+                let cwd = crate::runner::session()
+                    .and_then(|s| s.path.as_deref())
+                    .map(std::path::PathBuf::from)
+                    .or_else(|| {
+                        chat_id.as_deref().and_then(|cid| {
+                            self.workspace
+                                .thread(cid)
+                                .ok()
+                                .flatten()
+                                .and_then(|t| t.cwd.map(std::path::PathBuf::from))
+                        })
+                    })
+                    .ok_or_else(|| {
+                        RpcError::Failed("No Cloud repository checkout available".into())
+                    })?;
+                let outcome = crate::cloud_hooks::run_setup(
+                    &cwd,
+                    self.repos.data_dir(),
+                    crate::cloud_hooks::SetupOpts {
+                        chat_id,
+                        ..crate::cloud_hooks::SetupOpts::default()
+                    },
+                )
+                .await;
+                let value = match outcome {
+                    crate::cloud_hooks::HookOutcome::Skipped => serde_json::json!({
+                        "ok": true,
+                        "outcome": "skipped"
+                    }),
+                    crate::cloud_hooks::HookOutcome::Succeeded { log_path, duration } => {
+                        serde_json::json!({
+                            "ok": true,
+                            "outcome": "succeeded",
+                            "logPath": log_path.to_string_lossy(),
+                            "durationMs": duration.as_millis() as u64
+                        })
+                    }
+                    crate::cloud_hooks::HookOutcome::Failed {
+                        exit_code,
+                        timed_out,
+                        log_path,
+                        duration,
+                    } => serde_json::json!({
+                        "ok": false,
+                        "outcome": "failed",
+                        "exitCode": exit_code,
+                        "timedOut": timed_out,
+                        "logPath": log_path.to_string_lossy(),
+                        "durationMs": duration.as_millis() as u64
+                    }),
+                    crate::cloud_hooks::HookOutcome::Backgrounded { log_path } => {
+                        serde_json::json!({
+                            "ok": true,
+                            "outcome": "backgrounded",
+                            "logPath": log_path.to_string_lossy()
+                        })
+                    }
+                };
+                RpcReply::value(&value)
+            }
+            methods::CLOUD_READ_HOOK_LOG => {
+                handoff_rpc::refuse_cloud_peer(method)?;
+                if let Some(target) = self.cloud_hook_target(&params) {
+                    return Box::pin(self.forward(&target, method, params)).await;
+                }
+                if !crate::runner::is_cloud_platform()
+                    && !pacific_rpc::caller().is_local()
+                {
+                    return Err(RpcError::Failed(
+                        "CloudReadHookLog refuses to serve local machine logs to peers.".into(),
+                    ));
+                }
+                let hook = params
+                    .get("hook")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("setup");
+                let max_bytes = params
+                    .get("maxBytes")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(crate::cloud_hooks::DEFAULT_LOG_MAX_BYTES as u64)
+                    as usize;
+                let result =
+                    crate::cloud_hooks::read_hook_log(self.repos.data_dir(), hook, max_bytes);
+                RpcReply::value(&result)
+            }
+            methods::PREPARE_HANDOFF_BUNDLE => {
+                Box::pin(self.prepare_handoff_bundle(params)).await
+            }
+            methods::APPLY_HANDOFF_BUNDLE => {
+                Box::pin(self.apply_handoff_bundle(params)).await
+            }
+            methods::ABORT_HANDOFF_QUIESCE => {
+                Box::pin(self.abort_handoff_quiesce(params)).await
+            }
+            methods::MOVE_CHAT_HOST => {
+                Box::pin(self.move_chat_host(params)).await
+            }
+            methods::CLOUD_HOST_PREVIEW_PORT => {
+                Box::pin(self.host_preview_port(params)).await
+            }
             methods::ENGINE_READY => RpcReply::value(&serde_json::json!({ "ready": true })),
             methods::LIST_HARNESSES => {
                 let include = include_registry(&params);
@@ -5249,6 +5435,7 @@ impl RpcService for EngineRpc {
                     child_kind,
                     cloud,
                     cloud_reach,
+                    placement,
                     root_chat_id,
                     depth,
                     tree_path,
@@ -5260,7 +5447,7 @@ impl RpcService for EngineRpc {
                     goal,
                     coordinator_id,
                 } = &p
-                    && let Some(host) = Box::pin(self.cloud_thread_host(
+                    && let Some(host) = Box::pin(self.cloud_chat_host_with_placement(
                         thread_id,
                         space_id.as_deref(),
                         device_id.as_deref(),
@@ -5270,6 +5457,7 @@ impl RpcService for EngineRpc {
                         *cloud,
                         cloud_reach.filter(|_| pacific_rpc::caller().is_local()),
                         config.as_ref(),
+                        *placement,
                     ))
                     .await?
                 {
@@ -6593,6 +6781,25 @@ impl RpcService for EngineRpc {
                     .status(&p.terminal_id)
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
                 RpcReply::value(&status)
+            }
+            methods::READ_TERMINAL_SCREEN => {
+                let id = params
+                    .get("terminalId")
+                    .or_else(|| params.get("chatId"))
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| {
+                        RpcError::BadParams("Expected terminalId or chatId".into())
+                    })?;
+                let lines = params
+                    .get("lines")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(120) as usize;
+                let screen = self
+                    .terminals
+                    .read_screen(id, lines)
+                    .map_err(|e| RpcError::Failed(e.to_string()))?;
+                RpcReply::value(&screen)
             }
             methods::LIST_AGENT_ACCOUNTS => {
                 let p: ListAgentAccountsParams = parse_params(params)?;

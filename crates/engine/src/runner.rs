@@ -1,6 +1,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -12,6 +13,18 @@ use crate::EngineError;
 use crate::http_error::describe_http_error;
 
 pub const SESSION_FILE: &str = "cloud-session.json";
+pub const SNAPSHOT_BOOTED_MARKER: &str = "pacific-snapshot-booted";
+
+/// Pre-installed CLI binaries available in Boat's base image under `/usr/local/bin` and `/opt`.
+pub const CLOUD_SYSTEM_CLI_NAMES: &[&str] = &[
+    "claude",
+    "codex",
+    "pi",
+    "opencode",
+    "hermes",
+    "cursor-agent",
+    "gh",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -25,6 +38,10 @@ pub struct CloudSession {
     pub path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_sha: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handoff_epoch: Option<u64>,
 }
 
 impl CloudSession {
@@ -34,12 +51,15 @@ impl CloudSession {
                 .map(|v| v.trim().to_string())
                 .filter(|v| !v.is_empty())
         };
+        let handoff_epoch = get("PACIFIC_CLOUD_HANDOFF_EPOCH").and_then(|v| v.parse::<u64>().ok());
         Some(Self {
             account: get("PACIFIC_CLOUD_ACCOUNT")?,
             thread_id: get("PACIFIC_CLOUD_CHAT")?,
             repo: get("PACIFIC_CLOUD_REPO"),
             path: get("PACIFIC_CLOUD_PATH"),
             branch: get("PACIFIC_CLOUD_BRANCH"),
+            snapshot_sha: get("PACIFIC_CLOUD_SNAPSHOT_SHA"),
+            handoff_epoch,
         })
     }
 
@@ -114,17 +134,137 @@ pub async fn prepare_checkout(
     session: &CloudSession,
     credentials: Option<&crate::credentials::CredentialBroker>,
 ) -> Result<(), EngineError> {
-    prepare_checkout_with(session, credentials, Duration::from_secs(2)).await
+    prepare_checkout_with(session, credentials, None, None, None, Duration::from_secs(2)).await
+}
+
+pub async fn prepare_checkout_for_cloud(
+    session: &CloudSession,
+    credentials: Option<&crate::credentials::CredentialBroker>,
+    data_dir: &Path,
+    worktrees_root: Option<&Path>,
+    snapshot_notify: Option<(&RunnerIdentity, Arc<dyn pacific_rpc::TokenSource>)>,
+) -> Result<(), EngineError> {
+    if is_cloud_platform()
+        && let Some(home) = std::env::var_os("HOME").map(PathBuf::from)
+        && let Err(err) = crate::cloud_disk::ensure_boatignore(&home)
+    {
+        tracing::warn!(error = %err, "runner: could not ensure ~/.boatignore");
+    }
+    prepare_checkout_with(
+        session,
+        credentials,
+        Some(data_dir),
+        worktrees_root,
+        snapshot_notify,
+        Duration::from_secs(2),
+    )
+    .await
+}
+
+static BOOT_RESUME_READY: AtomicBool = AtomicBool::new(false);
+static BOOT_RESUME_NOTIFY: OnceLock<tokio::sync::Notify> = OnceLock::new();
+
+fn boot_resume_notify() -> &'static tokio::sync::Notify {
+    BOOT_RESUME_NOTIFY.get_or_init(tokio::sync::Notify::new)
+}
+
+#[cfg(test)]
+pub(crate) fn reset_boot_resume_gate() {
+    BOOT_RESUME_READY.store(false, Ordering::SeqCst);
+}
+
+pub(crate) fn mark_boot_resume_ready() {
+    BOOT_RESUME_READY.store(true, Ordering::SeqCst);
+    boot_resume_notify().notify_waiters();
+}
+
+pub(crate) async fn wait_for_boot_resume(budget: Duration) {
+    if BOOT_RESUME_READY.load(Ordering::SeqCst) {
+        return;
+    }
+    let notified = boot_resume_notify().notified();
+    if BOOT_RESUME_READY.load(Ordering::SeqCst) {
+        return;
+    }
+    let _ = tokio::time::timeout(budget, notified).await;
+}
+
+fn snapshot_booted_marker(data_dir: &Path, thread_id: &str) -> PathBuf {
+    let safe: String = thread_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    data_dir
+        .join("snapshot-booted")
+        .join(format!("{safe}.{SNAPSHOT_BOOTED_MARKER}"))
+}
+
+async fn git_head_sha(path: &Path) -> Option<String> {
+    let out = tokio::process::Command::new("git")
+        .arg("-C")
+        .arg(path)
+        .args(["rev-parse", "HEAD"])
+        .kill_on_drop(true)
+        .output()
+        .await
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn spawn_snapshot_notify(
+    identity: &RunnerIdentity,
+    tokens: Arc<dyn pacific_rpc::TokenSource>,
+    repo: String,
+    branch: Option<String>,
+    head_sha: Option<String>,
+) {
+    let url = format!(
+        "{}/cloud/{}/snapshots/notify",
+        identity.edge_url(),
+        identity.org_id()
+    );
+    tokio::spawn(async move {
+        let Ok(token) = tokens.token().await else {
+            return;
+        };
+        let body = serde_json::json!({
+            "repo": repo,
+            "branch": branch,
+            "headSha": head_sha,
+        });
+        let res = http_client()
+            .post(&url)
+            .bearer_auth(token)
+            .json(&body)
+            .send()
+            .await;
+        if let Err(err) = res {
+            tracing::debug!(error = %describe_http_error(err), "runner: snapshot notify failed (best-effort)");
+        }
+    });
 }
 
 async fn prepare_checkout_with(
     session: &CloudSession,
     credentials: Option<&crate::credentials::CredentialBroker>,
+    data_dir: Option<&Path>,
+    worktrees_root: Option<&Path>,
+    snapshot_notify: Option<(&RunnerIdentity, Arc<dyn pacific_rpc::TokenSource>)>,
     retry_base: Duration,
 ) -> Result<(), EngineError> {
     struct Finished;
     impl Drop for Finished {
         fn drop(&mut self) {
+            mark_boot_resume_ready();
             finish_setup();
         }
     }
@@ -134,9 +274,133 @@ async fn prepare_checkout_with(
     };
     let path = Path::new(path);
     if path.join(".git").exists() {
+        let marker = data_dir.map(|d| snapshot_booted_marker(d, &session.thread_id));
+        let snapshot_first_boot =
+            session.snapshot_sha.is_some() && marker.as_ref().is_none_or(|m| !m.exists());
+        if snapshot_first_boot {
+            record_setup("start", "Started a machine from snapshot".into());
+            let full_name = github_full_name(repo).unwrap_or_else(|| repo.to_string());
+            if let Some(broker) = credentials {
+                let _ = broker.ensure_git_credentials().await;
+            }
+            let target_branch = session.branch.as_deref().unwrap_or("main");
+            let fetch_step = begin_step(
+                "clone",
+                format!("Updating {full_name}"),
+                Some(format!("git fetch --filter=blob:none origin {target_branch}")),
+            );
+            let fetched = tokio::process::Command::new("git")
+                .arg("-C")
+                .arg(path)
+                .args(["fetch", "--filter=blob:none", "origin", target_branch])
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .kill_on_drop(true)
+                .output()
+                .await;
+            match fetched {
+                Ok(out) if out.status.success() => {
+                    finish_step(fetch_step, format!("Updated {full_name}"), None, true);
+                }
+                Ok(out) => {
+                    let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    tracing::warn!(error = %err, "runner: snapshot fetch failed; continuing with baked HEAD");
+                    finish_step(fetch_step, format!("Using snapshot for {full_name}"), Some(err), false);
+                }
+                Err(err) => {
+                    tracing::warn!(error = %err, "runner: snapshot fetch failed; continuing with baked HEAD");
+                    finish_step(fetch_step, format!("Using snapshot for {full_name}"), Some(err.to_string()), false);
+                }
+            }
+            let branch = session.session_branch();
+            let remote_ref = format!("origin/{target_branch}");
+            let checkout_out = tokio::process::Command::new("git")
+                .arg("-C")
+                .arg(path)
+                .args(["checkout", "-B", &branch, &remote_ref])
+                .kill_on_drop(true)
+                .output()
+                .await;
+            if !checkout_out.is_ok_and(|out| out.status.success()) {
+                let _ = tokio::process::Command::new("git")
+                    .arg("-C")
+                    .arg(path)
+                    .args(["checkout", "-B", &branch])
+                    .kill_on_drop(true)
+                    .output()
+                    .await;
+            }
+            let head_sha = git_head_sha(path).await;
+            let sha_matches = session
+                .snapshot_sha
+                .as_deref()
+                .is_some_and(|baked| head_sha.as_deref() == Some(baked));
+            if let Some(data_dir) = data_dir {
+                apply_boot_handoff_if_needed(
+                    session,
+                    path,
+                    data_dir,
+                    worktrees_root,
+                    snapshot_notify.as_ref().map(|(id, t)| (*id, t.clone())),
+                )
+                .await;
+                if !sha_matches {
+                    let setup_outcome = crate::cloud_hooks::run_setup(
+                        path,
+                        data_dir,
+                        crate::cloud_hooks::SetupOpts {
+                            chat_id: Some(session.thread_id.clone()),
+                            ..crate::cloud_hooks::SetupOpts::default()
+                        },
+                    )
+                    .await;
+                    if matches!(setup_outcome, crate::cloud_hooks::HookOutcome::Succeeded { .. })
+                        && let Some((identity, tokens)) = snapshot_notify
+                    {
+                        spawn_snapshot_notify(
+                            identity,
+                            tokens,
+                            full_name,
+                            session.branch.clone(),
+                            head_sha,
+                        );
+                    }
+                }
+                // Write the snapshot-booted marker inside data_dir ONLY after `.agents/setup` finishes.
+                if let Some(ref marker_path) = marker {
+                    if let Some(parent) = marker_path.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    let _ = std::fs::write(marker_path, b"1");
+                }
+                let _ = crate::cloud_hooks::run_resume(
+                    path,
+                    data_dir,
+                    crate::cloud_hooks::ResumeOpts {
+                        chat_id: Some(session.thread_id.clone()),
+                        wake_kind: crate::cloud_hooks::WakeKind::Initial,
+                        ..crate::cloud_hooks::ResumeOpts::default()
+                    },
+                )
+                .await;
+            }
+            return Ok(());
+        }
         record_setup("wake", "Woke the machine".into());
         if let Some(version) = crate::wake_trace::updated_to() {
             record_setup("update", format!("Updated Pacific to {version}"));
+        }
+        if let Some(data_dir) = data_dir {
+            apply_boot_handoff_if_needed(session, path, data_dir, worktrees_root, snapshot_notify).await;
+            let _ = crate::cloud_hooks::run_resume(
+                path,
+                data_dir,
+                crate::cloud_hooks::ResumeOpts {
+                    chat_id: Some(session.thread_id.clone()),
+                    wake_kind: crate::cloud_hooks::WakeKind::Cold,
+                    ..crate::cloud_hooks::ResumeOpts::default()
+                },
+            )
+            .await;
         }
         return Ok(());
     }
@@ -249,7 +513,205 @@ async fn prepare_checkout_with(
         }
     }
     tracing::info!(repo, path = %path.display(), branch, "runner: session checkout ready");
+    if let Some(data_dir) = data_dir {
+        apply_boot_handoff_if_needed(
+            session,
+            path,
+            data_dir,
+            worktrees_root,
+            snapshot_notify.as_ref().map(|(id, t)| (*id, t.clone())),
+        )
+        .await;
+        let setup_outcome = crate::cloud_hooks::run_setup(
+            path,
+            data_dir,
+            crate::cloud_hooks::SetupOpts {
+                chat_id: Some(session.thread_id.clone()),
+                ..crate::cloud_hooks::SetupOpts::default()
+            },
+        )
+        .await;
+        if matches!(setup_outcome, crate::cloud_hooks::HookOutcome::Succeeded { .. })
+            && let Some((identity, tokens)) = snapshot_notify
+        {
+            let head_sha = git_head_sha(path).await;
+            spawn_snapshot_notify(
+                identity,
+                tokens,
+                full_name,
+                session.branch.clone(),
+                head_sha,
+            );
+        }
+        let _ = crate::cloud_hooks::run_resume(
+            path,
+            data_dir,
+            crate::cloud_hooks::ResumeOpts {
+                chat_id: Some(session.thread_id.clone()),
+                wake_kind: crate::cloud_hooks::WakeKind::Initial,
+                ..crate::cloud_hooks::ResumeOpts::default()
+            },
+        )
+        .await;
+    }
     Ok(())
+}
+
+async fn apply_boot_handoff_if_needed(
+    session: &CloudSession,
+    path: &Path,
+    data_dir: &Path,
+    worktrees_root: Option<&Path>,
+    snapshot_notify: Option<(&RunnerIdentity, Arc<dyn pacific_rpc::TokenSource>)>,
+) {
+    let Some(handoff_epoch) = session.handoff_epoch else {
+        return;
+    };
+    let Some((identity, tokens)) = snapshot_notify else {
+        return;
+    };
+    let apply_mutex = crate::rpc::handoff_rpc::handoff_apply_lock(&session.thread_id, handoff_epoch);
+    let _guard = apply_mutex.lock().await;
+    let cloud =
+        crate::cloud_client::CloudClient::new(identity.edge_url(), identity.org_id(), tokens.clone());
+    let step = begin_step(
+        pacific_proto::CLOUD_STAGE_HANDOFF,
+        "Applying workspace handoff".into(),
+        None,
+    );
+    match cloud
+        .get_handoff_bundle_opt(&session.thread_id, handoff_epoch)
+        .await
+    {
+        Ok(None) => {
+            let has_applied_marker = crate::rpc::handoff_rpc::read_handoff_applied_marker(
+                data_dir,
+                &session.thread_id,
+                handoff_epoch,
+            )
+            .is_some_and(|cached| {
+                cached
+                    .sha256
+                    .as_deref()
+                    .map(str::trim)
+                    .is_some_and(|s| !s.is_empty())
+            });
+            if has_applied_marker {
+                finish_step(step, "Applied workspace handoff".into(), None, true);
+                return;
+            }
+            tracing::warn!(
+                chat = %session.thread_id,
+                epoch = handoff_epoch,
+                "runner: handoff bundle not found (404) on boot and no applied marker present"
+            );
+            finish_step(
+                step,
+                "Could not download workspace handoff".into(),
+                Some("Handoff bundle not found (404)".into()),
+                false,
+            );
+        }
+        Ok(Some((bundle_bytes, header_sha))) => {
+            let Some(header_sha_trimmed) = header_sha
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+            else {
+                tracing::warn!(
+                    chat = %session.thread_id,
+                    epoch = handoff_epoch,
+                    "runner: handoff bundle response missing required x-pacific-sha256 header"
+                );
+                finish_step(
+                    step,
+                    "Workspace handoff failed".into(),
+                    Some("Handoff bundle missing required x-pacific-sha256 header".into()),
+                    false,
+                );
+                return;
+            };
+            if let Some(cached) = crate::rpc::handoff_rpc::read_handoff_applied_marker(
+                data_dir,
+                &session.thread_id,
+                handoff_epoch,
+            ) && crate::rpc::handoff_rpc::marker_sha_matches(
+                cached.sha256.as_deref(),
+                Some(header_sha_trimmed.as_str()),
+            ) {
+                finish_step(step, "Applied workspace handoff".into(), None, true);
+                return;
+            }
+            let roots = crate::rpc::handoff_rpc::default_native_session_roots(data_dir);
+            let target_dir = path.to_path_buf();
+            let worktrees_root = worktrees_root
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| data_dir.join("worktrees"));
+            let chat_id = session.thread_id.clone();
+            let header_sha_for_apply = header_sha_trimmed.clone();
+            match tokio::task::spawn_blocking(move || {
+                crate::handoff::apply_handoff_bundle(
+                    &bundle_bytes,
+                    Some(header_sha_for_apply.as_str()),
+                    &target_dir,
+                    &worktrees_root,
+                    &chat_id,
+                    &roots,
+                )
+            })
+            .await
+            {
+                Ok(Ok(applied)) => {
+                    crate::rpc::handoff_rpc::write_handoff_applied_marker(
+                        data_dir,
+                        &session.thread_id,
+                        handoff_epoch,
+                        &applied,
+                        Some(header_sha_trimmed.as_str()),
+                    );
+                    finish_step(step, "Applied workspace handoff".into(), None, true);
+                }
+                Ok(Err(err)) => {
+                    tracing::warn!(
+                        chat = %session.thread_id,
+                        epoch = handoff_epoch,
+                        error = %err,
+                        "runner: handoff bundle apply failed on boot"
+                    );
+                    finish_step(
+                        step,
+                        "Workspace handoff failed".into(),
+                        Some(err.to_string()),
+                        false,
+                    );
+                }
+                Err(err) => {
+                    tracing::warn!(error = %err, "runner: handoff apply task panicked");
+                    finish_step(
+                        step,
+                        "Workspace handoff failed".into(),
+                        Some(err.to_string()),
+                        false,
+                    );
+                }
+            }
+        }
+        Err(err) => {
+            tracing::warn!(
+                chat = %session.thread_id,
+                epoch = handoff_epoch,
+                error = %err,
+                "runner: could not fetch handoff bundle on boot"
+            );
+            finish_step(
+                step,
+                "Could not download workspace handoff".into(),
+                Some(err.to_string()),
+                false,
+            );
+        }
+    }
 }
 
 async fn pushed_session_branch(path: &Path, branch: &str) -> Option<String> {
@@ -353,7 +815,7 @@ fn clone_progress(line: &str) -> Option<String> {
     None
 }
 
-fn progress_step(index: usize, name: String) {
+pub(crate) fn progress_step(index: usize, name: String) {
     update_setup(|setup| {
         if let Some(step) = setup.steps.get_mut(index)
             && step.running
@@ -408,7 +870,7 @@ pub fn begin_setup() {
     });
 }
 
-fn begin_step(step: &'static str, name: String, command: Option<String>) -> usize {
+pub(crate) fn begin_step(step: &'static str, name: String, command: Option<String>) -> usize {
     update_setup(|setup| {
         setup.steps.push(SetupStep {
             step,
@@ -422,7 +884,7 @@ fn begin_step(step: &'static str, name: String, command: Option<String>) -> usiz
     })
 }
 
-fn finish_step(index: usize, name: String, output: Option<String>, ok: bool) {
+pub(crate) fn finish_step(index: usize, name: String, output: Option<String>, ok: bool) {
     update_setup(|setup| {
         if let Some(step) = setup.steps.get_mut(index) {
             step.name = name;
@@ -433,7 +895,7 @@ fn finish_step(index: usize, name: String, output: Option<String>, ok: bool) {
     });
 }
 
-fn record_setup(step: &'static str, name: String) {
+pub(crate) fn record_setup(step: &'static str, name: String) {
     let index = begin_step(step, name.clone(), None);
     finish_step(index, name, None, true);
 }
@@ -552,6 +1014,70 @@ fn platform_from(value: Option<String>) -> String {
 
 pub fn is_cloud_platform() -> bool {
     device_platform() == pacific_proto::CLOUD_PLATFORM
+}
+
+/// Discovers Boat's pre-installed CLI binary under `/usr/local/bin` or `/opt`.
+pub fn system_cli_path(name: &str) -> Option<PathBuf> {
+    system_cli_path_in(
+        name,
+        &[Path::new("/usr/local/bin"), Path::new("/opt/bin")],
+        Path::new("/opt"),
+    )
+}
+
+fn system_cli_path_in(name: &str, direct_dirs: &[&Path], opt_root: &Path) -> Option<PathBuf> {
+    if !CLOUD_SYSTEM_CLI_NAMES.contains(&name) {
+        return None;
+    }
+    for dir in direct_dirs {
+        let candidate = dir.join(name);
+        if crate::cloud_hooks::is_executable(&candidate) {
+            return Some(candidate);
+        }
+    }
+    if let Ok(entries) = std::fs::read_dir(opt_root) {
+        let mut dirs: Vec<PathBuf> = entries
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|k| k.is_dir()))
+            .map(|e| e.path().join("bin"))
+            .collect();
+        dirs.sort();
+        for dir in dirs {
+            let candidate = dir.join(name);
+            if crate::cloud_hooks::is_executable(&candidate) {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// Registers `/usr/local/bin` and any `/opt/*/bin` dirs hosting Boat's pre-installed
+/// agent CLIs into `cloud_hooks`'s augmented `PATH` without mutating process-global env.
+pub fn prefer_system_cli_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    for cli in CLOUD_SYSTEM_CLI_NAMES {
+        if let Some(bin) = system_cli_path(cli)
+            && let Some(parent) = bin.parent()
+            && !dirs.iter().any(|d: &PathBuf| d == parent)
+        {
+            dirs.push(parent.to_path_buf());
+        }
+    }
+    if dirs.is_empty() {
+        return dirs;
+    }
+    let current = std::env::var_os("PATH").unwrap_or_default();
+    let existing: Vec<PathBuf> = std::env::split_paths(&current).collect();
+    let missing: Vec<PathBuf> = dirs
+        .iter()
+        .filter(|d| !existing.iter().any(|e| e == *d))
+        .cloned()
+        .collect();
+    if !missing.is_empty() {
+        crate::cloud_hooks::prepend_extra_path_dirs(&missing);
+    }
+    dirs
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -885,11 +1411,25 @@ pub async fn bootstrap_with(
 }
 
 fn discard_identity(data_dir: &Path, credentials: &crate::credentials::BrokerConfig) {
-    for name in [RUNNER_FILE, RUNNER_KEY_FILE, SESSION_FILE] {
+    for name in [
+        RUNNER_FILE,
+        RUNNER_KEY_FILE,
+        SESSION_FILE,
+        "docs.sqlite3",
+        "docs.sqlite3-wal",
+        "docs.sqlite3-shm",
+    ] {
         match std::fs::remove_file(data_dir.join(name)) {
             Ok(()) => {}
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
             Err(err) => tracing::warn!(file = name, error = %err, "runner: discard failed"),
+        }
+    }
+    for dir in ["handoff-applied", "snapshot-booted"] {
+        match std::fs::remove_dir_all(data_dir.join(dir)) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => tracing::warn!(dir, error = %err, "runner: discard dir failed"),
         }
     }
     crate::credentials::discard_managed_credentials(credentials);
@@ -1281,6 +1821,12 @@ impl Drop for CloudRunner {
 }
 
 #[cfg(test)]
+pub(crate) async fn lock_setup_for_test() -> tokio::sync::MutexGuard<'static, ()> {
+    static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    LOCK.lock().await
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1519,6 +2065,8 @@ mod tests {
 
     #[tokio::test]
     async fn the_checkout_clones_once_on_the_session_branch() {
+        let _guard = lock_setup_for_test().await;
+        begin_setup();
         let dir = tempfile::tempdir().unwrap();
         let origin = dir.path().join("origin");
         std::fs::create_dir_all(&origin).unwrap();
@@ -1544,6 +2092,8 @@ mod tests {
             repo: Some(origin.to_string_lossy().into_owned()),
             path: Some(path.to_string_lossy().into_owned()),
             branch: Some("main".into()),
+            snapshot_sha: None,
+            handoff_epoch: None,
         };
         prepare_checkout(&session, None).await.unwrap();
         let head = std::process::Command::new("git")
@@ -1577,7 +2127,7 @@ mod tests {
             branch: None,
             ..session
         };
-        let err = prepare_checkout_with(&broken, None, Duration::from_millis(1))
+        let err = prepare_checkout_with(&broken, None, None, None, None, Duration::from_millis(1))
             .await
             .unwrap_err();
         assert!(err.to_string().contains("couldn't clone"), "{err}");
@@ -1747,6 +2297,124 @@ mod tests {
         assert_eq!(platform_from(Some(" cloud ".into())), "cloud");
         assert_eq!(platform_from(Some("  ".into())), std::env::consts::OS);
         assert_eq!(platform_from(None), std::env::consts::OS);
+    }
+
+    #[test]
+    fn cloud_session_parses_snapshot_sha_and_handoff_epoch() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = CloudSession::resolve_with(dir.path(), |name| match name {
+            "PACIFIC_CLOUD_SNAPSHOT_SHA" => Some("abc123def".into()),
+            "PACIFIC_CLOUD_HANDOFF_EPOCH" => Some("7".into()),
+            other => session_vars(other),
+        })
+        .unwrap();
+        assert_eq!(session.snapshot_sha.as_deref(), Some("abc123def"));
+        assert_eq!(session.handoff_epoch, Some(7));
+        let reloaded = CloudSession::resolve_with(dir.path(), |_| None).unwrap();
+        assert_eq!(reloaded.snapshot_sha.as_deref(), Some("abc123def"));
+        assert_eq!(reloaded.handoff_epoch, Some(7));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn system_cli_discovery_honors_direct_and_opt_bin_dirs() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let local_bin = root.path().join("usr-local-bin");
+        let opt_root = root.path().join("opt");
+        let opt_bin = opt_root.join("codex/bin");
+        std::fs::create_dir_all(&local_bin).unwrap();
+        std::fs::create_dir_all(&opt_bin).unwrap();
+        let claude = local_bin.join("claude");
+        std::fs::write(&claude, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let codex = opt_bin.join("codex");
+        std::fs::write(&codex, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert_eq!(
+            system_cli_path_in("claude", &[&local_bin], &opt_root),
+            Some(claude)
+        );
+        assert_eq!(
+            system_cli_path_in("codex", &[&local_bin], &opt_root),
+            Some(codex)
+        );
+        assert_eq!(
+            system_cli_path_in("unknown-tool", &[&local_bin], &opt_root),
+            None
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn snapshot_first_boot_skips_setup_when_sha_matches_and_runs_resume() {
+        let _guard = lock_setup_for_test().await;
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let origin = dir.path().join("origin");
+        std::fs::create_dir_all(&origin).unwrap();
+        git(&origin, &["init", "-q", "-b", "main"]);
+        git(
+            &origin,
+            &[
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "user.name=t",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "init",
+            ],
+        );
+        let head = String::from_utf8_lossy(
+            &std::process::Command::new("git")
+                .arg("-C")
+                .arg(&origin)
+                .args(["rev-parse", "HEAD"])
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .trim()
+        .to_string();
+        let path = dir.path().join("work").join("app");
+        git(dir.path(), &["clone", "-q", origin.to_str().unwrap(), path.to_str().unwrap()]);
+        let agents = path.join(".agents");
+        std::fs::create_dir_all(&agents).unwrap();
+        let setup_flag = dir.path().join("setup-ran");
+        let resume_flag = dir.path().join("resume-ran");
+        let setup = agents.join("setup");
+        let resume = agents.join("resume");
+        std::fs::write(&setup, format!("#!/bin/sh\necho ran > '{}'\n", setup_flag.display())).unwrap();
+        std::fs::write(&resume, format!("#!/bin/sh\necho \"$PACIFIC_WAKE_KIND\" > '{}'\n", resume_flag.display())).unwrap();
+        std::fs::set_permissions(&setup, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&resume, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let data_dir = dir.path().join("data");
+        let session = CloudSession {
+            account: "cloud-acct".into(),
+            thread_id: "snap0001".into(),
+            repo: Some(origin.to_string_lossy().into_owned()),
+            path: Some(path.to_string_lossy().into_owned()),
+            branch: Some("main".into()),
+            snapshot_sha: Some(head),
+            handoff_epoch: None,
+        };
+        prepare_checkout_with(&session, None, Some(&data_dir), None, None, Duration::from_millis(1))
+            .await
+            .unwrap();
+        assert!(!setup_flag.exists(), "matching snapshot SHA must skip .agents/setup");
+        assert_eq!(std::fs::read_to_string(&resume_flag).unwrap().trim(), "initial");
+        assert!(snapshot_booted_marker(&data_dir, &session.thread_id).exists());
+
+        // Subsequent boot is a cold wake and runs .agents/resume with WakeKind::Cold.
+        prepare_checkout_with(&session, None, Some(&data_dir), None, None, Duration::from_millis(1))
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&resume_flag).unwrap().trim(), "cold");
     }
 
     #[test]

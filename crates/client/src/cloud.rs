@@ -2,8 +2,9 @@ use chrono::Utc;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use pacific_proto::{
-    BillingLink, BillingStatus, Thread, CloudSession, CloudSessions, CloudState, CloudStatus,
-    GithubConnectProgress, GithubDeviceFlow, GithubRepo, VaultAccount, VaultProvider, VaultStatus,
+    BillingLink, BillingStatus, CloudSession, CloudSessions, CloudSnapshotInfo, CloudSnapshots,
+    CloudState, CloudStatus, GithubConnectProgress, GithubDeviceFlow, GithubRepo,
+    MoveChatHostParams, MoveChatHostResult, Thread, VaultAccount, VaultProvider, VaultStatus,
 };
 
 use crate::Client;
@@ -152,6 +153,114 @@ impl Client {
             "Delete the Cloud agent",
         )
         .await
+        .map_err(Failure::into_error)
+    }
+
+    pub async fn move_chat_host(&self, params: &MoveChatHostParams) -> Result<MoveChatHostResult> {
+        if self.inner.is_demo() {
+            return Err(ClientError::Unsupported(
+                "Moving chats between machines isn't available in the demo.".into(),
+            ));
+        }
+        let thread = self
+            .inner
+            .workspace
+            .thread(&params.chat_id)
+            .ok_or_else(|| ClientError::NotFound(params.chat_id.clone()))?;
+        let orchestrator = if pacific_proto::is_cloud_device(&thread.device_id, "") {
+            if params.target == "cloud" || pacific_proto::is_cloud_device(&params.target, "") {
+                return Err(ClientError::InvalidArgument(
+                    "Choose a non-Cloud device to move a Cloud chat to.".into(),
+                ));
+            }
+            if params.target == "local" {
+                self.inner.config.device_id.as_str()
+            } else {
+                params.target.as_str()
+            }
+        } else {
+            thread.device_id.as_str()
+        };
+        let payload = serde_json::to_value(params)
+            .map_err(|e| ClientError::Internal(format!("serialize MoveChatHostParams: {e}")))?;
+        let reply = self
+            .inner
+            .host_rpc(orchestrator, pacific_rpc::methods::MOVE_CHAT_HOST, payload)
+            .await?;
+        serde_json::from_value(reply).map_err(|e| {
+            ClientError::HostError(format!("Move chat: unexpected reply ({e})"))
+        })
+    }
+
+    pub async fn keep_awake(&self, chat_id: &str, hours: f64) -> Result<CloudSession> {
+        if self.inner.is_demo() {
+            return Err(ClientError::Unsupported(
+                "No Cloud machines in the demo.".into(),
+            ));
+        }
+        self.cloud_call::<CloudSession>(
+            reqwest::Method::POST,
+            &["cloud", "sessions", chat_id, "keep-awake"],
+            &[],
+            Some(serde_json::json!({ "hours": hours })),
+            "Keep the Cloud machine awake",
+        )
+        .await
+        .map_err(Failure::into_error)
+    }
+
+    pub async fn cloud_snapshots(&self) -> Result<CloudSnapshots> {
+        if self.inner.is_demo() {
+            return Ok(CloudSnapshots {
+                snapshots: Vec::new(),
+                available: true,
+            });
+        }
+        match self
+            .cloud_call::<CloudSnapshots>(
+                reqwest::Method::GET,
+                &["cloud", "snapshots"],
+                &[],
+                None,
+                "Project snapshots",
+            )
+            .await
+        {
+            Ok(snaps) => Ok(CloudSnapshots {
+                available: true,
+                ..snaps
+            }),
+            Err(Failure::Missing(_)) => Ok(CloudSnapshots::default()),
+            Err(Failure::Error(error)) => Err(error),
+        }
+    }
+
+    pub async fn rebuild_snapshot(&self, repo: &str, branch: &str) -> Result<CloudSnapshotInfo> {
+        if self.inner.is_demo() {
+            return Err(ClientError::Unsupported(
+                "Project snapshots aren't available in the demo.".into(),
+            ));
+        }
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum RebuildReply {
+            Wrapped { snapshot: CloudSnapshotInfo },
+            Direct(CloudSnapshotInfo),
+        }
+        self.cloud_call::<RebuildReply>(
+            reqwest::Method::POST,
+            &["cloud", "snapshots", "rebuild"],
+            &[],
+            Some(serde_json::json!({
+                "repo": { "fullName": repo },
+                "branch": branch,
+            })),
+            "Rebuild project snapshot",
+        )
+        .await
+        .map(|reply| match reply {
+            RebuildReply::Wrapped { snapshot } | RebuildReply::Direct(snapshot) => snapshot,
+        })
         .map_err(Failure::into_error)
     }
 
@@ -614,6 +723,8 @@ impl Client {
             parent_thread_id: None,
             child_kind: None,
             sleep: None,
+            host_epoch: 0,
+            dormant_cloud_device_id: None,
             role: None,
             goal: None,
             coordinator_id: None,

@@ -455,6 +455,8 @@ export interface VaultRpc {
   ): Promise<VaultResult<AdminGithubDevicePoll>>;
   /** Refresh an expiring GitHub App user-to-server token using the App client credentials. */
   adminGithubRefreshUserToken(refreshToken: string): Promise<VaultResult<AdminGithubUserTokens>>;
+  /** Internal service-binding helper: mint a short-lived read-only GitHub clone token for a user's snapshot build. */
+  githubCloneToken(caller: VaultCaller, repo: string): Promise<VaultResult<Grant>>;
 }
 
 export interface AdminGithubAppRepo {

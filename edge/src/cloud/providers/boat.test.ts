@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SandboxError, classifyFailure, sandboxUserMessage } from "../sandbox-provider";
-import { BoatProvider, boatErrorKind, boatFailure, boatState } from "./boat";
+import { BoatProvider, BOAT_WARM_RESUME_WINDOW_MS, boatErrorKind, boatFailure, boatState, verifyBoatWebhookSignature } from "./boat";
 
 type Call = { url: string; init: RequestInit };
 
@@ -137,9 +137,116 @@ describe("Boat provider wire format", () => {
     expect((new BoatProvider({ apiKey: "k" })).capabilities.stoppedRetentionMs).toBe(14 * 24 * 60 * 60_000);
   });
 
+  it("advertises warm resume, saved snapshots, webhooks, and hostPorts capabilities", () => {
+    const boat = new BoatProvider({ apiKey: "k" });
+    expect(boat.capabilities).toMatchObject({
+      warmResumeWindowMs: BOAT_WARM_RESUME_WINDOW_MS,
+      savedSnapshots: true,
+      webhooks: true,
+      hostPorts: true
+    });
+    expect(BOAT_WARM_RESUME_WINDOW_MS).toBe(10 * 60_000);
+  });
+
+  it("omits env when noEnv is true and env is empty, and honors explicit noEnv false", async () => {
+    const { boat, calls } = fakeBoat(() =>
+      jsonReply(202, { ok: true, sandbox: { id: "bx_1", state: "provisioning" } })
+    );
+    await boat.create({ idempotencyKey: "k1", env: {}, machine: "default", ttlSeconds: 1800, noEnv: true });
+    expect(JSON.parse(calls[0]!.init.body as string)).toEqual({
+      type: "default",
+      ttlSeconds: 1800,
+      noEnv: true
+    });
+    await boat.create({ idempotencyKey: "k2", env: { FOO: "bar" }, machine: "small", ttlSeconds: null, noEnv: false });
+    expect(JSON.parse(calls[1]!.init.body as string)).toEqual({
+      type: "small",
+      ttlSeconds: null,
+      noEnv: false,
+      env: { FOO: "bar" }
+    });
+  });
+
+  it("requests include=healthCode on get and exposes healthCode", async () => {
+    const { boat, calls } = fakeBoat(() =>
+      jsonReply(200, { ok: true, sandbox: { id: "bx_1", state: "idle", healthCode: "host_disk_full" } })
+    );
+    expect(await boat.get("bx_1")).toEqual({ state: "ready", healthCode: "host_disk_full" });
+    expect(calls[0]!.url).toBe("https://boat.test/api/v1/sandboxes/bx_1?include=healthCode");
+  });
+
+  it("saves, reads, and idempotently deletes saved snapshots", async () => {
+    const { boat, calls } = fakeBoat((call) => {
+      if (call.init.method === "POST") {
+        return jsonReply(202, { ok: true, snapshot: { name: "pproj-abc", sizeBytes: 4200, state: "saving", createdAt: "2026-10-01T00:00:00Z" } });
+      }
+      if (call.init.method === "GET" && call.url.endsWith("pproj-abc")) {
+        return jsonReply(200, { ok: true, snapshot: { name: "pproj-abc", state: "ready" } });
+      }
+      return boatErr(404, "snapshot_not_found");
+    });
+    expect(await boat.saveSnapshot("bx_1", "pproj-abc")).toEqual({
+      name: "pproj-abc",
+      sizeBytes: 4200,
+      state: "saving",
+      createdAt: Date.parse("2026-10-01T00:00:00Z")
+    });
+    expect(JSON.parse(calls[0]!.init.body as string)).toEqual({ sandboxId: "bx_1", name: "pproj-abc" });
+    expect(await boat.getSnapshot("pproj-abc")).toEqual({ name: "pproj-abc", state: "ready" });
+    expect(await boat.getSnapshot("pproj-missing")).toBeUndefined();
+    await expect(boat.deleteSnapshot("pproj-missing")).resolves.toBeUndefined();
+  });
+
+  it("forks sandboxes and hosts preview ports with localhost defaulting to true", async () => {
+    const { boat, calls } = fakeBoat((call) => {
+      if (call.url.endsWith("/fork")) {
+        return jsonReply(202, { ok: true, sandbox: { id: "bx_fork", state: "provisioning" } });
+      }
+      return jsonReply(200, { ok: true, port: 3000, url: "https://bx-1-3000.on.boat.dev?_token=t", title: "Web" });
+    });
+    expect(await boat.fork("bx_1", { machine: "large", ttlSeconds: 600, idempotencyKey: "fk-1", noEnv: true })).toEqual({
+      sandboxId: "bx_fork"
+    });
+    expect(new Headers(calls[0]!.init.headers).get("idempotency-key")).toBe("fk-1");
+    expect(JSON.parse(calls[0]!.init.body as string)).toEqual({ type: "large", ttlSeconds: 600, noEnv: true });
+
+    expect(await boat.hostPort("bx_1", 3000, { title: "Web" })).toEqual({
+      port: 3000,
+      url: "https://bx-1-3000.on.boat.dev?_token=t",
+      title: "Web"
+    });
+    expect(JSON.parse(calls[1]!.init.body as string)).toEqual({ port: 3000, localhost: true, title: "Web" });
+  });
+
+  it("verifies Boat HMAC-SHA256 webhook signatures strictly", async () => {
+    const secret = "whsec_boat_unit";
+    const deliveryId = "evt_123";
+    const nowMs = 1_800_000_000_000;
+    const timestamp = String(Math.floor(nowMs / 1000));
+    const body = '{"type":"sandbox.ready","data":{"sandbox":{"id":"bx_1"}}}';
+    const key = await crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(secret),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"]
+    );
+    const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${deliveryId}.${timestamp}.${body}`)));
+    const header = `v1=${[...sig].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+
+    expect(await verifyBoatWebhookSignature(secret, deliveryId, timestamp, body, header, nowMs)).toBe(true);
+    expect(await verifyBoatWebhookSignature(secret, deliveryId, timestamp, new TextEncoder().encode(body), header, nowMs)).toBe(true);
+    expect(await verifyBoatWebhookSignature("wrong", deliveryId, timestamp, body, header, nowMs)).toBe(false);
+    expect(await verifyBoatWebhookSignature(secret, deliveryId, timestamp, `${body} `, header, nowMs)).toBe(false);
+    expect(await verifyBoatWebhookSignature(secret, deliveryId, timestamp, body, header.slice(3), nowMs)).toBe(false);
+    expect(await verifyBoatWebhookSignature(secret, deliveryId, timestamp, body, header, nowMs + 301_000)).toBe(false);
+    expect(await verifyBoatWebhookSignature(secret, deliveryId, timestamp, body, header, nowMs - 301_000)).toBe(false);
+    expect(await verifyBoatWebhookSignature(secret, deliveryId, timestamp, body, "v1=not-hex", nowMs)).toBe(false);
+  });
+
   it("reads sandbox.state (not the action reply's status) and treats 404 as deleted", async () => {
     const { boat } = fakeBoat((call) =>
-      call.url.endsWith("bx_gone")
+      call.url.includes("bx_gone")
         ? boatErr(404, "not_found")
         : jsonReply(200, { ok: true, type: "sandbox.info", status: "whatever", sandbox: { id: "bx_1", state: "archived" } })
     );

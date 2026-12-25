@@ -45,6 +45,8 @@ libc.workspace = true
 gethostname.workspace = true
 tokio-util = { workspace = true, features = ["rt"] }
 sha2.workspace = true
+tar = "0.4"
+flate2 = "1"
 reqwest.workspace = true
 bytes = "1"
 hyper = { version = "1", features = ["http1"] }
@@ -71,6 +73,4 @@ pacific-harness = { workspace = true, features = ["installer-fixture"] }
 tokio = { workspace = true, features = ["test-util"] }
 zip.workspace = true
 tokio-tungstenite.workspace = true
-tar = "0.4"
-flate2 = "1"
 pacific-sync = { workspace = true, features = ["mock-server"] }

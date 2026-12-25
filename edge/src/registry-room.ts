@@ -1,4 +1,4 @@
-import { applyOp, validateKindFields, validateShape, type Op, type Row } from "./registry-core";
+import { applyOp, encodeHlc, maxClock, validateKindFields, validateShape, type FieldValue, type Op, type Row } from "./registry-core";
 import {
   NO_SCOPE,
   threadHost,
@@ -29,6 +29,7 @@ const RUNNER_FULL_TRIES = 3;
 const runnerSentKey = (device: string): string => `runnerSentAll:${device}`;
 const runnerReachKey = (device: string): string => `runnerReach:${device}`;
 const runnerEpochKey = (device: string): string => `runnerEpoch:${device}`;
+const runnerMovedKey = (device: string, chatId: string): string => `runnerMoved:${device}:${chatId}`;
 const MAX_DROPS_PER_CALL = 200;
 const REACH_CHANGED = 1012;
 
@@ -126,6 +127,9 @@ export class RegistryRoom implements DurableObject {
     this.sql.exec(
       "CREATE TABLE IF NOT EXISTS runner_rooms (device TEXT NOT NULL, room TEXT NOT NULL, PRIMARY KEY (device, room))"
     );
+    const rrCols = [...this.sql.exec("PRAGMA table_info(runner_rooms)")].map((r) => r.name as string);
+    if (!rrCols.includes("epoch")) this.sql.exec("ALTER TABLE runner_rooms ADD COLUMN epoch INTEGER");
+    if (!rrCols.includes("user_id")) this.sql.exec("ALTER TABLE runner_rooms ADD COLUMN user_id TEXT");
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
   }
 
@@ -270,15 +274,20 @@ export class RegistryRoom implements DurableObject {
 
   private admitRunner(device: string, ask: { chat: string } | { target: string }): { ok: boolean; epoch?: number } {
     if ("chat" in ask) {
+      if (this.getMeta(runnerMovedKey(device, ask.chat)) !== undefined) return { ok: false };
       const row = this.loadRow("chats", ask.chat);
       const host = threadHost(row);
       if (host === undefined) return { ok: false };
       const parent = parentOf(row);
-      if (host === device || (parent !== undefined && threadHost(this.loadRow("chats", parent)) === device)) return { ok: true };
+      if (host === device || (parent !== undefined && threadHost(this.loadRow("chats", parent)) === device)) {
+        const epoch = this.runnerEpoch(device);
+        return device.startsWith(CLOUD_DEVICE_PREFIX) || epoch > 0 ? { ok: true, epoch } : { ok: true };
+      }
       if (this.runnerReach(device) === "isolated") return { ok: false };
     } else {
-      if (this.delegatesTo(device, ask.target)) return { ok: true };
-      if (this.runnerReach(device) === "isolated" || !this.knownDevice(ask.target)) return { ok: false };
+      if (!this.delegatesTo(device, ask.target) && (this.runnerReach(device) === "isolated" || !this.knownDevice(ask.target))) {
+        return { ok: false };
+      }
     }
     const room = "chat" in ask ? `chat:${ask.chat}` : `device:${ask.target}`;
     this.sql.exec("INSERT OR IGNORE INTO runner_rooms (device, room) VALUES (?, ?)", device, room);
@@ -333,10 +342,58 @@ export class RegistryRoom implements DurableObject {
     if (!reply.ok) throw new Error(`room ${reply.status}`);
   }
 
+  private admitHandoffRunner(
+    device: string,
+    chatId: string,
+    method: "PUT" | "GET",
+    epoch: number | undefined
+  ): { ok: boolean; hostEpoch: number } {
+    if (this.getMeta(runnerMovedKey(device, chatId)) !== undefined) {
+      return { ok: false, hostEpoch: 0 };
+    }
+    const row = this.loadRow("chats", chatId);
+    const host = threadHost(row);
+    const currentEpoch =
+      typeof row?.fields.hostEpoch === "number" &&
+      Number.isSafeInteger(row.fields.hostEpoch) &&
+      row.fields.hostEpoch >= 0
+        ? row.fields.hostEpoch
+        : 0;
+    if (host !== device) return { ok: false, hostEpoch: currentEpoch };
+    if (method === "PUT") {
+      return { ok: epoch !== undefined && epoch === currentEpoch + 1, hostEpoch: currentEpoch };
+    }
+    return { ok: true, hostEpoch: currentEpoch };
+  }
+
+  private async retryPendingDrops(): Promise<void> {
+    const pending = [
+      ...this.sql.exec<{ device: string; room: string; epoch: number | null; user_id: string | null }>(
+        "SELECT device, room, epoch, user_id FROM runner_rooms WHERE epoch IS NOT NULL AND user_id IS NOT NULL LIMIT ?",
+        MAX_DROPS_PER_CALL
+      )
+    ];
+    if (pending.length === 0) return;
+    const results = await Promise.allSettled(
+      pending.map((row) =>
+        this.dropRunner(row.user_id!, row.room, { device: row.device, epoch: row.epoch! })
+      )
+    );
+    pending.forEach((row, i) => {
+      if (results[i]?.status === "fulfilled") {
+        this.sql.exec("DELETE FROM runner_rooms WHERE device = ? AND room = ?", row.device, row.room);
+      } else {
+        console.warn("registry: retry dropRunner failed", row.device, row.room, String((results[i] as PromiseRejectedResult).reason));
+      }
+    });
+  }
+
   private forgetRunner(device: string): void {
     for (const key of [runnerReachKey(device), runnerEpochKey(device), runnerSentKey(device)]) {
       this.sql.exec("DELETE FROM meta WHERE key = ?", key);
     }
+    const movedPrefix = `runnerMoved:${device}:`;
+    this.sql.exec("DELETE FROM meta WHERE key >= ? AND key < ?", movedPrefix, `${movedPrefix}\uffff`);
     this.sql.exec("DELETE FROM runner_rooms WHERE device = ?", device);
   }
 
@@ -490,6 +547,175 @@ export class RegistryRoom implements DurableObject {
       });
     }
 
+    if (url.pathname === "/move-host" && request.method === "POST") {
+      if (runner !== undefined) return json({ error: "forbidden" }, 403);
+      let body: Record<string, unknown>;
+      try {
+        body = (await request.json()) as Record<string, unknown>;
+      } catch {
+        return json({ error: "bad_request", message: "malformed body" }, 400);
+      }
+      const chatId = typeof body.chatId === "string" ? body.chatId : "";
+      const fromDeviceId = typeof body.fromDeviceId === "string" ? body.fromDeviceId : "";
+      const toDeviceId = typeof body.toDeviceId === "string" ? body.toDeviceId : "";
+      const expectedEpoch = body.expectedEpoch;
+      if (
+        !ID_RE.test(chatId) ||
+        !ID_RE.test(fromDeviceId) ||
+        !ID_RE.test(toDeviceId) ||
+        typeof expectedEpoch !== "number" ||
+        !Number.isSafeInteger(expectedEpoch) ||
+        expectedEpoch < 0
+      ) {
+        return json({ error: "bad_request", message: "Expected {chatId, fromDeviceId, toDeviceId, expectedEpoch}." }, 400);
+      }
+      const cwd = body.cwd;
+      const branch = body.branch;
+      const spaceId = body.spaceId;
+      const dormantCloudDeviceId = body.dormantCloudDeviceId;
+      if (cwd !== undefined && (typeof cwd !== "string" || cwd.length > 4096)) {
+        return json({ error: "bad_request", message: "Invalid cwd." }, 400);
+      }
+      if (branch !== undefined && branch !== null && (typeof branch !== "string" || branch.length > 255)) {
+        return json({ error: "bad_request", message: "Invalid branch." }, 400);
+      }
+      if (spaceId !== undefined && (typeof spaceId !== "string" || !ID_RE.test(spaceId))) {
+        return json({ error: "bad_request", message: "Invalid spaceId." }, 400);
+      }
+      if (
+        dormantCloudDeviceId !== undefined &&
+        dormantCloudDeviceId !== null &&
+        (typeof dormantCloudDeviceId !== "string" || !ID_RE.test(dormantCloudDeviceId))
+      ) {
+        return json({ error: "bad_request", message: "Invalid dormantCloudDeviceId." }, 400);
+      }
+      if (!this.knownDevice(toDeviceId) && !toDeviceId.startsWith(CLOUD_DEVICE_PREFIX)) {
+        return json({ error: "bad_request", message: "Unknown destination device." }, 400);
+      }
+
+      const existing = this.loadRow("chats", chatId);
+      if (!existing || existing.deleted) return json({ error: "not_found" }, 404);
+      const currentDeviceId = typeof existing.fields.deviceId === "string" ? existing.fields.deviceId : undefined;
+      const currentEpoch =
+        typeof existing.fields.hostEpoch === "number" &&
+        Number.isSafeInteger(existing.fields.hostEpoch) &&
+        existing.fields.hostEpoch >= 0
+          ? existing.fields.hostEpoch
+          : 0;
+      if (currentDeviceId !== fromDeviceId || currentEpoch !== expectedEpoch) {
+        return json(
+          { error: "host_epoch_conflict", currentDeviceId: currentDeviceId ?? null, currentEpoch },
+          409
+        );
+      }
+
+      const nextEpoch = currentEpoch + 1;
+      const prevMax = maxClock(existing);
+      const prevMs = prevMax ? Number(prevMax.slice(0, 13)) : 0;
+      const hlcMs = Math.max(Date.now(), Number.isFinite(prevMs) ? prevMs + 1 : 0);
+      const hlc = encodeHlc(hlcMs, 0, "edge-move");
+      const set: Record<string, FieldValue | null> = {
+        deviceId: toDeviceId,
+        hostEpoch: nextEpoch,
+        ...(cwd !== undefined ? { cwd } : {}),
+        ...(branch !== undefined ? { branch } : {}),
+        ...(spaceId !== undefined ? { spaceId } : {}),
+        ...(dormantCloudDeviceId !== undefined ? { dormantCloudDeviceId } : {})
+      };
+      const op: Op = { kind: "chats", id: chatId, op: "update", set, hlc };
+      const { row: updated } = applyOp(existing, op);
+      if (!updated) return json({ error: "not_found" }, 404);
+      const nextSeq = this.seq() + 1;
+      updated.seq = nextSeq;
+      this.saveRow(updated);
+      if (this.env.REGISTRY_ROOM_WRITE_THROUGH === "1") this.setMeta("seq", String(nextSeq));
+      this.markBackupDirty();
+
+      const childIds: string[] = [];
+      for (const raw of this.sql.exec<{ id: string; fields: string }>(
+        "SELECT id, fields FROM rows WHERE kind = 'chats' AND deleted = 0"
+      )) {
+        try {
+          const fields = JSON.parse(raw.fields) as Record<string, unknown>;
+          if (fields.parentChatId === chatId) childIds.push(raw.id);
+        } catch {
+        }
+      }
+
+      if (toDeviceId.startsWith(CLOUD_DEVICE_PREFIX)) {
+        this.sql.exec("DELETE FROM meta WHERE key = ?", runnerMovedKey(toDeviceId, chatId));
+        this.sql.exec("DELETE FROM runner_rooms WHERE device = ? AND room = ?", toDeviceId, `chat:${chatId}`);
+        for (const childId of childIds) {
+          this.sql.exec("DELETE FROM meta WHERE key = ?", runnerMovedKey(toDeviceId, childId));
+          this.sql.exec("DELETE FROM runner_rooms WHERE device = ? AND room = ?", toDeviceId, `chat:${childId}`);
+        }
+      }
+
+      let revokeEpoch: number | undefined;
+      const roomsToDrop: string[] = [];
+      if (fromDeviceId.startsWith(CLOUD_DEVICE_PREFIX) && toDeviceId !== fromDeviceId) {
+        revokeEpoch = this.runnerEpoch(fromDeviceId) + 1;
+        this.setMeta(runnerEpochKey(fromDeviceId), String(revokeEpoch));
+        this.setMeta(runnerMovedKey(fromDeviceId, chatId), String(revokeEpoch));
+        roomsToDrop.push(`chat:${chatId}`);
+        for (const childId of childIds) {
+          this.setMeta(runnerMovedKey(fromDeviceId, childId), String(revokeEpoch));
+          roomsToDrop.push(`chat:${childId}`);
+        }
+        for (const socket of this.ctx.getWebSockets()) {
+          if ((socket.deserializeAttachment() as SocketState | null)?.runner !== fromDeviceId) continue;
+          try {
+            socket.close(REACH_CHANGED, "chat moved to another host");
+          } catch {
+          }
+        }
+      }
+
+      const views = new Map<string, RunnerView>();
+      for (const socket of this.ctx.getWebSockets()) {
+        const socketState = socket.deserializeAttachment() as SocketState | null;
+        if (!socketState?.ready) continue;
+        const socketRunner = socketState.runner;
+        let view: RunnerView | undefined;
+        if (socketRunner !== undefined) {
+          view = views.get(socketRunner) ?? this.runnerView(socketRunner);
+          views.set(socketRunner, view);
+        }
+        send(socket, { t: "rows", seq: nextSeq, rows: this.visible([updated], socketRunner, view) });
+      }
+
+      if (revokeEpoch !== undefined) {
+        let failedAny = false;
+        const results = await Promise.allSettled(
+          roomsToDrop.map((room) => this.dropRunner(userId, room, { device: fromDeviceId, epoch: revokeEpoch! }))
+        );
+        roomsToDrop.forEach((room, i) => {
+          if (results[i]?.status === "rejected") {
+            failedAny = true;
+            this.sql.exec(
+              `INSERT INTO runner_rooms (device, room, epoch, user_id) VALUES (?, ?, ?, ?)
+               ON CONFLICT (device, room) DO UPDATE SET epoch = excluded.epoch, user_id = excluded.user_id`,
+              fromDeviceId,
+              room,
+              revokeEpoch!,
+              userId
+            );
+            console.warn("registry: dropping moved Cloud runner from room failed", room, fromDeviceId, String((results[i] as PromiseRejectedResult).reason));
+          }
+        });
+        if (failedAny) await this.scheduleAlarm();
+      }
+
+      return json({
+        ok: true,
+        chatId,
+        fromDeviceId,
+        toDeviceId,
+        hostEpoch: nextEpoch,
+        seq: nextSeq
+      });
+    }
+
     if (url.pathname === "/runner-reach" && request.method === "POST") {
       const body = (await request.json().catch(() => null)) as { device?: unknown; reach?: unknown } | null;
       const device = typeof body?.device === "string" ? body.device : "";
@@ -510,6 +736,18 @@ export class RegistryRoom implements DurableObject {
       const target = url.searchParams.get("target");
       if (!ID_RE.test(device) || (thread === null) === (target === null)) return json({ error: "bad_request" }, 400);
       return json(this.admitRunner(device, thread !== null ? { chat: thread } : { target: target! }));
+    }
+
+    if (url.pathname === "/handoff-admit" && request.method === "GET") {
+      const device = url.searchParams.get("device") ?? "";
+      const chat = url.searchParams.get("chat") ?? "";
+      const method = url.searchParams.get("method") ?? "";
+      const epochRaw = url.searchParams.get("epoch");
+      const epoch = epochRaw !== null && /^\d+$/.test(epochRaw) ? Number(epochRaw) : undefined;
+      if (!ID_RE.test(device) || !ID_RE.test(chat) || (method !== "PUT" && method !== "GET")) {
+        return json({ error: "bad_request" }, 400);
+      }
+      return json(this.admitHandoffRunner(device, chat, method, epoch));
     }
 
     if (url.pathname === "/push" && request.method === "POST") {
@@ -858,7 +1096,10 @@ export class RegistryRoom implements DurableObject {
   private async scheduleAlarm(): Promise<void> {
     const backup =
       this.getMeta("backupDirty") === "1" ? Number(this.getMeta("backupDue") ?? Date.now() + DAY_MS) : Infinity;
-    const next = Math.min(backup, this.flushAt ?? Infinity);
+    const hasPendingDrops =
+      ([...this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM runner_rooms WHERE epoch IS NOT NULL AND user_id IS NOT NULL")][0]?.n ?? 0) > 0;
+    const retryDropsAt = hasPendingDrops ? Date.now() + 30_000 : Infinity;
+    const next = Math.min(backup, this.flushAt ?? Infinity, retryDropsAt);
     if (!Number.isFinite(next)) return;
     const existing = await this.ctx.storage.getAlarm();
     if (existing !== null && existing <= next) return;
@@ -868,6 +1109,7 @@ export class RegistryRoom implements DurableObject {
 
   async alarm(): Promise<void> {
     if (isPurged(this.ctx.storage.sql)) return;
+    await this.retryPendingDrops();
     this.flushBookkeeping();
     const due = Number(this.getMeta("backupDue") ?? "0");
     if (this.getMeta("backupDirty") === "1" && due <= Date.now()) await this.backup();

@@ -539,10 +539,15 @@ impl RowBuilder {
                             let text = format!("Forked from {source_title}");
                             rows.push(Placed { core: Arc::new(chip_row(ctx, &entry.id, id, "arrow.triangle.branch", ColorRole::TextTertiary, &text, WhiteSpace::Normal)), gap });
                         }
-                        MessagePart::Switch { id, from, to, from_harness, to_harness } => {
+                        MessagePart::Switch { id, from, to, from_harness, to_harness, switch_kind, handoff } => {
                             let gap = gap_for(&rows, false);
+                            let core = if switch_kind.as_deref() == Some("machine") {
+                                machine_switch_row(ctx, &entry.id, id, to, handoff.as_ref())
+                            } else {
+                                switch_row(ctx, &entry.id, id, (from, from_harness.as_deref()), (to, to_harness.as_deref()))
+                            };
                             rows.push(Placed {
-                                core: Arc::new(switch_row(ctx, &entry.id, id, (from, from_harness.as_deref()), (to, to_harness.as_deref()))),
+                                core: Arc::new(core),
                                 gap,
                             });
                         }
@@ -1023,6 +1028,39 @@ fn thread_caption_with(
     }
 }
 
+fn machine_switch_copy(to: &str, handoff: Option<&pacific_doc::HostHandoffMeta>) -> String {
+    let dest = if to.trim().is_empty() { "device" } else { to.trim() };
+    let mut parts = vec![format!("Moved to {dest}")];
+    if let Some(h) = handoff {
+        if let Some(branch) = h.branch.as_deref().filter(|b| !b.is_empty()) {
+            parts.push(format!("branch {branch}"));
+        }
+        if h.unpushed_commits > 0 {
+            let n = h.unpushed_commits;
+            parts.push(format!("{n} unpushed {}", if n == 1 { "commit" } else { "commits" }));
+        }
+        if h.changed_files > 0 {
+            let n = h.changed_files;
+            parts.push(format!("{n} modified {}", if n == 1 { "file" } else { "files" }));
+        }
+        if !h.skipped_files.is_empty() {
+            let n = h.skipped_files.len();
+            parts.push(format!("{n} skipped (>5 MiB)"));
+        }
+    }
+    parts.join(" · ")
+}
+
+fn machine_switch_row(ctx: &mut Ctx, entry_id: &str, part_id: &str, to: &str, handoff: Option<&pacific_doc::HostHandoffMeta>) -> RowCore {
+    let text = machine_switch_copy(to, handoff);
+    let icon = if handoff.is_some_and(|h| h.to_device_id.starts_with(pacific_proto::CLOUD_DEVICE_PREFIX)) {
+        "cloud"
+    } else {
+        "laptopcomputer"
+    };
+    chip_row(ctx, entry_id, part_id, icon, ColorRole::TextSecondary, &text, WhiteSpace::Normal)
+}
+
 fn switch_row(ctx: &mut Ctx, entry_id: &str, part_id: &str, from: (&str, Option<&str>), to: (&str, Option<&str>)) -> RowCore {
     let (size, lh) = TYPE.small;
     let style = ctx.typo.style(Family::Sans, Weight::Medium, false, size);
@@ -1373,5 +1411,31 @@ pub(crate) fn content_heap_bytes(content: &Content) -> usize {
         Content::Notice(n) => n.text.p.heap_bytes(),
         Content::Image { reference } => reference.len(),
         Content::Working { .. } | Content::Visual(_) => 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn machine_switch_copy_includes_handoff_details() {
+        let handoff = pacific_doc::HostHandoffMeta {
+            from_device_id: "cloud-1".into(),
+            to_device_id: "mac-1".into(),
+            host_epoch: 2,
+            branch: Some("feat/x".into()),
+            cwd: Some("/Users/dev/repo".into()),
+            unpushed_commits: 2,
+            changed_files: 3,
+            skipped_files: vec!["large.bin".into()],
+            native_session_transferred: true,
+        };
+        assert_eq!(
+            machine_switch_copy("This Mac", Some(&handoff)),
+            "Moved to This Mac · branch feat/x · 2 unpushed commits · 3 modified files · 1 skipped (>5 MiB)"
+        );
+        assert_eq!(machine_switch_copy("Cloud", None), "Moved to Cloud");
+        assert_eq!(machine_switch_copy("", None), "Moved to device");
     }
 }

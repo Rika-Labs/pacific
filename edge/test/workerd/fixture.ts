@@ -11,10 +11,13 @@ import {
   handleCloudRoute,
   handleRunnerPublicRoute
 } from "../../src/cloud/routes";
+import { handleBoatWebhookRoute } from "../../src/cloud/webhooks";
+import { handleHandoffRoute } from "../../src/cloud/handoff";
+import { CLOUD_DEVICE_PREFIX } from "../../src/cloud/policy";
 import type { Env } from "../../src/env";
 import { dialDeviceRoom } from "../../src/device-link";
 import { deviceParam, forward, isRegistryRowsSafeToRetry } from "../../src/forward";
-import { runnerThreadGate, runnerDeviceGate } from "../../src/runner-access";
+import { invalidateRunnerChatCache, runnerThreadGate, runnerDeviceGate } from "../../src/runner-access";
 import type { RunnerDrop } from "../../src/runner-revocation";
 import { previewRoute } from "../../src/preview-route";
 import { releaseRoute } from "../../src/releases";
@@ -33,6 +36,7 @@ export { PreviewRoom } from "../../src/preview-room";
 export { RegistryRoom } from "../../src/registry-room";
 export { CloudAccount } from "../../src/cloud/cloud-account";
 export { CloudIndex } from "../../src/cloud/cloud-index";
+export { ProjectBakery, SnapshotBuildWorkflow } from "../../src/cloud/project-bakery";
 export { UserDirectory } from "../../src/user-directory";
 export { PrReviewer } from "../../src/pr-reviewer-do";
 export { DeleteWorkflow, ProvisionWorkflow, SleepWorkflow, WakeWorkflow } from "../../src/cloud/workflows";
@@ -348,6 +352,14 @@ export class VaultStub extends WorkerEntrypoint {
       }
     };
   }
+  githubCloneToken(caller: Caller, repo: string) {
+    return this.answer("githubCloneToken", [caller, repo], {
+      provider: "github",
+      accessToken: "ghs_vault_ro_clone_tok",
+      expiresAt: Date.now() + 3600_000,
+      generation: 1
+    });
+  }
   calls() { return vaultCalls; }
 }
 
@@ -375,6 +387,8 @@ const routeFixture = async (request: Request, env: Env, ctx: ExecutionContext, u
     if (admin) return admin;
     const billing = await handleBillingPublicRoute(request, env, url);
     if (billing) return billing;
+    const boatWebhook = await handleBoatWebhookRoute(request, env, url);
+    if (boatWebhook) return boatWebhook;
     const runner = await handleRunnerPublicRoute(request, env, url);
     if (runner) return runner;
     const users = await handleUserDirectoryRoute(request, env, url);
@@ -393,6 +407,8 @@ const routeFixture = async (request: Request, env: Env, ctx: ExecutionContext, u
     if (pluginKeys) return pluginKeys;
     const cloud = await handleCloudRoute(request, env, auth, url);
     if (cloud) return cloud;
+    const handoff = await handleHandoffRoute(request, env, auth, url);
+    if (handoff) return handoff;
     const vault = await handleVaultRoute(request, env, auth, url);
     if (vault) return vault;
     const preview = previewRoute(request, env, auth);
@@ -421,6 +437,23 @@ const routeFixture = async (request: Request, env: Env, ctx: ExecutionContext, u
     if (parts[0] === "registry" && parts[1] === auth.orgId) {
       const room = `reg1/${parts[1]}/${auth.userId}`;
       if (parts[2] === "ws") return forward(env.REGISTRY_ROOMS, room, request, auth, "/ws", `?${deviceParam(url).replace(/^&/, "")}`);
+      if (parts[2] === "move-host" && request.method === "POST") {
+        const res = await forward(env.REGISTRY_ROOMS, room, request, auth, "/move-host", url.search);
+        if (res.ok) {
+          const moved = (await res.clone().json().catch(() => null)) as
+            | { chatId?: unknown; fromDeviceId?: unknown; toDeviceId?: unknown }
+            | null;
+          if (
+            typeof moved?.chatId === "string" &&
+            typeof moved.fromDeviceId === "string" &&
+            moved.fromDeviceId.startsWith(CLOUD_DEVICE_PREFIX) &&
+            moved.fromDeviceId !== moved.toDeviceId
+          ) {
+            invalidateRunnerChatCache(parts[1]!, auth.userId, moved.fromDeviceId, moved.chatId);
+          }
+        }
+        return res;
+      }
       if (parts[2] === "rows" || parts[2] === "push" || parts[2] === "stats") {
         return forward(
           env.REGISTRY_ROOMS,
@@ -444,7 +477,14 @@ const routeFixture = async (request: Request, env: Env, ctx: ExecutionContext, u
       if (admission.refused) return admission.refused;
       if (admission.epoch !== undefined && auth.deviceId) threadRunner = { device: auth.deviceId, epoch: admission.epoch };
     }
-    const thread = threadRoute(request, env, auth.userId, undefined, threadRunner);
+    const thread = threadRoute(
+      request,
+      env,
+      auth.userId,
+      undefined,
+      threadRunner,
+      auth.kind === "runner" ? auth.deviceId : undefined
+    );
     if (thread) return thread;
     if (parts[0] === "blob" && parts.length === 4 && parts[2] === "attachments" && id.test(parts[1]) && id.test(parts[3])) {
       return handleAttachmentBlob(request, env, auth, parts[1], parts[3]);

@@ -332,6 +332,10 @@ pub struct Thread {
     pub child_kind: Option<ChildKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sleep: Option<ThreadSleep>,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub host_epoch: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dormant_cloud_device_id: Option<String>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -370,6 +374,10 @@ pub struct Thread {
 
 fn is_zero_u8(value: &u8) -> bool {
     *value == 0
+}
+
+fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

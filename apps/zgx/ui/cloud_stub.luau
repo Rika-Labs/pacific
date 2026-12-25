@@ -41,10 +41,10 @@ local function answer(value: any): any
 end
 
 local MACHINES: { cloud.Machine } = {
-	{ id = "small", name = "Small", vcpu = 1, memory_gb = 2, disk_gb = 20, rate = 0.5 },
-	{ id = "default", name = "Standard", vcpu = 2, memory_gb = 4, disk_gb = 50, rate = 1 },
-	{ id = "large", name = "Large", vcpu = 4, memory_gb = 16, disk_gb = 111, rate = 2 },
-	{ id = "xlarge", name = "Extra large", vcpu = 8, memory_gb = 32, disk_gb = 400, rate = 5.56 },
+	{ id = "small", name = "Small", vcpu = 2, memory_gb = 4, disk_gb = 51.2, rate = 0.5 },
+	{ id = "default", name = "Standard", vcpu = 4, memory_gb = 8, disk_gb = 51.2, rate = 1 },
+	{ id = "large", name = "Large", vcpu = 8, memory_gb = 16, disk_gb = 111.8, rate = 2 },
+	{ id = "xlarge", name = "Extra large", vcpu = 16, memory_gb = 32, disk_gb = 251, rate = 5.56 },
 }
 local old_edge = ui.state("cloud_stub_old_edge", false)
 local chosen_machine = ui.state("cloud_stub_machine", "default")
@@ -216,6 +216,56 @@ c.branches = function(repo: string, default: string?): any
 		{ name = default or "main", current = true },
 		{ name = "release/3.0", current = false },
 	}
+end
+c.ask_move_chat = function(args: any): any
+	log(`cloud.move_chat:{args.chat}:{args.target}:{tostring(args.stop_active_turn == true)}`)
+	return answer {
+		chat_id = args.chat,
+		from_device_id = "cloud-s2",
+		to_device_id = args.target,
+		host_epoch = 2,
+		branch = "feat/x",
+		unpushed_commits = 2,
+		changed_files = 3,
+		skipped_files = {},
+		created_worktree = false,
+		native_session_transferred = false,
+	}
+end
+c.ask_keep_awake = function(chat: string, hours: number): any
+	log(`cloud.keep_awake:{chat}:{hours}`)
+	local s = table.clone(session_now:peek() or {})
+	s.keep_awake_until = if hours > 0 then os.time() + hours * 3600 else nil
+	session_now:set(s)
+	return answer(s)
+end
+c.ask_run_setup_again = function(chat: string): any
+	log(`cloud.run_setup_again:{chat}`)
+	return answer {
+		ok = true,
+		outcome = "succeeded",
+		exit_code = 0,
+		timed_out = false,
+		log_path = "~/.pacific/logs/setup.log",
+		duration_ms = 1200,
+	}
+end
+c.ask_read_hook_log = function(chat: string, hook: string): any
+	log(`cloud.read_hook_log:{chat}:{hook}`)
+	return answer { hook = hook, path = `~/.pacific/logs/{hook}.log`, content = `[{hook}] ok\n`, exists = true }
+end
+c.ask_snapshots = function(): any
+	log("cloud.snapshots")
+	return answer {
+		available = true,
+		snapshots = {
+			{ repo = "acme/atlas", base_branch = "main", snapshot_name = "pproj-1", baked_sha = "abcdef123456", status = "ready", built_at = os.time() - 600 },
+		},
+	}
+end
+c.ask_rebuild_snapshot = function(args: any): any
+	log(`cloud.rebuild_snapshot:{args.repo}:{args.base_branch}`)
+	return answer { repo = args.repo, base_branch = args.base_branch, snapshot_name = "pproj-1", status = "building" }
 end
 
 local plans: { billing.Plan } = {
@@ -532,14 +582,15 @@ local CASES: { [string]: () -> any } = {
 	blocked = function() return session_of { wake_blocked = { reason = "disk_too_small", needed = 150 } } end,
 	blocked_none = function() return session_of { wake_blocked = { reason = "disk_too_small", needed = 900 } } end,
 	disk_ok = function() return session_of { state = "ready", disk = { used = 30, capacity = 50, level = "ok" } } end,
-	disk_warn = function() return session_of { state = "ready", disk = { used = 41.5, capacity = 50, level = "warn" } } end,
-	disk_critical = function() return session_of { state = "ready", disk = { used = 48, capacity = 50, level = "critical" } } end,
-	disk_critical_asleep = function() return session_of { disk = { used = 48, capacity = 50, level = "critical" } } end,
-	disk_warn_xlarge = function() return session_of { state = "ready", machine = "xlarge", disk = { used = 340, capacity = 400, level = "warn" } } end,
+	disk_warn = function() return session_of { state = "ready", disk = { used = 42.6, capacity = 51.2, level = "warn" } } end,
+	disk_critical = function() return session_of { state = "ready", disk = { used = 49.2, capacity = 51.2, level = "critical" } } end,
+	disk_critical_asleep = function() return session_of { disk = { used = 49.2, capacity = 51.2, level = "critical" } } end,
+	disk_warn_xlarge = function() return session_of { state = "ready", machine = "xlarge", disk = { used = 215, capacity = 251, level = "warn" } } end,
 	expiring = function() return session_of { expires = os.time() + 3 * 86400 } end,
 	expires_later = function() return session_of { expires = os.time() + 30 * 86400 } end,
 	expires_today = function() return session_of { expires = os.time() + 3600 } end,
 	expired = function() return session_of { state = "data_expired" } end,
+	deleting = function() return session_of { state = "deleting" } end,
 	gone = function() return nil end,
 }
 for name, make in CASES do

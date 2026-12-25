@@ -31,6 +31,12 @@ local function stage_words(stage: string?): string?
 		return say("stage_clone", "cloning the repository")
 	elseif stage == "branch" then
 		return say("stage_branch", "checking out the branch")
+	elseif stage == "setup" then
+		return say("stage_setup", "running .agents/setup")
+	elseif stage == "resume" then
+		return say("stage_resume", "running .agents/resume")
+	elseif stage == "handoff" then
+		return say("stage_handoff", "moving workspace")
 	elseif stage and string.find(stage, " ", 1, true) then
 		return stage
 	end

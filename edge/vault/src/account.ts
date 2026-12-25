@@ -829,6 +829,25 @@ export class VaultAccount extends DurableObject<Env> {
     return session ? this.sessionGrant(session, repo, allowed) : this.firstGithubGrant(deviceId, repo, allowed);
   }
 
+  githubCloneToken(userId: string, repo: string): Promise<VaultResult<Grant>> {
+    const owner = this.claim(userId, "github");
+    if (owner) return Promise.resolve(owner);
+    return this.guard(async () => {
+      const rows = this.rankedLogins();
+      if (rows.length === 0) return fail("not_found", "no github credential");
+      let flaky: VaultFailure | undefined;
+      for (const row of rows) {
+        const probe = await this.probeRepo(row, repo, () => undefined);
+        if (probe.kind === "reach") {
+          return this.mintRepoGrant({ ...probe, push: false }, repo);
+        }
+        if (probe.kind === "flaky") flaky ??= probe.failure;
+      }
+      if (flaky) return flaky;
+      return fail("not_found", `No connected GitHub account can read ${repo}.`);
+    });
+  }
+
   private async sessionGrant(
     session: GithubSessionRow,
     repo: string,

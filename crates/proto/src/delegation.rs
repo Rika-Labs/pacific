@@ -1442,6 +1442,7 @@ pub fn current_tool_name(tool: &str) -> &str {
         "read_chat" => "read_thread",
         "interrupt_chat" => "interrupt_thread",
         "archive_chat" => "archive_thread",
+        "move_chat" => "move_thread",
         tool => tool,
     }
 }

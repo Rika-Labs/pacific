@@ -2070,6 +2070,8 @@ fn make_chat(
         parent_thread_id: parent_chat_id,
         child_kind: None,
         sleep: None,
+        host_epoch: 0,
+        dormant_cloud_device_id: None,
         role: None,
         goal: None,
         coordinator_id: None,

@@ -34,7 +34,56 @@ export type Session = {
 	wake_blocked: { reason: string?, needed: number? }?,
 	expires: number?,
 	restored: number?,
+	detached: boolean?,
+	keep_awake_until: number?,
+	warm_until: number?,
+	disk_hydrating: boolean?,
+	health_code: string?,
+	snapshot_name: string?,
+	snapshot_sha: string?,
 }
+export type Snapshot = {
+	repo: string,
+	base_branch: string,
+	snapshot_name: string,
+	baked_sha: string?,
+	setup_hash: string?,
+	base_template: string?,
+	status: string,
+	built_at: number?,
+	last_used_at: number?,
+	last_error: string?,
+	build_log_tail: string?,
+}
+export type MoveResult = {
+	chat_id: string,
+	from_device_id: string,
+	to_device_id: string,
+	host_epoch: number,
+	cwd: string?,
+	branch: string?,
+	unpushed_commits: number,
+	changed_files: number,
+	skipped_files: { string },
+	created_worktree: boolean,
+	native_session_transferred: boolean,
+}
+export type MovingState = {
+	target: string,
+	busy: boolean?,
+	failure: string?,
+	skipped_files: { string }?,
+	created_worktree: boolean?,
+}
+export type SetupRun = {
+	ok: boolean?,
+	outcome: string?,
+	exit_code: number?,
+	timed_out: boolean?,
+	log_path: string?,
+	duration_ms: number?,
+}
+export type HookLog = { hook: string, path: string, content: string, exists: boolean }
 export type Repo = {
 	name: string,
 	private: boolean,
@@ -77,6 +126,11 @@ end
 
 M.sessions = ui.state("account_cloud_sessions", {} :: { Session })
 M.wakes = ui.state("account_cloud_wakes", {} :: { [string]: { busy: boolean?, failure: string? } })
+M.snapshots = ui.state("account_cloud_snapshots", {} :: { Snapshot })
+M.snapshots_available = ui.state("account_cloud_snapshots_available", false)
+M.snapshots_loading = ui.state("account_cloud_snapshots_loading", false)
+M.snapshots_failure = ui.state("account_cloud_snapshots_failure", nil :: string?)
+M.moving_chat = ui.state("account_cloud_moving_chat", {} :: { [string]: MovingState })
 do
 	local was = M.wakes:peek()
 	if next(was) ~= nil then
@@ -184,6 +238,24 @@ end
 function M.ask_set_session_reach(thread: string, reach: string): any
 	return ui.call("cloud.set_session_reach", { thread = thread, reach = reach })
 end
+function M.ask_move_chat(args: { [string]: any }): any
+	return ui.call("cloud.move_chat", args)
+end
+function M.ask_keep_awake(chat: string, hours: number): any
+	return ui.call("cloud.keep_awake", { chat = chat, hours = hours })
+end
+function M.ask_run_setup_again(chat: string): any
+	return ui.call("cloud.run_setup_again", { chat = chat })
+end
+function M.ask_read_hook_log(chat: string, hook: string): any
+	return ui.call("cloud.read_hook_log", { chat = chat, hook = hook })
+end
+function M.ask_snapshots(): any
+	return ui.call("cloud.snapshots", nil)
+end
+function M.ask_rebuild_snapshot(args: { [string]: any }): any
+	return ui.call("cloud.rebuild_snapshot", args)
+end
 
 function M.reach(): string?
 	local s = M.now:get().status
@@ -247,7 +319,12 @@ local read_at = -READ_GAP_MS
 local SETTLING = { provisioning = true, starting = true, stopping = true, deleting = true }
 local SETTLING_EVERY, RESTING_EVERY = 3000, 60000
 local function holds(s: Session): boolean
-	return SETTLING[s.state] == true or s.stage == "updating" or s.stage == "slow"
+	return SETTLING[s.state] == true
+		or s.stage == "updating"
+		or s.stage == "slow"
+		or s.stage == "setup"
+		or s.stage == "resume"
+		or s.stage == "handoff"
 end
 
 local WATCH = 60
@@ -486,10 +563,167 @@ function M.device(): string?
 	return if M.on() and s then s.device else nil
 end
 
+local SNAP_GAP_MS = 10000
+local snap_reading = false
+local snap_read_at = -SNAP_GAP_MS
+
+function M.load_snapshots(force: boolean?)
+	if snap_reading or (not force and ui.now() - snap_read_at < SNAP_GAP_MS) then
+		return
+	end
+	snap_reading, snap_read_at = true, ui.now()
+	M.snapshots_loading:set(true)
+	M.ask_snapshots():after(function(reply: any)
+		snap_reading = false
+		M.snapshots_loading:set(false)
+		M.snapshots_failure:set(nil)
+		local available = reply ~= nil and reply.available == true
+		M.snapshots_available:set(available)
+		local list = (reply and reply.snapshots) or {}
+		if not same(M.snapshots:peek(), list) then
+			M.snapshots:set(list)
+		end
+	end, function(e: any)
+		snap_reading = false
+		M.snapshots_loading:set(false)
+		M.snapshots_failure:set(word_of(e))
+	end)
+end
+
+function M.snapshot_for(repo: string?, branch: string?): Snapshot?
+	if not repo then
+		return nil
+	end
+	local want_repo = string.lower(repo)
+	local fallback: Snapshot? = nil
+	for _, s in M.snapshots:get() do
+		if string.lower(s.repo) == want_repo then
+			if not branch or s.base_branch == branch then
+				return s
+			end
+			fallback = fallback or s
+		end
+	end
+	return fallback
+end
+
+function M.rebuild_snapshot(repo: string, base_branch: string, force: boolean?)
+	M.ask_rebuild_snapshot({ repo = repo, base_branch = base_branch, force = if force == nil then true else force }):after(function(snap: any)
+		if snap and snap.repo then
+			local list = table.clone(M.snapshots:peek())
+			local replaced = false
+			for i, existing in list do
+				if string.lower(existing.repo) == string.lower(snap.repo) and existing.base_branch == snap.base_branch then
+					list[i] = snap
+					replaced = true
+					break
+				end
+			end
+			if not replaced then
+				table.insert(list, snap)
+			end
+			M.snapshots:set(list)
+		end
+		M.load_snapshots(true)
+	end, function(e: any)
+		toast.show {
+			title = locale.s("settings.cloud.snapshots.rebuild_failed"),
+			body = if word_of(e) ~= "failed" then word_of(e) else nil,
+			tone = "danger",
+		}
+		M.load_snapshots(true)
+	end)
+end
+
+function M.moving_state(chat: string?): MovingState?
+	return if chat then M.moving_chat:get()[chat] else nil
+end
+
+function M.clear_move_state(chat: string)
+	if M.moving_chat:peek()[chat] then
+		M.moving_chat:set_key(chat, nil :: any)
+	end
+end
+
+function M.move_chat(chat: string, target: string, opts: { target_cwd: string?, target_space_id: string?, stop_active_turn: boolean?, machine: string?, reach: string? }?)
+	local current = M.moving_chat:peek()[chat]
+	if current and current.busy then
+		return
+	end
+	local o = opts or {}
+	M.moving_chat:set_key(chat, { target = target, busy = true })
+	M.ask_move_chat({
+		chat = chat,
+		target = target,
+		target_cwd = o.target_cwd,
+		target_space_id = o.target_space_id,
+		stop_active_turn = o.stop_active_turn == true,
+		machine = o.machine,
+		reach = o.reach,
+	}):after(function(res: any)
+		local skipped = if res and type(res.skipped_files) == "table" and #res.skipped_files > 0 then res.skipped_files else nil
+		if skipped then
+			M.moving_chat:set_key(chat, {
+				target = target,
+				busy = false,
+				skipped_files = skipped,
+				created_worktree = res.created_worktree == true,
+			})
+			toast.show {
+				title = locale.s("thread.cloud_machine.moved_skipped_notice", {
+					n = #skipped,
+					files = table.concat(skipped, ", "),
+				}),
+				tone = "warning",
+			}
+		else
+			M.moving_chat:set_key(chat, nil :: any)
+		end
+		M.load_sessions(true)
+	end, function(e: any)
+		local msg = word_of(e)
+		M.moving_chat:set_key(chat, { target = target, busy = false, failure = msg })
+		toast.show {
+			title = locale.s("thread.cloud_machine.move_failed"),
+			body = if msg ~= "failed" then msg else nil,
+			tone = "danger",
+		}
+		M.load_sessions(true)
+	end)
+end
+
+function M.keep_awake(chat: string, hours: number?)
+	local h = hours or 4
+	M.ask_keep_awake(chat, h):after(function(answer: any)
+		if answer then
+			take_session(answer)
+		end
+		M.load_sessions(true)
+	end, function(e: any)
+		toast.show {
+			title = locale.s("thread.cloud_machine.keep_awake_failed"),
+			body = if word_of(e) ~= "failed" then word_of(e) else nil,
+			tone = "danger",
+		}
+	end)
+end
+
+function M.run_setup_again(chat: string): any
+	return M.ask_run_setup_again(chat)
+end
+
+function M.read_hook_log(chat: string, hook: string): any
+	return M.ask_read_hook_log(chat, hook)
+end
+
 function M.forget()
 	M.now:set { phase = "unknown", repos_loading = false }
 	M.sessions:set({})
 	M.wakes:set({})
+	M.snapshots:set({})
+	M.snapshots_available:set(false)
+	M.snapshots_failure:set(nil)
+	M.moving_chat:set({})
 end
 
 return M

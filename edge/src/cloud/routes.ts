@@ -12,7 +12,7 @@ import { json, jsonError, readJsonBody } from "../http";
 import { isRunnerReach } from "../registry-runner";
 import type { CloudResult, RepoInput } from "./cloud-account";
 import type { SandboxMachine } from "./sandbox-provider";
-import { isEdgeOrigin } from "./install-script";
+import { isEdgeOrigin, isSnapshotRepoUrl, validateSnapshotRepo } from "./install-script";
 import { DAY_MS, dayKey, isDayKey } from "./metering";
 import {
   MAX_PUBLISH_BODY,
@@ -26,7 +26,7 @@ import {
 } from "./models";
 
 const MAX_USAGE_DAYS = 366;
-import { CLOUD_DEVICE_PREFIX, MACHINES, cloudAccountName, machineName, parseMachine } from "./policy";
+import { CLOUD_DEVICE_PREFIX, MACHINES, cloudAccountName, machineName, parseMachine, projectBakeryName } from "./policy";
 import { MAX_PACKS, billingAvailable, parseEvent, planById, verifySignature, type StripeEnv } from "./stripe";
 import { sandboxProvider, type ProviderEnv } from "./providers";
 import { parseEngineTiming, parseWakeStage } from "./wake";
@@ -40,10 +40,12 @@ const MAX_COUNT = 100_000;
 type CloudEnv = Pick<
   Env,
   | "CLOUD_ACCOUNTS"
+  | "PROJECT_BAKERY"
   | "CLOUD_PROVISION"
   | "CLOUD_WAKE"
   | "CLOUD_SLEEP"
   | "CLOUD_DELETE"
+  | "CLOUD_SNAPSHOT_BUILD"
   | "RUNNER_JWT_PRIVATE_KEY"
   | "AUTH_MODE"
   | "CLOUD_EDGE_URL"
@@ -81,6 +83,9 @@ const reply = <T>(result: CloudResult<T>): Response =>
 
 const accountStub = (ns: NonNullable<Env["CLOUD_ACCOUNTS"]>, orgId: string, userId: string) =>
   ns.get(ns.idFromName(cloudAccountName(orgId, userId)));
+
+const bakeryStub = (ns: Env["PROJECT_BAKERY"], orgId: string, userId: string) =>
+  ns ? ns.get(ns.idFromName(projectBakeryName(orgId, userId))) : undefined;
 
 export const cloudAvailable = (env: CloudEnv): boolean =>
   Boolean(
@@ -486,6 +491,88 @@ export const handleCloudRoute = async (
     return rpc(() => stub.setDefaultReach(caller, reach));
   }
 
+  if (rest[0] === "snapshots") {
+    const bakery = bakeryStub(env.PROJECT_BAKERY, orgId, auth.userId);
+    if (!bakery) return jsonError(503, "unavailable", "Project snapshots are not configured on this server.");
+    if (rest.length === 1 && request.method === "GET") {
+      if (auth.kind === "runner") return jsonError(403, "forbidden", "Runner tokens cannot list snapshots.");
+      return json({ snapshots: await bakery.list() });
+    }
+    if (rest.length === 2 && (rest[1] === "rebuild" || rest[1] === "notify") && request.method === "POST") {
+      const force = rest[1] === "rebuild";
+      if (force && auth.kind === "runner") return jsonError(403, "forbidden", "Runner tokens cannot force rebuild snapshots.");
+      const body = await readJsonBody(request, MAX_RUNNER_BODY);
+      if (!isObject(body)) return jsonError(400, "bad_request", "Body must be a JSON object.");
+      const repoObj = isObject(body.repo) ? body.repo : undefined;
+      const bodyRepoFullName =
+        typeof repoObj?.fullName === "string" ? repoObj.fullName : typeof body.repo === "string" ? body.repo : undefined;
+
+      if (auth.kind === "runner") {
+        if (!auth.deviceId) return jsonError(403, "forbidden", "Runner deviceId required.");
+        const sessionInfo = await stub.sessionForRunnerDevice({
+          orgId,
+          userId: auth.userId,
+          deviceId: auth.deviceId
+        });
+        if (!sessionInfo) {
+          return jsonError(403, "forbidden", "Unknown or inactive runner session.");
+        }
+        if (bodyRepoFullName && bodyRepoFullName !== sessionInfo.repoFullName) {
+          return jsonError(403, "forbidden", "Runner may only notify snapshots for its own repository.");
+        }
+        const repoError = validateSnapshotRepo(sessionInfo.repoFullName, sessionInfo.cloneUrl);
+        if (repoError) {
+          return jsonError(400, "bad_request", repoError);
+        }
+        // Never trust cloneUrl, cloneToken, or machine from a runner token.
+        return rpc(() =>
+          bakery.requestBuild({
+            orgId,
+            userId: auth.userId,
+            repoFullName: sessionInfo.repoFullName,
+            cloneUrl: sessionInfo.cloneUrl,
+            baseBranch: sessionInfo.baseBranch,
+            force: false
+          })
+        );
+      }
+
+      const repoFullName = bodyRepoFullName;
+      const rawCloneUrl = typeof repoObj?.cloneUrl === "string" && repoObj.cloneUrl.trim().length > 0 ? repoObj.cloneUrl.trim() : undefined;
+      const cloneUrl = rawCloneUrl ?? (repoFullName ? `https://github.com/${repoFullName}.git` : undefined);
+      const baseBranch =
+        typeof body.branch === "string"
+          ? body.branch
+          : typeof repoObj?.defaultBranch === "string"
+            ? repoObj.defaultBranch
+            : "main";
+      if (!repoFullName || !cloneUrl) {
+        return jsonError(400, "bad_request", "Expected {repo: {fullName, cloneUrl?, defaultBranch?}, branch?}.");
+      }
+      const repoError = validateSnapshotRepo(repoFullName, cloneUrl);
+      if (repoError) {
+        return jsonError(400, "bad_request", repoError);
+      }
+      if (!isSnapshotRepoUrl(cloneUrl)) {
+        return jsonError(400, "bad_request", "Snapshot cloneUrl must be https://github.com/<owner>/<repo>(.git)?.");
+      }
+      const picked = machineOfBody(body);
+      if (picked === "bad") return jsonError(400, "bad_request", BAD_MACHINE);
+      return rpc(() =>
+        bakery.requestBuild({
+          orgId,
+          userId: auth.userId,
+          repoFullName,
+          cloneUrl,
+          baseBranch,
+          force,
+          ...(picked.machine ? { machine: picked.machine } : {})
+        })
+      );
+    }
+    return jsonError(404, "not_found", "Not found.");
+  }
+
   if (rest[0] === "sessions") {
     const sessionRpc = <T>(run: () => Promise<CloudResult<T>>) =>
       rpc(async () => {
@@ -499,7 +586,7 @@ export const handleCloudRoute = async (
       const body = await readJsonBody(request, MAX_RUNNER_BODY);
       if (!isObject(body)) return jsonError(400, "bad_request", "Body must be a JSON object.");
       if (auth.kind === "runner") {
-        const { chatId: threadId, parentChatId: parentThreadId, branch, config, childKind } = body;
+        const { chatId: threadId, parentChatId: parentThreadId, branch, config, childKind, placement, forkFromParent } = body;
         if (parentThreadId === undefined) {
           return jsonError(403, "forbidden", "A Cloud machine starts sessions only for the thread it hosts.");
         }
@@ -507,12 +594,41 @@ export const handleCloudRoute = async (
         if (typeof parentThreadId !== "string" || !ID_RE.test(parentThreadId)) return jsonError(400, "bad_request", "Bad parentChatId.");
         if (branch !== undefined && (typeof branch !== "string" || branch.length > 255)) return jsonError(400, "bad_request", "Bad branch.");
         if (config !== undefined && !isChildConfig(config)) {
-          return jsonError(400, "bad_request", "Expected config {harness: codex | claude-code, …}.");
+          return jsonError(400, "bad_request", "Expected config with a supported Cloud harness.");
         }
         if (childKind !== undefined && !isChildKind(childKind)) {
           return jsonError(400, "bad_request", "Expected childKind 'side' or 'subagent'.");
         }
-        return sessionRpc(() => stub.createChildSession(caller, threadId, parentThreadId, edgeUrl, branch, config, childKind));
+        if (placement !== undefined && !isPlacement(placement)) {
+          return jsonError(400, "bad_request", "Expected placement 'shared' or 'fresh'.");
+        }
+        if (forkFromParent !== undefined && typeof forkFromParent !== "boolean") {
+          return jsonError(400, "bad_request", "Expected forkFromParent boolean.");
+        }
+        return sessionRpc(() =>
+          stub.createChildSession(caller, threadId, parentThreadId, edgeUrl, branch, config, childKind, placement, forkFromParent)
+        );
+      }
+      if (body.parentChatId !== undefined) {
+        const { chatId: threadId, parentChatId: parentThreadId, branch, config, childKind, placement, forkFromParent } = body;
+        if (typeof threadId !== "string" || !ID_RE.test(threadId)) return jsonError(400, "bad_request", "Bad chatId.");
+        if (typeof parentThreadId !== "string" || !ID_RE.test(parentThreadId)) return jsonError(400, "bad_request", "Bad parentChatId.");
+        if (branch !== undefined && (typeof branch !== "string" || branch.length > 255)) return jsonError(400, "bad_request", "Bad branch.");
+        if (config !== undefined && !isChildConfig(config)) {
+          return jsonError(400, "bad_request", "Expected config with a supported Cloud harness.");
+        }
+        if (childKind !== undefined && !isChildKind(childKind)) {
+          return jsonError(400, "bad_request", "Expected childKind 'side' or 'subagent'.");
+        }
+        if (placement !== undefined && !isPlacement(placement)) {
+          return jsonError(400, "bad_request", "Expected placement 'shared' or 'fresh'.");
+        }
+        if (forkFromParent !== undefined && typeof forkFromParent !== "boolean") {
+          return jsonError(400, "bad_request", "Expected forkFromParent boolean.");
+        }
+        return sessionRpc(() =>
+          stub.createChildSession(caller, threadId, parentThreadId, edgeUrl, branch, config, childKind, placement, forkFromParent)
+        );
       }
       const { chatId: threadId, spaceId, repo, branch, reach } = body;
       if (typeof threadId !== "string" || !ID_RE.test(threadId)) return jsonError(400, "bad_request", "Bad chatId.");
@@ -536,6 +652,65 @@ export const handleCloudRoute = async (
         return sessionRpc(() => stub.wakeSession(caller, threadId, options));
       }
       if (rest[2] === "sleep") return sessionRpc(() => stub.sleepSession(caller, threadId));
+      if (rest[2] === "detach") {
+        if (auth.kind === "runner") return jsonError(403, "forbidden", "Runner tokens cannot detach sessions.");
+        const body = await readJsonBody(request, MAX_RUNNER_BODY);
+        const force = isObject(body) && body.force === true;
+        return rpc(() => stub.detachToLocal(caller, threadId, { force }));
+      }
+      if (rest[2] === "attach") {
+        if (auth.kind === "runner") return jsonError(403, "forbidden", "Runner tokens cannot attach sessions.");
+        if (!cloudAvailable(env)) return unavailable();
+        if (!isEdgeOrigin(edgeUrl)) return jsonError(500, "misconfigured", "Bad CLOUD_EDGE_URL.");
+        const body = await readJsonBody(request, MAX_RUNNER_BODY);
+        if (!isObject(body)) return jsonError(400, "bad_request", "Body must be a JSON object.");
+        const picked = machineOfBody(body);
+        if (picked === "bad") return jsonError(400, "bad_request", BAD_MACHINE);
+        const { repo, branch, reach, handoffEpoch, spaceId } = body;
+        if (branch !== undefined && (typeof branch !== "string" || branch.length > 255)) {
+          return jsonError(400, "bad_request", "Bad branch.");
+        }
+        if (reach !== undefined && !isRunnerReach(reach)) return jsonError(400, "bad_request", BAD_REACH);
+        if (spaceId !== undefined && (typeof spaceId !== "string" || !ID_RE.test(spaceId))) {
+          return jsonError(400, "bad_request", "Bad spaceId.");
+        }
+        if (
+          handoffEpoch !== undefined &&
+          (typeof handoffEpoch !== "number" || !Number.isSafeInteger(handoffEpoch) || handoffEpoch < 0)
+        ) {
+          return jsonError(400, "bad_request", "Bad handoffEpoch.");
+        }
+        if (repo !== undefined && !isObject(repo)) {
+          return jsonError(400, "bad_request", "Expected repo {fullName, cloneUrl, defaultBranch}.");
+        }
+        return rpc(() =>
+          stub.attachLocalChat(caller, threadId, edgeUrl, {
+            ...(repo !== undefined ? { repo: repo as unknown as RepoInput } : {}),
+            ...(branch !== undefined ? { branch } : {}),
+            ...picked,
+            ...(reach !== undefined ? { reach } : {}),
+            ...(handoffEpoch !== undefined ? { handoffEpoch } : {}),
+            ...(spaceId !== undefined ? { spaceId } : {})
+          })
+        );
+      }
+      if (rest[2] === "keep-awake") {
+        const body = await readJsonBody(request, MAX_RUNNER_BODY);
+        const rawHours = isObject(body) && body.hours !== undefined ? body.hours : 4;
+        if (typeof rawHours !== "number" || !Number.isFinite(rawHours)) {
+          return jsonError(400, "bad_request", "Expected {hours?: number}.");
+        }
+        return sessionRpc(() => stub.keepAwake(caller, threadId, rawHours));
+      }
+      if (rest[2] === "host-port") {
+        const body = await readJsonBody(request, MAX_RUNNER_BODY);
+        if (!isObject(body) || typeof body.port !== "number" || !Number.isInteger(body.port)) {
+          return jsonError(400, "bad_request", "Expected {port: integer, title?: string}.");
+        }
+        const port = body.port;
+        const title = typeof body.title === "string" && body.title.length > 0 && body.title.length <= 120 ? body.title : undefined;
+        return rpc(() => stub.hostPort(caller, threadId, port, title));
+      }
       if (rest[2] === "reach") {
         const body = await readJsonBody(request, MAX_RUNNER_BODY);
         if (!isObject(body) || !isRunnerReach(body.reach)) return jsonError(400, "bad_request", BAD_REACH);
@@ -578,8 +753,11 @@ export const autoWakeCloudDevice = (
 
 const isChildConfig = (config: unknown): config is Record<string, unknown> =>
   isObject(config) &&
-  (config.harness === "codex" || config.harness === "claude-code") &&
+  isCloudAgent(config.harness) &&
   JSON.stringify(config).length <= 4096;
 
 const isChildKind = (value: unknown): value is "side" | "subagent" =>
   value === "side" || value === "subagent";
+
+const isPlacement = (value: unknown): value is "shared" | "fresh" =>
+  value === "shared" || value === "fresh";

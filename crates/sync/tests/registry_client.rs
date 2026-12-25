@@ -47,6 +47,8 @@ fn thread(id: &str, device_id: &str) -> Thread {
         last_seen_at: None,
         room_gen: None,
         sleep: None,
+        host_epoch: 0,
+        dormant_cloud_device_id: None,
         role: None,
         goal: None,
         coordinator_id: None,

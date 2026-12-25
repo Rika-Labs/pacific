@@ -23,7 +23,7 @@ import {
   decodeVersion, drainQueueIntoRows, enqueueRow, ensureRelayQueue, hasRelayQueue, markDelivered,
   markDeliveredByOthers, queueHolds, queueLength, queueRows, versionIncludes
 } from "./thread-relay";
-import { AUTH_ORG_HEADER, AUTH_USER_HEADER, type Env } from "./env";
+import { AUTH_ORG_HEADER, AUTH_USER_HEADER, RUNNER_DEVICE_HEADER, type Env } from "./env";
 import { RUNNER_DROP_PATH, admittedRunner, applyDrop, parseDrop, revoked, runnerDroppedKey, type RunnerDrop } from "./runner-revocation";
 import {
   ensureThreadWakes, finishThreadWake, MAX_WAKE_ATTEMPTS, PERMANENT_WAKE_REJECTIONS,
@@ -116,6 +116,15 @@ export class ThreadRoom implements DurableObject {
     const sql = this.ctx.storage.sql;
     if (isPurged(sql)) return url.pathname === PURGE_PATH ? json({ ok: true }) : purgedResponse();
     const owner = getMeta(sql, "owner");
+    const runner = admittedRunner(request);
+    const runnerDeviceHeader = request.headers.get(RUNNER_DEVICE_HEADER) || undefined;
+    const isRunnerRevoked =
+      url.pathname !== PURGE_PATH &&
+      url.pathname !== RUNNER_DROP_PATH &&
+      (runner
+        ? revoked(runner, getMeta(sql, runnerDroppedKey(runner.device)))
+        : runnerDeviceHeader !== undefined && getMeta(sql, runnerDroppedKey(runnerDeviceHeader)) !== undefined);
+    if (isRunnerRevoked) return json({ error: "forbidden" }, 403);
 
     if (url.pathname === PURGE_PATH && request.method === "POST") {
       if (owner && owner !== userId) return json({ error: "forbidden" }, 403);
@@ -139,15 +148,15 @@ export class ThreadRoom implements DurableObject {
     if (url.pathname === "/ws") {
       if (!owner) setMeta(sql, "owner", userId);
       else if (owner !== userId) return json({ error: "forbidden" }, 403);
-      const runner = admittedRunner(request);
-      if (runner && revoked(runner, getMeta(sql, runnerDroppedKey(runner.device)))) return json({ error: "forbidden" }, 403);
+      const socketRunner: RunnerDrop | undefined =
+        runner ?? (runnerDeviceHeader ? { device: runnerDeviceHeader, epoch: 0 } : undefined);
       const device = url.searchParams.get("device") ?? "";
       const threadId = url.searchParams.get("chatId") ?? "";
       const hint = url.searchParams.get("hostDevice") ?? "";
       const hostDevice = hint && validWakeRoute(threadId, hint) ? hint : "";
       const pair = new WebSocketPair();
       this.ctx.acceptWebSocket(pair[1]);
-      const state: SocketState = { userId, device, chatId: threadId, hostDevice, ...(runner ? { runner } : {}) };
+      const state: SocketState = { userId, device, chatId: threadId, hostDevice, ...(socketRunner ? { runner: socketRunner } : {}) };
       const orgId = request.headers.get(AUTH_ORG_HEADER);
       if (orgId) state.orgId = orgId;
       pair[1].serializeAttachment(state);

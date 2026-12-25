@@ -834,6 +834,22 @@ export class Vault implements VaultRpc {
     });
   }
 
+  githubCloneToken(caller: VaultCaller, repo: string): Promise<VaultResult<Grant>> {
+    return this.run(caller, {}, async (userId) => {
+      if (!isRepoFullName(repo)) return fail("bad_request", "repo must be owner/name");
+      const disabled = await this.userDisabled(userId);
+      if (disabled) return disabled;
+      const grant = await accountStub(this.env, userId, "github").githubCloneToken(userId, repo);
+      await this.audit(userId, {
+        event: grant.ok ? "snapshot_clone_token" : "snapshot_clone_token_denied",
+        orgId: caller.orgId,
+        provider: "github",
+        detail: `${repo}${grant.ok ? " (read-only)" : ` ${grant.error}`}`
+      });
+      return grant;
+    });
+  }
+
   private async run<T>(
     caller: VaultCaller,
     options: { readonly runner?: boolean },

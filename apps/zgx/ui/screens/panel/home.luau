@@ -953,7 +953,7 @@ local function lanes(props: Props, sid: string): Node
 	local ports = ui.computed(function(): { any }
 		local out = {}
 		for _, sv in held() do
-			local host = string.match(sv.url or "", "^%a+://([^/]+)") or ""
+			local host = string.match(sv.url or "", "^%a+://([^/?#]+)") or ""
 			local name = if sv.name and sv.name ~= "" then sv.name else host
 			local process = if type(sv.process) == "string" and sv.process ~= "" then sv.process else nil
 			table.insert(out, {
@@ -970,7 +970,8 @@ local function lanes(props: Props, sid: string): Node
 		return out
 	end)
 	local function port_tip(l: any): string
-		local says = l.command or l.url or l.title
+		local clean_url = if type(l.url) == "string" then (string.gsub(l.url, "[?#].*", "")) else nil
+		local says = l.command or clean_url or l.title
 		return if l.closed then `{locale.s("panel.home.port_closed")}\n{says}` else says
 	end
 	local function port_menu(l: any): { any }?

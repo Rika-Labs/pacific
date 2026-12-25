@@ -714,6 +714,8 @@ async fn legacy_workspace_doc_migrates_instantly_on_first_boot() {
                 space_id: Some("space-legacy".into()),
                 last_seen_at: Some(now),
                 sleep: None,
+                host_epoch: 0,
+                dormant_cloud_device_id: None,
                 role: None,
                 goal: None,
                 coordinator_id: None,

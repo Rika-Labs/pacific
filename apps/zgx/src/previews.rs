@@ -86,6 +86,77 @@ fn waiting(thread: &str) -> Value {
     ])
 }
 
+const BOAT_PREVIEW_SUFFIX: &str = ".on.boat.dev";
+
+fn is_valid_dns_label(label: &str) -> bool {
+    !label.is_empty()
+        && label.len() <= 63
+        && label.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+        && label.as_bytes().last().is_some_and(u8::is_ascii_alphanumeric)
+        && label
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+fn validated_public_url(raw: &str) -> Option<&str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 1024 {
+        return None;
+    }
+    if trimmed
+        .chars()
+        .any(|c| c.is_control() || c.is_ascii_whitespace())
+    {
+        return None;
+    }
+    let rest = trimmed.strip_prefix("https://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    if authority.is_empty()
+        || authority.contains('@')
+        || authority.contains('\\')
+        || authority.starts_with('[')
+    {
+        return None;
+    }
+    let host = match authority.split_once(':') {
+        Some((h, port)) => {
+            if port.is_empty()
+                || port.contains(':')
+                || !port.bytes().all(|b| b.is_ascii_digit())
+                || port.parse::<u16>().is_err()
+            {
+                return None;
+            }
+            h
+        }
+        None => authority,
+    };
+    let host_lower = host.to_ascii_lowercase();
+    if host_lower.is_empty()
+        || host_lower == "localhost"
+        || host_lower.ends_with(".localhost")
+        || host_lower.parse::<std::net::IpAddr>().is_ok()
+    {
+        return None;
+    }
+    let subdomain = host_lower.strip_suffix(BOAT_PREVIEW_SUFFIX)?;
+    if subdomain.is_empty() || !subdomain.split('.').all(is_valid_dns_label) {
+        return None;
+    }
+    Some(trimmed)
+}
+
+fn preferred_preview_url(public_url: Option<&str>, hostname: &str, proxy_port: u64, port: u64) -> String {
+    if let Some(url) = public_url.and_then(validated_public_url) {
+        return url.to_string();
+    }
+    if proxy_port > 0 && !hostname.is_empty() {
+        format!("http://{hostname}:{proxy_port}")
+    } else {
+        format!("http://localhost:{port}")
+    }
+}
+
 fn snapshot(thread: &str, item: &Json) -> Value {
     let proxy_port = item["proxyPort"].as_u64().unwrap_or(0);
     let services: Vec<Value> = item["services"]
@@ -95,11 +166,8 @@ fn snapshot(thread: &str, item: &Json) -> Value {
         .map(|s| {
             let hostname = s["hostname"].as_str().unwrap_or_default();
             let port = s["port"].as_u64().unwrap_or(0);
-            let url = if proxy_port > 0 && !hostname.is_empty() {
-                format!("http://{hostname}:{proxy_port}")
-            } else {
-                format!("http://localhost:{port}")
-            };
+            let public_url = s["publicUrl"].as_str().and_then(validated_public_url);
+            let url = preferred_preview_url(public_url, hostname, proxy_port, port);
             let pid = s["pid"].as_u64().unwrap_or(0);
             let cwd = s["cwd"].as_str().unwrap_or_default();
             let args = local_args(pid as u32, cwd);
@@ -112,6 +180,10 @@ fn snapshot(thread: &str, item: &Json) -> Value {
                 ("name", Value::from(s["name"].as_str().unwrap_or_default())),
                 ("port", Value::Num(port as f64)),
                 ("url", Value::from(url.as_str())),
+                (
+                    "public_url",
+                    public_url.map_or(Value::Nil, Value::from),
+                ),
                 (
                     "project",
                     Value::from(s["projectName"].as_str().unwrap_or_default()),
@@ -210,8 +282,135 @@ mod tests {
         let Value::List(list) = v.field("services").unwrap() else { panic!("services") };
         assert_eq!(list.len(), 1);
         assert_eq!(crate::auth::text(&list[0].field("url").unwrap()), "http://web.pacific.localhost:27800");
+        assert!(matches!(list[0].field("public_url"), Some(Value::Nil)));
         assert!(v.field("ready").unwrap().truthy());
         assert_eq!(crate::auth::text(&list[0].field("process").unwrap()), "");
+    }
+
+    #[test]
+    fn a_cloud_preview_prefers_its_boat_https_public_url() {
+        let item = json!({
+            "proxyPort": 27800,
+            "services": [
+                {
+                    "id": "cloud-web",
+                    "name": "vite",
+                    "port": 5173,
+                    "hostname": "vite.pacific.localhost",
+                    "publicUrl": "https://sbx-5173.on.boat.dev?_token=secret",
+                    "projectName": "site",
+                    "deviceName": "cloud-s1",
+                    "cwd": "/home/user/site"
+                },
+                {
+                    "id": "local-web",
+                    "name": "api",
+                    "port": 3000,
+                    "hostname": "api.pacific.localhost",
+                    "projectName": "site",
+                    "deviceName": "mac",
+                    "cwd": "/w"
+                },
+                {
+                    "id": "bad-public",
+                    "name": "unsafe",
+                    "port": 4000,
+                    "hostname": "unsafe.pacific.localhost",
+                    "publicUrl": "javascript:alert(1)",
+                    "projectName": "site",
+                    "deviceName": "cloud-s1",
+                    "cwd": "/home/user/site"
+                }
+            ],
+            "remote": true
+        });
+        let v = snapshot("c1", &item);
+        let Value::List(list) = v.field("services").unwrap() else { panic!("services") };
+        assert_eq!(list.len(), 3);
+        assert_eq!(
+            crate::auth::text(&list[0].field("url").unwrap()),
+            "https://sbx-5173.on.boat.dev?_token=secret"
+        );
+        assert_eq!(
+            crate::auth::text(&list[0].field("public_url").unwrap()),
+            "https://sbx-5173.on.boat.dev?_token=secret"
+        );
+        assert_eq!(
+            crate::auth::text(&list[1].field("url").unwrap()),
+            "http://api.pacific.localhost:27800"
+        );
+        assert!(matches!(list[1].field("public_url"), Some(Value::Nil)));
+        assert_eq!(
+            crate::auth::text(&list[2].field("url").unwrap()),
+            "http://unsafe.pacific.localhost:27800"
+        );
+        assert!(matches!(list[2].field("public_url"), Some(Value::Nil)));
+    }
+
+    #[test]
+    fn preferred_preview_url_rejects_untrusted_or_malformed_urls() {
+        assert_eq!(
+            preferred_preview_url(
+                Some("https://sbx-5173.on.boat.dev?_token=secret"),
+                "vite.pacific.localhost",
+                27800,
+                5173
+            ),
+            "https://sbx-5173.on.boat.dev?_token=secret"
+        );
+        assert_eq!(
+            preferred_preview_url(
+                Some("https://sbx-5173.on.boat.dev:443/app?_token=secret"),
+                "vite.pacific.localhost",
+                27800,
+                5173
+            ),
+            "https://sbx-5173.on.boat.dev:443/app?_token=secret"
+        );
+        let invalid = [
+            "https://user:pass@sbx-5173.on.boat.dev",
+            "https://evil.example.com",
+            "https://127.0.0.1",
+            "https://[::1]",
+            "https://localhost",
+            "https://on.boat.dev",
+            "https://.on.boat.dev",
+            "https://-bad.on.boat.dev",
+            "https://sbx-5173.on.boat.dev.evil.com",
+            "https://sbx-5173.on.boat.dev/a b",
+            "https://sbx-5173.on.boat.dev/\nfoo",
+            "http://sbx-5173.on.boat.dev",
+            "https://sbx-5173.on.boat.dev:notaport",
+            "https://sbx-5173.on.boat.dev:99999",
+        ];
+        for bad in invalid {
+            assert_eq!(
+                preferred_preview_url(Some(bad), "vite.pacific.localhost", 27800, 5173),
+                "http://vite.pacific.localhost:27800",
+                "expected fallback for invalid URL {bad:?}"
+            );
+            let item = json!({
+                "proxyPort": 27800,
+                "services": [{
+                    "id": "s",
+                    "name": "vite",
+                    "port": 5173,
+                    "hostname": "vite.pacific.localhost",
+                    "publicUrl": bad
+                }]
+            });
+            let v = snapshot("c1", &item);
+            let Value::List(list) = v.field("services").unwrap() else { panic!("services") };
+            assert!(
+                matches!(list[0].field("public_url"), Some(Value::Nil)),
+                "expected public_url to be nil for {bad:?}"
+            );
+            assert_eq!(
+                crate::auth::text(&list[0].field("url").unwrap()),
+                "http://vite.pacific.localhost:27800",
+                "expected url fallback for {bad:?}"
+            );
+        }
     }
 
     #[test]

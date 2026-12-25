@@ -20,6 +20,17 @@ local motion = require("@self/motion")
 local locale = require("@self/locale")
 
 export type Tool = Activity.Tool
+export type HandoffMeta = {
+	from_device_id: string,
+	to_device_id: string,
+	host_epoch: number,
+	branch: string?,
+	cwd: string?,
+	unpushed_commits: number,
+	changed_files: number,
+	skipped_files: { string }?,
+	native_session_transferred: boolean?,
+}
 export type Message = {
 	id: string,
 	role: "user" | "assistant" | "switch" | "wake",
@@ -42,6 +53,8 @@ export type Message = {
 	to: string?,
 	from_mark: Mark.Name?,
 	to_mark: Mark.Name?,
+	switch_kind: string?,
+	handoff: HandoffMeta?,
 	sender: { thread: string, title: string }?,
 	reactions: { string }?,
 }
@@ -251,7 +264,46 @@ local function switch_side(name: string?, mark: Mark.Name?): Node
 	}
 end
 
+local MoveDivider = require("@self/move_divider")
+
 local function seam(m: Message): Node
+	if m.switch_kind == "machine" then
+		local summary, skipped = MoveDivider.format(m)
+		local to_cloud = m.handoff ~= nil and string.sub(m.handoff.to_device_id or "", 1, 6) == "cloud-"
+		return ui.column {
+			role = "group",
+			label = summary,
+			w_full = true,
+			gap = ui.raw(4, "Machine move divider detail gap"),
+			items = "center",
+			ui.row {
+				w_full = true,
+				gap = "$space.2",
+				items = "center",
+				ui.div { grow = 1, h = 1, bg = "$border" },
+				ui.row {
+					gap = ui.raw(6, "Pacific's caption gap"),
+					items = "center",
+					px = "$space.2",
+					text_size = "$font.size.sm",
+					color = "$text.secondary",
+					selectable = false,
+					ui.div { aria_hidden = true, Icon { name = if to_cloud then "cloud" else "laptop", size = 12 } },
+					ui.text { summary, literal = true, truncate = true, weight = "$font.weight.medium" },
+				},
+				ui.div { grow = 1, h = 1, bg = "$border" },
+			},
+			if skipped
+				then ui.text {
+					skipped,
+					literal = true,
+					text_size = "$font.size.xs",
+					color = "$text.tertiary",
+					wrap = true,
+				}
+				else nil,
+		}
+	end
 	return ui.row {
 		role = "group",
 		label = locale.t("ds.transcript.switched", { from = m.from or "?", to = m.to or "?" }),

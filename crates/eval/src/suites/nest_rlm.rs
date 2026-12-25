@@ -284,6 +284,8 @@ fn mk_chat(
         parent_thread_id: parent.map(str::to_owned),
         child_kind: None,
         sleep: None,
+        host_epoch: 0,
+        dormant_cloud_device_id: None,
         role: None,
         goal: None,
         coordinator_id: None,
