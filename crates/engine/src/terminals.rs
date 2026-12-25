@@ -762,34 +762,52 @@ fn format_tmux_session_name(id: &str) -> String {
 fn dispose(session: &Arc<Mutex<LiveTerminal>>, kill: bool) -> bool {
     let mut session = lock(session);
     session.subscribers.clear();
-    if kill {
-        if let Some(tmux_name) = session.tmux_session.take()
-            && let Some(tmux_bin) = cloud_tmux_binary()
+    let tmux_to_kill = if kill {
+        let tmux_name = session.tmux_session.take();
+        if !session.exited
+            && let Err(err) = session.killer.kill()
         {
+            tracing::debug!(error = %err, "terminal kill failed (already exited?)");
+        }
+        tmux_name
+    } else {
+        None
+    };
+    session.initial_script.take();
+    #[cfg(windows)]
+    {
+        let cleanup = windows::Cleanup::start(&mut session);
+        drop(session);
+        if let Some(tmux_name) = tmux_to_kill {
+            spawn_tmux_kill(tmux_name);
+        }
+        if !cleanup.wait(Duration::from_secs(5)) {
+            tracing::warn!("Windows terminal cleanup did not acknowledge completion");
+            return false;
+        }
+        return true;
+    }
+    #[cfg(not(windows))]
+    {
+        drop(session);
+        if let Some(tmux_name) = tmux_to_kill {
+            spawn_tmux_kill(tmux_name);
+        }
+        true
+    }
+}
+
+fn spawn_tmux_kill(tmux_name: String) {
+    if let Some(tmux_bin) = cloud_tmux_binary() {
+        std::thread::spawn(move || {
             let _ = std::process::Command::new(tmux_bin)
                 .args(["kill-session", "-t", &tmux_name])
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .status();
-        }
-        if !session.exited
-            && let Err(err) = session.killer.kill()
-        {
-            tracing::debug!(error = %err, "terminal kill failed (already exited?)");
-        }
+        });
     }
-    session.initial_script.take();
-    #[cfg(windows)]
-    {
-        let cleanup = windows::Cleanup::start(&mut session);
-        drop(session);
-        if !cleanup.wait(Duration::from_secs(5)) {
-            tracing::warn!("Windows terminal cleanup did not acknowledge completion");
-            return false;
-        }
-    }
-    true
 }
 
 fn read_pty(mut reader: Box<dyn Read + Send>, tx: mpsc::UnboundedSender<Vec<u8>>) {

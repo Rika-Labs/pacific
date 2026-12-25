@@ -1120,6 +1120,17 @@ impl SessionsEngine {
             .count()
     }
 
+    pub fn background_count_for(&self, thread_id: &str) -> usize {
+        if self.turn_in_flight(thread_id) {
+            return 0;
+        }
+        usize::from(
+            lock(&self.inner.runs)
+                .get(thread_id)
+                .is_some_and(|run| run.turn.background_live()),
+        )
+    }
+
     pub fn threads_with_work(&self) -> Vec<String> {
         let mut threads: std::collections::BTreeSet<String> = lock(&self.inner.statuses)
             .iter()

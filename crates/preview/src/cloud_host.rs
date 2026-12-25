@@ -108,12 +108,17 @@ pub fn is_reserved_boat_port(port: u16) -> bool {
     matches!(port, 22 | 6080 | 8090 | 8911) || (47984..=48010).contains(&port)
 }
 
+pub fn is_privileged_or_reserved_boat_port(port: u16) -> bool {
+    port < 1024 || is_reserved_boat_port(port)
+}
+
 /// Strictly validates a Cloud HTTPS preview URL:
 /// - must parse cleanly with `reqwest::Url::parse`
 /// - scheme must be `https`
 /// - no username or password
 /// - no control characters or ASCII whitespace
-/// - non-empty host
+/// - must be a domain hostname ending in `.on.boat.dev` with a non-empty subdomain
+///   (rejects `localhost` and IP literals)
 /// - bounded length (<= 1024)
 pub fn validate_public_url(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
@@ -133,8 +138,12 @@ pub fn validate_public_url(raw: &str) -> Option<String> {
     if !parsed.username().is_empty() || parsed.password().is_some() {
         return None;
     }
-    let host = parsed.host_str()?;
-    if host.is_empty() {
+    let host = parsed.domain()?.to_ascii_lowercase();
+    if host == "localhost" || host.ends_with(".localhost") {
+        return None;
+    }
+    let sub = host.strip_suffix(".on.boat.dev")?;
+    if sub.is_empty() || sub.starts_with('.') || sub.ends_with('.') {
         return None;
     }
     Some(trimmed.to_owned())
@@ -148,7 +157,7 @@ async fn publish_via_edge(
     port: u16,
     title: Option<&str>,
 ) -> Option<String> {
-    if is_reserved_boat_port(port) {
+    if is_privileged_or_reserved_boat_port(port) {
         return None;
     }
     let mut url = reqwest::Url::parse(edge_url).ok()?;
@@ -205,7 +214,7 @@ pub fn parse_boat_host_url(output: &str) -> Option<String> {
 /// Avoids colliding with the standard DNS `host` utility by checking known Boat binary paths
 /// and validating output specifically contains an `https://*.on.boat.dev` URL.
 pub async fn try_local_boat_host(port: u16) -> Option<String> {
-    if is_reserved_boat_port(port) {
+    if is_privileged_or_reserved_boat_port(port) {
         return None;
     }
     const BOAT_HOST_CANDIDATES: &[&str] = &[
@@ -293,6 +302,12 @@ mod tests {
         assert!(validate_public_url("https://user:pass@abc-5173.on.boat.dev").is_none());
         assert!(validate_public_url("https://abc-5173.on.boat.dev/a b").is_none());
         assert!(validate_public_url("https://abc-5173.on.boat.dev/\nfoo").is_none());
+        assert!(validate_public_url("https://on.boat.dev").is_none());
+        assert!(validate_public_url("https://.on.boat.dev").is_none());
+        assert!(validate_public_url("https://localhost:5173").is_none());
+        assert!(validate_public_url("https://127.0.0.1:5173").is_none());
+        assert!(validate_public_url("https://[::1]:5173").is_none());
+        assert!(validate_public_url("https://evil.example.com").is_none());
         assert!(is_reserved_boat_port(22));
         assert!(is_reserved_boat_port(6080));
         assert!(is_reserved_boat_port(8090));
@@ -301,5 +316,10 @@ mod tests {
         assert!(is_reserved_boat_port(48010));
         assert!(!is_reserved_boat_port(5173));
         assert!(!is_reserved_boat_port(3000));
+        assert!(is_privileged_or_reserved_boat_port(0));
+        assert!(is_privileged_or_reserved_boat_port(80));
+        assert!(is_privileged_or_reserved_boat_port(1023));
+        assert!(!is_privileged_or_reserved_boat_port(1024));
+        assert!(!is_privileged_or_reserved_boat_port(5173));
     }
 }

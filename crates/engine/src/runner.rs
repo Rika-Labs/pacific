@@ -134,13 +134,14 @@ pub async fn prepare_checkout(
     session: &CloudSession,
     credentials: Option<&crate::credentials::CredentialBroker>,
 ) -> Result<(), EngineError> {
-    prepare_checkout_with(session, credentials, None, None, Duration::from_secs(2)).await
+    prepare_checkout_with(session, credentials, None, None, None, Duration::from_secs(2)).await
 }
 
 pub async fn prepare_checkout_for_cloud(
     session: &CloudSession,
     credentials: Option<&crate::credentials::CredentialBroker>,
     data_dir: &Path,
+    worktrees_root: Option<&Path>,
     snapshot_notify: Option<(&RunnerIdentity, Arc<dyn pacific_rpc::TokenSource>)>,
 ) -> Result<(), EngineError> {
     if is_cloud_platform()
@@ -153,6 +154,7 @@ pub async fn prepare_checkout_for_cloud(
         session,
         credentials,
         Some(data_dir),
+        worktrees_root,
         snapshot_notify,
         Duration::from_secs(2),
     )
@@ -255,6 +257,7 @@ async fn prepare_checkout_with(
     session: &CloudSession,
     credentials: Option<&crate::credentials::CredentialBroker>,
     data_dir: Option<&Path>,
+    worktrees_root: Option<&Path>,
     snapshot_notify: Option<(&RunnerIdentity, Arc<dyn pacific_rpc::TokenSource>)>,
     retry_base: Duration,
 ) -> Result<(), EngineError> {
@@ -336,6 +339,7 @@ async fn prepare_checkout_with(
                     session,
                     path,
                     data_dir,
+                    worktrees_root,
                     snapshot_notify.as_ref().map(|(id, t)| (*id, t.clone())),
                 )
                 .await;
@@ -386,7 +390,7 @@ async fn prepare_checkout_with(
             record_setup("update", format!("Updated Pacific to {version}"));
         }
         if let Some(data_dir) = data_dir {
-            apply_boot_handoff_if_needed(session, path, data_dir, snapshot_notify).await;
+            apply_boot_handoff_if_needed(session, path, data_dir, worktrees_root, snapshot_notify).await;
             let _ = crate::cloud_hooks::run_resume(
                 path,
                 data_dir,
@@ -514,6 +518,7 @@ async fn prepare_checkout_with(
             session,
             path,
             data_dir,
+            worktrees_root,
             snapshot_notify.as_ref().map(|(id, t)| (*id, t.clone())),
         )
         .await;
@@ -556,6 +561,7 @@ async fn apply_boot_handoff_if_needed(
     session: &CloudSession,
     path: &Path,
     data_dir: &Path,
+    worktrees_root: Option<&Path>,
     snapshot_notify: Option<(&RunnerIdentity, Arc<dyn pacific_rpc::TokenSource>)>,
 ) {
     let Some(handoff_epoch) = session.handoff_epoch else {
@@ -566,15 +572,6 @@ async fn apply_boot_handoff_if_needed(
     };
     let apply_mutex = crate::rpc::handoff_rpc::handoff_apply_lock(&session.thread_id, handoff_epoch);
     let _guard = apply_mutex.lock().await;
-    if crate::rpc::handoff_rpc::read_handoff_applied_marker(
-        data_dir,
-        &session.thread_id,
-        handoff_epoch,
-    )
-    .is_some()
-    {
-        return;
-    }
     let cloud =
         crate::cloud_client::CloudClient::new(identity.edge_url(), identity.org_id(), tokens.clone());
     let step = begin_step(
@@ -587,14 +584,28 @@ async fn apply_boot_handoff_if_needed(
         .await
     {
         Ok((bundle_bytes, header_sha)) => {
+            if let Some(cached) = crate::rpc::handoff_rpc::read_handoff_applied_marker(
+                data_dir,
+                &session.thread_id,
+                handoff_epoch,
+            ) && crate::rpc::handoff_rpc::marker_sha_matches(
+                cached.sha256.as_deref(),
+                header_sha.as_deref(),
+            ) {
+                finish_step(step, "Applied workspace handoff".into(), None, true);
+                return;
+            }
             let roots = crate::rpc::handoff_rpc::default_native_session_roots(data_dir);
             let target_dir = path.to_path_buf();
-            let worktrees_root = data_dir.join("worktrees");
+            let worktrees_root = worktrees_root
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| data_dir.join("worktrees"));
             let chat_id = session.thread_id.clone();
+            let header_sha_for_apply = header_sha.clone();
             match tokio::task::spawn_blocking(move || {
                 crate::handoff::apply_handoff_bundle(
                     &bundle_bytes,
-                    header_sha.as_deref(),
+                    header_sha_for_apply.as_deref(),
                     &target_dir,
                     &worktrees_root,
                     &chat_id,
@@ -609,6 +620,7 @@ async fn apply_boot_handoff_if_needed(
                         &session.thread_id,
                         handoff_epoch,
                         &applied,
+                        header_sha.as_deref(),
                     );
                     finish_step(step, "Applied workspace handoff".into(), None, true);
                 }
@@ -992,8 +1004,8 @@ fn system_cli_path_in(name: &str, direct_dirs: &[&Path], opt_root: &Path) -> Opt
     None
 }
 
-/// Ensures `/usr/local/bin` and any `/opt/*/bin` dirs hosting Boat's pre-installed
-/// agent CLIs are on `PATH` so Cloud reuses them without redundant installs.
+/// Registers `/usr/local/bin` and any `/opt/*/bin` dirs hosting Boat's pre-installed
+/// agent CLIs into `cloud_hooks`'s augmented `PATH` without mutating process-global env.
 pub fn prefer_system_cli_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     for cli in CLOUD_SYSTEM_CLI_NAMES {
@@ -1015,14 +1027,7 @@ pub fn prefer_system_cli_dirs() -> Vec<PathBuf> {
         .cloned()
         .collect();
     if !missing.is_empty() {
-        let mut combined = missing;
-        combined.extend(existing);
-        if let Ok(joined) = std::env::join_paths(combined) {
-            // Safety: invoked once during Cloud engine startup before spawning agents.
-            unsafe {
-                std::env::set_var("PATH", joined);
-            }
-        }
+        crate::cloud_hooks::prepend_extra_path_dirs(&missing);
     }
     dirs
 }
@@ -2074,7 +2079,7 @@ mod tests {
             branch: None,
             ..session
         };
-        let err = prepare_checkout_with(&broken, None, None, None, Duration::from_millis(1))
+        let err = prepare_checkout_with(&broken, None, None, None, None, Duration::from_millis(1))
             .await
             .unwrap_err();
         assert!(err.to_string().contains("couldn't clone"), "{err}");
@@ -2350,7 +2355,7 @@ mod tests {
             snapshot_sha: Some(head),
             handoff_epoch: None,
         };
-        prepare_checkout_with(&session, None, Some(&data_dir), None, Duration::from_millis(1))
+        prepare_checkout_with(&session, None, Some(&data_dir), None, None, Duration::from_millis(1))
             .await
             .unwrap();
         assert!(!setup_flag.exists(), "matching snapshot SHA must skip .agents/setup");
@@ -2358,7 +2363,7 @@ mod tests {
         assert!(snapshot_booted_marker(&data_dir, &session.thread_id).exists());
 
         // Subsequent boot is a cold wake and runs .agents/resume with WakeKind::Cold.
-        prepare_checkout_with(&session, None, Some(&data_dir), None, Duration::from_millis(1))
+        prepare_checkout_with(&session, None, Some(&data_dir), None, None, Duration::from_millis(1))
             .await
             .unwrap();
         assert_eq!(std::fs::read_to_string(&resume_flag).unwrap().trim(), "cold");

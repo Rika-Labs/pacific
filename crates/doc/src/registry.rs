@@ -1707,9 +1707,7 @@ impl RegistryDoc {
         if let Some(cwd) = cwd {
             set.insert("cwd".into(), json!(cwd));
         }
-        if let Some(branch) = branch {
-            set.insert("branch".into(), json!(branch));
-        }
+        set.insert("branch".into(), opt_str(branch));
         self.write(KIND_THREADS, thread_id, OpKind::Update, set);
         Ok(true)
     }

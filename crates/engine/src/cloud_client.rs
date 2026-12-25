@@ -77,6 +77,49 @@ struct Target {
     http: reqwest::Client,
 }
 
+#[derive(Debug)]
+pub enum CloudCallError {
+    Http {
+        status: u16,
+        code: Option<String>,
+        error: EngineError,
+    },
+    Transport(EngineError),
+}
+
+impl CloudCallError {
+    pub fn into_engine_error(self) -> EngineError {
+        match self {
+            CloudCallError::Http { error, .. } | CloudCallError::Transport(error) => error,
+        }
+    }
+
+    pub fn is_definitive_pre_commit_rejection(&self) -> bool {
+        match self {
+            CloudCallError::Http { status, code, .. } => {
+                matches!(*status, 400 | 401 | 403 | 404 | 422)
+                    && code.as_deref() != Some("host_epoch_conflict")
+            }
+            CloudCallError::Transport(_) => false,
+        }
+    }
+
+    pub fn is_epoch_conflict(&self) -> bool {
+        match self {
+            CloudCallError::Http { status: 409, .. } => true,
+            CloudCallError::Http { code: Some(c), .. } => c == "host_epoch_conflict",
+            _ => false,
+        }
+    }
+
+    pub fn is_unavailable_for_local_fallback(&self) -> bool {
+        match self {
+            CloudCallError::Transport(_) => true,
+            CloudCallError::Http { status, .. } => matches!(*status, 501 | 502 | 503 | 504),
+        }
+    }
+}
+
 enum Failure {
     Missing(u16, EngineError),
     Error(EngineError),
@@ -560,8 +603,18 @@ impl CloudClient {
         &self,
         body: serde_json::Value,
     ) -> Result<serde_json::Value, EngineError> {
-        self.target()?
-            .call::<serde_json::Value>(
+        self.move_chat_host_detailed(body)
+            .await
+            .map_err(CloudCallError::into_engine_error)
+    }
+
+    pub async fn move_chat_host_detailed(
+        &self,
+        body: serde_json::Value,
+    ) -> Result<serde_json::Value, CloudCallError> {
+        let target = self.target().map_err(CloudCallError::Transport)?;
+        target
+            .call_detailed::<serde_json::Value>(
                 reqwest::Method::POST,
                 &["registry", "move-host"],
                 &[],
@@ -569,7 +622,6 @@ impl CloudClient {
                 "Move chat host",
             )
             .await
-            .map_err(Failure::into_error)
     }
 
     pub async fn attach_cloud_session(
@@ -632,13 +684,25 @@ impl CloudClient {
         port: u16,
         title: Option<&str>,
     ) -> Result<CloudHostPreviewResult, EngineError> {
-        require_id(chat_id, "chatId")?;
+        self.host_preview_port_detailed(chat_id, port, title)
+            .await
+            .map_err(CloudCallError::into_engine_error)
+    }
+
+    pub async fn host_preview_port_detailed(
+        &self,
+        chat_id: &str,
+        port: u16,
+        title: Option<&str>,
+    ) -> Result<CloudHostPreviewResult, CloudCallError> {
+        require_id(chat_id, "chatId").map_err(CloudCallError::Transport)?;
         let mut body = serde_json::json!({ "port": port });
         if let Some(title) = title.filter(|t| !t.trim().is_empty()) {
             body["title"] = serde_json::Value::String(title.to_owned());
         }
-        self.target()?
-            .call::<CloudHostPreviewResult>(
+        let target = self.target().map_err(CloudCallError::Transport)?;
+        target
+            .call_detailed::<CloudHostPreviewResult>(
                 reqwest::Method::POST,
                 &["cloud", "sessions", chat_id, "host-port"],
                 &[],
@@ -646,7 +710,6 @@ impl CloudClient {
                 "Host Cloud preview port",
             )
             .await
-            .map_err(Failure::into_error)
     }
 
     pub async fn list_snapshots(&self) -> Result<CloudSnapshots, EngineError> {
@@ -1738,6 +1801,79 @@ impl Target {
                 "{what}: unexpected reply from Pacific's servers ({e})"
             )))
         })
+    }
+
+    async fn call_detailed<T: DeserializeOwned>(
+        &self,
+        method: reqwest::Method,
+        segments: &[&str],
+        query: &[(&str, &str)],
+        body: Option<serde_json::Value>,
+        what: &str,
+    ) -> Result<T, CloudCallError> {
+        let bytes = self
+            .call_raw_detailed(method, segments, query, body, what)
+            .await?;
+        serde_json::from_slice::<T>(&bytes).map_err(|e| {
+            CloudCallError::Transport(EngineError::Other(format!(
+                "{what}: unexpected reply from Pacific's servers ({e})"
+            )))
+        })
+    }
+
+    async fn call_raw_detailed(
+        &self,
+        method: reqwest::Method,
+        segments: &[&str],
+        query: &[(&str, &str)],
+        body: Option<serde_json::Value>,
+        what: &str,
+    ) -> Result<Vec<u8>, CloudCallError> {
+        let url = self
+            .url(segments, query)
+            .map_err(CloudCallError::Transport)?;
+        let token = self
+            .token
+            .token()
+            .await
+            .map_err(|e| CloudCallError::Transport(token_error(e).into_error()))?;
+        let mut request = self
+            .http
+            .request(method, url)
+            .bearer_auth(token)
+            .header(CLOUD_STATES_HEADER, CLOUD_STATES_UNDERSTOOD)
+            .header(
+                pacific_proto::VAULT_PROVIDERS_HEADER,
+                pacific_proto::vault_providers_understood(),
+            );
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+        let response = request.send().await.map_err(|e| {
+            CloudCallError::Transport(EngineError::Other(format!(
+                "Couldn't reach Pacific's servers: {}",
+                describe_http_error(e)
+            )))
+        })?;
+        let status = response.status().as_u16();
+        let bytes = response.bytes().await.map_err(|e| {
+            CloudCallError::Transport(EngineError::Other(format!(
+                "{what}: the reply was cut off: {}",
+                describe_http_error(e)
+            )))
+        })?;
+        if !(200..300).contains(&status) {
+            let code = serde_json::from_slice::<EdgeErrorBody>(&bytes)
+                .ok()
+                .and_then(|b| b.error);
+            let error = edge_error(status, &bytes, what);
+            return Err(CloudCallError::Http {
+                status,
+                code,
+                error,
+            });
+        }
+        Ok(bytes.to_vec())
     }
 
     async fn call_raw(
