@@ -334,6 +334,15 @@ export class ProjectBakery extends DurableObject<Env> {
       machine,
       ...(req.cloneToken ? { cloneToken: req.cloneToken } : {})
     };
+    const index = cloudIndexStub(this.env);
+    if (index) {
+      try {
+        await index.registerBakeryOrg(req.orgId, nowMs);
+      } catch (e) {
+        console.warn("project bakery: registerBakeryOrg failed", req.orgId, String(e));
+      }
+    }
+
     const instanceId = `snap-${snapshotName}-${nowMs}`.slice(0, 64);
     try {
       await this.env.CLOUD_SNAPSHOT_BUILD.create({ id: instanceId, params });
@@ -598,7 +607,8 @@ export const gcUnusedSnapshots = async (
   const index = cloudIndexStub(env);
   if (!index || !env.PROJECT_BAKERY) return [];
   const entries = await index.entries();
-  const orgIds = [...new Set(entries.map((entry) => entry.orgId))];
+  const bakeryOrgs = await index.bakeryOrgs();
+  const orgIds = [...new Set([...entries.map((entry) => entry.orgId), ...bakeryOrgs])];
   const deleted: string[] = [];
   for (const orgId of orgIds) {
     try {

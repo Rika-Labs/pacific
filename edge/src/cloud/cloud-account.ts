@@ -1849,7 +1849,7 @@ export class CloudAccount extends DurableObject<Env> {
         console.warn("cloud delete: terminate failed", workflow.id, String(e));
       }
     }
-    if (this.env.VAULT) {
+    if (!s.sharedSandbox && this.env.VAULT) {
       try {
         const res = await this.env.VAULT.revokeDevice({ userId: caller.userId, orgId: caller.orgId, kind: "user" }, s.deviceId);
         if (!res.ok && res.error !== "not_found" && res.error !== "device_unknown") {

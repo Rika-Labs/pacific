@@ -60,6 +60,23 @@ export class CloudIndex extends DurableObject<Env> {
     sql.exec(`CREATE TABLE IF NOT EXISTS exports (month TEXT PRIMARY KEY, written_at INTEGER NOT NULL)`);
     sql.exec(`CREATE TABLE IF NOT EXISTS webhook_deliveries (
       delivery_id TEXT PRIMARY KEY, received_at INTEGER NOT NULL)`);
+    sql.exec(`CREATE TABLE IF NOT EXISTS bakery_orgs (
+      org_id TEXT PRIMARY KEY, updated_at INTEGER NOT NULL)`);
+  }
+
+  registerBakeryOrg(orgId: string, nowMs = Date.now()): void {
+    this.ctx.storage.sql.exec(
+      `INSERT INTO bakery_orgs (org_id, updated_at) VALUES (?, ?)
+       ON CONFLICT (org_id) DO UPDATE SET updated_at = excluded.updated_at`,
+      orgId,
+      nowMs
+    );
+  }
+
+  bakeryOrgs(): string[] {
+    return [...this.ctx.storage.sql.exec("SELECT org_id FROM bakery_orgs ORDER BY org_id")].map(
+      (row) => row.org_id as string
+    );
   }
 
   register(request: RegisterRequest): void {
