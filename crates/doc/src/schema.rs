@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use crate::commands::{SessionCommandEntry, SessionCommandStatus};
 use crate::constants::{SESSION_SCHEMA_VERSION, TAIL_MESSAGE_COUNT};
-use crate::parts::{MessagePart, MessageStatus, SubagentStatus};
+use crate::parts::{HostHandoffMeta, MessagePart, MessageStatus, SubagentStatus};
 
 pub const SENT_BY_KEPT: usize = 200;
 
@@ -81,6 +81,10 @@ struct DocPartJson {
     from_harness: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     to_harness: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    switch_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    handoff: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     output: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -241,6 +245,8 @@ fn to_doc_part(part: &MessagePart) -> Result<DocPartJson, DocError> {
             to,
             from_harness,
             to_harness,
+            switch_kind,
+            handoff,
         } => DocPartJson {
             id: id.clone(),
             kind: "switch".into(),
@@ -248,6 +254,8 @@ fn to_doc_part(part: &MessagePart) -> Result<DocPartJson, DocError> {
             to_provider: Some(to.clone()),
             from_harness: from_harness.clone(),
             to_harness: to_harness.clone(),
+            switch_kind: switch_kind.clone(),
+            handoff: handoff.as_ref().map(serde_json::to_value).transpose()?,
             ..Default::default()
         },
     })
@@ -332,6 +340,8 @@ fn from_doc_part(p: DocPartJson) -> MessagePart {
             to: p.to_provider.unwrap_or_default(),
             from_harness: p.from_harness,
             to_harness: p.to_harness,
+            switch_kind: p.switch_kind,
+            handoff: p.handoff.and_then(|v| serde_json::from_value(v).ok()),
         },
         _ => MessagePart::Text {
             id: p.id,
@@ -680,6 +690,40 @@ impl SessionDoc {
     pub fn mark_provider_switched(&self) -> Result<(), DocError> {
         if !self.provider_switched() {
             self.doc.get_map("meta").insert("providerSwitched", true)?;
+            self.commit();
+        }
+        Ok(())
+    }
+
+    pub fn host_moved(&self) -> Option<HostHandoffMeta> {
+        let Some(loro::ValueOrContainer::Value(LoroValue::String(value))) =
+            self.doc.get_map("meta").get("hostMoved")
+        else {
+            return None;
+        };
+        serde_json::from_str(&value).ok()
+    }
+
+    pub fn mark_host_moved(&self, meta: &HostHandoffMeta) -> Result<(), DocError> {
+        self.doc
+            .get_map("meta")
+            .insert("hostMoved", serde_json::to_string(meta)?)?;
+        self.commit();
+        Ok(())
+    }
+
+    pub fn host_moved_session(&self) -> Option<String> {
+        match self.doc.get_map("meta").get("hostMovedSession") {
+            Some(loro::ValueOrContainer::Value(LoroValue::String(s))) => Some(s.to_string()),
+            _ => None,
+        }
+    }
+
+    pub fn set_host_moved_session(&self, session_id: &str) -> Result<(), DocError> {
+        if self.host_moved_session().as_deref() != Some(session_id) {
+            self.doc
+                .get_map("meta")
+                .insert("hostMovedSession", session_id)?;
             self.commit();
         }
         Ok(())
@@ -1486,10 +1530,14 @@ fn push_part(parts: &LoroList, part: &MessagePart) -> Result<(), DocError> {
         ("toProvider", &doc_part.to_provider),
         ("fromHarness", &doc_part.from_harness),
         ("toHarness", &doc_part.to_harness),
+        ("switchKind", &doc_part.switch_kind),
     ] {
         if let Some(value) = value {
             map.insert(key, value.as_str())?;
         }
+    }
+    if let Some(handoff) = &doc_part.handoff {
+        map.insert("handoff", loro_value_from_json(handoff))?;
     }
     if let Some(output) = &doc_part.output {
         map.insert("output", output.as_str())?;
@@ -2557,6 +2605,8 @@ mod tests {
             to: "Codex".into(),
             from_harness: Some("claude-code".into()),
             to_harness: Some("codex".into()),
+            switch_kind: None,
+            handoff: None,
         };
         doc.push_message(&SessionMessageEntry {
             duration_ms: None,

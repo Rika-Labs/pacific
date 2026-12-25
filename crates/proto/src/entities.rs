@@ -331,6 +331,14 @@ pub struct Chat {
     pub child_kind: Option<ChildKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sleep: Option<ChatSleep>,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub host_epoch: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dormant_cloud_device_id: Option<String>,
+}
+
+fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

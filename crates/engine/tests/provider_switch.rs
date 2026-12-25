@@ -739,6 +739,8 @@ async fn a_switched_side_chat_counts_only_its_own_seams() {
                 to: "Codex".into(),
                 from_harness: Some("claude-code".into()),
                 to_harness: Some("codex".into()),
+                switch_kind: None,
+                handoff: None,
             },
         ),
         (

@@ -927,6 +927,8 @@ impl WorkspaceHost {
                 child_kind: child_kind.filter(|_| parent.is_some()),
                 parent_chat_id: parent,
                 sleep: None,
+                host_epoch: 0,
+                dormant_cloud_device_id: None,
             })
         })?;
         Ok(())
@@ -1147,6 +1149,27 @@ impl WorkspaceHost {
 
     pub fn set_chat_host(&self, chat_id: &str, device_id: &str) -> Result<bool, EngineError> {
         Ok(self.mutate(|doc| doc.set_chat_host(chat_id, device_id))?)
+    }
+
+    pub fn set_chat_host_moved(
+        &self,
+        chat_id: &str,
+        device_id: &str,
+        cwd: Option<&str>,
+        branch: Option<&str>,
+        host_epoch: u64,
+        dormant_cloud_device_id: Option<&str>,
+    ) -> Result<bool, EngineError> {
+        Ok(self.mutate(|doc| {
+            doc.set_chat_host_moved(
+                chat_id,
+                device_id,
+                cwd,
+                branch,
+                host_epoch,
+                dormant_cloud_device_id,
+            )
+        })?)
     }
 
     pub fn import_chat_row(&self, chat: &Chat) -> Result<(), EngineError> {

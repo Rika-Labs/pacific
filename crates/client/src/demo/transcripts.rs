@@ -618,6 +618,8 @@ fn tabs(host: &str, now: i64) -> Vec<SessionMessageEntry> {
                     to: "Codex".into(),
                     from_harness: Some("claude-code".into()),
                     to_harness: Some("codex".into()),
+                    switch_kind: None,
+                    handoff: None,
                 },
                 tool(
                     "k1",

@@ -7,6 +7,10 @@ export interface SandboxCapabilities {
   readonly maxTtlSeconds: number | null;
   readonly stoppedRetentionMs?: number;
   readonly diskOverheadGiB?: number;
+  readonly warmResumeWindowMs?: number;
+  readonly savedSnapshots?: boolean;
+  readonly webhooks?: boolean;
+  readonly hostPorts?: boolean;
 }
 
 export type SandboxFailure =
@@ -19,6 +23,7 @@ export interface CreateSandbox {
   readonly machine: SandboxMachine;
   readonly ttlSeconds: number | null;
   readonly from?: string;
+  readonly noEnv?: boolean;
 }
 
 export interface SandboxInfo {
@@ -27,6 +32,20 @@ export interface SandboxInfo {
   readonly failure?: SandboxFailure;
   readonly stoppedAt?: number;
   readonly hydrated?: boolean;
+  readonly healthCode?: string;
+}
+
+export interface SavedSnapshotInfo {
+  readonly name: string;
+  readonly sizeBytes?: number;
+  readonly createdAt?: number;
+  readonly state?: string;
+}
+
+export interface HostedPortInfo {
+  readonly port: number;
+  readonly url: string;
+  readonly title?: string;
 }
 
 export interface ExecResult {
@@ -58,7 +77,10 @@ export type SandboxAction =
   | "delete"
   | "exec"
   | "usage"
-  | "list";
+  | "list"
+  | "snapshot"
+  | "fork"
+  | "host";
 
 export interface SandboxProvider {
   readonly name: string;
@@ -75,6 +97,24 @@ export interface SandboxProvider {
   exec(sandboxId: string, options: { readonly command: string; readonly timeoutSeconds: number }): Promise<ExecResult>;
   usage(sandboxId: string, window: { readonly since: number; readonly until: number }): Promise<SandboxUsage>;
   list(): AsyncIterable<ListedSandbox>;
+  saveSnapshot?(sandboxId: string, name: string): Promise<SavedSnapshotInfo>;
+  getSnapshot?(name: string): Promise<SavedSnapshotInfo | undefined>;
+  deleteSnapshot?(name: string): Promise<void>;
+  fork?(
+    sandboxId: string,
+    options: {
+      readonly idempotencyKey?: string;
+      readonly env?: Record<string, string>;
+      readonly machine?: SandboxMachine;
+      readonly ttlSeconds?: number | null;
+      readonly noEnv?: boolean;
+    }
+  ): Promise<{ readonly sandboxId: string; readonly createdAt?: number }>;
+  hostPort?(
+    sandboxId: string,
+    port: number,
+    options?: { readonly title?: string; readonly localhost?: boolean }
+  ): Promise<HostedPortInfo>;
 }
 
 export type SandboxErrorKind = "retryable" | "config" | "notFound" | "conflict" | "fatal";
@@ -102,7 +142,10 @@ const VERBS: Record<SandboxAction, string> = {
   delete: "delete",
   exec: "run commands in",
   usage: "meter",
-  list: "list"
+  list: "list",
+  snapshot: "manage saved snapshots for",
+  fork: "fork",
+  host: "publish preview ports for"
 };
 
 export const sandboxUserMessage = (error: unknown, doing: string): string => {

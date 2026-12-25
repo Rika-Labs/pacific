@@ -100,6 +100,7 @@ pub mod methods {
     pub const QUIT_CHECK: &str = "QuitCheck";
     pub const APP_QUITTING: &str = "AppQuitting";
     pub const QUIESCE_FOR_SLEEP: &str = "QuiesceForSleep";
+    pub const WAKE_FROM_SLEEP: &str = "WakeFromSleep";
     pub const AUTH_STATUS: &str = "AuthStatus";
     pub const SIGN_IN: &str = "SignIn";
     pub const SIGN_IN_HEADLESS: &str = "SignInHeadless";
@@ -166,6 +167,7 @@ pub mod methods {
     pub const RESIZE_TERMINAL: &str = "ResizeTerminal";
     pub const CLOSE_TERMINAL: &str = "CloseTerminal";
     pub const TERMINAL_STATUS: &str = "TerminalStatus";
+    pub const READ_TERMINAL_SCREEN: &str = "ReadTerminalScreen";
     pub const RUN_COMMAND: &str = "RunCommand";
     pub const READ_COMMAND_OUTPUT: &str = "ReadCommandOutput";
     pub const STOP_COMMAND: &str = "StopCommand";
@@ -223,6 +225,16 @@ pub mod methods {
     pub const CLOUD_SESSION_RETRY: &str = "CloudSessionRetry";
     pub const CLOUD_SESSION_DELETE: &str = "CloudSessionDelete";
     pub const CLOUD_USAGE: &str = "CloudUsage";
+    pub const CLOUD_KEEP_AWAKE: &str = "CloudKeepAwake";
+    pub const CLOUD_RUN_SETUP_AGAIN: &str = "CloudRunSetupAgain";
+    pub const CLOUD_READ_HOOK_LOG: &str = "CloudReadHookLog";
+    pub const CLOUD_SNAPSHOT_STATUS: &str = "CloudSnapshotStatus";
+    pub const CLOUD_REBUILD_SNAPSHOT: &str = "CloudRebuildSnapshot";
+    pub const CLOUD_HOST_PREVIEW_PORT: &str = "CloudHostPreviewPort";
+    pub const MOVE_CHAT_HOST: &str = "MoveChatHost";
+    pub const PREPARE_HANDOFF_BUNDLE: &str = "PrepareHandoffBundle";
+    pub const APPLY_HANDOFF_BUNDLE: &str = "ApplyHandoffBundle";
+    pub const ABORT_HANDOFF_QUIESCE: &str = "AbortHandoffQuiesce";
     pub const BILLING_STATUS: &str = "BillingStatus";
     pub const BILLING_CHECKOUT: &str = "BillingCheckout";
     pub const BILLING_PORTAL: &str = "BillingPortal";
@@ -356,6 +368,11 @@ pub fn local_only(method: &str) -> bool {
             | methods::EXPORT_PLUGIN
             | methods::CLOUD_SET_REACH
             | methods::CLOUD_SESSION_SET_REACH
+            | methods::WAKE_FROM_SLEEP
+            | methods::MOVE_CHAT_HOST
+            | methods::CLOUD_KEEP_AWAKE
+            | methods::CLOUD_SNAPSHOT_STATUS
+            | methods::CLOUD_REBUILD_SNAPSHOT
             | methods::UPSERT_MCP_SERVER
             | methods::SET_MCP_SERVER_ENABLED
             | methods::DELETE_MCP_SERVER
@@ -416,6 +433,7 @@ pub fn agent_allowed(method: &str) -> bool {
             | methods::READ_COMMAND_OUTPUT
             | methods::STOP_COMMAND
             | methods::LIST_BACKGROUND_COMMANDS
+            | methods::READ_TERMINAL_SCREEN
             | methods::LIST_PLUGINS
             | methods::PLUGIN_STATUS
             | methods::NEW_PLUGIN

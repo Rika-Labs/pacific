@@ -53,6 +53,8 @@ fn chat() -> Chat {
         parent_chat_id: None,
         child_kind: None,
         sleep: None,
+        host_epoch: 0,
+        dormant_cloud_device_id: None,
     }
 }
 

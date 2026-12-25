@@ -1459,6 +1459,18 @@ impl RegistryDoc {
             ),
             ("parentChatId", opt_str(chat.parent_chat_id.as_deref())),
             ("childKind", opt_str(chat.child_kind.map(pacific_proto::ChildKind::as_str))),
+            (
+                "hostEpoch",
+                if chat.host_epoch > 0 {
+                    json!(chat.host_epoch)
+                } else {
+                    Value::Null
+                },
+            ),
+            (
+                "dormantCloudDeviceId",
+                opt_str(chat.dormant_cloud_device_id.as_deref()),
+            ),
         ]);
         self.write(KIND_CHATS, &chat.id.clone(), OpKind::Upsert, set);
         Ok(())
@@ -1617,6 +1629,33 @@ impl RegistryDoc {
             OpKind::Update,
             fields([("deviceId", json!(device_id))]),
         );
+        Ok(true)
+    }
+
+    pub fn set_chat_host_moved(
+        &mut self,
+        chat_id: &str,
+        device_id: &str,
+        cwd: Option<&str>,
+        branch: Option<&str>,
+        host_epoch: u64,
+        dormant_cloud_device_id: Option<&str>,
+    ) -> Result<bool, DocError> {
+        if !self.row_exists(KIND_CHATS, chat_id) {
+            return Ok(false);
+        }
+        let mut set = fields([
+            ("deviceId", json!(device_id)),
+            ("hostEpoch", json!(host_epoch)),
+            ("dormantCloudDeviceId", opt_str(dormant_cloud_device_id)),
+        ]);
+        if let Some(cwd) = cwd {
+            set.insert("cwd".into(), json!(cwd));
+        }
+        if let Some(branch) = branch {
+            set.insert("branch".into(), json!(branch));
+        }
+        self.write(KIND_CHATS, chat_id, OpKind::Update, set);
         Ok(true)
     }
 

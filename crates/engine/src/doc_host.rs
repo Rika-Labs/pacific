@@ -757,7 +757,11 @@ pub(crate) fn latest_switch(
     for entry in entries.iter().rev().map(std::borrow::Borrow::borrow) {
         for part in &entry.parts {
             match part {
-                MessagePart::Switch { to_harness, .. } => {
+                MessagePart::Switch {
+                    to_harness,
+                    switch_kind,
+                    ..
+                } if switch_kind.as_deref() != Some("machine") => {
                     return Some(to_harness.as_deref().and_then(HarnessId::from_slug));
                 }
                 MessagePart::Fork { .. } => return None,
@@ -1569,6 +1573,8 @@ impl ChatDocHandle {
                 to: to.to_string(),
                 from_harness: Some(from_id.as_str().to_owned()),
                 to_harness: Some(to_id.as_str().to_owned()),
+                switch_kind: None,
+                handoff: None,
             }],
             created_at,
             device_id: self.device_id.clone(),

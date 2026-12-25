@@ -653,6 +653,10 @@ pub(crate) struct RawChat {
     slept_at: Option<i64>,
     #[serde(default)]
     sleep_woke_at: Option<i64>,
+    #[serde(default)]
+    host_epoch: u64,
+    #[serde(default)]
+    dormant_cloud_device_id: Option<String>,
 }
 
 fn lenient_chat_config<'de, D>(deserializer: D) -> Result<Option<ChatConfig>, D::Error>
@@ -697,6 +701,8 @@ impl From<RawChat> for Chat {
                 at: dt(raw.slept_at.unwrap_or(until)),
                 woke_at: raw.sleep_woke_at.map(dt),
             }),
+            host_epoch: raw.host_epoch,
+            dormant_cloud_device_id: raw.dormant_cloud_device_id,
         }
     }
 }
@@ -838,6 +844,8 @@ mod tests {
             last_seen_at: None,
             room_gen: None,
             sleep: None,
+            host_epoch: 0,
+            dormant_cloud_device_id: None,
         }
     }
 

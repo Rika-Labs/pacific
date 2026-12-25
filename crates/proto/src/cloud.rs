@@ -26,6 +26,9 @@ pub const CLOUD_SETUP_KEY: &str = "cloudSetup";
 
 pub const CLOUD_STAGE_UPDATING: &str = "updating";
 pub const CLOUD_STAGE_SLOW: &str = "slow";
+pub const CLOUD_STAGE_SETUP: &str = "setup";
+pub const CLOUD_STAGE_RESUME: &str = "resume";
+pub const CLOUD_STAGE_HANDOFF: &str = "handoff";
 
 pub fn cloud_setup_step(call: &crate::ToolCall) -> Option<&str> {
     match call {
@@ -189,6 +192,120 @@ pub struct CloudSession {
     pub stage: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub store_recovered_at: Option<f64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub detached: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_awake_until: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warm_until: Option<f64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disk_hydrating: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub health_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_sha: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudSnapshotInfo {
+    pub repo: String,
+    pub base_branch: String,
+    pub snapshot_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baked_sha: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_template: Option<String>,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub built_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_used_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build_log_tail: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudSnapshots {
+    #[serde(default)]
+    pub snapshots: Vec<CloudSnapshotInfo>,
+    #[serde(default)]
+    pub available: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveChatHostParams {
+    pub chat_id: String,
+    /// Either `"cloud"` or a target device ID.
+    pub target: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_space_id: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stop_active_turn: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reach: Option<CloudReach>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveChatHostResult {
+    pub chat_id: String,
+    pub from_device_id: String,
+    pub to_device_id: String,
+    pub host_epoch: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub unpushed_commits: u32,
+    #[serde(default)]
+    pub changed_files: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_files: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub created_worktree: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub native_session_transferred: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudHostPreviewResult {
+    pub port: u16,
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudHookLogResult {
+    pub hook: String,
+    pub path: String,
+    pub content: String,
+    #[serde(default)]
+    pub exists: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CloudDelegatePlacement {
+    #[default]
+    Fresh,
+    Shared,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]

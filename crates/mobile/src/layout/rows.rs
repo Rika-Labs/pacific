@@ -501,7 +501,7 @@ impl RowBuilder {
                             let text = format!("Forked from {source_title}");
                             rows.push(Placed { core: Arc::new(chip_row(ctx, &entry.id, id, "arrow.triangle.branch", ColorRole::TextTertiary, &text, WhiteSpace::Normal)), gap });
                         }
-                        MessagePart::Switch { id, from, to, from_harness, to_harness } => {
+                        MessagePart::Switch { id, from, to, from_harness, to_harness, .. } => {
                             let gap = gap_for(&rows, false);
                             rows.push(Placed {
                                 core: Arc::new(switch_row(ctx, &entry.id, id, (from, from_harness.as_deref()), (to, to_harness.as_deref()))),
