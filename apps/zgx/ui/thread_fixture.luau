@@ -306,6 +306,26 @@ ui.command {
 		end
 	end,
 }
+ui.command {
+	id = "session_on_local_only",
+	title = "The open session runs on a local-only folder without GitHub",
+	run = function()
+		local s = store.session:peek()
+		if s and s.id then
+			publish(s.id, { project = "notes", device = "mac", dormant_cloud_device_id = false })
+		end
+	end,
+}
+ui.command {
+	id = "session_with_dormant_cloud",
+	title = "The open session has a dormant Cloud VM",
+	run = function()
+		local s = store.session:peek()
+		if s and s.id then
+			publish(s.id, { project = "notes", device = "mac", dormant_cloud_device_id = "cloud-dormant-s2" })
+		end
+	end,
+}
 local kept_open = ui.state("fixture_opened", nil :: string?)
 local opened: string? = kept_open:peek()
 local TAIL_FIRST = ui.state("fixture_tail_first", 0)

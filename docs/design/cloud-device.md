@@ -25,9 +25,9 @@ device list shows it.
   agents get the user's own GitHub token, narrowed to that repository, for `git push` and
   `gh pr create`, so pushes and pull requests are the user's (see "GitHub").
 - **Side threads and delegation placement.** Subagent threads (`parentChatId`) default to
-  `placement: "shared"` or `"fresh"`: `shared` runs inside the parent session's sandbox (sharing
-  its checkout and files), while `fresh` spawns a dedicated Cloud sandbox inheriting the parent's
-  repository and reach (one level deep).
+  `placement: "fresh"` (dedicated Cloud sandbox inheriting the parent's repository and reach, one
+  level deep), with opt-in `placement: "shared"` (runs inside the parent session's sandbox,
+  sharing its checkout and files).
 - Opt-in. Nothing is provisioned, and no credential leaves a device, until the user enables
   Cloud in Settings → Cloud. Local login stays the default everywhere.
 
@@ -41,9 +41,9 @@ session engine ┘  runner JWT   Worker │    secret KEK (rotatable), daily can
  (one sandbox                         │
   per session)                        ├─ CloudAccount DO per (org, user): account,
                                       │    sessions (repo + sandbox + lifecycle each), metering
-                                      ├─ ProjectBakery DO per org (`bakery1/{orgId}`):
+                                      ├─ ProjectBakery DO per user (`bakery1/{orgId}/{userId}`):
                                       │    saved per-repo/branch snapshot metadata & baking
-                                      ├─ CloudIndex DO: every Cloud user (cron, orphan scan)
+                                      ├─ CloudIndex DO: every Cloud user & `bakery_accounts` (cron, orphan scan)
                                       └─ Workflows per session: provision / wake / sleep / delete
 ```
 
@@ -1072,7 +1072,7 @@ Cloud v2 uses Boat's native suspend/resume primitives alongside cooperative engi
   `pacific quiesce --park` (IPC `QuiesceForSleep { park: true }`). The engine stops accepting new
   work, flushes in-memory state to disk, parks its edge socket cleanly, and marks itself parked
   (`is_parked()`). On a `warm` resume Boat preserves memory/process state, and if a sleep is
-  aborted the workflow runs `pacific wake` (`wake_from_park()`) to lift the park flag and reconnect
+  aborted the workflow runs `pacific wake --abort-sleep` (`wake_from_park()`) to lift the park flag and reconnect
   without restarting the engine process.
 - **10-minute warm window (`warmUntil`)**: Stopping a Boat sandbox records `warmUntil` for 10
   minutes after stop. Waking while `now < warmUntil` (and without changing machine size) is
@@ -1102,16 +1102,16 @@ owning `CloudAccount`:
 
 ### `ProjectBakery` saved snapshots & secret isolation
 
-Each organization has a `ProjectBakery` Durable Object (`bakery1/{orgId}`,
-`edge/src/cloud/project-bakery.ts`) that caches pre-built base snapshots keyed by
-`(repo, baseBranch)`:
+Each user has a `ProjectBakery` Durable Object (`bakery1/{orgId}/{userId}`, tracked in
+`CloudIndex` `bakery_accounts`, `edge/src/cloud/project-bakery.ts`) that caches pre-built base
+snapshots keyed by `(repo, baseBranch)`:
 
 - **Automatic baking**: Repositories with an executable `.agents/setup` script can have a base
   snapshot baked (`pproj-*`) storing `bakedSha`, `setupHash`, `baseTemplate`, `status`
   (`ready` / `building` / `failed`), `builtAt`, `lastUsedAt`, `lastError`, and `buildLogTail`.
   New sessions boot from the ready snapshot and pass `PACIFIC_CLOUD_SNAPSHOT_SHA` in session env.
 - **Secret isolation**: Bake sandboxes run with `noEnv: true` and strict prewarm isolation — no
-  user vault credentials or personal API keys are persisted into shared `ProjectBakery` snapshots.
+  user vault credentials or personal API keys are persisted into `ProjectBakery` snapshots.
   Only repo dependencies and `.agents/setup` outputs are baked.
 - **Management & UI**: `CloudSnapshotStatus` and `CloudRebuildSnapshot` RPCs power **Settings →
   Cloud → Project snapshots**, displaying status badges, commit SHA, build age, last error, and
@@ -1164,11 +1164,14 @@ Cloud sandboxes expose dev servers over signed Boat HTTPS preview URLs
 
 - `crates/preview/src/catalog.rs` and `cloud_host.rs` validate (`https://`, length ≤ 1024) and
   preserve `publicUrl` across local catalog refreshes.
-- `apps/zgx/src/previews.rs` exposes `public_url` on preview entries bridged from `WatchPreviews`
-  to Luau and sets `url` to prefer `public_url` when present, falling back to the local proxy URL
-  `http://{hostname}:{proxy_port}` (or `http://localhost:{port}`).
-- In-panel preview rows and browser autocomplete suggestions open `sv.url`, and display hosts
-  without leaking query tokens (`^%a+://([^/?#]+)`).
+- `apps/zgx/src/previews.rs` validates (`https://`, no credentials/whitespace/control chars, no
+  `localhost` or IP literals, subdomain under `.on.boat.dev`, length ≤ 1024) and exposes
+  `public_url` on preview entries bridged from `WatchPreviews` to Luau, setting `url` to prefer
+  `public_url` when valid and falling back to the local proxy URL `http://{hostname}:{proxy_port}`
+  (or `http://localhost:{port}`).
+- In-panel preview rows (including `pacific-v2`) and browser autocomplete suggestions
+  (`browser_suggest.luau`) open `sv.url`, while displayed hosts, tooltips, and autocomplete
+  fill/title/detail strings strip query tokens and fragments (`[?#].*`).
 
 ### Keep Awake (4h)
 

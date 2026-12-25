@@ -3397,7 +3397,6 @@
       "keep_awake": "Keep awake 4h",
       "keep_awake_active": "Awake · {time} left — Turn off",
       "keep_awake_failed": "Couldn't keep this Cloud machine awake.",
-      "continue_on_mac": "Continue on This Mac",
       "continue_on_this_device": "Continue on This device",
       "continue_on_cloud": "Continue on Cloud",
       "continue_on_device": "Continue on {device}",

@@ -1226,12 +1226,26 @@ local function Composer(): Node
 							end
 						end
 					elseif cloud.on() then
-						table.insert(out, {
-							id = "cloud",
-							label = label_with_stop(ui.t("thread.cloud_machine.continue_on_cloud"):get()),
-							cloud = true,
-							stop_active = stop_active,
-						})
+						local has_dormant = (type((s :: any).dormant_cloud_device_id) == "string" and (s :: any).dormant_cloud_device_id ~= "")
+							or cloud.session_for(s.id, nil) ~= nil
+						local can_cloud = has_dormant
+						if not can_cloud and s.project then
+							for _, p in sessions.projects:get() do
+								if p.id == s.project then
+									can_cloud = cloud.reaches(p.github) ~= nil
+										or (string.sub(p.device, 1, 6) == "cloud-" and type(p.github) == "string" and p.github ~= "")
+									break
+								end
+							end
+						end
+						if can_cloud then
+							table.insert(out, {
+								id = "cloud",
+								label = label_with_stop(ui.t("thread.cloud_machine.continue_on_cloud"):get()),
+								cloud = true,
+								stop_active = stop_active,
+							})
+						end
 					end
 					return out
 				end,

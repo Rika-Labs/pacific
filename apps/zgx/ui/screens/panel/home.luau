@@ -970,7 +970,8 @@ local function lanes(props: Props, sid: string): Node
 		return out
 	end)
 	local function port_tip(l: any): string
-		local says = l.command or l.url or l.title
+		local clean_url = if type(l.url) == "string" then (string.gsub(l.url, "[?#].*", "")) else nil
+		local says = l.command or clean_url or l.title
 		return if l.closed then `{locale.s("panel.home.port_closed")}\n{says}` else says
 	end
 	local function port_menu(l: any): { any }?
