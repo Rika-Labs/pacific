@@ -1,7 +1,6 @@
 //! Suite A: `DiscoverBench` (40 unique tasks: 10 Dev, 14 Val, 16 Test).
 //!
-//! Strictly evaluates the real `pacific_engine::search_index::SearchIndex` against a legacy
-//! `list_chats` baseline across 500 seeded threads, 15 spaces (with multi-worktree repo
+//! Strictly evaluates the real `pacific_engine::search_index::SearchIndex` across 500 seeded threads, 15 spaces (with multi-worktree repo
 //! grouping), 3 devices, FTS5 keyword/phrase/operator escaping, `file:` reverse-index lookups,
 //! Amp DSL compound filters, space discovery with real temp-dir repo summaries, and
 //! `Pacific-Thread-ID` commit trailer traceability.
@@ -22,8 +21,8 @@ use pacific_proto::{
 use tempfile::TempDir;
 
 use crate::harness::{category_pass_rate, estimate_json_bytes, mean_turns};
-use crate::stats::{SplitMix64, compute_paired_stats, derive_run_seed};
-use crate::types::{ArmOutcome, GateCheck, PairedTaskResult, Split, SuiteEvaluation};
+use crate::stats::{SplitMix64, compute_stats, derive_run_seed};
+use crate::types::{ArmOutcome, GateCheck, TaskResult, Split, SuiteEvaluation};
 
 pub const SUITE_ID: &str = "discover";
 pub const SUITE_NAME: &str = "DiscoverBench";
@@ -49,51 +48,48 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> Result<SuiteEvaluation> {
         rng.shuffle(&mut tasks);
 
         for task in &tasks {
-            let (baseline, upgraded) = evaluate_task(&corpus, task);
-            results.push(PairedTaskResult {
+            let upgraded = evaluate_task(&corpus, task);
+            results.push(TaskResult {
                 suite: SUITE_ID.to_owned(),
                 task_id: task.id.clone(),
                 category: task.category.to_owned(),
                 split: task.split,
                 run_index,
-                baseline,
-                upgraded,
+                outcome: upgraded,
             });
         }
     }
 
-    let stats = compute_paired_stats(&results, derive_run_seed(base_seed, SUITE_SALT, 0xFFFF));
-    let mean_upg_turns = mean_turns(&results, true);
-    let mean_base_turns = mean_turns(&results, false);
+    let stats = compute_stats(&results);
+    let mean_upg_turns = mean_turns(&results);
 
     let mut extra_metrics = BTreeMap::new();
-    extra_metrics.insert("mean_turns_upgraded".into(), mean_upg_turns);
-    extra_metrics.insert("mean_turns_baseline".into(), mean_base_turns);
+    extra_metrics.insert("mean_turns".into(), mean_upg_turns);
     extra_metrics.insert(
         "keyword_fts_pass_rate".into(),
-        category_pass_rate(&results, true, "keyword_fts"),
+        category_pass_rate(&results, "keyword_fts"),
     );
     extra_metrics.insert(
         "file_lookup_pass_rate".into(),
-        category_pass_rate(&results, true, "file_lookup"),
+        category_pass_rate(&results, "file_lookup"),
     );
     extra_metrics.insert(
         "dsl_filter_pass_rate".into(),
-        category_pass_rate(&results, true, "dsl_filter"),
+        category_pass_rate(&results, "dsl_filter"),
     );
     extra_metrics.insert(
         "space_discovery_pass_rate".into(),
-        category_pass_rate(&results, true, "space_discovery"),
+        category_pass_rate(&results, "space_discovery"),
     );
     extra_metrics.insert(
         "commit_trailer_pass_rate".into(),
-        category_pass_rate(&results, true, "commit_trailer"),
+        category_pass_rate(&results, "commit_trailer"),
     );
 
     let gates = vec![
         GateCheck::gte(
             "recall_at_5",
-            stats.upgraded_pass_rate,
+            stats.pass_rate,
             0.95,
             "Overall Recall@5 for upgraded SearchIndex discovery",
         ),
@@ -108,18 +104,6 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> Result<SuiteEvaluation> {
             mean_upg_turns,
             1.5,
             "Mean logical turns per discovery task",
-        ),
-        GateCheck::gte(
-            "token_reduction",
-            stats.token_reduction,
-            0.70,
-            "Token reduction vs legacy full list_chats payload",
-        ),
-        GateCheck::lt(
-            "mcnemar_p_value",
-            stats.mcnemar_p_value,
-            0.01,
-            "Exact two-sided McNemar significance vs legacy baseline",
         ),
         GateCheck::lte(
             "rerun_flip_rate",
@@ -163,8 +147,6 @@ struct Corpus {
     spaces: Vec<Space>,
     chats: Vec<Thread>,
     sessions: Vec<Session>,
-    legacy_chats_bytes: u64,
-    legacy_spaces_bytes: u64,
     _temp_dirs: Vec<TempDir>,
     targets: HashMap<String, String>,
     aux_ids: HashMap<String, String>,
@@ -180,8 +162,6 @@ enum TaskKind {
         must_precede_id: Option<String>,
         /// Optional substring that must NOT appear in any hit's `matched_files`.
         forbid_matched_file: Option<String>,
-        /// Naive title substring needle for legacy baseline (if any).
-        legacy_title_needle: Option<String>,
     },
     DiscoverSpaces {
         query: Option<String>,
@@ -209,7 +189,7 @@ struct DiscoverTask {
     kind: TaskKind,
 }
 
-fn evaluate_task(corpus: &Corpus, task: &DiscoverTask) -> (ArmOutcome, ArmOutcome) {
+fn evaluate_task(corpus: &Corpus, task: &DiscoverTask) -> ArmOutcome {
     match &task.kind {
         TaskKind::SearchThreads {
             query,
@@ -217,14 +197,7 @@ fn evaluate_task(corpus: &Corpus, task: &DiscoverTask) -> (ArmOutcome, ArmOutcom
             target_id,
             must_precede_id,
             forbid_matched_file,
-            legacy_title_needle,
         } => {
-            let baseline = eval_legacy_search(
-                corpus,
-                target_id,
-                *include_archived,
-                legacy_title_needle.as_deref(),
-            );
             let t0 = Instant::now();
             let search_res = corpus.index.search_threads(query, *include_archived, TOP_K);
             let latency_ms = t0.elapsed().as_millis() as u64;
@@ -296,7 +269,7 @@ fn evaluate_task(corpus: &Corpus, task: &DiscoverTask) -> (ArmOutcome, ArmOutcom
                     }
                 }
             };
-            (baseline, upgraded)
+            upgraded
         }
         TaskKind::DiscoverSpaces {
             query,
@@ -310,19 +283,6 @@ fn evaluate_task(corpus: &Corpus, task: &DiscoverTask) -> (ArmOutcome, ArmOutcom
             min_worktrees,
             expected_summary_substr,
         } => {
-            let requires_grouping_or_counts = *min_active > 0
-                || *min_waiting > 0
-                || *has_active_threads == Some(true)
-                || *has_active_threads == Some(false)
-                || (!*include_worktrees && *min_worktrees > 0);
-            let baseline = eval_legacy_spaces(
-                corpus,
-                expected_space_id,
-                query.as_deref(),
-                device_filter.as_deref(),
-                expected_summary_substr.as_deref(),
-                requires_grouping_or_counts,
-            );
             let t0 = Instant::now();
             let items: Vec<SpaceDiscoveryItem> = corpus.index.discover_spaces(
                 &corpus.spaces,
@@ -383,23 +343,13 @@ fn evaluate_task(corpus: &Corpus, task: &DiscoverTask) -> (ArmOutcome, ArmOutcom
                 )
                 .with_metric("recall_at_5", 0.0)
             };
-            (baseline, upgraded)
+            upgraded
         }
         TaskKind::CommitTrailer {
             commit_message,
             expected_thread_ids,
             verify_in_index,
         } => {
-            // Legacy list_chats has no trailer extractor and dumps all chat rows.
-            let baseline = ArmOutcome::fail(
-                0.0,
-                4.0,
-                corpus.legacy_chats_bytes,
-                1,
-                FailureClass::Reason,
-                "legacy list_chats cannot parse Pacific-Thread-ID commit trailers",
-            )
-            .with_metric("recall_at_5", 0.0);
 
             let t0 = Instant::now();
             let extracted = extract_thread_ids_from_commit_message(commit_message);
@@ -453,120 +403,8 @@ fn evaluate_task(corpus: &Corpus, task: &DiscoverTask) -> (ArmOutcome, ArmOutcom
                 )
                 .with_metric("recall_at_5", 0.0)
             };
-            (baseline, upgraded)
+            upgraded
         }
-    }
-}
-
-fn eval_legacy_search(
-    corpus: &Corpus,
-    target_id: &str,
-    include_archived: bool,
-    title_needle: Option<&str>,
-) -> ArmOutcome {
-    let mut ranked: Vec<&Thread> = corpus
-        .chats
-        .iter()
-        .filter(|c| include_archived || !c.archived)
-        .filter(|c| match title_needle {
-            Some(needle) => c
-                .title
-                .as_deref()
-                .is_some_and(|t| t.to_ascii_lowercase().contains(&needle.to_ascii_lowercase())),
-            None => true,
-        })
-        .collect();
-    ranked.sort_by_key(|c| std::cmp::Reverse(c.last_message_at));
-
-    let pos = ranked.iter().position(|c| c.id == target_id);
-    if let Some(idx) = pos
-        && idx < TOP_K
-    {
-        ArmOutcome::pass(1.0, 1.0, corpus.legacy_chats_bytes, 1)
-            .with_metric("recall_at_5", 1.0)
-    } else {
-        let scan_turns = match pos {
-            Some(idx) => ((idx / TOP_K) + 1).clamp(2, 10) as f64,
-            None => 8.0,
-        };
-        ArmOutcome::fail(
-            0.0,
-            scan_turns,
-            corpus.legacy_chats_bytes,
-            1,
-            FailureClass::Reason,
-            "target outside legacy list_chats naive top-5",
-        )
-        .with_metric("recall_at_5", 0.0)
-    }
-}
-
-fn eval_legacy_spaces(
-    corpus: &Corpus,
-    expected_space_id: &str,
-    query: Option<&str>,
-    device_filter: Option<&str>,
-    expected_summary_substr: Option<&str>,
-    requires_grouping_or_counts: bool,
-) -> ArmOutcome {
-    // Legacy client receives raw ungrouped spaces list with no repo summaries or live counts.
-    if expected_summary_substr.is_some() {
-        return ArmOutcome::fail(
-            0.0,
-            4.0,
-            corpus.legacy_spaces_bytes,
-            1,
-            FailureClass::Reason,
-            "legacy spaces listing has no README/Cargo/package.json summary extraction",
-        )
-        .with_metric("recall_at_5", 0.0);
-    }
-    let filtered: Vec<&Space> = corpus
-        .spaces
-        .iter()
-        .filter(|s| {
-            query.is_none_or(|q| {
-                let ql = q.to_ascii_lowercase();
-                s.display_name().to_ascii_lowercase().contains(&ql)
-                    || s.path.to_ascii_lowercase().contains(&ql)
-            })
-        })
-        .filter(|s| {
-            device_filter.is_none_or(|df| {
-                let dl = df.to_ascii_lowercase();
-                s.device_id.to_ascii_lowercase().contains(&dl)
-                    || corpus
-                        .devices
-                        .iter()
-                        .find(|d| d.id == s.device_id)
-                        .is_some_and(|d| d.name.to_ascii_lowercase().contains(&dl))
-            })
-        })
-        .take(TOP_K)
-        .collect();
-    if filtered.iter().any(|s| s.id == expected_space_id) && !requires_grouping_or_counts {
-        ArmOutcome::pass(1.0, 1.0, corpus.legacy_spaces_bytes, 1)
-            .with_metric("recall_at_5", 1.0)
-    } else if filtered.iter().any(|s| s.id == expected_space_id) {
-        ArmOutcome::fail(
-            0.0,
-            3.0,
-            corpus.legacy_spaces_bytes,
-            1,
-            FailureClass::Reason,
-            "legacy spaces listing lacks repo grouping and live active/waiting counts",
-        )
-        .with_metric("recall_at_5", 0.0)
-    } else {
-        ArmOutcome::fail(
-            0.0,
-            5.0,
-            corpus.legacy_spaces_bytes,
-            1,
-            FailureClass::Reason,
-            "expected space outside legacy naive top-5",
-        )
-        .with_metric("recall_at_5", 0.0)
     }
 }
 
@@ -1418,8 +1256,6 @@ fn build_corpus(rng: &mut SplitMix64) -> Result<Corpus> {
         },
     ];
 
-    let legacy_chats_bytes = estimate_json_bytes(&chats);
-    let legacy_spaces_bytes = estimate_json_bytes(&(&spaces, &chats));
 
     Ok(Corpus {
         index,
@@ -1428,8 +1264,6 @@ fn build_corpus(rng: &mut SplitMix64) -> Result<Corpus> {
         spaces,
         chats,
         sessions,
-        legacy_chats_bytes,
-        legacy_spaces_bytes,
         _temp_dirs: vec![dir_telemetry, dir_ast, dir_dag, dir_py],
         targets,
         aux_ids,
@@ -1456,7 +1290,6 @@ fn build_tasks(corpus: &Corpus) -> Vec<DiscoverTask> {
                 target_id: t("kw_oauth"),
                 must_precede_id: None,
                 forbid_matched_file: None,
-                legacy_title_needle: Some("OAuth2".into()),
             },
         },
         DiscoverTask {
@@ -1469,7 +1302,6 @@ fn build_tasks(corpus: &Corpus) -> Vec<DiscoverTask> {
                 target_id: t("kw_rwlock"),
                 must_precede_id: None,
                 forbid_matched_file: None,
-                legacy_title_needle: Some("RwLock".into()),
             },
         },
         DiscoverTask {
@@ -1482,7 +1314,6 @@ fn build_tasks(corpus: &Corpus) -> Vec<DiscoverTask> {
                 target_id: t("kw_backoff"),
                 must_precede_id: None,
                 forbid_matched_file: None,
-                legacy_title_needle: Some("backoff".into()),
             },
         },
         DiscoverTask {
@@ -1495,7 +1326,6 @@ fn build_tasks(corpus: &Corpus) -> Vec<DiscoverTask> {
                 target_id: t("kw_operator"),
                 must_precede_id: None,
                 forbid_matched_file: None,
-                legacy_title_needle: Some("deadlock".into()),
             },
         },
         DiscoverTask {
@@ -1508,7 +1338,6 @@ fn build_tasks(corpus: &Corpus) -> Vec<DiscoverTask> {
                 target_id: t("kw_blake3"),
                 must_precede_id: None,
                 forbid_matched_file: None,
-                legacy_title_needle: Some("BLAKE3".into()),
             },
         },
         DiscoverTask {
@@ -1521,7 +1350,6 @@ fn build_tasks(corpus: &Corpus) -> Vec<DiscoverTask> {
                 target_id: t("kw_crdt"),
                 must_precede_id: None,
                 forbid_matched_file: None,
-                legacy_title_needle: Some("LoroDoc".into()),
             },
         },
         DiscoverTask {
@@ -1534,7 +1362,6 @@ fn build_tasks(corpus: &Corpus) -> Vec<DiscoverTask> {
                 target_id: t("kw_sqlite"),
                 must_precede_id: None,
                 forbid_matched_file: None,
-                legacy_title_needle: Some("busy_timeout".into()),
             },
         },
         DiscoverTask {
@@ -1547,7 +1374,6 @@ fn build_tasks(corpus: &Corpus) -> Vec<DiscoverTask> {
                 target_id: t("kw_ringbuf"),
                 must_precede_id: None,
                 forbid_matched_file: None,
-                legacy_title_needle: Some("ring buffer".into()),
             },
         },
         // --- 10 file_lookup tasks (3 Dev, 3 Val, 4 Test) ---
@@ -1561,7 +1387,6 @@ fn build_tasks(corpus: &Corpus) -> Vec<DiscoverTask> {
                 target_id: t("file_auth_write"),
                 must_precede_id: Some(a("dist_auth_read")),
                 forbid_matched_file: Some("src/auth2.rs".into()),
-                legacy_title_needle: Some("src/auth.rs".into()),
             },
         },
         DiscoverTask {
@@ -1574,7 +1399,6 @@ fn build_tasks(corpus: &Corpus) -> Vec<DiscoverTask> {
                 target_id: t("file_tls"),
                 must_precede_id: None,
                 forbid_matched_file: None,
-                legacy_title_needle: Some("tls.rs".into()),
             },
         },
         DiscoverTask {
@@ -1587,7 +1411,6 @@ fn build_tasks(corpus: &Corpus) -> Vec<DiscoverTask> {
                 target_id: t("file_delegation_guard"),
                 must_precede_id: None,
                 forbid_matched_file: None,
-                legacy_title_needle: Some("delegation_guard".into()),
             },
         },
         DiscoverTask {
@@ -1600,7 +1423,6 @@ fn build_tasks(corpus: &Corpus) -> Vec<DiscoverTask> {
                 target_id: t("file_wal_write"),
                 must_precede_id: Some(a("dist_wal_read")),
                 forbid_matched_file: None,
-                legacy_title_needle: Some("wal_compactor".into()),
             },
         },
         DiscoverTask {
@@ -1613,7 +1435,6 @@ fn build_tasks(corpus: &Corpus) -> Vec<DiscoverTask> {
                 target_id: t("file_cron"),
                 must_precede_id: None,
                 forbid_matched_file: None,
-                legacy_title_needle: Some("cron.rs".into()),
             },
         },
         DiscoverTask {
@@ -1626,7 +1447,6 @@ fn build_tasks(corpus: &Corpus) -> Vec<DiscoverTask> {
                 target_id: t("file_frame_codec"),
                 must_precede_id: None,
                 forbid_matched_file: None,
-                legacy_title_needle: Some("frame_codec".into()),
             },
         },
         DiscoverTask {
@@ -1639,7 +1459,6 @@ fn build_tasks(corpus: &Corpus) -> Vec<DiscoverTask> {
                 target_id: t("file_config_ts"),
                 must_precede_id: None,
                 forbid_matched_file: Some("src/config.test.ts".into()),
-                legacy_title_needle: Some("config.ts".into()),
             },
         },
         DiscoverTask {
@@ -1652,7 +1471,6 @@ fn build_tasks(corpus: &Corpus) -> Vec<DiscoverTask> {
                 target_id: t("file_token_bucket"),
                 must_precede_id: Some(a("dist_bucket_read")),
                 forbid_matched_file: None,
-                legacy_title_needle: Some("token_bucket".into()),
             },
         },
         DiscoverTask {
@@ -1665,7 +1483,6 @@ fn build_tasks(corpus: &Corpus) -> Vec<DiscoverTask> {
                 target_id: t("file_pool_rs"),
                 must_precede_id: None,
                 forbid_matched_file: Some("pool_metrics.rs".into()),
-                legacy_title_needle: Some("pool.rs".into()),
             },
         },
         DiscoverTask {
@@ -1678,7 +1495,6 @@ fn build_tasks(corpus: &Corpus) -> Vec<DiscoverTask> {
                 target_id: t("file_billing_calc"),
                 must_precede_id: None,
                 forbid_matched_file: None,
-                legacy_title_needle: Some("calculator.rs".into()),
             },
         },
         // --- 10 dsl_filter tasks (2 Dev, 4 Val, 4 Test) ---
@@ -1692,7 +1508,6 @@ fn build_tasks(corpus: &Corpus) -> Vec<DiscoverTask> {
                 target_id: t("dsl_project"),
                 must_precede_id: None,
                 forbid_matched_file: None,
-                legacy_title_needle: Some("invoice webhook".into()),
             },
         },
         DiscoverTask {
@@ -1705,7 +1520,6 @@ fn build_tasks(corpus: &Corpus) -> Vec<DiscoverTask> {
                 target_id: t("dsl_repo_harness"),
                 must_precede_id: None,
                 forbid_matched_file: None,
-                legacy_title_needle: Some("keystore".into()),
             },
         },
         DiscoverTask {
@@ -1718,7 +1532,6 @@ fn build_tasks(corpus: &Corpus) -> Vec<DiscoverTask> {
                 target_id: t("dsl_device_status"),
                 must_precede_id: None,
                 forbid_matched_file: None,
-                legacy_title_needle: Some("Shader compile".into()),
             },
         },
         DiscoverTask {
@@ -1731,7 +1544,6 @@ fn build_tasks(corpus: &Corpus) -> Vec<DiscoverTask> {
                 target_id: t("dsl_model_label"),
                 must_precede_id: None,
                 forbid_matched_file: None,
-                legacy_title_needle: Some("CSP header".into()),
             },
         },
         DiscoverTask {
@@ -1744,7 +1556,6 @@ fn build_tasks(corpus: &Corpus) -> Vec<DiscoverTask> {
                 target_id: t("dsl_branch"),
                 must_precede_id: None,
                 forbid_matched_file: None,
-                legacy_title_needle: Some("lock ordering".into()),
             },
         },
         DiscoverTask {
@@ -1757,7 +1568,6 @@ fn build_tasks(corpus: &Corpus) -> Vec<DiscoverTask> {
                 target_id: t("dsl_commit"),
                 must_precede_id: None,
                 forbid_matched_file: None,
-                legacy_title_needle: Some("9f4c2a1".into()),
             },
         },
         DiscoverTask {
@@ -1770,7 +1580,6 @@ fn build_tasks(corpus: &Corpus) -> Vec<DiscoverTask> {
                 target_id: t("dsl_pr"),
                 must_precede_id: None,
                 forbid_matched_file: None,
-                legacy_title_needle: Some("418".into()),
             },
         },
         DiscoverTask {
@@ -1783,7 +1592,6 @@ fn build_tasks(corpus: &Corpus) -> Vec<DiscoverTask> {
                 target_id: t("dsl_parent_depth"),
                 must_precede_id: None,
                 forbid_matched_file: None,
-                legacy_title_needle: Some("profiler child".into()),
             },
         },
         DiscoverTask {
@@ -1796,7 +1604,6 @@ fn build_tasks(corpus: &Corpus) -> Vec<DiscoverTask> {
                 target_id: t("dsl_tree_d3"),
                 must_precede_id: None,
                 forbid_matched_file: None,
-                legacy_title_needle: Some("flamegraph".into()),
             },
         },
         DiscoverTask {
@@ -1809,7 +1616,6 @@ fn build_tasks(corpus: &Corpus) -> Vec<DiscoverTask> {
                 target_id: t("dsl_archived_window"),
                 must_precede_id: None,
                 forbid_matched_file: None,
-                legacy_title_needle: Some("SSO retirement".into()),
             },
         },
         // --- 6 space_discovery tasks (2 Dev, 2 Val, 2 Test) ---

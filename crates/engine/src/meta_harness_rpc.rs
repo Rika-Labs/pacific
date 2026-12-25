@@ -426,7 +426,7 @@ struct ReadThreadViewParams {
     #[serde(alias = "id")]
     chat_id: String,
     #[serde(default)]
-    mode: ReadThreadMode,
+    mode: Option<ReadThreadMode>,
     #[serde(default)]
     start: Option<isize>,
     #[serde(default)]
@@ -1623,33 +1623,31 @@ impl EngineRpc {
                 push_dsl_filter(&mut query, "tree", p.tree.as_deref());
                 push_dsl_filter(&mut query, "status", p.status.as_deref());
                 let requested_limit = p.limit.unwrap_or(20);
-                let search_limit = if caller_agent.is_some() {
-                    requested_limit.saturating_mul(10).max(200)
-                } else {
-                    requested_limit
-                };
-                let mut hits = mh
-                    .search_index
-                    .search_threads(&query, p.include_archived, search_limit)
-                    .map_err(|e| RpcError::Failed(e.to_string()))?;
-                if let Some(agent_chat) = caller_agent.as_deref() {
+                let hits = if let Some(agent_chat) = caller_agent.as_deref() {
                     let (caller_space, caller_root, _, all_chats) =
                         self.agent_read_context(agent_chat)?;
                     let chat_by_id: HashMap<&str, &Thread> =
                         all_chats.iter().map(|c| (c.id.as_str(), c)).collect();
-                    hits.retain(|hit| {
-                        chat_by_id.get(hit.chat_id.as_str()).is_some_and(|target| {
-                            Self::agent_can_read_chat(
-                                agent_chat,
-                                target,
-                                caller_space.as_deref(),
-                                &caller_root,
-                                &all_chats,
-                            )
-                        })
-                    });
-                    hits.truncate(requested_limit);
+                    // The asking thread holds the words just searched for, so it always matched
+                    // best. It stays in listings by filter, and when searched for by its id.
+                    let hide_self = crate::search_index::ThreadQuery::parse(&query).has_text()
+                        && !query.contains(agent_chat);
+                    mh.search_index.search_threads_where(&query, p.include_archived, requested_limit, &|id| {
+                        !(hide_self && id == agent_chat)
+                            && chat_by_id.get(id).is_some_and(|target| {
+                                Self::agent_can_read_chat(
+                                    agent_chat,
+                                    target,
+                                    caller_space.as_deref(),
+                                    &caller_root,
+                                    &all_chats,
+                                )
+                            })
+                    })
+                } else {
+                    mh.search_index.search_threads(&query, p.include_archived, requested_limit)
                 }
+                .map_err(|e| RpcError::Failed(e.to_string()))?;
                 let sessions = self.workspace().merged_sessions(&self.sessions().watch_sessions());
                 let session_by_chat: HashMap<&str, &pacific_proto::Session> =
                     sessions.iter().map(|s| (s.thread_id.as_str(), s)).collect();
@@ -1857,6 +1855,10 @@ impl EngineRpc {
                     if !target.draft {
                         continue;
                     }
+                    self.doc_host()
+                        .give_worktree_if_isolated(&chat_id)
+                        .await
+                        .map_err(|e| RpcError::Failed(format!("no worktree for '{chat_id}': {e}")))?;
                     if self
                         .workspace()
                         .set_thread_draft(&chat_id, false)
@@ -3086,8 +3088,17 @@ impl EngineRpc {
                 Vec::new()
             }
         };
+        let given = |text: &Option<String>| text.as_deref().is_some_and(|t| !t.trim().is_empty());
         let options = ReadThreadOptions {
-            mode: p.mode,
+            mode: p.mode.unwrap_or(if given(&p.question) {
+                ReadThreadMode::Extract
+            } else if given(&p.pattern) {
+                ReadThreadMode::Search
+            } else if p.start.is_some() || p.role_glob.is_some() {
+                ReadThreadMode::Slice
+            } else {
+                ReadThreadMode::Compact
+            }),
             limit: p.limit,
             offset: p.offset,
             start: p.start,
@@ -3917,6 +3928,13 @@ impl EngineCodeModeHost {
             tracing::warn!(child = %child_id, error = %err, "failed to rename spawned child chat");
         }
 
+        if !draft
+            && let Err(err) = self.rpc.doc_host().give_worktree_if_isolated(&child_id).await
+        {
+            let _ = self.rpc.workspace().set_thread_archived(&child_id, true);
+            return Err(format!("no worktree for the new thread: {err}"));
+        }
+
         let sessions = self
             .rpc
             .workspace()
@@ -4059,10 +4077,9 @@ impl EngineCodeModeHost {
             }
             "threads.read" => {
                 if let Some(obj) = args.as_object_mut()
-                    && !obj.contains_key("chatId")
-                    && let Some(id) = obj.get("id").cloned()
+                    && let Some(id) = obj.remove("id")
                 {
-                    obj.insert("chatId".to_owned(), id);
+                    obj.entry("chatId").or_insert(id);
                 }
                 self.call_rpc_value(methods::READ_THREAD_VIEW, args).await
             }
@@ -4202,10 +4219,9 @@ impl EngineCodeModeHost {
             }
             "threads.verify" => {
                 if let Some(obj) = args.as_object_mut()
-                    && !obj.contains_key("targetChatId")
-                    && let Some(id) = obj.get("id").cloned()
+                    && let Some(id) = obj.remove("id")
                 {
-                    obj.insert("targetChatId".to_owned(), id);
+                    obj.entry("targetChatId").or_insert(id);
                 }
                 self.call_rpc_value(methods::VERIFY_THREAD, args).await
             }
@@ -4215,10 +4231,9 @@ impl EngineCodeModeHost {
             }
             "threads.startDrafts" => {
                 if let Some(obj) = args.as_object_mut()
-                    && !obj.contains_key("chatIds")
-                    && let Some(ids) = obj.get("ids").cloned()
+                    && let Some(ids) = obj.remove("ids")
                 {
-                    obj.insert("chatIds".to_owned(), ids);
+                    obj.entry("chatIds").or_insert(ids);
                 }
                 self.call_rpc_value(methods::START_DRAFT_THREADS, args).await
             }
@@ -4482,6 +4497,15 @@ mod tests {
     use pacific_sync::DocsStore;
     use tempfile::TempDir;
 
+    fn git_init(repo: &Path) {
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "start"][..],
+        ] {
+            assert!(std::process::Command::new("git").args(args).current_dir(repo).status().unwrap().success());
+        }
+    }
+
     struct TestEnv {
         _dir: TempDir,
         rpc: EngineRpc,
@@ -4520,7 +4544,8 @@ mod tests {
             .unwrap();
             doc_host.set_workspace(workspace.clone());
             doc_host.set_sessions(sessions.clone());
-            let repos = crate::Repos::new(dir.path(), "dev-1");
+            let repos = crate::Repos::with_worktrees_root(dir.path(), "dev-1", dir.path().join("worktrees"));
+            doc_host.set_repos(repos.clone());
             let workspace_files = crate::WorkspaceFiles::new(
                 repos.clone(),
                 workspace.clone(),
@@ -4669,6 +4694,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_word_search_leaves_out_the_thread_that_asks() {
+        let env = TestEnv::new().await;
+        let ws = env.rpc.workspace();
+        ws.create_space("sp-1", "dev-1", "/tmp/demo-repo", Some("Demo".into()), false).unwrap();
+        for (id, title) in [("asker", "Which token expired"), ("fixer", "Token expired early")] {
+            env.call(methods::MUTATE, json!({ "op": "createChat", "chatId": id, "spaceId": "sp-1", "deviceId": "dev-1" }))
+                .await
+                .unwrap();
+            ws.rename_thread(id, title).unwrap();
+        }
+        let ids = async |params: Value| -> Vec<String> {
+            let reply = pacific_rpc::with_caller(
+                pacific_rpc::Caller::Agent { thread: Some("asker".into()) },
+                env.call(methods::SEARCH_THREADS, params),
+            )
+            .await
+            .unwrap();
+            let hits = reply["hits"].as_array().unwrap();
+            hits.iter().map(|h| h["chatId"].as_str().unwrap().to_owned()).collect()
+        };
+        assert_eq!(ids(json!({ "query": "token expired" })).await, ["fixer"]);
+        assert!(ids(json!({ "query": "token tree:asker" })).await.contains(&"asker".to_owned()), "asked for by id");
+        assert_eq!(ids(json!({})).await.len(), 2, "a listing leaves nobody out");
+    }
+
+    #[tokio::test]
     async fn all_35_meta_harness_rpcs_dispatch_cleanly() {
         let env = TestEnv::new().await;
         let ws_dir = env._dir.path().join("workspace");
@@ -4677,6 +4728,7 @@ mod tests {
             .workspace()
             .create_space("sp-1", "dev-1", ws_dir.to_str().unwrap(), Some("Repo".into()), false)
             .unwrap();
+        git_init(&ws_dir);
 
         // createChat with nested derivation
         let _ = env
@@ -5217,6 +5269,20 @@ mod tests {
             assert!(err.is_err(), "expected tool.call({blocked}) to be refused");
         }
 
+        // SDK `id`/`ids` shorthands must not collide with the RPC params' serde aliases.
+        for (op, args) in [
+            ("threads.read", json!({ "id": "root-a", "mode": "compact" })),
+            ("threads.verify", json!({ "id": "root-a" })),
+            ("threads.startDrafts", json!({ "ids": [] })),
+        ] {
+            let outcome = host.invoke(op, args).await;
+            if op == "threads.read" {
+                assert!(outcome.is_ok(), "{op}: {outcome:?}");
+            } else if let Err(err) = outcome {
+                assert!(!err.contains("duplicate field"), "{op}: {err}");
+            }
+        }
+
         // 2. Caller::Agent cannot bypass scope binding via inject_caller_defaults
         let mut spoofed = json!({
             "rootId": "root-b",
@@ -5344,6 +5410,75 @@ mod tests {
         for op in ["mcp.search", "mcp.schema", "mcp.call"] {
             let err = host.invoke(op, json!({ "server": "s", "tool": "t" })).await;
             assert!(err.is_err(), "expected {op} to be refused for Supervised agent");
+        }
+    }
+
+    #[tokio::test]
+    async fn isolated_children_really_get_their_own_worktrees() {
+        let env = TestEnv::new().await;
+        let repo = env._dir.path().join("shop");
+        std::fs::create_dir(&repo).unwrap();
+        git_init(&repo);
+        let shared = repo.to_string_lossy().into_owned();
+        let ws = env.rpc.workspace();
+        ws.create_space("sp-iso", "dev-1", &shared, Some("Shop".into()), true).unwrap();
+        ws.create_thread_hosted_with_meta(
+            "boss",
+            Some("sp-iso"),
+            Some("dev-1"),
+            None,
+            Some(ThreadConfig {
+                harness: HarnessId::ClaudeCode,
+                model: None,
+                reasoning: None,
+                unrecognized_reasoning: None,
+                model_options: Default::default(),
+                sandbox: pacific_proto::SandboxLevel::DangerFullAccess,
+                unrecognized_sandbox: None,
+                access: pacific_proto::AccessMode::FullAccess,
+                plan: false,
+            }),
+            Some(shared.clone()),
+            None,
+            None,
+            ChatMetaOverlay { root_chat_id: Some("boss".into()), depth: Some(0), ..Default::default() },
+        )
+        .unwrap();
+        let host = EngineCodeModeHost::new(
+            env.rpc.clone(),
+            Some("boss".into()),
+            "iso-run".into(),
+            pacific_rpc::Caller::Agent { thread: Some("boss".into()) },
+        );
+        let spawn = |isolation: &str, draft: bool| {
+            host.invoke("threads.spawn", json!({ "prompt": "work", "isolation": isolation, "draft": draft }))
+        };
+        let (a, b) = tokio::join!(spawn("worktree", false), spawn("worktree", false));
+        // Through a real script too: it runs on a thread that can't start `git` itself.
+        let scripted = CodeModeRuntime::in_memory()
+            .execute(
+                Arc::new(EngineCodeModeHost::new(
+                    env.rpc.clone(),
+                    Some("boss".into()),
+                    "script-run".into(),
+                    pacific_rpc::Caller::Agent { thread: Some("boss".into()) },
+                )),
+                ExecRequest::new("return await pacific.threads.spawn({ prompt: 'work', isolation: 'worktree' })"),
+            )
+            .await
+            .unwrap()
+            .value;
+        let draft = spawn("worktree", true).await.unwrap();
+        let same = spawn("shared", false).await.unwrap();
+        let cwd = |made: &Value| ws.thread(made["chatId"].as_str().unwrap()).unwrap().unwrap().cwd.unwrap();
+        let (a, b) = (cwd(&a.unwrap()), cwd(&b.unwrap()));
+        assert_ne!(a, b);
+        assert_eq!(cwd(&same), shared);
+        assert_eq!(cwd(&draft), shared, "a draft waits");
+        env.call(methods::START_DRAFT_THREADS, json!({ "chatIds": [draft["chatId"]], "prompt": "go" })).await.unwrap();
+        for folder in [a, b, cwd(&scripted), cwd(&draft)] {
+            assert!(crate::workspace_host::linked_worktree_root(Path::new(&folder)).is_some(), "{folder}");
+            assert_ne!(folder, shared);
         }
     }
 

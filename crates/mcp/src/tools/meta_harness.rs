@@ -81,9 +81,9 @@ pub(crate) const CODEMODE_SDK_TYPES: &str = r#"declare const pacific: {
     discover(args?: { query?: string; device?: string; includeWorktrees?: boolean }): Promise<{ spaces: Array<{ id: string; name: string; path: string; deviceId: string; activeThreadCount: number; totalThreadCount: number }> }>;
   };
   threads: {
-    find(args?: { q?: string; file?: string; tree?: string; status?: string; limit?: number }): Promise<{ hits: Array<{ chatId: string; threadId?: string; title?: string; status: string; labels: string[]; depth: number; matchSnippet?: string }> }>;
+    find(args?: { query?: string; file?: string; tree?: string; status?: string; limit?: number }): Promise<{ hits: Array<{ chatId: string; threadId?: string; title?: string; status: string; labels: string[]; depth: number; matchSnippet?: string; missingWords?: string[] }> }>;
     get(id: string | { id: string }): Promise<any>;
-    read(id: string | { id: string; [k: string]: any }, opts?: { mode?: "compact" | "slice" | "search" | "extract"; question?: string; start?: number; limit?: number; query?: string }): Promise<any>;
+    read(id: string | { id: string; [k: string]: any }, opts?: { mode?: "compact" | "slice" | "search" | "extract"; question?: string; pattern?: string; start?: number; limit?: number }): Promise<any>;
     spawn(spec: { prompt: string; title?: string; harness?: string; model?: string; isolation?: "shared" | "worktree" | "cloud"; stackedOn?: string; draft?: boolean; wake?: "each" | "any" | "all" | "tree" }): Promise<any>;
     spawnMany(specs: any[] | { specs: any[]; maxConcurrency?: number }, opts?: any): Promise<any>;
     collect(ids?: string[] | string | { ids?: string[]; timeoutMs?: number; waitAny?: boolean }, opts?: any): Promise<any>;
@@ -130,6 +130,7 @@ pub(crate) const CODEMODE_SDK_TYPES: &str = r#"declare const pacific: {
     step<T>(key: string, input: any, fn: (input: any) => Promise<T> | T): Promise<T>;
   };
 };
+// Tools also work under their CLI names and arguments: pacific.find_threads({ query }), pacific.read_thread({ thread, question }), pacific.create_thread({ prompt }).
 declare const tools: typeof pacific;
 declare const console: { log(...a: any[]): void; warn(...a: any[]): void; error(...a: any[]): void; };
 "#;
@@ -137,7 +138,7 @@ declare const console: { log(...a: any[]): void; warn(...a: any[]): void; error(
 pub(super) fn pacific_exec_def() -> ToolDef {
     ToolDef {
         name: PACIFIC_EXEC,
-        description: "Execute JS in QuickJS Code Mode with the `pacific` SDK (supports durable workflow steps). Pass `sdk_types: true` for TS declarations.",
+        description: "Run a script that calls many Pacific tools and returns only what you need: reading several threads, filtering a long list, starting a batch. Every tool is a method: `await pacific.find_threads({ query })`. For one or two calls, call the tools directly.",
         input_schema: json!({
             "type": "object",
             "properties": {
@@ -168,11 +169,11 @@ pub(super) fn catalog() -> Vec<ToolDef> {
         },
         ToolDef {
             name: FIND_THREADS,
-            description: "Search or list threads using query DSL (parent:, project:, device:, file:, status:, after:, tree:, label:, harness:, depth:, draft:, archived:) and text. Omit `q` to list recent threads.",
+            description: "Find threads by the words in them, or list them by filter. Threads with every word come first, then ones with most of them (`missingWords`). To learn what a thread says, follow with read_thread and a `question`.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "q": { "type": "string" },
+                    "query": { "type": "string" },
                     "include_archived": { "type": "boolean" },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 200 }
                 }
@@ -184,13 +185,9 @@ pub(super) fn catalog() -> Vec<ToolDef> {
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "thread_ids": { "type": "array", "items": { "type": "string" } },
-                    "chat_ids": { "type": "array", "items": { "type": "string" } }
+                    "thread_ids": { "type": "array", "items": { "type": "string" } }
                 },
-                "anyOf": [
-                    { "required": ["thread_ids"] },
-                    { "required": ["chat_ids"] }
-                ]
+                "required": ["thread_ids"]
             }),
         },
         ToolDef {
@@ -200,7 +197,6 @@ pub(super) fn catalog() -> Vec<ToolDef> {
                 "type": "object",
                 "properties": {
                     "thread": { "type": "string" },
-                    "chat": { "type": "string" },
                     "reason": { "type": "string" }
                 }
             }),
@@ -368,7 +364,6 @@ pub(super) fn catalog() -> Vec<ToolDef> {
                 "properties": {
                     "key": { "type": "string" },
                     "completed": { "type": "boolean" },
-                    "mark_completed": { "type": "boolean" },
                     "root_chat_id": { "type": "string" }
                 },
                 "required": ["key"]
@@ -407,9 +402,8 @@ pub(super) fn catalog() -> Vec<ToolDef> {
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "chat": { "type": "string" },
+                    "thread": { "type": "string" },
                     "spec": { "type": "string" },
-                    "acceptance_spec": { "type": "string" },
                     "repo_diff": { "type": "string" },
                     "changed_files": { "type": "array", "items": { "type": "string" } },
                     "harness": { "type": "string" },
@@ -419,7 +413,7 @@ pub(super) fn catalog() -> Vec<ToolDef> {
                     "timeout_secs": { "type": "integer", "minimum": 1 },
                     "blind": { "type": "boolean" }
                 },
-                "required": ["chat"]
+                "required": ["thread"]
             }),
         },
         ToolDef {
@@ -514,13 +508,9 @@ pub(super) fn catalog() -> Vec<ToolDef> {
                 "type": "object",
                 "properties": {
                     "id": { "type": "string" },
-                    "refinement_id": { "type": "string" },
                     "reason": { "type": "string" }
                 },
-                "anyOf": [
-                    { "required": ["id"] },
-                    { "required": ["refinement_id"] }
-                ]
+                "required": ["id"]
             }),
         },
         ToolDef {
@@ -562,7 +552,6 @@ pub(super) fn catalog() -> Vec<ToolDef> {
                     "action": { "type": "string", "enum": ["get", "set_space", "set_thread", "evaluate", "set"] },
                     "space_id": { "type": "string" },
                     "thread_id": { "type": "string" },
-                    "chat_id": { "type": "string" },
                     "event": { "type": "string" },
                     "rule_action": { "type": "string" },
                     "rules": { "type": "array", "items": { "type": "object" } }
@@ -595,7 +584,7 @@ struct DiscoverSpacesArgs {
 
 #[derive(Debug, Deserialize, Default)]
 struct FindThreadsArgs {
-    q: Option<String>,
+    query: Option<String>,
     #[serde(default)]
     include_archived: bool,
     limit: Option<usize>,
@@ -609,6 +598,10 @@ struct PacificExecArgs {
     timeout_secs: Option<u64>,
     #[serde(default)]
     sdk_types: bool,
+}
+
+fn given(text: Option<&str>) -> bool {
+    text.is_some_and(|t| !t.trim().is_empty())
 }
 
 pub(super) struct ReadViewParams<'a> {
@@ -690,7 +683,15 @@ impl Tools {
             || req.max_chars_per_message.is_some();
 
         if has_view_opts {
-            let mode = req.mode.unwrap_or("compact");
+            let mode = req.mode.unwrap_or(if given(req.question) {
+                "extract"
+            } else if given(req.pattern) {
+                "search"
+            } else if req.start.is_some() || req.role_glob.is_some() {
+                "slice"
+            } else {
+                "compact"
+            });
             let rpc_params = json!({
                 "chatId": thread.id,
                 "mode": mode,
@@ -925,7 +926,7 @@ impl Tools {
                 let mut params = with_origin_chat_id(snake_to_camel(payload));
                 if let Some(obj) = params.as_object_mut() {
                     if let Some(chat) = obj
-                        .remove("chat")
+                        .remove("thread")
                         .and_then(|v| v.as_str().map(str::to_owned))
                     {
                         let resolved = self.resolve_chat_id_or_raw(chat).await;
@@ -1238,7 +1239,7 @@ impl Tools {
             serde_json::from_value(raw).map_err(|e| format!("invalid arguments: {e}"))?;
         let limit = args.limit.unwrap_or(25).clamp(1, 200);
         let rpc_params = json!({
-            "q": args.q.as_deref().unwrap_or(""),
+            "q": args.query.as_deref().unwrap_or(""),
             "includeArchived": args.include_archived,
             "limit": limit,
         });
@@ -1259,7 +1260,7 @@ impl Tools {
             self.pacific.sessions(),
         )
         .map_err(|e| format!("{e:#}"))?;
-        let query = parse_thread_dsl(args.q.as_deref().unwrap_or(""));
+        let query = parse_thread_dsl(args.query.as_deref().unwrap_or(""));
         let now = Utc::now();
         let space_map: HashMap<&str, &Space> =
             spaces.iter().map(|s| (s.id.as_str(), s)).collect();

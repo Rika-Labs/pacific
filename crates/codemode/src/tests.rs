@@ -553,6 +553,47 @@ async fn all_supported_ops_are_wired_in_js_sdk() {
     assert_eq!(host.recorded().len(), SUPPORTED_OPS.len());
 }
 
+#[tokio::test]
+async fn tools_answer_to_their_cli_names_and_arguments() {
+    let host = Arc::new(RecordingHost::new(|op, args| Ok(json!({ "op": op, "args": args }))));
+    let code = r#"
+        return [
+            await pacific.find_threads({ query: "auth", include_archived: true }),
+            await pacific.find_threads("auth", { limit: 3 }),
+            await pacific.read_thread({ thread: "t1", question: "why", include_tools: false }),
+            await pacific.send_message("t1", "hi"),
+            await pacific.create_threads({ requests: [{ prompt: "p", stacked_on: "x" }] }),
+            await pacific.mcp_call({ server: "s", tool: "t", arguments: { keep_me: 1 } }),
+        ];
+    "#;
+    let res = CodeModeRuntime::in_memory().execute(host, ExecRequest::new(code)).await.unwrap();
+    assert_eq!(
+        res.value,
+        json!([
+            { "op": "threads.find", "args": { "query": "auth", "includeArchived": true } },
+            { "op": "threads.find", "args": { "query": "auth", "limit": 3 } },
+            { "op": "threads.read", "args": { "id": "t1", "question": "why", "includeTools": false } },
+            { "op": "threads.send", "args": { "id": "t1", "text": "hi" } },
+            { "op": "threads.spawnMany", "args": { "specs": [{ "prompt": "p", "stackedOn": "x" }] } },
+            { "op": "mcp.call", "args": { "server": "s", "tool": "t", "args": { "keep_me": 1 } } },
+        ])
+    );
+}
+
+#[tokio::test]
+async fn an_unknown_name_suggests_the_nearest_real_one() {
+    let host = Arc::new(RecordingHost::new(|_, _| Ok(json!(null))));
+    let code = r#"
+        const said = (f) => { try { f(); return "nothing"; } catch (e) { return e.message; } };
+        return [said(() => pacific.search_threads("x")), said(() => pacific.threads.list()), said(() => pacific.zzz())];
+    "#;
+    let res = CodeModeRuntime::in_memory().execute(host, ExecRequest::new(code)).await.unwrap();
+    let said = |i: usize| res.value[i].as_str().unwrap();
+    assert!(said(0).contains("does not exist") && said(0).contains("thread"), "{}", said(0));
+    assert!(said(1).contains("pacific.threads."), "{}", said(1));
+    assert!(said(2).contains("There is: spaces, threads"), "{}", said(2));
+}
+
 #[test]
 fn sdk_type_definitions_compact_and_complete() {
     let dts = sdk_type_definitions();
@@ -567,8 +608,8 @@ fn sdk_type_definitions_compact_and_complete() {
     assert!(dts.contains("memory:"));
     assert!(dts.contains("mcp:"));
     assert!(dts.contains("tool:"));
-    // Rough compactness check (~400-800 tokens, i.e. < 4000 bytes).
-    assert!(dts.len() < 4000, "sdk d.ts grew too large: {} bytes", dts.len());
+    // Agents read this whole, so it stays around 1,200 tokens.
+    assert!(dts.len() < 5000, "sdk d.ts grew too large: {} bytes", dts.len());
 }
 
 #[test]

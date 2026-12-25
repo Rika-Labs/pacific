@@ -442,7 +442,7 @@ impl LivePacificEnv {
 
             if Instant::now() >= deadline {
                 timed_out = true;
-                let _ = self.core.sessions.interrupt(thread_id);
+                let _ = self.core.sessions.interrupt(thread_id).await;
                 break;
             }
             tokio::time::sleep(Duration::from_millis(250)).await;

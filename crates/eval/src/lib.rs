@@ -1,8 +1,8 @@
 //! `pacific-eval`: Strict 6-suite empirical evaluation and hill-climbing harness for Pacific.
 //!
 //! Exercises the real Pacific subsystems (`pacific-engine`, `pacific-mcp`, `pacific-codemode`,
-//! `pacific-proto`, `pacific-doc`, `pacific-rpc`) against adversarial, statistically rigorous
-//! baselines across:
+//! `pacific-proto`, `pacific-doc`, `pacific-rpc`) against adversarial
+//! tasks. They test the current build; `scripts/eval/live-ab.sh` compares two builds:
 //! - Suite A: `DiscoverBench` (40 tasks)
 //! - Suite B: `ReadThreadBench` (30 tasks)
 //! - Suite C: `ToolModeBench` (40 tasks)
@@ -23,6 +23,6 @@ pub use live::{
 };
 pub use report::{render_markdown_scorecard, run_campaign};
 pub use types::{
-    ArmOutcome, CampaignReport, EvalConfig, GateCheck, PairedStats, PairedTaskResult, Split,
-    SuiteEvaluation,
+    ArmOutcome, CampaignReport, EvalConfig, GateCheck, Split, SuiteEvaluation, SuiteStats,
+    TaskResult,
 };

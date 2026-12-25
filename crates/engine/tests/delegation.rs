@@ -277,6 +277,10 @@ impl Rig {
     }
 
     fn child(&self, id: &str, harness: HarnessId, device: &str) {
+        self.child_of("parent", id, harness, device);
+    }
+
+    fn child_of(&self, parent: &str, id: &str, harness: HarnessId, device: &str) {
         self.core
             .workspace
             .create_thread_hosted(
@@ -286,7 +290,7 @@ impl Rig {
                 None,
                 Some(config(harness)),
                 Some(std::env::temp_dir().display().to_string()),
-                Some("parent".into()),
+                Some(parent.into()),
                 Some(ChildKind::Subagent),
             )
             .unwrap();
@@ -315,11 +319,15 @@ impl Rig {
     }
 
     async fn delegate(&self, child: &str, harness: HarnessId, prompt: &str, wake: &str) -> String {
+        self.delegate_from("parent", child, harness, prompt, wake).await
+    }
+
+    async fn delegate_from(&self, parent: &str, child: &str, harness: HarnessId, prompt: &str, wake: &str) -> String {
         let message_id = uuid::Uuid::new_v4().to_string();
         let task = self
             .rpc(
                 methods::REGISTER_DELEGATED_TASK,
-                json!({ "chatId": "parent", "childChatId": child, "messageId": message_id, "title": child, "completionWake": wake }),
+                json!({ "chatId": parent, "childChatId": child, "messageId": message_id, "title": child, "completionWake": wake }),
             )
             .await
             .unwrap();
@@ -503,6 +511,32 @@ async fn each_result_wakes_the_parent_and_only_the_last_one_finishes_it() {
     rig.stage.open("b");
     rig.finished().await;
     assert_eq!(rig.wakes().len(), 2);
+    rig.core.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_child_isnt_done_until_its_own_children_have_reported_to_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let rig = Rig::new(dir.path(), true);
+    rig.child("lead", HarnessId::Codex, &rig.core.device_id);
+    rig.child_of("lead", "worker", HarnessId::Opencode, &rig.core.device_id);
+    rig.parent_working().await;
+    rig.delegate("lead", HarnessId::Codex, "hold lead", "always").await;
+    rig.until("the lead works", |r| r.status_of("lead") == Some(SessionStatus::Working)).await;
+    rig.delegate_from("lead", "worker", HarnessId::Opencode, "hold worker", "always").await;
+    rig.parent_parked().await;
+    rig.stage.open("lead");
+    rig.until("the lead waits", |r| {
+        r.core.sessions.session_status("lead").is_some_and(|s| s.status == SessionStatus::Idle && s.waiting.is_some())
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(rig.wakes().is_empty(), "the lead has only started its worker");
+    rig.stage.open("worker");
+    rig.finished().await;
+    let wakes = rig.wakes();
+    assert_eq!(wakes.len(), 1);
+    assert!(!wakes[0].1.contains("result lead"), "that was said before the worker reported: {}", wakes[0].1);
     rig.core.shutdown().await;
 }
 

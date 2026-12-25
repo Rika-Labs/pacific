@@ -35,8 +35,11 @@ fn parse_harness(raw: &str) -> Result<HarnessId> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "claude" | "claude-code" | "claudecode" => Ok(HarnessId::ClaudeCode),
         "codex" => Ok(HarnessId::Codex),
+        "antigravity" | "agy" | "gemini" => Ok(HarnessId::Antigravity),
         "opencode" => Ok(HarnessId::Opencode),
-        other => bail!("unsupported live harness {other:?} (expected claude-code, codex, or opencode)"),
+        other => bail!(
+            "unsupported live harness {other:?} (expected claude-code, codex, antigravity, or opencode)"
+        ),
     }
 }
 
@@ -73,7 +76,7 @@ struct Cli {
     #[arg(long)]
     live: bool,
 
-    /// Live-LLM harness to execute (`claude-code`, `codex`, or `opencode`).
+    /// Live-LLM harness to execute (`claude-code`, `codex`, `antigravity`, or `opencode`).
     #[arg(long, default_value = "claude-code")]
     harness: String,
 

@@ -1271,12 +1271,14 @@ fn exec_tool(
 
     match sub {
         "list" => {
+            let mut all = false;
             let mut search: Option<String> = None;
             let mut as_json = false;
             let mut i = 0;
             while i < rest.len() {
                 match rest[i].as_str() {
                     "--json" => as_json = true,
+                    "--all" => all = true,
                     "--search" | "-s" => {
                         i += 1;
                         let q = rest
@@ -1329,6 +1331,7 @@ fn exec_tool(
                     .collect();
                 crate::hygiene::rank_tools(q, &searchable)
                     .into_iter()
+                    .take(crate::tools::arg_help::MAX_SEARCH_RESULTS)
                     .map(|hit| all_tools[hit.index].clone())
                     .collect()
             } else {
@@ -1342,8 +1345,14 @@ fn exec_tool(
                 writeln!(out, "No matching Pacific tools found.")?;
                 return Ok(());
             }
-            for tool in filtered {
+            let everyday_only = !all && search.as_deref().is_none_or(|q| q.trim().is_empty());
+            let names: Vec<&str> =
+                filtered.iter().filter_map(|t| t.get("name").and_then(Value::as_str)).collect();
+            for tool in &filtered {
                 let name = tool.get("name").and_then(Value::as_str).unwrap_or("");
+                if everyday_only && !crate::tools::arg_help::EVERYDAY.contains(&name) {
+                    continue;
+                }
                 let desc = tool.get("description").and_then(Value::as_str).unwrap_or("");
                 let schema = tool.get("inputSchema").cloned().unwrap_or_else(|| json!({}));
                 let signature = crate::hygiene::format_compact_signature(name, &schema);
@@ -1352,6 +1361,13 @@ fn exec_tool(
                     writeln!(out, "{name}\t{signature}")?;
                 } else {
                     writeln!(out, "{name}\t{signature}\t{summary}")?;
+                }
+            }
+            let more = crate::tools::arg_help::grouped(names.into_iter());
+            if everyday_only && !more.is_empty() {
+                writeln!(out, "\nMore tools (`--search <words>` or `pacific tool schema <name>` for details, `--all` for this list in full):")?;
+                for (group, names) in more {
+                    writeln!(out, "{group}: {}", names.join(", "))?;
                 }
             }
             Ok(())

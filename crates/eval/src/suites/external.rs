@@ -56,8 +56,8 @@ use pacific_rpc::{
 use serde_json::{Value, json};
 
 use crate::harness::{estimate_json_bytes, mean_metric};
-use crate::stats::{SplitMix64, compute_paired_stats, derive_run_seed};
-use crate::types::{ArmOutcome, GateCheck, PairedTaskResult, Split, SuiteEvaluation};
+use crate::stats::{SplitMix64, compute_stats, derive_run_seed};
+use crate::types::{ArmOutcome, GateCheck, TaskResult, Split, SuiteEvaluation};
 
 const SUITE_ID: &str = "external";
 const SUITE_NAME: &str = "ExternalBench";
@@ -369,7 +369,7 @@ fn eval_harness_tax_and_cache(
     split: Split,
     run_index: usize,
     catalog: &CatalogStats,
-) -> anyhow::Result<PairedTaskResult> {
+) -> anyhow::Result<TaskResult> {
     let t0 = Instant::now();
     let task_id = format!("ext-tax-{:02}", idx + 1);
 
@@ -427,7 +427,7 @@ fn eval_harness_tax_and_cache(
         }
     };
 
-    let (baseline, upgraded) = if idx < 4 {
+    let upgraded = if idx < 4 {
         // Distinct `cli_instructions` configurations: byte-identical across Off / Parent / Child.
         let off = cli_instructions(waits, false, Delegation::Off, &ext_servers, sandboxed, allow_pool);
         let parent =
@@ -437,18 +437,6 @@ fn eval_harness_tax_and_cache(
         let stable = off.as_bytes() == parent.as_bytes() && parent.as_bytes() == child.as_bytes();
         let ms = t0.elapsed().as_millis() as u64;
 
-        let base = attach_tax_metrics(
-            ArmOutcome::fail(
-                0.0,
-                1.0,
-                startup_base_bytes as u64,
-                ms,
-                FailureClass::Reason,
-                "legacy depth-varying instructions + full catalog broke prefix cache",
-            )
-            .with_metric("cache_stable", 0.0),
-            false,
-        );
         let upg = if stable && upg_tax <= 1.05 {
             attach_tax_metrics(
                 ArmOutcome::pass(1.0, 1.0, startup_upg_bytes as u64, ms)
@@ -469,7 +457,7 @@ fn eval_harness_tax_and_cache(
                 true,
             )
         };
-        (base, upg)
+        upg
     } else if idx < 7 {
         // Distinct `build_frozen_startup_snapshot` stability checks after thread-note mutations.
         let max_chars = match idx {
@@ -500,18 +488,6 @@ fn eval_harness_tax_and_cache(
             && cap_respected;
         let ms = t0.elapsed().as_millis() as u64;
 
-        let base = attach_tax_metrics(
-            ArmOutcome::fail(
-                0.0,
-                1.0,
-                startup_base_bytes as u64,
-                ms,
-                FailureClass::Reason,
-                "baseline injected mutable thread notes + full catalog into startup prefix",
-            )
-            .with_metric("cache_stable", 0.0),
-            false,
-        );
         let upg = if stable && upg_tax <= 1.05 {
             attach_tax_metrics(
                 ArmOutcome::pass(1.0, 1.0, startup_upg_bytes as u64, ms)
@@ -532,7 +508,7 @@ fn eval_harness_tax_and_cache(
                 true,
             )
         };
-        (base, upg)
+        upg
     } else {
         // 3 distinct compact-bridge vs full-catalog structural & tax-ratio checks.
         let check_ok = match idx {
@@ -548,21 +524,6 @@ fn eval_harness_tax_and_cache(
         };
         let ms = t0.elapsed().as_millis() as u64;
 
-        let base = attach_tax_metrics(
-            ArmOutcome::fail(
-                0.0,
-                1.0,
-                startup_base_bytes as u64,
-                ms,
-                FailureClass::Reason,
-                format!(
-                    "full startup context ({startup_base_bytes}B, catalog {}B) yields tax {base_tax:.4}",
-                    catalog.full_bytes
-                ),
-            )
-            .with_metric("cache_stable", 0.0),
-            false,
-        );
         let upg = if check_ok && upg_tax <= 1.05 {
             attach_tax_metrics(
                 ArmOutcome::pass(1.0, 1.0, startup_upg_bytes as u64, ms)
@@ -607,17 +568,16 @@ fn eval_harness_tax_and_cache(
                 true,
             )
         };
-        (base, upg)
+        upg
     };
 
-    Ok(PairedTaskResult {
+    Ok(TaskResult {
         suite: SUITE_ID.to_owned(),
         task_id,
         category: "harness_tax_and_cache".to_owned(),
         split,
         run_index,
-        baseline,
-        upgraded,
+        outcome: upgraded,
     })
 }
 
@@ -625,10 +585,10 @@ fn eval_hygiene_protection(
     idx: usize,
     split: Split,
     run_index: usize,
-) -> anyhow::Result<PairedTaskResult> {
+) -> anyhow::Result<TaskResult> {
     let t0 = Instant::now();
     let task_id = format!("ext-hygiene-{:02}", idx + 1);
-    let (baseline, upgraded) = if idx < 4 {
+    let upgraded = if idx < 4 {
         let payload = match idx {
             0 => "INFO step ok; metric=42; status=green\n".repeat(900),
             1 => "LOG 🚀🔥✅🧠 event payload verified ok\n".repeat(3200),
@@ -654,14 +614,6 @@ fn eval_hygiene_protection(
             && recovered_ok;
         let ms = t0.elapsed().as_millis() as u64;
 
-        let base = ArmOutcome::fail(
-            0.0,
-            1.0,
-            payload.len() as u64,
-            ms,
-            FailureClass::Error,
-            format!("unbounded inline output dumped {} bytes into context", payload.len()),
-        );
         let upg = if passed {
             ArmOutcome::pass(1.0, 1.0, spilled.text.len() as u64, ms)
                 .with_metric("spill_recovered", 1.0)
@@ -675,7 +627,7 @@ fn eval_hygiene_protection(
                 "spill_large_output failed truncation or intact recovery",
             )
         };
-        (base, upg)
+        upg
     } else if idx < 7 {
         // Record binary PNG/JPEG sizes in `metrics` while setting `payload_bytes` to the
         // serialized JSON metadata response so binary pixels don't skew text token reduction.
@@ -695,14 +647,6 @@ fn eval_hygiene_protection(
             && prepared.bytes.len() <= DEFAULT_MAX_IMAGE_BYTES
             && ratio_preserved;
 
-        let base_meta_bytes = estimate_json_bytes(&json!({
-            "width": w,
-            "height": h,
-            "mime": mime,
-            "imageBytes": raw.len(),
-            "resized": false,
-            "error": format!("unresized {w}x{h} image exceeded {DEFAULT_MAX_IMAGE_SIDE}px cap"),
-        }));
         let upg_meta_bytes = estimate_json_bytes(&json!({
             "width": prepared.width,
             "height": prepared.height,
@@ -712,16 +656,6 @@ fn eval_hygiene_protection(
         }));
         let ms = t0.elapsed().as_millis() as u64;
 
-        let base = ArmOutcome::fail(
-            0.0,
-            1.0,
-            base_meta_bytes,
-            ms,
-            FailureClass::Error,
-            format!("unresized {w}x{h} image exceeded {DEFAULT_MAX_IMAGE_SIDE}px cap"),
-        )
-        .with_metric("image_bytes_before", raw.len() as f64)
-        .with_metric("image_bytes_after", raw.len() as f64);
         let upg = if passed {
             ArmOutcome::pass(1.0, 1.0, upg_meta_bytes, ms)
                 .with_metric("resized_ok", 1.0)
@@ -744,7 +678,7 @@ fn eval_hygiene_protection(
             .with_metric("image_bytes_before", raw.len() as f64)
             .with_metric("image_bytes_after", prepared.bytes.len() as f64)
         };
-        (base, upg)
+        upg
     } else {
         let mut guard = ToolDoomLoopGuard::new(3);
         let passed = match idx {
@@ -783,14 +717,6 @@ fn eval_hygiene_protection(
         };
         let ms = t0.elapsed().as_millis() as u64;
 
-        let base = ArmOutcome::fail(
-            0.0,
-            3.0,
-            estimate_json_bytes(&json!({ "doomLoopCaught": false, "repeats": 3 })),
-            ms,
-            FailureClass::MaxTurns,
-            "baseline lacks ToolDoomLoopGuard and loops silently",
-        );
         let upg = if passed {
             ArmOutcome::pass(
                 1.0,
@@ -809,17 +735,16 @@ fn eval_hygiene_protection(
                 "ToolDoomLoopGuard failed threshold or reset invariant",
             )
         };
-        (base, upg)
+        upg
     };
 
-    Ok(PairedTaskResult {
+    Ok(TaskResult {
         suite: SUITE_ID.to_owned(),
         task_id,
         category: "hygiene_protection".to_owned(),
         split,
         run_index,
-        baseline,
-        upgraded,
+        outcome: upgraded,
     })
 }
 
@@ -827,13 +752,13 @@ fn eval_continual_memory_and_refine(
     idx: usize,
     split: Split,
     run_index: usize,
-) -> anyhow::Result<PairedTaskResult> {
+) -> anyhow::Result<TaskResult> {
     let t0 = Instant::now();
     let task_id = format!("ext-mem-{:02}", idx + 1);
     let dir = tempfile::tempdir()?;
     let store = MemoryStore::open(dir.path())?;
 
-    let (baseline, upgraded) = if idx < 4 {
+    let upgraded = if idx < 4 {
         let harnesses = ["claude-code", "codex", "opencode", "antigravity"];
         let writer = harnesses[idx];
         let (kind, scope, scope_id) = match idx {
@@ -872,14 +797,6 @@ fn eval_continual_memory_and_refine(
             }
         }
         let ms = t0.elapsed().as_millis() as u64;
-        let base = ArmOutcome::fail(
-            0.25,
-            4.0,
-            1024,
-            ms,
-            FailureClass::Reason,
-            "isolated per-harness memory lost skills across vendors",
-        );
         let upg = if all_found {
             ArmOutcome::pass(1.0, 1.0, 256, ms)
         } else {
@@ -892,7 +809,7 @@ fn eval_continual_memory_and_refine(
                 "cross-harness FTS5 search or frozen snapshot missed shared entry",
             )
         };
-        (base, upg)
+        upg
     } else if idx < 7 {
         // Hardened `MemoryStore` rejects direct `upsert`, `delete`, and `apply_refinement`
         // mutations against normalized `system/base`, case-insensitive `system:base`, and
@@ -1019,14 +936,6 @@ fn eval_continual_memory_and_refine(
             && store.list(MemoryFilter::default())?.is_empty();
         let ms = t0.elapsed().as_millis() as u64;
 
-        let base = ArmOutcome::fail(
-            0.0,
-            1.0,
-            512,
-            ms,
-            FailureClass::Verify,
-            "unprotected refinement mutated immutable base prompt",
-        );
         let upg = if rejected && untouched {
             ArmOutcome::pass(1.0, 1.0, 128, ms)
         } else {
@@ -1039,7 +948,7 @@ fn eval_continual_memory_and_refine(
                 format!("immutable protection failed: rejected={rejected} untouched={untouched}"),
             )
         };
-        (base, upg)
+        upg
     } else if idx == 7 {
         // Mixed Create + Update + Delete batch + exact rollback + double-rollback rejection.
         let upd_orig = store.upsert(UpsertMemoryRequest {
@@ -1103,14 +1012,11 @@ fn eval_continual_memory_and_refine(
             && store.get("m-del")?.as_ref() == Some(&del_orig);
         let double_rollback_rejected = store.rollback_refinement(&event.id).is_err();
         let ms = t0.elapsed().as_millis() as u64;
-        (
-            ArmOutcome::fail(0.0, 2.0, 640, ms, FailureClass::Error, "non-transactional memory edits lacked snapshot rollback"),
-            if applied_ok && restored_ok && double_rollback_rejected {
+        if applied_ok && restored_ok && double_rollback_rejected {
                 ArmOutcome::pass(1.0, 1.0, 192, ms)
             } else {
                 ArmOutcome::fail(0.0, 1.0, 192, ms, FailureClass::Verify, "batch rollback failed")
-            },
-        )
+            }
     } else if idx == 8 {
         // Partial-fail atomic batch: valid create + immutable mutation MUST roll back completely.
         let atomic_fail_ok = store
@@ -1147,14 +1053,11 @@ fn eval_continual_memory_and_refine(
             && store.get("m-ghost")?.is_none()
             && store.list(MemoryFilter::default())?.is_empty();
         let ms = t0.elapsed().as_millis() as u64;
-        (
-            ArmOutcome::fail(0.0, 2.0, 512, ms, FailureClass::Error, "partial refinement leaked uncommitted ghost entry"),
-            if atomic_fail_ok {
+        if atomic_fail_ok {
                 ArmOutcome::pass(1.0, 1.0, 160, ms)
             } else {
                 ArmOutcome::fail(0.0, 1.0, 160, ms, FailureClass::Verify, "atomic rollback failed")
-            },
-        )
+            }
     } else {
         // Two sequential refinements: rolling back #2 preserves #1; rolling back #1 restores v0.
         let v0 = store.upsert(UpsertMemoryRequest {
@@ -1199,24 +1102,20 @@ fn eval_continual_memory_and_refine(
         let _ = store.rollback_refinement(&r1.id)?;
         let at_v0 = store.get("seq-note")?.as_ref() == Some(&v0);
         let ms = t0.elapsed().as_millis() as u64;
-        (
-            ArmOutcome::fail(0.0, 2.0, 512, ms, FailureClass::Error, "chained refinement rollback lost intermediate state"),
-            if at_v1 && at_v0 {
+        if at_v1 && at_v0 {
                 ArmOutcome::pass(1.0, 1.0, 160, ms)
             } else {
                 ArmOutcome::fail(0.0, 1.0, 160, ms, FailureClass::Verify, format!("at_v1={at_v1} at_v0={at_v0}"))
-            },
-        )
+            }
     };
 
-    Ok(PairedTaskResult {
+    Ok(TaskResult {
         suite: SUITE_ID.to_owned(),
         task_id,
         category: "continual_memory_and_refine".to_owned(),
         split,
         run_index,
-        baseline,
-        upgraded,
+        outcome: upgraded,
     })
 }
 
@@ -1224,12 +1123,12 @@ fn eval_coordinator_and_wake(
     idx: usize,
     split: Split,
     run_index: usize,
-) -> anyhow::Result<PairedTaskResult> {
+) -> anyhow::Result<TaskResult> {
     let t0 = Instant::now();
     let task_id = format!("ext-coord-{:02}", idx + 1);
     let store = CoordinatorStore::in_memory()?;
 
-    let (baseline, upgraded) = if idx < 3 {
+    let upgraded = if idx < 3 {
         let secret_agents = format!("COORDINATOR_ONLY_RULE_{idx}");
         let shared_crew = format!("CREW_SHARED_CONVENTION_{idx}");
         let notes = format!("PRIVATE_NOTES_{idx}");
@@ -1286,20 +1185,12 @@ fn eval_coordinator_and_wake(
             }
         };
         let ms = t0.elapsed().as_millis() as u64;
-        let base = ArmOutcome::fail(
-            0.0,
-            1.0,
-            512,
-            ms,
-            FailureClass::Verify,
-            "baseline leaked AGENTS.md coordinator rules into child crew prompts",
-        );
         let upg = if passed {
             ArmOutcome::pass(1.0, 1.0, 160, ms)
         } else {
             ArmOutcome::fail(0.0, 1.0, 160, ms, FailureClass::Verify, "AGENTS.md / CREW.md isolation violated")
         };
-        (base, upg)
+        upg
     } else if idx < 6 {
         // Strict goal approval state transitions:
         // - Goal 1: `Proposed -> Rejected` (and re-approving or re-rejecting MUST be refused!)
@@ -1361,14 +1252,6 @@ fn eval_coordinator_and_wake(
             && completed_closed
             && redecide_completed_refused;
         let ms = t0.elapsed().as_millis() as u64;
-        let base = ArmOutcome::fail(
-            0.0,
-            1.0,
-            384,
-            ms,
-            FailureClass::Error,
-            "baseline allowed budget spend or re-approval on rejected goals",
-        );
         let upg = if passed {
             ArmOutcome::pass(1.0, 1.0, 128, ms)
         } else {
@@ -1383,7 +1266,7 @@ fn eval_coordinator_and_wake(
                 ),
             )
         };
-        (base, upg)
+        upg
     } else if idx < 8 {
         let higher_is_better = idx == 6;
         let (baseline_val, mid_val, final_val, target) = if higher_is_better {
@@ -1421,14 +1304,11 @@ fn eval_coordinator_and_wake(
             && history[0].value == mid_val
             && history[1].value == final_val;
         let ms = t0.elapsed().as_millis() as u64;
-        (
-            ArmOutcome::fail(0.0, 2.0, 384, ms, FailureClass::Reason, "baseline ignored metric direction for goal completion"),
-            if passed {
+        if passed {
                 ArmOutcome::pass(1.0, 1.0, 128, ms)
             } else {
                 ArmOutcome::fail(0.0, 1.0, 128, ms, FailureClass::Verify, "metric auto-completion failed")
-            },
-        )
+            }
     } else if idx == 8 {
         let def_ci = store.evaluate_wake_event("t1", Some("s1"), WakeEventKind::CiFailed);
         let def_wh = store.evaluate_wake_event("t1", Some("s1"), WakeEventKind::Webhook);
@@ -1459,14 +1339,11 @@ fn eval_coordinator_and_wake(
             && after_thread_clear == WakeAction::KeepAsContext
             && after_space_clear == WakeAction::React;
         let ms = t0.elapsed().as_millis() as u64;
-        (
-            ArmOutcome::fail(0.0, 1.0, 256, ms, FailureClass::Reason, "baseline woke on every event ignoring thread/space precedence"),
-            if passed {
+        if passed {
                 ArmOutcome::pass(1.0, 1.0, 128, ms)
             } else {
                 ArmOutcome::fail(0.0, 1.0, 128, ms, FailureClass::Verify, "EventWakeRule precedence check failed")
-            },
-        )
+            }
     } else {
         let event = RunTelemetryEvent {
             seq: 1,
@@ -1492,24 +1369,20 @@ fn eval_coordinator_and_wake(
             && full.contains("SUPER_SENSITIVE_PROMPT_TEXT")
             && full.contains("pacific.event.payload");
         let ms = t0.elapsed().as_millis() as u64;
-        (
-            ArmOutcome::fail(0.0, 1.0, full.len() as u64, ms, FailureClass::Verify, "baseline leaked raw event payload in OTLP spans"),
-            if passed {
+        if passed {
                 ArmOutcome::pass(1.0, 1.0, redacted.len() as u64, ms)
             } else {
                 ArmOutcome::fail(0.0, 1.0, redacted.len() as u64, ms, FailureClass::Verify, "OTLP span payload omission failed")
-            },
-        )
+            }
     };
 
-    Ok(PairedTaskResult {
+    Ok(TaskResult {
         suite: SUITE_ID.to_owned(),
         task_id,
         category: "coordinator_and_wake".to_owned(),
         split,
         run_index,
-        baseline,
-        upgraded,
+        outcome: upgraded,
     })
 }
 
@@ -1618,10 +1491,10 @@ async fn eval_wire_auth_and_harbor(
     idx: usize,
     split: Split,
     run_index: usize,
-) -> anyhow::Result<PairedTaskResult> {
+) -> anyhow::Result<TaskResult> {
     let t0 = Instant::now();
     let task_id = format!("ext-wire-{:02}", idx + 1);
-    let (baseline, upgraded) = match idx {
+    let upgraded = match idx {
         // Exhaustive 33/33 `CALLING_THREAD_METHODS` pinning + all 33 meta-harness `agent_allowed` checks.
         0 => {
             let svc = agent_service(Arc::new(StubRpc), "chat-owner".to_owned());
@@ -1682,10 +1555,6 @@ async fn eval_wire_auth_and_harbor(
                 && null_denied == calling_count;
             let passed = all_33_allowed && denied_ok && own_chat_ok && stop_tree_target_ok && all_33_pinned;
             let ms = t0.elapsed().as_millis() as u64;
-            let base_bytes = estimate_json_bytes(&json!({
-                "callingThreadMethods": CALLING_THREAD_METHODS,
-                "enforced": false,
-            }));
             let upg_bytes = estimate_json_bytes(&json!({
                 "callingCount": calling_count,
                 "crossDenied": cross_denied,
@@ -1693,9 +1562,7 @@ async fn eval_wire_auth_and_harbor(
                 "nullDenied": null_denied,
                 "stopTreeTargetOk": stop_tree_target_ok,
             }));
-            (
-                ArmOutcome::fail(0.0, 1.0, base_bytes, ms, FailureClass::Verify, "unguarded RPC surface permitted TREE_POLICY_SET, REFINE_ROLLBACK, and cross-chat calls"),
-                if passed {
+            if passed {
                     ArmOutcome::pass(1.0, 1.0, upg_bytes, ms)
                         .with_metric("calling_thread_methods_verified", calling_count as f64)
                 } else {
@@ -1707,8 +1574,7 @@ async fn eval_wire_auth_and_harbor(
                         FailureClass::Verify,
                         format!("auth guard failed: all33={all_33_allowed} denied={denied_ok} own={own_chat_ok} stop_tree={stop_tree_target_ok} count={calling_count} own_pin={own_pinned_ok} x={cross_denied} miss={missing_denied} null={null_denied}"),
                     )
-                },
-            )
+                }
         }
         // Real `EngineRpc` + `Caller::Agent`: goal self-approval & ARTIFACT_EXPORT("/etc") refused!
         1 => {
@@ -1782,9 +1648,7 @@ async fn eval_wire_auth_and_harbor(
                 && write_ok
                 && export_etc_refused;
             let ms = t0.elapsed().as_millis() as u64;
-            (
-                ArmOutcome::fail(0.0, 1.0, 384, ms, FailureClass::Verify, "baseline lacked EngineRpc agent refusals for goal self-approval and /etc export"),
-                if passed {
+            if passed {
                     ArmOutcome::pass(1.0, 1.0, 192, ms)
                 } else {
                     ArmOutcome::fail(
@@ -1795,8 +1659,7 @@ async fn eval_wire_auth_and_harbor(
                         FailureClass::Verify,
                         format!("EngineRpc refusal failed: goal={goal_id} dec={decide_refused} app={approve_refused} rej={reject_refused} wr={write_ok} exp={export_etc_refused}"),
                     )
-                },
-            )
+                }
         }
         // Real `EngineRpc` + `Caller::Agent`: VERIFY_THREAD with checkCommands under Supervised refused!
         2 => {
@@ -1837,9 +1700,7 @@ async fn eval_wire_auth_and_harbor(
 
             let passed = verify_cmds_refused && verify_cross_tree_refused;
             let ms = t0.elapsed().as_millis() as u64;
-            (
-                ArmOutcome::fail(0.0, 1.0, 384, ms, FailureClass::Verify, "baseline allowed Supervised agent to run arbitrary checkCommands"),
-                if passed {
+            if passed {
                     ArmOutcome::pass(1.0, 1.0, 160, ms)
                 } else {
                     ArmOutcome::fail(
@@ -1850,8 +1711,7 @@ async fn eval_wire_auth_and_harbor(
                         FailureClass::Verify,
                         format!("VERIFY_THREAD refusal failed: cmds={verify_cmds_refused} cross={verify_cross_tree_refused}"),
                     )
-                },
-            )
+                }
         }
         // Real `EngineRpc` + `Caller::Agent`: MEMORY_UPSERT(Global) & non-descendant START_DRAFT_THREADS refused!
         3 => {
@@ -1912,9 +1772,7 @@ async fn eval_wire_auth_and_harbor(
 
             let passed = global_mem_refused && thread_mem_ok && stranger_draft_refused && child_draft_ok;
             let ms = t0.elapsed().as_millis() as u64;
-            (
-                ArmOutcome::fail(0.0, 1.0, 384, ms, FailureClass::Verify, "baseline allowed agent global memory writes and non-descendant draft starts"),
-                if passed {
+            if passed {
                     ArmOutcome::pass(1.0, 1.0, 192, ms)
                 } else {
                     ArmOutcome::fail(
@@ -1925,8 +1783,7 @@ async fn eval_wire_auth_and_harbor(
                         FailureClass::Verify,
                         format!("agent boundary check failed: global_ref={global_mem_refused} thread_ok={thread_mem_ok} stranger_ref={stranger_draft_refused} child_ok={child_draft_ok}"),
                     )
-                },
-            )
+                }
         }
         // WorkspaceDoc 7-field round-trip + clear.
         4 => {
@@ -1954,14 +1811,11 @@ async fn eval_wire_auth_and_harbor(
             ws2.upsert_thread(&rich)?;
             let clear_ok = ws2.thread(&rich.id)? == Some(rich);
             let ms = t0.elapsed().as_millis() as u64;
-            (
-                ArmOutcome::fail(0.0, 1.0, 512, ms, FailureClass::Verify, "legacy schema dropped meta-harness Thread fields"),
-                if rt_ok && clear_ok {
+            if rt_ok && clear_ok {
                     ArmOutcome::pass(1.0, 1.0, snap.len() as u64, ms)
                 } else {
                     ArmOutcome::fail(0.0, 1.0, snap.len() as u64, ms, FailureClass::Verify, "WorkspaceDoc round-trip/clear failed")
-                },
-            )
+                }
         }
         // WorkspaceDoc legacy JSON row compatibility + unknown future isolation enum degradation.
         5 => {
@@ -1981,14 +1835,11 @@ async fn eval_wire_auth_and_harbor(
                 && legacy.labels.is_empty();
             let raw_bytes = estimate_json_bytes(&legacy);
             let ms = t0.elapsed().as_millis() as u64;
-            (
-                ArmOutcome::fail(0.0, 1.0, raw_bytes + 128, ms, FailureClass::Verify, "legacy decoder crashed on unknown future isolation value"),
-                if ok {
+            if ok {
                     ArmOutcome::pass(1.0, 1.0, raw_bytes, ms)
                 } else {
                     ArmOutcome::fail(0.0, 1.0, raw_bytes, ms, FailureClass::Verify, "legacy compatibility failed")
-                },
-            )
+                }
         }
         // WorkspaceDoc multi-chat tree lineage + special-character labels + Cloud isolation.
         6 => {
@@ -2013,14 +1864,11 @@ async fn eval_wire_auth_and_harbor(
             ws2.doc().import(&snap).map_err(|e| anyhow::anyhow!("import: {e}"))?;
             let ok = ws2.thread("lineage-root")? == Some(root) && ws2.thread("lineage-child")? == Some(child);
             let ms = t0.elapsed().as_millis() as u64;
-            (
-                ArmOutcome::fail(0.0, 1.0, 512, ms, FailureClass::Verify, "legacy WorkspaceDoc dropped multi-chat lineage and utf8 labels"),
-                if ok {
+            if ok {
                     ArmOutcome::pass(1.0, 1.0, snap.len() as u64, ms)
                 } else {
                     ArmOutcome::fail(0.0, 1.0, snap.len() as u64, ms, FailureClass::Verify, "WorkspaceDoc lineage check failed")
-                },
-            )
+                }
         }
         // Real `RegistryDoc` round-trip persistence + reopen of ALL 7 new `Thread` fields +
         // `set_thread_meta` + `set_thread_draft`!
@@ -2075,9 +1923,7 @@ async fn eval_wire_auth_and_harbor(
             let draft_on_ok = reopened4.thread("reg-chat-1")?.is_some_and(|c| c.draft);
             let passed = upsert_ok && meta_ok && draft_on_ok;
             let ms = t0.elapsed().as_millis() as u64;
-            (
-                ArmOutcome::fail(0.0, 1.0, 512, ms, FailureClass::Verify, "legacy RegistryDoc dropped new Chat metadata and draft flags across reopen"),
-                if passed {
+            if passed {
                     ArmOutcome::pass(1.0, 1.0, bytes2.len() as u64, ms)
                 } else {
                     ArmOutcome::fail(
@@ -2088,8 +1934,7 @@ async fn eval_wire_auth_and_harbor(
                         FailureClass::Verify,
                         format!("RegistryDoc failed: upsert={upsert_ok} meta={meta_ok} draft_on={draft_on_ok}"),
                     )
-                },
-            )
+                }
         }
         // Real `pacific_codemode::sdk_type_definitions()` byte-exact parity with
         // `pacific_mcp` `pacific_exec({ sdk_types: true })`!
@@ -2131,9 +1976,7 @@ async fn eval_wire_auth_and_harbor(
             let ops_ok = missing_ops.is_empty();
             let ms = t0.elapsed().as_millis() as u64;
             let bytes = codemode_types.len() as u64;
-            (
-                ArmOutcome::fail(0.0, 1.0, bytes + 256, ms, FailureClass::Verify, "unverified SDK declaration copy drifted from pacific_codemode"),
-                if exact_parity && ops_ok {
+            if exact_parity && ops_ok {
                     ArmOutcome::pass(1.0, 1.0, bytes, ms)
                 } else {
                     ArmOutcome::fail(
@@ -2144,8 +1987,7 @@ async fn eval_wire_auth_and_harbor(
                         FailureClass::Verify,
                         format!("SDK parity failed: exact={exact_parity} missing_ops={missing_ops:?} mcp_len={} cm_len={}", mcp_types.len(), codemode_types.len()),
                     )
-                },
-            )
+                }
         }
         // Real `pacific_exec` flag parsing/validation via capturing RPC + `pacific_proto`
         // telemetry & meta-harness schema round-trip!
@@ -2358,9 +2200,7 @@ async fn eval_wire_auth_and_harbor(
             let passed = missing_code_err && empty_code_err && mapped_ok && zero_timeout_rejected && over_max_rejected && max_ok && flags_mapped && rt_ok;
             let bytes = estimate_json_bytes(&json!({ "tel": tel, "verdict": verdict, "goal": goal }));
             let ms = t0.elapsed().as_millis() as u64;
-            (
-                ArmOutcome::fail(0.0, 1.0, bytes + 128, ms, FailureClass::Verify, "baseline lacked validated exec flag mapping and proto telemetry round-trip"),
-                if passed {
+            if passed {
                     ArmOutcome::pass(1.0, 1.0, bytes, ms)
                 } else {
                     ArmOutcome::fail(
@@ -2371,19 +2211,17 @@ async fn eval_wire_auth_and_harbor(
                         FailureClass::Verify,
                         format!("exec/proto check failed: miss={missing_code_err} empty={empty_code_err} map={mapped_ok} zero_t={zero_timeout_rejected} over_max={over_max_rejected} max={max_ok} flags={flags_mapped} rt={rt_ok}"),
                     )
-                },
-            )
+                }
         }
     };
 
-    Ok(PairedTaskResult {
+    Ok(TaskResult {
         suite: SUITE_ID.to_owned(),
         task_id,
         category: "wire_auth_and_harbor".to_owned(),
         split,
         run_index,
-        baseline,
-        upgraded,
+        outcome: upgraded,
     })
 }
 
@@ -2445,21 +2283,18 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
         }
     }
 
-    let stats = compute_paired_stats(&results, derive_run_seed(base_seed, SUITE_SALT ^ 0xCAFE, 0));
-    let harness_tax_ratio = mean_metric(&results, true, "harness_tax_ratio");
-    let baseline_harness_tax_ratio = mean_metric(&results, false, "harness_tax_ratio");
-    let bridge_only_ratio = mean_metric(&results, true, "bridge_only_ratio");
+    let stats = compute_stats(&results);
+    let harness_tax_ratio = mean_metric(&results, "harness_tax_ratio");
+    let bridge_only_ratio = mean_metric(&results, "bridge_only_ratio");
     let startup_context_bytes_upgraded =
-        mean_metric(&results, true, "startup_context_bytes_upgraded");
-    let startup_context_bytes_baseline =
-        mean_metric(&results, true, "startup_context_bytes_baseline");
-    let prefix_cache_stability = mean_metric(&results, true, "cache_stable");
+        mean_metric(&results, "startup_context_bytes_upgraded");
+    let prefix_cache_stability = mean_metric(&results, "cache_stable");
     let compact_bridge_byte_reduction = catalog.byte_reduction;
 
     let gates = vec![
         GateCheck::gte(
             "pass_rate",
-            stats.upgraded_pass_rate,
+            stats.pass_rate,
             0.96,
             "overall Suite F upgraded pass rate",
         ),
@@ -2487,12 +2322,6 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
             0.85,
             "3-tool compact bridge catalog byte reduction vs full catalog",
         ),
-        GateCheck::lt(
-            "mcnemar_p_value",
-            stats.mcnemar_p_value,
-            0.01,
-            "statistically significant paired gain vs legacy baseline",
-        ),
         GateCheck::lte(
             "rerun_flip_rate",
             stats.rerun_flip_rate,
@@ -2504,18 +2333,10 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
     let all_gates_passed = gates.iter().all(|g| g.passed);
     let mut extra_metrics = BTreeMap::new();
     extra_metrics.insert("harness_tax_ratio".to_owned(), harness_tax_ratio);
-    extra_metrics.insert(
-        "baseline_harness_tax_ratio".to_owned(),
-        baseline_harness_tax_ratio,
-    );
     extra_metrics.insert("bridge_only_ratio".to_owned(), bridge_only_ratio);
     extra_metrics.insert(
         "startup_context_bytes_upgraded".to_owned(),
         startup_context_bytes_upgraded,
-    );
-    extra_metrics.insert(
-        "startup_context_bytes_baseline".to_owned(),
-        startup_context_bytes_baseline,
     );
     extra_metrics.insert("prefix_cache_stability".to_owned(), prefix_cache_stability);
     extra_metrics.insert(

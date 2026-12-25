@@ -459,13 +459,27 @@ impl SearchIndex {
         default_include_archived: bool,
         limit: usize,
     ) -> Result<Vec<ThreadSearchHit>> {
+        self.search_threads_where(raw_query, default_include_archived, limit, &|_| true)
+    }
+
+    /// Like [`Self::search_threads`], over only the threads `keep` accepts by id.
+    ///
+    /// Threads with every word come first. When there are few of those, threads with some of
+    /// the words follow, and each says which words it lacks.
+    pub fn search_threads_where(
+        &self,
+        raw_query: &str,
+        default_include_archived: bool,
+        limit: usize,
+        keep: &dyn Fn(&str) -> bool,
+    ) -> Result<Vec<ThreadSearchHit>> {
         if limit == 0 {
             return Ok(Vec::new());
         }
         let query = ThreadQuery::parse(raw_query);
         let include_archived = query.archived.unwrap_or(default_include_archived);
         let fts_query = query.to_fts5_match();
-        let has_fts_terms = !query.keywords.is_empty() || !query.phrases.is_empty();
+        let has_fts_terms = query.has_text();
 
         // If the user typed only punctuation that collapses to no searchable terms and no
         // structured filters, avoid dumping everything unexpectedly.
@@ -477,45 +491,12 @@ impl SearchIndex {
 
         // Step 1: FTS5 candidate scores & snippets joined with structured threads_meta filters
         // BEFORE LIMIT so archived/other-project hits never crowd out valid matches.
-        let mut fts_hits: HashMap<String, (f64, Option<String>)> = HashMap::new();
+        let mut fts_hits: HashMap<String, FtsHit> = HashMap::new();
         if let Some(match_expr) = &fts_query {
-            let mut sql = String::from(
-                r#"
-                SELECT
-                    f.chat_id,
-                    -bm25(threads_fts, 0.0, 4.0, 1.0, 1.5, 2.0, 2.5) AS score,
-                    snippet(threads_fts, 2, '[', ']', '…', 18) AS body_snip,
-                    snippet(threads_fts, 1, '[', ']', '…', 12) AS title_snip,
-                    snippet(threads_fts, 3, '[', ']', '…', 14) AS tools_snip
-                FROM threads_fts f
-                JOIN threads_meta m ON m.chat_id = f.chat_id
-                WHERE threads_fts MATCH ?
-                "#,
-            );
-            let mut bind_values: Vec<rusqlite::types::Value> = vec![match_expr.clone().into()];
-            append_meta_sql_filters(&mut sql, &mut bind_values, &query, include_archived);
-            sql.push_str(" ORDER BY score DESC LIMIT 500");
-
-            let mut stmt = conn.prepare(&sql)?;
-            let rows = stmt.query_map(rusqlite::params_from_iter(bind_values), |row| {
-                let chat_id: String = row.get(0)?;
-                let score: f64 = row.get(1)?;
-                let body_snip: Option<String> = row.get(2)?;
-                let title_snip: Option<String> = row.get(3)?;
-                let tools_snip: Option<String> = row.get(4)?;
-                let chosen = body_snip
-                    .as_deref()
-                    .filter(|s| s.contains('['))
-                    .or_else(|| title_snip.as_deref().filter(|s| s.contains('[')))
-                    .or_else(|| tools_snip.as_deref().filter(|s| s.contains('[')))
-                    .or(body_snip.as_deref())
-                    .map(|s| s.trim().to_owned())
-                    .filter(|s| !s.is_empty());
-                Ok((chat_id, score.max(0.0), chosen))
-            })?;
-            for row in rows {
-                let (chat_id, score, snip) = row?;
-                fts_hits.insert(chat_id, (score, snip));
+            fts_hits = fts_matches(&conn, match_expr, &query, include_archived, keep)?;
+            let words = query.search_words();
+            if fts_hits.len() < ENOUGH_FULL_MATCHES.min(limit) && words.len() > 1 {
+                add_partial_matches(&conn, &mut fts_hits, &words, &query, include_archived, keep)?;
             }
             if fts_hits.is_empty() {
                 return Ok(Vec::new());
@@ -661,7 +642,7 @@ impl SearchIndex {
         })?;
 
         let mut max_ts: i64 = 1;
-        let mut candidates: Vec<(MetaRow, f64, f64, Option<String>, Vec<String>)> = Vec::new();
+        let mut candidates: Vec<(MetaRow, FtsHit, f64, Vec<String>)> = Vec::new();
 
         for row in rows {
             let meta = row?;
@@ -677,6 +658,9 @@ impl SearchIndex {
             if !query.files.is_empty() && !file_hits.contains_key(&meta.chat_id) {
                 continue;
             }
+            if !keep(&meta.chat_id) {
+                continue;
+            }
             if !meta_matches_filters(&meta, &query, file_commit_chats.as_ref()) {
                 continue;
             }
@@ -686,25 +670,23 @@ impl SearchIndex {
                 max_ts = eff_ts;
             }
 
-            let (fts_score, snip) = fts_hits
-                .get(&meta.chat_id)
-                .cloned()
-                .unwrap_or((0.0, None));
+            let fts = fts_hits.remove(&meta.chat_id).unwrap_or_default();
             let (file_boost, matched_files) = file_hits
                 .get(&meta.chat_id)
                 .cloned()
                 .unwrap_or((0.0, Vec::new()));
 
-            candidates.push((meta, fts_score, file_boost, snip, matched_files));
+            candidates.push((meta, fts, file_boost, matched_files));
         }
 
         // Recency tie-breaker bounded in [0.0, 0.99] so relevance & file boost dominate.
+        let mut coverage: HashMap<String, f64> = HashMap::new();
         let one_year_ms = 365.0 * 86_400.0 * 1_000.0;
-        for (meta, fts_score, file_boost, snip, matched_files) in candidates {
+        for (meta, fts, file_boost, matched_files) in candidates {
             let eff_ts = meta.last_activity_ms.unwrap_or(meta.created_at_ms);
             let age_ms = (max_ts - eff_ts).max(0) as f64;
             let recency_bonus = 0.99 * (1.0 / (1.0 + age_ms / one_year_ms));
-            let score = fts_score + file_boost + recency_bonus;
+            let score = fts.score + file_boost + recency_bonus;
 
             let labels: Vec<String> = serde_json::from_str(&meta.labels_json).unwrap_or_default();
             let harness = meta.harness.as_deref().and_then(HarnessId::from_slug);
@@ -716,7 +698,7 @@ impl SearchIndex {
                 .last_activity_ms
                 .and_then(DateTime::<Utc>::from_timestamp_millis);
 
-            let match_snippet = snip.or_else(|| {
+            let match_snippet = fts.snippet.or_else(|| {
                 if !matched_files.is_empty() {
                     Some(format!("touched {}", matched_files.join(", ")))
                 } else {
@@ -724,6 +706,7 @@ impl SearchIndex {
                 }
             });
 
+            coverage.insert(meta.chat_id.clone(), fts.coverage);
             results.push(ThreadSearchHit {
                 chat_id: meta.chat_id,
                 title: meta.title,
@@ -745,14 +728,15 @@ impl SearchIndex {
                 matched_files,
                 match_snippet,
                 score,
+                missing_words: fts.missing,
                 last_activity_at,
             });
         }
 
         results.sort_by(|a, b| {
-            b.score
-                .partial_cmp(&a.score)
-                .unwrap_or(std::cmp::Ordering::Equal)
+            coverage[&b.chat_id]
+                .total_cmp(&coverage[&a.chat_id])
+                .then_with(|| b.score.total_cmp(&a.score))
                 .then_with(|| b.last_activity_at.cmp(&a.last_activity_at))
                 .then_with(|| a.chat_id.cmp(&b.chat_id))
         });
@@ -1497,6 +1481,11 @@ impl ThreadQuery {
         query
     }
 
+    /// Whether the query searches for words, rather than only filtering.
+    pub fn has_text(&self) -> bool {
+        !self.keywords.is_empty() || !self.phrases.is_empty()
+    }
+
     fn has_structured_filters(&self) -> bool {
         !self.files.is_empty()
             || self.project.is_some()
@@ -1517,6 +1506,20 @@ impl ThreadQuery {
             || self.archived.is_some()
     }
 
+    /// The keywords worth searching for. Filler such as "the" is dropped unless it is all there is.
+    fn search_words(&self) -> Vec<&str> {
+        let words: Vec<&str> = self.keywords.iter().map(String::as_str).collect();
+        let telling: Vec<&str> = words
+            .iter()
+            .copied()
+            .filter(|w| {
+                let bare = w.trim_matches(|c: char| !c.is_alphanumeric()).to_ascii_lowercase();
+                !FILLER_WORDS.contains(&bare.as_str())
+            })
+            .collect();
+        if telling.is_empty() { words } else { telling }
+    }
+
     /// Builds a safe SQLite FTS5 MATCH expression combining keywords and exact phrases.
     pub fn to_fts5_match(&self) -> Option<String> {
         let mut clauses: Vec<String> = Vec::new();
@@ -1525,13 +1528,146 @@ impl ThreadQuery {
                 clauses.push(escaped);
             }
         }
-        for kw in &self.keywords {
+        for kw in self.search_words() {
             if let Some(escaped) = escape_fts5_phrase(kw) {
                 clauses.push(escaped);
             }
         }
         (!clauses.is_empty()).then(|| clauses.join(" AND "))
     }
+}
+
+/// With this many threads holding every word, threads holding only some of them are noise.
+const ENOUGH_FULL_MATCHES: usize = 3;
+
+/// The most text matches ranked for one search.
+const MAX_FTS_MATCHES: usize = 500;
+
+const FILLER_WORDS: &[&str] = &[
+    "a", "an", "and", "are", "as", "at", "be", "been", "but", "by", "can", "could", "did", "do", "does", "for",
+    "from", "had", "has", "have", "how", "i", "in", "into", "is", "it", "its", "me", "my", "of", "on", "or", "our",
+    "should", "so", "that", "the", "their", "them", "then", "there", "these", "they", "this", "those", "to", "too",
+    "was", "we", "were", "what", "when", "where", "which", "who", "why", "will", "with", "would", "you", "your",
+    "about", "thread", "threads",
+];
+
+/// How one thread matched the words of a search.
+#[derive(Debug, Clone)]
+struct FtsHit {
+    score: f64,
+    snippet: Option<String>,
+    /// Share of the search's words found, with rare words counting for more. 1.0 is all of them.
+    coverage: f64,
+    missing: Vec<String>,
+}
+
+impl Default for FtsHit {
+    fn default() -> Self {
+        Self { score: 0.0, snippet: None, coverage: 1.0, missing: Vec::new() }
+    }
+}
+
+fn fts_matches(
+    conn: &Connection,
+    match_expr: &str,
+    query: &ThreadQuery,
+    include_archived: bool,
+    keep: &dyn Fn(&str) -> bool,
+) -> Result<HashMap<String, FtsHit>> {
+    let mut sql = String::from(
+        r#"
+        SELECT
+            f.chat_id,
+            -bm25(threads_fts, 0.0, 4.0, 1.0, 1.5, 2.0, 2.5) AS score,
+            snippet(threads_fts, 2, '[', ']', '…', 18) AS body_snip,
+            snippet(threads_fts, 1, '[', ']', '…', 12) AS title_snip,
+            snippet(threads_fts, 3, '[', ']', '…', 14) AS tools_snip
+        FROM threads_fts f
+        JOIN threads_meta m ON m.chat_id = f.chat_id
+        WHERE threads_fts MATCH ?
+        "#,
+    );
+    let mut bind_values: Vec<rusqlite::types::Value> = vec![match_expr.to_owned().into()];
+    append_meta_sql_filters(&mut sql, &mut bind_values, query, include_archived);
+    sql.push_str(" ORDER BY score DESC");
+
+    let mut stmt = conn.prepare(&sql)?;
+    let mut rows = stmt.query(rusqlite::params_from_iter(bind_values))?;
+    let mut hits = HashMap::new();
+    while hits.len() < MAX_FTS_MATCHES
+        && let Some(row) = rows.next()?
+    {
+        let chat_id: String = row.get(0)?;
+        if !keep(&chat_id) {
+            continue;
+        }
+        let score: f64 = row.get(1)?;
+        let body: Option<String> = row.get(2)?;
+        let title: Option<String> = row.get(3)?;
+        let tools: Option<String> = row.get(4)?;
+        let marked = [&body, &title, &tools].into_iter().flatten().find(|s| s.contains('['));
+        let snippet = marked.or(body.as_ref()).map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
+        hits.insert(chat_id, FtsHit { score: score.max(0.0), snippet, ..FtsHit::default() });
+    }
+    Ok(hits)
+}
+
+/// Adds threads that hold some of `words`, scored by how much of the search they cover.
+fn add_partial_matches(
+    conn: &Connection,
+    hits: &mut HashMap<String, FtsHit>,
+    words: &[&str],
+    query: &ThreadQuery,
+    include_archived: bool,
+    keep: &dyn Fn(&str) -> bool,
+) -> Result<()> {
+    // Quoted phrases were asked for exactly, so they stay required.
+    let phrases: Vec<String> = query.phrases.iter().filter_map(|p| escape_fts5_phrase(p)).collect();
+    let total: f64 = conn.query_row("SELECT COUNT(*) FROM threads_fts", [], |r| r.get::<_, i64>(0))? as f64;
+
+    let mut found: Vec<(&str, f64, HashSet<String>)> = Vec::new();
+    let mut any: Vec<String> = Vec::new();
+    for word in words {
+        let Some(mut expr) = escape_fts5_phrase(word) else { continue };
+        if word.chars().count() >= 4 {
+            expr.push('*');
+        }
+        let mut stmt = conn.prepare_cached("SELECT chat_id FROM threads_fts WHERE threads_fts MATCH ?1")?;
+        let ids: HashSet<String> = stmt.query_map(params![expr], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        let weight = (1.0 + total / ids.len().max(1) as f64).ln();
+        found.push((*word, weight, ids));
+        any.push(expr);
+    }
+    if any.len() < 2 {
+        return Ok(());
+    }
+
+    let mut expr = format!("({})", any.join(" OR "));
+    for phrase in &phrases {
+        expr.push_str(" AND ");
+        expr.push_str(phrase);
+    }
+    let whole: f64 = found.iter().map(|(_, weight, _)| weight).sum();
+    for (chat_id, mut hit) in fts_matches(conn, &expr, query, include_archived, keep)? {
+        if hits.contains_key(&chat_id) {
+            continue;
+        }
+        let mut covered = 0.0;
+        for (word, weight, ids) in &found {
+            if ids.contains(&chat_id) {
+                covered += weight;
+            } else {
+                hit.missing.push((*word).to_owned());
+            }
+        }
+        hit.coverage = covered / whole;
+        if hit.coverage >= 1.0 / 3.0 {
+            // A prefix match is weaker than the word itself, so it never ties with a full match.
+            hit.coverage *= 0.99;
+            hits.insert(chat_id, hit);
+        }
+    }
+    Ok(())
 }
 
 /// Safely quotes arbitrary text as an FTS5 phrase literal so punctuation, quotes,

@@ -11,19 +11,28 @@ use crate::tools::Tools;
 const PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const LATEST_PROTOCOL: &str = "2025-06-18";
 
-const TREE_DELEGATION: &str = "Subagents nest up to the tree's depth limit (default 3) and report vertically by default: \
-put a whole task in `create_thread` / `create_threads`, carry on, and end your turn to be woken with results (don't poll). \
-When delegated work, your final reply goes back to your parent automatically; don't message siblings directly—use \
-`board_*` or `artifact_*` for non-waking coordination, `pacific exec` (QuickJS Code Mode) for scripted multi-tool \
-workflows, `find_threads` and `discover_spaces` for discovery, and `verify_thread` for blind cross-vendor verification. \
-Act on a non-child thread (`peer: true`) only when the person asks or there is no other way.";
+const TREE_DELEGATION: &str = "Do small tasks yourself. Delegate work that is separable and long: put a whole task in \
+`create_thread` / `create_threads`, carry on, and end your turn to be woken with the results (don't poll). Children nest up to the \
+tree's depth limit (default 3), and your own final reply goes back to your parent by itself.\n\
+When to use the rest:\n\
+- What did another thread decide or do? `find_threads` with `query`, then `read_thread` with `question`. Compare the dates: a later message may replace an earlier one.\n\
+- The same step over more than three threads or items? One script returns only what you need: `pacific exec 'const { hits } = await pacific.find_threads({ query: \"refresh token\" }); \
+return await Promise.all(hits.slice(0, 5).map(h => pacific.read_thread({ thread: h.threadId, question: \"What was the cause?\" })))'`\n\
+- Several threads changing one project? Give each `isolation: \"worktree\"`.\n\
+- A child says it's done and being wrong is costly? Check the files or run the test yourself.\n\
+Don't message siblings directly. Act on a thread that isn't your child (`peer: true`) only when the person asks or there is no other way.";
 
-const TREE_DELEGATION_BRIDGE: &str = "Subagents nest up to the tree's depth limit (default 3) and report vertically by default: \
-put a whole task in `create_thread` / `create_threads`, carry on, and end your turn to be woken with results (don't poll). \
-When delegated work, your final reply goes back to your parent automatically; don't message siblings directly—use \
-`board_*` or `artifact_*` for non-waking coordination, `pacific_exec` (QuickJS Code Mode) for scripted multi-tool \
-workflows, `find_threads` and `discover_spaces` for discovery, and `verify_thread` for blind cross-vendor verification. \
-Act on a non-child thread (`peer: true`) only when the person asks or there is no other way.";
+const TREE_DELEGATION_BRIDGE: &str = "Do small tasks yourself. Delegate work that is separable and long: put a whole task in \
+`create_thread` / `create_threads`, carry on, and end your turn to be woken with the results (don't poll). Children nest up to the \
+tree's depth limit (default 3), and your own final reply goes back to your parent by itself.\n\
+When to use the rest:\n\
+- What did another thread decide or do? `find_threads` with `query`, then `read_thread` with `question`. Compare the dates: a later message may replace an earlier one.\n\
+- The same step over more than three threads or items? One `pacific_exec` script returns only what you need: `const { hits } = await pacific.find_threads({ query: \"refresh token\" }); \
+return await Promise.all(hits.slice(0, 5).map(h => pacific.read_thread({ thread: h.threadId, question: \"What was the cause?\" })))`\n\
+- Several threads changing one project? Give each `isolation: \"worktree\"`.\n\
+- A child says it's done and being wrong is costly? Check the files or run the test yourself.\n\
+Don't message siblings directly. Act on a thread that isn't your child (`peer: true`) only when the person asks or there is no other way.";
+
 const COORDINATES: &str = "Only your `reply` and `react` tools reach the person: spaces don't show a thinking indicator, so \
 answer what they write with `reply` or react with `react` (any fitting Unicode emoji, e.g. 👍, 🙌, 👀, 🫡) for short \
 acknowledgments or to signal you're on it; otherwise reply only when something changed for them, or end the turn with \
@@ -49,7 +58,7 @@ pub fn cli_instructions(
             String::from(
                 "You are running in a Pacific thread (your sandboxed shell cannot reach Pacific's loopback endpoint directly). \
                  Use the three Pacific MCP tools `pacific_discover`, `pacific_call`, and `pacific_exec` for Pacific tools (threads, devices, projects, remote commands, visuals, images, themes, plugins, board, artifacts, discovery, verification) and connected external MCP servers:\n\
-                 - `pacific_discover` with `{ \"kind\": \"pacific\", \"search\"?, \"tool\"? }` — list Pacific tools with compact signatures or fetch one tool's full schema (fetch `show_visual` before using it)\n\
+                 - `pacific_discover` with `{ \"kind\": \"pacific\", \"search\"?, \"tool\"? }` — list the everyday tools, search the rest, or fetch one tool's full schema (fetch `show_visual` before using it)\n\
                  - `pacific_call` with `{ \"kind\": \"pacific\", \"tool\": \"<name>\", \"arguments\": {...} }` — run a Pacific tool as this thread (e.g. `{\"tool\":\"whoami\"}`)\n\
                  - `pacific_exec` with `{ \"code\": \"<js>\" }` or `{ \"sdk_types\": true }` — run QuickJS Code Mode workflows over the `pacific` SDK\n\
                  - `pacific_discover` / `pacific_call` with `{ \"kind\": \"mcp\", \"server\"?, \"tool\"?, \"arguments\"? }` — discover and call external MCP server tools\n\
@@ -61,7 +70,7 @@ pub fn cli_instructions(
             String::from(
                 "You are running in a Pacific thread (your sandboxed shell cannot reach Pacific's loopback endpoint directly). \
                  Use the three Pacific MCP tools `pacific_discover`, `pacific_call`, and `pacific_exec` for Pacific's own tools (threads, devices, projects, remote commands, visuals, images, themes, plugins, board, artifacts, discovery, verification):\n\
-                 - `pacific_discover` with `{ \"kind\": \"pacific\", \"search\"?, \"tool\"? }` — list Pacific tools with compact signatures or fetch one tool's full schema (fetch `show_visual` before using it)\n\
+                 - `pacific_discover` with `{ \"kind\": \"pacific\", \"search\"?, \"tool\"? }` — list the everyday tools, search the rest, or fetch one tool's full schema (fetch `show_visual` before using it)\n\
                  - `pacific_call` with `{ \"kind\": \"pacific\", \"tool\": \"<name>\", \"arguments\": {...} }` — run a Pacific tool as this thread (e.g. `{\"tool\":\"whoami\"}`)\n\
                  - `pacific_exec` with `{ \"code\": \"<js>\" }` or `{ \"sdk_types\": true }` — run QuickJS Code Mode workflows over the `pacific` SDK\n\
                  Connected external MCP servers are attached directly as approval-gated MCP tools — call those tools directly rather than through `pacific_call`.\n\
@@ -73,8 +82,8 @@ pub fn cli_instructions(
     } else {
         String::from(
             "You are running in a Pacific thread. Use the `pacific` CLI in your shell for Pacific tools (threads, devices, projects, remote commands, visuals, images, themes, plugins, board, artifacts, discovery, verification) and connected external MCP servers — fast and stateless, automatically authenticated as this thread:\n\
-             - `pacific tool list [--search <q>]` — list available Pacific tools with compact TS signatures (BM25 + fuzzy search)\n\
-             - `pacific tool schema <name>` — inspect a tool's full schema and guide (run before `show_visual`)\n\
+             - `pacific tool list [--search <q>]` — the everyday tools with their signatures, or the best matches for a search\n\
+             - `pacific tool schema <name>` — what each argument means, with an example (run before a tool's first use, always before `show_visual`)\n\
              - `pacific tool call <name> --stdin` (preferred for prompts, messages, scripts, or sensitive payloads via heredoc/pipe) or `pacific tool call <name> '<json>'` for tiny calls (e.g. `pacific tool call whoami`)\n\
              - `pacific exec [--run-id <id>] [--resume-from <id>] [--timeout <secs>] [--types] [<js_code>] [--stdin]` — run QuickJS Code Mode workflows over the `pacific` SDK\n\
              - `pacific mcp servers` / `pacific mcp tools [server] [--search <q>]` / `pacific mcp schema <server> <tool>` / `pacific mcp call <server> <tool> --stdin` — discover and call external MCP server tools\n\
@@ -733,10 +742,9 @@ mod tests {
                     assert!(parent.contains("pacific exec"));
                 }
                 assert!(parent.contains("find_threads"));
-                assert!(parent.contains("discover_spaces"));
-                assert!(parent.contains("board_*"));
-                assert!(parent.contains("artifact_*"));
-                assert!(parent.contains("verify_thread"));
+                assert!(!parent.contains("board_claim"), "agents looked it up and never gained by it");
+                assert!(!parent.contains("artifact_write"), "agents looked it up and never gained by it");
+                assert!(!parent.contains("verify_thread"), "agents looked it up and never gained by it");
             }
         }
         let ins_parent = instructions_for_mode(false, false, crate::Delegation::Parent, &ext, true, true);

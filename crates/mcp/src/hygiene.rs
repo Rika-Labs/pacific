@@ -576,7 +576,10 @@ pub fn validate_args_with_hints(
         return Ok(());
     }
 
-    let minimal_example = build_minimal_example(schema);
+    // A real call teaches more than the least that validates, which for many tools is `{}`.
+    let written = schema.get("examples").and_then(|e| e.get(0)).cloned();
+    let label = if written.is_some() { "Example" } else { "Minimal valid example" };
+    let minimal_example = written.unwrap_or_else(|| build_minimal_example(schema));
     let example_json =
         serde_json::to_string(&minimal_example).unwrap_or_else(|_| "{}".to_owned());
 
@@ -588,7 +591,7 @@ pub fn validate_args_with_hints(
         }
         formatted.push('\n');
     }
-    formatted.push_str(&format!("Minimal valid example: {example_json}"));
+    formatted.push_str(&format!("{label}: {example_json}"));
 
     Err(SchemaValidationReport {
         tool_name: tool_name.to_owned(),

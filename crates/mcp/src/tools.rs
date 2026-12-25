@@ -15,6 +15,7 @@ use crate::transcript::{RenderOptions, RenderedMessage, render_entries};
 use crate::pacific::{Delegation, HarnessInfo, TranscriptFollow, TurnOutcome, Pacific, session_for, short};
 
 mod commands;
+pub(crate) mod arg_help;
 mod artifacts;
 mod delegation;
 mod mcp_servers;
@@ -208,7 +209,7 @@ fn catalog() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "read_thread",
-            description: "Read a thread's transcript (supports compact, slice, search, and extract modes).",
+            description: "Read a thread. Pass `question` to get only the messages about it, or `pattern` for a regex; with neither, you get the newest messages in full.",
             input_schema: thread_key_schema(json!({
                 "limit": { "type": "integer", "minimum": 1, "maximum": 500, "default": 40 },
                 "offset": { "type": "integer", "minimum": 0, "default": 0 },
@@ -1230,6 +1231,7 @@ impl Tools {
         delegation::adapt(&mut tools, self.delegation());
         artifacts::add(&mut tools, self.delegation());
         speaking::add(&mut tools, self.delegation());
+        arg_help::describe(&mut tools);
         tools
             .into_iter()
             .filter(|tool| match tool.name {
@@ -1582,6 +1584,7 @@ impl Tools {
     }
 
     pub async fn call(&self, name: &str, args: Value) -> Result<Value, String> {
+        let args = arg_help::canonical(name, args);
         let raw_args = args.clone();
         self.validate_tool_args(name, &raw_args)?;
         let result = match name {
@@ -1721,6 +1724,7 @@ impl Tools {
                 .collect();
             crate::hygiene::rank_tools(q, &searchable)
                 .into_iter()
+                .take(arg_help::MAX_SEARCH_RESULTS)
                 .map(|hit| {
                     let t = filtered_all[hit.index];
                     json!({
@@ -1733,6 +1737,7 @@ impl Tools {
         } else {
             filtered_all
                 .iter()
+                .filter(|t| arg_help::EVERYDAY.contains(&t.name.as_str()))
                 .map(|t| {
                     json!({
                         "name": t.name,
@@ -1747,10 +1752,16 @@ impl Tools {
         } else {
             Vec::new()
         };
-        Ok(json!({
-            "tools": tools,
-            "externalServers": external_servers,
-        }))
+        let mut out = json!({ "tools": tools, "externalServers": external_servers });
+        if args.search.as_deref().is_none_or(|s| s.trim().is_empty()) {
+            let more: serde_json::Map<String, Value> =
+                arg_help::grouped(filtered_all.iter().map(|t| t.name.as_str()))
+                    .into_iter()
+                    .map(|(group, names)| (group, json!(names)))
+                    .collect();
+            out["more"] = json!(more);
+        }
+        Ok(out)
     }
 
     async fn pacific_call_outcome(
@@ -2263,13 +2274,33 @@ impl Tools {
             plan: args.plan,
         };
         let given_cwd = args.cwd.as_deref().map(str::trim).filter(|c| !c.is_empty()).map(str::to_owned);
-        let git_project = space.as_ref().filter(|s| s.git_detected && !args.cloud && given_cwd.is_none());
+        let git_project = space.as_ref().filter(|s| s.git_detected && !is_cloud && given_cwd.is_none());
+        let wants_worktree = args.worktree.or(match isolation {
+            Some(pacific_proto::ThreadIsolation::Worktree) => Some(true),
+            Some(pacific_proto::ThreadIsolation::Shared) => Some(false),
+            _ => None,
+        });
+        // A draft gets its worktree when it starts.
         anyhow::ensure!(
-            args.worktree != Some(true) || git_project.is_some(),
+            wants_worktree != Some(true) || args.draft || git_project.is_some(),
             "worktree needs a Git project on a device, and no cwd of its own"
         );
+        let stacked_base = match stacked_on.as_deref() {
+            Some(on) => match self.pacific.resolve_thread(on).await {
+                Ok(thread) => Some(thread.branch.with_context(|| format!("thread {on:?} has no branch to build on"))?),
+                Err(_) => Some(on.to_owned()),
+            },
+            None => None,
+        };
+        // A child of a thread in its own worktree starts from that thread's branch, not the project folder's.
+        let parent_branch = || {
+            inherited
+                .as_ref()
+                .filter(|own| !threading && own.cwd != space.as_ref().map(|s| s.path.clone()))
+                .and_then(|own| own.branch.clone())
+        };
         let worktree = git_project
-            .filter(|_| args.worktree.unwrap_or(threading))
+            .filter(|_| wants_worktree.unwrap_or(threading))
             .map(|project| pacific_proto::WorktreeSpec {
                 repo_path: project.path.clone(),
                 base: args
@@ -2277,8 +2308,10 @@ impl Tools {
                     .as_deref()
                     .map(str::trim)
                     .filter(|base| !base.is_empty())
-                    .unwrap_or("HEAD")
-                    .to_owned(),
+                    .map(str::to_owned)
+                    .or(stacked_base)
+                    .or_else(parent_branch)
+                    .unwrap_or_else(|| "HEAD".to_owned()),
                 branch: args.branch.as_deref().map(str::trim).filter(|b| !b.is_empty()).map(str::to_owned),
                 space_id: Some(project.id.clone()),
             });
@@ -3493,11 +3526,12 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(guide["guide"], SHOW_VISUAL_GUIDE);
-        let total_bytes = serde_json::to_vec(&inside.list_all().await).unwrap().len();
-        assert!(
-            total_bytes < 48_000,
-            "pacific tools/list payload is {total_bytes} bytes — keep under 48 KB for eager-budget headroom"
-        );
+        // The full catalog goes to the CLI. An agent reads the listing, a search or one schema.
+        let bytes = |v: Value| serde_json::to_vec(&v).unwrap().len();
+        let listing = bytes(inside.call(PACIFIC_DISCOVER, json!({})).await.unwrap());
+        assert!(listing < 7_000, "the plain tool listing is {listing} bytes");
+        let search = bytes(inside.call(PACIFIC_DISCOVER, json!({ "search": "thread" })).await.unwrap());
+        assert!(search < 3_500, "a tool search is {search} bytes");
         let shown = inside
             .call(
                 "show_visual",
@@ -4042,6 +4076,20 @@ mod tests {
 
         let ordinary = parent_tools(&world, "stranger");
         assert!(ordinary.call("create_thread", json!({ "kind": "thread", "prompt": "x" })).await.is_err());
+        space.call("create_thread", json!({ "title": "x", "prompt": "Go", "isolation": "shared" })).await.unwrap();
+        assert!(last_created(&world).1["command"]["request"].get("worktree").is_none_or(Value::is_null));
+        ordinary
+            .call("create_thread", json!({ "project": "space-1", "prompt": "x", "isolation": "worktree", "stacked_on": "feat/base" }))
+            .await
+            .unwrap();
+        let (_, run) = last_created(&world);
+        assert_eq!(run["command"]["request"]["worktree"]["repoPath"], "/repo/comet", "isolation makes a worktree, not only a label");
+        assert_eq!(run["command"]["request"]["worktree"]["base"], "feat/base");
+        let none = ordinary
+            .call("create_thread", json!({ "kind": "standalone", "prompt": "x", "isolation": "worktree" }))
+            .await
+            .unwrap_err();
+        assert!(none.contains("Git project"), "{none}");
         let none = ordinary
             .call("create_thread", json!({ "kind": "standalone", "prompt": "x", "worktree": true }))
             .await
@@ -4234,6 +4282,8 @@ mod tests {
             .await
             .unwrap();
         child.call("send_message", json!({ "thread": "Other", "text": "hi" })).await.unwrap_err();
+        let nested = child.call("create_thread", json!({ "prompt": "part of it" })).await.unwrap();
+        assert!(nested["taskId"].is_string(), "its own children's results have to wake it: {nested}");
     }
 
     #[tokio::test]
@@ -5887,7 +5937,7 @@ mod tests {
             .await
             .unwrap_err();
         assert!(bad.contains("did you mean 'isolation'"), "{bad}");
-        assert!(bad.contains("Minimal valid example:"), "{bad}");
+        assert!(bad.contains("Example: {\"prompt\""), "{bad}");
 
         // 3. New create_thread params: isolation, stacked_on, draft (does not start), labels.
         //    Removed no-op fork_context must be rejected by schema validation.

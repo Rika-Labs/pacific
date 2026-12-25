@@ -7,7 +7,7 @@ use anyhow::{Context, bail};
 use serde::Serialize;
 use tempfile::TempDir;
 
-use crate::types::PairedTaskResult;
+use crate::types::TaskResult;
 
 /// Execute a git command inside `repo` and return stdout on success.
 pub fn run_git(repo: &Path, args: &[&str]) -> anyhow::Result<String> {
@@ -65,12 +65,11 @@ pub fn estimate_json_bytes<T: Serialize>(val: &T) -> u64 {
 }
 
 /// Mean value of a named metric across trials that reported it.
-pub fn mean_metric(results: &[PairedTaskResult], upgraded: bool, key: &str) -> f64 {
+pub fn mean_metric(results: &[TaskResult], key: &str) -> f64 {
     let mut sum = 0.0;
     let mut count = 0usize;
     for r in results {
-        let arm = if upgraded { &r.upgraded } else { &r.baseline };
-        if let Some(&v) = arm.metrics.get(key) {
+        if let Some(&v) = r.outcome.metrics.get(key) {
             sum += v;
             count += 1;
         }
@@ -79,25 +78,23 @@ pub fn mean_metric(results: &[PairedTaskResult], upgraded: bool, key: &str) -> f
 }
 
 /// Sum of a named metric across trials.
-pub fn sum_metric(results: &[PairedTaskResult], upgraded: bool, key: &str) -> f64 {
+pub fn sum_metric(results: &[TaskResult], key: &str) -> f64 {
     results
         .iter()
         .filter_map(|r| {
-            let arm = if upgraded { &r.upgraded } else { &r.baseline };
-            arm.metrics.get(key).copied()
+            r.outcome.metrics.get(key).copied()
         })
         .sum()
 }
 
 /// Pass rate filtered to a specific task category (empty returns 0.0).
-pub fn category_pass_rate(results: &[PairedTaskResult], upgraded: bool, category: &str) -> f64 {
+pub fn category_pass_rate(results: &[TaskResult], category: &str) -> f64 {
     let mut passed = 0usize;
     let mut total = 0usize;
     for r in results {
         if r.category == category {
             total += 1;
-            let arm = if upgraded { &r.upgraded } else { &r.baseline };
-            if arm.passed {
+            if r.outcome.passed {
                 passed += 1;
             }
         }
@@ -109,14 +106,14 @@ pub fn category_pass_rate(results: &[PairedTaskResult], upgraded: bool, category
     }
 }
 
-/// Mean turns across trials for either arm.
-pub fn mean_turns(results: &[PairedTaskResult], upgraded: bool) -> f64 {
+/// Mean turns across trials.
+pub fn mean_turns(results: &[TaskResult]) -> f64 {
     if results.is_empty() {
         return 0.0;
     }
     let sum: f64 = results
         .iter()
-        .map(|r| if upgraded { r.upgraded.turns } else { r.baseline.turns })
+        .map(|r| r.outcome.turns)
         .sum();
     sum / results.len() as f64
 }

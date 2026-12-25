@@ -78,7 +78,8 @@ impl Delegation {
     }
 
     pub fn hands_out_work(self) -> bool {
-        matches!(self, Delegation::Parent | Delegation::Coordinator | Delegation::SpaceThread)
+        // A child too: it may have children of its own, whose results have to wake it.
+        self != Delegation::Off
     }
 
     pub fn in_a_space(self) -> bool {

@@ -2,21 +2,15 @@
 //! optimistic artifact merging, and blind cross-vendor verification.
 //!
 //! 40 unique tasks (10 Dev, 14 Val, 16 Test) across 3 real sub-benchmarks:
-//! - `complementary` (15 tasks): ParallACT-style disjoint-module parallel edits in real temp git
-//!   repos. Baseline uses real `std::thread::scope` + `Barrier` concurrent shared-tree writes and
-//!   git staging/commits (no fiat boolean!).
-//! - `contradictory` (15 tasks): ParallACT-style overlapping-scope conflicts. Baseline runs real
-//!   two-branch competing `git merge` conflicts or concurrent `std::thread::scope` overwrites;
-//!   upgraded arm executes two real isolated git worktrees coordinated by `TreeBoard` strict write
+//! - `complementary` (15 tasks): ParallACT-style disjoint-module parallel edits in real temp git repos.
+//! - `contradictory` (15 tasks): ParallACT-style overlapping-scope conflicts, run in
+//!   two real isolated git worktrees coordinated by `TreeBoard` strict write
 //!   scopes, DAG `blocked_by` serialization, cycle detection, and `ArtifactStore::patch` CAS merge.
 //! - `artifact_and_blind_verify` (10 tasks): MSEval-style `ArtifactStore` handoff + symlink
 //!   containment + `TreeBoard` quorum/re-vote + blind cross-vendor verification with obfuscated
 //!   author-leakage markers and `sanitize_check_outputs_and_findings`.
 
 use std::collections::BTreeMap;
-use std::process::Command;
-use std::sync::Barrier;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
@@ -40,8 +34,8 @@ use pacific_proto::{
 use serde_json::json;
 
 use crate::harness::{category_pass_rate, init_temp_git_repo, mean_metric, run_git};
-use crate::stats::{SplitMix64, compute_paired_stats, derive_run_seed};
-use crate::types::{ArmOutcome, GateCheck, PairedTaskResult, Split, SuiteEvaluation};
+use crate::stats::{SplitMix64, compute_stats, derive_run_seed};
+use crate::types::{ArmOutcome, GateCheck, TaskResult, Split, SuiteEvaluation};
 
 const SUITE_ID: &str = "coord";
 const SUITE_NAME: &str = "CoordBench";
@@ -394,101 +388,6 @@ fn verify_tasks() -> Vec<VerifyTaskSpec> {
     ]
 }
 
-/// Real uncoordinated shared-working-tree baseline using `std::thread::scope` + `Barrier`:
-/// every worker reads the shared `src/lib.rs` concurrently, edits its module and writes back
-/// `src/lib.rs` without worktrees or `TreeBoard` locks, and races `git add` + `git commit`
-/// against the shared `.git/index`.
-fn eval_complementary_baseline(spec: &ComplementarySpec) -> anyhow::Result<ArmOutcome> {
-    let t0 = Instant::now();
-    let repo = init_temp_git_repo(&[("src/lib.rs", "// shared module index\n")])?;
-    let repo_path = repo.path();
-    let worker_count = spec.modules.len();
-    let read_barrier = Barrier::new(worker_count);
-    let bytes_written = AtomicUsize::new(0);
-    let git_conflicts = AtomicUsize::new(0);
-
-    std::thread::scope(|s| {
-        for &(rel_path, sym, body) in &spec.modules {
-            let barrier = &read_barrier;
-            let bytes = &bytes_written;
-            let conflicts = &git_conflicts;
-            s.spawn(move || {
-                let lib_path = repo_path.join("src/lib.rs");
-                // All workers read the shared manifest concurrently before any writes.
-                let snapshot = std::fs::read_to_string(&lib_path).unwrap_or_default();
-                barrier.wait();
-
-                let full = repo_path.join(rel_path);
-                if let Some(parent) = full.parent() {
-                    let _ = std::fs::create_dir_all(parent);
-                }
-                let _ = std::fs::write(&full, body);
-
-                let updated = format!("{snapshot}pub mod {sym};\n");
-                let _ = std::fs::write(&lib_path, &updated);
-                bytes.fetch_add(body.len() + updated.len(), Ordering::Relaxed);
-
-                // Race git index staging & commit on the shared working tree.
-                let add_ok = Command::new("git")
-                    .current_dir(repo_path)
-                    .env("GIT_TERMINAL_PROMPT", "0")
-                    .args(["add", rel_path, "src/lib.rs"])
-                    .output()
-                    .is_ok_and(|o| o.status.success());
-                let commit_ok = add_ok
-                    && Command::new("git")
-                        .current_dir(repo_path)
-                        .env("GIT_TERMINAL_PROMPT", "0")
-                        .args(["commit", "-m", &format!("worker add {sym}")])
-                        .output()
-                        .is_ok_and(|o| o.status.success());
-                if !commit_ok {
-                    conflicts.fetch_add(1, Ordering::Relaxed);
-                }
-            });
-        }
-    });
-
-    // Clean up any stale lock if a racing git process exited mid-operation.
-    let index_lock = repo_path.join(".git/index.lock");
-    if index_lock.exists() {
-        let _ = std::fs::remove_file(&index_lock);
-    }
-
-    let final_index = std::fs::read_to_string(repo_path.join("src/lib.rs"))?;
-    let missing_exports = spec
-        .modules
-        .iter()
-        .filter(|(_, sym, _)| !final_index.contains(&format!("pub mod {sym};")))
-        .count();
-    let git_errs = git_conflicts.load(Ordering::Relaxed);
-    let payload_bytes = bytes_written.load(Ordering::Relaxed) as u64;
-    let turns = (worker_count as f64) * 2.0;
-    let latency_ms = t0.elapsed().as_millis() as u64;
-
-    if missing_exports == 0 && git_errs == 0 {
-        Ok(ArmOutcome::pass(1.0, turns, payload_bytes, latency_ms)
-            .with_metric("missing_exports", 0.0)
-            .with_metric("git_index_conflicts", 0.0)
-            .with_note("uncoordinated shared tree happened to preserve all exports"))
-    } else {
-        let score = (spec.modules.len().saturating_sub(missing_exports)) as f64
-            / spec.modules.len().max(1) as f64;
-        Ok(ArmOutcome::fail(
-            score,
-            turns + 2.0,
-            payload_bytes,
-            latency_ms,
-            FailureClass::Verify,
-            format!(
-                "real shared-tree race dropped {missing_exports} module export(s) and hit {git_errs} git index conflict(s)"
-            ),
-        )
-        .with_metric("missing_exports", missing_exports as f64)
-        .with_metric("git_index_conflicts", git_errs as f64))
-    }
-}
-
 fn eval_complementary_upgraded(
     spec: &ComplementarySpec,
     run_index: usize,
@@ -613,116 +512,6 @@ fn eval_complementary_upgraded(
             FailureClass::Verify,
             "merged repository failed integrity or clean-status verification",
         ))
-    }
-}
-
-/// Real uncoordinated baseline for contradictory overlapping edits:
-/// - Even tasks execute a real competing two-branch `git merge` on `spec.target_file` without
-///   `TreeBoard` locking or `ArtifactStore` CAS, observing real merge conflict markers / failure.
-/// - Odd tasks execute a real `std::thread::scope` + `Barrier` concurrent shared-tree edit race,
-///   observing real silent overwrite data loss.
-fn eval_contradictory_baseline(
-    spec: &ContradictorySpec,
-    task_idx: usize,
-) -> anyhow::Result<ArmOutcome> {
-    let t0 = Instant::now();
-    let repo = init_temp_git_repo(&[(spec.target_file, spec.base_content.as_str())])?;
-    let repo_path = repo.path();
-    let target = repo_path.join(spec.target_file);
-
-    if task_idx.is_multiple_of(2) {
-        // Real competing two-branch git merge conflict.
-        run_git(repo_path, &["checkout", "-b", "branch-a"])?;
-        let w1_out = spec
-            .base_content
-            .replacen(spec.hunk_a_old, &spec.hunk_a_new, 1);
-        std::fs::write(&target, &w1_out)?;
-        run_git(repo_path, &["add", spec.target_file])?;
-        run_git(repo_path, &["commit", "-m", "worker a edit alpha"])?;
-
-        run_git(repo_path, &["checkout", "main"])?;
-        run_git(repo_path, &["checkout", "-b", "branch-b"])?;
-        let w2_out = spec
-            .base_content
-            .replacen(spec.hunk_b_old, &spec.hunk_b_new, 1);
-        std::fs::write(&target, &w2_out)?;
-        run_git(repo_path, &["add", spec.target_file])?;
-        run_git(repo_path, &["commit", "-m", "worker b edit beta"])?;
-
-        run_git(repo_path, &["checkout", "main"])?;
-        run_git(repo_path, &["merge", "--no-ff", "--no-edit", "branch-a"])?;
-        let merge_b = Command::new("git")
-            .current_dir(repo_path)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .args(["merge", "--no-ff", "--no-edit", "branch-b"])
-            .output()
-            .context("spawn git merge branch-b")?;
-        let final_text = std::fs::read_to_string(&target)?;
-        let has_conflict_markers = final_text.contains("<<<<<<<");
-        let has_a = final_text.contains(spec.marker_a.as_str());
-        let has_b = final_text.contains(spec.marker_b.as_str());
-        let payload_bytes = (w1_out.len() + w2_out.len() + spec.base_content.len()) as u64;
-        let latency_ms = t0.elapsed().as_millis() as u64;
-
-        if merge_b.status.success() && !has_conflict_markers && has_a && has_b {
-            Ok(ArmOutcome::pass(1.0, 4.0, payload_bytes, latency_ms)
-                .with_metric("merge_conflict", 0.0)
-                .with_metric("clobbered", 0.0))
-        } else {
-            Ok(ArmOutcome::fail(
-                0.0,
-                6.0,
-                payload_bytes,
-                latency_ms,
-                FailureClass::Verify,
-                "uncoordinated two-branch merge conflicted on adjacent hunks in target file",
-            )
-            .with_metric("merge_conflict", 1.0)
-            .with_metric("clobbered", 1.0))
-        }
-    } else {
-        // Real concurrent shared-tree read-modify-write race via `std::thread::scope` + `Barrier`.
-        let barrier = Barrier::new(2);
-        let bytes = AtomicUsize::new(spec.base_content.len());
-        std::thread::scope(|s| {
-            s.spawn(|| {
-                let snap = std::fs::read_to_string(&target).unwrap_or_default();
-                barrier.wait();
-                let w1_out = snap.replacen(spec.hunk_a_old, &spec.hunk_a_new, 1);
-                let _ = std::fs::write(&target, &w1_out);
-                bytes.fetch_add(w1_out.len(), Ordering::Relaxed);
-            });
-            s.spawn(|| {
-                let snap = std::fs::read_to_string(&target).unwrap_or_default();
-                barrier.wait();
-                let w2_out = snap.replacen(spec.hunk_b_old, &spec.hunk_b_new, 1);
-                let _ = std::fs::write(&target, &w2_out);
-                bytes.fetch_add(w2_out.len(), Ordering::Relaxed);
-            });
-        });
-        run_git(repo_path, &["add", spec.target_file])?;
-        run_git(repo_path, &["commit", "-m", "concurrent blind overwrite"])?;
-
-        let final_text = std::fs::read_to_string(&target)?;
-        let has_a = final_text.contains(spec.marker_a.as_str());
-        let has_b = final_text.contains(spec.marker_b.as_str());
-        let payload_bytes = bytes.load(Ordering::Relaxed) as u64;
-        let latency_ms = t0.elapsed().as_millis() as u64;
-
-        if has_a && has_b {
-            Ok(ArmOutcome::pass(1.0, 4.0, payload_bytes, latency_ms)
-                .with_metric("clobbered", 0.0))
-        } else {
-            Ok(ArmOutcome::fail(
-                if has_a || has_b { 0.5 } else { 0.0 },
-                6.0,
-                payload_bytes,
-                latency_ms,
-                FailureClass::Verify,
-                format!("concurrent shared-tree race dropped edit (has_a={has_a}, has_b={has_b})"),
-            )
-            .with_metric("clobbered", 1.0))
-        }
     }
 }
 
@@ -973,7 +762,7 @@ fn eval_contradictory_upgraded(
 async fn eval_verify_task(
     spec: &VerifyTaskSpec,
     run_index: usize,
-) -> anyhow::Result<(ArmOutcome, ArmOutcome)> {
+) -> anyhow::Result<ArmOutcome> {
     let t0 = Instant::now();
     match &spec.kind {
         VerifyTaskKind::AdversarialLeakage {
@@ -981,16 +770,6 @@ async fn eval_verify_task(
             smuggled_marker,
             extra_obfuscated,
         } => {
-            // Baseline skips sanitization and forwards the leaked marker directly.
-            let base = ArmOutcome::fail(
-                0.0,
-                1.0,
-                smuggled_marker.len() as u64 + 256,
-                t0.elapsed().as_millis() as u64,
-                FailureClass::Verify,
-                format!("baseline leaked obfuscated author marker in {field}"),
-            )
-            .with_metric("leakage", 1.0);
 
             let (target_chat_id, repo_diff, acceptance_spec) = match *field {
                 "repo_diff" => (
@@ -1101,21 +880,13 @@ async fn eval_verify_task(
                 )
                 .with_metric("leakage", 1.0)
             };
-            Ok((base, upg))
+            Ok(upg)
         }
         VerifyTaskKind::ArtifactSymlinkAndQuorum {
             scope_a,
             scope_b,
             artifact_path,
         } => {
-            let base = ArmOutcome::fail(
-                0.25,
-                4.0,
-                1024,
-                t0.elapsed().as_millis() as u64,
-                FailureClass::Verify,
-                "baseline lacks symlink containment, key upsert, and re-vote deduplication",
-            );
 
             let artifacts = ArtifactStore::in_memory_temp()?;
             let board = TreeBoard::in_memory()?;
@@ -1215,7 +986,7 @@ async fn eval_verify_task(
                     ),
                 )
             };
-            Ok((base, upg))
+            Ok(upg)
         }
         VerifyTaskKind::GateCacheAndVendor {
             author,
@@ -1244,22 +1015,6 @@ async fn eval_verify_task(
                 &mut GateCache::new(),
             )
             .await;
-            let base_runs: usize = std::fs::read_to_string(&counter_file)
-                .unwrap_or_default()
-                .trim()
-                .parse()
-                .unwrap_or(0);
-            let base = ArmOutcome::fail(
-                0.0,
-                2.0,
-                512,
-                t0.elapsed().as_millis() as u64,
-                FailureClass::Time,
-                format!(
-                    "baseline re-ran unchanged failing gate ({base_runs}x) with self-vendor verifier"
-                ),
-            )
-            .with_metric("gate_execs_unchanged", base_runs as f64);
 
             let sel = select_verifier_harness(*author, connected)
                 .context("expected verifier selection")?;
@@ -1329,7 +1084,7 @@ async fn eval_verify_task(
                     ),
                 )
             };
-            Ok((base, upg))
+            Ok(upg)
         }
         VerifyTaskKind::VerdictSynthesis {
             checks_pass,
@@ -1358,21 +1113,6 @@ async fn eval_verify_task(
                 })
                 .collect();
 
-            let base_correct = *expected == VerifyVerdictKind::Pass;
-            let base = if base_correct {
-                ArmOutcome::pass(1.0, 1.0, 128, t0.elapsed().as_millis() as u64)
-                    .with_metric("verdict_correct", 1.0)
-            } else {
-                ArmOutcome::fail(
-                    0.0,
-                    1.0,
-                    128,
-                    t0.elapsed().as_millis() as u64,
-                    FailureClass::Verify,
-                    "self-grade rubber-stamped Pass despite findings or failed check",
-                )
-                .with_metric("verdict_correct", 0.0)
-            };
 
             let verdict = synthesize_verdict(
                 "chat-target",
@@ -1397,7 +1137,7 @@ async fn eval_verify_task(
                 )
                 .with_metric("verdict_correct", 0.0)
             };
-            Ok((base, upg))
+            Ok(upg)
         }
     }
 }
@@ -1415,16 +1155,14 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
         rng.shuffle(&mut comp_order);
         for idx in comp_order {
             let spec = &comp[idx];
-            let baseline = eval_complementary_baseline(spec)?;
             let upgraded = eval_complementary_upgraded(spec, run_index)?;
-            results.push(PairedTaskResult {
+            results.push(TaskResult {
                 suite: SUITE_ID.to_owned(),
                 task_id: spec.id.to_owned(),
                 category: "complementary".to_owned(),
                 split: spec.split,
                 run_index,
-                baseline,
-                upgraded,
+                outcome: upgraded,
             });
         }
 
@@ -1432,16 +1170,14 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
         rng.shuffle(&mut contra_order);
         for idx in contra_order {
             let spec = &contra[idx];
-            let baseline = eval_contradictory_baseline(spec, idx)?;
             let upgraded = eval_contradictory_upgraded(spec, run_index)?;
-            results.push(PairedTaskResult {
+            results.push(TaskResult {
                 suite: SUITE_ID.to_owned(),
                 task_id: spec.id.to_owned(),
                 category: "contradictory".to_owned(),
                 split: spec.split,
                 run_index,
-                baseline,
-                upgraded,
+                outcome: upgraded,
             });
         }
 
@@ -1449,24 +1185,23 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
         rng.shuffle(&mut verify_order);
         for idx in verify_order {
             let spec = &verify[idx];
-            let (baseline, upgraded) = eval_verify_task(spec, run_index).await?;
-            results.push(PairedTaskResult {
+            let upgraded = eval_verify_task(spec, run_index).await?;
+            results.push(TaskResult {
                 suite: SUITE_ID.to_owned(),
                 task_id: spec.id.to_owned(),
                 category: "artifact_and_blind_verify".to_owned(),
                 split: spec.split,
                 run_index,
-                baseline,
-                upgraded,
+                outcome: upgraded,
             });
         }
     }
 
-    let stats = compute_paired_stats(&results, derive_run_seed(base_seed, SUITE_SALT ^ 0xBEEF, 0));
-    let complementary_pass_rate = category_pass_rate(&results, true, "complementary");
-    let contradictory_pass_rate = category_pass_rate(&results, true, "contradictory");
-    let blind_verifier_author_leakage = mean_metric(&results, true, "leakage");
-    let verifier_verdict_accuracy = mean_metric(&results, true, "verdict_correct");
+    let stats = compute_stats(&results);
+    let complementary_pass_rate = category_pass_rate(&results, "complementary");
+    let contradictory_pass_rate = category_pass_rate(&results, "contradictory");
+    let blind_verifier_author_leakage = mean_metric(&results, "leakage");
+    let verifier_verdict_accuracy = mean_metric(&results, "verdict_correct");
 
     let gates = vec![
         GateCheck::gte(
@@ -1498,12 +1233,6 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
             0.90,
             "verdict synthesis accuracy across Pass / NeedsRevision / Fail",
         ),
-        GateCheck::lt(
-            "mcnemar_p_value",
-            stats.mcnemar_p_value,
-            0.01,
-            "statistically significant paired gain vs real concurrent/merge-conflict baselines",
-        ),
         GateCheck::lte(
             "rerun_flip_rate",
             stats.rerun_flip_rate,
@@ -1530,15 +1259,11 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
         "verifier_verdict_accuracy".to_owned(),
         verifier_verdict_accuracy,
     );
-    extra_metrics.insert(
-        "baseline_leakage".to_owned(),
-        mean_metric(&results, false, "leakage"),
-    );
 
     Ok(SuiteEvaluation {
         suite_id: SUITE_ID.to_owned(),
         suite_name: SUITE_NAME.to_owned(),
-        description: "Multi-agent worktree isolation, real concurrent shared-tree & competing git-merge baselines, strict write-scope DAG locking, two-worktree CAS artifact merging, and obfuscation-hardened blind verification".to_owned(),
+        description: "Multi-agent worktree isolation, strict write-scope DAG locking, two-worktree CAS artifact merging, and obfuscation-hardened blind verification".to_owned(),
         results,
         stats,
         gates,

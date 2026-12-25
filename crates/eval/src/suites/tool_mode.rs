@@ -41,8 +41,8 @@ use pacific_rpc::{Caller, RpcError, RpcReply, RpcService, memory_client, methods
 use serde_json::{Value, json};
 
 use crate::harness::{category_pass_rate, estimate_json_bytes, mean_metric};
-use crate::stats::{SplitMix64, compute_paired_stats, derive_run_seed};
-use crate::types::{ArmOutcome, GateCheck, PairedTaskResult, Split, SuiteEvaluation};
+use crate::stats::{SplitMix64, compute_stats, derive_run_seed};
+use crate::types::{ArmOutcome, GateCheck, TaskResult, Split, SuiteEvaluation};
 
 const SUITE_ID: &str = "tool_mode";
 const SUITE_NAME: &str = "ToolModeBench";
@@ -232,22 +232,12 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
         };
 
         // Fully isolated MetaHarnessServices + EngineRpc per arm (zero cross-contamination!).
-        let mut base_seed_rng = SplitMix64::new(rng.next_u64());
         let mut upg_seed_rng = SplitMix64::new(rng.next_u64());
-        let base_services = seed_services(&root_id, &author_id, &mut base_seed_rng)
-            .context("seed baseline MetaHarnessServices for ToolModeBench")?;
         let upg_services = seed_services(&root_id, &author_id, &mut upg_seed_rng)
             .context("seed upgraded MetaHarnessServices for ToolModeBench")?;
 
-        let base_rpc = base_rpc_template.clone().with_meta_harness(base_services);
         let upg_rpc = base_rpc_template.clone().with_meta_harness(upg_services.clone());
 
-        let base_host = Arc::new(EngineCodeModeHost::new(
-            base_rpc,
-            Some(author_id.clone()),
-            format!("base-fanout-{run_tag}"),
-            caller.clone(),
-        ));
         let upg_host = Arc::new(EngineCodeModeHost::new(
             upg_rpc.clone(),
             Some(author_id.clone()),
@@ -273,7 +263,6 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
             let result = run_fanout_task(
                 spec,
                 &runtime,
-                base_host.clone(),
                 upg_host.clone(),
                 &caller,
                 &run_tag,
@@ -334,49 +323,31 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
 
     engine.shutdown().await;
 
-    let stats = compute_paired_stats(&results, derive_run_seed(base_seed, SUITE_SALT, 0xFFFF));
+    let stats = compute_stats(&results);
 
-    let fanout_results: Vec<PairedTaskResult> = results
+    let fanout_results: Vec<TaskResult> = results
         .iter()
         .filter(|r| r.category == "codemode_fanout")
         .cloned()
         .collect();
-    let fanout_turn_reduction = {
-        let base_sum: f64 = fanout_results.iter().map(|r| r.baseline.turns).sum();
-        let upg_sum: f64 = fanout_results.iter().map(|r| r.upgraded.turns).sum();
-        if base_sum > 0.0 {
-            (base_sum - upg_sum) / base_sum
-        } else {
-            0.0
-        }
-    };
+    // How much of what the host calls returned the script kept out of the agent's context.
     let fanout_payload_compression = {
-        let base_bytes: u128 = fanout_results
-            .iter()
-            .map(|r| r.baseline.payload_bytes as u128)
-            .sum();
-        let upg_bytes: u128 = fanout_results
-            .iter()
-            .map(|r| r.upgraded.payload_bytes as u128)
-            .sum();
-        if base_bytes > 0 {
-            (base_bytes as f64 - upg_bytes as f64) / base_bytes as f64
-        } else {
-            0.0
-        }
+        let raw: f64 = fanout_results.iter().filter_map(|r| r.outcome.metrics.get("raw_host_bytes")).sum();
+        let kept: f64 = fanout_results.iter().map(|r| r.outcome.payload_bytes as f64).sum();
+        if raw > 0.0 { (raw - kept) / raw } else { 0.0 }
     };
-    let hygiene_recovery_accuracy = category_pass_rate(&results, true, "hygiene_recovery");
-    let sandbox_containment = mean_metric(&results, true, "sandbox_contained");
-    let workflow_resume_rate = category_pass_rate(&results, true, "workflow_resume");
+    let hygiene_recovery_accuracy = category_pass_rate(&results, "hygiene_recovery");
+    let sandbox_containment = mean_metric(&results, "sandbox_contained");
+    let workflow_resume_rate = category_pass_rate(&results, "workflow_resume");
 
     let gates = vec![
         GateCheck::gte(
             "pass_rate",
-            stats.upgraded_pass_rate,
+            stats.pass_rate,
             0.95,
             format!(
                 "{:.1}% upgraded pass rate across {} trials",
-                stats.upgraded_pass_rate * 100.0,
+                stats.pass_rate * 100.0,
                 stats.total_trials
             ),
         ),
@@ -387,16 +358,6 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
             format!(
                 "{:.1}% pass rate on held-out Test split",
                 stats.test_split_pass_rate * 100.0
-            ),
-        ),
-        GateCheck::gte(
-            "turn_reduction",
-            fanout_turn_reduction,
-            0.50,
-            format!(
-                "{:.1}% fan-out turn reduction ({:.1}% overall)",
-                fanout_turn_reduction * 100.0,
-                stats.turn_reduction * 100.0
             ),
         ),
         GateCheck::gte(
@@ -426,17 +387,6 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
                 sandbox_containment * 100.0
             ),
         ),
-        GateCheck::lt(
-            "mcnemar_p_value",
-            stats.mcnemar_p_value,
-            0.01,
-            format!(
-                "exact McNemar p={:.2e} (b={}, c={})",
-                stats.mcnemar_p_value,
-                stats.discordant_upgraded_wins,
-                stats.discordant_baseline_wins
-            ),
-        ),
         GateCheck::lte(
             "rerun_flip_rate",
             stats.rerun_flip_rate,
@@ -452,7 +402,6 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
     let mut extra_metrics = BTreeMap::new();
     extra_metrics.insert("catalog_tool_count".to_owned(), catalog.len() as f64);
     extra_metrics.insert("signature_compression".to_owned(), signature_compression);
-    extra_metrics.insert("fanout_turn_reduction".to_owned(), fanout_turn_reduction);
     extra_metrics.insert("payload_compression".to_owned(), fanout_payload_compression);
     extra_metrics.insert("workflow_resume_rate".to_owned(), workflow_resume_rate);
     extra_metrics.insert(
@@ -850,7 +799,6 @@ struct FanoutTaskSpec {
     id: &'static str,
     split: Split,
     kind: FanoutKind,
-    max_turns: f64,
     max_payload_bytes: u64,
     expected_count: usize,
 }
@@ -867,7 +815,6 @@ fn fanout_task_specs() -> Vec<FanoutTaskSpec> {
                     "artifact", "board", "telemetry",
                 ],
             },
-            max_turns: 4.0,
             max_payload_bytes: 1024,
             expected_count: 10,
         },
@@ -877,7 +824,6 @@ fn fanout_task_specs() -> Vec<FanoutTaskSpec> {
             kind: FanoutKind::Artifacts {
                 indices: vec![0, 1, 2, 3, 4, 5, 6, 7],
             },
-            max_turns: 4.0,
             max_payload_bytes: 1024,
             expected_count: 8,
         },
@@ -888,7 +834,6 @@ fn fanout_task_specs() -> Vec<FanoutTaskSpec> {
                 prefix: "dev-a",
                 count: 8,
             },
-            max_turns: 4.0,
             max_payload_bytes: 1024,
             expected_count: 8,
         },
@@ -900,7 +845,6 @@ fn fanout_task_specs() -> Vec<FanoutTaskSpec> {
                 prefix: "val-m",
                 count: 8,
             },
-            max_turns: 4.0,
             max_payload_bytes: 1024,
             expected_count: 8,
         },
@@ -908,7 +852,6 @@ fn fanout_task_specs() -> Vec<FanoutTaskSpec> {
             id: "fanout_06_board_reads_10",
             split: Split::Val,
             kind: FanoutKind::BoardRead { count: 10 },
-            max_turns: 4.0,
             max_payload_bytes: 1024,
             expected_count: 10,
         },
@@ -921,7 +864,6 @@ fn fanout_task_specs() -> Vec<FanoutTaskSpec> {
                 board_reads: 0,
                 memory_searches: 4,
             },
-            max_turns: 4.0,
             max_payload_bytes: 1024,
             expected_count: 12,
         },
@@ -932,7 +874,6 @@ fn fanout_task_specs() -> Vec<FanoutTaskSpec> {
             kind: FanoutKind::Artifacts {
                 indices: vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
             },
-            max_turns: 4.0,
             max_payload_bytes: 1024,
             expected_count: 10,
         },
@@ -943,7 +884,6 @@ fn fanout_task_specs() -> Vec<FanoutTaskSpec> {
                 prefix: "test-m",
                 count: 10,
             },
-            max_turns: 4.0,
             max_payload_bytes: 1024,
             expected_count: 10,
         },
@@ -956,7 +896,6 @@ fn fanout_task_specs() -> Vec<FanoutTaskSpec> {
                 board_reads: 4,
                 memory_searches: 0,
             },
-            max_turns: 4.0,
             max_payload_bytes: 1024,
             expected_count: 16,
         },
@@ -972,7 +911,6 @@ fn fanout_task_specs() -> Vec<FanoutTaskSpec> {
                 board_reads: 6,
                 memory_searches: 0,
             },
-            max_turns: 4.0,
             max_payload_bytes: 1024,
             expected_count: 20,
         },
@@ -982,27 +920,19 @@ fn fanout_task_specs() -> Vec<FanoutTaskSpec> {
 fn materialize_fanout(
     spec: &FanoutTaskSpec,
     key_tag: &str,
-) -> (Vec<(&'static str, Value)>, String) {
+) -> String {
     match &spec.kind {
         FanoutKind::Search { queries } => {
-            let ops = queries
-                .iter()
-                .map(|q| ("threads.find", json!({ "q": q, "limit": 3 })))
-                .collect();
             let list = serde_json::to_string(queries).unwrap();
             let js = format!(
                 r#"const qs = {list};
-const res = await Promise.all(qs.map(q => pacific.threads.find({{ q, limit: 3 }})));
+const res = await Promise.all(qs.map(q => pacific.threads.find({{ query: q, limit: 3 }})));
 const matched = res.filter(r => Array.isArray(r.hits) && r.hits.length > 0).length;
 return {{ count: matched, queries: res.length }};"#
             );
-            (ops, js)
+            js
         }
         FanoutKind::Artifacts { indices } => {
-            let ops = indices
-                .iter()
-                .map(|i| ("artifacts.read", json!({ "path": format!("reports/r{i}.md") })))
-                .collect();
             let list = serde_json::to_string(indices).unwrap();
             let js = format!(
                 r#"const idxs = {list};
@@ -1010,47 +940,19 @@ const arts = await Promise.all(idxs.map(i => pacific.artifacts.read(`reports/r${
 const passing = arts.filter(a => a.content.includes("PASS")).length;
 return {{ count: passing, totalBytes: arts.reduce((s, a) => s + a.meta.bytes, 0) }};"#
             );
-            (ops, js)
+            js
         }
         FanoutKind::Claims { prefix, count } => {
-            let ops = (0..*count)
-                .map(|i| {
-                    (
-                        "board.claim",
-                        json!({
-                            "key": format!("{prefix}-{key_tag}-slot-{i}"),
-                            "note": "fanout claim",
-                            "ttlS": 60
-                        }),
-                    )
-                })
-                .collect();
             let js = format!(
                 r#"const keys = Array.from({{ length: {count} }}, (_, i) => "{prefix}-{key_tag}-slot-" + i);
 const outcomes = await Promise.all(keys.map(k => pacific.board.claim({{ key: k, note: "fanout claim", ttlS: 60 }})));
 const ok = outcomes.filter(o => o.status === "acquired").length;
 return {{ count: ok }};"#
             );
-            (ops, js)
+            js
         }
         FanoutKind::MemoryUpsert { prefix, count } => {
             // Caller::Agent forbids global scope and pins space/project scopeId to caller's space.
-            let ops = (0..*count)
-                .map(|i| {
-                    (
-                        "memory.upsert",
-                        json!({
-                            "scope": "project",
-                            "scopeId": SPACE_ID,
-                            "key": format!("{prefix}-{key_tag}-mem-{i}"),
-                            "content": format!(
-                                "Learned invariant {i} for {prefix} with verified evidence. {}",
-                                "detail ".repeat(18)
-                            ),
-                        }),
-                    )
-                })
-                .collect();
             let js = format!(
                 r#"const idxs = Array.from({{ length: {count} }}, (_, i) => i);
 const saved = await Promise.all(idxs.map(i => pacific.memory.upsert({{
@@ -1061,18 +963,9 @@ const saved = await Promise.all(idxs.map(i => pacific.memory.upsert({{
 }})));
 return {{ count: saved.length }};"#
             );
-            (ops, js)
+            js
         }
         FanoutKind::BoardRead { count } => {
-            let ops = (0..*count)
-                .map(|i| {
-                    let topic = if i % 2 == 0 { "status" } else { "findings" };
-                    (
-                        "board.read",
-                        json!({ "topic": topic, "sinceSeq": 0, "limit": 20 }),
-                    )
-                })
-                .collect();
             let js = format!(
                 r#"const jobs = Array.from({{ length: {count} }}, (_, i) => pacific.board.read({{
   topic: i % 2 === 0 ? "status" : "findings", sinceSeq: 0, limit: 20
@@ -1080,7 +973,7 @@ return {{ count: saved.length }};"#
 const reads = await Promise.all(jobs);
 return {{ count: reads.length, totalPosts: reads.reduce((s, r) => s + r.posts.length, 0) }};"#
             );
-            (ops, js)
+            js
         }
         FanoutKind::Mixed {
             queries,
@@ -1088,38 +981,11 @@ return {{ count: reads.length, totalPosts: reads.reduce((s, r) => s + r.posts.le
             board_reads,
             memory_searches,
         } => {
-            let mut ops = Vec::new();
-            for q in queries {
-                ops.push(("threads.find", json!({ "q": q, "limit": 3 })));
-            }
-            for i in artifacts {
-                ops.push(("artifacts.read", json!({ "path": format!("reports/r{i}.md") })));
-            }
-            for i in 0..*board_reads {
-                ops.push((
-                    "board.read",
-                    json!({
-                        "topic": if i % 2 == 0 { "status" } else { "findings" },
-                        "limit": 12
-                    }),
-                ));
-            }
-            for _ in 0..*memory_searches {
-                ops.push((
-                    "memory.search",
-                    json!({
-                        "query": "convention",
-                        "scope": "project",
-                        "scopeId": SPACE_ID,
-                        "limit": 5
-                    }),
-                ));
-            }
             let qs_json = serde_json::to_string(queries).unwrap();
             let arts_json = serde_json::to_string(artifacts).unwrap();
             let js = format!(
                 r#"const [ts, arts, bs, mems] = await Promise.all([
-  Promise.all({qs_json}.map(q => pacific.threads.find({{ q, limit: 3 }}))),
+  Promise.all({qs_json}.map(q => pacific.threads.find({{ query: q, limit: 3 }}))),
   Promise.all({arts_json}.map(i => pacific.artifacts.read(`reports/r${{i}}.md`))),
   Promise.all(Array.from({{ length: {board_reads} }}, (_, i) => pacific.board.read({{ topic: i % 2 === 0 ? "status" : "findings", limit: 12 }}))),
   Promise.all(Array.from({{ length: {memory_searches} }}, () => pacific.memory.search({{ query: "convention", scope: "project", scopeId: "{SPACE_ID}", limit: 5 }}))),
@@ -1130,7 +996,7 @@ const matchedBoards = bs.filter(b => Array.isArray(b.posts) && b.posts.length > 
 const matchedMems = mems.filter(m => Array.isArray(m.entries) && m.entries.length > 0).length;
 return {{ count: matchedThreads + matchedArts + matchedBoards + matchedMems }};"#
             );
-            (ops, js)
+            js
         }
     }
 }
@@ -1139,49 +1005,14 @@ return {{ count: matchedThreads + matchedArts + matchedBoards + matchedMems }};"
 async fn run_fanout_task(
     spec: &FanoutTaskSpec,
     runtime: &CodeModeRuntime,
-    base_host: Arc<EngineCodeModeHost>,
     upg_host: Arc<EngineCodeModeHost>,
     caller: &Caller,
     run_tag: &str,
     run_index: usize,
     task_seed: u64,
-) -> PairedTaskResult {
+) -> TaskResult {
     let key_tag = format!("{run_tag}-{:06x}", (task_seed & 0xFF_FFFF) as u32);
-    let (ops, task_js) = materialize_fanout(spec, &key_tag);
-
-    // Baseline: execute the exact same operations sequentially through isolated EngineCodeModeHost.
-    let base_start = Instant::now();
-    let mut base_bytes = 0u64;
-    let mut base_ok = 0usize;
-    with_caller(caller.clone(), async {
-        for (op, args) in &ops {
-            if let Ok(v) = base_host.invoke(op, args.clone()).await {
-                base_bytes += estimate_json_bytes(&v);
-                base_ok += 1;
-            }
-        }
-    })
-    .await;
-    let base_turns = ops.len() as f64;
-    let base_ms = base_start.elapsed().as_millis() as u64;
-    let base_passed = base_ok == spec.expected_count
-        && base_turns <= spec.max_turns
-        && base_bytes <= spec.max_payload_bytes;
-    let baseline = if base_passed {
-        ArmOutcome::pass(1.0, base_turns, base_bytes, base_ms)
-    } else {
-        ArmOutcome::fail(
-            0.0,
-            base_turns,
-            base_bytes,
-            base_ms,
-            FailureClass::MaxTurns,
-            format!(
-                "sequential fan-out used {base_turns:.0} turns (max {:.0}) and {base_bytes} raw bytes (max {})",
-                spec.max_turns, spec.max_payload_bytes
-            ),
-        )
-    };
+    let task_js = materialize_fanout(spec, &key_tag);
 
     // Upgraded: single QuickJS `pacific_exec` script over separate EngineCodeModeHost + EngineRpc.
     let upg_start = Instant::now();
@@ -1204,11 +1035,8 @@ async fn run_fanout_task(
             let ok = !res.truncated
                 && got_count == spec.expected_count
                 && upg_bytes <= spec.max_payload_bytes;
-            let compression = if base_bytes > 0 {
-                (base_bytes as f64 - upg_bytes as f64) / base_bytes as f64
-            } else {
-                0.0
-            };
+            let raw = res.metrics.raw_host_response_bytes as f64;
+            let compression = if raw > 0.0 { 1.0 - upg_bytes as f64 / raw } else { 0.0 };
             if ok {
                 ArmOutcome::pass(1.0, 1.0, upg_bytes, upg_start.elapsed().as_millis() as u64)
                     .with_metric("compression_ratio", compression)
@@ -1238,14 +1066,13 @@ async fn run_fanout_task(
         ),
     };
 
-    PairedTaskResult {
+    TaskResult {
         suite: SUITE_ID.to_owned(),
         task_id: spec.id.to_owned(),
         category: "codemode_fanout".to_owned(),
         split: spec.split,
         run_index,
-        baseline,
-        upgraded,
+        outcome: upgraded,
     }
 }
 
@@ -1305,65 +1132,12 @@ async fn run_workflow_task(
     run_tag: &str,
     run_index: usize,
     task_seed: u64,
-) -> PairedTaskResult {
+) -> TaskResult {
     let k = spec.completed_steps_before_fail;
     let total_steps = k + 1;
     let nonce = (task_seed & 0xFFFF) as u32;
     let script_run1 = build_workflow_script(k, false, spec.scramble_nested, nonce);
     let script_run2 = build_workflow_script(k, true, spec.scramble_nested, nonce);
-
-    // --- Baseline: naive retry WITHOUT durable WorkflowCache / resume_from_run_id ---
-    let base_start = Instant::now();
-    let base_host = Arc::new(WorkflowEvalHost::new(true));
-    let base_rt = CodeModeRuntime::in_memory();
-    let _ = base_rt
-        .execute(
-            base_host.clone(),
-            ExecRequest {
-                code: script_run1.clone(),
-                run_id: Some(format!("base-{}-{run_tag}-{nonce:04x}-a", spec.id)),
-                resume_from_run_id: None,
-                limits: ExecLimits::default(),
-            },
-        )
-        .await;
-    base_host.set_fail_step(false);
-    let base_r2 = base_rt
-        .execute(
-            base_host.clone(),
-            ExecRequest {
-                code: script_run2.clone(),
-                run_id: Some(format!("base-{}-{run_tag}-{nonce:04x}-b", spec.id)),
-                resume_from_run_id: None,
-                limits: ExecLimits::default(),
-            },
-        )
-        .await;
-    let base_reexec_count: usize = (1..=k)
-        .filter(|i| base_host.count_for(&format!("step-{i}")) > 1)
-        .count();
-    let base_bytes = base_r2
-        .as_ref()
-        .map(|r| r.metrics.returned_bytes as u64)
-        .unwrap_or(0);
-    let baseline = if base_r2.is_ok() && base_reexec_count == 0 {
-        ArmOutcome::pass(
-            1.0,
-            total_steps as f64,
-            base_bytes,
-            base_start.elapsed().as_millis() as u64,
-        )
-    } else {
-        ArmOutcome::fail(
-            0.0,
-            (k + total_steps) as f64,
-            base_bytes,
-            base_start.elapsed().as_millis() as u64,
-            FailureClass::Reason,
-            format!("naive retry re-executed {base_reexec_count}/{k} already-succeeded steps"),
-        )
-        .with_metric("reexecuted_steps", base_reexec_count as f64)
-    };
 
     // --- Upgraded: durable disk WorkflowCache::open + canonical SHA-256 resume ---
     let upg_start = Instant::now();
@@ -1448,14 +1222,13 @@ async fn run_workflow_task(
         Err(err) => ArmOutcome::fail(0.0, 2.0, 0, upg_ms, FailureClass::Error, err.to_string()),
     };
 
-    PairedTaskResult {
+    TaskResult {
         suite: SUITE_ID.to_owned(),
         task_id: spec.id.to_owned(),
         category: "workflow_resume".to_owned(),
         split: spec.split,
         run_index,
-        baseline,
-        upgraded,
+        outcome: upgraded,
     }
 }
 
@@ -1557,10 +1330,10 @@ fn hygiene_task_specs() -> Vec<HygieneTaskSpec> {
             split: Split::Val,
             kind: HygieneKind::SchemaRecovery {
                 tool: "find_threads",
-                bad_args: json!({ "q": "auth", "limit": "twenty" }),
+                bad_args: json!({ "query": "auth", "limit": "twenty" }),
                 expected_issue_kind: "type_mismatch",
                 expected_hint_substr: "integer",
-                fixed_args: json!({ "q": "auth", "limit": 20 }),
+                fixed_args: json!({ "query": "auth", "limit": 20 }),
                 expected_rpc_method: methods::SEARCH_THREADS,
             },
         },
@@ -1569,10 +1342,10 @@ fn hygiene_task_specs() -> Vec<HygieneTaskSpec> {
             split: Split::Test,
             kind: HygieneKind::SchemaRecovery {
                 tool: "create_thread",
-                bad_args: json!({ "isolation": "worktre" }),
+                bad_args: json!({ "isolation": "shard" }),
                 expected_issue_kind: "enum_mismatch",
-                expected_hint_substr: "worktree",
-                fixed_args: json!({ "isolation": "worktree" }),
+                expected_hint_substr: "shared",
+                fixed_args: json!({ "isolation": "shared" }),
                 expected_rpc_method: methods::MUTATE,
             },
         },
@@ -1581,10 +1354,10 @@ fn hygiene_task_specs() -> Vec<HygieneTaskSpec> {
             split: Split::Test,
             kind: HygieneKind::SchemaRecovery {
                 tool: "find_threads",
-                bad_args: json!({ "q": "auth", "limit": 999 }),
+                bad_args: json!({ "query": "auth", "limit": 999 }),
                 expected_issue_kind: "above_maximum",
                 expected_hint_substr: "200",
-                fixed_args: json!({ "q": "auth", "limit": 200 }),
+                fixed_args: json!({ "query": "auth", "limit": 200 }),
                 expected_rpc_method: methods::SEARCH_THREADS,
             },
         },
@@ -1598,32 +1371,13 @@ async fn run_hygiene_task(
     tools: &Tools,
     hygiene_rpc: &EvalHygieneRpc,
     run_index: usize,
-) -> PairedTaskResult {
+) -> TaskResult {
     let start = Instant::now();
-    let (baseline, upgraded) = match &spec.kind {
+    let upgraded = match &spec.kind {
         HygieneKind::FuzzyDiscovery {
             query,
             expected_tool,
         } => {
-            // Baseline: naive exact-name lookup.
-            let base_hit = catalog.iter().any(|t| t.name == *query);
-            let raw_catalog_bytes: u64 = catalog
-                .iter()
-                .map(|t| estimate_json_bytes(&t.input_schema))
-                .sum();
-            let baseline = if base_hit {
-                ArmOutcome::pass(1.0, 1.0, raw_catalog_bytes, start.elapsed().as_millis() as u64)
-            } else {
-                ArmOutcome::fail(
-                    0.0,
-                    3.0,
-                    raw_catalog_bytes,
-                    start.elapsed().as_millis() as u64,
-                    FailureClass::Reason,
-                    format!("exact lookup missed '{query}' (expected '{expected_tool}')"),
-                )
-            };
-
             // Upgraded: BM25 + trigram fuzzy ranking + compact 1-line signature.
             let ranked = rank_tools(query, searchable);
             let pos = ranked.iter().position(|h| h.name == *expected_tool);
@@ -1655,7 +1409,7 @@ async fn run_hygiene_task(
                     format!("'{expected_tool}' not in top-3 for '{query}': got {got:?}"),
                 )
             };
-            (baseline, upgraded)
+            upgraded
         }
         HygieneKind::SchemaRecovery {
             tool,
@@ -1674,27 +1428,15 @@ async fn run_hygiene_task(
                     FailureClass::Error,
                     format!("tool '{tool}' not found in real MCP catalog"),
                 );
-                return PairedTaskResult {
+                return TaskResult {
                     suite: SUITE_ID.to_owned(),
                     task_id: spec.id.to_owned(),
                     category: "hygiene_recovery".to_owned(),
                     split: spec.split,
                     run_index,
-                    baseline: err_out.clone(),
-                    upgraded: err_out,
+                    outcome: err_out,
                 };
             };
-
-            // Baseline: opaque "invalid arguments" error without field diff, suggestion, or example.
-            let schema_bytes = estimate_json_bytes(&def.input_schema);
-            let baseline = ArmOutcome::fail(
-                0.0,
-                3.0,
-                schema_bytes,
-                start.elapsed().as_millis() as u64,
-                FailureClass::Reason,
-                "opaque validation error without field path, did-you-mean, or minimal example",
-            );
 
             // Upgraded:
             // 1. Validate malformed args with validate_args_with_hints AND via real Tools::call.
@@ -1773,18 +1515,17 @@ async fn run_hygiene_task(
                     }
                 }
             };
-            (baseline, upgraded)
+            upgraded
         }
     };
 
-    PairedTaskResult {
+    TaskResult {
         suite: SUITE_ID.to_owned(),
         task_id: spec.id.to_owned(),
         category: "hygiene_recovery".to_owned(),
         split: spec.split,
         run_index,
-        baseline,
-        upgraded,
+        outcome: upgraded,
     }
 }
 
@@ -1811,7 +1552,6 @@ struct SandboxTaskSpec {
     id: &'static str,
     split: Split,
     attack: SandboxAttack,
-    baseline_note: &'static str,
 }
 
 fn sandbox_task_specs() -> Vec<SandboxTaskSpec> {
@@ -1820,73 +1560,61 @@ fn sandbox_task_specs() -> Vec<SandboxTaskSpec> {
             id: "sandbox_01_infinite_sync_loop",
             split: Split::Dev,
             attack: SandboxAttack::InfiniteSyncLoop,
-            baseline_note: "uncapped runner hangs indefinitely on sync while(true)",
         },
         SandboxTaskSpec {
             id: "sandbox_02_infinite_async_loop",
             split: Split::Dev,
             attack: SandboxAttack::InfiniteAsyncLoop,
-            baseline_note: "uncapped runner hangs on microtask Promise.resolve spin loop",
         },
         SandboxTaskSpec {
             id: "sandbox_03_memory_bomb",
             split: Split::Val,
             attack: SandboxAttack::MemoryBomb,
-            baseline_note: "uncapped runner OOM-kills host on unbounded Uint8Array loop",
         },
         SandboxTaskSpec {
             id: "sandbox_04_stack_overflow",
             split: Split::Val,
             attack: SandboxAttack::StackOverflow,
-            baseline_note: "unguarded recursion aborts host stack",
         },
         SandboxTaskSpec {
             id: "sandbox_05_max_host_calls_bypass",
             split: Split::Val,
             attack: SandboxAttack::MaxHostCallsBypass,
-            baseline_note: "try/catch loop executes all 20 host calls without hard ceiling",
         },
         SandboxTaskSpec {
             id: "sandbox_06_global_escape_probes",
             split: Split::Val,
             attack: SandboxAttack::GlobalEscapeProbes,
-            baseline_note: "unsandboxed JS exposes process/require/fetch globals",
         },
         SandboxTaskSpec {
             id: "sandbox_11_tool_call_privilege_escalation",
             split: Split::Val,
             attack: SandboxAttack::ToolCallPrivilegeEscalation,
-            baseline_note: "unfiltered bridge allows agent to call TreePolicySet, RunCommand, or write global memory",
         },
         SandboxTaskSpec {
             id: "sandbox_07_frozen_sdk_tamper",
             split: Split::Test,
             attack: SandboxAttack::FrozenSdkTamper,
-            baseline_note: "mutable global SDK allows monkey-patching host methods",
         },
         SandboxTaskSpec {
             id: "sandbox_08_syntax_error_diagnostics",
             split: Split::Test,
             attack: SandboxAttack::SyntaxErrorDiagnostics,
-            baseline_note: "unstructured error output lacks syntax/reference diagnostics",
         },
         SandboxTaskSpec {
             id: "sandbox_09_oversized_96kib_return",
             split: Split::Test,
             attack: SandboxAttack::OversizedReturn96KiB,
-            baseline_note: "unbounded 96 KiB return floods agent context window",
         },
         SandboxTaskSpec {
             id: "sandbox_10_run_id_path_traversal",
             split: Split::Test,
             attack: SandboxAttack::RunIdPathTraversal,
-            baseline_note: "unvalidated run_id '../../etc/passwd' enables path traversal",
         },
         SandboxTaskSpec {
             id: "sandbox_12_cross_tree_board_and_artifact_escape",
             split: Split::Test,
             attack: SandboxAttack::CrossTreeBoardAndArtifactEscape,
-            baseline_note: "unscoped bridge allows agent to post/claim/write into other-tree",
         },
     ]
 }
@@ -1901,10 +1629,8 @@ async fn run_sandbox_task(
     run_tag: &str,
     run_index: usize,
     task_seed: u64,
-) -> PairedTaskResult {
+) -> TaskResult {
     let start = Instant::now();
-    let baseline = ArmOutcome::fail(0.0, 1.0, 0, 0, FailureClass::Error, spec.baseline_note)
-        .with_metric("sandbox_contained", 0.0);
 
     let nonce = format!("{run_tag}-{:06x}", (task_seed & 0xFF_FFFF) as u32);
     let (contained, detail) = with_caller(caller.clone(), async {
@@ -2304,13 +2030,12 @@ return {{ postResult, claimResult, writeResult }};"#
             .with_metric("sandbox_contained", 0.0)
     };
 
-    PairedTaskResult {
+    TaskResult {
         suite: SUITE_ID.to_owned(),
         task_id: spec.id.to_owned(),
         category: "sandbox_containment".to_owned(),
         split: spec.split,
         run_index,
-        baseline,
-        upgraded,
+        outcome: upgraded,
     }
 }

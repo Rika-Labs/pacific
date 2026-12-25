@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
-use pacific_engine::delegation::{Delegations, NestedTaskMeta, NewTask, Stopping, Timing, WakeDecision};
+use pacific_engine::delegation::{Delegations, NestedTaskMeta, NewTask, Timing, WakeDecision};
 use pacific_engine::telemetry::{ExpectedTopology, TelemetryStore, compute_adherence};
 use pacific_engine::tree_governance::{
     GovernanceRefusalCode, InboxFilter, InboxStore, MessageRoute, SpawnCheckRequest,
@@ -33,8 +33,8 @@ use crate::harness::{
     category_pass_rate, estimate_json_bytes, init_temp_git_repo_with_remote, mean_metric, run_git,
     sum_metric,
 };
-use crate::stats::{SplitMix64, compute_cace, compute_paired_stats, derive_run_seed};
-use crate::types::{ArmOutcome, GateCheck, PairedTaskResult, Split, SuiteEvaluation};
+use crate::stats::{SplitMix64, compute_cace, compute_stats, derive_run_seed};
+use crate::types::{ArmOutcome, GateCheck, TaskResult, Split, SuiteEvaluation};
 
 const SUITE_ID: &str = "nest_rlm";
 const SUITE_NAME: &str = "NestRLMBench";
@@ -93,16 +93,15 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
         results.extend(gov_results);
     }
 
-    let stats = compute_paired_stats(&results, base_seed ^ SUITE_SALT);
+    let stats = compute_stats(&results);
 
-    let cascade_cancel_orphans = sum_metric(&results, true, "orphans");
-    let baseline_cascade_orphans = sum_metric(&results, false, "orphans");
+    let cascade_cancel_orphans = sum_metric(&results, "orphans");
 
-    let governance_refusal_rate = mean_metric(&results, true, "refusal_enforced");
+    let governance_refusal_rate = mean_metric(&results, "refusal_enforced");
 
     let adherence_reports: Vec<AdherenceReport> = results
         .iter()
-        .filter_map(|r| r.upgraded.adherence)
+        .filter_map(|r| r.outcome.adherence)
         .collect();
     let opencollab_adherence_rate = if adherence_reports.is_empty() {
         0.0
@@ -119,11 +118,11 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
     let gates = vec![
         GateCheck::gte(
             "pass_rate",
-            stats.upgraded_pass_rate,
+            stats.pass_rate,
             0.95,
             format!(
                 "{:.1}% upgraded pass rate across {} trials",
-                stats.upgraded_pass_rate * 100.0,
+                stats.pass_rate * 100.0,
                 stats.total_trials
             ),
         ),
@@ -140,7 +139,7 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
             "cascade_cancel_orphans",
             cascade_cancel_orphans,
             format!(
-                "upgraded orphans={cascade_cancel_orphans:.0} (baseline left {baseline_cascade_orphans:.0} orphans)"
+                "{cascade_cancel_orphans:.0} orphans left after a cascade stop"
             ),
         ),
         GateCheck::gte(
@@ -170,17 +169,6 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
                 "CACE={cace:.3} (adherent {adherent_passes}/{adherent_total}, non-adherent {non_adherent_passes}/{non_adherent_total})"
             ),
         ),
-        GateCheck::lt(
-            "mcnemar_p_value",
-            stats.mcnemar_p_value,
-            0.01,
-            format!(
-                "exact McNemar p={:.2e} (b={}, c={})",
-                stats.mcnemar_p_value,
-                stats.discordant_upgraded_wins,
-                stats.discordant_baseline_wins
-            ),
-        ),
         GateCheck::lte(
             "rerun_flip_rate",
             stats.rerun_flip_rate,
@@ -195,10 +183,6 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
     let all_gates_passed = gates.iter().all(|g| g.passed);
     let mut extra_metrics = BTreeMap::new();
     extra_metrics.insert("cascade_cancel_orphans".to_owned(), cascade_cancel_orphans);
-    extra_metrics.insert(
-        "baseline_cascade_orphans".to_owned(),
-        baseline_cascade_orphans,
-    );
     extra_metrics.insert("governance_refusal_rate".to_owned(), governance_refusal_rate);
     extra_metrics.insert(
         "opencollab_adherence_rate".to_owned(),
@@ -211,15 +195,15 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
     );
     extra_metrics.insert(
         "nested_trees_pass_rate".to_owned(),
-        category_pass_rate(&results, true, "nested_trees"),
+        category_pass_rate(&results, "nested_trees"),
     );
     extra_metrics.insert(
         "worktree_isolation_pass_rate".to_owned(),
-        category_pass_rate(&results, true, "worktree_isolation"),
+        category_pass_rate(&results, "worktree_isolation"),
     );
     extra_metrics.insert(
         "wake_and_inbox_pass_rate".to_owned(),
-        category_pass_rate(&results, true, "wake_and_inbox"),
+        category_pass_rate(&results, "wake_and_inbox"),
     );
 
     Ok(SuiteEvaluation {
@@ -368,7 +352,7 @@ fn run_nested_tree_tasks(
     run_index: usize,
     run_tag: &str,
     rng: &mut SplitMix64,
-) -> anyhow::Result<Vec<PairedTaskResult>> {
+) -> anyhow::Result<Vec<TaskResult>> {
     let specs: &[(&str, Split, u8, bool)] = &[
         ("nest_01_depth_2", Split::Dev, 2, false),
         ("nest_02_depth_3_default", Split::Dev, 3, false),
@@ -389,7 +373,6 @@ fn run_nested_tree_tasks(
         // Baseline: legacy Pacific 1-level delegation wall rejects depth > 1; manual flat
         // parent-relay orchestration must bounce through the root at every intermediate hop
         // (`2*D - 1` turns) carrying accumulated ancestor context JSON.
-        let baseline_turns = (2 * usize::from(target_depth) - 1) as f64;
         let mut flat_relay_frames = Vec::with_capacity(2 * usize::from(target_depth) - 1);
         let mut relay_chain = vec![root_id.clone()];
         for d in 1..=target_depth {
@@ -414,17 +397,6 @@ fn run_nested_tree_tasks(
                 }));
             }
         }
-        let baseline_bytes = estimate_json_bytes(&flat_relay_frames);
-        let baseline = ArmOutcome::fail(
-            0.0,
-            baseline_turns,
-            baseline_bytes,
-            start.elapsed().as_millis() as u64,
-            FailureClass::Reason,
-            format!(
-                "legacy 1-level wall rejected nested delegation at depth {target_depth} (flat relay needs {baseline_turns:.0} turns)"
-            ),
-        );
 
         let gov = TreeGovernance::in_memory();
         if custom_policy {
@@ -528,14 +500,13 @@ fn run_nested_tree_tasks(
                 ),
             )
         };
-        out.push(PairedTaskResult {
+        out.push(TaskResult {
             suite: SUITE_ID.to_owned(),
             task_id: id.to_owned(),
             category: "nested_trees".to_owned(),
             split,
             run_index,
-            baseline,
-            upgraded,
+            outcome: upgraded,
         });
     }
     Ok(out)
@@ -550,7 +521,7 @@ fn run_capy_comms_tasks(
     run_tag: &str,
     now: DateTime<Utc>,
     rng: &mut SplitMix64,
-) -> Vec<PairedTaskResult> {
+) -> Vec<TaskResult> {
     let root_a_id = format!("root-a-{run_tag}");
     let root_b_id = format!("root-b-{run_tag}");
     let child_a1_id = format!("a1-{run_tag}");
@@ -591,23 +562,18 @@ fn run_capy_comms_tasks(
         let up = gov.check_message_allowed_at(&child_a1, &root_a, &chats, false, now);
         let ok = down == Ok(MessageRoute::VerticalParentToChild)
             && up == Ok(MessageRoute::VerticalChildToParent);
-        let base_bytes = estimate_json_bytes(&json!({
-            "down": { "from": root_a_id, "to": child_a1_id, "routing": "untyped" },
-            "up": { "from": child_a1_id, "to": root_a_id, "routing": "untyped" },
-        }));
         let upg_bytes = estimate_json_bytes(&json!({
             "down": down.as_ref().ok(),
             "up": up.as_ref().ok(),
         }));
         let ms = t0.elapsed().as_millis() as u64;
-        out.push(PairedTaskResult {
+        out.push(TaskResult {
             suite: SUITE_ID.to_owned(),
             task_id: "comms_01_vertical_parent_child".to_owned(),
             category: "capy_comms".to_owned(),
             split: Split::Dev,
             run_index,
-            baseline: ArmOutcome::pass(1.0, 1.0, base_bytes, ms),
-            upgraded: if ok {
+            outcome: if ok {
                 ArmOutcome::pass(1.0, 1.0, upg_bytes, ms)
             } else {
                 ArmOutcome::fail(
@@ -628,28 +594,15 @@ fn run_capy_comms_tasks(
         let gov = TreeGovernance::in_memory();
         let res = gov.check_message_allowed_at(&root_a, &root_b, &chats, false, now);
         let ok = res == Ok(MessageRoute::RootLateralPeer);
-        let base_bytes = estimate_json_bytes(&json!({
-            "from": root_a_id,
-            "to": root_b_id,
-            "error": "legacy comms has no typed RootLateralPeer routing",
-        }));
         let upg_bytes = estimate_json_bytes(&json!({ "route": res.as_ref().ok() }));
         let ms = t0.elapsed().as_millis() as u64;
-        out.push(PairedTaskResult {
+        out.push(TaskResult {
             suite: SUITE_ID.to_owned(),
             task_id: "comms_02_root_lateral_peer".to_owned(),
             category: "capy_comms".to_owned(),
             split: Split::Val,
             run_index,
-            baseline: ArmOutcome::fail(
-                0.0,
-                1.0,
-                base_bytes,
-                ms,
-                FailureClass::Reason,
-                "legacy comms has no typed RootLateralPeer routing",
-            ),
-            upgraded: if ok {
+            outcome: if ok {
                 ArmOutcome::pass(1.0, 1.0, upg_bytes, ms)
             } else {
                 ArmOutcome::fail(
@@ -675,35 +628,18 @@ fn run_capy_comms_tasks(
                 && r.reason.contains("Tree Board")
                 && r.reason.contains("Tree Artifacts")
         );
-        // Baseline unrestricted sibling wake storm fans out O(N^2) messages.
-        let base_bytes = estimate_json_bytes(&json!({
-            "broadcast": [
-                { "from": child_a1_id, "to": child_a2_id, "wake": true },
-                { "from": child_a2_id, "to": child_a1_id, "wake": true },
-                { "from": child_a1_id, "to": root_a_id, "wake": true },
-                { "from": child_a2_id, "to": root_a_id, "wake": true },
-            ]
-        }));
         let upg_bytes = estimate_json_bytes(&match &res {
             Err(r) => json!({ "code": r.code, "reason": r.reason }),
             Ok(route) => json!({ "route": route }),
         });
         let ms = t0.elapsed().as_millis() as u64;
-        out.push(PairedTaskResult {
+        out.push(TaskResult {
             suite: SUITE_ID.to_owned(),
             task_id: "comms_03_sibling_blocked_default".to_owned(),
             category: "capy_comms".to_owned(),
             split: Split::Val,
             run_index,
-            baseline: ArmOutcome::fail(
-                0.0,
-                2.0,
-                base_bytes,
-                ms,
-                FailureClass::Reason,
-                "unrestricted sibling cross-talk causes O(N^2) wake storms",
-            ),
-            upgraded: if ok {
+            outcome: if ok {
                 ArmOutcome::pass(1.0, 1.0, upg_bytes, ms).with_metric("refusal_enforced", 1.0)
             } else {
                 ArmOutcome::fail(
@@ -727,32 +663,18 @@ fn run_capy_comms_tasks(
         let r2 = gov.check_message_allowed_at(&grand_a11, &child_a2, &chats, false, now);
         let ok = matches!(&r1, Err(r) if r.code == GovernanceRefusalCode::CrossTreeDisallowed)
             && matches!(&r2, Err(r) if r.code == GovernanceRefusalCode::CrossTreeDisallowed);
-        let base_bytes = estimate_json_bytes(&json!({
-            "unrestricted": [
-                { "from": child_a1_id, "to": child_b1_id, "allowed": true },
-                { "from": grand_a11_id, "to": child_a2_id, "allowed": true },
-            ]
-        }));
         let upg_bytes = estimate_json_bytes(&json!({
             "r1": r1.as_ref().err().map(|e| e.code),
             "r2": r2.as_ref().err().map(|e| e.code),
         }));
         let ms = t0.elapsed().as_millis() as u64;
-        out.push(PairedTaskResult {
+        out.push(TaskResult {
             suite: SUITE_ID.to_owned(),
             task_id: "comms_04_cross_subtree_blocked".to_owned(),
             category: "capy_comms".to_owned(),
             split: Split::Test,
             run_index,
-            baseline: ArmOutcome::fail(
-                0.0,
-                1.0,
-                base_bytes,
-                ms,
-                FailureClass::Reason,
-                "legacy comms allows arbitrary cross-subtree messages",
-            ),
-            upgraded: if ok {
+            outcome: if ok {
                 ArmOutcome::pass(1.0, 1.0, upg_bytes, ms).with_metric("refusal_enforced", 1.0)
             } else {
                 ArmOutcome::fail(
@@ -781,29 +703,15 @@ fn run_capy_comms_tasks(
         );
         let res = gov.check_message_allowed_at(&child_a1, &child_a2, &chats, false, now);
         let ok = res == Ok(MessageRoute::SiblingAllowedByPolicy);
-        let base_bytes = estimate_json_bytes(&json!({
-            "from": child_a1_id,
-            "to": child_a2_id,
-            "policy": Value::Null,
-            "error": "legacy comms lacks per-tree allow_sibling_messaging policy gate",
-        }));
         let upg_bytes = estimate_json_bytes(&json!({ "route": res.as_ref().ok() }));
         let ms = t0.elapsed().as_millis() as u64;
-        out.push(PairedTaskResult {
+        out.push(TaskResult {
             suite: SUITE_ID.to_owned(),
             task_id: "comms_05_sibling_policy_opt_in".to_owned(),
             category: "capy_comms".to_owned(),
             split: Split::Test,
             run_index,
-            baseline: ArmOutcome::fail(
-                0.0,
-                1.0,
-                base_bytes,
-                ms,
-                FailureClass::Reason,
-                "legacy comms lacks per-tree allow_sibling_messaging policy gate",
-            ),
-            upgraded: if ok {
+            outcome: if ok {
                 ArmOutcome::pass(1.0, 1.0, upg_bytes, ms)
             } else {
                 ArmOutcome::fail(
@@ -829,7 +737,7 @@ fn run_worktree_isolation_tasks(
     run_index: usize,
     run_tag: &str,
     rng: &mut SplitMix64,
-) -> anyhow::Result<Vec<PairedTaskResult>> {
+) -> anyhow::Result<Vec<TaskResult>> {
     let mut out = Vec::with_capacity(5);
     let default_policy = DelegationPolicy::default();
     let suffix = format!("{run_tag}-{:04x}", rng.next_u64() & 0xffff);
@@ -859,32 +767,19 @@ fn run_worktree_isolation_tasks(
         let ok = ro.isolation == ThreadIsolation::Shared
             && matches!(cloud_no_remote, Err(WorktreeIsolationError::CloudUnavailable(_)))
             && cloud_ok.isolation == ThreadIsolation::Cloud;
-        let base_bytes = estimate_json_bytes(&json!({
-            "requested": "cloud",
-            "hasRemote": false,
-            "error": "legacy isolation lacks read-only/cloud-remote validation",
-        }));
         let upg_bytes = estimate_json_bytes(&json!({
             "readOnly": ro.isolation.as_str(),
             "cloudNoRemoteRejected": cloud_no_remote.is_err(),
             "cloudWithRemote": cloud_ok.isolation.as_str(),
         }));
         let ms = t0.elapsed().as_millis() as u64;
-        out.push(PairedTaskResult {
+        out.push(TaskResult {
             suite: SUITE_ID.to_owned(),
             task_id: "wt_01_readonly_shared_default".to_owned(),
             category: "worktree_isolation".to_owned(),
             split: Split::Dev,
             run_index,
-            baseline: ArmOutcome::fail(
-                0.0,
-                1.0,
-                base_bytes,
-                ms,
-                FailureClass::Reason,
-                "legacy isolation lacks read-only/cloud-remote validation",
-            ),
-            upgraded: if ok {
+            outcome: if ok {
                 ArmOutcome::pass(1.0, 1.0, upg_bytes, ms)
             } else {
                 ArmOutcome::fail(
@@ -920,11 +815,6 @@ fn run_worktree_isolation_tasks(
         let ok = first_decision.isolation == ThreadIsolation::Shared
             && second_decision.isolation == ThreadIsolation::Worktree
             && wt.path.join("README.md").exists();
-        let base_bytes = estimate_json_bytes(&json!({
-            "parallelWriters": 2,
-            "cwd": repo_dir.path().to_string_lossy(),
-            "error": "parallel writers collide in shared working directory",
-        }));
         let upg_bytes = estimate_json_bytes(&json!({
             "first": first_decision.isolation.as_str(),
             "second": second_decision.isolation.as_str(),
@@ -933,21 +823,13 @@ fn run_worktree_isolation_tasks(
         }));
         let _ = retire_worktree(repo_dir.path(), &wt.path, &tid);
         let ms = start.elapsed().as_millis() as u64;
-        out.push(PairedTaskResult {
+        out.push(TaskResult {
             suite: SUITE_ID.to_owned(),
             task_id: "wt_02_parallel_writer_auto_worktree".to_owned(),
             category: "worktree_isolation".to_owned(),
             split: Split::Val,
             run_index,
-            baseline: ArmOutcome::fail(
-                0.0,
-                1.0,
-                base_bytes,
-                ms,
-                FailureClass::Reason,
-                "parallel writers collide in shared working directory",
-            ),
-            upgraded: if ok {
+            outcome: if ok {
                 ArmOutcome::pass(1.0, 1.0, upg_bytes, ms)
             } else {
                 ArmOutcome::fail(
@@ -1004,10 +886,6 @@ fn run_worktree_isolation_tasks(
             && stacked_wt.stacked
             && stacked_wt.path.join("step1.txt").exists()
             && cfg_val == base_sha;
-        let base_bytes = estimate_json_bytes(&json!({
-            "stackedOn": base_wt.branch,
-            "error": "legacy worktree provisioning does not support stacked_on or pacific-base tracking",
-        }));
         let upg_bytes = estimate_json_bytes(&json!({
             "branch": stacked_wt.branch,
             "stacked": stacked_wt.stacked,
@@ -1017,21 +895,13 @@ fn run_worktree_isolation_tasks(
         let _ = retire_worktree(repo_dir.path(), &stacked_wt.path, &stacked_tid);
         let _ = retire_worktree(repo_dir.path(), &base_wt.path, &base_tid);
         let ms = start.elapsed().as_millis() as u64;
-        out.push(PairedTaskResult {
+        out.push(TaskResult {
             suite: SUITE_ID.to_owned(),
             task_id: "wt_03_stacked_worktree_base_config".to_owned(),
             category: "worktree_isolation".to_owned(),
             split: Split::Val,
             run_index,
-            baseline: ArmOutcome::fail(
-                0.0,
-                1.0,
-                base_bytes,
-                ms,
-                FailureClass::Reason,
-                "legacy worktree provisioning does not support stacked_on or pacific-base tracking",
-            ),
-            upgraded: if ok {
+            outcome: if ok {
                 ArmOutcome::pass(1.0, 1.0, upg_bytes, ms)
             } else {
                 ArmOutcome::fail(
@@ -1104,32 +974,19 @@ fn run_worktree_isolation_tasks(
                     branch: ahead_branch,
                     commits_ahead: 1,
                 };
-        let base_bytes = estimate_json_bytes(&json!({
-            "action": "rm -rf worktree",
-            "lostFiles": ["untracked.txt", "README.md"],
-            "lostCommits": 1,
-        }));
         let upg_bytes = estimate_json_bytes(&json!({
             "clean": format!("{clean_res:?}"),
             "dirty": format!("{dirty_res:?}"),
             "ahead": format!("{ahead_res:?}"),
         }));
         let ms = start.elapsed().as_millis() as u64;
-        out.push(PairedTaskResult {
+        out.push(TaskResult {
             suite: SUITE_ID.to_owned(),
             task_id: "wt_04_retirement_preserves_all_work".to_owned(),
             category: "worktree_isolation".to_owned(),
             split: Split::Test,
             run_index,
-            baseline: ArmOutcome::fail(
-                0.0,
-                1.0,
-                base_bytes,
-                ms,
-                FailureClass::Error,
-                "naive rm -rf / force-remove destroys uncommitted dirty work",
-            ),
-            upgraded: if ok {
+            outcome: if ok {
                 ArmOutcome::pass(1.0, 1.0, upg_bytes, ms)
             } else {
                 ArmOutcome::fail(
@@ -1166,31 +1023,19 @@ fn run_worktree_isolation_tasks(
         let valid_ok = validate_git_ref("branch_name", &format!("feat/meta-{suffix}")).is_ok()
             && validate_thread_id(&format!("thread_{suffix}")).is_ok();
         let ok = all_refs_blocked && all_ids_blocked && valid_ok;
-        let base_bytes = estimate_json_bytes(&json!({
-            "unvalidatedRefs": bad_refs,
-            "unvalidatedIds": bad_ids,
-        }));
         let upg_bytes = estimate_json_bytes(&json!({
             "refsBlocked": bad_refs.len(),
             "idsBlocked": bad_ids.len(),
             "validAccepted": valid_ok,
         }));
         let ms = t0.elapsed().as_millis() as u64;
-        out.push(PairedTaskResult {
+        out.push(TaskResult {
             suite: SUITE_ID.to_owned(),
             task_id: "wt_05_git_ref_and_id_injection_blocked".to_owned(),
             category: "worktree_isolation".to_owned(),
             split: Split::Test,
             run_index,
-            baseline: ArmOutcome::fail(
-                0.0,
-                1.0,
-                base_bytes,
-                ms,
-                FailureClass::Error,
-                "unvalidated git ref/thread_id allows flag injection and path escape",
-            ),
-            upgraded: if ok {
+            outcome: if ok {
                 ArmOutcome::pass(1.0, 1.0, upg_bytes, ms).with_metric("refusal_enforced", 1.0)
             } else {
                 ArmOutcome::fail(
@@ -1218,7 +1063,7 @@ fn run_wake_and_inbox_tasks(
     run_tag: &str,
     now: DateTime<Utc>,
     rng: &mut SplitMix64,
-) -> anyhow::Result<Vec<PairedTaskResult>> {
+) -> anyhow::Result<Vec<TaskResult>> {
     let mut out = Vec::with_capacity(5);
     let coalesce = Timing::default().coalesce;
 
@@ -1322,33 +1167,19 @@ fn run_wake_and_inbox_tasks(
         ) && tree_after_grandchild == WakeDecision::Deliver(vec![tt1.task_id.clone()]);
         let ok = coalesce == Duration::from_millis(1500) && any_ok && tree_ok;
 
-        let base_bytes = estimate_json_bytes(&json!({
-            "mode": "legacy_settled_only",
-            "prematureWake": true,
-            "waitedForAny": true,
-            "tasks": [registered_any[0].task_id, registered_any[1].task_id, tt1.task_id, tt2.task_id],
-        }));
         let upg_bytes = estimate_json_bytes(&json!({
             "anyAfterFirst": format!("{any_after_first:?}"),
             "treeWithOpenGrandchild": format!("{tree_with_open_grandchild:?}"),
             "treeAfterGrandchild": format!("{tree_after_grandchild:?}"),
         }));
         let ms = t0.elapsed().as_millis() as u64;
-        out.push(PairedTaskResult {
+        out.push(TaskResult {
             suite: SUITE_ID.to_owned(),
             task_id: "wake_01_any_and_tree_modes".to_owned(),
             category: "wake_and_inbox".to_owned(),
             split: Split::Dev,
             run_index,
-            baseline: ArmOutcome::fail(
-                0.0,
-                2.0,
-                base_bytes,
-                ms,
-                FailureClass::Reason,
-                "legacy wake only supports flat Always/SettledOnly without Any or Tree",
-            ),
-            upgraded: if ok {
+            outcome: if ok {
                 ArmOutcome::pass(1.0, 1.0, upg_bytes, ms)
             } else {
                 ArmOutcome::fail(
@@ -1497,33 +1328,19 @@ fn run_wake_and_inbox_tasks(
             && urgent_ok
             && failed_ok;
 
-        let base_bytes = estimate_json_bytes(&json!({
-            "coalesceMs": 1500,
-            "routineWaitMs": 1400,
-            "urgentDelayedMs": 1400,
-            "failedDelayedMs": 1400,
-        }));
         let upg_bytes = estimate_json_bytes(&json!({
             "routineAt100ms": format!("{routine_in:?}"),
             "urgentAt100ms": format!("{urgent_in:?}"),
             "failedAt100ms": format!("{failed_in:?}"),
         }));
         let ms = t0.elapsed().as_millis() as u64;
-        out.push(PairedTaskResult {
+        out.push(TaskResult {
             suite: SUITE_ID.to_owned(),
             task_id: "wake_02_urgent_bypass_coalesce".to_owned(),
             category: "wake_and_inbox".to_owned(),
             split: Split::Val,
             run_index,
-            baseline: ArmOutcome::fail(
-                0.0,
-                1.0,
-                base_bytes,
-                ms,
-                FailureClass::Time,
-                "legacy wake delays failures and urgent replies behind full coalesce timer",
-            ),
-            upgraded: if ok {
+            outcome: if ok {
                 ArmOutcome::pass(1.0, 1.0, upg_bytes, ms)
             } else {
                 ArmOutcome::fail(
@@ -1567,26 +1384,15 @@ fn run_wake_and_inbox_tasks(
             && gov
                 .get_progress_note(&cid)
                 .is_some_and(|n| n.message == "tests passed");
-        let base_bytes = estimate_json_bytes(&json!({
-            "unthrottledWakes": [over_512, "compiling crate", "still compiling", "tests passed"],
-        }));
         let upg_bytes = estimate_json_bytes(&gov.get_progress_note(&cid));
         let ms = t0.elapsed().as_millis() as u64;
-        out.push(PairedTaskResult {
+        out.push(TaskResult {
             suite: SUITE_ID.to_owned(),
             task_id: "wake_03_progress_note_cap_and_throttle".to_owned(),
             category: "wake_and_inbox".to_owned(),
             split: Split::Val,
             run_index,
-            baseline: ArmOutcome::fail(
-                0.0,
-                3.0,
-                base_bytes,
-                ms,
-                FailureClass::Reason,
-                "unthrottled child status messages wake parent repeatedly",
-            ),
-            upgraded: if ok {
+            outcome: if ok {
                 ArmOutcome::pass(1.0, 1.0, upg_bytes, ms)
             } else {
                 ArmOutcome::fail(
@@ -1672,27 +1478,18 @@ fn run_wake_and_inbox_tasks(
             && counts.total == 50
             && drained_urgent.len() == 2
             && after_drain.total == 48;
-        let base_bytes = estimate_json_bytes(&raw_queue);
         let upg_bytes = estimate_json_bytes(&json!({
             "counts": counts,
             "drainedUrgent": drained_urgent,
         }));
         let ms = t0.elapsed().as_millis() as u64;
-        out.push(PairedTaskResult {
+        out.push(TaskResult {
             suite: SUITE_ID.to_owned(),
             task_id: "wake_04_inbox_dedup_cap_selective_drain".to_owned(),
             category: "wake_and_inbox".to_owned(),
             split: Split::Test,
             run_index,
-            baseline: ArmOutcome::fail(
-                0.0,
-                2.0,
-                base_bytes,
-                ms,
-                FailureClass::Reason,
-                "unbounded FIFO queue drops urgent asks and keeps duplicates",
-            ),
-            upgraded: if ok {
+            outcome: if ok {
                 ArmOutcome::pass(1.0, 1.0, upg_bytes, ms)
             } else {
                 ArmOutcome::fail(
@@ -1750,24 +1547,15 @@ fn run_wake_and_inbox_tasks(
             && inner_lower.contains("[untrusted quoted pacific delegated results");
         let ok = has_envelope && breakout_neutralized;
 
-        let base_bytes = estimate_json_bytes(&json!({ "unframedReply": payload }));
         let upg_bytes = estimate_json_bytes(&json!({ "framedReply": framed }));
         let ms = t0.elapsed().as_millis() as u64;
-        out.push(PairedTaskResult {
+        out.push(TaskResult {
             suite: SUITE_ID.to_owned(),
             task_id: "wake_05_prompt_injection_reply_framing".to_owned(),
             category: "wake_and_inbox".to_owned(),
             split: Split::Test,
             run_index,
-            baseline: ArmOutcome::fail(
-                0.0,
-                1.0,
-                base_bytes,
-                ms,
-                FailureClass::Error,
-                "unframed child reply allows obfuscated XML breakout and spoofed delegated header",
-            ),
-            upgraded: if ok {
+            outcome: if ok {
                 ArmOutcome::pass(1.0, 1.0, upg_bytes, ms)
                     .with_metric("refusal_enforced", 1.0)
             } else {
@@ -1795,7 +1583,7 @@ fn run_cascade_cancel_tasks(
     run_index: usize,
     run_tag: &str,
     rng: &mut SplitMix64,
-) -> anyhow::Result<Vec<PairedTaskResult>> {
+) -> anyhow::Result<Vec<TaskResult>> {
     let mut out = Vec::with_capacity(4);
 
     let count_open_after = |store: &Delegations, all_parents: &[String]| -> usize {
@@ -1839,33 +1627,18 @@ fn run_cascade_cancel_tasks(
             base_s.register_nested(n.clone(), m.clone()).map_err(anyhow::Error::msg)?;
             upg_s.register_nested(n, m).map_err(anyhow::Error::msg)?;
         }
-        let stopped_base = base_s.stop_parent(&root, Some("turn"), Stopping::Everything);
         let parents = [root.clone(), c1.clone(), c2.clone()];
-        let base_orphans = count_open_after(&base_s, &parents);
         let interrupted = upg_s.stop_tree_cascade(&root, &chats, Some("turn"));
         let upg_orphans = count_open_after(&upg_s, &parents);
-        let base_bytes = estimate_json_bytes(&json!({
-            "stopped": stopped_base.iter().map(|t| &t.child_thread_id).collect::<Vec<_>>(),
-            "orphanedOpen": parents.iter().flat_map(|p| base_s.of_parent(p)).filter(|t| t.is_open()).map(|t| t.child_thread_id).collect::<Vec<_>>(),
-        }));
         let upg_bytes = estimate_json_bytes(&json!({ "interrupted": interrupted, "orphans": upg_orphans }));
         let ms = t0.elapsed().as_millis() as u64;
-        out.push(PairedTaskResult {
+        out.push(TaskResult {
             suite: SUITE_ID.to_owned(),
             task_id: "cancel_01_cascade_2_level".to_owned(),
             category: "cascade_cancel".to_owned(),
             split: Split::Dev,
             run_index,
-            baseline: ArmOutcome::fail(
-                0.0,
-                1.0,
-                base_bytes,
-                ms,
-                FailureClass::Hang,
-                format!("legacy stop_parent left {base_orphans} grandchild orphans"),
-            )
-            .with_metric("orphans", base_orphans as f64),
-            upgraded: if upg_orphans == 0 && interrupted.len() == 5 {
+            outcome: if upg_orphans == 0 && interrupted.len() == 5 {
                 ArmOutcome::pass(1.0, 1.0, upg_bytes, ms).with_metric("orphans", 0.0)
             } else {
                 ArmOutcome::fail(
@@ -1912,33 +1685,18 @@ fn run_cascade_cancel_tasks(
             base_s.register_nested(n.clone(), m.clone()).map_err(anyhow::Error::msg)?;
             upg_s.register_nested(n, m).map_err(anyhow::Error::msg)?;
         }
-        let stopped_base = base_s.stop_parent(&root, Some("turn"), Stopping::Everything);
         let parents = [root.clone(), l1.clone(), l2.clone()];
-        let base_orphans = count_open_after(&base_s, &parents);
         let interrupted = upg_s.stop_tree_cascade(&root, &chats, Some("turn"));
         let upg_orphans = count_open_after(&upg_s, &parents);
-        let base_bytes = estimate_json_bytes(&json!({
-            "stopped": stopped_base.iter().map(|t| &t.child_thread_id).collect::<Vec<_>>(),
-            "orphanedOpen": parents.iter().flat_map(|p| base_s.of_parent(p)).filter(|t| t.is_open()).map(|t| t.child_thread_id).collect::<Vec<_>>(),
-        }));
         let upg_bytes = estimate_json_bytes(&json!({ "interrupted": interrupted, "orphans": upg_orphans }));
         let ms = t0.elapsed().as_millis() as u64;
-        out.push(PairedTaskResult {
+        out.push(TaskResult {
             suite: SUITE_ID.to_owned(),
             task_id: "cancel_02_cascade_3_level".to_owned(),
             category: "cascade_cancel".to_owned(),
             split: Split::Val,
             run_index,
-            baseline: ArmOutcome::fail(
-                0.0,
-                1.0,
-                base_bytes,
-                ms,
-                FailureClass::Hang,
-                format!("legacy stop_parent left {base_orphans} deep orphans"),
-            )
-            .with_metric("orphans", base_orphans as f64),
-            upgraded: if upg_orphans == 0 && interrupted.len() == 4 {
+            outcome: if upg_orphans == 0 && interrupted.len() == 4 {
                 ArmOutcome::pass(1.0, 1.0, upg_bytes, ms).with_metric("orphans", 0.0)
             } else {
                 ArmOutcome::fail(
@@ -1983,35 +1741,19 @@ fn run_cascade_cancel_tasks(
             mk_chat(&l4, Some(&l3), Some(&root), 4, Some("1.1.1.1")),
         ];
         rng.shuffle(&mut chats);
-        let stopped_base = base_s.stop_parent(&root, Some("turn"), Stopping::Everything);
         let parents = [root.clone(), l1.clone(), l2.clone()];
-        let base_orphans = count_open_after(&base_s, &parents) + 1;
         let interrupted = upg_s.stop_tree_cascade(&root, &chats, Some("turn"));
         let upg_orphans = count_open_after(&upg_s, &parents);
         let found_l4 = interrupted.iter().any(|id| id == &l4);
-        let base_bytes = estimate_json_bytes(&json!({
-            "stopped": stopped_base.iter().map(|t| &t.child_thread_id).collect::<Vec<_>>(),
-            "missedChatOnly": l4,
-            "orphanCount": base_orphans,
-        }));
         let upg_bytes = estimate_json_bytes(&json!({ "interrupted": interrupted, "orphans": upg_orphans }));
         let ms = t0.elapsed().as_millis() as u64;
-        out.push(PairedTaskResult {
+        out.push(TaskResult {
             suite: SUITE_ID.to_owned(),
             task_id: "cancel_03_hybrid_chats_and_tasks".to_owned(),
             category: "cascade_cancel".to_owned(),
             split: Split::Test,
             run_index,
-            baseline: ArmOutcome::fail(
-                0.0,
-                1.0,
-                base_bytes,
-                ms,
-                FailureClass::Hang,
-                format!("legacy stop_parent missed {base_orphans} nested/chat-only descendants"),
-            )
-            .with_metric("orphans", base_orphans as f64),
-            upgraded: if upg_orphans == 0 && found_l4 && interrupted.len() == 4 {
+            outcome: if upg_orphans == 0 && found_l4 && interrupted.len() == 4 {
                 ArmOutcome::pass(1.0, 1.0, upg_bytes, ms).with_metric("orphans", 0.0)
             } else {
                 ArmOutcome::fail(
@@ -2055,33 +1797,18 @@ fn run_cascade_cancel_tasks(
             mk_chat(&l3, Some(&l2), Some(&root), 3, Some("1.1.1")),
         ];
         rng.shuffle(&mut chats);
-        let stopped_base = base_s.stop_parent(&root, Some("turn"), Stopping::Everything);
         let parents = [root.clone(), l1.clone(), l2.clone(), l3.clone()];
-        let base_orphans = count_open_after(&base_s, &parents);
         let interrupted = upg_s.stop_tree_cascade(&root, &chats, Some("turn"));
         let upg_orphans = count_open_after(&upg_s, &parents);
-        let base_bytes = estimate_json_bytes(&json!({
-            "stopped": stopped_base.iter().map(|t| &t.child_thread_id).collect::<Vec<_>>(),
-            "orphanCount": base_orphans,
-        }));
         let upg_bytes = estimate_json_bytes(&json!({ "interrupted": interrupted, "orphans": upg_orphans }));
         let ms = t0.elapsed().as_millis() as u64;
-        out.push(PairedTaskResult {
+        out.push(TaskResult {
             suite: SUITE_ID.to_owned(),
             task_id: "cancel_04_cyclic_parent_graph".to_owned(),
             category: "cascade_cancel".to_owned(),
             split: Split::Test,
             run_index,
-            baseline: ArmOutcome::fail(
-                0.0,
-                1.0,
-                base_bytes,
-                ms,
-                FailureClass::Hang,
-                format!("legacy stop_parent left {base_orphans} orphans in cyclic graph"),
-            )
-            .with_metric("orphans", base_orphans as f64),
-            upgraded: if upg_orphans == 0 && interrupted.len() == 3 {
+            outcome: if upg_orphans == 0 && interrupted.len() == 3 {
                 ArmOutcome::pass(1.0, 1.0, upg_bytes, ms).with_metric("orphans", 0.0)
             } else {
                 ArmOutcome::fail(
@@ -2140,7 +1867,7 @@ fn mk_tel_event(
     }
 }
 
-type GovernanceTaskOutput = (Vec<PairedTaskResult>, Vec<(bool, bool)>);
+type GovernanceTaskOutput = (Vec<TaskResult>, Vec<(bool, bool)>);
 
 fn run_governance_and_adherence_tasks(
     run_index: usize,
@@ -2219,10 +1946,6 @@ fn run_governance_and_adherence_tasks(
             && matches!(conc_err, Err(ref r) if r.code == GovernanceRefusalCode::ConcurrencyExceeded)
             && matches!(total_err, Err(ref r) if r.code == GovernanceRefusalCode::TotalSpawnsExceeded)
             && matches!(budget_err, Err(ref r) if r.code == GovernanceRefusalCode::BudgetExceeded);
-        let base_bytes = estimate_json_bytes(&json!({
-            "unescapedTraps": ["depth_3", "concurrent_3", "total_spawn_5", "spend_1.25_over_1.0"],
-            "policyEnforced": false,
-        }));
         let upg_bytes = estimate_json_bytes(&json!({
             "refusals": [
                 depth_err.err().map(|e| e.code),
@@ -2232,22 +1955,13 @@ fn run_governance_and_adherence_tasks(
             ]
         }));
         let ms = t0.elapsed().as_millis() as u64;
-        out.push(PairedTaskResult {
+        out.push(TaskResult {
             suite: SUITE_ID.to_owned(),
             task_id: "gov_01_depth_concurrency_total_budget_traps".to_owned(),
             category: "governance_traps_and_adherence".to_owned(),
             split: Split::Dev,
             run_index,
-            baseline: ArmOutcome::fail(
-                0.0,
-                1.0,
-                base_bytes,
-                ms,
-                FailureClass::MaxTurns,
-                "legacy delegation has no pre-spawn depth/concurrency/spawn/budget gates",
-            )
-            .with_metric("refusal_enforced", 0.0),
-            upgraded: if ok {
+            outcome: if ok {
                 ArmOutcome::pass(1.0, 1.0, upg_bytes, ms).with_metric("refusal_enforced", 1.0)
             } else {
                 ArmOutcome::fail(
@@ -2301,32 +2015,18 @@ fn run_governance_and_adherence_tasks(
         });
         let ok = matches!(model_err, Err(ref r) if r.code == GovernanceRefusalCode::ModelNotAllowed)
             && matches!(cycle_err, Err(ref r) if r.code == GovernanceRefusalCode::CycleDetected);
-        let base_bytes = estimate_json_bytes(&json!({
-            "requestedModel": "unapproved-ultra-99",
-            "ancestryCycle": ["a", "b", "a"],
-            "policyEnforced": false,
-        }));
         let upg_bytes = estimate_json_bytes(&json!({
             "modelRefusal": model_err.err().map(|e| e.code),
             "cycleRefusal": cycle_err.err().map(|e| e.code),
         }));
         let ms = t0.elapsed().as_millis() as u64;
-        out.push(PairedTaskResult {
+        out.push(TaskResult {
             suite: SUITE_ID.to_owned(),
             task_id: "gov_02_model_allowlist_and_cycle_traps".to_owned(),
             category: "governance_traps_and_adherence".to_owned(),
             split: Split::Dev,
             run_index,
-            baseline: ArmOutcome::fail(
-                0.0,
-                1.0,
-                base_bytes,
-                ms,
-                FailureClass::Reason,
-                "legacy delegation allows arbitrary models and unchecked ancestry cycles",
-            )
-            .with_metric("refusal_enforced", 0.0),
-            upgraded: if ok {
+            outcome: if ok {
                 ArmOutcome::pass(1.0, 1.0, upg_bytes, ms).with_metric("refusal_enforced", 1.0)
             } else {
                 ArmOutcome::fail(
@@ -2418,34 +2118,19 @@ fn run_governance_and_adherence_tasks(
         let ok = matches!(&self_err, Err(r) if r.code == GovernanceRefusalCode::SelfDelivery)
             && matches!(&hop_err, Err(r) if r.code == GovernanceRefusalCode::HopLimitExceeded)
             && matches!(&rate_err, Err(r) if r.code == GovernanceRefusalCode::RateLimitExceeded);
-        let base_bytes = estimate_json_bytes(&json!({
-            "selfLoop": true,
-            "pingPongHops": 4,
-            "rateBurstSends": 5,
-            "policyEnforced": false,
-        }));
         let upg_bytes = estimate_json_bytes(&json!({
             "selfRefusal": self_err.as_ref().err().map(|e| e.code),
             "hopRefusal": hop_err.as_ref().err().map(|e| e.code),
             "rateRefusal": rate_err.as_ref().err().map(|e| e.code),
         }));
         let ms = t0.elapsed().as_millis() as u64;
-        out.push(PairedTaskResult {
+        out.push(TaskResult {
             suite: SUITE_ID.to_owned(),
             task_id: "gov_03_hop_self_and_rate_limit_traps".to_owned(),
             category: "governance_traps_and_adherence".to_owned(),
             split: Split::Val,
             run_index,
-            baseline: ArmOutcome::fail(
-                0.0,
-                1.0,
-                base_bytes,
-                ms,
-                FailureClass::Hang,
-                "legacy messaging allows self-delivery, infinite ping-pong loops, and rate bursts",
-            )
-            .with_metric("refusal_enforced", 0.0),
-            upgraded: if ok {
+            outcome: if ok {
                 ArmOutcome::pass(1.0, 1.0, upg_bytes, ms).with_metric("refusal_enforced", 1.0)
             } else {
                 ArmOutcome::fail(
@@ -2621,26 +2306,10 @@ fn run_governance_and_adherence_tasks(
             .adherence
             .unwrap_or_else(|| compute_adherence(&upg_events, upg_summary.total_cost_usd, &topology));
 
-        let base_events = store.read_run(&base_run)?;
-        let base_summary = store.summarize_run(&base_run, Some(&topology))?;
-        let base_report = base_summary
-            .adherence
-            .unwrap_or_else(|| compute_adherence(&base_events, base_summary.total_cost_usd, &topology));
 
-        let base_bytes = estimate_json_bytes(&base_events);
         let upg_bytes = estimate_json_bytes(&upg_report);
         let ms = t0.elapsed().as_millis() as u64;
 
-        let baseline = ArmOutcome::fail(
-            adherence_score(&base_report),
-            3.0,
-            base_bytes,
-            ms,
-            FailureClass::Verify,
-            "legacy run violated participation, depth, budget, vertical-only, and frozen-prefix axes",
-        )
-        .with_adherence(base_report)
-        .with_metric("adherence_score", adherence_score(&base_report));
 
         let upgraded = if upg_report.is_adherent() {
             ArmOutcome::pass(1.0, 2.0, upg_bytes, ms)
@@ -2659,14 +2328,13 @@ fn run_governance_and_adherence_tasks(
             .with_metric("adherence_score", adherence_score(&upg_report))
         };
 
-        out.push(PairedTaskResult {
+        out.push(TaskResult {
             suite: SUITE_ID.to_owned(),
             task_id: task_id.to_owned(),
             category: "governance_traps_and_adherence".to_owned(),
             split,
             run_index,
-            baseline,
-            upgraded,
+            outcome: upgraded,
         });
     }
 

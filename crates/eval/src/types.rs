@@ -48,7 +48,7 @@ impl Default for EvalConfig {
     }
 }
 
-/// Single arm outcome (either Legacy Baseline or Upgraded Meta-Harness) on one task and one seed.
+/// How one task went on one seed.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ArmOutcome {
     pub passed: bool,
@@ -131,16 +131,15 @@ impl ArmOutcome {
     }
 }
 
-/// Paired baseline-vs-upgraded outcome for a single task on a single seeded run.
+/// One task on one seeded run.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PairedTaskResult {
+pub struct TaskResult {
     pub suite: String,
     pub task_id: String,
     pub category: String,
     pub split: Split,
     pub run_index: usize,
-    pub baseline: ArmOutcome,
-    pub upgraded: ArmOutcome,
+    pub outcome: ArmOutcome,
 }
 
 /// A single strict pass/fail gate checked against suite metrics.
@@ -212,39 +211,22 @@ impl GateCheck {
     }
 }
 
-/// Statistical summary comparing Upgraded vs Baseline over paired task runs.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PairedStats {
+/// Pass rates over a suite's trials.
+///
+/// These suites check that the current build does what it should. They can't say whether it is
+/// better than an earlier one: that takes the earlier build, on the same tasks, with real models
+/// (`scripts/eval/live-ab.sh`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SuiteStats {
     pub task_count: usize,
     pub total_trials: usize,
-    pub baseline_pass_rate: f64,
-    pub upgraded_pass_rate: f64,
-    pub baseline_mean_score: f64,
-    pub upgraded_mean_score: f64,
-    pub delta_pass_rate: f64,
-    /// Paired bootstrap 95% confidence interval `(low, high)` for `upgraded - baseline` pass rate.
-    pub ci95_low: f64,
-    pub ci95_high: f64,
-    /// Two-sided exact McNemar p-value on per-task strict-majority discordant pairs
-    /// (`b = base strict-fail & upg strict-pass`, `c = base strict-pass & upg strict-fail`;
-    /// exact 50/50 ties on even `K` are skipped).
-    pub mcnemar_p_value: f64,
-    /// Number of tasks where upgraded holds a strict majority (`> 0.5`) and baseline holds a strict minority (`< 0.5`).
-    pub discordant_upgraded_wins: usize,
-    /// Number of tasks where baseline holds a strict majority (`> 0.5`) and upgraded holds a strict minority (`< 0.5`).
-    pub discordant_baseline_wins: usize,
-    /// Normalized gain `g = (new - base) / (1 - base)` when `base < 1.0`.
-    pub normalized_gain: f64,
-    /// Fraction of tasks whose upgraded pass/fail outcome flipped across `K` seeded runs.
+    pub pass_rate: f64,
+    /// Fraction of tasks whose outcome changed between seeded runs.
     pub rerun_flip_rate: f64,
-    /// Test-split-only upgraded pass rate (`0.0` when no `Test` split trials exist; never falls back to dev/val).
+    /// Pass rate on the `Test` split alone (`0.0` without `Test` trials, never dev or val).
     pub test_split_pass_rate: f64,
-    /// Aggregate ratio-of-sums token reduction fraction `(sum(base_tok) - sum(upg_tok)) / sum(base_tok)`.
-    pub token_reduction: f64,
-    /// Aggregate ratio-of-sums turn reduction fraction `(sum(base_turns) - sum(upg_turns)) / sum(base_turns)`.
-    pub turn_reduction: f64,
-    /// Failure counts by taxonomy class for upgraded arm (`failure_class: None` bucketed under `"unclassified"`).
-    pub upgraded_failures: BTreeMap<String, usize>,
+    /// Failure counts by class (`None` counts as `"unclassified"`).
+    pub failures: BTreeMap<String, usize>,
 }
 
 /// Complete result for one suite across `K` seeded runs.
@@ -253,8 +235,8 @@ pub struct SuiteEvaluation {
     pub suite_id: String,
     pub suite_name: String,
     pub description: String,
-    pub results: Vec<PairedTaskResult>,
-    pub stats: PairedStats,
+    pub results: Vec<TaskResult>,
+    pub stats: SuiteStats,
     pub gates: Vec<GateCheck>,
     pub all_gates_passed: bool,
     pub extra_metrics: BTreeMap<String, f64>,
@@ -269,10 +251,7 @@ pub struct CampaignReport {
     pub total_unique_tasks: usize,
     pub total_trials: usize,
     pub suites: Vec<SuiteEvaluation>,
-    pub overall_baseline_pass_rate: f64,
-    pub overall_upgraded_pass_rate: f64,
-    pub overall_token_reduction: f64,
-    pub overall_turn_reduction: f64,
+    pub pass_rate: f64,
     pub total_gates: usize,
     pub passed_gates: usize,
     pub all_gates_passed: bool,

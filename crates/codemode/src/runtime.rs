@@ -196,6 +196,8 @@ impl CodeModeRuntime {
             .await
             .map_err(|_| CodeModeError::Runtime("codemode concurrency semaphore closed".into()))?;
 
+        let host: Arc<dyn CodeModeHost> =
+            Arc::new(OnCallersRuntime { host, runtime: tokio::runtime::Handle::current() });
         let cache = self.cache.clone();
         let state = Arc::new(SharedState::new());
         let mut cancel_guard = CancelOnDrop {
@@ -226,6 +228,27 @@ impl CodeModeRuntime {
         let res = rx.await;
         cancel_guard.completed = true;
         res.map_err(|_| CodeModeError::Runtime("codemode worker thread exited unexpectedly".into()))?
+    }
+}
+
+/// Runs host calls on the caller's runtime: the worker thread's own has no I/O, so a host that starts a process or opens
+/// a socket would panic there.
+struct OnCallersRuntime {
+    host: Arc<dyn CodeModeHost>,
+    runtime: tokio::runtime::Handle,
+}
+
+#[async_trait::async_trait]
+impl CodeModeHost for OnCallersRuntime {
+    async fn invoke(&self, op: &str, args: JsonValue) -> Result<JsonValue, String> {
+        let (host, op) = (self.host.clone(), op.to_owned());
+        // Dropped with the script, which stops the call too.
+        let mut call = tokio::task::JoinSet::new();
+        call.spawn_on(async move { host.invoke(&op, args).await }, &self.runtime);
+        match call.join_next().await {
+            Some(Ok(reply)) => reply,
+            _ => Err("the call failed inside Pacific".into()),
+        }
     }
 }
 
@@ -1601,7 +1624,8 @@ fn classify_error_message(
         };
     }
     let lower = msg.to_ascii_lowercase();
-    if lower.contains("out of memory") || lower.contains("allocation failed") {
+    // With too little memory left to build an error object, QuickJS throws a bare null.
+    if lower == "null" || lower.contains("out of memory") || lower.contains("allocation failed") {
         return CodeModeError::MemoryLimit {
             limit_bytes: limits.memory_limit_bytes,
         };

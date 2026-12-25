@@ -263,6 +263,9 @@ pub struct ThreadSearchHit {
     pub match_snippet: Option<String>,
     #[serde(default)]
     pub score: f64,
+    /// Searched words this thread does not contain. Empty when it has them all.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing_words: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_activity_at: Option<DateTime<Utc>>,
 }
@@ -736,6 +739,7 @@ mod tests {
             matched_files: vec!["crates/proto/src/lib.rs".into()],
             match_snippet: Some("nested delegation".into()),
             score: 4.5,
+            missing_words: Vec::new(),
             last_activity_at: Some(now),
         };
         assert_eq!(

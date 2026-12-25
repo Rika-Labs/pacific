@@ -7328,6 +7328,39 @@ impl DocHost {
         Ok((worktree.path.clone(), Some(worktree)))
     }
 
+    /// Moves a thread marked for its own worktree out of its parent's folder, before its first turn.
+    pub(crate) async fn give_worktree_if_isolated(&self, thread_id: &str) -> Result<(), EngineError> {
+        let Some(ws) = self.workspace() else { return Ok(()) };
+        let Some(thread) = ws.thread(thread_id)? else { return Ok(()) };
+        if thread.isolation != Some(pacific_proto::ThreadIsolation::Worktree) {
+            return Ok(());
+        }
+        let parent = match thread.parent_thread_id.as_deref() {
+            Some(parent) => ws.thread(parent)?,
+            None => None,
+        };
+        let cwd = thread
+            .cwd
+            .ok_or_else(|| EngineError::Other("a worktree needs a Git project folder".into()))?;
+        let in_worktree = crate::workspace_host::linked_worktree_root(std::path::Path::new(&cwd)).is_some();
+        if in_worktree && parent.and_then(|p| p.cwd).is_none_or(|shared| shared != cwd) {
+            return Ok(());
+        }
+        let base = match thread.stacked_on.as_deref() {
+            Some(on) => ws.thread(on)?.and_then(|t| t.branch).unwrap_or_else(|| on.to_owned()),
+            None => "HEAD".to_owned(),
+        };
+        let repos = self
+            .inner
+            .repos
+            .get()
+            .ok_or_else(|| EngineError::Other("repos engine not wired".into()))?;
+        let worktree = repos.create_worktree_on(std::path::Path::new(&cwd), &base, None).await?;
+        ws.set_thread_cwd(thread_id, &worktree.path)?;
+        ws.set_thread_branch(thread_id, &worktree.branch)?;
+        Ok(())
+    }
+
     fn complete_worktree_setup_handoff(
         &self,
         command_id: &str,

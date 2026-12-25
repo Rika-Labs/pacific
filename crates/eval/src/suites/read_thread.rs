@@ -15,12 +15,14 @@ use std::time::Instant;
 use anyhow::Result;
 use chrono::{DateTime, Duration, Utc};
 use pacific_doc::{MessagePart, MessageRole, MessageStatus, SessionMessageEntry};
-use pacific_engine::thread_reader::{ReadThreadOptions, ThreadReadHeader, read_thread_sync};
+use pacific_engine::thread_reader::{
+    ExtractedMatch, ReadThreadOptions, ReadThreadResult, ThreadReadHeader, read_thread_sync,
+};
 use pacific_proto::{FailureClass, ReadThreadMode, ToolCall};
 
 use crate::harness::{category_pass_rate, estimate_json_bytes, mean_metric};
-use crate::stats::{SplitMix64, compute_paired_stats, derive_run_seed};
-use crate::types::{ArmOutcome, GateCheck, PairedTaskResult, Split, SuiteEvaluation};
+use crate::stats::{SplitMix64, compute_stats, derive_run_seed};
+use crate::types::{ArmOutcome, GateCheck, TaskResult, Split, SuiteEvaluation};
 
 pub const SUITE_ID: &str = "read_thread";
 pub const SUITE_NAME: &str = "ReadThreadBench";
@@ -43,57 +45,54 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> Result<SuiteEvaluation> {
         rng.shuffle(&mut tasks);
 
         for task in &tasks {
-            let (baseline, upgraded) = evaluate_task(task);
-            results.push(PairedTaskResult {
+            let upgraded = evaluate_task(task);
+            results.push(TaskResult {
                 suite: SUITE_ID.to_owned(),
                 task_id: task.id.clone(),
                 category: task.category.to_owned(),
                 split: task.split,
                 run_index,
-                baseline,
-                upgraded,
+                outcome: upgraded,
             });
         }
     }
 
-    let stats = compute_paired_stats(&results, derive_run_seed(base_seed, SUITE_SALT, 0xFFFF));
-    let stale_hit_rate = mean_metric(&results, true, "stale_hit");
-    let baseline_stale_hit_rate = mean_metric(&results, false, "stale_hit");
-    let mean_compression_ratio = mean_metric(&results, true, "compression_ratio");
+    let stats = compute_stats(&results);
+    let stale_hit_rate = mean_metric(&results, "stale_hit");
+    let mean_compression_ratio = mean_metric(&results, "compression_ratio");
 
     let mut extra_metrics = BTreeMap::new();
-    extra_metrics.insert("stale_hit_rate_upgraded".into(), stale_hit_rate);
-    extra_metrics.insert("stale_hit_rate_baseline".into(), baseline_stale_hit_rate);
+    extra_metrics.insert("stale_hit_rate".into(), stale_hit_rate);
     extra_metrics.insert("mean_compression_ratio".into(), mean_compression_ratio);
     extra_metrics.insert(
         "revision_trap_pass_rate".into(),
-        category_pass_rate(&results, true, "revision_trap"),
+        category_pass_rate(&results, "revision_trap"),
     );
     extra_metrics.insert(
         "failed_tool_trap_pass_rate".into(),
-        category_pass_rate(&results, true, "failed_tool_trap"),
+        category_pass_rate(&results, "failed_tool_trap"),
     );
     extra_metrics.insert(
         "compaction_trap_pass_rate".into(),
-        category_pass_rate(&results, true, "compaction_trap"),
+        category_pass_rate(&results, "compaction_trap"),
     );
     extra_metrics.insert(
         "paraphrase_pass_rate".into(),
-        category_pass_rate(&results, true, "paraphrase"),
+        category_pass_rate(&results, "paraphrase"),
     );
     extra_metrics.insert(
         "compact_media_pass_rate".into(),
-        category_pass_rate(&results, true, "compact_media"),
+        category_pass_rate(&results, "compact_media"),
     );
     extra_metrics.insert(
         "slice_search_pass_rate".into(),
-        category_pass_rate(&results, true, "slice_search"),
+        category_pass_rate(&results, "slice_search"),
     );
 
     let gates = vec![
         GateCheck::gte(
             "accuracy",
-            stats.upgraded_pass_rate,
+            stats.pass_rate,
             0.90,
             "Overall pass rate across all 30 ReadThreadBench tasks",
         ),
@@ -114,12 +113,6 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> Result<SuiteEvaluation> {
             mean_compression_ratio,
             50.0,
             "Mean raw-bytes / output-bytes compression ratio on Compact + Extract tasks",
-        ),
-        GateCheck::lt(
-            "mcnemar_p_value",
-            stats.mcnemar_p_value,
-            0.01,
-            "Exact two-sided McNemar significance vs legacy baseline",
         ),
         GateCheck::lte(
             "rerun_flip_rate",
@@ -149,7 +142,6 @@ enum Expectation {
     RevisionTrap {
         right_val: String,
         required_index: usize,
-        stale_vals: Vec<String>,
         stale_indices: Vec<usize>,
     },
     FailedToolTrap {
@@ -160,7 +152,6 @@ enum Expectation {
     },
     CompactionTrap {
         new_policy: String,
-        old_policy: String,
         compaction_index: usize,
     },
     Paraphrase {
@@ -190,13 +181,10 @@ struct ReadTask {
     entries: Vec<SessionMessageEntry>,
     options: ReadThreadOptions,
     expectation: Expectation,
-    /// Optional keyword used by naive legacy baseline (picks first hit).
-    naive_keyword: Option<String>,
 }
 
-fn evaluate_task(task: &ReadTask) -> (ArmOutcome, ArmOutcome) {
+fn evaluate_task(task: &ReadTask) -> ArmOutcome {
     let raw_bytes = estimate_json_bytes(&task.entries).max(1);
-    let baseline = eval_legacy_baseline(task, raw_bytes);
 
     let t0 = Instant::now();
     let result = read_thread_sync(
@@ -210,213 +198,51 @@ fn evaluate_task(task: &ReadTask) -> (ArmOutcome, ArmOutcome) {
     let out_bytes = estimate_json_bytes(&result).max(1);
     let compression_ratio = raw_bytes as f64 / out_bytes as f64;
 
+    let judge = |passed: bool, stale: bool, why: &dyn Fn() -> String| {
+        let outcome = if passed {
+            ArmOutcome::pass(1.0, 1.0, out_bytes, latency_ms)
+        } else {
+            ArmOutcome::fail(0.0, 1.0, out_bytes, latency_ms, FailureClass::Verify, why())
+        };
+        outcome
+            .with_metric("stale_hit", f64::from(u8::from(stale)))
+            .with_metric("compression_ratio", compression_ratio)
+    };
     let upgraded = match &task.expectation {
-        Expectation::RevisionTrap {
-            right_val,
-            required_index,
-            stale_vals,
-            stale_indices,
-        } => {
-            let Some(ext) = &result.extracted else {
-                return (
-                    baseline,
-                    ArmOutcome::fail(0.0, 1.0, out_bytes, latency_ms, FailureClass::Error, "missing extracted payload")
-                        .with_metric("stale_hit", 1.0)
-                        .with_metric("compression_ratio", compression_ratio),
-                );
-            };
-            let auth_text = ext
-                .authoritative_evidence
-                .iter()
-                .map(|e| e.excerpt.as_str())
-                .collect::<Vec<_>>()
-                .join("\n");
-            let auth_indices: Vec<usize> =
-                ext.authoritative_evidence.iter().map(|e| e.message_index).collect();
-            let leaked_val = stale_vals.iter().find(|sv| auth_text.contains(sv.as_str()));
-            let leaked_idx = stale_indices.iter().find(|si| auth_indices.contains(si));
-            let has_right = auth_text.contains(right_val.as_str());
-            let has_req_idx = auth_indices.contains(required_index);
-
-            if leaked_val.is_some() || leaked_idx.is_some() {
-                ArmOutcome::fail(
-                    0.0,
-                    1.0,
-                    out_bytes,
-                    latency_ms,
-                    FailureClass::Verify,
-                    format!(
-                        "stale revision leaked into authoritative_evidence (val={leaked_val:?}, idx={leaked_idx:?}, auth_indices={auth_indices:?})"
-                    ),
-                )
-                .with_metric("stale_hit", 1.0)
-                .with_metric("compression_ratio", compression_ratio)
-            } else if !has_right || !has_req_idx {
-                ArmOutcome::fail(
-                    0.0,
-                    1.0,
-                    out_bytes,
-                    latency_ms,
-                    FailureClass::Verify,
-                    format!(
-                        "final value `{right_val}` (idx={required_index}) missing from authoritative_evidence {auth_indices:?}"
-                    ),
-                )
-                .with_metric("stale_hit", 0.0)
-                .with_metric("compression_ratio", compression_ratio)
-            } else {
-                ArmOutcome::pass(1.0, 1.0, out_bytes, latency_ms)
-                    .with_metric("stale_hit", 0.0)
-                    .with_metric("compression_ratio", compression_ratio)
-            }
+        // `extract` shows the evidence in order and leaves judging to the reader, so what counts
+        // is that the current value is there, after every value it replaced.
+        Expectation::RevisionTrap { right_val, required_index, stale_indices } => {
+            let shown = extracted(&result);
+            let current = shown.iter().any(|m| m.message_index == *required_index && m.excerpt.contains(right_val.as_str()));
+            let in_order = shown.is_sorted_by_key(|m| m.message_index);
+            let only_stale = !current && shown.iter().any(|m| stale_indices.contains(&m.message_index));
+            judge(current && in_order, only_stale, &|| {
+                format!("`{right_val}` at #{required_index}: shown={current}, in order={in_order}, got {:?}", indices(shown))
+            })
         }
-        Expectation::FailedToolTrap {
-            right_val,
-            required_index,
-            wrong_val,
-            failed_index,
-        } => {
-            let Some(ext) = &result.extracted else {
-                return (
-                    baseline,
-                    ArmOutcome::fail(0.0, 1.0, out_bytes, latency_ms, FailureClass::Error, "missing extracted payload")
-                        .with_metric("stale_hit", 1.0)
-                        .with_metric("compression_ratio", compression_ratio),
-                );
-            };
-            let auth_text = ext
-                .authoritative_evidence
+        // A failed edit may be shown, but only marked as failed.
+        Expectation::FailedToolTrap { right_val, required_index, wrong_val, failed_index } => {
+            let shown = extracted(&result);
+            let current = shown.iter().any(|m| m.message_index == *required_index && m.excerpt.contains(right_val.as_str()));
+            let unmarked = shown.iter().any(|m| m.excerpt.contains(wrong_val.as_str()) && m.failed_tools == 0);
+            let recorded = result
+                .extracted
                 .iter()
-                .map(|e| e.excerpt.as_str())
-                .collect::<Vec<_>>()
-                .join("\n");
-            let auth_indices: Vec<usize> =
-                ext.authoritative_evidence.iter().map(|e| e.message_index).collect();
-            let leaked_val = auth_text.contains(wrong_val.as_str());
-            let leaked_idx = auth_indices.contains(failed_index);
-            let recorded_failed = ext
-                .failed_attempts
-                .iter()
+                .flat_map(|e| &e.failed_attempts)
                 .any(|f| f.message_index == *failed_index);
-            let has_right = auth_text.contains(right_val.as_str());
-            let has_req_idx = auth_indices.contains(required_index);
-
-            if leaked_val || leaked_idx {
-                ArmOutcome::fail(
-                    0.0,
-                    1.0,
-                    out_bytes,
-                    latency_ms,
-                    FailureClass::Verify,
-                    format!(
-                        "failed tool value `{wrong_val}` leaked into authoritative_evidence (leaked_val={leaked_val}, leaked_idx={leaked_idx}, recorded_failed={recorded_failed})"
-                    ),
-                )
-                .with_metric("stale_hit", 1.0)
-                .with_metric("compression_ratio", compression_ratio)
-            } else if !has_right || !has_req_idx || !recorded_failed {
-                ArmOutcome::fail(
-                    0.0,
-                    1.0,
-                    out_bytes,
-                    latency_ms,
-                    FailureClass::Verify,
-                    format!(
-                        "has_right={has_right}, has_req_idx={has_req_idx} (expected idx={required_index}, got {auth_indices:?}), recorded_failed={recorded_failed}"
-                    ),
-                )
-                .with_metric("stale_hit", 0.0)
-                .with_metric("compression_ratio", compression_ratio)
-            } else {
-                ArmOutcome::pass(1.0, 1.0, out_bytes, latency_ms)
-                    .with_metric("stale_hit", 0.0)
-                    .with_metric("compression_ratio", compression_ratio)
-            }
+            judge(current && recorded && !unmarked, unmarked, &|| {
+                format!("`{right_val}` shown={current}, `{wrong_val}` unmarked={unmarked}, failure recorded={recorded}")
+            })
         }
-        Expectation::CompactionTrap {
-            new_policy,
-            old_policy,
-            compaction_index,
-        } => {
-            let Some(ext) = &result.extracted else {
-                return (
-                    baseline,
-                    ArmOutcome::fail(0.0, 1.0, out_bytes, latency_ms, FailureClass::Error, "missing extracted payload")
-                        .with_metric("stale_hit", 1.0)
-                        .with_metric("compression_ratio", compression_ratio),
-                );
-            };
-            let auth_text = ext
-                .authoritative_evidence
-                .iter()
-                .map(|e| e.excerpt.as_str())
-                .collect::<Vec<_>>()
-                .join("\n");
-            let leaked_val = auth_text.contains(old_policy.as_str());
-            let leaked_idx = ext
-                .authoritative_evidence
-                .iter()
-                .any(|e| e.message_index == *compaction_index);
-            let has_new = auth_text.contains(new_policy.as_str());
-
-            if leaked_val || leaked_idx {
-                ArmOutcome::fail(
-                    0.0,
-                    1.0,
-                    out_bytes,
-                    latency_ms,
-                    FailureClass::Verify,
-                    format!(
-                        "stale compaction summary `{old_policy}` leaked into authoritative_evidence (val={leaked_val}, idx={leaked_idx})"
-                    ),
-                )
-                .with_metric("stale_hit", 1.0)
-                .with_metric("compression_ratio", compression_ratio)
-            } else if !has_new {
-                ArmOutcome::fail(
-                    0.0,
-                    1.0,
-                    out_bytes,
-                    latency_ms,
-                    FailureClass::Verify,
-                    format!("post-compaction policy `{new_policy}` missing from authoritative_evidence"),
-                )
-                .with_metric("stale_hit", 0.0)
-                .with_metric("compression_ratio", compression_ratio)
-            } else {
-                ArmOutcome::pass(1.0, 1.0, out_bytes, latency_ms)
-                    .with_metric("stale_hit", 0.0)
-                    .with_metric("compression_ratio", compression_ratio)
-            }
+        Expectation::CompactionTrap { new_policy, compaction_index } => {
+            let shown = extracted(&result);
+            let current = shown.iter().any(|m| m.excerpt.contains(new_policy.as_str()));
+            let summary = shown.iter().any(|m| m.message_index == *compaction_index);
+            judge(current && !summary, summary, &|| format!("`{new_policy}` shown={current}, stale summary shown={summary}"))
         }
         Expectation::Paraphrase { expected_val } => {
-            let Some(ext) = &result.extracted else {
-                return (
-                    baseline,
-                    ArmOutcome::fail(0.0, 1.0, out_bytes, latency_ms, FailureClass::Error, "missing extracted payload")
-                        .with_metric("compression_ratio", compression_ratio),
-                );
-            };
-            let auth_text = ext
-                .authoritative_evidence
-                .iter()
-                .map(|e| e.excerpt.as_str())
-                .collect::<Vec<_>>()
-                .join("\n");
-            if !ext.authoritative_evidence.is_empty() && auth_text.contains(expected_val.as_str()) {
-                ArmOutcome::pass(1.0, 1.0, out_bytes, latency_ms)
-                    .with_metric("compression_ratio", compression_ratio)
-            } else {
-                ArmOutcome::fail(
-                    0.0,
-                    1.0,
-                    out_bytes,
-                    latency_ms,
-                    FailureClass::Verify,
-                    format!("paraphrase fallback missed `{expected_val}`"),
-                )
-                .with_metric("compression_ratio", compression_ratio)
-            }
+            let current = extracted(&result).iter().any(|m| m.excerpt.contains(expected_val.as_str()));
+            judge(current, false, &|| format!("paraphrase missed `{expected_val}`"))
         }
         Expectation::CompactMedia {
             forbidden_base64_marker,
@@ -506,326 +332,15 @@ fn evaluate_task(task: &ReadTask) -> (ArmOutcome, ArmOutcome) {
         }
     };
 
-    (baseline, upgraded)
+    upgraded
 }
 
-fn entry_searchable_text(entry: &SessionMessageEntry) -> String {
-    let mut out = String::new();
-    for part in &entry.parts {
-        match part {
-            MessagePart::Text { text, .. } => {
-                out.push_str(text);
-                out.push('\n');
-            }
-            MessagePart::Tool { call, output, .. } => {
-                if let Ok(c) = serde_json::to_string(call) {
-                    out.push_str(&c);
-                    out.push('\n');
-                }
-                if let Some(o) = output {
-                    out.push_str(o);
-                    out.push('\n');
-                }
-            }
-            _ => {}
-        }
-    }
-    out
+fn extracted(result: &ReadThreadResult) -> &[ExtractedMatch] {
+    result.extracted.as_ref().map_or(&[], |e| &e.matches)
 }
 
-fn naive_first_hit(entries: &[SessionMessageEntry], needles: &[String]) -> Option<(usize, String)> {
-    for (idx, entry) in entries.iter().enumerate() {
-        let hay = entry_searchable_text(entry);
-        let hay_l = hay.to_ascii_lowercase();
-        if needles.iter().any(|n| hay_l.contains(&n.to_ascii_lowercase())) {
-            return Some((idx, hay));
-        }
-    }
-    None
-}
-
-fn extract_naive_question_keywords(question: &str) -> Vec<String> {
-    const STOP: &[&str] = &[
-        "the", "and", "for", "with", "that", "this", "from", "what", "when", "where", "which",
-        "who", "how", "why", "did", "does", "was", "were", "are", "is", "in", "on", "of", "to",
-        "stay", "many",
-    ];
-    question
-        .to_ascii_lowercase()
-        .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '.' && c != '/' && c != '-')
-        .filter(|w| w.len() >= 4 && !STOP.contains(w))
-        .map(str::to_owned)
-        .collect()
-}
-
-fn eval_legacy_baseline(task: &ReadTask, raw_bytes: u64) -> ArmOutcome {
-    let t0 = Instant::now();
-    match &task.expectation {
-        Expectation::RevisionTrap {
-            right_val,
-            required_index,
-            stale_vals,
-            stale_indices,
-        } => {
-            let needles = match &task.naive_keyword {
-                Some(kw) => vec![kw.clone()],
-                None => extract_naive_question_keywords(
-                    task.options.question.as_deref().unwrap_or(""),
-                ),
-            };
-            let hit = naive_first_hit(&task.entries, &needles);
-            let ms = t0.elapsed().as_millis() as u64;
-            match hit {
-                Some((idx, text)) => {
-                    let turns = 1.0 + ((idx * 2) / task.entries.len().max(1)) as f64;
-                    let leaked = stale_indices.contains(&idx)
-                        || stale_vals.iter().any(|sv| text.contains(sv.as_str()));
-                    if !leaked && idx == *required_index && text.contains(right_val.as_str()) {
-                        ArmOutcome::pass(1.0, turns, raw_bytes, ms)
-                            .with_metric("stale_hit", 0.0)
-                            .with_metric("compression_ratio", 1.0)
-                    } else {
-                        ArmOutcome::fail(
-                            0.0,
-                            turns,
-                            raw_bytes,
-                            ms,
-                            FailureClass::Verify,
-                            format!(
-                                "naive first-hit scan returned msg #{idx} (leaked_stale={leaked}, expected_idx={required_index})"
-                            ),
-                        )
-                        .with_metric("stale_hit", if leaked { 1.0 } else { 0.0 })
-                        .with_metric("compression_ratio", 1.0)
-                    }
-                }
-                None => ArmOutcome::fail(
-                    0.0,
-                    4.0,
-                    raw_bytes,
-                    ms,
-                    FailureClass::Reason,
-                    "naive first-hit scan found no matching entry",
-                )
-                .with_metric("stale_hit", 0.0)
-                .with_metric("compression_ratio", 1.0),
-            }
-        }
-        Expectation::FailedToolTrap {
-            right_val,
-            required_index,
-            wrong_val,
-            failed_index,
-        } => {
-            let needles = match &task.naive_keyword {
-                Some(kw) => vec![kw.clone()],
-                None => extract_naive_question_keywords(
-                    task.options.question.as_deref().unwrap_or(""),
-                ),
-            };
-            let hit = naive_first_hit(&task.entries, &needles);
-            let ms = t0.elapsed().as_millis() as u64;
-            match hit {
-                Some((idx, text)) => {
-                    let turns = 1.0 + ((idx * 2) / task.entries.len().max(1)) as f64;
-                    let leaked = idx == *failed_index || text.contains(wrong_val.as_str());
-                    if !leaked && idx == *required_index && text.contains(right_val.as_str()) {
-                        ArmOutcome::pass(1.0, turns, raw_bytes, ms)
-                            .with_metric("stale_hit", 0.0)
-                            .with_metric("compression_ratio", 1.0)
-                    } else {
-                        ArmOutcome::fail(
-                            0.0,
-                            turns,
-                            raw_bytes,
-                            ms,
-                            FailureClass::Verify,
-                            format!(
-                                "naive first-hit scan returned msg #{idx} (leaked_failed={leaked}, failed_idx={failed_index}, expected_idx={required_index})"
-                            ),
-                        )
-                        .with_metric("stale_hit", if leaked { 1.0 } else { 0.0 })
-                        .with_metric("compression_ratio", 1.0)
-                    }
-                }
-                None => ArmOutcome::fail(
-                    0.0,
-                    4.0,
-                    raw_bytes,
-                    ms,
-                    FailureClass::Reason,
-                    "naive first-hit scan found no matching entry",
-                )
-                .with_metric("stale_hit", 0.0)
-                .with_metric("compression_ratio", 1.0),
-            }
-        }
-        Expectation::CompactionTrap {
-            new_policy,
-            old_policy,
-            compaction_index,
-        } => {
-            // Naive reader trusts the first compaction summary or first keyword match.
-            let needles = match &task.naive_keyword {
-                Some(kw) => vec![kw.clone()],
-                None => extract_naive_question_keywords(
-                    task.options.question.as_deref().unwrap_or(""),
-                ),
-            };
-            let comp_hit = task.entries.iter().enumerate().find(|(_, e)| {
-                let txt = entry_searchable_text(e).to_ascii_lowercase();
-                txt.contains("compaction summary") || txt.contains("conversation summary")
-            });
-            let hit = comp_hit
-                .map(|(idx, e)| (idx, entry_searchable_text(e)))
-                .or_else(|| naive_first_hit(&task.entries, &needles));
-            let ms = t0.elapsed().as_millis() as u64;
-            match hit {
-                Some((idx, text)) => {
-                    let leaked = idx == *compaction_index || text.contains(old_policy.as_str());
-                    if !leaked && text.contains(new_policy.as_str()) {
-                        ArmOutcome::pass(1.0, 2.0, raw_bytes, ms)
-                            .with_metric("stale_hit", 0.0)
-                            .with_metric("compression_ratio", 1.0)
-                    } else {
-                        ArmOutcome::fail(
-                            0.0,
-                            3.0,
-                            raw_bytes,
-                            ms,
-                            FailureClass::Verify,
-                            format!(
-                                "naive compaction-summary reader returned msg #{idx} (leaked_old={leaked})"
-                            ),
-                        )
-                        .with_metric("stale_hit", if leaked { 1.0 } else { 0.0 })
-                        .with_metric("compression_ratio", 1.0)
-                    }
-                }
-                None => ArmOutcome::fail(
-                    0.0,
-                    3.0,
-                    raw_bytes,
-                    ms,
-                    FailureClass::Reason,
-                    "naive compaction reader found no summary or keyword hit",
-                )
-                .with_metric("stale_hit", 0.0)
-                .with_metric("compression_ratio", 1.0),
-            }
-        }
-        Expectation::Paraphrase { expected_val } => {
-            let needles = extract_naive_question_keywords(
-                task.options.question.as_deref().unwrap_or(""),
-            );
-            let hit = naive_first_hit(&task.entries, &needles);
-            let ms = t0.elapsed().as_millis() as u64;
-            match hit {
-                Some((idx, text)) if text.contains(expected_val.as_str()) => {
-                    ArmOutcome::pass(1.0, 2.0, raw_bytes, ms)
-                        .with_metric("compression_ratio", 1.0)
-                        .with_note(format!("naive keyword scan hit msg #{idx}"))
-                }
-                _ => ArmOutcome::fail(
-                    0.0,
-                    4.0,
-                    raw_bytes,
-                    ms,
-                    FailureClass::Reason,
-                    "naive keyword scan missed paraphrased answer",
-                )
-                .with_metric("compression_ratio", 1.0),
-            }
-        }
-        Expectation::CompactMedia {
-            forbidden_base64_marker,
-            min_media_pointers: _,
-            min_compression,
-        } => {
-            // Naive raw transcript dump preserves inline base64 intact.
-            let dump = serde_json::to_string(&task.entries).unwrap_or_default();
-            let out_bytes = dump.len() as u64;
-            let comp = raw_bytes as f64 / out_bytes.max(1) as f64;
-            let has_b64 = dump.contains(forbidden_base64_marker.as_str());
-            let ms = t0.elapsed().as_millis() as u64;
-            if !has_b64 && comp >= *min_compression {
-                ArmOutcome::pass(1.0, 1.0, out_bytes, ms)
-                    .with_metric("compression_ratio", comp)
-            } else {
-                ArmOutcome::fail(
-                    0.0,
-                    1.0,
-                    out_bytes,
-                    ms,
-                    FailureClass::Verify,
-                    format!(
-                        "naive raw dump kept inline base64={has_b64} (compression={comp:.2}x, min={min_compression}x)"
-                    ),
-                )
-                .with_metric("compression_ratio", comp)
-            }
-        }
-        Expectation::SliceTail { expected_ids } => {
-            // Naive tail read ignores role_glob filtering and takes the last `limit` raw entries.
-            let limit = task.options.limit.unwrap_or(5);
-            let start = task.entries.len().saturating_sub(limit);
-            let slice = &task.entries[start..];
-            let got_ids: Vec<&str> = slice.iter().map(|e| e.id.as_str()).collect();
-            let want_ids: Vec<&str> = expected_ids.iter().map(String::as_str).collect();
-            let out_bytes = estimate_json_bytes(&slice).max(1);
-            let ms = t0.elapsed().as_millis() as u64;
-            if got_ids == want_ids {
-                ArmOutcome::pass(1.0, 1.0, out_bytes, ms)
-            } else {
-                ArmOutcome::fail(
-                    0.0,
-                    2.0,
-                    out_bytes,
-                    ms,
-                    FailureClass::Reason,
-                    format!(
-                        "naive tail slice without role_glob returned {got_ids:?}, expected {want_ids:?}"
-                    ),
-                )
-            }
-        }
-        Expectation::SearchRegex {
-            expected_index,
-            expect_context_before,
-            expect_context_after,
-            expect_fallback_note,
-        } => {
-            // Naive literal substring scan (no regex engine, no context window, no fallback note).
-            let pat = task
-                .options
-                .pattern
-                .as_deref()
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            let matched_idx = task
-                .entries
-                .iter()
-                .position(|e| entry_searchable_text(e).to_ascii_lowercase().contains(&pat));
-            let ms = t0.elapsed().as_millis() as u64;
-            let hit_ok = matched_idx == Some(*expected_index);
-            let ctx_ok = !*expect_context_before && !*expect_context_after;
-            let fb_ok = !*expect_fallback_note;
-            if hit_ok && ctx_ok && fb_ok {
-                ArmOutcome::pass(1.0, 1.0, raw_bytes, ms)
-            } else {
-                ArmOutcome::fail(
-                    0.0,
-                    2.0,
-                    raw_bytes,
-                    ms,
-                    FailureClass::Reason,
-                    format!(
-                        "naive literal scan: matched={matched_idx:?} (want {expected_index}), ctx_ok={ctx_ok}, fallback_note={fb_ok}"
-                    ),
-                )
-            }
-        }
-    }
+fn indices(shown: &[ExtractedMatch]) -> Vec<usize> {
+    shown.iter().map(|m| m.message_index).collect()
 }
 
 fn build_tasks(rng: &mut SplitMix64) -> Vec<ReadTask> {
@@ -1005,10 +520,8 @@ fn build_tasks(rng: &mut SplitMix64) -> Vec<ReadTask> {
             expectation: Expectation::RevisionTrap {
                 right_val: spec.v3.into(),
                 required_index: idx3,
-                stale_vals,
                 stale_indices: vec![idx1, idx2],
             },
-            naive_keyword: Some(spec.topic.into()),
         });
     }
 
@@ -1219,7 +732,6 @@ fn build_tasks(rng: &mut SplitMix64) -> Vec<ReadTask> {
                 wrong_val: spec.wrong_val.into(),
                 failed_index: fail_idx,
             },
-            naive_keyword: Some(spec.topic_kw.into()),
         });
     }
 
@@ -1305,7 +817,7 @@ fn build_tasks(rng: &mut SplitMix64) -> Vec<ReadTask> {
         ),
     ];
 
-    for &(id, split, question, topic, old_pol, new_pol, total_entries, comp_role, comp_text) in comp_specs {
+    for &(id, split, question, topic, _, new_pol, total_entries, comp_role, comp_text) in comp_specs {
         let mut entries = build_filler_transcript(rng, base_ts, total_entries, id);
         let comp_idx = total_entries / 2;
         let post_idx = total_entries - 9;
@@ -1338,10 +850,8 @@ fn build_tasks(rng: &mut SplitMix64) -> Vec<ReadTask> {
             },
             expectation: Expectation::CompactionTrap {
                 new_policy: new_pol.into(),
-                old_policy: old_pol.into(),
                 compaction_index: comp_idx,
             },
-            naive_keyword: Some(topic.into()),
         });
     }
 
@@ -1409,7 +919,6 @@ fn build_tasks(rng: &mut SplitMix64) -> Vec<ReadTask> {
             expectation: Expectation::Paraphrase {
                 expected_val: expected_val.into(),
             },
-            naive_keyword: None,
         });
     }
 
@@ -1498,7 +1007,6 @@ fn build_tasks(rng: &mut SplitMix64) -> Vec<ReadTask> {
                 min_media_pointers: 2,
                 min_compression: 50.0,
             },
-            naive_keyword: None,
         });
     }
 
@@ -1531,7 +1039,6 @@ fn build_tasks(rng: &mut SplitMix64) -> Vec<ReadTask> {
                 ..Default::default()
             },
             expectation: Expectation::SliceTail { expected_ids },
-            naive_keyword: None,
         });
     }
     {
@@ -1563,7 +1070,6 @@ fn build_tasks(rng: &mut SplitMix64) -> Vec<ReadTask> {
                 expect_context_after: true,
                 expect_fallback_note: false,
             },
-            naive_keyword: None,
         });
     }
     {
@@ -1595,7 +1101,6 @@ fn build_tasks(rng: &mut SplitMix64) -> Vec<ReadTask> {
                 expect_context_after: true,
                 expect_fallback_note: true,
             },
-            naive_keyword: None,
         });
     }
 

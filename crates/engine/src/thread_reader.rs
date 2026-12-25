@@ -1,8 +1,7 @@
-//! Compact thread reader, history slicer, regex searcher, and Amp-style `read_thread` v2
-//! chronological evidence extractor with supersession & failed-attempt resolution.
+//! Compact thread reader, history slicer, regex searcher, and a question-driven extractor
+//! that returns the matching messages in time order and leaves judging them to the reader.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::OnceLock;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use pacific_doc::{MessagePart, MessageRole, SessionMessageEntry};
@@ -25,21 +24,15 @@ pub const DEFAULT_MAX_CHARS_PER_MESSAGE: usize = 1_200;
 /// Tighter default per-message character budget for `ReadThreadMode::Compact`.
 pub const DEFAULT_COMPACT_MAX_CHARS_PER_MESSAGE: usize = 480;
 
-/// System prompt for the `read_thread` v2 specialist extraction backend encoding
-/// Amp's three exactness invariants.
-pub const READ_THREAD_V2_SYSTEM_PROMPT: &str = "\
-You are a precision thread-reading extraction specialist.\n\
-Answer the user's question about the conversation strictly following these three exactness invariants:\n\
-1. Never stop at the first relevant hit; inspect newer messages that revise, supersede, revert, or contradict earlier statements.\n\
-2. Tool calls record attempted actions, not outcomes; check `is_error`, `exit_code`, and actual output before believing an edit or command succeeded.\n\
-3. Use compaction summaries only for orientation; inspect original messages for exact code, commands, flags, requirements, chronology, and verification.";
+/// How many matching messages `ReadThreadMode::Extract` returns for being relevant.
+const EXTRACT_BEST_MATCHES: usize = 6;
 
-/// Optional async LLM backend used by `ReadThreadMode::Extract` to synthesize prose
-/// from the deterministic chronological evidence pre-filter.
-#[async_trait::async_trait]
-pub trait ThreadExtractorBackend: Send + Sync {
-    async fn extract(&self, system_prompt: &str, user_prompt: &str) -> Result<String, String>;
-}
+/// How many of the newest matching messages `ReadThreadMode::Extract` returns whatever their
+/// relevance, because a decision is usually replaced in fewer words than it was made in.
+const EXTRACT_NEWEST_MATCHES: usize = 4;
+
+/// Character budget for one extracted excerpt.
+const EXTRACT_EXCERPT_CHARS: usize = 500;
 
 /// Options controlling how a thread transcript is read.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -182,29 +175,21 @@ pub struct ThreadSearchMatch {
     pub context_after: Option<ReadThreadMessage>,
 }
 
-/// Authoritative evidence snippet extracted from the conversation.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// A message that matches the question asked of `ReadThreadMode::Extract`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct EvidenceItem {
+pub struct ExtractedMatch {
     pub message_index: usize,
     pub role: String,
     pub created_at_iso: String,
     pub excerpt: String,
-    pub score: f64,
-    pub reason: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub referenced_paths: Vec<String>,
+    /// Tool calls in this message that failed, so its text may describe work that never landed.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub failed_tools: usize,
 }
 
-/// Earlier statement or attempt marked as superseded, revised, or reverted by a newer message.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SupersededEvidence {
-    pub message_index: usize,
-    pub created_at_iso: String,
-    pub excerpt: String,
-    pub superseded_by_index: usize,
-    pub reason: String,
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// Tool call recorded as failed (`is_error == true` or non-zero `exit_code`).
@@ -220,19 +205,16 @@ pub struct FailedAttempt {
     pub output_excerpt: String,
 }
 
-/// Structured output produced by `ReadThreadMode::Extract` (`read_thread` v2).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// Output of `ReadThreadMode::Extract`: evidence, oldest first, not a verdict.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtractedThreadAnswer {
-    pub answer: String,
+    /// How to read the matches, including how many newer messages did not match.
+    pub guidance: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub authoritative_evidence: Vec<EvidenceItem>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub superseded_or_reverted: Vec<SupersededEvidence>,
+    pub matches: Vec<ExtractedMatch>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failed_attempts: Vec<FailedAttempt>,
-    pub inspected_messages: usize,
-    pub total_messages: usize,
 }
 
 /// Unified JSON-ready response returned by `read_thread`.
@@ -261,45 +243,7 @@ pub struct ReadThreadResult {
     pub note: Option<String>,
 }
 
-/// Reads a thread using any of the 4 modes, optionally delegating final prose synthesis
-/// in `Extract` mode to a `ThreadExtractorBackend`.
-pub async fn read_thread(
-    header: ThreadReadHeader,
-    entries: &[SessionMessageEntry],
-    children_summary: Vec<ThreadChildSummary>,
-    artifact_paths: Vec<String>,
-    options: &ReadThreadOptions,
-    extractor: Option<&dyn ThreadExtractorBackend>,
-) -> ReadThreadResult {
-    let mut result = read_thread_sync(
-        header,
-        entries,
-        children_summary,
-        artifact_paths,
-        options,
-    );
-    if options.mode == ReadThreadMode::Extract
-        && let Some(backend) = extractor
-        && let Some(extracted) = &mut result.extracted
-    {
-        let question = options.question.as_deref().unwrap_or("");
-        let user_prompt = build_extractor_user_prompt(question, extracted);
-        match backend.extract(READ_THREAD_V2_SYSTEM_PROMPT, &user_prompt).await {
-            Ok(prose) if !prose.trim().is_empty() => {
-                extracted.answer = prose.trim().to_owned();
-            }
-            Ok(_) => {}
-            Err(err) => {
-                result.note = Some(format!(
-                    "extractor backend unavailable; returned deterministic evidence ({err})"
-                ));
-            }
-        }
-    }
-    result
-}
-
-/// Synchronous entry point supporting `Compact`, `Slice`, `Search`, and deterministic `Extract`.
+/// Reads a thread in any of the four modes.
 pub fn read_thread_sync(
     header: ThreadReadHeader,
     entries: &[SessionMessageEntry],
@@ -474,13 +418,8 @@ pub fn read_thread_sync(
             let question = options.question.as_deref().unwrap_or("");
             let extracted = extract_structured_evidence(entries, question);
             let total_raw: usize = folded.iter().map(raw_entry_chars).sum();
-            let returned_chars: usize = extracted.answer.len()
-                + extracted
-                    .authoritative_evidence
-                    .iter()
-                    .map(|e| e.excerpt.len())
-                    .sum::<usize>();
-            result.returned = extracted.authoritative_evidence.len();
+            let returned_chars: usize = extracted.matches.iter().map(|m| m.excerpt.len()).sum();
+            result.returned = extracted.matches.len();
             result.omitted_chars = total_raw.saturating_sub(returned_chars);
             result.extracted = Some(extracted);
         }
@@ -489,490 +428,172 @@ pub fn read_thread_sync(
     result
 }
 
-/// Deterministic chronological evidence extraction and supersession/reversion resolver
-/// implementing Amp's `read_thread` v2 invariants without requiring an external LLM.
+/// Finds the messages that bear on `question` and returns them oldest first.
+///
+/// It never says which one is current. Wording cannot settle that: a decision is replaced as
+/// often by "moved it to 9313" as by "actually, switch to 9313".
 pub fn extract_structured_evidence(
     entries: &[SessionMessageEntry],
     question: &str,
 ) -> ExtractedThreadAnswer {
-    let folded = fold_continuations(entries);
-    let total_messages = folded.len();
-    let terms = extract_question_terms(question);
-    let phrase_lower = {
-        let trimmed = question.trim().to_ascii_lowercase();
-        (trimmed.len() >= 4 && trimmed.contains(' ')).then_some(trimmed)
-    };
-
-    #[derive(Clone)]
     struct Analyzed {
         index: usize,
-        role: String,
-        created_at_iso: String,
         text: String,
-        text_lower: String,
+        terms: HashSet<String>,
         is_compaction: bool,
-        referenced_paths: Vec<String>,
-        written_paths: Vec<String>,
-        failed_tools: Vec<FailedAttempt>,
-        succeeded_writes: Vec<String>,
-        is_failed_only: bool,
-        has_supersession_marker: bool,
-        supersession_hint: Option<String>,
-        has_reversion_marker: bool,
-        overlap_terms: HashSet<String>,
+        failed_tools: usize,
         score: f64,
     }
 
-    let mut analyzed: Vec<Analyzed> = Vec::with_capacity(total_messages);
-    let mut all_failed: Vec<FailedAttempt> = Vec::new();
+    let folded = fold_continuations(entries);
+    let question_terms = extract_topic_terms(&question.to_ascii_lowercase());
+    let phrase = Some(question.trim().to_ascii_lowercase()).filter(|p| p.len() >= 4 && p.contains(' '));
 
-    for (idx, msg) in folded.iter().enumerate() {
+    let mut failed_attempts: Vec<FailedAttempt> = Vec::new();
+    let mut analyzed: Vec<Analyzed> = Vec::with_capacity(folded.len());
+    for (index, msg) in folded.iter().enumerate() {
         let text = collect_plain_text(msg);
         let text_lower = text.to_ascii_lowercase();
-        let is_compaction = is_compaction_summary(msg.role, &text_lower);
-        let mut referenced_paths: Vec<String> = extract_text_paths(&text);
-        let mut written_paths: Vec<String> = Vec::new();
-        let mut succeeded_writes: Vec<String> = Vec::new();
-        let mut has_succeeded_write = false;
-        let mut has_failed_write = false;
-        let mut has_succeeded_verification = false;
-        let mut failed_tools: Vec<FailedAttempt> = Vec::new();
-
+        let mut searchable = text_lower.clone();
+        let mut failed_tools = 0;
         for part in &msg.parts {
-            if let MessagePart::Tool {
-                call,
-                is_error,
-                resolved,
-                output,
-                exit_code,
-                ..
-            } = part
-            {
-                let tool_label = short_tool_name(call);
-                let tool_path = tool_call_path(call);
-                if let Some(p) = &tool_path {
-                    push_unique(&mut referenced_paths, p.clone());
-                    if is_write_tool(call) {
-                        push_unique(&mut written_paths, p.clone());
-                    }
-                }
-                let failed = *is_error || exit_code.is_some_and(|c| c != 0);
-                if failed {
-                    if is_write_tool(call) {
-                        has_failed_write = true;
-                    }
-                    let out_excerpt = output
-                        .as_deref()
-                        .map(|o| clip_chars(o.trim(), 220))
-                        .unwrap_or_default();
-                    let attempt = FailedAttempt {
-                        message_index: idx,
-                        tool: tool_label,
-                        exit_code: *exit_code,
-                        is_error: *is_error,
-                        summary: format_tool_line(call, *is_error, *resolved, *exit_code, None).summary,
-                        output_excerpt: out_excerpt,
-                    };
-                    failed_tools.push(attempt.clone());
-                    all_failed.push(attempt);
-                } else if *resolved && is_write_tool(call) {
-                    has_succeeded_write = true;
-                    if let Some(p) = tool_path {
-                        push_unique(&mut succeeded_writes, p);
-                    }
-                } else if *resolved && is_verification_tool(call) {
-                    has_succeeded_verification = true;
-                }
+            let MessagePart::Tool { call, is_error, resolved, output, exit_code, .. } = part else {
+                continue;
+            };
+            if let Some(path) = tool_call_path(call) {
+                searchable.push(' ');
+                searchable.push_str(&path.to_ascii_lowercase());
+            }
+            if *is_error || exit_code.is_some_and(|c| c != 0) {
+                failed_tools += 1;
+                failed_attempts.push(FailedAttempt {
+                    message_index: index,
+                    tool: short_tool_name(call),
+                    exit_code: *exit_code,
+                    is_error: *is_error,
+                    summary: format_tool_line(call, *is_error, *resolved, *exit_code, None).summary,
+                    output_excerpt: output.as_deref().map(|o| clip_chars(o.trim(), 220)).unwrap_or_default(),
+                });
             }
         }
-        let is_failed_only = !failed_tools.is_empty()
-            && !has_succeeded_write
-            && (!has_succeeded_verification || has_failed_write);
-
-        let msg_tokens = extract_topic_terms(&text_lower);
-        let overlap_terms: HashSet<String> = if terms.is_empty() {
-            msg_tokens.clone()
-        } else {
-            terms.intersection(&msg_tokens).cloned().collect()
-        };
-
-        let mut score = 0.0f64;
-        if terms.is_empty() {
-            // No specific question: favor substantive recent non-compaction messages.
-            if !text.trim().is_empty() {
-                score = 1.0 + (idx as f64 / total_messages.max(1) as f64);
-            }
-        } else {
-            score += overlap_terms.len() as f64 * 2.5;
-            if let Some(phrase) = &phrase_lower
-                && text_lower.contains(phrase.as_str())
-            {
-                score += 4.0;
-            }
-            for path in &referenced_paths {
-                let p_low = path.to_ascii_lowercase();
-                if terms.iter().any(|t| p_low.contains(t.as_str())) {
-                    score += 3.0;
-                }
-            }
-        }
-        if is_compaction {
-            // Invariant 3: compaction summaries are for orientation only.
-            score *= 0.25;
-        }
-
-        let (has_supersession_marker, supersession_hint) = detect_supersession_marker(&text_lower);
-        let has_reversion_marker = detect_reversion_marker(&text_lower);
-
+        let message_terms = extract_topic_terms(&searchable);
         analyzed.push(Analyzed {
-            index: idx,
-            role: role_str(msg.role).to_owned(),
-            created_at_iso: iso_ts(msg.created_at),
+            index,
+            is_compaction: is_compaction_summary(msg.role, &text_lower),
+            terms: question_terms.intersection(&message_terms).cloned().collect(),
             text,
-            text_lower,
-            is_compaction,
-            referenced_paths,
-            written_paths,
             failed_tools,
-            succeeded_writes,
-            is_failed_only,
-            has_supersession_marker,
-            supersession_hint,
-            has_reversion_marker,
-            overlap_terms,
-            score,
+            score: 0.0,
         });
     }
 
-    // Track supersession/reversion pairs: earlier index -> (later index, reason).
-    let mut superseded_map: BTreeMap<usize, (usize, String)> = BTreeMap::new();
-
-    for j in 0..analyzed.len() {
-        let later = &analyzed[j];
-        if later.is_compaction || later.is_failed_only {
-            // Compaction summaries and failed-only tool messages never supersede earlier valid statements.
-            continue;
-        }
-
-        for i in 0..j {
-            let earlier = &analyzed[i];
-            if earlier.is_compaction {
-                continue;
-            }
-            if earlier.score <= 0.0 && earlier.written_paths.is_empty() {
-                continue;
-            }
-
-            let shared_paths: Vec<&String> = earlier
-                .referenced_paths
-                .iter()
-                .filter(|p| later.referenced_paths.iter().any(|lp| paths_match(p, lp)))
-                .collect();
-            let shared_written_paths: Vec<&String> = earlier
-                .written_paths
-                .iter()
-                .filter(|p| later.succeeded_writes.iter().any(|lp| paths_match(p, lp)))
-                .collect();
-            let shared_topic = !earlier.overlap_terms.is_empty()
-                && !later.overlap_terms.is_empty()
-                && earlier
-                    .overlap_terms
-                    .intersection(&later.overlap_terms)
-                    .next()
-                    .is_some();
-
-            let earlier_msg_terms = extract_topic_terms(&earlier.text_lower);
-            let later_msg_terms = extract_topic_terms(&later.text_lower);
-            let general_overlap = earlier_msg_terms
-                .intersection(&later_msg_terms)
-                .count();
-
-            let reason = if later.has_reversion_marker
-                && (!shared_paths.is_empty() || shared_topic || general_overlap >= 2)
-            {
-                Some(format!(
-                    "reverted by later message #{}",
-                    later.index
-                ))
-            } else if later.has_supersession_marker
-                && (!shared_paths.is_empty()
-                    || shared_topic
-                    || (later.score > 0.0 && general_overlap >= 1))
-            {
-                let hint = later
-                    .supersession_hint
-                    .as_deref()
-                    .unwrap_or("revision marker");
-                Some(format!(
-                    "superseded by message #{} ({hint})",
-                    later.index
-                ))
-            } else if !shared_written_paths.is_empty() && earlier.failed_tools.is_empty() {
-                Some(format!(
-                    "later succeeded edit to {} in message #{}",
-                    shared_written_paths[0], later.index
-                ))
-            } else if !shared_written_paths.is_empty() && !earlier.failed_tools.is_empty() {
-                Some(format!(
-                    "earlier failed attempt on {} followed by succeeded edit in message #{}",
-                    shared_written_paths[0], later.index
-                ))
-            } else if !earlier.failed_tools.is_empty() && later.score > 0.0 && later.has_supersession_marker {
-                Some(format!("earlier failed attempt superseded by message #{}", later.index))
-            } else {
-                None
-            };
-
-            if let Some(reason) = reason {
-                superseded_map.insert(i, (j, reason));
-            }
-        }
-    }
-
-    // Also handle the case where a message explicitly says it supersedes an earlier relevant
-    // assistant proposal even when exact nouns changed (e.g. "switch to Redis instead of Memcached").
-    if !terms.is_empty() {
-        let mut last_authoritative_revision: Option<usize> = None;
-        for a in analyzed.iter().rev() {
-            if !a.is_compaction
-                && !a.is_failed_only
-                && (a.has_supersession_marker || a.has_reversion_marker)
-                && a.score > 0.0
-                && !superseded_map.contains_key(&a.index)
-            {
-                last_authoritative_revision = Some(a.index);
-                break;
-            }
-        }
-        if let Some(rev_idx) = last_authoritative_revision {
-            for a in &analyzed {
-                if a.index < rev_idx
-                    && !a.is_compaction
-                    && a.score >= 2.0
-                    && !superseded_map.contains_key(&a.index)
-                    && (a.role == "assistant" || a.role == "user")
-                {
-                    let hint = analyzed[rev_idx]
-                        .supersession_hint
-                        .as_deref()
-                        .unwrap_or("later revision");
-                    superseded_map.insert(
-                        a.index,
-                        (
-                            rev_idx,
-                            format!("superseded by later revision in message #{rev_idx} ({hint})"),
-                        ),
-                    );
-                }
-            }
-        }
-    }
-
-    let mut superseded_or_reverted: Vec<SupersededEvidence> = Vec::new();
-    for (&earlier_idx, (later_idx, reason)) in &superseded_map {
-        let item = &analyzed[earlier_idx];
-        let excerpt = build_evidence_excerpt(&item.text, &item.failed_tools, 240);
-        superseded_or_reverted.push(SupersededEvidence {
-            message_index: earlier_idx,
-            created_at_iso: item.created_at_iso.clone(),
-            excerpt,
-            superseded_by_index: *later_idx,
-            reason: reason.clone(),
-        });
-    }
-
-    const MAX_SUPERSEDED_ITEMS: usize = 20;
-    if superseded_or_reverted.len() > MAX_SUPERSEDED_ITEMS {
-        let drop_count = superseded_or_reverted.len() - MAX_SUPERSEDED_ITEMS;
-        superseded_or_reverted.drain(..drop_count);
-    }
-
-    // Build authoritative evidence from non-superseded, non-compaction, non-failed-only messages.
-    let mut auth_candidates: Vec<&Analyzed> = analyzed
+    // A word in every message says little; one in two messages says a lot.
+    let total = analyzed.len().max(1) as f64;
+    let weights: HashMap<String, f64> = question_terms
         .iter()
-        .filter(|a| {
-            !a.is_compaction
-                && !a.is_failed_only
-                && !superseded_map.contains_key(&a.index)
-                && (a.score > 0.0 || (terms.is_empty() && !a.text.trim().is_empty()))
-                && (!a.text.trim().is_empty() || !a.succeeded_writes.is_empty())
+        .map(|term| {
+            let seen = analyzed.iter().filter(|a| a.terms.contains(term)).count().max(1) as f64;
+            (term.clone(), (1.0 + total / seen).ln())
         })
         .collect();
-
-    // When a question paraphrases without exact keyword overlap, fall back to the most recent
-    // non-compaction, non-superseded original messages so downstream extractors still see the
-    // authoritative chronology instead of an empty prompt.
-    let used_fallback = auth_candidates.is_empty() && !terms.is_empty();
-    if used_fallback {
-        auth_candidates = analyzed
-            .iter()
-            .filter(|a| {
-                !a.is_compaction
-                    && !a.is_failed_only
-                    && !superseded_map.contains_key(&a.index)
-                    && (!a.text.trim().is_empty() || !a.succeeded_writes.is_empty())
-            })
-            .rev()
-            .take(6)
-            .collect();
+    for a in &mut analyzed {
+        a.score = a.terms.iter().map(|t| weights[t]).sum();
+        if a.score > 0.0 && phrase.as_ref().is_some_and(|p| a.text.to_ascii_lowercase().contains(p)) {
+            a.score *= 1.5;
+        }
     }
 
-    // Sort with recency-weighted authority so the latest authoritative state leads.
-    auth_candidates.sort_by(|a, b| {
-        let rev_bonus_a = if a.has_supersession_marker || a.has_reversion_marker {
-            1.5
-        } else {
-            0.0
-        };
-        let rev_bonus_b = if b.has_supersession_marker || b.has_reversion_marker {
-            1.5
-        } else {
-            0.0
-        };
-        let rec_a = a.index as f64 / total_messages.max(1) as f64;
-        let rec_b = b.index as f64 / total_messages.max(1) as f64;
-        let sa = a.score + rev_bonus_a + rec_a;
-        let sb = b.score + rev_bonus_b + rec_b;
-        sb.partial_cmp(&sa)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| b.index.cmp(&a.index))
-    });
-    auth_candidates.truncate(6);
+    // Compaction summaries repeat what the original messages say, often after it stopped being true.
+    let original = |a: &&Analyzed| !a.is_compaction && !a.text.trim().is_empty();
+    let mut relevant: Vec<&Analyzed> = analyzed.iter().filter(original).filter(|a| a.score > 0.0).collect();
+    let matched_words = !relevant.is_empty();
+    if !matched_words {
+        relevant = analyzed.iter().filter(original).collect();
+    }
+    let mut picked: BTreeSet<usize> =
+        relevant.iter().rev().take(EXTRACT_NEWEST_MATCHES).map(|a| a.index).collect();
+    relevant.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| b.index.cmp(&a.index)));
+    picked.extend(relevant.iter().take(EXTRACT_BEST_MATCHES).map(|a| a.index));
 
-    let authoritative_evidence: Vec<EvidenceItem> = auth_candidates
-        .into_iter()
-        .map(|a| {
-            let reason = if a.has_reversion_marker {
-                "latest authoritative state (reversion)"
-            } else if a.has_supersession_marker {
-                "latest authoritative state (supersedes earlier statement)"
-            } else if !a.succeeded_writes.is_empty() {
-                "verified succeeded edit/write"
-            } else if used_fallback {
-                "recent original message (no exact keyword match)"
-            } else {
-                "relevant original message"
-            };
-            EvidenceItem {
-                message_index: a.index,
-                role: a.role.clone(),
-                created_at_iso: a.created_at_iso.clone(),
-                excerpt: build_evidence_excerpt(&a.text, &a.failed_tools, 360),
-                score: a.score,
-                reason: reason.to_owned(),
-                referenced_paths: a.referenced_paths.clone(),
+    let newest = picked.last().copied();
+    let matches: Vec<ExtractedMatch> = picked
+        .iter()
+        .map(|&index| {
+            let a = &analyzed[index];
+            ExtractedMatch {
+                message_index: index,
+                role: role_str(folded[index].role).to_owned(),
+                created_at_iso: iso_ts(folded[index].created_at),
+                excerpt: excerpt_around(&a.text, &weights, EXTRACT_EXCERPT_CHARS),
+                failed_tools: a.failed_tools,
             }
         })
         .collect();
 
-    // Cap failed attempts while keeping question-relevant ones first.
-    all_failed.sort_by(|a, b| {
-        let rel_a = failed_relevance(a, &terms);
-        let rel_b = failed_relevance(b, &terms);
-        rel_b
-            .cmp(&rel_a)
+    failed_attempts.sort_by(|a, b| {
+        failed_relevance(b, &question_terms)
+            .cmp(&failed_relevance(a, &question_terms))
             .then_with(|| b.message_index.cmp(&a.message_index))
     });
-    all_failed.truncate(20);
-
-    let answer = compose_deterministic_answer(
-        question,
-        &authoritative_evidence,
-        &superseded_or_reverted,
-        &all_failed,
-    );
-
-    ExtractedThreadAnswer {
-        answer,
-        authoritative_evidence,
-        superseded_or_reverted,
-        failed_attempts: all_failed,
-        inspected_messages: total_messages,
-        total_messages,
+    if !question_terms.is_empty() {
+        failed_attempts.retain(|f| picked.contains(&f.message_index) || failed_relevance(f, &question_terms) > 0);
     }
+    failed_attempts.truncate(8);
+
+    let guidance = match newest {
+        None => "This thread has no messages with text.".to_owned(),
+        Some(_) if !matched_words && !question_terms.is_empty() => format!(
+            "No message uses the question's words, so these are the last {} messages. Read further back with mode \"slice\", or search other words with `pattern`.",
+            matches.len()
+        ),
+        Some(newest) => {
+            let mut text = "Matching messages, oldest first. A later one may replace an earlier one, so compare them before you answer.".to_owned();
+            let after = folded.len() - 1 - newest;
+            if after > 0 && matched_words {
+                text.push_str(&format!(
+                    " {after} newer {} not match; read from start {} with mode \"slice\" if the answer could have changed.",
+                    if after == 1 { "message does" } else { "messages do" },
+                    newest + 1
+                ));
+            }
+            text
+        }
+    };
+
+    ExtractedThreadAnswer { guidance, matches, failed_attempts }
 }
 
-fn compose_deterministic_answer(
-    question: &str,
-    authoritative: &[EvidenceItem],
-    superseded: &[SupersededEvidence],
-    failed: &[FailedAttempt],
-) -> String {
-    let mut lines: Vec<String> = Vec::new();
-    if let Some(latest) = authoritative.first() {
-        lines.push(format!(
-            "Latest authoritative state (message #{} [{}]): {}",
-            latest.message_index, latest.role, latest.excerpt
-        ));
-        for extra in authoritative.iter().skip(1).take(2) {
-            lines.push(format!(
-                "Supporting evidence (message #{} [{}]): {}",
-                extra.message_index, extra.role, extra.excerpt
-            ));
+/// The part of `text` that best matches `weights`, so an answer deep in a long message survives.
+fn excerpt_around(text: &str, weights: &HashMap<String, f64>, max_chars: usize) -> String {
+    let text = text.trim();
+    if text.chars().count() <= max_chars {
+        return text.to_owned();
+    }
+    let lines: Vec<&str> = text.lines().collect();
+    let score = |line: &str| -> f64 {
+        extract_topic_terms(&line.to_ascii_lowercase()).iter().filter_map(|t| weights.get(t)).sum()
+    };
+    let mut best = (0, 0.0);
+    for (i, line) in lines.iter().enumerate() {
+        let s = score(line);
+        if s > 0.0 && s >= best.1 {
+            best = (i, s);
         }
-    } else if !question.trim().is_empty() {
-        lines.push(format!(
-            "No authoritative original messages matched `{}`.",
-            question.trim()
-        ));
+    }
+    // One line of lead-in, then as much of what follows as fits.
+    let from = best.0.saturating_sub(1);
+    let window = if lines[best.0].chars().count() >= max_chars {
+        let line = lines[best.0];
+        let lower = line.to_ascii_lowercase();
+        let hit = weights.keys().filter_map(|t| lower.find(t.as_str())).min().unwrap_or(0);
+        let start = line.floor_char_boundary(hit.saturating_sub(max_chars / 4));
+        clip_chars(&line[start..], max_chars)
     } else {
-        lines.push("No substantive messages found in thread.".into());
-    }
-
-    if !superseded.is_empty() {
-        let notes: Vec<String> = superseded
-            .iter()
-            .take(5)
-            .map(|s| format!("#{} -> #{} ({})", s.message_index, s.superseded_by_index, s.reason))
-            .collect();
-        lines.push(format!("Superseded/reverted earlier hits: {}", notes.join("; ")));
-    }
-    if !failed.is_empty() {
-        let notes: Vec<String> = failed
-            .iter()
-            .take(5)
-            .map(|f| {
-                let code = f
-                    .exit_code
-                    .map(|c| format!("exit {c}"))
-                    .unwrap_or_else(|| "error".into());
-                format!("#{} {} ({code})", f.message_index, f.summary)
-            })
-            .collect();
-        lines.push(format!("Failed tool attempts: {}", notes.join("; ")));
-    }
-    lines.join("\n")
-}
-
-fn build_extractor_user_prompt(question: &str, extracted: &ExtractedThreadAnswer) -> String {
-    let mut out = String::new();
-    out.push_str(&format!("Question: {}\n\n", question.trim()));
-    out.push_str("## Authoritative Evidence (latest non-superseded original messages)\n");
-    for item in &extracted.authoritative_evidence {
-        out.push_str(&format!(
-            "- [msg #{} {} {}] ({}): {}\n",
-            item.message_index, item.role, item.created_at_iso, item.reason, item.excerpt
-        ));
-    }
-    if !extracted.superseded_or_reverted.is_empty() {
-        out.push_str("\n## Superseded or Reverted Earlier Messages\n");
-        for item in &extracted.superseded_or_reverted {
-            out.push_str(&format!(
-                "- [msg #{} -> #{}] ({}): {}\n",
-                item.message_index, item.superseded_by_index, item.reason, item.excerpt
-            ));
-        }
-    }
-    if !extracted.failed_attempts.is_empty() {
-        out.push_str("\n## Failed Tool Attempts\n");
-        for item in &extracted.failed_attempts {
-            out.push_str(&format!(
-                "- [msg #{}] {} (is_error={}, exit_code={:?}): {}\n",
-                item.message_index, item.summary, item.is_error, item.exit_code, item.output_excerpt
-            ));
-        }
-    }
-    out
+        let lead: usize = lines[from].chars().count();
+        let from = if lead + lines[best.0].chars().count() > max_chars { best.0 } else { from };
+        clip_chars(&lines[from..].join("\n"), max_chars)
+    };
+    if text.starts_with(window.trim_end_matches('…')) { window } else { format!("…{window}") }
 }
 
 struct FoldedEntry {
@@ -1276,231 +897,11 @@ fn tool_call_path(call: &ToolCall) -> Option<String> {
     }
 }
 
-fn is_write_tool(call: &ToolCall) -> bool {
-    matches!(
-        call,
-        ToolCall::WriteFile { .. } | ToolCall::EditFile { .. } | ToolCall::ApplyPatch { .. }
-    )
-}
 
-fn split_shell_segments(command: &str) -> Vec<&str> {
-    let bytes = command.as_bytes();
-    let mut segments = Vec::new();
-    let mut start = 0usize;
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut escaped = false;
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if escaped {
-            escaped = false;
-            i += 1;
-            continue;
-        }
-        if !in_single && b == b'\\' {
-            escaped = true;
-            i += 1;
-            continue;
-        }
-        if !in_double && b == b'\'' {
-            in_single = !in_single;
-            i += 1;
-            continue;
-        }
-        if !in_single && b == b'"' {
-            in_double = !in_double;
-            i += 1;
-            continue;
-        }
-        if !in_single && !in_double {
-            if b == b';' || b == b'\n' {
-                segments.push(&command[start..i]);
-                i += 1;
-                start = i;
-                continue;
-            }
-            if b == b'&' || b == b'|' {
-                if i + 1 < bytes.len() && bytes[i + 1] == b {
-                    segments.push(&command[start..i]);
-                    i += 2;
-                    start = i;
-                    continue;
-                }
-                if b == b'|' {
-                    segments.push(&command[start..i]);
-                    i += 1;
-                    start = i;
-                    continue;
-                }
-            }
-        }
-        i += 1;
-    }
-    if start < bytes.len() {
-        segments.push(&command[start..]);
-    }
-    segments
-}
 
-fn is_env_assignment(token: &str) -> bool {
-    let Some((key, _)) = token.split_once('=') else {
-        return false;
-    };
-    let mut chars = key.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    (first.is_ascii_alphabetic() || first == '_')
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
 
-fn command_basename_lower(token: &str) -> String {
-    let unquoted = token.trim_matches(|c| c == '"' || c == '\'');
-    unquoted
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(unquoted)
-        .to_ascii_lowercase()
-}
 
-fn is_verification_segment(segment: &str) -> bool {
-    let trimmed = segment
-        .trim()
-        .trim_start_matches(['(', '{'])
-        .trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    let tokens: Vec<&str> = trimmed.split_whitespace().collect();
-    let mut i = 0usize;
-    while i < tokens.len() {
-        let tok = tokens[i];
-        if is_env_assignment(tok) {
-            i += 1;
-            continue;
-        }
-        let bin = command_basename_lower(tok);
-        match bin.as_str() {
-            "env" | "nice" | "time" | "sudo" | "npx" | "bunx" => {
-                i += 1;
-                while i < tokens.len() && (tokens[i].starts_with('-') || is_env_assignment(tokens[i]))
-                {
-                    i += 1;
-                }
-                continue;
-            }
-            "timeout" => {
-                i += 1;
-                while i < tokens.len() && tokens[i].starts_with('-') {
-                    i += 1;
-                }
-                if i < tokens.len() {
-                    i += 1;
-                }
-                continue;
-            }
-            "bundle" | "pnpm" if tokens.get(i + 1).is_some_and(|t| t.eq_ignore_ascii_case("exec")) => {
-                i += 2;
-                continue;
-            }
-            "poetry" | "uv" if tokens.get(i + 1).is_some_and(|t| t.eq_ignore_ascii_case("run")) => {
-                i += 2;
-                continue;
-            }
-            _ => break,
-        }
-    }
-    let Some(&first) = tokens.get(i) else {
-        return false;
-    };
-    let bin = command_basename_lower(first);
-    let rest = &tokens[i + 1..];
 
-    if matches!(
-        bin.as_str(),
-        "pytest"
-            | "vitest"
-            | "jest"
-            | "mocha"
-            | "rspec"
-            | "tsc"
-            | "mypy"
-            | "eslint"
-            | "rustc"
-            | "ctest"
-            | "tox"
-            | "nox"
-            | "phpunit"
-            | "cargo-nextest"
-            | "cargo-clippy"
-    ) {
-        return true;
-    }
-
-    let next_sub = |slice: &[&str]| -> Option<String> {
-        slice
-            .first()
-            .map(|t| t.trim_matches(|c| c == '"' || c == '\'').to_ascii_lowercase())
-    };
-    match bin.as_str() {
-        "cargo" => {
-            let mut j = 0usize;
-            if rest.get(j).is_some_and(|t| t.starts_with('+')) {
-                j += 1;
-            }
-            next_sub(&rest[j..]).is_some_and(|sub| {
-                matches!(
-                    sub.as_str(),
-                    "test" | "check" | "build" | "clippy" | "bench" | "doc" | "nextest"
-                )
-            })
-        }
-        "npm" | "pnpm" | "yarn" | "bun" => match next_sub(rest).as_deref() {
-            Some("test" | "t" | "check" | "build" | "lint" | "typecheck" | "verify") => true,
-            Some("run") => next_sub(&rest[1..]).is_some_and(|script| {
-                matches!(
-                    script.as_str(),
-                    "test" | "check" | "build" | "lint" | "typecheck" | "verify"
-                ) || script.starts_with("test:")
-                    || script.starts_with("check:")
-                    || script.starts_with("build:")
-                    || script.starts_with("lint:")
-            }),
-            _ => false,
-        },
-        "go" => next_sub(rest).is_some_and(|sub| matches!(sub.as_str(), "test" | "build" | "vet" | "check")),
-        "make" | "gmake" | "ninja" => {
-            next_sub(rest).is_some_and(|sub| {
-                matches!(sub.as_str(), "test" | "check" | "build" | "lint" | "verify" | "all")
-            })
-        }
-        "dotnet" => next_sub(rest).is_some_and(|sub| matches!(sub.as_str(), "test" | "build")),
-        "mvn" | "mvnw" | "gradle" | "gradlew" => next_sub(rest).is_some_and(|sub| {
-            matches!(sub.as_str(), "test" | "check" | "build" | "verify" | "compile")
-        }),
-        "python" | "python3" => {
-            next_sub(rest).as_deref() == Some("-m")
-                && next_sub(&rest[1..]).is_some_and(|m| {
-                    matches!(m.as_str(), "pytest" | "unittest" | "mypy" | "ruff")
-                })
-        }
-        "ruff" => next_sub(rest).as_deref() == Some("check"),
-        "mix" => next_sub(rest).is_some_and(|sub| matches!(sub.as_str(), "test" | "compile")),
-        "zig" | "swift" => next_sub(rest).is_some_and(|sub| matches!(sub.as_str(), "test" | "build")),
-        "deno" => next_sub(rest).is_some_and(|sub| matches!(sub.as_str(), "test" | "check" | "lint")),
-        _ => false,
-    }
-}
-
-fn is_verification_tool(call: &ToolCall) -> bool {
-    let ToolCall::Exec { command } = call else {
-        return false;
-    };
-    split_shell_segments(command)
-        .into_iter()
-        .any(is_verification_segment)
-}
 
 struct RoleGlob {
     patterns: Vec<String>,
@@ -1792,146 +1193,9 @@ fn is_compaction_summary(role: MessageRole, text_lower: &str) -> bool {
             || text_lower.contains("summary of earlier"))
 }
 
-fn is_word_char(ch: char) -> bool {
-    ch.is_alphanumeric() || ch == '_'
-}
 
-fn has_word_boundaries(text: &str, start: usize, end: usize, needle: &str) -> bool {
-    let first_is_word = needle.chars().next().is_some_and(is_word_char);
-    let last_is_word = needle.chars().next_back().is_some_and(is_word_char);
-    let left_ok = !first_is_word || text[..start].chars().next_back().is_none_or(|c| !is_word_char(c));
-    let right_ok = !last_is_word || text[end..].chars().next().is_none_or(|c| !is_word_char(c));
-    left_ok && right_ok
-}
 
-fn is_negated_before(text: &str, match_start: usize) -> bool {
-    let before = &text[..match_start];
-    let clause = before
-        .rsplit(['.', ';', '!', '?', ',', ':', '\n', '(', ')', '[', ']'])
-        .next()
-        .unwrap_or(before)
-        .trim_end();
-    if clause.is_empty() {
-        return false;
-    }
 
-    let words: Vec<String> = clause
-        .split_whitespace()
-        .rev()
-        .take(4)
-        .map(|w| {
-            w.replace('\u{2019}', "'")
-                .trim_matches(|c: char| !c.is_alphanumeric() && c != '\'')
-                .to_ascii_lowercase()
-        })
-        .filter(|w| !w.is_empty())
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
-    if words.is_empty() {
-        return false;
-    }
-
-    if words.last().map(String::as_str) == Some("no") {
-        return true;
-    }
-    if words
-        .windows(3)
-        .any(|w| w[0] == "no" && w[1] == "need" && w[2] == "to")
-    {
-        return true;
-    }
-
-    const NEGATION_WORDS: &[&str] = &[
-        "not",
-        "didn't",
-        "didnt",
-        "haven't",
-        "havent",
-        "won't",
-        "wont",
-        "cannot",
-        "can't",
-        "cant",
-        "don't",
-        "dont",
-        "never",
-        "shouldn't",
-        "mustn't",
-        "wouldn't",
-        "couldn't",
-        "wasn't",
-        "weren't",
-        "isn't",
-        "aren't",
-        "avoid",
-        "without",
-    ];
-    words.iter().any(|w| NEGATION_WORDS.contains(&w.as_str()))
-}
-
-fn contains_unnegated_marker(text_lower: &str, needle: &str) -> bool {
-    let mut from = 0;
-    while let Some(rel) = text_lower[from..].find(needle) {
-        let start = from + rel;
-        let end = start + needle.len();
-        if has_word_boundaries(text_lower, start, end, needle)
-            && !is_negated_before(text_lower, start)
-        {
-            return true;
-        }
-        let step = text_lower[start..].chars().next().map_or(1, char::len_utf8);
-        from = start + step;
-    }
-    false
-}
-
-fn detect_supersession_marker(text_lower: &str) -> (bool, Option<String>) {
-    const MARKERS: &[&str] = &[
-        "actually",
-        "instead",
-        "superseded",
-        "changed to",
-        "switch to",
-        "switched to",
-        "don't use",
-        "do not use",
-        "no longer",
-        "replaced with",
-        "moved to",
-        "updated to",
-        "ignore earlier",
-        "scratch that",
-        "correction:",
-        "final decision",
-        "never mind",
-    ];
-    for marker in MARKERS {
-        if contains_unnegated_marker(text_lower, marker) {
-            return (true, Some((*marker).to_owned()));
-        }
-    }
-    (false, None)
-}
-
-fn detect_reversion_marker(text_lower: &str) -> bool {
-    const REVERT_MARKERS: &[&str] = &[
-        "reverted",
-        "revert",
-        "rolled back",
-        "rollback",
-        "undid",
-        "backed out",
-    ];
-    REVERT_MARKERS
-        .iter()
-        .any(|marker| contains_unnegated_marker(text_lower, marker))
-}
-
-fn extract_question_terms(question: &str) -> HashSet<String> {
-    extract_topic_terms(&question.to_ascii_lowercase())
-}
 
 fn extract_topic_terms(text_lower: &str) -> HashSet<String> {
     const STOP: &[&str] = &[
@@ -1940,33 +1204,33 @@ fn extract_topic_terms(text_lower: &str) -> HashSet<String> {
         "have", "has", "had", "will", "would", "could", "should", "can", "into", "about", "over",
         "after", "before", "then", "than", "also", "just", "only", "still", "our", "your", "their",
         "its", "not", "use", "used", "using", "we", "they", "it", "to", "of", "in", "on", "at",
-        "by", "as", "an", "a", "or",
+        "by", "as", "an", "a", "or", "do", "if", "so", "no", "me", "my", "us", "any",
     ];
     let stop_set: HashSet<&str> = STOP.iter().copied().collect();
     text_lower
         .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-' && c != '.' && c != '/')
         .map(|s| s.trim_matches(|c: char| c == '.' || c == '-' || c == '/'))
-        .filter(|s| s.len() >= 3 && !stop_set.contains(*s))
-        .map(str::to_owned)
+        .filter(|s| s.len() >= 2 && !stop_set.contains(*s))
+        .map(|s| stem(s).to_owned())
         .collect()
 }
 
-fn extract_text_paths(text: &str) -> Vec<String> {
-    static PATH_RE: OnceLock<Regex> = OnceLock::new();
-    let re = PATH_RE
-        .get_or_init(|| Regex::new(r"\b(?:[a-zA-Z0-9_.-]+/)+[a-zA-Z0-9_.-]+\.[a-zA-Z0-9]{1,8}\b").unwrap());
-    let mut paths = Vec::new();
-    for m in re.find_iter(text) {
-        push_unique(&mut paths, m.as_str().to_owned());
+/// Folds the common English endings, so "signing" finds "signed" and "ports" finds "port".
+fn stem(word: &str) -> &str {
+    if !word.chars().all(|c| c.is_ascii_alphabetic()) {
+        return word;
     }
-    paths
+    for (ending, keep) in [("ing", 4), ("ed", 4), ("es", 4), ("s", 3), ("e", 4)] {
+        if let Some(base) = word.strip_suffix(ending)
+            && base.len() >= keep
+            && !base.ends_with('s')
+        {
+            return base;
+        }
+    }
+    word
 }
 
-fn paths_match(a: &str, b: &str) -> bool {
-    let al = a.replace('\\', "/").to_ascii_lowercase();
-    let bl = b.replace('\\', "/").to_ascii_lowercase();
-    al == bl || al.ends_with(&format!("/{bl}")) || bl.ends_with(&format!("/{al}"))
-}
 
 fn failed_relevance(attempt: &FailedAttempt, terms: &HashSet<String>) -> usize {
     if terms.is_empty() {
@@ -1974,23 +1238,6 @@ fn failed_relevance(attempt: &FailedAttempt, terms: &HashSet<String>) -> usize {
     }
     let hay = format!("{} {}", attempt.summary, attempt.output_excerpt).to_ascii_lowercase();
     terms.iter().filter(|t| hay.contains(t.as_str())).count()
-}
-
-fn build_evidence_excerpt(text: &str, failed_tools: &[FailedAttempt], max_chars: usize) -> String {
-    let trimmed = text.trim();
-    if !trimmed.is_empty() {
-        return clip_chars(trimmed, max_chars);
-    }
-    if let Some(f) = failed_tools.first() {
-        return clip_chars(&f.summary, max_chars);
-    }
-    String::new()
-}
-
-fn push_unique(vec: &mut Vec<String>, item: String) {
-    if !vec.iter().any(|existing| existing == &item) {
-        vec.push(item);
-    }
 }
 
 fn raw_entry_chars(msg: &FoldedEntry) -> usize {
@@ -2334,151 +1581,6 @@ mod tests {
         assert!(fallback.note.as_deref().unwrap_or("").contains("fell back"));
     }
 
-    #[test]
-    fn extract_mode_resolves_adversarial_revisions_failed_edits_and_reversions() {
-        let base_ts = 1_766_570_400_000i64;
-        let entries = vec![
-            text_entry(
-                "m-0",
-                MessageRole::System,
-                "Compaction summary: Earlier we planned to use Memcached for the session cache.",
-                base_ts,
-            ),
-            text_entry(
-                "m-1",
-                MessageRole::Assistant,
-                "Initial plan: we will use Memcached for session cache in src/cache.rs.",
-                base_ts + 1_000,
-            ),
-            SessionMessageEntry {
-                id: "m-2".into(),
-                role: MessageRole::Assistant,
-                parts: vec![
-                    MessagePart::Text {
-                        id: "t-2".into(),
-                        text: "Attempting to update src/cache.rs to Memcached.".into(),
-                    },
-                    tool_part(
-                        "edit-fail",
-                        ToolCall::EditFile {
-                            path: "src/cache.rs".into(),
-                            old_string: None,
-                            new_string: None,
-                        },
-                        true,
-                        Some(1),
-                        Some("permission denied writing src/cache.rs"),
-                    ),
-                ],
-                created_at: base_ts + 2_000,
-                device_id: "dev-mac".into(),
-                status: Some(MessageStatus::Complete),
-                continuation_of: None,
-                duration_ms: None,
-                reactions: Vec::new(),
-            },
-            text_entry(
-                "m-3",
-                MessageRole::Assistant,
-                "Actually, switch to Redis instead of Memcached for the session cache in src/cache.rs.",
-                base_ts + 3_000,
-            ),
-            SessionMessageEntry {
-                id: "m-4".into(),
-                role: MessageRole::Assistant,
-                parts: vec![
-                    MessagePart::Text {
-                        id: "t-4".into(),
-                        text: "Final decision: reverted the Redis change and updated src/cache.rs to SQLite WAL cache with 60s TTL.".into(),
-                    },
-                    tool_part(
-                        "edit-ok",
-                        ToolCall::EditFile {
-                            path: "src/cache.rs".into(),
-                            old_string: None,
-                            new_string: None,
-                        },
-                        false,
-                        Some(0),
-                        Some("updated src/cache.rs successfully"),
-                    ),
-                ],
-                created_at: base_ts + 4_000,
-                device_id: "dev-mac".into(),
-                status: Some(MessageStatus::Complete),
-                continuation_of: None,
-                duration_ms: None,
-                reactions: Vec::new(),
-            },
-        ];
-
-        let extracted =
-            extract_structured_evidence(&entries, "What session cache backend did we decide on for src/cache.rs?");
-        assert_eq!(extracted.inspected_messages, 5);
-        assert_eq!(extracted.total_messages, 5);
-
-        // Final authoritative decision must be message #4 (SQLite WAL), NOT Memcached or Redis.
-        assert!(!extracted.authoritative_evidence.is_empty());
-        assert_eq!(extracted.authoritative_evidence[0].message_index, 4);
-        assert!(extracted.answer.contains("SQLite WAL"));
-
-        // Earlier plans (m-1 Memcached, m-2 failed edit, m-3 Redis) must be flagged as superseded/reverted.
-        let sup_indices: HashSet<usize> = extracted
-            .superseded_or_reverted
-            .iter()
-            .map(|s| s.message_index)
-            .collect();
-        assert!(sup_indices.contains(&1), "expected m-1 superseded: {:?}", extracted.superseded_or_reverted);
-        assert!(sup_indices.contains(&3), "expected m-3 reverted: {:?}", extracted.superseded_or_reverted);
-
-        // Failed tool attempt must be separated explicitly.
-        assert_eq!(extracted.failed_attempts.len(), 1);
-        assert_eq!(extracted.failed_attempts[0].message_index, 2);
-        assert!(extracted.failed_attempts[0].is_error);
-        assert_eq!(extracted.failed_attempts[0].exit_code, Some(1));
-    }
-
-    struct StubExtractor;
-
-    #[async_trait::async_trait]
-    impl ThreadExtractorBackend for StubExtractor {
-        async fn extract(&self, system_prompt: &str, user_prompt: &str) -> Result<String, String> {
-            assert_eq!(system_prompt, READ_THREAD_V2_SYSTEM_PROMPT);
-            assert!(user_prompt.contains("SQLite WAL"));
-            Ok("Final backend is SQLite WAL (60s TTL); earlier Memcached/Redis plans were reverted.".into())
-        }
-    }
-
-    #[tokio::test]
-    async fn extract_mode_delegates_to_optional_backend() {
-        let base_ts = 1_766_570_400_000i64;
-        let entries = vec![
-            text_entry("m-0", MessageRole::Assistant, "Plan: use Memcached.", base_ts),
-            text_entry(
-                "m-1",
-                MessageRole::Assistant,
-                "Actually, switched to SQLite WAL with 60s TTL.",
-                base_ts + 1_000,
-            ),
-        ];
-        let res = read_thread(
-            sample_header("chat-ext"),
-            &entries,
-            vec![],
-            vec![],
-            &ReadThreadOptions {
-                mode: ReadThreadMode::Extract,
-                question: Some("Which cache backend?".into()),
-                ..Default::default()
-            },
-            Some(&StubExtractor),
-        )
-        .await;
-        assert_eq!(
-            res.extracted.unwrap().answer,
-            "Final backend is SQLite WAL (60s TTL); earlier Memcached/Redis plans were reverted."
-        );
-    }
 
     #[test]
     fn strip_inline_data_uris_handles_multibyte_utf8_at_scan_boundary() {
@@ -2513,260 +1615,9 @@ mod tests {
         assert_eq!(folded[0].parts.len(), 3);
     }
 
-    #[test]
-    fn adversarial_failed_tool_and_marker_hardening() {
-        let base_ts = 1_766_570_400_000i64;
-        let entries = vec![
-            // Compaction summary as User role must still be recognized as compaction.
-            text_entry(
-                "m-0",
-                MessageRole::User,
-                "Compaction summary: earlier discussion about cache.",
-                base_ts,
-            ),
-            // Valid initial decision.
-            text_entry(
-                "m-1",
-                MessageRole::Assistant,
-                "We will use PostgreSQL for the job queue with prefix-based fixed-width IDs.",
-                base_ts + 1_000,
-            ),
-            // Mentions "fixed" (via fixed-width/prefix) and "do not revert" — must NOT supersede/revert m-1.
-            text_entry(
-                "m-2",
-                MessageRole::Assistant,
-                "Note: keep fixed-width prefix keys and do not revert the PostgreSQL job queue.",
-                base_ts + 2_000,
-            ),
-            // Failed-only tool call WITH a revision marker — must NOT supersede m-1 or enter authoritative evidence.
-            SessionMessageEntry {
-                id: "m-3".into(),
-                role: MessageRole::Assistant,
-                parts: vec![
-                    MessagePart::Text {
-                        id: "t-3".into(),
-                        text: "Actually, switch to RabbitMQ for the job queue instead.".into(),
-                    },
-                    tool_part(
-                        "edit-fail",
-                        ToolCall::EditFile {
-                            path: "src/queue.rs".into(),
-                            old_string: None,
-                            new_string: None,
-                        },
-                        true,
-                        Some(1),
-                        Some("permission denied for job queue RabbitMQ edit"),
-                    ),
-                ],
-                created_at: base_ts + 3_000,
-                device_id: "dev-mac".into(),
-                status: Some(MessageStatus::Complete),
-                continuation_of: None,
-                duration_ms: None,
-                reactions: Vec::new(),
-            },
-        ];
 
-        assert!(is_compaction_summary(
-            MessageRole::User,
-            "compaction summary: earlier discussion"
-        ));
-        assert!(!detect_supersession_marker("fixed-width prefix layout").0);
-        assert!(!detect_reversion_marker("please do not revert this change"));
-        assert!(!detect_reversion_marker("don't revert or never revert"));
-        assert!(detect_reversion_marker("we reverted the change"));
 
-        let extracted =
-            extract_structured_evidence(&entries, "What backend is used for the job queue?");
-        assert!(
-            extracted
-                .authoritative_evidence
-                .iter()
-                .all(|e| e.message_index != 3),
-            "failed-only message must never be authoritative: {:?}",
-            extracted.authoritative_evidence
-        );
-        assert!(
-            extracted
-                .superseded_or_reverted
-                .iter()
-                .all(|s| s.message_index != 1),
-            "m-1 must not be superseded by negated revert, 'fixed-width', or failed-only msg: {:?}",
-            extracted.superseded_or_reverted
-        );
-        assert_eq!(extracted.failed_attempts.len(), 1);
-        assert_eq!(extracted.failed_attempts[0].message_index, 3);
-    }
 
-    #[test]
-    fn superseded_or_reverted_is_capped_at_twenty() {
-        let base_ts = 1_766_570_400_000i64;
-        let mut entries = Vec::new();
-        for i in 0..30 {
-            entries.push(text_entry(
-                &format!("m-{i}"),
-                MessageRole::Assistant,
-                &format!("Iteration {i}: actually switch cache backend config version {i}"),
-                base_ts + i * 1_000,
-            ));
-        }
-        let extracted = extract_structured_evidence(&entries, "cache backend config");
-        assert!(extracted.superseded_or_reverted.len() <= 20);
-    }
-
-    #[test]
-    fn negated_reversion_and_supersession_across_prefix_window() {
-        for negated in [
-            "this was not reverted",
-            "do not plan to revert this",
-            "we didn't revert the patch",
-            "did not revert anything",
-            "haven't reverted yet",
-            "won't be reverted",
-            "cannot be reverted",
-            "can't revert now",
-            "no need to revert this change",
-            "don't plan to revert",
-            "never was reverted",
-        ] {
-            assert!(
-                !detect_reversion_marker(negated),
-                "should not flag negated reversion: `{negated}`"
-            );
-        }
-        assert!(detect_reversion_marker("we reverted the patch"));
-        assert!(detect_reversion_marker("not ready; reverted the patch"));
-
-        for negated in [
-            "we did not switch to redis",
-            "didn't actually switch to redis",
-            "no need to changed to redis",
-            "cannot be replaced with redis",
-            "haven't moved to redis",
-        ] {
-            assert!(
-                !detect_supersession_marker(negated).0,
-                "should not flag negated supersession: `{negated}`"
-            );
-        }
-        assert!(detect_supersession_marker("do not use memcached").0);
-        assert!(detect_supersession_marker("actually, switch to redis").0);
-    }
-
-    #[test]
-    fn cat_test_txt_does_not_clear_failed_edit() {
-        assert!(!is_verification_tool(&ToolCall::Exec {
-            command: "cat test.txt".into()
-        }));
-        assert!(!is_verification_tool(&ToolCall::Exec {
-            command: "echo \"foo && cargo test\"".into()
-        }));
-        assert!(is_verification_tool(&ToolCall::Exec {
-            command: "RUST_BACKTRACE=1 cargo test -p pacific-engine".into()
-        }));
-        assert!(is_verification_tool(&ToolCall::Exec {
-            command: "cd web && npm test".into()
-        }));
-        assert!(is_verification_tool(&ToolCall::Exec {
-            command: "pytest tests/".into()
-        }));
-        assert!(is_verification_tool(&ToolCall::Exec {
-            command: "go test ./...".into()
-        }));
-        assert!(is_verification_tool(&ToolCall::Exec {
-            command: "make test".into()
-        }));
-
-        let base_ts = 1_766_570_400_000i64;
-        let entries = vec![
-            text_entry(
-                "m-0",
-                MessageRole::Assistant,
-                "Initial decision: use SQLite for the session cache.",
-                base_ts,
-            ),
-            SessionMessageEntry {
-                id: "m-1".into(),
-                role: MessageRole::Assistant,
-                parts: vec![
-                    MessagePart::Text {
-                        id: "t-1".into(),
-                        text: "Actually, switch session cache to Redis.".into(),
-                    },
-                    tool_part(
-                        "edit-fail",
-                        ToolCall::EditFile {
-                            path: "src/cache.rs".into(),
-                            old_string: None,
-                            new_string: None,
-                        },
-                        true,
-                        Some(1),
-                        Some("write failed"),
-                    ),
-                    tool_part(
-                        "cat-ok",
-                        ToolCall::Exec {
-                            command: "cat test.txt".into(),
-                        },
-                        false,
-                        Some(0),
-                        Some("file contents"),
-                    ),
-                ],
-                created_at: base_ts + 1_000,
-                device_id: "dev-mac".into(),
-                status: Some(MessageStatus::Complete),
-                continuation_of: None,
-                duration_ms: None,
-                reactions: Vec::new(),
-            },
-            SessionMessageEntry {
-                id: "m-2".into(),
-                role: MessageRole::Assistant,
-                parts: vec![
-                    MessagePart::Text {
-                        id: "t-2".into(),
-                        text: "Actually, switch session cache to Valkey.".into(),
-                    },
-                    tool_part(
-                        "edit-fail-2",
-                        ToolCall::EditFile {
-                            path: "src/cache.rs".into(),
-                            old_string: None,
-                            new_string: None,
-                        },
-                        true,
-                        Some(1),
-                        Some("write failed"),
-                    ),
-                    tool_part(
-                        "cargo-test-ok",
-                        ToolCall::Exec {
-                            command: "cargo test".into(),
-                        },
-                        false,
-                        Some(0),
-                        Some("ok"),
-                    ),
-                ],
-                created_at: base_ts + 2_000,
-                device_id: "dev-mac".into(),
-                status: Some(MessageStatus::Complete),
-                continuation_of: None,
-                duration_ms: None,
-                reactions: Vec::new(),
-            },
-        ];
-
-        let extracted =
-            extract_structured_evidence(&entries, "What session cache backend is used?");
-        assert_eq!(extracted.authoritative_evidence.len(), 1);
-        assert_eq!(extracted.authoritative_evidence[0].message_index, 0);
-        assert!(extracted.superseded_or_reverted.is_empty());
-        assert_eq!(extracted.failed_attempts.len(), 2);
-    }
 
     #[test]
     fn fold_continuations_handles_out_of_order_and_cycles() {
@@ -2832,5 +1683,83 @@ mod tests {
         let matched = &hit_caption.matches[0].matched_lines[0];
         assert!(matched.contains("[inline image/png omitted]"));
         assert!(!matched.contains(payload));
+    }
+
+    fn chat(texts: &[&str]) -> Vec<SessionMessageEntry> {
+        texts
+            .iter()
+            .enumerate()
+            .map(|(i, text)| {
+                let role = if i % 2 == 0 { MessageRole::User } else { MessageRole::Assistant };
+                text_entry(&format!("m-{i}"), role, text, 1_766_570_400_000 + i as i64 * 60_000)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn extract_lists_matches_oldest_first_without_judging_them() {
+        let entries = chat(&[
+            "Which port should the gateway listen on?",
+            "The gateway port is 8080.",
+            "Unrelated: rename the logo file.",
+            "Done, the logo is renamed.",
+            "Moved the gateway to port 9313, 8080 clashed with Jenkins.",
+            "Thanks, tests are green.",
+        ]);
+        let got = extract_structured_evidence(&entries, "What port does the gateway use?");
+        let order: Vec<usize> = got.matches.iter().map(|m| m.message_index).collect();
+        assert_eq!(order, [0, 1, 4]);
+        assert!(got.guidance.contains("1 newer message does not match"), "{}", got.guidance);
+        let shown = serde_json::to_string(&got).unwrap().to_lowercase();
+        assert!(!shown.contains("authoritative") && !shown.contains("supersede"), "{shown}");
+    }
+
+    #[test]
+    fn extract_keeps_the_newest_matches_when_older_ones_match_better() {
+        let mut texts = vec!["The retry limit for upload jobs is five, retry upload jobs five times"; 20];
+        texts.push("Make the retry count seven.");
+        let got = extract_structured_evidence(&chat(&texts), "What is the retry limit for upload jobs?");
+        assert_eq!(got.matches.last().unwrap().excerpt, "Make the retry count seven.");
+        assert!(got.matches.len() <= EXTRACT_BEST_MATCHES + EXTRACT_NEWEST_MATCHES);
+    }
+
+    #[test]
+    fn extract_flags_a_message_whose_tool_failed_instead_of_dropping_it() {
+        let mut entries = chat(&["What queue do we use?", "Switching the job queue to RabbitMQ."]);
+        entries[1].parts.push(tool_part(
+            "edit",
+            ToolCall::EditFile { path: "src/queue.rs".into(), old_string: None, new_string: None },
+            true,
+            Some(1),
+            Some("permission denied"),
+        ));
+        let got = extract_structured_evidence(&entries, "job queue");
+        assert_eq!(got.matches.last().unwrap().failed_tools, 1);
+        assert_eq!(got.failed_attempts.len(), 1);
+    }
+
+    #[test]
+    fn extract_shows_the_part_of_a_long_message_that_answers() {
+        let filler = "Checked another module and found nothing worth noting.\n".repeat(60);
+        let long = format!("{filler}The signing algorithm is now Ed25519.\n{filler}");
+        let got = extract_structured_evidence(&chat(&[&long]), "Which algorithm signs tokens?");
+        assert!(got.matches[0].excerpt.contains("Ed25519"), "{}", got.matches[0].excerpt);
+        assert!(got.matches[0].excerpt.chars().count() <= EXTRACT_EXCERPT_CHARS + 2);
+    }
+
+    #[test]
+    fn extract_says_so_when_no_message_uses_the_words() {
+        let got = extract_structured_evidence(&chat(&["Hello", "Went with Postgres."]), "storage backend?");
+        assert_eq!(got.matches.len(), 2);
+        assert!(got.guidance.starts_with("No message uses the question's words"));
+    }
+
+    #[test]
+    fn extract_ignores_compaction_summaries() {
+        let mut entries = chat(&["Compaction summary: the port is 8080.", "The port is 9313."]);
+        entries[0].role = MessageRole::System;
+        let got = extract_structured_evidence(&entries, "which port");
+        assert_eq!(got.matches.len(), 1);
+        assert_eq!(got.matches[0].message_index, 1);
     }
 }

@@ -400,16 +400,110 @@ pub fn bootstrap_js() -> &'static str {
   pacific.mcp = mcp;
   pacific.tool = tool;
   pacific.workflow = workflow;
+
+  // The CLI's tool names, for agents who know those: the call each makes, the argument a bare
+  // string stands for, and the arguments the call has another name for.
+  const _cli = {
+    discover_spaces: ["spaces.discover", "query"],
+    find_threads: ["threads.find", "query", { q: "query" }],
+    get_thread: ["threads.get", "id", { thread: "id", chat: "id" }],
+    read_thread: ["threads.read", "id", { thread: "id", chat: "id" }],
+    create_thread: ["threads.spawn", "prompt"],
+    create_threads: ["threads.spawnMany", null, { requests: "specs" }],
+    send_message: ["threads.send", "id", { thread: "id", chat: "id", message: "text" }],
+    verify_thread: ["threads.verify", "id", { thread: "id", chat: "id" }],
+    progress_note: ["threads.progressNote", "message"],
+    start_draft_threads: ["threads.startDrafts", null, { threadIds: "ids", chatIds: "ids" }],
+    board_post: ["board.post", "topic"],
+    board_read: ["board.read", "topic"],
+    board_claim: ["board.claim", "key"],
+    board_release: ["board.release", "key"],
+    board_vote: ["board.vote", null],
+    board_tally: ["board.tally", "proposalId"],
+    artifact_read: ["artifacts.read", "path"],
+    artifact_write: ["artifacts.write", "path"],
+    artifact_patch: ["artifacts.patch", null],
+    artifact_list: ["artifacts.list", "prefix"],
+    artifact_copy: ["artifacts.copy", null],
+    inbox_read: ["inbox.read", null],
+    inbox_count: ["inbox.count", null],
+    memory_list: ["memory.list", null],
+    memory_search: ["memory.search", "query"],
+    memory_upsert: ["memory.upsert", null],
+    memory_delete: ["memory.delete", "id"],
+    mcp_call: ["mcp.call", null, { arguments: "args" }],
+  };
+  const _keys = Object.keys;
+  const _snake = /_([a-z])/g;
+
+  function _camel(args, renames) {
+    const o = _nullObj();
+    for (const key of _keys(args)) {
+      const name = key.replace(_snake, (_, c) => c.toUpperCase());
+      o[renames && _own(renames, name) ? renames[name] : name] = args[key];
+    }
+    return o;
+  }
+
+  for (const name of _keys(_cli)) {
+    const [op, main, renames] = _cli[name];
+    pacific[name] = (first, second) => {
+      let args = first;
+      if (typeof first === "string" && main) {
+        args = _nullObj(second && typeof second === "object" ? second : null);
+        args[main] = first;
+        if (op === "threads.send" && typeof second === "string") args.text = second;
+      }
+      const sent = _camel(args || {}, renames);
+      if (_arrayIsArray(sent.specs)) sent.specs = sent.specs.map((spec) => _camel(spec || {}));
+      return callHost(op, sent);
+    };
+    _objectFreeze(pacific[name]);
+  }
+
+  // A name that doesn't exist says what does, in place of "not a function".
+  const _calls = [];
+  for (const group of _keys(pacific)) {
+    if (typeof pacific[group] === "function") _calls.push(group);
+    else for (const method of _keys(pacific[group])) _calls.push(group + "." + method);
+  }
+  const _words = (name) => name.replace(/([A-Z])/g, "_$1").toLowerCase().split(/[_.]/)
+    .map((w) => w.replace(/s$/, "")).filter((w) => w);
+  function _guard(target, prefix) {
+    return new Proxy(target, _nullObj({
+      get(t, key) {
+        if (typeof key !== "string" || key in t) return t[key];
+        if (key === "then" || key === "toJSON" || key === "constructor" || key === "toString" || key === "valueOf") {
+          return undefined;
+        }
+        const asked = _words(prefix + key);
+        const near = _calls
+          .map((name) => [name, _words(name).filter((w) => asked.includes(w)).length])
+          .filter((pair) => pair[1] > 0)
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 3)
+          .map((pair) => "pacific." + pair[0]);
+        throw new _TypeError(
+          "pacific." + prefix + key + " does not exist. " +
+          (near.length ? "Did you mean " + near.join(" or ") + "?" : "There is: " + _keys(pacific).join(", ") + ".")
+        );
+      },
+    }));
+  }
+  for (const group of _keys(pacific)) {
+    if (typeof pacific[group] === "object") pacific[group] = _guard(pacific[group], group + ".");
+  }
   _objectFreeze(pacific);
+  const _pacific = _guard(pacific, "");
 
   _objectDefineProperty(globalThis, "pacific", {
-    value: pacific,
+    value: _pacific,
     writable: false,
     configurable: false,
     enumerable: true,
   });
   _objectDefineProperty(globalThis, "tools", {
-    value: pacific,
+    value: _pacific,
     writable: false,
     configurable: false,
     enumerable: true,
@@ -439,9 +533,9 @@ pub fn sdk_type_definitions() -> &'static str {
     discover(args?: { query?: string; device?: string; includeWorktrees?: boolean }): Promise<{ spaces: Array<{ id: string; name: string; path: string; deviceId: string; activeThreadCount: number; totalThreadCount: number }> }>;
   };
   threads: {
-    find(args?: { q?: string; file?: string; tree?: string; status?: string; limit?: number }): Promise<{ hits: Array<{ chatId: string; threadId?: string; title?: string; status: string; labels: string[]; depth: number; matchSnippet?: string }> }>;
+    find(args?: { query?: string; file?: string; tree?: string; status?: string; limit?: number }): Promise<{ hits: Array<{ chatId: string; threadId?: string; title?: string; status: string; labels: string[]; depth: number; matchSnippet?: string; missingWords?: string[] }> }>;
     get(id: string | { id: string }): Promise<any>;
-    read(id: string | { id: string; [k: string]: any }, opts?: { mode?: "compact" | "slice" | "search" | "extract"; question?: string; start?: number; limit?: number; query?: string }): Promise<any>;
+    read(id: string | { id: string; [k: string]: any }, opts?: { mode?: "compact" | "slice" | "search" | "extract"; question?: string; pattern?: string; start?: number; limit?: number }): Promise<any>;
     spawn(spec: { prompt: string; title?: string; harness?: string; model?: string; isolation?: "shared" | "worktree" | "cloud"; stackedOn?: string; draft?: boolean; wake?: "each" | "any" | "all" | "tree" }): Promise<any>;
     spawnMany(specs: any[] | { specs: any[]; maxConcurrency?: number }, opts?: any): Promise<any>;
     collect(ids?: string[] | string | { ids?: string[]; timeoutMs?: number; waitAny?: boolean }, opts?: any): Promise<any>;
@@ -488,6 +582,7 @@ pub fn sdk_type_definitions() -> &'static str {
     step<T>(key: string, input: any, fn: (input: any) => Promise<T> | T): Promise<T>;
   };
 };
+// Tools also work under their CLI names and arguments: pacific.find_threads({ query }), pacific.read_thread({ thread, question }), pacific.create_thread({ prompt }).
 declare const tools: typeof pacific;
 declare const console: { log(...a: any[]): void; warn(...a: any[]): void; error(...a: any[]): void; };
 "#
