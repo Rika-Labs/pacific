@@ -49,6 +49,7 @@ pub mod diff_sync;
 pub mod doc_host;
 mod fs_watch;
 mod git_tree;
+pub mod handoff;
 pub mod harness_updates;
 pub(crate) mod home_index;
 mod http_error;
