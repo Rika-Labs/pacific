@@ -4333,8 +4333,9 @@ enum ProviderSession<'a> {
 fn note_fork_history_session(doc: &SessionDoc, carried: bool, session_id: &str) {
     if carried && !session_id.is_empty() {
         let _ = doc.set_fork_history_session(session_id);
-        if doc.host_moved().is_some() {
-            let _ = doc.set_host_moved_session(session_id);
+        if let Some(moved) = doc.host_moved() {
+            let key = format!("{}:{session_id}", moved.host_epoch);
+            let _ = doc.set_host_moved_session(&key);
         }
     }
 }
@@ -4469,7 +4470,8 @@ impl Inner {
             let delivered = doc.host_moved_session();
             let already_delivered = match provider {
                 ProviderSession::Continued(Some(session)) => {
-                    !session.is_empty() && delivered.as_deref() == Some(session)
+                    let expected = format!("{}:{session}", meta.host_epoch);
+                    !session.is_empty() && delivered.as_deref() == Some(expected.as_str())
                 }
                 _ => false,
             };
@@ -8023,8 +8025,9 @@ async fn drive_run(
                     .filter(|id| !id.is_empty())
             {
                 let _ = doc.set_fork_history_session(&session);
-                if doc.host_moved().is_some() {
-                    let _ = doc.set_host_moved_session(&session);
+                if let Some(moved) = doc.host_moved() {
+                    let key = format!("{}:{session}", moved.host_epoch);
+                    let _ = doc.set_host_moved_session(&key);
                 }
             }
             continue;

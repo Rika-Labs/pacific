@@ -1,4 +1,6 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use pacific_doc::HostHandoffMeta;
@@ -19,8 +21,21 @@ fn failed(e: EngineError) -> RpcError {
 }
 
 const HANDOFF_APPLIED_DIR: &str = "handoff-applied";
-const TARGET_ONLINE_TIMEOUT: Duration = Duration::from_secs(90);
+const TARGET_ONLINE_TIMEOUT: Duration = Duration::from_secs(300);
 const TURN_STOP_TIMEOUT: Duration = Duration::from_secs(5);
+
+pub(crate) fn handoff_apply_lock(chat_id: &str, epoch: u64) -> Arc<tokio::sync::Mutex<()>> {
+    static LOCKS: OnceLock<std::sync::Mutex<HashMap<(String, u64), Arc<tokio::sync::Mutex<()>>>>> =
+        OnceLock::new();
+    let map = LOCKS.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    let mut guard = map
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    guard
+        .entry((chat_id.to_owned(), epoch))
+        .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+        .clone()
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -194,19 +209,70 @@ fn parse_harness_slug(slug: &str) -> Option<HarnessId> {
     HarnessId::from_slug(slug).or_else(|| HarnessId::from_peer_slug(slug))
 }
 
-fn refuse_cloud_peer(method: &str) -> Result<(), RpcError> {
-    if !crate::runner::is_cloud_platform()
-        && matches!(
-            pacific_rpc::caller(),
-            pacific_rpc::Caller::Peer { device: Some(ref d) }
-                if d.starts_with(pacific_proto::CLOUD_DEVICE_PREFIX)
-        )
-    {
-        return Err(RpcError::Failed(format!(
-            "{method}: Cloud machines cannot invoke host handoff operations on a local device."
-        )));
+pub(crate) fn refuse_cloud_peer(method: &str) -> Result<(), RpcError> {
+    match pacific_rpc::caller() {
+        pacific_rpc::Caller::Peer { device: None } => Err(RpcError::Failed(format!(
+            "{method}: unverified peer caller cannot invoke host handoff operations."
+        ))),
+        pacific_rpc::Caller::Peer { device: Some(ref d) }
+            if d.starts_with(pacific_proto::CLOUD_DEVICE_PREFIX) =>
+        {
+            Err(RpcError::Failed(format!(
+                "{method}: Cloud machines cannot invoke host handoff operations on another host."
+            )))
+        }
+        _ => Ok(()),
     }
-    Ok(())
+}
+
+fn validate_peer_target_cwd(
+    target_cwd: &str,
+    local_spaces: &[pacific_proto::Space],
+    local_device_id: &str,
+    worktrees_root: &Path,
+) -> Result<PathBuf, RpcError> {
+    let raw = PathBuf::from(target_cwd);
+    if !raw.is_absolute() {
+        return Err(RpcError::BadParams(
+            "targetCwd must be an absolute path".into(),
+        ));
+    }
+    let canon = std::fs::canonicalize(&raw).map_err(|_| {
+        RpcError::Failed("targetCwd does not exist on this device".into())
+    })?;
+    let in_space = local_spaces.iter().any(|s| {
+        s.device_id == local_device_id
+            && std::fs::canonicalize(&s.path)
+                .is_ok_and(|sp| canon == sp || canon.starts_with(&sp))
+    });
+    let in_worktrees = std::fs::canonicalize(worktrees_root)
+        .is_ok_and(|wt| canon == wt || canon.starts_with(&wt));
+    if !in_space && !in_worktrees {
+        return Err(RpcError::Failed(
+            "targetCwd must lie inside a registered local project or worktrees directory".into(),
+        ));
+    }
+    Ok(canon)
+}
+
+async fn resolve_origin_clone_url(cwd: Option<&Path>, fallback_repo: &str) -> String {
+    if let Some(dir) = cwd {
+        if let Ok(out) = tokio::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["remote", "get-url", "origin"])
+            .kill_on_drop(true)
+            .output()
+            .await
+            && out.status.success()
+        {
+            let url = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            if !url.is_empty() {
+                return url;
+            }
+        }
+    }
+    format!("https://github.com/{fallback_repo}.git")
 }
 
 impl EngineRpc {
@@ -216,11 +282,17 @@ impl EngineRpc {
         target_cwd: Option<&str>,
         target_space_id: Option<&str>,
     ) -> Result<PathBuf, RpcError> {
-        if let Some(cwd) = target_cwd.filter(|s| !s.trim().is_empty()) {
-            return Ok(PathBuf::from(cwd));
-        }
         let local = self.workspace.device_id();
         let spaces = self.workspace.read_spaces().map_err(failed)?;
+        let worktrees_root = PathBuf::from(self.repos.worktree_settings().effective_directory);
+        if let Some(cwd) = target_cwd.filter(|s| !s.trim().is_empty()) {
+            if !crate::runner::is_cloud_platform()
+                && matches!(pacific_rpc::caller(), pacific_rpc::Caller::Peer { .. })
+            {
+                return validate_peer_target_cwd(cwd, &spaces, local, &worktrees_root);
+            }
+            return Ok(PathBuf::from(cwd));
+        }
         if let Some(space_id) = target_space_id.or(chat.space_id.as_deref()) {
             if let Some(space) = spaces.iter().find(|s| s.id == space_id && s.device_id == local) {
                 return Ok(PathBuf::from(&space.path));
@@ -381,6 +453,8 @@ impl EngineRpc {
         expected_sha256: Option<&str>,
     ) -> Result<AppliedHandoffSummary, RpcError> {
         let data_dir = self.repos.data_dir().to_path_buf();
+        let apply_mutex = handoff_apply_lock(chat_id, epoch);
+        let _guard = apply_mutex.lock().await;
         if let Some(cached) = read_handoff_applied_marker(&data_dir, chat_id, epoch) {
             return Ok(cached);
         }
@@ -413,6 +487,9 @@ impl EngineRpc {
         .map_err(|e| RpcError::Failed(format!("handoff apply task panicked: {e}")))?
         .map_err(|e| RpcError::Failed(format!("Could not apply handoff bundle: {e}")))?;
 
+        // Write the applied marker immediately before running `.agents/resume` so a
+        // concurrent boot path or retry never re-downloads or double-applies this epoch.
+        write_handoff_applied_marker(&data_dir, chat_id, epoch, &applied);
         if crate::runner::is_cloud_platform() {
             let _ = crate::cloud_hooks::run_resume(
                 &applied.cwd,
@@ -425,7 +502,6 @@ impl EngineRpc {
             )
             .await;
         }
-        write_handoff_applied_marker(&data_dir, chat_id, epoch, &applied);
         Ok(AppliedHandoffSummary::from(&applied))
     }
 
@@ -538,9 +614,11 @@ impl EngineRpc {
                 .or(chat.branch.as_deref())
                 .unwrap_or("main");
             if let Some(repo) = repo_name {
+                let clone_url =
+                    resolve_origin_clone_url(chat.cwd.as_deref().map(Path::new), &repo).await;
                 attach_body["repo"] = serde_json::json!({
                     "fullName": repo,
-                    "cloneUrl": format!("https://github.com/{repo}.git"),
+                    "cloneUrl": clone_url,
                     "defaultBranch": branch_str,
                 });
             }
@@ -579,23 +657,59 @@ impl EngineRpc {
             {
                 Ok(applied) => applied,
                 Err(err) => {
+                    let cloud_detach = cloud.clone();
+                    let chat_detach = p.chat_id.clone();
+                    tokio::spawn(async move {
+                        let _ = cloud_detach.detach_cloud_session(&chat_detach, false).await;
+                    });
                     self.doc_host.lift_chat_quiesce(&p.chat_id);
                     return Err(err);
                 }
             };
 
-            let move_body = serde_json::json!({
+            // Write the machine switch marker and Tier A+B metadata BEFORE flipping
+            // registry host ownership so Cloud Turn 1 never races ahead of it.
+            let pre_meta = HostHandoffMeta {
+                from_device_id: from_device_id.clone(),
+                to_device_id: to_device_id.clone(),
+                host_epoch: next_epoch,
+                branch: applied.branch.clone(),
+                cwd: Some(applied.cwd.clone()),
+                unpushed_commits: applied.unpushed_commits,
+                changed_files: applied.changed_files,
+                skipped_files: applied.skipped_files.clone(),
+                native_session_transferred: applied.native_session_transferred,
+            };
+            if let Ok(handle) = self.doc_host.open(&p.chat_id) {
+                let from_label = device_label(&self.workspace, &from_device_id);
+                let to_label = device_label(&self.workspace, &to_device_id);
+                let _ = handle.write_machine_switch(
+                    &from_label,
+                    &to_label,
+                    &pre_meta,
+                    crate::now_ms(),
+                );
+            }
+
+            let mut move_body = serde_json::json!({
                 "chatId": p.chat_id,
                 "fromDeviceId": from_device_id,
                 "toDeviceId": to_device_id,
                 "expectedEpoch": expected_epoch,
                 "cwd": applied.cwd,
-                "branch": applied.branch,
                 "dormantCloudDeviceId": serde_json::Value::Null,
             });
+            if let Some(branch) = applied.branch.as_deref() {
+                move_body["branch"] = serde_json::Value::String(branch.to_owned());
+            }
             let move_res = match cloud.move_chat_host(move_body).await {
                 Ok(res) => res,
                 Err(err) => {
+                    let cloud_detach = cloud.clone();
+                    let chat_detach = p.chat_id.clone();
+                    tokio::spawn(async move {
+                        let _ = cloud_detach.detach_cloud_session(&chat_detach, false).await;
+                    });
                     self.doc_host.lift_chat_quiesce(&p.chat_id);
                     return Err(failed(err));
                 }
@@ -616,24 +730,17 @@ impl EngineRpc {
                 )
                 .map_err(failed)?;
 
-            let meta = HostHandoffMeta {
-                from_device_id: from_device_id.clone(),
-                to_device_id: to_device_id.clone(),
-                host_epoch: confirmed_epoch,
-                branch: applied.branch.clone(),
-                cwd: Some(applied.cwd.clone()),
-                unpushed_commits: applied.unpushed_commits,
-                changed_files: applied.changed_files,
-                skipped_files: applied.skipped_files.clone(),
-                native_session_transferred: applied.native_session_transferred,
-            };
-            if let Ok(handle) = self.doc_host.open(&p.chat_id) {
+            if confirmed_epoch != next_epoch
+                && let Ok(handle) = self.doc_host.open(&p.chat_id)
+            {
+                let mut confirmed_meta = pre_meta;
+                confirmed_meta.host_epoch = confirmed_epoch;
                 let from_label = device_label(&self.workspace, &from_device_id);
                 let to_label = device_label(&self.workspace, &to_device_id);
                 let _ = handle.write_machine_switch(
                     &from_label,
                     &to_label,
-                    &meta,
+                    &confirmed_meta,
                     crate::now_ms(),
                 );
             }
@@ -742,15 +849,17 @@ impl EngineRpc {
         };
 
         let dormant_cloud = from_is_cloud.then_some(from_device_id.as_str());
-        let move_body = serde_json::json!({
+        let mut move_body = serde_json::json!({
             "chatId": p.chat_id,
             "fromDeviceId": from_device_id,
             "toDeviceId": to_device_id,
             "expectedEpoch": expected_epoch,
             "cwd": applied.cwd,
-            "branch": applied.branch,
             "dormantCloudDeviceId": dormant_cloud,
         });
+        if let Some(branch) = applied.branch.as_deref() {
+            move_body["branch"] = serde_json::Value::String(branch.to_owned());
+        }
         let move_res = match cloud.move_chat_host(move_body).await {
             Ok(res) => res,
             Err(err) => {
@@ -845,6 +954,12 @@ impl EngineRpc {
         params: serde_json::Value,
     ) -> Result<RpcReply, RpcError> {
         let p: HostPreviewPortParams = parse_params(params)?;
+        if pacific_preview::cloud_host::is_reserved_boat_port(p.port) {
+            return Err(RpcError::BadParams(format!(
+                "Port {} is reserved by the Cloud runtime and cannot be exposed.",
+                p.port
+            )));
+        }
         let cloud = self.cloud();
         if cloud.is_available() {
             match cloud
@@ -872,5 +987,82 @@ impl EngineRpc {
         Err(RpcError::Failed(
             EngineError::Other("Cloud HTTPS preview hosting is unavailable.".into()).to_string(),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pacific_rpc::{Caller, with_caller};
+
+    #[tokio::test]
+    async fn refuse_cloud_peer_fails_closed_on_unverified_and_cloud_peers() {
+        let err_none = with_caller(Caller::Peer { device: None }, async {
+            refuse_cloud_peer(methods::APPLY_HANDOFF_BUNDLE)
+        })
+        .await;
+        assert!(err_none.is_err());
+
+        let err_cloud = with_caller(
+            Caller::Peer {
+                device: Some(format!("{}abc123", pacific_proto::CLOUD_DEVICE_PREFIX)),
+            },
+            async { refuse_cloud_peer(methods::APPLY_HANDOFF_BUNDLE) },
+        )
+        .await;
+        assert!(err_cloud.is_err());
+
+        let ok_peer = with_caller(
+            Caller::Peer {
+                device: Some("mac-verified-1".into()),
+            },
+            async { refuse_cloud_peer(methods::APPLY_HANDOFF_BUNDLE) },
+        )
+        .await;
+        assert!(ok_peer.is_ok());
+
+        let ok_local = with_caller(Caller::Local, async {
+            refuse_cloud_peer(methods::APPLY_HANDOFF_BUNDLE)
+        })
+        .await;
+        assert!(ok_local.is_ok());
+    }
+
+    #[test]
+    fn validate_peer_target_cwd_restricts_to_registered_roots() {
+        let tmp = tempfile::tempdir().unwrap();
+        let space_dir = tmp.path().join("proj");
+        let wt_dir = tmp.path().join("worktrees");
+        let outside_dir = tmp.path().join("outside");
+        std::fs::create_dir_all(&space_dir).unwrap();
+        std::fs::create_dir_all(&wt_dir).unwrap();
+        std::fs::create_dir_all(&outside_dir).unwrap();
+
+        let spaces = vec![pacific_proto::Space {
+            id: "sp1".into(),
+            device_id: "mac-1".into(),
+            path: space_dir.to_string_lossy().into_owned(),
+            name: None,
+            git_detected: true,
+            git_checked_at: None,
+            checkout_id: None,
+            repository_id: None,
+            github_repo: None,
+            icon: None,
+            created_at: chrono::Utc::now(),
+        }];
+
+        assert!(
+            validate_peer_target_cwd(space_dir.to_str().unwrap(), &spaces, "mac-1", &wt_dir)
+                .is_ok()
+        );
+        assert!(
+            validate_peer_target_cwd(wt_dir.to_str().unwrap(), &spaces, "mac-1", &wt_dir).is_ok()
+        );
+        assert!(
+            validate_peer_target_cwd(outside_dir.to_str().unwrap(), &spaces, "mac-1", &wt_dir)
+                .is_err()
+        );
+        assert!(validate_peer_target_cwd("relative/path", &spaces, "mac-1", &wt_dir).is_err());
     }
 }

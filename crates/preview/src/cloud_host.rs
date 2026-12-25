@@ -104,6 +104,42 @@ impl CloudPreviewPublisher {
     }
 }
 
+pub fn is_reserved_boat_port(port: u16) -> bool {
+    matches!(port, 22 | 6080 | 8090 | 8911) || (47984..=48010).contains(&port)
+}
+
+/// Strictly validates a Cloud HTTPS preview URL:
+/// - must parse cleanly with `reqwest::Url::parse`
+/// - scheme must be `https`
+/// - no username or password
+/// - no control characters or ASCII whitespace
+/// - non-empty host
+/// - bounded length (<= 1024)
+pub fn validate_public_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 1024 {
+        return None;
+    }
+    if trimmed
+        .chars()
+        .any(|c| c.is_control() || c.is_ascii_whitespace())
+    {
+        return None;
+    }
+    let parsed = reqwest::Url::parse(trimmed).ok()?;
+    if parsed.scheme() != "https" {
+        return None;
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return None;
+    }
+    let host = parsed.host_str()?;
+    if host.is_empty() {
+        return None;
+    }
+    Some(trimmed.to_owned())
+}
+
 async fn publish_via_edge(
     edge_url: &str,
     org_id: &str,
@@ -112,8 +148,19 @@ async fn publish_via_edge(
     port: u16,
     title: Option<&str>,
 ) -> Option<String> {
-    let base = edge_url.trim_end_matches('/');
-    let url = format!("{base}/cloud/{org_id}/sessions/{chat_id}/host-port");
+    if is_reserved_boat_port(port) {
+        return None;
+    }
+    let mut url = reqwest::Url::parse(edge_url).ok()?;
+    {
+        let mut segments = url.path_segments_mut().ok()?;
+        segments.pop_if_empty();
+        segments.push("cloud");
+        segments.push(org_id);
+        segments.push("sessions");
+        segments.push(chat_id);
+        segments.push("host-port");
+    }
     let mut body = serde_json::json!({ "port": port });
     if let Some(title) = title.filter(|t| !t.trim().is_empty()) {
         body["title"] = serde_json::Value::String(title.to_owned());
@@ -135,27 +182,41 @@ async fn publish_via_edge(
     let json: serde_json::Value = resp.json().await.ok()?;
     json.get("url")
         .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| s.starts_with("https://") || s.starts_with("http://"))
-        .map(str::to_owned)
+        .and_then(validate_public_url)
 }
 
-/// Extracts the first `https://...` (or `http://...`) URL from Boat's `host` CLI output.
+/// Extracts the first validated `https://*.on.boat.dev` URL from Boat's `host` CLI output.
 pub fn parse_boat_host_url(output: &str) -> Option<String> {
     for token in output.split_whitespace() {
         let trimmed = token.trim_matches(|c: char| matches!(c, '"' | '\'' | ',' | ';' | ')' | ']'));
-        if (trimmed.starts_with("https://") || trimmed.starts_with("http://"))
-            && trimmed.len() > "https://x".len()
+        if let Some(valid) = validate_public_url(trimmed)
+            && let Ok(parsed) = reqwest::Url::parse(&valid)
+            && parsed
+                .host_str()
+                .is_some_and(|h| h.ends_with(".on.boat.dev"))
         {
-            return Some(trimmed.to_owned());
+            return Some(valid);
         }
     }
     None
 }
 
 /// Attempts to expose `port` using Boat's local `host <port> --localhost` binary if installed.
+/// Avoids colliding with the standard DNS `host` utility by checking known Boat binary paths
+/// and validating output specifically contains an `https://*.on.boat.dev` URL.
 pub async fn try_local_boat_host(port: u16) -> Option<String> {
-    let fut = tokio::process::Command::new("host")
+    if is_reserved_boat_port(port) {
+        return None;
+    }
+    const BOAT_HOST_CANDIDATES: &[&str] = &[
+        "/usr/local/bin/host",
+        "/opt/homebrew/bin/host",
+    ];
+    let bin = BOAT_HOST_CANDIDATES
+        .iter()
+        .map(std::path::Path::new)
+        .find(|p| p.is_file())?;
+    let fut = tokio::process::Command::new(bin)
         .args([&port.to_string(), "--localhost"])
         .kill_on_drop(true)
         .output();
@@ -222,5 +283,23 @@ mod tests {
             Some("https://my-vm-5173.on.boat.dev?_token=xyz999")
         );
         assert!(parse_boat_host_url("no url here").is_none());
+        assert!(parse_boat_host_url("https://evil.example.com/foo").is_none());
+    }
+
+    #[test]
+    fn validates_public_urls_and_blocks_reserved_boat_ports() {
+        assert!(validate_public_url("https://abc-5173.on.boat.dev?_token=tok").is_some());
+        assert!(validate_public_url("http://abc-5173.on.boat.dev").is_none());
+        assert!(validate_public_url("https://user:pass@abc-5173.on.boat.dev").is_none());
+        assert!(validate_public_url("https://abc-5173.on.boat.dev/a b").is_none());
+        assert!(validate_public_url("https://abc-5173.on.boat.dev/\nfoo").is_none());
+        assert!(is_reserved_boat_port(22));
+        assert!(is_reserved_boat_port(6080));
+        assert!(is_reserved_boat_port(8090));
+        assert!(is_reserved_boat_port(8911));
+        assert!(is_reserved_boat_port(47984));
+        assert!(is_reserved_boat_port(48010));
+        assert!(!is_reserved_boat_port(5173));
+        assert!(!is_reserved_boat_port(3000));
     }
 }

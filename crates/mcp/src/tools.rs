@@ -309,7 +309,7 @@ fn catalog() -> Vec<ToolDef> {
                 "type": "object",
                 "properties": {
                     "terminal_id": { "type": "string", "description": "Specific terminal id to read." },
-                    "chat_id": { "type": "string", "description": "Chat id whose most recently active open terminal should be read." },
+                    "thread_id": { "type": "string", "description": "Thread id whose most recently active open terminal should be read." },
                     "lines": { "type": "integer", "minimum": 1, "maximum": 500, "default": 120, "description": "Maximum number of trailing lines to return (default 120, max 500)." }
                 }
             }),
@@ -886,7 +886,8 @@ struct MoveChatArgs {
 #[derive(Deserialize)]
 struct ReadTerminalArgs {
     terminal_id: Option<String>,
-    chat_id: Option<String>,
+    #[serde(alias = "chat_id")]
+    thread_id: Option<String>,
     lines: Option<usize>,
 }
 
@@ -2345,12 +2346,12 @@ impl Tools {
         if let Some(id) = args.terminal_id.filter(|s| !s.trim().is_empty()) {
             params["terminalId"] = json!(id);
         }
-        if let Some(chat_id) = args.chat_id.filter(|s| !s.trim().is_empty()) {
-            params["chatId"] = json!(chat_id);
+        if let Some(thread_id) = args.thread_id.filter(|s| !s.trim().is_empty()) {
+            params["chatId"] = json!(thread_id);
         }
         anyhow::ensure!(
             params.get("terminalId").is_some() || params.get("chatId").is_some(),
-            "read_terminal requires terminal_id or chat_id"
+            "read_terminal requires terminal_id or thread_id"
         );
         self.pacific
             .call(pacific_rpc::methods::READ_TERMINAL_SCREEN, params)
@@ -5230,8 +5231,12 @@ mod tests {
         assert!(move_thread.input_schema["properties"].get("stop_active_turn").is_some());
         let read_term = defs.iter().find(|d| d.name == "read_terminal").unwrap();
         assert!(read_term.input_schema["properties"].get("terminal_id").is_some());
-        assert!(read_term.input_schema["properties"].get("chat_id").is_some());
+        assert!(read_term.input_schema["properties"].get("thread_id").is_some());
+        assert!(read_term.input_schema["properties"].get("chat_id").is_none());
         assert_eq!(read_term.input_schema["properties"]["lines"]["maximum"], 500);
+        let parsed_alias: ReadTerminalArgs =
+            serde_json::from_value(json!({ "chat_id": "legacy-id" })).unwrap();
+        assert_eq!(parsed_alias.thread_id.as_deref(), Some("legacy-id"));
     }
 
     #[test]

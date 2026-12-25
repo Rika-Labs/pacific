@@ -199,6 +199,9 @@ pub struct EngineCore {
     updater: std::sync::Mutex<Option<pacific_update::Updater>>,
     updater_wake: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
     cloud: std::sync::Mutex<Option<runner::CloudRunner>>,
+    cloud_preview_cancel: std::sync::Mutex<Option<tokio_util::sync::CancellationToken>>,
+    cloud_preview_paused: Arc<std::sync::atomic::AtomicBool>,
+    cloud_preview_resume: Arc<tokio::sync::Notify>,
     _agent_ledger: pacific_harness::process::registry::Attachment,
     _instance_lock: InstanceLock,
 }
@@ -490,6 +493,9 @@ impl EngineCore {
             updater: std::sync::Mutex::new(None),
             updater_wake: std::sync::Mutex::new(None),
             cloud: std::sync::Mutex::new(None),
+            cloud_preview_cancel: std::sync::Mutex::new(None),
+            cloud_preview_paused: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            cloud_preview_resume: Arc::new(tokio::sync::Notify::new()),
             viewport_focus,
             _agent_ledger: agent_ledger,
             _instance_lock: lock,
@@ -655,6 +661,8 @@ impl EngineCore {
     }
 
     pub fn park_edge(&self) {
+        self.cloud_preview_paused
+            .store(true, std::sync::atomic::Ordering::SeqCst);
         if let Some(links) = self.links() {
             links.disconnect_all();
         }
@@ -663,6 +671,9 @@ impl EngineCore {
     }
 
     pub fn reconnect_edge(&self) {
+        self.cloud_preview_paused
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        self.cloud_preview_resume.notify_waiters();
         self.workspace.reconnect_edge();
         self.doc_host.reconnect_edge();
     }
@@ -696,6 +707,14 @@ impl EngineCore {
     }
 
     pub async fn shutdown(&self) {
+        if let Some(cancel) = self
+            .cloud_preview_cancel
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
+            cancel.cancel();
+        }
         self.cloud
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -766,12 +785,14 @@ struct HeadlessRpc {
     edge_url: Option<String>,
     stop_tx: tokio::sync::mpsc::UnboundedSender<()>,
     data_dir: PathBuf,
+    sleep_op_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 #[async_trait]
 impl RpcService for HeadlessRpc {
     async fn handle(&self, method: &str, params: serde_json::Value) -> Result<RpcReply, RpcError> {
         if method == methods::QUIESCE_FOR_SLEEP {
+            let _sleep_guard = self.sleep_op_lock.lock().await;
             let park = params
                 .get("park")
                 .and_then(|v| v.as_bool())
@@ -787,8 +808,13 @@ impl RpcService for HeadlessRpc {
                     .await
                 {
                     Ok(()) if park => {
-                        // Skip the 25s synchronous cloud_disk cleanup; flush/WAL-checkpoint
-                        // SQLite and drop Edge WebSockets cleanly before Boat cuts its snapshot.
+                        // Drop Edge WebSockets and HostRelay BEFORE flushing and WAL-checkpointing
+                        // SQLite so zero sync writes can land after the snapshot checkpoint.
+                        self.host_relay
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .take();
+                        self.core.park_edge();
                         let doc_host = self.doc_host.clone();
                         let workspace = self.core.workspace.clone();
                         let checkpointed = tokio::task::spawn_blocking(move || {
@@ -798,11 +824,6 @@ impl RpcService for HeadlessRpc {
                         })
                         .await
                         .unwrap_or(false);
-                        self.host_relay
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .take();
-                        self.core.park_edge();
                         serde_json::json!({
                             "quiesced": true,
                             "parked": true,
@@ -825,6 +846,7 @@ impl RpcService for HeadlessRpc {
             );
         }
         if method == methods::WAKE_FROM_SLEEP {
+            let _sleep_guard = self.sleep_op_lock.lock().await;
             let abort_sleep = params
                 .get("abortSleep")
                 .and_then(|v| v.as_bool())
@@ -1303,13 +1325,36 @@ impl Engine {
                 ),
                 None => cloud_client::CloudClient::unavailable(),
             };
+            let preview_cancel = tokio_util::sync::CancellationToken::new();
+            *core
+                .cloud_preview_cancel
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(preview_cancel.clone());
+            let preview_paused = core.cloud_preview_paused.clone();
+            let preview_resume = core.cloud_preview_resume.clone();
             tokio::spawn(async move {
                 let mut rx = catalog.subscribe();
                 let mut published = std::collections::HashSet::<u16>::new();
                 loop {
-                    let pending: Vec<(u16, String)> = {
+                    if preview_cancel.is_cancelled() {
+                        break;
+                    }
+                    if preview_paused.load(std::sync::atomic::Ordering::SeqCst) {
+                        tokio::select! {
+                            _ = preview_cancel.cancelled() => break,
+                            _ = preview_resume.notified() => continue,
+                        }
+                    }
+                    let (active_ports, pending): (std::collections::HashSet<u16>, Vec<(u16, String)>) = {
                         let snap = rx.borrow_and_update();
-                        snap.services
+                        let active: std::collections::HashSet<u16> = snap
+                            .services
+                            .iter()
+                            .filter(|s| s.device_id == device_id)
+                            .map(|s| s.port)
+                            .collect();
+                        let pending = snap
+                            .services
                             .iter()
                             .filter(|s| {
                                 s.device_id == device_id
@@ -1317,9 +1362,24 @@ impl Engine {
                                     && !published.contains(&s.port)
                             })
                             .map(|s| (s.port, s.name.clone()))
-                            .collect()
+                            .collect();
+                        (active, pending)
                     };
+                    let vanished: Vec<u16> = published
+                        .iter()
+                        .copied()
+                        .filter(|p| !active_ports.contains(p))
+                        .collect();
+                    for port in vanished {
+                        published.remove(&port);
+                        catalog.clear_public_url(port);
+                    }
                     for (port, title) in pending {
+                        if preview_cancel.is_cancelled()
+                            || preview_paused.load(std::sync::atomic::Ordering::SeqCst)
+                        {
+                            break;
+                        }
                         let url = if cloud_client.is_available() {
                             match cloud_client
                                 .host_preview_port(&chat_id, port, Some(&title))
@@ -1339,8 +1399,14 @@ impl Engine {
                             catalog.set_public_url(port, url);
                         }
                     }
-                    if rx.changed().await.is_err() {
-                        break;
+                    tokio::select! {
+                        _ = preview_cancel.cancelled() => break,
+                        _ = preview_resume.notified() => {}
+                        changed = rx.changed() => {
+                            if changed.is_err() {
+                                break;
+                            }
+                        }
                     }
                 }
             });
@@ -1468,6 +1534,7 @@ impl Engine {
             edge_url: runtime.edge_url.clone(),
             stop_tx,
             data_dir: config.data_dir.clone(),
+            sleep_op_lock: Arc::new(tokio::sync::Mutex::new(())),
         });
         let server = serve_ipc(config.ipc_port, &config.data_dir, service).await?;
         runtime

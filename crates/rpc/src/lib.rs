@@ -378,6 +378,7 @@ pub fn local_only(method: &str) -> bool {
             | methods::CLOUD_KEEP_AWAKE
             | methods::CLOUD_SNAPSHOT_STATUS
             | methods::CLOUD_REBUILD_SNAPSHOT
+            | methods::CLOUD_HOST_PREVIEW_PORT
             | methods::UPSERT_MCP_SERVER
             | methods::SET_MCP_SERVER_ENABLED
             | methods::DELETE_MCP_SERVER
@@ -657,7 +658,11 @@ mod tests {
 
     #[test]
     fn what_a_cloud_thread_reaches_is_set_by_this_devices_app_alone() {
-        for method in [methods::CLOUD_SET_REACH, methods::CLOUD_SESSION_SET_REACH] {
+        for method in [
+            methods::CLOUD_SET_REACH,
+            methods::CLOUD_SESSION_SET_REACH,
+            methods::CLOUD_HOST_PREVIEW_PORT,
+        ] {
             assert!(local_only(method), "{method}");
             assert!(peer_refused(method, &serde_json::Value::Null), "{method}");
             assert!(!agent_allowed(method), "{method}");

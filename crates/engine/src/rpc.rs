@@ -1446,7 +1446,7 @@ impl EngineRpc {
                 ))
             })?;
         let session = cloud_client
-            .create_session_with_placement(thread_id, space_id, &repo, branch, reach, placement)
+            .create_session_with_placement(thread_id, space_id, &repo, branch, reach, None)
             .await
             .map_err(|e| RpcError::Failed(format!("Couldn't start a Cloud session: {e}")))?;
         Ok(Some(CloudHost {
@@ -3709,26 +3709,37 @@ impl RpcService for EngineRpc {
             methods::ENGINE_INFO => RpcReply::value(&self.engine_info),
             methods::LIST_CLOUD_BRANCHES => Box::pin(self.cloud_branches(params)).await,
             methods::CLOUD_RUN_SETUP_AGAIN => {
+                handoff_rpc::refuse_cloud_peer(method)?;
                 if let Some(target) = self.cloud_hook_target(&params) {
                     return Box::pin(self.forward(&target, method, params)).await;
                 }
-                let cwd = params
-                    .get("cwd")
-                    .and_then(|v| v.as_str())
-                    .map(std::path::PathBuf::from)
-                    .or_else(|| {
-                        crate::runner::session()
-                            .and_then(|s| s.path.as_deref())
-                            .map(std::path::PathBuf::from)
-                    })
-                    .ok_or_else(|| {
-                        RpcError::Failed("No Cloud repository checkout available".into())
-                    })?;
+                if !crate::runner::is_cloud_platform() {
+                    return Err(RpcError::Failed(
+                        "CloudRunSetupAgain can only execute inside a Cloud machine.".into(),
+                    ));
+                }
                 let chat_id = params
                     .get("chatId")
                     .and_then(|v| v.as_str())
                     .map(str::to_string)
                     .or_else(|| crate::runner::session().map(|s| s.thread_id.clone()));
+                // Never accept arbitrary caller-supplied cwd; resolve strictly from runner session
+                // or the registered thread's own cwd.
+                let cwd = crate::runner::session()
+                    .and_then(|s| s.path.as_deref())
+                    .map(std::path::PathBuf::from)
+                    .or_else(|| {
+                        chat_id.as_deref().and_then(|cid| {
+                            self.workspace
+                                .thread(cid)
+                                .ok()
+                                .flatten()
+                                .and_then(|t| t.cwd.map(std::path::PathBuf::from))
+                        })
+                    })
+                    .ok_or_else(|| {
+                        RpcError::Failed("No Cloud repository checkout available".into())
+                    })?;
                 let outcome = crate::cloud_hooks::run_setup(
                     &cwd,
                     self.repos.data_dir(),
@@ -3775,8 +3786,16 @@ impl RpcService for EngineRpc {
                 RpcReply::value(&value)
             }
             methods::CLOUD_READ_HOOK_LOG => {
+                handoff_rpc::refuse_cloud_peer(method)?;
                 if let Some(target) = self.cloud_hook_target(&params) {
                     return Box::pin(self.forward(&target, method, params)).await;
+                }
+                if !crate::runner::is_cloud_platform()
+                    && !pacific_rpc::caller().is_local()
+                {
+                    return Err(RpcError::Failed(
+                        "CloudReadHookLog refuses to serve local machine logs to peers.".into(),
+                    ));
                 }
                 let hook = params
                     .get("hook")

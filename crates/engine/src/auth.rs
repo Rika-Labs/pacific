@@ -953,8 +953,16 @@ impl Auth {
     }
 
     async fn refresh(&self, organization_id: Option<&str>) -> Result<Option<String>, EngineError> {
-        if organization_id.is_some() {
-            return self.refresh_serialized(organization_id).await;
+        self.refresh_inner(organization_id, false).await
+    }
+
+    async fn refresh_inner(
+        &self,
+        organization_id: Option<&str>,
+        force: bool,
+    ) -> Result<Option<String>, EngineError> {
+        if organization_id.is_some() || force {
+            return self.refresh_serialized(organization_id, force).await;
         }
         let flight = {
             let mut active = lock(&self.inner.refresh_flight);
@@ -964,7 +972,7 @@ impl Auth {
                 let auth = self.clone();
                 let task = tokio::spawn(async move {
                     let result = auth
-                        .refresh_serialized(None)
+                        .refresh_serialized(None, false)
                         .await
                         .map_err(|e| e.to_string());
                     *lock(&auth.inner.refresh_flight) = None;
@@ -996,6 +1004,7 @@ impl Auth {
     async fn refresh_serialized(
         &self,
         organization_id: Option<&str>,
+        force: bool,
     ) -> Result<Option<String>, EngineError> {
         let _gate = self.inner.refresh_gate.lock().await;
         if self
@@ -1005,7 +1014,8 @@ impl Auth {
         {
             return Ok(None);
         }
-        if organization_id.is_none()
+        if !force
+            && organization_id.is_none()
             && let Some(entry) = &*lock(&self.inner.access)
             && entry.remaining() > TOKEN_SLACK
         {
@@ -1193,8 +1203,8 @@ impl Auth {
         if !should_refresh {
             return Ok(());
         }
-        *lock(&self.inner.access) = None;
-        self.refresh(None).await.map(|_| ())
+        // Keep the existing cached token intact until refresh succeeds (force bypasses cache).
+        self.refresh_inner(None, true).await.map(|_| ())
     }
 
     async fn runner_access_token(&self) -> Result<String, TokenError> {

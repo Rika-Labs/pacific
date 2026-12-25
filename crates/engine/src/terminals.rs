@@ -30,6 +30,7 @@ const REAPER_INTERVAL: Duration = Duration::from_secs(60);
 
 struct LiveTerminal {
     thread_id: Option<String>,
+    tmux_session: Option<String>,
     seen_at: Option<chrono::DateTime<chrono::Utc>>,
     programs: ProgramTracker,
     initial_script: Option<tempfile::NamedTempFile>,
@@ -398,20 +399,16 @@ impl Terminals {
             windows::open(&shell, cwd, clamp_size(cols, rows), environment)
                 .map_err(|e| EngineError::Other(format!("could not open Windows terminal: {e}")))?;
         #[cfg(not(windows))]
-        let (master, mut child) = {
+        let (master, mut child, tmux_session_name) = {
             let pty = native_pty_system();
             let pair = pty
                 .openpty(clamp_size(cols, rows))
                 .map_err(|e| EngineError::Other(format!("could not open a pty: {e}")))?;
-            let use_tmux = command.is_none() && should_use_cloud_tmux();
-            let mut cmd = if use_tmux {
-                let mut c = CommandBuilder::new("tmux");
-                let short_id: String = id
-                    .chars()
-                    .filter(char::is_ascii_alphanumeric)
-                    .take(12)
-                    .collect();
-                c.args(["new-session", "-A", "-s", &format!("pacific-{short_id}")]);
+            let tmux_bin = cloud_tmux_binary().filter(|_| command.is_none());
+            let tmux_session_name = tmux_bin.as_ref().map(|_| format_tmux_session_name(&id));
+            let mut cmd = if let (Some(bin), Some(sess)) = (tmux_bin.as_ref(), tmux_session_name.as_deref()) {
+                let mut c = CommandBuilder::new(bin);
+                c.args(["new-session", "-A", "-s", sess]);
                 c
             } else {
                 let mut c = CommandBuilder::new(&shell);
@@ -435,7 +432,7 @@ impl Terminals {
                 .spawn_command(cmd)
                 .map_err(|e| EngineError::Other(format!("could not spawn {shell_name}: {e}")))?;
             drop(pair.slave);
-            (pair.master, child)
+            (pair.master, child, tmux_session_name)
         };
         let killer = child.clone_killer();
         let reader = master
@@ -447,6 +444,10 @@ impl Terminals {
 
         let session = Arc::new(Mutex::new(LiveTerminal {
             thread_id: None,
+            #[cfg(not(windows))]
+            tmux_session: tmux_session_name,
+            #[cfg(windows)]
+            tmux_session: None,
             seen_at: None,
             programs: ProgramTracker::default(),
             initial_script,
@@ -663,6 +664,12 @@ impl Terminals {
         Ok(TerminalStatus { busy, exited: false })
     }
 
+    pub fn thread_id_for(&self, terminal_id: &str) -> Option<String> {
+        lock(&self.inner.sessions)
+            .get(terminal_id)
+            .and_then(|s| lock(s).thread_id.clone())
+    }
+
     pub fn read_screen(
         &self,
         terminal_id_or_chat_id: &str,
@@ -722,24 +729,55 @@ impl Terminals {
     }
 }
 
-fn should_use_cloud_tmux() -> bool {
+fn cloud_tmux_binary() -> Option<std::path::PathBuf> {
     if !crate::runner::is_cloud_platform() {
-        return false;
+        return None;
     }
-    let Some(path) = std::env::var_os("PATH") else {
-        return false;
-    };
-    std::env::split_paths(&path).any(|dir| dir.join("tmux").is_file())
+    const TRUSTED_TMUX_PATHS: &[&str] = &[
+        "/usr/bin/tmux",
+        "/usr/local/bin/tmux",
+        "/opt/homebrew/bin/tmux",
+    ];
+    TRUSTED_TMUX_PATHS
+        .iter()
+        .map(std::path::PathBuf::from)
+        .find(|p| p.is_file())
+}
+
+fn format_tmux_session_name(id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let sanitized: String = id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect();
+    let digest = Sha256::digest(id.as_bytes());
+    let mut hash = String::with_capacity(12);
+    for b in &digest[..6] {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hash, "{b:02x}");
+    }
+    format!("pacific-{sanitized}-{hash}")
 }
 
 fn dispose(session: &Arc<Mutex<LiveTerminal>>, kill: bool) -> bool {
     let mut session = lock(session);
     session.subscribers.clear();
-    if kill
-        && !session.exited
-        && let Err(err) = session.killer.kill()
-    {
-        tracing::debug!(error = %err, "terminal kill failed (already exited?)");
+    if kill {
+        if let Some(tmux_name) = session.tmux_session.take()
+            && let Some(tmux_bin) = cloud_tmux_binary()
+        {
+            let _ = std::process::Command::new(tmux_bin)
+                .args(["kill-session", "-t", &tmux_name])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+        }
+        if !session.exited
+            && let Err(err) = session.killer.kill()
+        {
+            tracing::debug!(error = %err, "terminal kill failed (already exited?)");
+        }
     }
     session.initial_script.take();
     #[cfg(windows)]

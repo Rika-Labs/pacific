@@ -1273,8 +1273,11 @@ async fn inv5_tier_b_all_11_cloud_harnesses_and_latest_switch_and_dedupe() {
             id.as_str()
         );
 
-        // Turn 2: after host_moved_session("new-sid") is recorded, do NOT re-inject handoff history.
-        handle.doc().set_host_moved_session("new-sid").unwrap();
+        // Turn 2: after host_moved_session("{epoch}:new-sid") is recorded, do NOT re-inject handoff history.
+        handle
+            .doc()
+            .set_host_moved_session(&format!("{}:new-sid", meta.host_epoch))
+            .unwrap();
         queue_run(&core, &chat, "u3", "Follow-up question", Some(id), Some("new-sid"));
         wait_for(
             || rec.captured().len() == 2,
@@ -1446,7 +1449,8 @@ async fn inv5_tier_a_claude_and_codex_jsonl_roundtrip_corrupt_fallback_and_conci
     .unwrap();
     assert_eq!(sidecar_out["uuid"], "s-uuid-2");
     assert_eq!(sidecar_out["cwd"], dst_cwd_str.as_ref());
-    assert_eq!(sidecar_out["message"], format!("read {dst_cwd_str}/unstaged.txt"));
+    // Prose inside `message` string must NOT be rewritten (R1-A M2).
+    assert_eq!(sidecar_out["message"], format!("read {src_cwd_str}/unstaged.txt"));
 
     // --- Codex rollout JSONL round-trip ---
     let src_codex = tmp.path().join("src-codex");

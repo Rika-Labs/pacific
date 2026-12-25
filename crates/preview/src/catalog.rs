@@ -209,7 +209,7 @@ impl Catalog {
                 && s.thread_id.as_ref().is_none_or(|thread| thread.len() <= 128)
                 && s.public_url
                     .as_ref()
-                    .is_none_or(|url| url.starts_with("https://") && url.len() <= 1024)),
+                    .is_none_or(|url| crate::cloud_host::validate_public_url(url).is_some())),
             "invalid peer service advertisement"
         );
         let mut state = self.0.state.lock().unwrap();
@@ -238,9 +238,9 @@ impl Catalog {
         Ok(())
     }
     pub fn set_public_url(&self, port: u16, url: String) {
-        if !url.starts_with("https://") || url.len() > 1024 {
+        let Some(url) = crate::cloud_host::validate_public_url(&url) else {
             return;
-        }
+        };
         let mut state = self.0.state.lock().unwrap();
         if state.public_urls.get(&port).map(String::as_str) == Some(url.as_str()) {
             return;
@@ -254,6 +254,20 @@ impl Catalog {
             }
         }
         if updated {
+            self.publish(&state);
+        }
+    }
+
+    pub fn clear_public_url(&self, port: u16) {
+        let mut state = self.0.state.lock().unwrap();
+        let removed = state.public_urls.remove(&port).is_some();
+        let mut updated = false;
+        for route in state.routes.values_mut() {
+            if route.service.port == port && route.service.public_url.take().is_some() {
+                updated = true;
+            }
+        }
+        if removed || updated {
             self.publish(&state);
         }
     }
