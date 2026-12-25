@@ -1280,6 +1280,62 @@ impl Engine {
         });
         tokio::task::yield_now().await;
         core.previews.start(projects, preview_signaling).await?;
+        if runner::is_cloud_platform()
+            && let Some(cloud_session) = runner::session()
+        {
+            let catalog = core.previews.catalog().clone();
+            let device_id = core.device_id.clone();
+            let chat_id = cloud_session.chat_id.clone();
+            let cloud_client = match auth.runner_identity() {
+                Some(identity) => cloud_client::CloudClient::new(
+                    identity.edge_url(),
+                    identity.org_id(),
+                    Arc::new(auth.clone()),
+                ),
+                None => cloud_client::CloudClient::unavailable(),
+            };
+            tokio::spawn(async move {
+                let mut rx = catalog.subscribe();
+                let mut published = std::collections::HashSet::<u16>::new();
+                loop {
+                    let pending: Vec<(u16, String)> = {
+                        let snap = rx.borrow_and_update();
+                        snap.services
+                            .iter()
+                            .filter(|s| {
+                                s.device_id == device_id
+                                    && s.public_url.is_none()
+                                    && !published.contains(&s.port)
+                            })
+                            .map(|s| (s.port, s.name.clone()))
+                            .collect()
+                    };
+                    for (port, title) in pending {
+                        let url = if cloud_client.is_available() {
+                            match cloud_client
+                                .host_preview_port(&chat_id, port, Some(&title))
+                                .await
+                            {
+                                Ok(res) => Some(res.url),
+                                Err(err) => {
+                                    tracing::debug!(port, error = %err, "cloud preview: edge host-port failed, trying local boat host");
+                                    pacific_preview::cloud_host::try_local_boat_host(port).await
+                                }
+                            }
+                        } else {
+                            pacific_preview::cloud_host::try_local_boat_host(port).await
+                        };
+                        if let Some(url) = url {
+                            published.insert(port);
+                            catalog.set_public_url(port, url);
+                        }
+                    }
+                    if rx.changed().await.is_err() {
+                        break;
+                    }
+                }
+            });
+        }
         let quiescent = core.update_quiescence(runner::is_cloud_platform());
         core.harness_updates.set_compatibility_feed(format!(
             "{}/releases/harness-compatibility.json",

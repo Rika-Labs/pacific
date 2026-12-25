@@ -194,6 +194,21 @@ fn parse_harness_slug(slug: &str) -> Option<HarnessId> {
     HarnessId::from_slug(slug).or_else(|| HarnessId::from_peer_slug(slug))
 }
 
+fn refuse_cloud_peer(method: &str) -> Result<(), RpcError> {
+    if !crate::runner::is_cloud_platform()
+        && matches!(
+            pacific_rpc::caller(),
+            pacific_rpc::Caller::Peer { device: Some(ref d) }
+                if d.starts_with(pacific_proto::CLOUD_DEVICE_PREFIX)
+        )
+    {
+        return Err(RpcError::Failed(format!(
+            "{method}: Cloud machines cannot invoke host handoff operations on a local device."
+        )));
+    }
+    Ok(())
+}
+
 impl EngineRpc {
     fn resolve_local_handoff_dir(
         &self,
@@ -249,6 +264,7 @@ impl EngineRpc {
         &self,
         params: serde_json::Value,
     ) -> Result<RpcReply, RpcError> {
+        refuse_cloud_peer(methods::PREPARE_HANDOFF_BUNDLE)?;
         let p: PrepareHandoffParams = parse_params(params)?;
         let (sha256, manifest) = self
             .prepare_handoff_bundle_inner(&p.chat_id, p.epoch, p.stop_active_turn)
@@ -342,6 +358,7 @@ impl EngineRpc {
         &self,
         params: serde_json::Value,
     ) -> Result<RpcReply, RpcError> {
+        refuse_cloud_peer(methods::APPLY_HANDOFF_BUNDLE)?;
         let p: ApplyHandoffParams = parse_params(params)?;
         let summary = self
             .apply_handoff_bundle_inner(
@@ -416,6 +433,7 @@ impl EngineRpc {
         &self,
         params: serde_json::Value,
     ) -> Result<RpcReply, RpcError> {
+        refuse_cloud_peer(methods::ABORT_HANDOFF_QUIESCE)?;
         let p: AbortQuiesceParams = parse_params(params)?;
         self.doc_host.lift_chat_quiesce(&p.chat_id);
         RpcReply::value(&serde_json::json!({ "ok": true }))
@@ -473,6 +491,12 @@ impl EngineRpc {
         &self,
         params: serde_json::Value,
     ) -> Result<RpcReply, RpcError> {
+        if crate::runner::is_cloud_platform() {
+            return Err(RpcError::Failed(
+                "MoveChatHost cannot run inside a Cloud sandbox; initiate moves from a desktop or mobile client.".into(),
+            ));
+        }
+        refuse_cloud_peer(methods::MOVE_CHAT_HOST)?;
         let p: MoveChatHostParams = parse_params(params)?;
         let chat = self
             .workspace
@@ -508,8 +532,17 @@ impl EngineRpc {
             let mut attach_body = serde_json::json!({
                 "handoffEpoch": next_epoch,
             });
+            let branch_str = manifest
+                .branch
+                .as_deref()
+                .or(chat.branch.as_deref())
+                .unwrap_or("main");
             if let Some(repo) = repo_name {
-                attach_body["repo"] = serde_json::Value::String(repo);
+                attach_body["repo"] = serde_json::json!({
+                    "fullName": repo,
+                    "cloneUrl": format!("https://github.com/{repo}.git"),
+                    "defaultBranch": branch_str,
+                });
             }
             if let Some(branch) = manifest.branch.as_deref().or(chat.branch.as_deref()) {
                 attach_body["branch"] = serde_json::Value::String(branch.to_owned());
@@ -553,10 +586,10 @@ impl EngineRpc {
 
             let move_body = serde_json::json!({
                 "chatId": p.chat_id,
-                "fromHost": from_device_id,
-                "toHost": to_device_id,
+                "fromDeviceId": from_device_id,
+                "toDeviceId": to_device_id,
                 "expectedEpoch": expected_epoch,
-                "newCwd": applied.cwd,
+                "cwd": applied.cwd,
                 "branch": applied.branch,
                 "dormantCloudDeviceId": serde_json::Value::Null,
             });
@@ -711,10 +744,10 @@ impl EngineRpc {
         let dormant_cloud = from_is_cloud.then_some(from_device_id.as_str());
         let move_body = serde_json::json!({
             "chatId": p.chat_id,
-            "fromHost": from_device_id,
-            "toHost": to_device_id,
+            "fromDeviceId": from_device_id,
+            "toDeviceId": to_device_id,
             "expectedEpoch": expected_epoch,
-            "newCwd": applied.cwd,
+            "cwd": applied.cwd,
             "branch": applied.branch,
             "dormantCloudDeviceId": dormant_cloud,
         });

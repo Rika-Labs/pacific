@@ -33,11 +33,19 @@ pub struct PreviewService {
     pub chat_id: Option<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub process: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_url: Option<String>,
 }
 
 impl PreviewService {
     pub fn url(&self, proxy_port: u16) -> String {
         format!("http://{}:{proxy_port}", self.hostname)
+    }
+
+    pub fn preferred_url(&self, proxy_port: u16) -> String {
+        self.public_url
+            .clone()
+            .unwrap_or_else(|| self.url(proxy_port))
     }
 }
 

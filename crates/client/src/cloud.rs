@@ -167,11 +167,21 @@ impl Client {
             .workspace
             .chat(&params.chat_id)
             .ok_or_else(|| ClientError::NotFound(params.chat_id.clone()))?;
+        let orchestrator = if pacific_proto::is_cloud_device(&chat.device_id, "") {
+            if params.target == "cloud" || pacific_proto::is_cloud_device(&params.target, "") {
+                return Err(ClientError::InvalidArgument(
+                    "Choose a non-Cloud device to move a Cloud chat to.".into(),
+                ));
+            }
+            params.target.as_str()
+        } else {
+            chat.device_id.as_str()
+        };
         let payload = serde_json::to_value(params)
             .map_err(|e| ClientError::Internal(format!("serialize MoveChatHostParams: {e}")))?;
         let reply = self
             .inner
-            .host_rpc(&chat.device_id, pacific_rpc::methods::MOVE_CHAT_HOST, payload)
+            .host_rpc(orchestrator, pacific_rpc::methods::MOVE_CHAT_HOST, payload)
             .await?;
         serde_json::from_value(reply).map_err(|e| {
             ClientError::HostError(format!("Move chat: unexpected reply ({e})"))
@@ -227,7 +237,13 @@ impl Client {
                 "Project snapshots aren't available in the demo.".into(),
             ));
         }
-        self.cloud_call::<CloudSnapshotInfo>(
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum RebuildReply {
+            Wrapped { snapshot: CloudSnapshotInfo },
+            Direct(CloudSnapshotInfo),
+        }
+        self.cloud_call::<RebuildReply>(
             reqwest::Method::POST,
             &["cloud", "snapshots", "rebuild"],
             &[],
@@ -238,6 +254,9 @@ impl Client {
             "Rebuild project snapshot",
         )
         .await
+        .map(|reply| match reply {
+            RebuildReply::Wrapped { snapshot } | RebuildReply::Direct(snapshot) => snapshot,
+        })
         .map_err(Failure::into_error)
     }
 

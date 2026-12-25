@@ -21,6 +21,7 @@ fn service(device: &str, cwd: &std::path::Path, id: &str) -> PreviewService {
         pacific_owned: true,
         chat_id: None,
         process: String::new(),
+        public_url: None,
     }
 }
 #[tokio::test]

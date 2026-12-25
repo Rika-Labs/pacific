@@ -524,7 +524,7 @@ async fn apply_boot_handoff_if_needed(
         return;
     }
     let cloud =
-        crate::cloud_client::CloudClient::new(identity.edge_url(), &session.account, tokens.clone());
+        crate::cloud_client::CloudClient::new(identity.edge_url(), identity.org_id(), tokens.clone());
     let step = begin_step(
         pacific_proto::CLOUD_STAGE_HANDOFF,
         "Applying workspace handoff".into(),

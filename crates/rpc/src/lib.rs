@@ -369,7 +369,6 @@ pub fn local_only(method: &str) -> bool {
             | methods::CLOUD_SET_REACH
             | methods::CLOUD_SESSION_SET_REACH
             | methods::WAKE_FROM_SLEEP
-            | methods::MOVE_CHAT_HOST
             | methods::CLOUD_KEEP_AWAKE
             | methods::CLOUD_SNAPSHOT_STATUS
             | methods::CLOUD_REBUILD_SNAPSHOT
@@ -434,6 +433,7 @@ pub fn agent_allowed(method: &str) -> bool {
             | methods::STOP_COMMAND
             | methods::LIST_BACKGROUND_COMMANDS
             | methods::READ_TERMINAL_SCREEN
+            | methods::MOVE_CHAT_HOST
             | methods::LIST_PLUGINS
             | methods::PLUGIN_STATUS
             | methods::NEW_PLUGIN

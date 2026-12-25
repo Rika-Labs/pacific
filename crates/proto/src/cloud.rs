@@ -211,6 +211,7 @@ pub struct CloudSession {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CloudSnapshotInfo {
+    #[serde(alias = "repoFullName")]
     pub repo: String,
     pub base_branch: String,
     pub snapshot_name: String,

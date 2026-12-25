@@ -666,7 +666,7 @@ impl CloudClient {
         }
         let path = if force { "rebuild" } else { "notify" };
         self.target()?
-            .call::<CloudSnapshotInfo>(
+            .call::<SnapshotRebuildReply>(
                 reqwest::Method::POST,
                 &["cloud", "snapshots", path],
                 &[],
@@ -674,6 +674,7 @@ impl CloudClient {
                 "Rebuild Cloud project snapshot",
             )
             .await
+            .map(SnapshotRebuildReply::into_info)
             .map_err(Failure::into_error)
     }
 
@@ -1245,6 +1246,20 @@ pub struct AttachCloudSessionResult {
 }
 
 #[derive(Deserialize)]
+#[serde(untagged)]
+enum SnapshotRebuildReply {
+    Wrapped { snapshot: CloudSnapshotInfo },
+    Direct(CloudSnapshotInfo),
+}
+
+impl SnapshotRebuildReply {
+    fn into_info(self) -> CloudSnapshotInfo {
+        match self {
+            Self::Wrapped { snapshot } | Self::Direct(snapshot) => snapshot,
+        }
+    }
+}
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct KeepAwakeParams {
     chat_id: String,
@@ -1260,7 +1275,7 @@ fn default_keep_awake_hours() -> f64 {
 #[serde(rename_all = "camelCase")]
 struct RebuildSnapshotParams {
     repo: String,
-    #[serde(default)]
+    #[serde(default, alias = "baseBranch")]
     branch: Option<String>,
     #[serde(default = "default_true")]
     force: bool,

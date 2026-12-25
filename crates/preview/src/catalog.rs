@@ -24,6 +24,7 @@ struct State {
     names: Names,
     routes: HashMap<String, LocalRoute>,
     remote: HashMap<String, Vec<PreviewService>>,
+    public_urls: HashMap<u16, String>,
     proxy_port: u16,
     error: Option<String>,
 }
@@ -126,6 +127,7 @@ impl Catalog {
                 names,
                 routes: HashMap::new(),
                 remote: HashMap::new(),
+                public_urls: HashMap::new(),
                 proxy_port: PREVIEW_PROXY_PORT,
                 error: None,
             }),
@@ -204,7 +206,10 @@ impl Catalog {
                 && ids.insert(s.id.clone())
                 && s.project_cwd.len() <= 4096
                 && s.name.len() <= 128
-                && s.chat_id.as_ref().is_none_or(|chat| chat.len() <= 128)),
+                && s.chat_id.as_ref().is_none_or(|chat| chat.len() <= 128)
+                && s.public_url
+                    .as_ref()
+                    .is_none_or(|url| url.starts_with("https://") && url.len() <= 1024)),
             "invalid peer service advertisement"
         );
         let mut state = self.0.state.lock().unwrap();
@@ -232,6 +237,27 @@ impl Catalog {
         self.publish(&state);
         Ok(())
     }
+    pub fn set_public_url(&self, port: u16, url: String) {
+        if !url.starts_with("https://") || url.len() > 1024 {
+            return;
+        }
+        let mut state = self.0.state.lock().unwrap();
+        if state.public_urls.get(&port).map(String::as_str) == Some(url.as_str()) {
+            return;
+        }
+        state.public_urls.insert(port, url.clone());
+        let mut updated = false;
+        for route in state.routes.values_mut() {
+            if route.service.port == port {
+                route.service.public_url = Some(url.clone());
+                updated = true;
+            }
+        }
+        if updated {
+            self.publish(&state);
+        }
+    }
+
     pub fn remove_remote(&self, device: &str) {
         let mut state = self.0.state.lock().unwrap();
         state.remote.remove(device);
@@ -426,6 +452,7 @@ impl Catalog {
                 pacific_owned: listener.pacific_owned,
                 chat_id: listener.chat_id.clone(),
                 process: process_label(&listener.args),
+                public_url: state.public_urls.get(&listener.address.port()).cloned(),
             };
             next.insert(id, LocalRoute { service, listener });
         }
