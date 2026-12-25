@@ -62,6 +62,94 @@ pub fn install(_cx: &mut WindowContext, host: &ScriptHost) {
             Ok(session_value(&session))
         } }
     });
+    host.async_action("cloud.move_chat", |args| {
+        let chat = args.field("chat").or_else(|| args.field("chatId")).map(text).filter(|c| !c.is_empty());
+        let target = args.field("target").map(text).filter(|t| !t.is_empty());
+        let target_cwd = args.field("target_cwd").or_else(|| args.field("targetCwd")).map(text).filter(|c| !c.is_empty());
+        let target_space_id = args.field("target_space_id").or_else(|| args.field("targetSpaceId")).map(text).filter(|s| !s.is_empty());
+        let stop_active_turn = matches!(
+            args.field("stop_active_turn").or_else(|| args.field("stopActiveTurn")),
+            Some(Value::Bool(true))
+        );
+        let machine = args.field("machine").map(text).filter(|m| !m.is_empty());
+        let reach = args.field("reach").map(text).filter(|r| is_reach(r));
+        { let allowed = crate::plugins::preview::refuse("cloud.move_chat"); async move {
+            allowed?;
+            let mut params = json!({
+                "chatId": chat.ok_or("invalid")?,
+                "target": target.ok_or("invalid")?,
+            });
+            if let Some(cwd) = target_cwd {
+                params["targetCwd"] = Json::from(cwd);
+            }
+            if let Some(space) = target_space_id {
+                params["targetSpaceId"] = Json::from(space);
+            }
+            if stop_active_turn {
+                params["stopActiveTurn"] = Json::from(true);
+            }
+            if let Some(machine) = machine {
+                params["machine"] = Json::from(machine);
+            }
+            if let Some(reach) = reach {
+                params["reach"] = Json::from(reach);
+            }
+            let result = call("MoveChatHost", params).await?;
+            Ok(move_chat_value(&result))
+        } }
+    });
+    host.async_action("cloud.keep_awake", |args| {
+        let chat = args.field("chat").or_else(|| args.field("chatId")).map(text).filter(|c| !c.is_empty());
+        let hours = args.field("hours").and_then(Value::as_f64).unwrap_or(4.0);
+        { let allowed = crate::plugins::preview::refuse("cloud.keep_awake"); async move {
+            allowed?;
+            let params = json!({ "chatId": chat.ok_or("invalid")?, "hours": hours });
+            let session = call("CloudKeepAwake", params).await?;
+            Ok(session_value(&session))
+        } }
+    });
+    host.async_action("cloud.run_setup_again", |args| {
+        let chat = args.field("chat").or_else(|| args.field("chatId")).map(text).filter(|c| !c.is_empty());
+        { let allowed = crate::plugins::preview::refuse("cloud.run_setup_again"); async move {
+            allowed?;
+            let params = json!({ "chatId": chat.ok_or("invalid")? });
+            let result = call("CloudRunSetupAgain", params).await?;
+            Ok(setup_run_value(&result))
+        } }
+    });
+    host.async_action("cloud.read_hook_log", |args| {
+        let chat = args.field("chat").or_else(|| args.field("chatId")).map(text).filter(|c| !c.is_empty());
+        let hook = args.field("hook").map(text).filter(|h| is_hook(h));
+        async move {
+            let params = json!({ "chatId": chat.ok_or("invalid")?, "hook": hook.ok_or("invalid")? });
+            let result = call("CloudReadHookLog", params).await?;
+            Ok(hook_log_value(&result))
+        }
+    });
+    host.async_action("cloud.snapshots", |_| async {
+        let listed = call("CloudSnapshotStatus", json!({})).await?;
+        Ok(snapshots_value(&listed))
+    });
+    host.async_action("cloud.rebuild_snapshot", |args| {
+        let repo = args.field("repo").map(text).filter(|r| r.contains('/'));
+        let base_branch = args.field("base_branch").or_else(|| args.field("baseBranch")).map(text).filter(|b| !b.is_empty());
+        let force = match args.field("force") {
+            Some(Value::Bool(b)) => Some(*b),
+            _ => None,
+        };
+        { let allowed = crate::plugins::preview::refuse("cloud.rebuild_snapshot"); async move {
+            allowed?;
+            let mut params = json!({
+                "repo": repo.ok_or("invalid")?,
+                "baseBranch": base_branch.ok_or("invalid")?,
+            });
+            if let Some(force) = force {
+                params["force"] = Json::from(force);
+            }
+            let result = call("CloudRebuildSnapshot", params).await?;
+            Ok(snapshot_value(&result))
+        } }
+    });
     host.async_action("cloud.usage", |args| {
         let day = |key: &str| args.field(key).map(text).filter(|d| is_day(d));
         let range = day("from").zip(day("to"));
@@ -205,6 +293,82 @@ fn is_reach(reach: &str) -> bool {
     matches!(reach, "devices" | "isolated")
 }
 
+fn is_hook(hook: &str) -> bool {
+    matches!(hook, "setup" | "resume")
+}
+
+fn string_list_value(list: &Json) -> Value {
+    let items: Vec<Value> = list
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(Value::from))
+        .collect();
+    Value::List(items.into())
+}
+
+fn move_chat_value(r: &Json) -> Value {
+    Value::record([
+        ("chat_id", Value::from(r["chatId"].as_str().unwrap_or_default())),
+        ("from_device_id", Value::from(r["fromDeviceId"].as_str().unwrap_or_default())),
+        ("to_device_id", Value::from(r["toDeviceId"].as_str().unwrap_or_default())),
+        ("host_epoch", Value::from(r["hostEpoch"].as_u64().unwrap_or(0) as f64)),
+        ("cwd", str_or_nil(&r["cwd"])),
+        ("branch", str_or_nil(&r["branch"])),
+        ("unpushed_commits", Value::from(r["unpushedCommits"].as_u64().unwrap_or(0) as f64)),
+        ("changed_files", Value::from(r["changedFiles"].as_u64().unwrap_or(0) as f64)),
+        ("skipped_files", string_list_value(&r["skippedFiles"])),
+        ("created_worktree", Value::Bool(r["createdWorktree"].as_bool() == Some(true))),
+        ("native_session_transferred", Value::Bool(r["nativeSessionTransferred"].as_bool() == Some(true))),
+    ])
+}
+
+fn setup_run_value(r: &Json) -> Value {
+    Value::record([
+        ("status", str_or_nil(&r["status"])),
+        ("exit_code", num(&r["exitCode"])),
+        ("log_path", str_or_nil(&r["logPath"])),
+    ])
+}
+
+fn hook_log_value(r: &Json) -> Value {
+    Value::record([
+        ("hook", Value::from(r["hook"].as_str().unwrap_or_default())),
+        ("path", Value::from(r["path"].as_str().unwrap_or_default())),
+        ("content", Value::from(r["content"].as_str().unwrap_or_default())),
+        ("exists", Value::Bool(r["exists"].as_bool() == Some(true))),
+    ])
+}
+
+fn snapshot_value(s: &Json) -> Value {
+    Value::record([
+        ("repo", Value::from(s["repo"].as_str().unwrap_or_default())),
+        ("base_branch", Value::from(s["baseBranch"].as_str().unwrap_or_default())),
+        ("snapshot_name", Value::from(s["snapshotName"].as_str().unwrap_or_default())),
+        ("baked_sha", str_or_nil(&s["bakedSha"])),
+        ("setup_hash", str_or_nil(&s["setupHash"])),
+        ("base_template", str_or_nil(&s["baseTemplate"])),
+        ("status", Value::from(s["status"].as_str().unwrap_or_default())),
+        ("built_at", s["builtAt"].as_f64().map_or(Value::Nil, |ms| Value::from(ms / 1000.0))),
+        ("last_used_at", s["lastUsedAt"].as_f64().map_or(Value::Nil, |ms| Value::from(ms / 1000.0))),
+        ("last_error", str_or_nil(&s["lastError"])),
+        ("build_log_tail", str_or_nil(&s["buildLogTail"])),
+    ])
+}
+
+fn snapshots_value(listed: &Json) -> Value {
+    let snapshots: Vec<Value> = listed["snapshots"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(snapshot_value)
+        .collect();
+    Value::record([
+        ("available", Value::Bool(listed["available"].as_bool() == Some(true))),
+        ("snapshots", Value::List(snapshots.into())),
+    ])
+}
+
 fn machines_value(list: &Json) -> Value {
     let machines: Vec<Value> = list
         .as_array()
@@ -259,6 +423,13 @@ fn session_value(s: &Json) -> Value {
         ("wake_blocked", blocked),
         ("expires", s["expiresAt"].as_f64().map_or(Value::Nil, |ms| Value::from(ms / 1000.0))),
         ("restored", s["storeRecoveredAt"].as_f64().map_or(Value::Nil, |ms| Value::from(ms / 1000.0))),
+        ("detached", Value::Bool(s["detached"].as_bool() == Some(true))),
+        ("keep_awake_until", s["keepAwakeUntil"].as_f64().map_or(Value::Nil, |ms| Value::from(ms / 1000.0))),
+        ("warm_until", s["warmUntil"].as_f64().map_or(Value::Nil, |ms| Value::from(ms / 1000.0))),
+        ("disk_hydrating", Value::Bool(s["diskHydrating"].as_bool() == Some(true))),
+        ("health_code", str_or_nil(&s["healthCode"])),
+        ("snapshot_name", str_or_nil(&s["snapshotName"])),
+        ("snapshot_sha", str_or_nil(&s["snapshotSha"])),
     ])
 }
 
@@ -448,6 +619,77 @@ mod tests {
     }
 
     #[test]
+    fn only_setup_and_resume_hook_logs_are_asked_for() {
+        assert!(is_hook("setup"));
+        assert!(is_hook("resume"));
+        assert!(!is_hook("other"));
+        assert!(!is_hook(""));
+    }
+
+    #[test]
+    fn session_v2_fields_and_action_values_serialize_cleanly() {
+        let session = json!({
+            "chatId": "c2",
+            "deviceId": "cloud-s2",
+            "state": "sleeping",
+            "detached": true,
+            "keepAwakeUntil": 1_800_014_400_000_i64,
+            "warmUntil": 1_800_000_600_000_i64,
+            "diskHydrating": true,
+            "healthCode": "host_disk_full",
+            "snapshotName": "pproj-abc123",
+            "snapshotSha": "deadbeef1234",
+        });
+        let out: Json = serde_json::from_str(&session_value(&session).to_json()).unwrap();
+        assert_eq!(out["detached"], true);
+        assert_eq!(out["keep_awake_until"], 1_800_014_400.0);
+        assert_eq!(out["warm_until"], 1_800_000_600.0);
+        assert_eq!(out["disk_hydrating"], true);
+        assert_eq!(out["health_code"], "host_disk_full");
+        assert_eq!(out["snapshot_name"], "pproj-abc123");
+        assert_eq!(out["snapshot_sha"], "deadbeef1234");
+
+        let moved = json!({
+            "chatId": "c2",
+            "fromDeviceId": "cloud-s2",
+            "toDeviceId": "mac-1",
+            "hostEpoch": 3,
+            "cwd": "/tmp/wt",
+            "branch": "feat/x",
+            "unpushedCommits": 2,
+            "changedFiles": 3,
+            "skippedFiles": ["big.bin"],
+            "createdWorktree": true,
+            "nativeSessionTransferred": true,
+        });
+        let out: Json = serde_json::from_str(&move_chat_value(&moved).to_json()).unwrap();
+        assert_eq!(out["chat_id"], "c2");
+        assert_eq!(out["host_epoch"], 3.0);
+        assert_eq!(out["unpushed_commits"], 2.0);
+        assert_eq!(out["changed_files"], 3.0);
+        assert_eq!(out["skipped_files"], json!(["big.bin"]));
+        assert_eq!(out["created_worktree"], true);
+        assert_eq!(out["native_session_transferred"], true);
+
+        let snap = json!({
+            "available": true,
+            "snapshots": [{
+                "repo": "acme/atlas",
+                "baseBranch": "main",
+                "snapshotName": "pproj-1",
+                "bakedSha": "abcdef123456",
+                "status": "ready",
+                "builtAt": 1_800_000_000_000_i64,
+            }],
+        });
+        let out: Json = serde_json::from_str(&snapshots_value(&snap).to_json()).unwrap();
+        assert_eq!(out["available"], true);
+        assert_eq!(out["snapshots"][0]["repo"], "acme/atlas");
+        assert_eq!(out["snapshots"][0]["base_branch"], "main");
+        assert_eq!(out["snapshots"][0]["built_at"], 1_800_000_000.0);
+    }
+
+    #[test]
     fn a_refused_wake_says_why() {
         assert_eq!(wake_failure("disk_too_small: That machine holds 20 GB."), "disk_too_small");
         assert_eq!(wake_failure("unknown method CloudSessionWake"), "outdated");
@@ -502,5 +744,18 @@ mod tests {
         assert!(out[1]["account"].is_null());
         assert!(out[1]["accounts"].is_null());
         assert!(out[1]["installation"].is_null());
+    }
+
+    #[test]
+    fn cloud_machine_luau_tests_pass() {
+        let ui = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui");
+        let report = zgx_script::test_runner::run(&ui, Some("Cloud machine:"), |outcome| {
+            if let Some(failure) = &outcome.failure {
+                eprintln!("{}: {failure}", outcome.name);
+            }
+        })
+        .expect("luau tests load");
+        assert!(report.outcomes.len() >= 1, "no tests matched Cloud machine:");
+        assert_eq!(report.failed(), 0, "{report:?}");
     }
 }

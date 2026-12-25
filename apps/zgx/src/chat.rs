@@ -6112,7 +6112,7 @@ pub(crate) fn message(entry: &Json, model: Option<&str>) -> Option<Value> {
             };
             let (from, from_mark) = side("from", "fromHarness");
             let (to, to_mark) = side("to", "toHarness");
-            Some(Value::record([
+            let mut fields = vec![
                 ("id", Value::from(id)),
                 ("role", Value::from("switch")),
                 ("text", Value::from("")),
@@ -6120,7 +6120,39 @@ pub(crate) fn message(entry: &Json, model: Option<&str>) -> Option<Value> {
                 ("to", to),
                 ("from_mark", from_mark),
                 ("to_mark", to_mark),
-            ]))
+            ];
+            if let Some(kind) = part["switchKind"].as_str().filter(|k| !k.is_empty()) {
+                fields.push(("switch_kind", Value::from(kind)));
+            }
+            if part["handoff"].is_object() {
+                let h = &part["handoff"];
+                let str_field = |k: &str| {
+                    h[k].as_str()
+                        .filter(|s| !s.is_empty())
+                        .map_or(Value::Nil, Value::from)
+                };
+                let skipped: Vec<Value> = h["skippedFiles"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v.as_str().map(Value::from))
+                    .collect();
+                fields.push((
+                    "handoff",
+                    Value::record([
+                        ("from_device_id", Value::from(h["fromDeviceId"].as_str().unwrap_or_default())),
+                        ("to_device_id", Value::from(h["toDeviceId"].as_str().unwrap_or_default())),
+                        ("host_epoch", Value::from(h["hostEpoch"].as_u64().unwrap_or(0) as f64)),
+                        ("branch", str_field("branch")),
+                        ("cwd", str_field("cwd")),
+                        ("unpushed_commits", Value::from(h["unpushedCommits"].as_u64().unwrap_or(0) as f64)),
+                        ("changed_files", Value::from(h["changedFiles"].as_u64().unwrap_or(0) as f64)),
+                        ("skipped_files", Value::List(skipped.into())),
+                        ("native_session_transferred", Value::Bool(h["nativeSessionTransferred"].as_bool() == Some(true))),
+                    ]),
+                ));
+            }
+            Some(Value::record(fields))
         }
         _ => None,
     }
@@ -6592,7 +6624,12 @@ impl Tally {
                     "webFetch" => (CallKind::Fetch, None),
                     "todo" => (CallKind::Todo, None),
                     _ => match cloud_setup_step(p) {
-                        Some(step) => (CallKind::Cloud { woke: step == "wake" }, None),
+                        Some(step) => (
+                            CallKind::Cloud {
+                                woke: step == "wake" || step == "resume",
+                            },
+                            None,
+                        ),
                         None => (CallKind::Other, None),
                     },
                 };
@@ -6842,7 +6879,7 @@ fn tool_row(part: &Json, live: bool) -> Option<Value> {
                 "webSearch" => ("web", "Searched the web".into(), s("query")),
                 "todo" => ("todo", "Updated the plan".into(), None),
                 "unknown" if cloud_setup_step(part).is_some() => {
-                    let kind = if matches!(cloud_setup_step(part), Some("clone" | "branch")) { "git" } else { "cloud" };
+                    let kind = if matches!(cloud_setup_step(part), Some("clone" | "branch" | "handoff")) { "git" } else { "cloud" };
                     (kind, s("name").unwrap_or_default(), None)
                 }
                 "mcp" => {
@@ -9608,11 +9645,57 @@ mod tests {
         ] });
         let Value::List(started) = blocks(&started) else { panic!("no blocks") };
         assert_eq!(text_of(&started[0], "summary"), "Set up the Cloud machine · 1 failed");
+        let hooks = json!({ "id": "h.cloud-setup", "role": "assistant", "status": "done", "parts": [
+            step("h.cloud-resume", "Ran .agents/resume", "resume", Some(".agents/resume"), false),
+            step("h.cloud-handoff", "Applied workspace handoff", "handoff", None, false),
+        ] });
+        let Value::List(hooks) = blocks(&hooks) else { panic!("no blocks") };
+        assert_eq!(text_of(&hooks[0], "summary"), "Woke the Cloud machine");
+        let Some(Value::List(htools)) = hooks[0].field("tools") else { panic!("no tools") };
+        assert_eq!(text_of(&htools[0], "kind"), "cloud");
+        assert_eq!(text_of(&htools[1], "kind"), "git");
         let other = json!({ "id": "o", "role": "assistant", "status": "done", "parts": [
             { "kind": "tool", "id": "t", "call": { "kind": "unknown", "name": "Frobnicate", "input": { "x": 1 } }, "resolved": true, "isError": false },
         ] });
         let Value::List(other) = blocks(&other) else { panic!("no blocks") };
         assert_eq!(text_of(&other[0], "summary"), "Called 1 tool");
+    }
+
+    #[test]
+    fn a_machine_move_switch_serializes_kind_and_handoff_meta() {
+        let entry = json!({
+            "id": "sw-1",
+            "role": "system",
+            "parts": [{
+                "kind": "switch",
+                "id": "swp-1",
+                "from": "Cloud",
+                "to": "This Mac",
+                "switchKind": "machine",
+                "handoff": {
+                    "fromDeviceId": "cloud-1",
+                    "toDeviceId": "mac-1",
+                    "hostEpoch": 2,
+                    "branch": "feat/x",
+                    "cwd": "/Users/dev/repo",
+                    "unpushedCommits": 2,
+                    "changedFiles": 3,
+                    "skippedFiles": ["large.bin"],
+                    "nativeSessionTransferred": true,
+                },
+            }],
+        });
+        let row = built_entry(&entry, "doc", None, None).expect("row");
+        assert_eq!(text_of(&row, "role"), "switch");
+        assert_eq!(text_of(&row, "switch_kind"), "machine");
+        let h = row.field("handoff").expect("handoff");
+        assert_eq!(text_of(h, "from_device_id"), "cloud-1");
+        assert_eq!(text_of(h, "to_device_id"), "mac-1");
+        assert_eq!(h.field("host_epoch").and_then(Value::as_f64), Some(2.0));
+        assert_eq!(text_of(h, "branch"), "feat/x");
+        assert_eq!(h.field("unpushed_commits").and_then(Value::as_f64), Some(2.0));
+        assert_eq!(h.field("changed_files").and_then(Value::as_f64), Some(3.0));
+        assert_eq!(h.field("native_session_transferred"), Some(&Value::Bool(true)));
     }
 
     #[test]

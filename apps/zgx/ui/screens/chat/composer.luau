@@ -1188,6 +1188,69 @@ local function Composer(): Node
 			end,
 			reach = reach,
 			reach_default = cloud.reach,
+			cloud_actions = {
+				warm_label = machine.warm_label,
+				keep_awake_label = machine.keep_awake_label,
+				keep_awake_active = machine.keep_awake_active,
+				on_keep_awake = function()
+					machine.keep_awake(4)
+				end,
+				move_targets = function(): { ds.ComposerMoveTarget }
+					local s = open()
+					if not s then
+						return {}
+					end
+					local is_cloud = cloud.on_device((s :: any).device)
+					local stop_active = running:get()
+					local out: { ds.ComposerMoveTarget } = {}
+					local function label_with_stop(base: string): string
+						return if stop_active then `{base} ({ui.t("chat.cloud_machine.stop_turn_and_move"):get()})` else base
+					end
+					if is_cloud then
+						local here_id = sessions.now:get().here
+						if here_id then
+							table.insert(out, {
+								id = here_id,
+								label = label_with_stop(ui.t("chat.cloud_machine.continue_on_mac"):get()),
+								cloud = false,
+								stop_active = stop_active,
+							})
+						end
+						for _, d in sessions.computers(sessions.devices:get()) do
+							if d.id ~= here_id and d.online then
+								table.insert(out, {
+									id = d.id,
+									label = label_with_stop(ui.t("chat.cloud_machine.continue_on_device", { device = d.name }):get()),
+									cloud = false,
+									stop_active = stop_active,
+								})
+							end
+						end
+					elseif cloud.on() then
+						table.insert(out, {
+							id = "cloud",
+							label = label_with_stop(ui.t("chat.cloud_machine.continue_on_cloud"):get()),
+							cloud = true,
+							stop_active = stop_active,
+						})
+					end
+					return out
+				end,
+				moving_busy = function(): boolean
+					local mv = machine.moving()
+					return mv ~= nil and mv.busy == true
+				end,
+				on_move = function(target: string, stop_active: boolean?)
+					machine.move_chat(target, stop_active)
+				end,
+				setup_busy = function(): boolean
+					return machine.setup_busy:get()
+				end,
+				on_run_setup = machine.run_setup_again,
+				on_view_log = function(hook: string)
+					machine.open_hook_log(hook)
+				end,
+			},
 			cargo = shared.cargo,
 			on_remove_cargo = shared.remove_cargo,
 			cargo_chip = Carried.chip_spec,
@@ -1483,6 +1546,18 @@ local function Composer(): Node
 			end)
 		end
 	end)
+	local hook_log_open = ui.state("chat_hook_log_open", false)
+	ui.effect(function()
+		local want = machine.hook_log:get().open
+		if hook_log_open:peek() ~= want then
+			hook_log_open:set(want)
+		end
+	end)
+	ui.effect(function()
+		if not hook_log_open:get() and machine.hook_log:peek().open then
+			machine.close_hook_log()
+		end
+	end)
 	return ui.overlay {
 		ref = page,
 		opacity = function(): number
@@ -1552,6 +1627,48 @@ local function Composer(): Node
 		},
 		DropOverlay { shown = shared.carrying, id = "chat-drop" },
 		DropOverlay { shown = shared.carrying_session, id = "chat-drop-mention", label = ui.t("chat.composer.drop_to_mention") :: any },
+		ds.Dialog {
+			open = hook_log_open,
+			size = "lg",
+			title = function(): string
+				local h = machine.hook_log:get().hook
+				return ui.t(if h == "resume" then "chat.cloud_machine.hook_log_resume_title" else "chat.cloud_machine.hook_log_setup_title"):get()
+			end,
+			body = function(): string
+				local log = machine.hook_log:get()
+				if log.path and log.path ~= "" then
+					return log.path
+				end
+				return ""
+			end,
+			cancel = ui.t("chat.cloud_machine.hook_log_close"),
+			ui.column {
+				w_full = true,
+				max_h = 380,
+				p = "$space.3",
+				rounded = "$radius.md",
+				bg = "$pacific.secondary.bg",
+				overflow = "scroll",
+				ui.text {
+					function(): string
+						local log = machine.hook_log:get()
+						if log.loading then
+							return ui.t("chat.cloud_machine.hook_log_loading"):get()
+						elseif log.error then
+							return ui.t("chat.cloud_machine.hook_log_failed"):get() .. `: {log.error}`
+						elseif not log.exists or log.content == "" then
+							return ui.t("chat.cloud_machine.hook_log_empty"):get()
+						end
+						return log.content
+					end,
+					literal = true,
+					wrap = true,
+					selectable = true,
+					text_size = "$font.size.xs",
+					color = "$text.primary",
+				},
+			},
+		},
 	}
 end
 

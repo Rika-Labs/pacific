@@ -19,6 +19,9 @@ pub(crate) struct MachineWait {
 pub(crate) struct CloudStages {
     updating: HashSet<String>,
     slow: HashSet<String>,
+    setup: HashSet<String>,
+    resume: HashSet<String>,
+    handoff: HashSet<String>,
     restored: HashMap<String, i64>,
     dismissed: HashMap<String, i64>,
     waited: HashMap<String, i64>,
@@ -33,6 +36,18 @@ impl CloudStages {
 
     pub(crate) fn slow(&self, device_id: &str) -> bool {
         self.slow.contains(device_id)
+    }
+
+    pub(crate) fn setup(&self, device_id: &str) -> bool {
+        self.setup.contains(device_id)
+    }
+
+    pub(crate) fn resume(&self, device_id: &str) -> bool {
+        self.resume.contains(device_id)
+    }
+
+    pub(crate) fn handoff(&self, device_id: &str) -> bool {
+        self.handoff.contains(device_id)
     }
 
     pub(crate) fn restored(&self, device_id: &str, now: i64) -> Option<i64> {
@@ -69,10 +84,18 @@ impl CloudStages {
         if waits.is_empty() {
             self.updating.clear();
             self.slow.clear();
+            self.setup.clear();
+            self.resume.clear();
+            self.handoff.clear();
         }
         let mut watching = false;
         for wait in waits {
-            let held = wait.booting || self.updating(&wait.device_id) || self.slow(&wait.device_id);
+            let held = wait.booting
+                || self.updating(&wait.device_id)
+                || self.slow(&wait.device_id)
+                || self.setup(&wait.device_id)
+                || self.resume(&wait.device_id)
+                || self.handoff(&wait.device_id);
             let waited = self
                 .waited
                 .entry(wait.chat_id.clone())
@@ -111,14 +134,40 @@ impl CloudStages {
             .filter(|s| s.stage.as_deref() == Some(pacific_proto::CLOUD_STAGE_SLOW))
             .map(|s| s.device_id.clone())
             .collect();
+        let setup: HashSet<String> = sessions
+            .sessions
+            .iter()
+            .filter(|s| s.stage.as_deref() == Some(pacific_proto::CLOUD_STAGE_SETUP))
+            .map(|s| s.device_id.clone())
+            .collect();
+        let resume: HashSet<String> = sessions
+            .sessions
+            .iter()
+            .filter(|s| s.stage.as_deref() == Some(pacific_proto::CLOUD_STAGE_RESUME))
+            .map(|s| s.device_id.clone())
+            .collect();
+        let handoff: HashSet<String> = sessions
+            .sessions
+            .iter()
+            .filter(|s| s.stage.as_deref() == Some(pacific_proto::CLOUD_STAGE_HANDOFF))
+            .map(|s| s.device_id.clone())
+            .collect();
         let restored: HashMap<String, i64> = sessions
             .sessions
             .iter()
             .filter_map(|s| Some((s.device_id.clone(), s.store_recovered_at? as i64)))
             .collect();
-        let changed = updating != self.updating || slow != self.slow || restored != self.restored;
+        let changed = updating != self.updating
+            || slow != self.slow
+            || setup != self.setup
+            || resume != self.resume
+            || handoff != self.handoff
+            || restored != self.restored;
         self.updating = updating;
         self.slow = slow;
+        self.setup = setup;
+        self.resume = resume;
+        self.handoff = handoff;
         self.restored = restored;
         changed
     }
@@ -276,6 +325,23 @@ mod tests {
         assert!(!stages.wants_read(&[wait(true)], 10_000), "still reading");
         assert!(!stages.read_done(None));
         assert!(stages.wants_read(&[wait(true)], 10_000));
+    }
+
+    #[test]
+    fn setup_resume_and_handoff_stages_are_tracked_and_cleared() {
+        let mut stages = CloudStages::default();
+        assert!(poll(&mut stages, &[wait(false)], 1_000, Some(pacific_proto::CLOUD_STAGE_SETUP)));
+        assert!(stages.setup("cloud-s1"));
+        assert!(!stages.resume("cloud-s1"));
+        assert!(!stages.handoff("cloud-s1"));
+        assert!(poll(&mut stages, &[wait(false)], 90_000, Some(pacific_proto::CLOUD_STAGE_RESUME)));
+        assert!(!stages.setup("cloud-s1"));
+        assert!(stages.resume("cloud-s1"));
+        assert!(poll(&mut stages, &[wait(false)], 180_000, Some(pacific_proto::CLOUD_STAGE_HANDOFF)));
+        assert!(!stages.resume("cloud-s1"));
+        assert!(stages.handoff("cloud-s1"));
+        assert!(!stages.wants_read(&[], 190_000));
+        assert!(!stages.handoff("cloud-s1"));
     }
 
     #[test]

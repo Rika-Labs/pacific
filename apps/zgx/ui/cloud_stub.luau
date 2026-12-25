@@ -217,6 +217,49 @@ c.branches = function(repo: string, default: string?): any
 		{ name = "release/3.0", current = false },
 	}
 end
+c.ask_move_chat = function(args: any): any
+	log(`cloud.move_chat:{args.chat}:{args.target}:{tostring(args.stop_active_turn == true)}`)
+	return answer {
+		chat_id = args.chat,
+		from_device_id = "cloud-s2",
+		to_device_id = args.target,
+		host_epoch = 2,
+		branch = "feat/x",
+		unpushed_commits = 2,
+		changed_files = 3,
+		skipped_files = {},
+		created_worktree = false,
+		native_session_transferred = false,
+	}
+end
+c.ask_keep_awake = function(chat: string, hours: number): any
+	log(`cloud.keep_awake:{chat}:{hours}`)
+	local s = table.clone(session_now:peek() or {})
+	s.keep_awake_until = os.time() + hours * 3600
+	session_now:set(s)
+	return answer(s)
+end
+c.ask_run_setup_again = function(chat: string): any
+	log(`cloud.run_setup_again:{chat}`)
+	return answer { status = "ok", exit_code = 0, log_path = "~/.pacific/logs/setup.log" }
+end
+c.ask_read_hook_log = function(chat: string, hook: string): any
+	log(`cloud.read_hook_log:{chat}:{hook}`)
+	return answer { hook = hook, path = `~/.pacific/logs/{hook}.log`, content = `[{hook}] ok\n`, exists = true }
+end
+c.ask_snapshots = function(): any
+	log("cloud.snapshots")
+	return answer {
+		available = true,
+		snapshots = {
+			{ repo = "acme/atlas", base_branch = "main", snapshot_name = "pproj-1", baked_sha = "abcdef123456", status = "ready", built_at = os.time() - 600 },
+		},
+	}
+end
+c.ask_rebuild_snapshot = function(args: any): any
+	log(`cloud.rebuild_snapshot:{args.repo}:{args.base_branch}`)
+	return answer { repo = args.repo, base_branch = args.base_branch, snapshot_name = "pproj-1", status = "building" }
+end
 
 local plans: { billing.Plan } = {
 	{ id = "base", name = "Base", price_cents = 2000, monthly_credits = 45000 },

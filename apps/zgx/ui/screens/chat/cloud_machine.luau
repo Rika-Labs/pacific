@@ -9,7 +9,7 @@ local function say(key: string, english: string, args: { [string]: any }?): stri
 	return ui.t(`chat.cloud_machine.{key}`, args):get()
 end
 
-export type Notice = { text: string, tone: string?, spinner: boolean?, action: string?, quiet: boolean?, boot: boolean? }
+export type Notice = { text: string, tone: string?, spinner: boolean?, action: string?, quiet: boolean?, boot: boolean?, warm: boolean? }
 
 M.LONG_WAIT = 3600
 
@@ -56,19 +56,145 @@ local function stage_words(stage: string?): string?
 	if not stage then
 		return nil
 	end
-	if stage == "start" or stage == "wake" or stage == "clone" or stage == "branch" then
+	if stage == "start" or stage == "wake" or stage == "clone" or stage == "branch" or stage == "setup" or stage == "resume" or stage == "handoff" then
 		if stage == "clone" then
 			return say("stage_clone", "cloning the repository")
 		elseif stage == "branch" then
 			return say("stage_branch", "checking out the branch")
+		elseif stage == "setup" then
+			return say("stage_setup", "running .agents/setup")
+		elseif stage == "resume" then
+			return say("stage_resume", "running .agents/resume")
+		elseif stage == "handoff" then
+			return say("stage_handoff", "moving workspace")
 		end
 		return say("stage_start", "starting up")
 	end
 	return if string.find(stage, " ", 1, true) then stage else nil
 end
 
-function M.line(s: any, opts: { intent: boolean? }?): Notice?
+function M.is_warm(s: any?, now: number?): boolean
+	if not s or type(s.warm_until) ~= "number" or now == nil then
+		return false
+	end
+	return s.warm_until > now
+end
+
+function M.warm_label(s: any?, now: number?): string?
+	if not M.is_warm(s, now) then
+		return nil
+	end
+	return say("warm_indicator", "Warm · instant resume")
+end
+
+function M.keep_awake_remaining(s: any?, now: number?): number?
+	if not s or type(s.keep_awake_until) ~= "number" or now == nil then
+		return nil
+	end
+	local left = s.keep_awake_until - now
+	return if left > 0 then left else nil
+end
+
+function M.format_countdown(secs: number): string
+	local total = math.max(0, math.floor(secs))
+	local h = total // 3600
+	local m = (total % 3600) // 60
+	if h > 0 and m > 0 then
+		return `{h}h {m}m`
+	elseif h > 0 then
+		return `{h}h`
+	end
+	return `{math.max(1, m)}m`
+end
+
+function M.keep_awake_label(s: any?, now: number?): string
+	local left = M.keep_awake_remaining(s, now)
+	if left then
+		local time = M.format_countdown(left)
+		return say("keep_awake_active", `Awake · {time} left`, { time = time })
+	end
+	return say("keep_awake", "Keep awake 4h")
+end
+
+function M.health_warning(health_code: string?): { title: string, body: string, tone: string }?
+	if health_code == "host_disk_full" then
+		return {
+			title = say("health_disk_full_title", "Host disk is full"),
+			body = say("health_disk_full_body", "The Cloud host running this machine is low on disk space. Try waking again in a moment."),
+			tone = "danger",
+		}
+	elseif health_code == "agent_silent" then
+		return {
+			title = say("health_agent_silent_title", "Cloud agent isn't responding"),
+			body = say("health_agent_silent_body", "The machine stopped reporting in. Waking or retrying may restore it."),
+			tone = "warning",
+		}
+	elseif health_code == "tunnel_blocked" then
+		return {
+			title = say("health_tunnel_blocked_title", "Cloud connection blocked"),
+			body = say("health_tunnel_blocked_body", "The tunnel to this Cloud machine is temporarily blocked. Try again shortly."),
+			tone = "warning",
+		}
+	end
+	return nil
+end
+
+function M.snapshot_badge(snap: any?): string?
+	if not snap then
+		return nil
+	end
+	if snap.status == "ready" then
+		return if (ui :: any) == nil then "Snapshot ready" else ui.t("chat.where.snapshot.ready"):get()
+	elseif snap.status == "building" then
+		return if (ui :: any) == nil then "Building snapshot…" else ui.t("chat.where.snapshot.building"):get()
+	end
+	return nil
+end
+
+function M.move_divider_text(m: any): (string, string?)
+	local dest = if m.to and m.to ~= "" then m.to else "device"
+	local parts: { string } = {
+		if (ui :: any) == nil then `Moved to {dest}` else ui.t("ds.transcript.moved_to", { to = dest }):get(),
+	}
+	local h = m.handoff
+	local skipped_line: string? = nil
+	if h then
+		if h.branch and h.branch ~= "" then
+			table.insert(parts, if (ui :: any) == nil then `branch {h.branch}` else ui.t("ds.transcript.moved_branch", { branch = h.branch }):get())
+		end
+		if type(h.unpushed_commits) == "number" and h.unpushed_commits > 0 then
+			local n = h.unpushed_commits
+			table.insert(
+				parts,
+				if (ui :: any) == nil
+					then (if n == 1 then "1 unpushed commit" else `{n} unpushed commits`)
+					else ui.t("ds.transcript.moved_commits", { n = n }):get()
+			)
+		end
+		if type(h.changed_files) == "number" and h.changed_files > 0 then
+			local n = h.changed_files
+			table.insert(
+				parts,
+				if (ui :: any) == nil
+					then (if n == 1 then "1 modified file" else `{n} modified files`)
+					else ui.t("ds.transcript.moved_files", { n = n }):get()
+			)
+		end
+		if type(h.skipped_files) == "table" and #h.skipped_files > 0 then
+			local n = #h.skipped_files
+			local list = table.concat(h.skipped_files, ", ")
+			local label = if (ui :: any) == nil
+				then (if n == 1 then "1 file skipped (>5 MiB)" else `{n} files skipped (>5 MiB)`)
+				else ui.t("ds.transcript.moved_skipped", { n = n }):get()
+			skipped_line = `{label}: {list}`
+		end
+	end
+	return table.concat(parts, " · "), skipped_line
+end
+
+function M.line(s: any, opts: { intent: boolean?, now: number? }?): Notice?
 	local intent = opts ~= nil and opts.intent == true
+	local now = opts and opts.now
 	local state = s.state
 	if state == "data_expired" or state == "error" or (s.wake_blocked and s.wake_blocked.reason == "disk_too_small") then
 		return nil
@@ -77,8 +203,18 @@ function M.line(s: any, opts: { intent: boolean? }?): Notice?
 		return { text = say("updating", "Updating its Cloud machine…"), spinner = true, boot = true }
 	elseif s.stage == "slow" and (state == "ready" or state == "starting" or state == "provisioning") then
 		return { text = say("slow", "Waking its Cloud machine is taking longer than usual…"), spinner = true, boot = true }
+	elseif s.stage == "setup" and (state == "ready" or state == "starting" or state == "provisioning") then
+		return { text = say("running_setup_stage", "Running .agents/setup…"), spinner = true, boot = true }
+	elseif s.stage == "resume" and (state == "ready" or state == "starting" or state == "provisioning") then
+		return { text = say("running_resume_stage", "Running .agents/resume…"), spinner = true, boot = true }
+	elseif s.stage == "handoff" and (state == "ready" or state == "starting" or state == "provisioning") then
+		return { text = say("moving_workspace_stage", "Moving workspace…"), spinner = true, boot = true }
 	elseif state == "sleeping" then
-		return { text = say("asleep", "Cloud machine asleep — it wakes when you send"), action = say("wake", "Wake"), quiet = not intent }
+		local warm = M.is_warm(s, now)
+		local text = if warm
+			then `{say("warm_indicator", "Warm · instant resume")} — {say("asleep", "Cloud machine asleep — it wakes when you send")}`
+			else say("asleep", "Cloud machine asleep — it wakes when you send")
+		return { text = text, action = say("wake", "Wake"), quiet = not intent, warm = warm or nil }
 	elseif state == "provisioning" or state == "starting" then
 		local stage = stage_words(s.stage)
 		if stage then
@@ -95,6 +231,8 @@ function M.line(s: any, opts: { intent: boolean? }?): Notice?
 		return { text = say("stopping", "Its Cloud machine is going to sleep…"), spinner = true }
 	elseif state == "deleting" then
 		return { text = say("deleting", "Deleting its Cloud machine…"), spinner = true }
+	elseif state == "ready" and s.disk_hydrating then
+		return { text = say("disk_hydrating", "Hydrating disk in the background…"), spinner = true, quiet = true }
 	end
 	return nil
 end
@@ -329,6 +467,20 @@ function M.alert(s: any, opts: { now: number, failure: string?, dismissed: ((kin
 			action_label = say("retry", "Try again"),
 		}
 	end
+	local health = M.health_warning(s.health_code)
+	if health and not put_away("health", s.health_code) then
+		return {
+			kind = "health",
+			level = s.health_code,
+			tone = health.tone,
+			title = health.title,
+			summary = health.body,
+			body = health.body,
+			action = "retry",
+			action_label = say("retry", "Try again"),
+			dismissable = true,
+		}
+	end
 	local queued = opts.queued_old
 	local wakes = s.state == "sleeping" or s.state == "stopping" or s.state == "starting" or s.state == "provisioning"
 	if queued and queued.count > 0 and wakes then
@@ -560,7 +712,7 @@ end
 
 function M.dismissed(map: { [string]: { [string]: string } }, chat: string, kind: string, level: string): boolean
 	local put = map[chat] and map[chat][kind]
-	if kind == "restored" then
+	if kind == "restored" or kind == "health" then
 		return put == level
 	end
 	return put ~= nil and M.rank(level) <= M.rank(put)

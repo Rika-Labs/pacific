@@ -1551,3 +1551,84 @@ test("with nothing sent, a machine waking still says so in the deck", function()
 	expect(showing(app, in_deck('~"Waking its Cloud machine…"'))).to_be(true)
 	expect(app:has(step_row("Waking its Cloud machine…"))).to_be(false)
 end)
+
+test("v2 stages setup, resume, and handoff read cleanly", function()
+	expect((logic.line(session({ state = "ready", stage = "setup" })) :: any).text).to_be("Running .agents/setup…")
+	expect((logic.line(session({ state = "ready", stage = "resume" })) :: any).text).to_be("Running .agents/resume…")
+	expect((logic.line(session({ state = "ready", stage = "handoff" })) :: any).text).to_be("Moving workspace…")
+	expect((logic.line(session({ state = "starting", stage = "setup" })) :: any).spinner).to_be(true)
+	expect((logic.line(session({ state = "ready", disk_hydrating = true })) :: any).text).to_be("Hydrating disk in the background…")
+end)
+
+test("warm indicator shows while warm_until is in the future", function()
+	local warm_s = session({ state = "sleeping", warm_until = NOW + 300 })
+	expect(logic.is_warm(warm_s, NOW)).to_be(true)
+	expect(logic.warm_label(warm_s, NOW)).to_be("Warm · instant resume")
+	local line = logic.line(warm_s, { now = NOW }) :: any
+	expect(line.warm).to_be(true)
+	expect(line.text).to_contain("Warm · instant resume")
+	local cold_s = session({ state = "sleeping", warm_until = NOW - 1 })
+	expect(logic.is_warm(cold_s, NOW)).to_be(false)
+	expect(logic.warm_label(cold_s, NOW)).to_be(nil)
+end)
+
+test("keep awake 4h shows countdown when active", function()
+	expect(logic.keep_awake_label(session({ state = "ready" }), NOW)).to_be("Keep awake 4h")
+	local awake = session({ state = "ready", keep_awake_until = NOW + 3 * 3600 + 42 * 60 })
+	expect(logic.keep_awake_label(awake, NOW)).to_be("Awake · 3h 42m left")
+	expect(logic.keep_awake_label(session({ state = "ready", keep_awake_until = NOW - 10 }), NOW)).to_be("Keep awake 4h")
+	expect(logic.format_countdown(3600)).to_be("1h")
+	expect(logic.format_countdown(30)).to_be("1m")
+end)
+
+test("health codes raise clear warnings and snapshot badges read cleanly", function()
+	local disk_full = alert_of(session({ state = "ready", health_code = "host_disk_full" })) :: any
+	expect(disk_full.kind).to_be("health")
+	expect(disk_full.tone).to_be("danger")
+	expect(disk_full.title).to_be("Host disk is full")
+	local silent = alert_of(session({ state = "ready", health_code = "agent_silent" })) :: any
+	expect(silent.title).to_be("Cloud agent isn't responding")
+	local blocked = alert_of(session({ state = "ready", health_code = "tunnel_blocked" })) :: any
+	expect(blocked.title).to_be("Cloud connection blocked")
+	expect(logic.snapshot_badge({ status = "ready" })).to_be("Snapshot ready")
+	expect(logic.snapshot_badge({ status = "building" })).to_be("Building snapshot…")
+	expect(logic.snapshot_badge({ status = "failed" })).to_be(nil)
+	expect(logic.snapshot_badge(nil)).to_be(nil)
+end)
+
+test("machine move divider text formats branch, commits, modified files, and skipped files", function()
+	local summary, skipped = logic.move_divider_text({
+		to = "This Mac",
+		switch_kind = "machine",
+		handoff = {
+			from_device_id = "cloud-1",
+			to_device_id = "mac-1",
+			host_epoch = 2,
+			branch = "feat/x",
+			unpushed_commits = 2,
+			changed_files = 3,
+			skipped_files = { "big.bin" },
+		},
+	})
+	expect(summary).to_be("Moved to This Mac · branch feat/x · 2 unpushed commits · 3 modified files")
+	expect(skipped).to_be("1 file skipped (>5 MiB): big.bin")
+	local minimal, no_skip = logic.move_divider_text({ to = "Cloud", switch_kind = "machine" })
+	expect(minimal).to_be("Moved to Cloud")
+	expect(no_skip).to_be(nil)
+end)
+
+test("cloud menu exposes keep awake 4h, 1-click continue on mac, setup rerun, and hook logs", function()
+	local app = on_cloud("ready")
+	app:click('#chat-composer >> role:button ~"Branch"')
+	app:wait("#never-shown", { timeout_ms = 200 })
+	app:frames(15)
+	expect(app:has('role:menuitem "Keep awake 4h"')).to_be(true)
+	expect(app:has('role:menuitem ~"Continue on This Mac"')).to_be(true)
+	expect(app:has('role:menuitem "Run .agents/setup again"')).to_be(true)
+	expect(app:has('role:menuitem "View setup log"')).to_be(true)
+	expect(app:has('role:menuitem "View resume log"')).to_be(true)
+	app:click('role:menuitem "Keep awake 4h"')
+	app:frames(20)
+	expect(asked(app, "cloud.keep_awake:s2:4")).to_be(true)
+	expect(app:error()).to_be(nil)
+end)

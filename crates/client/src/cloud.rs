@@ -2,8 +2,9 @@ use chrono::Utc;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use pacific_proto::{
-    BillingLink, BillingStatus, Chat, CloudSession, CloudSessions, CloudState, CloudStatus,
-    GithubConnectProgress, GithubDeviceFlow, GithubRepo, VaultAccount, VaultProvider, VaultStatus,
+    BillingLink, BillingStatus, Chat, CloudSession, CloudSessions, CloudSnapshotInfo,
+    CloudSnapshots, CloudState, CloudStatus, GithubConnectProgress, GithubDeviceFlow, GithubRepo,
+    MoveChatHostParams, MoveChatHostResult, VaultAccount, VaultProvider, VaultStatus,
 };
 
 use crate::Client;
@@ -150,6 +151,91 @@ impl Client {
             &[],
             None,
             "Delete the Cloud agent",
+        )
+        .await
+        .map_err(Failure::into_error)
+    }
+
+    pub async fn move_chat_host(&self, params: &MoveChatHostParams) -> Result<MoveChatHostResult> {
+        if self.inner.is_demo() {
+            return Err(ClientError::Unsupported(
+                "Moving chats between machines isn't available in the demo.".into(),
+            ));
+        }
+        let chat = self
+            .inner
+            .workspace
+            .chat(&params.chat_id)
+            .ok_or_else(|| ClientError::NotFound(params.chat_id.clone()))?;
+        let payload = serde_json::to_value(params)
+            .map_err(|e| ClientError::Internal(format!("serialize MoveChatHostParams: {e}")))?;
+        let reply = self
+            .inner
+            .host_rpc(&chat.device_id, pacific_rpc::methods::MOVE_CHAT_HOST, payload)
+            .await?;
+        serde_json::from_value(reply).map_err(|e| {
+            ClientError::HostError(format!("Move chat: unexpected reply ({e})"))
+        })
+    }
+
+    pub async fn keep_awake(&self, chat_id: &str, hours: f64) -> Result<CloudSession> {
+        if self.inner.is_demo() {
+            return Err(ClientError::Unsupported(
+                "No Cloud machines in the demo.".into(),
+            ));
+        }
+        self.cloud_call::<CloudSession>(
+            reqwest::Method::POST,
+            &["cloud", "sessions", chat_id, "keep-awake"],
+            &[],
+            Some(serde_json::json!({ "hours": hours })),
+            "Keep the Cloud machine awake",
+        )
+        .await
+        .map_err(Failure::into_error)
+    }
+
+    pub async fn cloud_snapshots(&self) -> Result<CloudSnapshots> {
+        if self.inner.is_demo() {
+            return Ok(CloudSnapshots {
+                snapshots: Vec::new(),
+                available: true,
+            });
+        }
+        match self
+            .cloud_call::<CloudSnapshots>(
+                reqwest::Method::GET,
+                &["cloud", "snapshots"],
+                &[],
+                None,
+                "Project snapshots",
+            )
+            .await
+        {
+            Ok(snaps) => Ok(CloudSnapshots {
+                available: true,
+                ..snaps
+            }),
+            Err(Failure::Missing(_)) => Ok(CloudSnapshots::default()),
+            Err(Failure::Error(error)) => Err(error),
+        }
+    }
+
+    pub async fn rebuild_snapshot(&self, repo: &str, branch: &str) -> Result<CloudSnapshotInfo> {
+        if self.inner.is_demo() {
+            return Err(ClientError::Unsupported(
+                "Project snapshots aren't available in the demo.".into(),
+            ));
+        }
+        self.cloud_call::<CloudSnapshotInfo>(
+            reqwest::Method::POST,
+            &["cloud", "snapshots", "rebuild"],
+            &[],
+            Some(serde_json::json!({
+                "repo": { "fullName": repo },
+                "branch": branch,
+            })),
+            "Rebuild project snapshot",
         )
         .await
         .map_err(Failure::into_error)
