@@ -392,7 +392,8 @@ export class RegistryRoom implements DurableObject {
     for (const key of [runnerReachKey(device), runnerEpochKey(device), runnerSentKey(device)]) {
       this.sql.exec("DELETE FROM meta WHERE key = ?", key);
     }
-    this.sql.exec("DELETE FROM meta WHERE key LIKE ?", `runnerMoved:${device}:%`);
+    const movedPrefix = `runnerMoved:${device}:`;
+    this.sql.exec("DELETE FROM meta WHERE key >= ? AND key < ?", movedPrefix, `${movedPrefix}\uffff`);
     this.sql.exec("DELETE FROM runner_rooms WHERE device = ?", device);
   }
 

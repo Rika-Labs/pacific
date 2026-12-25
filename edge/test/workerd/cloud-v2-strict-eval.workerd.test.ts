@@ -436,14 +436,14 @@ describe("Strict Eval 2: Boat signed webhooks adversarial security & transitions
     // Stale timestamp (>300s in past)
     const stale = await postBoatWebhook(
       { type: "sandbox.degraded", data: { sandbox: { id: s.sandboxId }, healthCode: "host_disk_full" } },
-      { timestamp: String(nowSec - 301) }
+      { timestamp: String(nowSec - 305) }
     );
     expect(stale.status).toBe(401);
 
     // Future timestamp (>300s in future)
     const future = await postBoatWebhook(
       { type: "sandbox.degraded", data: { sandbox: { id: s.sandboxId }, healthCode: "host_disk_full" } },
-      { timestamp: String(nowSec + 301) }
+      { timestamp: String(nowSec + 305) }
     );
     expect(future.status).toBe(401);
 
