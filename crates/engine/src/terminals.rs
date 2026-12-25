@@ -403,10 +403,23 @@ impl Terminals {
             let pair = pty
                 .openpty(clamp_size(cols, rows))
                 .map_err(|e| EngineError::Other(format!("could not open a pty: {e}")))?;
-            let mut cmd = CommandBuilder::new(&shell);
-            if !cfg!(windows) {
-                cmd.arg("-l");
-            }
+            let use_tmux = command.is_none() && should_use_cloud_tmux();
+            let mut cmd = if use_tmux {
+                let mut c = CommandBuilder::new("tmux");
+                let short_id: String = id
+                    .chars()
+                    .filter(char::is_ascii_alphanumeric)
+                    .take(12)
+                    .collect();
+                c.args(["new-session", "-A", "-s", &format!("pacific-{short_id}")]);
+                c
+            } else {
+                let mut c = CommandBuilder::new(&shell);
+                if !cfg!(windows) {
+                    c.arg("-l");
+                }
+                c
+            };
             cmd.cwd(cwd);
             cmd.env("TERM", "xterm-256color");
             cmd.env("COLORTERM", "truecolor");
@@ -650,6 +663,38 @@ impl Terminals {
         Ok(TerminalStatus { busy, exited: false })
     }
 
+    pub fn read_screen(
+        &self,
+        terminal_id_or_chat_id: &str,
+        max_lines: usize,
+    ) -> Result<serde_json::Value, EngineError> {
+        let (terminal_id, session) = {
+            let sessions = lock(&self.inner.sessions);
+            if let Some(session) = sessions.get(terminal_id_or_chat_id) {
+                (terminal_id_or_chat_id.to_owned(), session.clone())
+            } else {
+                sessions
+                    .iter()
+                    .filter(|(_, s)| {
+                        lock(s).chat_id.as_deref() == Some(terminal_id_or_chat_id)
+                    })
+                    .max_by_key(|(_, s)| lock(s).last_active_at)
+                    .map(|(id, s)| (id.clone(), s.clone()))
+                    .ok_or_else(|| EngineError::Other("Terminal not found".into()))?
+            }
+        };
+        let live = lock(&session);
+        let lines = live.replies.read_screen(max_lines);
+        let text = lines.join("\n");
+        Ok(serde_json::json!({
+            "terminalId": terminal_id,
+            "chatId": live.chat_id,
+            "exited": live.exited,
+            "lines": lines,
+            "text": text,
+        }))
+    }
+
     pub fn close(&self, terminal_id: &str) -> Result<(), EngineError> {
         let session = lock(&self.inner.sessions)
             .remove(terminal_id)
@@ -675,6 +720,16 @@ impl Terminals {
             dispose(&session, true);
         }
     }
+}
+
+fn should_use_cloud_tmux() -> bool {
+    if !crate::runner::is_cloud_platform() {
+        return false;
+    }
+    let Some(path) = std::env::var_os("PATH") else {
+        return false;
+    };
+    std::env::split_paths(&path).any(|dir| dir.join("tmux").is_file())
 }
 
 fn dispose(session: &Arc<Mutex<LiveTerminal>>, kill: bool) -> bool {

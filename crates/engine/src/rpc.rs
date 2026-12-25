@@ -1,5 +1,6 @@
 mod agent_gate;
 mod device_stats;
+pub(crate) mod handoff_rpc;
 mod remote_plugins;
 mod voice_chat;
 mod voice_remote;
@@ -728,6 +729,8 @@ enum MutateParams {
         cloud: bool,
         #[serde(default)]
         cloud_reach: Option<pacific_proto::CloudReach>,
+        #[serde(default)]
+        placement: Option<pacific_proto::CloudDelegatePlacement>,
     },
     #[serde(rename_all = "camelCase")]
     CreateSpace {
@@ -1235,7 +1238,8 @@ impl EngineRpc {
         RpcReply::value(&refs)
     }
 
-    async fn cloud_chat_host(
+    #[allow(clippy::too_many_arguments)]
+    async fn cloud_chat_host_with_placement(
         &self,
         chat_id: &str,
         space_id: Option<&str>,
@@ -1246,6 +1250,7 @@ impl EngineRpc {
         cloud: bool,
         reach: Option<pacific_proto::CloudReach>,
         config: Option<&ChatConfig>,
+        placement: Option<pacific_proto::CloudDelegatePlacement>,
     ) -> Result<Option<CloudHost>, RpcError> {
         let failed = |e: crate::EngineError| RpcError::Failed(e.to_string());
         let on_cloud = |device_id: &str| device_id.starts_with(pacific_proto::CLOUD_DEVICE_PREFIX);
@@ -1291,7 +1296,14 @@ impl EngineRpc {
             }
             let started = self
                 .cloud()
-                .create_child_session(chat_id, parent, branch, config, child_kind)
+                .create_child_session_with_placement(
+                    chat_id,
+                    parent,
+                    branch,
+                    config,
+                    child_kind,
+                    placement,
+                )
                 .await
                 .map_err(|e| RpcError::Failed(format!("Couldn't start a Cloud session: {e}")))?;
             self.await_chat_row(chat_id).await?;
@@ -1324,7 +1336,7 @@ impl EngineRpc {
                 ))
             })?;
         let session = cloud_client
-            .create_session(chat_id, space_id, &repo, branch, reach)
+            .create_session_with_placement(chat_id, space_id, &repo, branch, reach, placement)
             .await
             .map_err(|e| RpcError::Failed(format!("Couldn't start a Cloud session: {e}")))?;
         Ok(Some(CloudHost {
@@ -2050,6 +2062,7 @@ impl EngineRpc {
                 child_kind,
                 cloud: _,
                 cloud_reach: _,
+                placement: _,
             } => {
                 tracing::debug!(target: "first_word", chat = %chat_id, "create chat");
                 let parent_chat_id = parent_chat_id
@@ -2570,6 +2583,10 @@ fn forwardable(method: &str) -> bool {
             | methods::CLONE_REPO
             | methods::CLOUD_RUN_SETUP_AGAIN
             | methods::CLOUD_READ_HOOK_LOG
+            | methods::CLOUD_HOST_PREVIEW_PORT
+            | methods::PREPARE_HANDOFF_BUNDLE
+            | methods::APPLY_HANDOFF_BUNDLE
+            | methods::ABORT_HANDOFF_QUIESCE
             | methods::LIST_GITHUB_REPOS
             | methods::CREATE_REPO
             | methods::LIST_BRANCHES
@@ -2627,6 +2644,7 @@ fn forwardable(method: &str) -> bool {
             | methods::RESIZE_TERMINAL
             | methods::CLOSE_TERMINAL
             | methods::TERMINAL_STATUS
+            | methods::READ_TERMINAL_SCREEN
             | methods::RUN_COMMAND
             | methods::READ_COMMAND_OUTPUT
             | methods::STOP_COMMAND
@@ -3535,6 +3553,21 @@ impl RpcService for EngineRpc {
                 let result =
                     crate::cloud_hooks::read_hook_log(self.repos.data_dir(), hook, max_bytes);
                 RpcReply::value(&result)
+            }
+            methods::PREPARE_HANDOFF_BUNDLE => {
+                Box::pin(self.prepare_handoff_bundle(params)).await
+            }
+            methods::APPLY_HANDOFF_BUNDLE => {
+                Box::pin(self.apply_handoff_bundle(params)).await
+            }
+            methods::ABORT_HANDOFF_QUIESCE => {
+                Box::pin(self.abort_handoff_quiesce(params)).await
+            }
+            methods::MOVE_CHAT_HOST => {
+                Box::pin(self.move_chat_host(params)).await
+            }
+            methods::CLOUD_HOST_PREVIEW_PORT => {
+                Box::pin(self.host_preview_port(params)).await
             }
             methods::ENGINE_READY => RpcReply::value(&serde_json::json!({ "ready": true })),
             methods::LIST_HARNESSES => {
@@ -4581,8 +4614,9 @@ impl RpcService for EngineRpc {
                     child_kind,
                     cloud,
                     cloud_reach,
+                    placement,
                 } = &p
-                    && let Some(host) = Box::pin(self.cloud_chat_host(
+                    && let Some(host) = Box::pin(self.cloud_chat_host_with_placement(
                         chat_id,
                         space_id.as_deref(),
                         device_id.as_deref(),
@@ -4592,6 +4626,7 @@ impl RpcService for EngineRpc {
                         *cloud,
                         cloud_reach.filter(|_| pacific_rpc::caller().is_local()),
                         config.as_ref(),
+                        *placement,
                     ))
                     .await?
                 {
@@ -5872,6 +5907,25 @@ impl RpcService for EngineRpc {
                     .status(&p.terminal_id)
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
                 RpcReply::value(&status)
+            }
+            methods::READ_TERMINAL_SCREEN => {
+                let id = params
+                    .get("terminalId")
+                    .or_else(|| params.get("chatId"))
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| {
+                        RpcError::BadParams("Expected terminalId or chatId".into())
+                    })?;
+                let lines = params
+                    .get("lines")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(120) as usize;
+                let screen = self
+                    .terminals
+                    .read_screen(id, lines)
+                    .map_err(|e| RpcError::Failed(e.to_string()))?;
+                RpcReply::value(&screen)
             }
             methods::LIST_AGENT_ACCOUNTS => {
                 let p: ListAgentAccountsParams = parse_params(params)?;

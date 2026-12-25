@@ -1,4 +1,5 @@
 pub mod catalog;
+pub mod cloud_host;
 pub mod discovery;
 pub mod login;
 pub mod mux;

@@ -274,6 +274,8 @@ struct DocHostInner {
     config: DocHostConfig,
     sessions: Mutex<Option<SessionsEngine>>,
     quiesced: AtomicBool,
+    quiesced_chats: Mutex<HashSet<String>>,
+    observed_host_epochs: Mutex<HashMap<String, u64>>,
     parked: AtomicBool,
     wake_epoch: AtomicU64,
     boot_recovery_finished: AtomicBool,
@@ -1588,6 +1590,55 @@ impl ChatDocHandle {
         Ok(true)
     }
 
+    pub fn write_machine_switch(
+        &self,
+        from_label: &str,
+        to_label: &str,
+        meta: &pacific_doc::HostHandoffMeta,
+        created_at: i64,
+    ) -> Result<bool, DocError> {
+        let entries = self.doc.read_entries_shared()?;
+        let already = entries.iter().any(|entry| {
+            entry.parts.iter().any(|part| {
+                matches!(
+                    part,
+                    MessagePart::Switch {
+                        switch_kind: Some(kind),
+                        handoff: Some(existing),
+                        ..
+                    } if kind == "machine" && existing.host_epoch == meta.host_epoch
+                )
+            })
+        });
+        if already {
+            return Ok(false);
+        }
+        let id = format!("switch:machine:{}:{created_at}", meta.host_epoch);
+        self.doc.push_message(&SessionMessageEntry {
+            id: id.clone(),
+            role: MessageRole::System,
+            parts: vec![MessagePart::Switch {
+                id,
+                from: from_label.to_string(),
+                to: to_label.to_string(),
+                from_harness: None,
+                to_harness: None,
+                switch_kind: Some("machine".to_owned()),
+                handoff: Some(meta.clone()),
+            }],
+            created_at,
+            device_id: self.device_id.clone(),
+            status: Some(MessageStatus::Complete),
+            continuation_of: None,
+            duration_ms: None,
+        })?;
+        self.doc.mark_host_moved(meta)?;
+        // Reset so the first turn on the new host delivers the handoff notice even if a
+        // transferred Tier A session ID matches an earlier move back to this host.
+        let _ = self.doc.set_host_moved_session("");
+        Ok(true)
+    }
+
     pub fn mark_abandoned_streams(&self, note: &str) -> Result<Vec<(String, i64)>, DocError> {
         let mut stamped = Vec::new();
         let mut chips_changed = false;
@@ -1716,6 +1767,8 @@ impl DocHost {
                 config,
                 sessions: Mutex::new(None),
                 quiesced: AtomicBool::new(false),
+                quiesced_chats: Mutex::new(HashSet::new()),
+                observed_host_epochs: Mutex::new(HashMap::new()),
                 parked: AtomicBool::new(false),
                 wake_epoch: AtomicU64::new(0),
                 boot_recovery_finished: AtomicBool::new(false),
@@ -1912,6 +1965,36 @@ impl DocHost {
 
     pub fn hold_work(&self) {
         self.inner.quiesced.store(true, Ordering::SeqCst);
+    }
+
+    pub fn quiesce_chat(&self, chat_id: &str) -> Result<(), String> {
+        if self
+            .sessions()
+            .is_some_and(|sessions| sessions.turn_in_flight(chat_id))
+        {
+            return Err("chat has an active turn in flight".into());
+        }
+        lock(&self.inner.quiesced_chats).insert(chat_id.to_owned());
+        Ok(())
+    }
+
+    pub fn is_chat_quiesced(&self, chat_id: &str) -> bool {
+        lock(&self.inner.quiesced_chats).contains(chat_id)
+    }
+
+    pub fn lift_chat_quiesce(&self, chat_id: &str) {
+        let removed = lock(&self.inner.quiesced_chats).remove(chat_id);
+        if !removed || self.is_quiesced() || !self.is_host(chat_id) {
+            return;
+        }
+        let handle = lock(&self.inner.handles).get(chat_id).cloned();
+        if let Some(handle) = handle {
+            let host = self.clone();
+            self.spawn_worker(async move {
+                host.drain_commands(&handle).await;
+                host.drain_queue(&handle).await;
+            });
+        }
     }
 
     pub fn lift_quiesce(&self) {
@@ -5122,10 +5205,13 @@ impl DocHost {
         let Some(sessions) = self.sessions() else {
             return;
         };
-        if !self.is_host(&handle.chat_id) {
+        if !self.is_host(&handle.chat_id) || self.is_chat_quiesced(&handle.chat_id) {
             return;
         }
         let _drain = handle.drain_lock.lock().await;
+        if !self.is_host(&handle.chat_id) || self.is_chat_quiesced(&handle.chat_id) {
+            return;
+        }
         self.thaw_recovered_queue(handle, &sessions);
         if handle.queue_paused.load(Ordering::Acquire) {
             return;
@@ -6285,7 +6371,30 @@ impl DocHost {
     }
 
     fn is_host(&self, chat_id: &str) -> bool {
-        self.workspace().is_none_or(|ws| ws.is_host(chat_id))
+        let Some(ws) = self.workspace() else {
+            return true;
+        };
+        let Ok(Some(chat)) = ws.chat(chat_id) else {
+            return ws.is_host(chat_id);
+        };
+        let mut epochs = lock(&self.inner.observed_host_epochs);
+        if let Some(prev_epoch) = epochs.get(chat_id).copied() {
+            if chat.host_epoch < prev_epoch {
+                tracing::warn!(
+                    chat = %chat_id,
+                    observed = prev_epoch,
+                    seen = chat.host_epoch,
+                    "hostEpoch regressed; fencing chat host"
+                );
+                return false;
+            }
+            if chat.host_epoch > prev_epoch {
+                epochs.insert(chat_id.to_owned(), chat.host_epoch);
+            }
+        } else {
+            epochs.insert(chat_id.to_owned(), chat.host_epoch);
+        }
+        chat.device_id == self.inner.config.device_id
     }
 
     pub(crate) fn harness_for(&self, chat_id: &str) -> HarnessId {
@@ -6319,7 +6428,7 @@ impl DocHost {
         let Some(sessions) = self.sessions() else {
             return;
         };
-        if !self.is_host(&handle.chat_id) {
+        if !self.is_host(&handle.chat_id) || self.is_chat_quiesced(&handle.chat_id) {
             return;
         }
         let mut prompt_guard = if controls_only {
@@ -6329,6 +6438,9 @@ impl DocHost {
         };
         let mut skipped: HashSet<String> = HashSet::new();
         loop {
+            if !self.is_host(&handle.chat_id) || self.is_chat_quiesced(&handle.chat_id) {
+                return;
+            }
             let commands = match handle.doc.read_commands() {
                 Ok(commands) => commands,
                 Err(err) => {
@@ -9336,6 +9448,116 @@ mod park_wake_tests {
         assert!(host.is_parked());
         assert!(host.is_quiesced());
         assert!(host.wake_from_park());
+
+        host.shutdown_workers().await;
+    }
+
+    #[tokio::test]
+    async fn per_chat_quiesce_lift_and_machine_switch_preserve_latest_switch() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(DocsStore::open(&dir.path().join("docs.sqlite")).unwrap());
+        let host = DocHost::new(
+            store,
+            DocHostConfig {
+                device_id: "mac-1".into(),
+                default_harness: HarnessId::Mock,
+                edge: None,
+            },
+        );
+        assert!(!host.is_chat_quiesced("chat-1"));
+        host.quiesce_chat("chat-1").unwrap();
+        assert!(host.is_chat_quiesced("chat-1"));
+        assert!(!host.is_chat_quiesced("chat-2"));
+        host.lift_chat_quiesce("chat-1");
+        assert!(!host.is_chat_quiesced("chat-1"));
+
+        let handle = host.open("chat-1").unwrap();
+        handle
+            .doc()
+            .push_message(&SessionMessageEntry {
+                id: "u1".into(),
+                role: MessageRole::User,
+                parts: vec![MessagePart::Text {
+                    id: "t1".into(),
+                    text: "hello".into(),
+                }],
+                created_at: 1,
+                device_id: "mac-1".into(),
+                status: Some(MessageStatus::Complete),
+                continuation_of: None,
+                duration_ms: None,
+            })
+            .unwrap();
+        assert!(
+            handle
+                .write_provider_switch((HarnessId::Codex, "Codex"), (HarnessId::ClaudeCode, "Claude"), 2, None)
+                .unwrap()
+        );
+        let meta = pacific_doc::HostHandoffMeta {
+            from_device_id: "mac-1".into(),
+            to_device_id: "cloud-1".into(),
+            host_epoch: 1,
+            branch: Some("feat/move".into()),
+            cwd: Some("/workspace/repo".into()),
+            unpushed_commits: 2,
+            changed_files: 1,
+            skipped_files: Vec::new(),
+            native_session_transferred: false,
+        };
+        assert!(handle.write_machine_switch("Mac", "Cloud", &meta, 3).unwrap());
+        // Duplicate epoch write is a no-op.
+        assert!(!handle.write_machine_switch("Mac", "Cloud", &meta, 4).unwrap());
+        assert_eq!(handle.doc().host_moved(), Some(meta));
+        let entries = handle.doc().read_entries().unwrap();
+        assert_eq!(latest_switch(&entries), Some(Some(HarnessId::ClaudeCode)));
+
+        host.shutdown_workers().await;
+    }
+
+    #[tokio::test]
+    async fn host_epoch_fences_stale_or_moved_chats() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(DocsStore::open(&dir.path().join("docs.sqlite")).unwrap());
+        let ws = crate::workspace_host::WorkspaceHost::open(
+            store.clone(),
+            crate::workspace_host::WorkspaceHostConfig {
+                device_id: "mac-1".into(),
+                device_name: "Mac".into(),
+                platform: "macos".into(),
+                org_id: "org-1".into(),
+                user_id: "user-1".into(),
+                edge: None,
+                local_only: true,
+            },
+        )
+        .unwrap();
+        ws.create_chat_hosted("c1", None, Some("mac-1"), None, None, None, None, None)
+            .unwrap();
+        let host = DocHost::new(
+            store,
+            DocHostConfig {
+                device_id: "mac-1".into(),
+                default_harness: HarnessId::Mock,
+                edge: None,
+            },
+        );
+        host.set_workspace(ws.clone());
+        assert!(host.is_host("c1"));
+
+        // Move chat to cloud at epoch 1 -> mac-1 must be fenced immediately.
+        ws.set_chat_host_moved("c1", "cloud-1", Some("/work"), Some("main"), 1, None)
+            .unwrap();
+        assert!(!host.is_host("c1"));
+
+        // Stale regression back to mac-1 at epoch 0 -> still fenced!
+        ws.set_chat_host_moved("c1", "mac-1", Some("/local"), Some("main"), 0, None)
+            .unwrap();
+        assert!(!host.is_host("c1"));
+
+        // Legitimate move back to mac-1 at epoch 2 -> mac-1 hosts again!
+        ws.set_chat_host_moved("c1", "mac-1", Some("/local"), Some("main"), 2, Some("cloud-1"))
+            .unwrap();
+        assert!(host.is_host("c1"));
 
         host.shutdown_workers().await;
     }

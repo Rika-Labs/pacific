@@ -1135,6 +1135,24 @@ impl SessionsEngine {
         chats.into_iter().collect()
     }
 
+    pub fn forget_harness_session(&self, chat_id: &str) {
+        lock(&self.inner.harness_sessions).remove(chat_id);
+        if let Some(ws) = self.inner.workspace() {
+            ws.set_chat_harness_session(chat_id, "", "", None);
+        }
+    }
+
+    pub fn record_transferred_harness_session(
+        &self,
+        chat_id: &str,
+        session_id: &str,
+        cwd: &str,
+        harness: HarnessId,
+    ) {
+        self.inner
+            .remember_harness_session(chat_id, session_id, cwd, harness);
+    }
+
     pub fn active_count(&self) -> usize {
         lock(&self.inner.statuses)
             .values()
@@ -4272,7 +4290,27 @@ enum ProviderSession<'a> {
 fn note_fork_history_session(doc: &SessionDoc, carried: bool, session_id: &str) {
     if carried && !session_id.is_empty() {
         let _ = doc.set_fork_history_session(session_id);
+        if doc.host_moved().is_some() {
+            let _ = doc.set_host_moved_session(session_id);
+        }
     }
+}
+
+pub(crate) fn host_move_prompt_prefix(meta: &pacific_doc::HostHandoffMeta) -> String {
+    let branch = meta.branch.as_deref().unwrap_or("(detached HEAD)");
+    let cwd = meta.cwd.as_deref().unwrap_or("(unknown directory)");
+    let skipped = if meta.skipped_files.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " Skipped files (>5 MiB or excluded): {}.",
+            meta.skipped_files.join(", ")
+        )
+    };
+    format!(
+        "This conversation moved from {} to {}. Git branch `{branch}`, {} unpushed commit(s), and {} changed file(s) were transferred to `{cwd}`.{skipped} Processes, dev servers, and terminals from the previous machine are no longer running.",
+        meta.from_device_id, meta.to_device_id, meta.unpushed_commits, meta.changed_files,
+    )
 }
 
 fn session_cwd_matches(session_cwd: &str, cwd: &str) -> bool {
@@ -4365,12 +4403,57 @@ impl Inner {
         current: Option<&str>,
         provider: ProviderSession<'_>,
     ) -> Option<String> {
+        self.fork_history_prompt_ex(chat_id, doc, harness_id, prompt, current, provider)
+            .map(|(text, _)| text)
+    }
+
+    /// Returns `(rewritten_prompt, dumped_full_history)`.
+    /// When `dumped_full_history` is `false` (Tier A concise 1-line move notice),
+    /// callers should keep `recovery_history_prompt` armed in case `--resume` is rejected.
+    fn fork_history_prompt_ex(
+        &self,
+        chat_id: &str,
+        doc: &SessionDoc,
+        harness_id: HarnessId,
+        prompt: &str,
+        current: Option<&str>,
+        provider: ProviderSession<'_>,
+    ) -> Option<(String, bool)> {
+        if native_command(prompt, harness_id) {
+            return None;
+        }
+        if let Some(meta) = doc.host_moved() {
+            let delivered = doc.host_moved_session();
+            let already_delivered = match provider {
+                ProviderSession::Continued(Some(session)) => {
+                    !session.is_empty() && delivered.as_deref() == Some(session)
+                }
+                _ => false,
+            };
+            if !already_delivered {
+                let prefix = host_move_prompt_prefix(&meta);
+                // Tier A: native session JSONL transferred and continuing a native session.
+                if meta.native_session_transferred
+                    && matches!(provider, ProviderSession::Continued(Some(id)) if !id.is_empty())
+                {
+                    return Some((format!("{prefix}\n\n{prompt}"), false));
+                }
+                // Tier B: universal Loro transcript carry-over across all 11 harnesses.
+                let mut entries = doc.read_entries().unwrap_or_default();
+                entries.retain(|entry| Some(entry.id.as_str()) != current);
+                let intro = format!("{prefix} Earlier messages are below; continue directly from here.");
+                if let Some(formatted) = format_history_prompt(&entries, prompt, &intro) {
+                    return Some((formatted, true));
+                }
+                return Some((format!("{prefix}\n\n{prompt}"), false));
+            }
+        }
         let side_chat = self
             .workspace()
             .and_then(|ws| ws.chat(chat_id).ok().flatten())
             .is_some_and(|chat| chat.parent_chat_id.is_some());
         let switched = doc.provider_switched();
-        if native_command(prompt, harness_id) || !(side_chat || switched) {
+        if !(side_chat || switched) {
             return None;
         }
         let mut entries = doc.read_entries().unwrap_or_default();
@@ -4415,7 +4498,7 @@ impl Inner {
         } else {
             "Continue this side conversation using the following prior conversation as context."
         };
-        format_history_prompt(&entries[..end], prompt, intro)
+        format_history_prompt(&entries[..end], prompt, intro).map(|text| (text, true))
     }
 
     fn recovery_history_prompt(
@@ -6098,13 +6181,14 @@ async fn drive_run(
         request.prompt = continuation;
     }
     let mut carried_history = false;
+    let mut dumped_full_history = false;
     let mut run_session: Option<(String, String)> = None;
     let provider = match request.resume.as_deref() {
         None => ProviderSession::Fresh,
         resumed => ProviderSession::Continued(resumed),
     };
     if !resume_state.idle
-        && let Some(prompt) = inner.fork_history_prompt(
+        && let Some((prompt, full)) = inner.fork_history_prompt_ex(
             &chat_id,
             &doc,
             harness_id,
@@ -6115,11 +6199,12 @@ async fn drive_run(
     {
         request.prompt = prompt;
         carried_history = true;
+        dumped_full_history = full;
         resume_state
             .fork_history_sent
             .store(true, std::sync::atomic::Ordering::Release);
     }
-    if !resume_state.idle && request.resume.is_some() && !carried_history {
+    if !resume_state.idle && request.resume.is_some() && !dumped_full_history {
         controls.turn.set_recovery_prompt(inner.recovery_history_prompt(
             &doc,
             harness_id,
@@ -7868,6 +7953,9 @@ async fn drive_run(
                     .filter(|id| !id.is_empty())
             {
                 let _ = doc.set_fork_history_session(&session);
+                if doc.host_moved().is_some() {
+                    let _ = doc.set_host_moved_session(&session);
+                }
             }
             continue;
         }
@@ -11709,5 +11797,185 @@ mod tests {
             &[normalized_entry],
             Some((&journal, "chat-norm-cli")),
         ));
+    }
+
+    #[tokio::test]
+    async fn host_move_tier_b_injects_full_history_once_and_mentions_skipped_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(pacific_sync::DocsStore::open(dir.path().join("docs.sqlite")).unwrap());
+        let doc_host = DocHost::new(
+            store,
+            crate::doc_host::DocHostConfig {
+                device_id: "mac-1".into(),
+                default_harness: HarnessId::Mock,
+                edge: None,
+            },
+        );
+        let handle = doc_host.open("chat-tier-b").unwrap();
+        handle
+            .doc()
+            .push_message(&SessionMessageEntry {
+                id: "m1".into(),
+                role: MessageRole::User,
+                parts: vec![MessagePart::Text {
+                    id: "p1".into(),
+                    text: "Implement feature X".into(),
+                }],
+                created_at: 1,
+                device_id: "cloud-1".into(),
+                status: Some(MessageStatus::Complete),
+                continuation_of: None,
+                duration_ms: None,
+            })
+            .unwrap();
+        handle
+            .doc()
+            .push_message(&SessionMessageEntry {
+                id: "m2".into(),
+                role: MessageRole::Assistant,
+                parts: vec![MessagePart::Text {
+                    id: "p2".into(),
+                    text: "I updated src/lib.rs with the skeleton.".into(),
+                }],
+                created_at: 2,
+                device_id: "cloud-1".into(),
+                status: Some(MessageStatus::Complete),
+                continuation_of: None,
+                duration_ms: None,
+            })
+            .unwrap();
+        let meta = pacific_doc::HostHandoffMeta {
+            from_device_id: "cloud-1".into(),
+            to_device_id: "mac-1".into(),
+            host_epoch: 1,
+            branch: Some("feat/x".into()),
+            cwd: Some("/Users/dev/repo".into()),
+            unpushed_commits: 2,
+            changed_files: 3,
+            skipped_files: vec!["big.bin".into()],
+            native_session_transferred: false,
+        };
+        assert!(handle.write_machine_switch("Cloud", "Mac", &meta, 3).unwrap());
+        let journal = Arc::new(RunJournal::open(dir.path().join("journals")).unwrap());
+        let sessions = SessionsEngine::new("mac-1".into(), journal, Arc::new(HarnessRegistry::new()));
+        sessions.set_doc_host(doc_host);
+
+        // First turn on fresh session gets full Tier B history + skipped file notice.
+        let (prompt, full) = sessions
+            .inner
+            .fork_history_prompt_ex(
+                "chat-tier-b",
+                handle.doc(),
+                HarnessId::Codex,
+                "Now finish tests",
+                None,
+                ProviderSession::Fresh,
+            )
+            .expect("Tier B prompt expected");
+        assert!(full);
+        assert!(prompt.contains("cloud-1"));
+        assert!(prompt.contains("mac-1"));
+        assert!(prompt.contains("feat/x"));
+        assert!(prompt.contains("2 unpushed commit"));
+        assert!(prompt.contains("3 changed file"));
+        assert!(prompt.contains("big.bin"));
+        assert!(prompt.contains("no longer running"));
+        assert!(prompt.contains("Implement feature X"));
+        assert!(prompt.contains("src/lib.rs"));
+
+        // After recording native session ID, subsequent turn has zero overhead.
+        note_fork_history_session(handle.doc(), true, "new-sess-1");
+        assert!(
+            sessions
+                .inner
+                .fork_history_prompt_ex(
+                    "chat-tier-b",
+                    handle.doc(),
+                    HarnessId::Codex,
+                    "Follow-up",
+                    None,
+                    ProviderSession::Continued(Some("new-sess-1")),
+                )
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn host_move_tier_a_injects_concise_notice_only_and_clears_after_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(pacific_sync::DocsStore::open(dir.path().join("docs.sqlite")).unwrap());
+        let doc_host = DocHost::new(
+            store,
+            crate::doc_host::DocHostConfig {
+                device_id: "mac-1".into(),
+                default_harness: HarnessId::Mock,
+                edge: None,
+            },
+        );
+        let handle = doc_host.open("chat-tier-a").unwrap();
+        handle
+            .doc()
+            .push_message(&SessionMessageEntry {
+                id: "m1".into(),
+                role: MessageRole::User,
+                parts: vec![MessagePart::Text {
+                    id: "p1".into(),
+                    text: "VERY_LONG_TRANSCRIPT_MARKER_SHOULD_NOT_BE_DUMPED".into(),
+                }],
+                created_at: 1,
+                device_id: "cloud-1".into(),
+                status: Some(MessageStatus::Complete),
+                continuation_of: None,
+                duration_ms: None,
+            })
+            .unwrap();
+        let meta = pacific_doc::HostHandoffMeta {
+            from_device_id: "cloud-1".into(),
+            to_device_id: "mac-1".into(),
+            host_epoch: 2,
+            branch: Some("main".into()),
+            cwd: Some("/Users/dev/repo".into()),
+            unpushed_commits: 1,
+            changed_files: 0,
+            skipped_files: Vec::new(),
+            native_session_transferred: true,
+        };
+        assert!(handle.write_machine_switch("Cloud", "Mac", &meta, 2).unwrap());
+        let journal = Arc::new(RunJournal::open(dir.path().join("journals")).unwrap());
+        let sessions = SessionsEngine::new("mac-1".into(), journal, Arc::new(HarnessRegistry::new()));
+        sessions.set_doc_host(doc_host);
+
+        let (prompt, full) = sessions
+            .inner
+            .fork_history_prompt_ex(
+                "chat-tier-a",
+                handle.doc(),
+                HarnessId::ClaudeCode,
+                "Keep going",
+                None,
+                ProviderSession::Continued(Some("claude-sess-42")),
+            )
+            .expect("Tier A notice expected");
+        assert!(!full, "Tier A must not dump full transcript so recovery fallback stays armed");
+        assert!(prompt.contains("cloud-1"));
+        assert!(prompt.contains("mac-1"));
+        assert!(prompt.contains("Keep going"));
+        assert!(!prompt.contains("VERY_LONG_TRANSCRIPT_MARKER_SHOULD_NOT_BE_DUMPED"));
+
+        // After recording session ID, next turn omits notice.
+        note_fork_history_session(handle.doc(), true, "claude-sess-42");
+        assert!(
+            sessions
+                .inner
+                .fork_history_prompt_ex(
+                    "chat-tier-a",
+                    handle.doc(),
+                    HarnessId::ClaudeCode,
+                    "Next",
+                    None,
+                    ProviderSession::Continued(Some("claude-sess-42")),
+                )
+                .is_none()
+        );
     }
 }
