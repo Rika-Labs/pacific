@@ -33,6 +33,12 @@ pub fn force_armed(armed: bool) {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Found {
     Current,
+    /// A normal update when `minCloudVersion` is NOT strictly newer than the
+    /// running engine version. Deferred to the background updater so queued
+    /// prompts are never blocked on wake.
+    Deferred(String),
+    /// A required update (e.g. `minCloudVersion > current_version`) that gates
+    /// wake until installed and restarted.
     Newer(String),
     Skip(&'static str),
 }
@@ -67,6 +73,13 @@ pub async fn gate(steps: &dyn Steps, limits: Limits) -> &'static str {
     wake_trace::mark(Stage::UpdateChecked);
     let version = match found {
         Ok(Ok(Found::Current)) => return "current",
+        Ok(Ok(Found::Deferred(version))) => {
+            tracing::info!(
+                %version,
+                "wake update: deferring normal update to background updater so queued prompts run immediately"
+            );
+            return "deferredToBackground";
+        }
         Ok(Ok(Found::Skip(why))) => return why,
         Ok(Ok(Found::Newer(version))) => version,
         Ok(Err(err)) => {
@@ -135,8 +148,21 @@ impl Steps for RealSteps {
             BootCheck::Current => Found::Current,
             BootCheck::Newer(manifest) => {
                 let version = manifest.version.clone();
-                *lock(&self.manifest) = Some(manifest);
-                Found::Newer(version)
+                if pacific_update::manifest_requires_cloud_update(
+                    &manifest,
+                    pacific_update::current_version(),
+                ) {
+                    tracing::warn!(
+                        %version,
+                        min_cloud_version = ?manifest.min_cloud_version,
+                        current = pacific_update::current_version(),
+                        "wake update: manifest requires immediate Cloud update"
+                    );
+                    *lock(&self.manifest) = Some(manifest);
+                    Found::Newer(version)
+                } else {
+                    Found::Deferred(version)
+                }
             }
             BootCheck::Skip { version, why } => {
                 tracing::info!(%version, ?why, "wake update: not trying this release from a boot");
@@ -442,5 +468,40 @@ mod tests {
         assert_eq!(steps.installs.load(Ordering::SeqCst), 0);
         assert_eq!(steps.restarts.load(Ordering::SeqCst), 0);
         assert!(lock(&steps.failures_noted).is_empty());
+    }
+
+    #[tokio::test]
+    async fn normal_update_is_deferred_and_does_not_block_wake() {
+        let steps = Scripted {
+            check: found(Found::Deferred("9.9.9".into())),
+            ..Scripted::default()
+        };
+        let started = std::time::Instant::now();
+        assert_eq!(gate(&steps, LIMITS).await, "deferredToBackground");
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert_eq!(steps.installs.load(Ordering::SeqCst), 0);
+        assert_eq!(steps.restarts.load(Ordering::SeqCst), 0);
+        assert!(lock(&steps.failures_noted).is_empty());
+    }
+
+    #[test]
+    fn min_cloud_version_gates_only_when_strictly_newer() {
+        let json = r#"{"version":"2.0.0","minCloudVersion":"1.5.0"}"#;
+        let manifest: Manifest = serde_json::from_str(json).unwrap();
+        assert_eq!(manifest.min_cloud_version.as_deref(), Some("1.5.0"));
+        assert!(pacific_update::manifest_requires_cloud_update(
+            &manifest, "1.4.9"
+        ));
+        assert!(!pacific_update::manifest_requires_cloud_update(
+            &manifest, "1.5.0"
+        ));
+        assert!(!pacific_update::manifest_requires_cloud_update(
+            &manifest, "1.6.0"
+        ));
+
+        let normal: Manifest = serde_json::from_str(r#"{"version":"2.0.0"}"#).unwrap();
+        assert!(!pacific_update::manifest_requires_cloud_update(
+            &normal, "0.1.0"
+        ));
     }
 }

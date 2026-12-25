@@ -226,6 +226,14 @@ impl AccessEntry {
             .unwrap_or(Duration::ZERO);
         self.ttl.saturating_sub(monotonic.max(wall))
     }
+
+    fn clock_jumped(&self, tolerance: Duration) -> bool {
+        let monotonic = self.got_at.elapsed();
+        match std::time::SystemTime::now().duration_since(self.got_wall) {
+            Ok(wall) => wall.abs_diff(monotonic) > tolerance,
+            Err(_) => true,
+        }
+    }
 }
 
 struct AuthInner {
@@ -1163,6 +1171,30 @@ impl Auth {
             .token_tx
             .send_modify(|epoch| *epoch = epoch.wrapping_add(1));
         Ok(Some(tokens.access_token))
+    }
+
+    /// Forces an immediate runner JWT refresh after a warm wake if the cached
+    /// token is missing, within 10 minutes of expiry, or the wall clock jumped.
+    pub async fn refresh_runner_after_wake(&self) -> Result<(), EngineError> {
+        if self.inner.runner.is_none() {
+            return Ok(());
+        }
+        const NEAR_EXPIRY: Duration = Duration::from_secs(10 * 60);
+        const CLOCK_JUMP_TOLERANCE: Duration = Duration::from_secs(5);
+        let should_refresh = {
+            let entry = lock(&self.inner.access);
+            match entry.as_ref() {
+                None => true,
+                Some(entry) => {
+                    entry.remaining() < NEAR_EXPIRY || entry.clock_jumped(CLOCK_JUMP_TOLERANCE)
+                }
+            }
+        };
+        if !should_refresh {
+            return Ok(());
+        }
+        *lock(&self.inner.access) = None;
+        self.refresh(None).await.map(|_| ())
     }
 
     async fn runner_access_token(&self) -> Result<String, TokenError> {

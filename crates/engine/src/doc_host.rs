@@ -274,6 +274,8 @@ struct DocHostInner {
     config: DocHostConfig,
     sessions: Mutex<Option<SessionsEngine>>,
     quiesced: AtomicBool,
+    parked: AtomicBool,
+    wake_epoch: AtomicU64,
     boot_recovery_finished: AtomicBool,
     quiesce_generation: AtomicU64,
     #[cfg(test)]
@@ -1714,6 +1716,8 @@ impl DocHost {
                 config,
                 sessions: Mutex::new(None),
                 quiesced: AtomicBool::new(false),
+                parked: AtomicBool::new(false),
+                wake_epoch: AtomicU64::new(0),
                 boot_recovery_finished: AtomicBool::new(false),
                 quiesce_generation: AtomicU64::new(0),
                 #[cfg(test)]
@@ -1808,43 +1812,73 @@ impl DocHost {
     }
 
     pub async fn quiesce_for_sleep(&self) -> Result<(), String> {
+        self.quiesce_for_sleep_opts(false, false).await
+    }
+
+    pub async fn quiesce_for_sleep_opts(
+        &self,
+        park: bool,
+        force_checkpoint: bool,
+    ) -> Result<(), String> {
         let generation = self.inner.quiesce_generation.fetch_add(1, Ordering::SeqCst) + 1;
         self.inner.quiesced.store(true, Ordering::SeqCst);
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        let dispatch_wait = if force_checkpoint {
+            std::time::Duration::from_secs(2)
+        } else {
+            std::time::Duration::from_secs(10)
+        };
+        let deadline = tokio::time::Instant::now() + dispatch_wait;
         while self.inner.dispatching.load(Ordering::SeqCst) > 0 {
             if tokio::time::Instant::now() >= deadline {
+                if force_checkpoint {
+                    tracing::warn!("force-checkpoint parking while dispatch is still draining");
+                    break;
+                }
                 self.lift_quiesce();
                 return Err("work is still being dispatched".into());
             }
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
-        let running = self
-            .sessions()
-            .map_or(0, |sessions| sessions.active_count());
-        let background = self
-            .sessions()
-            .map_or(0, |sessions| sessions.background_count());
-        let busy = if running > 0 {
-            Some(format!("{running} chat(s) have a turn in flight"))
-        } else if background > 0 {
-            Some(format!("{background} chat(s) have background work running"))
-        } else if self.has_waiting_commands() {
-            Some("a message is waiting to run".to_string())
-        } else {
-            None
-        };
-        if let Some(why) = busy {
-            self.lift_quiesce();
-            return Err(why);
+        if !force_checkpoint {
+            let running = self
+                .sessions()
+                .map_or(0, |sessions| sessions.active_count());
+            let background = self
+                .sessions()
+                .map_or(0, |sessions| sessions.background_count());
+            let busy = if running > 0 {
+                Some(format!("{running} chat(s) have a turn in flight"))
+            } else if background > 0 {
+                Some(format!("{background} chat(s) have background work running"))
+            } else if self.has_waiting_commands() {
+                Some("a message is waiting to run".to_string())
+            } else {
+                None
+            };
+            if let Some(why) = busy {
+                self.lift_quiesce();
+                return Err(why);
+            }
         }
         if let Err(why) = self.checkpoint_relayed_chats_for_sleep().await {
-            self.lift_quiesce();
-            return Err(why);
+            if force_checkpoint {
+                tracing::warn!(error = %why, "force-checkpoint parking despite chat checkpoint error");
+            } else {
+                self.lift_quiesce();
+                return Err(why);
+            }
+        }
+        if park {
+            // Stay parked across Boat's 10-minute warm-machine window until wake_from_park().
+            self.inner.parked.store(true, Ordering::SeqCst);
+            return Ok(());
         }
         let host = self.clone();
         self.spawn_worker(async move {
             tokio::time::sleep(QUIESCE_LEASE).await;
-            if host.inner.quiesce_generation.load(Ordering::SeqCst) == generation {
+            if host.inner.quiesce_generation.load(Ordering::SeqCst) == generation
+                && !host.inner.parked.load(Ordering::SeqCst)
+            {
                 tracing::warn!(
                     "quiesced for a sleep that never stopped this engine; resuming work"
                 );
@@ -1852,6 +1886,28 @@ impl DocHost {
             }
         });
         Ok(())
+    }
+
+    pub fn is_parked(&self) -> bool {
+        self.inner.parked.load(Ordering::SeqCst)
+    }
+
+    pub fn is_quiesced(&self) -> bool {
+        self.inner.quiesced.load(Ordering::SeqCst)
+    }
+
+    pub fn wake_epoch(&self) -> u64 {
+        self.inner.wake_epoch.load(Ordering::SeqCst)
+    }
+
+    pub fn next_wake_epoch(&self) -> u64 {
+        self.inner.wake_epoch.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    pub fn wake_from_park(&self) -> bool {
+        let was_parked = self.inner.parked.swap(false, Ordering::SeqCst);
+        self.lift_quiesce();
+        was_parked
     }
 
     pub fn hold_work(&self) {
@@ -7242,8 +7298,33 @@ impl DocHost {
         self.inner.edge_disconnected.store(true, Ordering::Release);
         let handles: Vec<_> = lock(&self.inner.handles).values().cloned().collect();
         for handle in handles {
+            lock(&handle.sync_cancel).cancel();
             lock(&handle.chat2).take();
+            handle.sync_started.store(false, Ordering::Release);
+            handle.sync_requested.store(true, Ordering::Release);
         }
+    }
+
+    pub fn reconnect_edge(&self) {
+        self.inner.edge_disconnected.store(false, Ordering::Release);
+        if self.inner.config.edge.is_none() {
+            return;
+        }
+        let handles: Vec<_> = lock(&self.inner.handles).values().cloned().collect();
+        for handle in handles {
+            if !handle.sync_started.load(Ordering::Acquire) {
+                handle.sync_requested.store(true, Ordering::Release);
+                handle.sync_last_started.store(0, Ordering::Release);
+                let _ = handle.sync_wait_since.compare_exchange(
+                    0,
+                    now_ms(),
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                );
+            }
+        }
+        self.inner.sync_kick.notify_one();
+        self.inner.remote_wake_kick.notify_one();
     }
 }
 
@@ -9215,3 +9296,47 @@ mod remote_delivery;
 
 #[path = "doc_host_attachments.rs"]
 mod attachment_store;
+
+#[cfg(test)]
+mod park_wake_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn park_quiesce_sets_parked_and_wake_from_park_clears_and_lifts() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(DocsStore::open(&dir.path().join("docs.sqlite")).unwrap());
+        let host = DocHost::new(
+            store,
+            DocHostConfig {
+                device_id: "cloud-1".into(),
+                default_harness: HarnessId::Mock,
+                edge: None,
+            },
+        );
+        assert!(!host.is_parked());
+        assert!(!host.is_quiesced());
+        assert_eq!(host.wake_epoch(), 0);
+
+        host.quiesce_for_sleep_opts(true, false).await.unwrap();
+        assert!(host.is_parked());
+        assert!(host.is_quiesced());
+
+        assert_eq!(host.next_wake_epoch(), 1);
+        assert_eq!(host.wake_epoch(), 1);
+
+        assert!(host.wake_from_park());
+        assert!(!host.is_parked());
+        assert!(!host.is_quiesced());
+
+        // Second wake reports it was not parked.
+        assert!(!host.wake_from_park());
+
+        // Force-checkpoint park works even if waiting commands exist.
+        host.quiesce_for_sleep_opts(true, true).await.unwrap();
+        assert!(host.is_parked());
+        assert!(host.is_quiesced());
+        assert!(host.wake_from_park());
+
+        host.shutdown_workers().await;
+    }
+}

@@ -67,6 +67,8 @@ pub struct Manifest {
     pub engine_version: Option<String>,
     #[serde(default, rename = "minimumMacOS", skip_serializing_if = "Option::is_none")]
     pub minimum_macos: Option<String>,
+    #[serde(default, rename = "minCloudVersion", skip_serializing_if = "Option::is_none")]
+    pub min_cloud_version: Option<String>,
     #[serde(skip)]
     pub channel: Channel,
 }
@@ -195,6 +197,13 @@ pub fn version_newer(latest: &str, current: &str) -> bool {
         (Some(l), Some(c)) => l > c,
         _ => false,
     }
+}
+
+pub fn manifest_requires_cloud_update(manifest: &Manifest, current: &str) -> bool {
+    manifest
+        .min_cloud_version
+        .as_deref()
+        .is_some_and(|min| version_newer(min, current))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

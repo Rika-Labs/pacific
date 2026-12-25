@@ -1743,6 +1743,32 @@ impl EngineRpc {
             .map_err(older_key_engine)
     }
 
+    fn cloud_hook_target(&self, params: &serde_json::Value) -> Option<String> {
+        if crate::runner::is_cloud_platform() {
+            return None;
+        }
+        let local = self.workspace.device_id();
+        if let Some(device_id) = params.get("deviceId").and_then(|v| v.as_str())
+            && !device_id.is_empty()
+            && device_id != local
+        {
+            return Some(device_id.to_string());
+        }
+        if let Some(chat_id) = params.get("chatId").and_then(|v| v.as_str())
+            && let Some(chat) = self
+                .workspace
+                .watch_chats()
+                .borrow()
+                .iter()
+                .find(|c| c.id == chat_id)
+            && !chat.device_id.is_empty()
+            && chat.device_id != local
+        {
+            return Some(chat.device_id.clone());
+        }
+        None
+    }
+
     async fn forward(
         &self,
         target: &str,
@@ -2542,6 +2568,8 @@ fn forwardable(method: &str) -> bool {
             | methods::LIST_REPOS
             | methods::ADD_REPO
             | methods::CLONE_REPO
+            | methods::CLOUD_RUN_SETUP_AGAIN
+            | methods::CLOUD_READ_HOOK_LOG
             | methods::LIST_GITHUB_REPOS
             | methods::CREATE_REPO
             | methods::LIST_BRANCHES
@@ -3425,6 +3453,89 @@ impl RpcService for EngineRpc {
         match method {
             methods::ENGINE_INFO => RpcReply::value(&self.engine_info),
             methods::LIST_CLOUD_BRANCHES => Box::pin(self.cloud_branches(params)).await,
+            methods::CLOUD_RUN_SETUP_AGAIN => {
+                if let Some(target) = self.cloud_hook_target(&params) {
+                    return Box::pin(self.forward(&target, method, params)).await;
+                }
+                let cwd = params
+                    .get("cwd")
+                    .and_then(|v| v.as_str())
+                    .map(std::path::PathBuf::from)
+                    .or_else(|| {
+                        crate::runner::session()
+                            .and_then(|s| s.path.as_deref())
+                            .map(std::path::PathBuf::from)
+                    })
+                    .ok_or_else(|| {
+                        RpcError::Failed("No Cloud repository checkout available".into())
+                    })?;
+                let chat_id = params
+                    .get("chatId")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+                    .or_else(|| crate::runner::session().map(|s| s.chat_id.clone()));
+                let outcome = crate::cloud_hooks::run_setup(
+                    &cwd,
+                    self.repos.data_dir(),
+                    crate::cloud_hooks::SetupOpts {
+                        chat_id,
+                        ..crate::cloud_hooks::SetupOpts::default()
+                    },
+                )
+                .await;
+                let value = match outcome {
+                    crate::cloud_hooks::HookOutcome::Skipped => serde_json::json!({
+                        "ok": true,
+                        "outcome": "skipped"
+                    }),
+                    crate::cloud_hooks::HookOutcome::Succeeded { log_path, duration } => {
+                        serde_json::json!({
+                            "ok": true,
+                            "outcome": "succeeded",
+                            "logPath": log_path.to_string_lossy(),
+                            "durationMs": duration.as_millis() as u64
+                        })
+                    }
+                    crate::cloud_hooks::HookOutcome::Failed {
+                        exit_code,
+                        timed_out,
+                        log_path,
+                        duration,
+                    } => serde_json::json!({
+                        "ok": false,
+                        "outcome": "failed",
+                        "exitCode": exit_code,
+                        "timedOut": timed_out,
+                        "logPath": log_path.to_string_lossy(),
+                        "durationMs": duration.as_millis() as u64
+                    }),
+                    crate::cloud_hooks::HookOutcome::Backgrounded { log_path } => {
+                        serde_json::json!({
+                            "ok": true,
+                            "outcome": "backgrounded",
+                            "logPath": log_path.to_string_lossy()
+                        })
+                    }
+                };
+                RpcReply::value(&value)
+            }
+            methods::CLOUD_READ_HOOK_LOG => {
+                if let Some(target) = self.cloud_hook_target(&params) {
+                    return Box::pin(self.forward(&target, method, params)).await;
+                }
+                let hook = params
+                    .get("hook")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("setup");
+                let max_bytes = params
+                    .get("maxBytes")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(crate::cloud_hooks::DEFAULT_LOG_MAX_BYTES as u64)
+                    as usize;
+                let result =
+                    crate::cloud_hooks::read_hook_log(self.repos.data_dir(), hook, max_bytes);
+                RpcReply::value(&result)
+            }
             methods::ENGINE_READY => RpcReply::value(&serde_json::json!({ "ready": true })),
             methods::LIST_HARNESSES => {
                 let include = include_registry(&params);

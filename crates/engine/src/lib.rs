@@ -38,6 +38,7 @@ mod chat_persistence;
 mod cloud_accounts;
 pub mod cloud_client;
 pub mod cloud_disk;
+pub mod cloud_hooks;
 pub mod commands;
 pub mod commit_credit;
 pub mod delegation;
@@ -644,13 +645,22 @@ impl EngineCore {
         Arc::new(rpc)
     }
 
-    pub fn disconnect_edge(&self) {
-        self.previews.stop();
+    pub fn park_edge(&self) {
         if let Some(links) = self.links() {
             links.disconnect_all();
         }
         self.doc_host.disconnect_edge();
         self.workspace.disconnect_edge();
+    }
+
+    pub fn reconnect_edge(&self) {
+        self.workspace.reconnect_edge();
+        self.doc_host.reconnect_edge();
+    }
+
+    pub fn disconnect_edge(&self) {
+        self.previews.stop();
+        self.park_edge();
     }
 
     pub fn set_cloud(&self, cloud: runner::CloudRunner) {
@@ -733,14 +743,18 @@ pub struct Engine {
 }
 
 pub struct EngineRuntime {
-    core: EngineCore,
-    host_relay: std::sync::Mutex<Option<pacific_rpc::HostRelay>>,
+    core: Arc<EngineCore>,
+    host_relay: Arc<std::sync::Mutex<Option<pacific_rpc::HostRelay>>>,
+    edge_url: Option<String>,
     notifier: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
 struct HeadlessRpc {
     inner: Arc<dyn RpcService>,
+    core: Arc<EngineCore>,
     doc_host: DocHost,
+    host_relay: Arc<std::sync::Mutex<Option<pacific_rpc::HostRelay>>>,
+    edge_url: Option<String>,
     stop_tx: tokio::sync::mpsc::UnboundedSender<()>,
     data_dir: PathBuf,
 }
@@ -749,20 +763,116 @@ struct HeadlessRpc {
 impl RpcService for HeadlessRpc {
     async fn handle(&self, method: &str, params: serde_json::Value) -> Result<RpcReply, RpcError> {
         if method == methods::QUIESCE_FOR_SLEEP {
-            return RpcReply::value(&match self.doc_host.quiesce_for_sleep().await {
-                Ok(()) => {
-                    cloud_disk::pre_sleep_cleanup(&self.data_dir).await;
-                    let doc_host = self.doc_host.clone();
-                    let checkpointed = tokio::task::spawn_blocking(move || {
-                        doc_host.flush_all();
-                        doc_host.checkpoint_store()
-                    })
+            let park = params
+                .get("park")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let force_checkpoint = params
+                .get("forceCheckpoint")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            return RpcReply::value(
+                &match self
+                    .doc_host
+                    .quiesce_for_sleep_opts(park, force_checkpoint)
                     .await
-                    .unwrap_or(false);
-                    serde_json::json!({ "quiesced": true, "checkpointed": checkpointed })
+                {
+                    Ok(()) if park => {
+                        // Skip the 25s synchronous cloud_disk cleanup; flush/WAL-checkpoint
+                        // SQLite and drop Edge WebSockets cleanly before Boat cuts its snapshot.
+                        let doc_host = self.doc_host.clone();
+                        let workspace = self.core.workspace.clone();
+                        let checkpointed = tokio::task::spawn_blocking(move || {
+                            doc_host.flush_all();
+                            workspace.flush();
+                            doc_host.checkpoint_store()
+                        })
+                        .await
+                        .unwrap_or(false);
+                        self.host_relay
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .take();
+                        self.core.park_edge();
+                        serde_json::json!({
+                            "quiesced": true,
+                            "parked": true,
+                            "checkpointed": checkpointed
+                        })
+                    }
+                    Ok(()) => {
+                        cloud_disk::pre_sleep_cleanup(&self.data_dir).await;
+                        let doc_host = self.doc_host.clone();
+                        let checkpointed = tokio::task::spawn_blocking(move || {
+                            doc_host.flush_all();
+                            doc_host.checkpoint_store()
+                        })
+                        .await
+                        .unwrap_or(false);
+                        serde_json::json!({ "quiesced": true, "checkpointed": checkpointed })
+                    }
+                    Err(busy) => serde_json::json!({ "quiesced": false, "busy": busy }),
+                },
+            );
+        }
+        if method == methods::WAKE_FROM_SLEEP {
+            let abort_sleep = params
+                .get("abortSleep")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let was_parked = self.doc_host.is_parked();
+            let wake_epoch = self.doc_host.next_wake_epoch();
+            // Draw fresh entropy from the OS CSPRNG after VM restore.
+            let mut entropy = [0u8; 8];
+            let _ = ring::rand::SecureRandom::fill(
+                &ring::rand::SystemRandom::new(),
+                &mut entropy,
+            );
+            tracing::info!(
+                was_parked,
+                abort_sleep,
+                wake_epoch,
+                nonce = u64::from_le_bytes(entropy),
+                "wake: resuming from sleep"
+            );
+            if let Err(err) = self.core.auth().refresh_runner_after_wake().await {
+                tracing::warn!(error = %err, "wake: runner token refresh failed; will retry");
+            }
+            pacific_sync::wake::notify_wake();
+            pacific_sync::wake::notify_online();
+            self.core.reconnect_edge();
+            if let Some(edge_url) = self.edge_url.as_deref() {
+                let mut relay = self
+                    .host_relay
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if relay.is_none() {
+                    *relay = Some(self.core.start_host_relay(edge_url));
                 }
-                Err(busy) => serde_json::json!({ "quiesced": false, "busy": busy }),
-            });
+            }
+            if !abort_sleep
+                && let Some(session) = runner::session()
+                && let Some(repo_path) = session.path.as_deref()
+            {
+                let path = Path::new(repo_path);
+                if path.join(".git").exists() {
+                    let _ = cloud_hooks::run_resume(
+                        path,
+                        &self.data_dir,
+                        cloud_hooks::ResumeOpts {
+                            chat_id: Some(session.chat_id.clone()),
+                            wake_kind: cloud_hooks::WakeKind::Warm,
+                            ..cloud_hooks::ResumeOpts::default()
+                        },
+                    )
+                    .await;
+                }
+            }
+            self.doc_host.wake_from_park();
+            return RpcReply::value(&serde_json::json!({
+                "woke": true,
+                "wasParked": was_parked
+            }));
         }
         if method != methods::STOP_ENGINE {
             return self.inner.handle(method, params).await;
@@ -784,6 +894,27 @@ impl EngineRuntime {
 
     pub fn workspace_scope(&self) -> WorkspaceScope {
         self.core.workspace_scope()
+    }
+
+    pub fn park_edge(&self) {
+        self.host_relay
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        self.core.park_edge();
+    }
+
+    pub fn reconnect_edge(&self) {
+        self.core.reconnect_edge();
+        if let Some(edge_url) = self.edge_url.as_deref() {
+            let mut relay = self
+                .host_relay
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if relay.is_none() {
+                *relay = Some(self.core.start_host_relay(edge_url));
+            }
+        }
     }
 
     pub fn disconnect_edge(&self) {
@@ -1020,12 +1151,16 @@ impl Engine {
                     .linking(commit_workspace),
             ));
         if let Some(identity) = auth.runner_identity() {
-            if runner::is_cloud_platform()
-                && let Some((dir, (major, minor, patch))) = pacific_harness::newest_node_dir()
-            {
-                tracing::info!(dir = %dir.display(), version = %format!("{major}.{minor}.{patch}"),
-                    "agents run on the machine's newest Node");
-                pacific_harness::prefer_node_dir(dir);
+            if runner::is_cloud_platform() {
+                let cli_dirs = runner::prefer_system_cli_dirs();
+                if !cli_dirs.is_empty() {
+                    tracing::info!(dirs = ?cli_dirs, "runner: honoring pre-installed system CLIs");
+                }
+                if let Some((dir, (major, minor, patch))) = pacific_harness::newest_node_dir() {
+                    tracing::info!(dir = %dir.display(), version = %format!("{major}.{minor}.{patch}"),
+                        "agents run on the machine's newest Node");
+                    pacific_harness::prefer_node_dir(dir);
+                }
             }
             let tokens: Arc<dyn pacific_rpc::TokenSource> = Arc::new(auth.clone());
             wake_trace::report_to(identity.edge_url(), tokens.clone());
@@ -1047,12 +1182,15 @@ impl Engine {
                 .set_catalog_publisher(Arc::new(publisher.clone()));
             publisher.prime();
             let sessions = core.sessions.clone();
+            let sessions_for_disk = core.sessions.clone();
+            let disk_data_dir = config.data_dir.clone();
             let commands = core.commands.clone();
             let activity = runner::RelayActivity::default();
             let heartbeat = runner::spawn_heartbeat(
                 identity.edge_url(),
-                tokens,
+                tokens.clone(),
                 Arc::new(move || {
+                    cloud_disk::maybe_idle_cleanup(&disk_data_dir, &sessions_for_disk);
                     let mut counts = sessions.run_counts();
                     counts.background += commands.running();
                     counts
@@ -1072,8 +1210,18 @@ impl Engine {
             {
                 runner::begin_setup();
                 let broker = broker.clone();
+                let data_dir = config.data_dir.clone();
+                let identity = identity.clone();
+                let tokens = tokens.clone();
                 tokio::spawn(async move {
-                    if let Err(err) = runner::prepare_checkout(session, Some(&broker)).await {
+                    if let Err(err) = runner::prepare_checkout_for_cloud(
+                        session,
+                        Some(&broker),
+                        &data_dir,
+                        Some((&identity, tokens)),
+                    )
+                    .await
+                    {
                         tracing::error!(error = %err, "runner: session checkout failed");
                     }
                 });
@@ -1194,11 +1342,13 @@ impl Engine {
             core.start_host_relay(&edge.url)
         });
 
+        let edge_url = edge.as_ref().map(|edge| edge.url.clone());
         let notifier = desktop_notify::enabled()
             .then(|| desktop_notify::spawn(&core, config.data_dir.clone()));
         Ok(EngineRuntime {
-            core,
-            host_relay: std::sync::Mutex::new(host_relay),
+            core: Arc::new(core),
+            host_relay: Arc::new(std::sync::Mutex::new(host_relay)),
+            edge_url,
             notifier: std::sync::Mutex::new(notifier),
         })
     }
@@ -1247,7 +1397,10 @@ impl Engine {
         let (stop_tx, mut stop_rx) = tokio::sync::mpsc::unbounded_channel();
         let service: Arc<dyn RpcService> = Arc::new(HeadlessRpc {
             inner: runtime.core().rpc_service(),
+            core: runtime.core.clone(),
             doc_host: runtime.core().doc_host.clone(),
+            host_relay: runtime.host_relay.clone(),
+            edge_url: runtime.edge_url.clone(),
             stop_tx,
             data_dir: config.data_dir.clone(),
         });
