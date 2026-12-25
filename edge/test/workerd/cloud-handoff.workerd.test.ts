@@ -525,8 +525,8 @@ describe("smart subagent placement (shared vs fresh)", () => {
     expect((await call("DELETE", `/cloud/${u.orgId}/sessions/${forkedChild}`, runner)).status).toBe(200);
     await expect.poll(async () => (await sessions(u)).some((s) => s.chatId === forkedChild), { timeout: 15_000, interval: 50 }).toBe(false);
 
-    // Inject fork failure and verify clean fallback to POST /sandboxes for this fallback child.
-    await boatControl("__fail", { sandboxId: main.sandboxId, op: "fork", status: 500, code: "fork_failed" });
+    // Inject definitive non-creation fork error (501 unsupported) and verify clean fallback to POST /sandboxes.
+    await boatControl("__fail", { sandboxId: main.sandboxId, op: "fork", status: 501, code: "fork_unsupported" });
     const fallbackChild = `fallback-${rand()}`;
     const res2 = await call("POST", `/cloud/${u.orgId}/sessions`, runner, {
       chatId: fallbackChild,

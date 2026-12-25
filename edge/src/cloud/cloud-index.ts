@@ -136,24 +136,19 @@ export class CloudIndex extends DurableObject<Env> {
     };
   }
 
-  hasWebhookDelivery(deliveryId: string, nowMs = Date.now()): boolean {
+  claimWebhookDelivery(deliveryId: string, nowMs = Date.now()): { readonly claimed: boolean } {
     const sql = this.ctx.storage.sql;
     sql.exec("DELETE FROM webhook_deliveries WHERE received_at < ?", nowMs - WEBHOOK_DELIVERY_TTL_MS);
-    const existing = [
-      ...sql.exec("SELECT 1 FROM webhook_deliveries WHERE delivery_id = ?", deliveryId)
-    ];
-    return existing.length > 0;
+    const cursor = sql.exec(
+      "INSERT OR IGNORE INTO webhook_deliveries (delivery_id, received_at) VALUES (?, ?)",
+      deliveryId,
+      nowMs
+    );
+    return { claimed: cursor.rowsWritten > 0 };
   }
 
-  recordWebhookDelivery(deliveryId: string, nowMs = Date.now()): boolean {
-    const sql = this.ctx.storage.sql;
-    sql.exec("DELETE FROM webhook_deliveries WHERE received_at < ?", nowMs - WEBHOOK_DELIVERY_TTL_MS);
-    const existing = [
-      ...sql.exec("SELECT 1 FROM webhook_deliveries WHERE delivery_id = ?", deliveryId)
-    ];
-    if (existing.length > 0) return false;
-    sql.exec("INSERT INTO webhook_deliveries (delivery_id, received_at) VALUES (?, ?)", deliveryId, nowMs);
-    return true;
+  releaseWebhookDelivery(deliveryId: string): void {
+    this.ctx.storage.sql.exec("DELETE FROM webhook_deliveries WHERE delivery_id = ?", deliveryId);
   }
 
   entries(): CloudIndexEntry[] {

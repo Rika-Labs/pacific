@@ -9,7 +9,7 @@ Description=Start the Pacific Cloud engine when the machine comes back
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/systemctl start --no-block ${CLOUD_UNIT_NAME}
+ExecStart=/bin/sh -c 'if [ "\${PACIFIC_FORK_PENDING_SCRUB:-}" = "1" ] || tr "\\0" "\\n" </proc/1/environ 2>/dev/null | grep -qx "PACIFIC_FORK_PENDING_SCRUB=1"; then exit 0; fi; exec /bin/systemctl start --no-block ${CLOUD_UNIT_NAME}'
 
 [Install]
 WantedBy=multi-user.target
@@ -251,7 +251,7 @@ else
 fi
 
 boot_new="$(mktemp "$data/.unit.XXXXXX")"
-cat >"$boot_new" <<UNIT
+cat >"$boot_new" <<'UNIT'
 ${CLOUD_BOOT_UNIT}UNIT
 if sudo cmp -s "$boot_new" "$unit_dir/${CLOUD_BOOT_UNIT_NAME}"; then
   rm -f "$boot_new"
@@ -281,6 +281,7 @@ if [ ! -f "$home/.ascii/playbook.json" ]; then
   chmod 0644 "$home/.ascii/playbook.json"
 fi
 
+rm -f "$data/.fork-pending-scrub"
 # A pacific-engine an update leaves out is put back before each start.
 ${ENSURE_REPAIR}
 sudo systemctl daemon-reload
@@ -299,6 +300,7 @@ const ORIGIN_RE = /^https?:\/\/[A-Za-z0-9.-]+(:\d{1,5})?$/;
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const REPO_RE = /^https:\/\/[A-Za-z0-9.-]+(\/[A-Za-z0-9._-]+)+$/;
 const GITHUB_SNAPSHOT_REPO_RE = /^https:\/\/github\.com\/[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}(?:\.git)?$/;
+const FULL_NAME_RE = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 const PATH_RE = /^\/[A-Za-z0-9._\/-]{1,255}$/;
 const BRANCH_RE = /^[A-Za-z0-9._\/-]{1,200}$/;
 const SHA_RE = /^[A-Fa-f0-9]{7,64}$/;
@@ -324,10 +326,31 @@ export const isSnapshotRepoUrl = (value: string): boolean => {
     if (parsed.hostname.toLowerCase() !== "github.com" || isIpOrLocalhost(parsed.hostname)) return false;
     const parts = parsed.pathname.split("/").filter(Boolean);
     if (parts.length !== 2) return false;
-    return !parts.some((p) => p === "." || p === ".." || p === ".git");
+    return !parts.some((p) => p === "." || p === ".." || p.toLowerCase() === ".git");
   } catch {
     return false;
   }
+};
+export const validateSnapshotRepo = (repoFullName: string, cloneUrl: string): string | undefined => {
+  const parts = repoFullName.split("/");
+  if (
+    !FULL_NAME_RE.test(repoFullName) ||
+    parts.length !== 2 ||
+    parts.some((part) => part === "." || part === ".." || part.toLowerCase() === ".git")
+  ) {
+    return "Malformed repository name.";
+  }
+  if (!isSnapshotRepoUrl(cloneUrl)) return "Snapshot cloneUrl must be https://github.com/<owner>/<repo>(.git)?.";
+  try {
+    const parsed = new URL(cloneUrl);
+    const normalized = parsed.pathname.replace(/^\/+/, "").replace(/\.git$/i, "");
+    if (normalized.toLowerCase() !== repoFullName.toLowerCase()) {
+      return "Snapshot cloneUrl must match repoFullName.";
+    }
+  } catch {
+    return "Snapshot cloneUrl must be https://github.com/<owner>/<repo>(.git)?.";
+  }
+  return undefined;
 };
 export const isCheckoutPath = (value: string): boolean => PATH_RE.test(value) && !value.split("/").includes("..");
 export const isBranch = (value: string): boolean =>

@@ -84,14 +84,17 @@ export const handleBoatWebhookRoute = async (
   if (!isObject(parsed)) return jsonError(400, "bad_request", "Body must be a JSON object.");
 
   const bodyEvent = str(parsed.type);
+  if (!bodyEvent) {
+    return jsonError(400, "bad_request", "Missing payload event type.");
+  }
   const headerEvent = str(request.headers.get("x-ascii-event"));
-  if (bodyEvent && headerEvent && bodyEvent !== headerEvent) {
+  if (headerEvent && headerEvent !== bodyEvent) {
     return jsonError(400, "bad_request", "Event type header does not match payload type.");
   }
-  const eventType = bodyEvent ?? headerEvent;
-  if (!eventType || !KNOWN_EVENTS.has(eventType)) {
+  if (!KNOWN_EVENTS.has(bodyEvent)) {
     return json({ received: true, ignored: true });
   }
+  const eventType = bodyEvent;
 
   const data = isObject(parsed.data) ? parsed.data : {};
   const sandbox = isObject(data.sandbox) ? data.sandbox : {};
@@ -105,13 +108,14 @@ export const handleBoatWebhookRoute = async (
     return jsonError(503, "unavailable", "Cloud index is not configured.");
   }
 
-  if (await index.hasWebhookDelivery(deliveryId, Date.now())) {
-    return json({ received: true, duplicate: true });
-  }
-
   const owner = await index.lookupSandbox("boat", sandboxId);
   if (!owner) {
     return json({ received: true, unknown: true });
+  }
+
+  const { claimed } = await index.claimWebhookDelivery(deliveryId, Date.now());
+  if (!claimed) {
+    return json({ received: true, duplicate: true });
   }
 
   const createdAtRaw = str(parsed.createdAt);
@@ -130,7 +134,11 @@ export const handleBoatWebhookRoute = async (
   };
 
   const account = env.CLOUD_ACCOUNTS.get(env.CLOUD_ACCOUNTS.idFromName(cloudAccountName(owner.orgId, owner.userId)));
-  const result = await account.onSandboxWebhook(event);
-  await index.recordWebhookDelivery(deliveryId, Date.now());
-  return json({ received: true, handled: result.handled });
+  try {
+    const result = await account.onSandboxWebhook(event);
+    return json({ received: true, handled: result.handled });
+  } catch (e) {
+    await index.releaseWebhookDelivery(deliveryId).catch(() => undefined);
+    throw e;
+  }
 };

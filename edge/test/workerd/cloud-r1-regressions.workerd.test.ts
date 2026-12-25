@@ -540,7 +540,7 @@ describe("R1-Edge regressions: hostPort safety, sharedSandbox lifecycle & fork s
           const cmds = st.calls
             .filter((c) => c.sandboxId === childSandbox.id && c.path.endsWith("/commands"))
             .map((c) => String(c.body?.command ?? ""));
-          const scrubIdx = cmds.findIndex((c) => c.includes("handoff-applied") && c.includes("docs.sqlite3*"));
+          const scrubIdx = cmds.findIndex((c) => c.includes("handoff-applied") && c.includes("docs.sqlite*"));
           const installIdx = cmds.findIndex((c) => c.includes("PACIFIC_RUNNER_ENROLL="));
           return scrubIdx >= 0 && installIdx > scrubIdx;
         },

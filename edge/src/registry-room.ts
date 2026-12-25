@@ -285,8 +285,9 @@ export class RegistryRoom implements DurableObject {
       }
       if (this.runnerReach(device) === "isolated") return { ok: false };
     } else {
-      if (this.delegatesTo(device, ask.target)) return { ok: true };
-      if (this.runnerReach(device) === "isolated" || !this.knownDevice(ask.target)) return { ok: false };
+      if (!this.delegatesTo(device, ask.target) && (this.runnerReach(device) === "isolated" || !this.knownDevice(ask.target))) {
+        return { ok: false };
+      }
     }
     const room = "chat" in ask ? `chat:${ask.chat}` : `device:${ask.target}`;
     this.sql.exec("INSERT OR IGNORE INTO runner_rooms (device, room) VALUES (?, ?)", device, room);
@@ -629,8 +630,24 @@ export class RegistryRoom implements DurableObject {
       if (this.env.REGISTRY_ROOM_WRITE_THROUGH === "1") this.setMeta("seq", String(nextSeq));
       this.markBackupDirty();
 
+      const childIds: string[] = [];
+      for (const raw of this.sql.exec<{ id: string; fields: string }>(
+        "SELECT id, fields FROM rows WHERE kind = 'chats' AND deleted = 0"
+      )) {
+        try {
+          const fields = JSON.parse(raw.fields) as Record<string, unknown>;
+          if (fields.parentChatId === chatId) childIds.push(raw.id);
+        } catch {
+        }
+      }
+
       if (toDeviceId.startsWith(CLOUD_DEVICE_PREFIX)) {
         this.sql.exec("DELETE FROM meta WHERE key = ?", runnerMovedKey(toDeviceId, chatId));
+        this.sql.exec("DELETE FROM runner_rooms WHERE device = ? AND room = ?", toDeviceId, `chat:${chatId}`);
+        for (const childId of childIds) {
+          this.sql.exec("DELETE FROM meta WHERE key = ?", runnerMovedKey(toDeviceId, childId));
+          this.sql.exec("DELETE FROM runner_rooms WHERE device = ? AND room = ?", toDeviceId, `chat:${childId}`);
+        }
       }
 
       let revokeEpoch: number | undefined;
@@ -640,17 +657,9 @@ export class RegistryRoom implements DurableObject {
         this.setMeta(runnerEpochKey(fromDeviceId), String(revokeEpoch));
         this.setMeta(runnerMovedKey(fromDeviceId, chatId), String(revokeEpoch));
         roomsToDrop.push(`chat:${chatId}`);
-        for (const raw of this.sql.exec<{ id: string; fields: string }>(
-          "SELECT id, fields FROM rows WHERE kind = 'chats' AND deleted = 0"
-        )) {
-          try {
-            const fields = JSON.parse(raw.fields) as Record<string, unknown>;
-            if (fields.parentChatId === chatId) {
-              this.setMeta(runnerMovedKey(fromDeviceId, raw.id), String(revokeEpoch));
-              roomsToDrop.push(`chat:${raw.id}`);
-            }
-          } catch {
-          }
+        for (const childId of childIds) {
+          this.setMeta(runnerMovedKey(fromDeviceId, childId), String(revokeEpoch));
+          roomsToDrop.push(`chat:${childId}`);
         }
         for (const socket of this.ctx.getWebSockets()) {
           if ((socket.deserializeAttachment() as SocketState | null)?.runner !== fromDeviceId) continue;

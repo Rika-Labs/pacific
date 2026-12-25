@@ -7,7 +7,7 @@ export const isRunnerReach = (value: unknown): value is RunnerReach => value ===
 const HOSTED_KINDS = new Set(["chats", "spaces", "sessions"]);
 
 const HOST_FIELD = "deviceId";
-const PROTECTED_HOST_FIELDS = new Set(["hostEpoch", "dormantCloudDeviceId"]);
+const PROTECTED_HOST_FIELDS = new Set(["hostEpoch", "dormantCloudDeviceId", "parentChatId"]);
 
 const CHILD_FIELDS = new Set(["title", "archived"]);
 

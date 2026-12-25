@@ -424,8 +424,17 @@ const isBoatReservedPort = (port: number): boolean =>
   BOAT_RESERVED_PORTS.has(port) || (port >= 47984 && port <= 48010);
 
 const isHttpsUrl = (raw: string): boolean => {
+  if (raw.length === 0 || /[\s\u0000-\u001f\u007f]/.test(raw)) return false;
   try {
-    return new URL(raw).protocol === "https:";
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.username || parsed.password) return false;
+    const host = parsed.hostname.toLowerCase();
+    if (host === "localhost" || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) || host.includes(":")) return false;
+    if (!host.endsWith(".on.boat.dev")) return false;
+    const sub = host.slice(0, -".on.boat.dev".length);
+    if (!sub || sub.startsWith(".") || sub.endsWith(".")) return false;
+    return true;
   } catch {
     return false;
   }
@@ -1423,7 +1432,7 @@ export class CloudAccount extends DurableObject<Env> {
       if (bakery) {
         try {
           const latest = await bakery.claimForProvision(project.fullName, branch);
-          if (latest?.status === "ready") {
+          if (latest && (latest.status === "ready" || latest.status === "building") && latest.bakedSha) {
             snapshotName = latest.snapshotName;
             snapshotSha = latest.bakedSha;
             s.snapshotName = snapshotName;
@@ -1585,11 +1594,17 @@ export class CloudAccount extends DurableObject<Env> {
   async retrySession(caller: CloudCaller, threadId: string, edgeUrl: string, machine?: SandboxMachine): Promise<CloudResult<CloudSessionView>> {
     const s = this.session(caller, threadId);
     if ("ok" in s) return s;
-    if (s.state === "data_expired") {
+    const host = this.resolveHostSession(s);
+    if (!host) return fail(404, "unknown_session", "The parent Cloud session no longer exists.");
+    if (host.state === "data_expired") {
       if (caller.deviceId !== undefined) return fail(403, "forbidden", "A Cloud machine can't start a fresh machine.");
-      return this.beginFresh(caller, s, edgeUrl, machine);
+      const res = await this.beginFresh(caller, host, edgeUrl, machine);
+      return res.ok ? this.okSession(s) : res;
     }
-    if (s.state === "error" && !s.runnerKey && !s.pendingDelete) return this.beginProvision(caller, s, edgeUrl);
+    if (host.state === "error" && !host.runnerKey && !host.pendingDelete) {
+      const res = await this.beginProvision(caller, host, edgeUrl);
+      return res.ok ? this.okSession(s) : res;
+    }
     return this.wakeSession(caller, threadId, machine ? { machine } : {});
   }
 
@@ -1707,10 +1722,12 @@ export class CloudAccount extends DurableObject<Env> {
 
     const existing = this.sessions.get(threadId);
     if (existing) {
-      if (existing.pendingDelete || existing.state === "deleting") {
+      const host = this.resolveHostSession(existing);
+      if (!host) return fail(404, "unknown_session", "The parent Cloud session no longer exists.");
+      if (host.pendingDelete || host.state === "deleting") {
         return fail(409, "deleting", "That Cloud thread is being deleted.");
       }
-      if (existing.state === "data_expired") {
+      if (host.state === "data_expired") {
         return fail(409, "data_expired", DATA_EXPIRED_MESSAGE);
       }
       existing.detached = false;
@@ -1719,17 +1736,17 @@ export class CloudAccount extends DurableObject<Env> {
       if (options.spaceId !== undefined) existing.spaceId = options.spaceId;
       await this.saveSession(existing);
 
-      if (existing.state === "sleeping" || (existing.state === "error" && existing.runnerKey) || existing.state === "stopping") {
+      if (host.state === "sleeping" || (host.state === "error" && host.runnerKey) || host.state === "stopping") {
         const woken = await this.wakeSession(caller, threadId, options.machine ? { machine: options.machine } : {});
         if (!woken.ok) return woken;
         return { ok: true, value: { session: woken.value, reused: true } };
       }
-      if (existing.state === "error" && !existing.runnerKey && this.acct.state === "ready") {
-        const prov = await this.beginProvision(caller, existing, edgeUrl, {
+      if (host.state === "error" && !host.runnerKey && this.acct.state === "ready") {
+        const prov = await this.beginProvision(caller, host, edgeUrl, {
           ...(options.handoffEpoch !== undefined ? { handoffEpoch: options.handoffEpoch } : {})
         });
         if (!prov.ok) return prov;
-        return { ok: true, value: { session: prov.value, reused: true } };
+        return { ok: true, value: { session: this.sessionView(existing), reused: true } };
       }
       return { ok: true, value: { session: this.sessionView(existing), reused: true } };
     }
@@ -1834,7 +1851,16 @@ export class CloudAccount extends DurableObject<Env> {
       [...this.sessions.values()].find((candidate) => candidate.sandboxId === event.sandboxId);
     if (!s || s.sandboxId !== event.sandboxId) return { handled: false };
     const now = Date.now();
-    const eventAt = event.createdAt ?? now;
+    const isLifecycleEvent =
+      event.type === "sandbox.ready" || event.type === "sandbox.hydrated" || event.type === "sandbox.archived";
+    if (event.createdAt !== undefined) {
+      if (isLifecycleEvent && event.createdAt < (s.awakeSince ?? 0)) {
+        return { handled: false };
+      }
+      if (event.createdAt < (s.lastWebhookAt ?? 0)) {
+        return { handled: false };
+      }
+    }
     switch (event.type) {
       case "sandbox.ready":
         s.healthCode = undefined;
@@ -1843,13 +1869,21 @@ export class CloudAccount extends DurableObject<Env> {
         if (s.workflow?.kind === "provision") this.sendEvent(s, "provision", "sandbox-ready");
         break;
       case "sandbox.archived": {
-        if (eventAt < (s.awakeSince ?? 0) || eventAt < (s.lastWebhookAt ?? 0)) {
-          return { handled: false };
+        if (s.state === "ready" && event.createdAt === undefined) {
+          const provider = this.providerOf(s);
+          if (!provider) return { handled: false };
+          try {
+            const info = await provider.get(s.sandboxId);
+            if (info.state !== "stopped") return { handled: false };
+          } catch {
+            return { handled: false };
+          }
         }
         if (s.workflow?.kind === "sleep") this.sendEvent(s, "sleep", "sandbox-archived");
         else if (s.workflow?.kind === "delete") this.sendEvent(s, "delete", "sandbox-archived");
         else if (s.workflow?.kind === "wake") this.sendEvent(s, "wake", "sandbox-archived");
         if (s.state === "ready") {
+          const stopAt = event.createdAt ?? now;
           s.state = "sleeping";
           s.awakeSince = undefined;
           s.idleCheckAt = undefined;
@@ -1861,9 +1895,9 @@ export class CloudAccount extends DurableObject<Env> {
           s.awaitingOnline = false;
           s.wakeTrace = undefined;
           s.wakeStage = undefined;
-          this.noteStopped(s, eventAt);
+          this.noteStopped(s, stopAt);
           const warmWindow = this.providerOf(s)?.capabilities.warmResumeWindowMs;
-          const warmUntil = warmWindow !== undefined ? eventAt + warmWindow : undefined;
+          const warmUntil = warmWindow !== undefined ? stopAt + warmWindow : undefined;
           s.warmUntil = warmUntil !== undefined && warmUntil > now ? warmUntil : undefined;
           this.ledger("stop", s, { detail: "stopped by webhook (sandbox.archived)" });
           this.scheduleReconcile();
@@ -1884,7 +1918,9 @@ export class CloudAccount extends DurableObject<Env> {
         if (s.workflow) this.sendEvent(s, s.workflow.kind, "sandbox-error");
         break;
     }
-    s.lastWebhookAt = Math.max(s.lastWebhookAt ?? 0, eventAt);
+    if (event.createdAt !== undefined) {
+      s.lastWebhookAt = Math.max(s.lastWebhookAt ?? 0, event.createdAt);
+    }
     await this.saveSession(s);
     await this.saveAccount();
     return { handled: true };
