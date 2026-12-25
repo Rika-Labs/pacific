@@ -458,13 +458,15 @@ impl WorkspaceHost {
                                 }
                             }
                         }
-                        if let Some(inner) = weak.upgrade()
-                            && inner
+                        if let Some(inner) = weak.upgrade() {
+                            let mut room = lock(&inner.room);
+                            if inner
                                 .join_generation
                                 .load(std::sync::atomic::Ordering::SeqCst)
                                 == generation
-                        {
-                            *lock(&inner.room) = None;
+                            {
+                                *room = None;
+                            }
                         }
                         return;
                     }

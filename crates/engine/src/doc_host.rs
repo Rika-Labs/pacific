@@ -1895,7 +1895,12 @@ impl DocHost {
         force_checkpoint: bool,
         spawn_internal_watchdog: bool,
     ) -> Result<(), String> {
-        let generation = self.inner.quiesce_generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let was_parked = self.inner.parked.load(Ordering::SeqCst);
+        let generation = if was_parked && !park {
+            self.inner.quiesce_generation.load(Ordering::SeqCst)
+        } else {
+            self.inner.quiesce_generation.fetch_add(1, Ordering::SeqCst) + 1
+        };
         self.inner.quiesced.store(true, Ordering::SeqCst);
         let dispatch_wait = if force_checkpoint {
             std::time::Duration::from_secs(2)
@@ -1909,7 +1914,9 @@ impl DocHost {
                     tracing::warn!("force-checkpoint parking while dispatch is still draining");
                     break;
                 }
-                self.lift_quiesce();
+                if !was_parked {
+                    self.lift_quiesce();
+                }
                 return Err("work is still being dispatched".into());
             }
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
@@ -1931,7 +1938,9 @@ impl DocHost {
                 None
             };
             if let Some(why) = busy {
-                self.lift_quiesce();
+                if !was_parked {
+                    self.lift_quiesce();
+                }
                 return Err(why);
             }
         }
@@ -1939,7 +1948,9 @@ impl DocHost {
             if force_checkpoint {
                 tracing::warn!(error = %why, "force-checkpoint parking despite thread checkpoint error");
             } else {
-                self.lift_quiesce();
+                if !was_parked {
+                    self.lift_quiesce();
+                }
                 return Err(why);
             }
         }

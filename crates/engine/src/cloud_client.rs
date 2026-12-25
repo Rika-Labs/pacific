@@ -522,6 +522,26 @@ impl CloudClient {
         chat_id: &str,
         epoch: u64,
     ) -> Result<(Vec<u8>, Option<String>), EngineError> {
+        match self.get_handoff_bundle_inner(chat_id, epoch, false).await? {
+            Some(res) => Ok(res),
+            None => unreachable!("allow_404 is false"),
+        }
+    }
+
+    pub async fn get_handoff_bundle_opt(
+        &self,
+        chat_id: &str,
+        epoch: u64,
+    ) -> Result<Option<(Vec<u8>, Option<String>)>, EngineError> {
+        self.get_handoff_bundle_inner(chat_id, epoch, true).await
+    }
+
+    async fn get_handoff_bundle_inner(
+        &self,
+        chat_id: &str,
+        epoch: u64,
+        allow_404: bool,
+    ) -> Result<Option<(Vec<u8>, Option<String>)>, EngineError> {
         require_id(chat_id, "chatId")?;
         let epoch_s = epoch.to_string();
         let target = self.target()?;
@@ -541,6 +561,9 @@ impl CloudClient {
                 ))
             })?;
         let status = response.status().as_u16();
+        if allow_404 && status == 404 {
+            return Ok(None);
+        }
         let sha_header = response
             .headers()
             .get("x-pacific-sha256")
@@ -573,7 +596,7 @@ impl CloudClient {
         if !(200..300).contains(&status) {
             return Err(edge_error(status, &body, "Download handoff bundle"));
         }
-        Ok((body, sha_header))
+        Ok(Some((body, sha_header)))
     }
 
     pub async fn delete_handoff_bundle(

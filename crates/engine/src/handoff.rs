@@ -25,6 +25,7 @@ const MAX_OUTER_DECOMPRESSED_BYTES: u64 = (MAX_BUNDLE_BYTES as u64) * 4;
 const MAX_HARNESS_SESSION_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_UNTRACKED_ENTRIES: usize = 10_000;
 const MAX_UNTRACKED_TOTAL_BYTES: u64 = (MAX_BUNDLE_BYTES as u64) * 2;
+const MAX_SESSION_SCAN_DEPTH: usize = 16;
 const MAX_STDERR_BYTES: u64 = 1024 * 1024;
 const MAX_JSONL_LINE_BYTES: usize = 8 * 1024 * 1024;
 const GIT_COMMAND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
@@ -306,6 +307,9 @@ pub fn build_handoff_bundle(
                 "git bundle create failed: {}",
                 String::from_utf8_lossy(&output.stderr).trim()
             )));
+        }
+        if std::fs::metadata(&bundle_path)?.len() > MAX_BUNDLE_BYTES as u64 {
+            return Err(HandoffError::BundleTooLarge);
         }
         Some(std::fs::read(&bundle_path)?)
     } else {
@@ -789,8 +793,7 @@ pub fn apply_handoff_bundle(
                     None
                 } else {
                     let ref_name = format!("refs/heads/{fallback_branch}");
-                    rollback.target_branch_prev_sha =
-                        git_try_rev_parse(&landing_dir, &ref_name).ok().flatten();
+                    rollback.target_branch_prev_sha = git_try_rev_parse(&landing_dir, &ref_name)?;
                     rollback.target_branch_name = Some(fallback_branch.clone());
                     run_git_ok(
                         &landing_dir,
@@ -801,8 +804,7 @@ pub fn apply_handoff_bundle(
                 }
             } else {
                 let ref_name = format!("refs/heads/{target_branch}");
-                rollback.target_branch_prev_sha =
-                    git_try_rev_parse(&landing_dir, &ref_name).ok().flatten();
+                rollback.target_branch_prev_sha = git_try_rev_parse(&landing_dir, &ref_name)?;
                 rollback.target_branch_name = Some(target_branch.to_owned());
                 run_git_ok(
                     &landing_dir,
@@ -897,28 +899,58 @@ fn unpack_untracked_tar(tar_bytes: &[u8], landing_dir: &Path) -> Result<(), Hand
     unpack_untracked_tar_from_reader(tar_bytes, landing_dir, &mut files, &mut dirs)
 }
 
+fn ensure_parent_dirs_no_symlink(
+    root: &Path,
+    rel_parent: &Path,
+    mut created_dirs: Option<&mut Vec<PathBuf>>,
+) -> Result<(), HandoffError> {
+    let mut cur = root.to_path_buf();
+    for component in rel_parent.components() {
+        let Component::Normal(name) = component else {
+            return Err(HandoffError::UnsafeArchivePath(
+                rel_parent.display().to_string(),
+            ));
+        };
+        cur.push(name);
+        match std::fs::symlink_metadata(&cur) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+                    return Err(HandoffError::UnsafeArchivePath(
+                        rel_parent.display().to_string(),
+                    ));
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => match std::fs::create_dir(&cur) {
+                Ok(()) => {
+                    if let Some(dirs) = created_dirs.as_deref_mut() {
+                        dirs.push(cur.clone());
+                    }
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let meta = std::fs::symlink_metadata(&cur)?;
+                    if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+                        return Err(HandoffError::UnsafeArchivePath(
+                            rel_parent.display().to_string(),
+                        ));
+                    }
+                }
+                Err(err) => return Err(err.into()),
+            },
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
+}
+
 fn ensure_parent_dirs_tracked(
     landing_dir: &Path,
     parent: &Path,
     created_dirs: &mut Vec<PathBuf>,
-) -> std::io::Result<()> {
-    let mut missing = Vec::new();
-    let mut cur = parent;
-    while cur != landing_dir && !cur.exists() {
-        missing.push(cur.to_path_buf());
-        match cur.parent() {
-            Some(p) => cur = p,
-            None => break,
-        }
-    }
-    for dir in missing.into_iter().rev() {
-        match std::fs::create_dir(&dir) {
-            Ok(()) => created_dirs.push(dir),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(e),
-        }
-    }
-    Ok(())
+) -> Result<(), HandoffError> {
+    let rel_parent = parent
+        .strip_prefix(landing_dir)
+        .map_err(|_| HandoffError::UnsafeArchivePath(parent.display().to_string()))?;
+    ensure_parent_dirs_no_symlink(landing_dir, rel_parent, Some(created_dirs))
 }
 
 fn unpack_untracked_tar_from_reader<R: Read>(
@@ -1057,7 +1089,15 @@ fn export_claude_session(
     if let Ok(sidecar_meta) = std::fs::symlink_metadata(&sidecar_dir)
         && sidecar_meta.file_type().is_dir()
     {
-        collect_files_recursive(&project_dir, &sidecar_dir, &mut total_bytes, &mut files)?;
+        let mut entry_count = 0usize;
+        collect_files_recursive(
+            &project_dir,
+            &sidecar_dir,
+            0,
+            &mut entry_count,
+            &mut total_bytes,
+            &mut files,
+        )?;
     }
 
     let mut file_names = Vec::with_capacity(files.len());
@@ -1095,10 +1135,13 @@ fn export_codex_session(
 
     let mut matches = Vec::new();
     let mut total_bytes = 0u64;
+    let mut entry_count = 0usize;
     collect_matching_codex_files(
         &sessions_dir,
         &sessions_dir,
         &req.session_id,
+        0,
+        &mut entry_count,
         &mut total_bytes,
         &mut matches,
     )?;
@@ -1204,10 +1247,11 @@ fn import_native_session(
     let root_canon = std::fs::canonicalize(&dest_root)?;
     for (rel_path, data) in staged {
         let dest = dest_root.join(&rel_path);
+        let rel_parent = rel_path.parent().unwrap_or_else(|| Path::new(""));
+        ensure_parent_dirs_no_symlink(&dest_root, rel_parent, None)?;
         let parent = dest
             .parent()
             .ok_or_else(|| HandoffError::UnsafeArchivePath(rel_path.display().to_string()))?;
-        std::fs::create_dir_all(parent)?;
         let parent_canon = std::fs::canonicalize(parent)?;
         if !parent_canon.starts_with(&root_canon) {
             return Err(HandoffError::UnsafeArchivePath(
@@ -1265,10 +1309,22 @@ fn collect_matching_codex_files(
     base: &Path,
     dir: &Path,
     session_id: &str,
+    depth: usize,
+    entry_count: &mut usize,
     total_bytes: &mut u64,
     out: &mut Vec<(String, Vec<u8>)>,
 ) -> Result<(), HandoffError> {
-    let mut entries: Vec<_> = std::fs::read_dir(dir)?.collect::<Result<Vec<_>, _>>()?;
+    if depth > MAX_SESSION_SCAN_DEPTH {
+        return Err(HandoffError::BundleTooLarge);
+    }
+    let mut entries = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        *entry_count = entry_count.saturating_add(1);
+        if *entry_count > MAX_UNTRACKED_ENTRIES {
+            return Err(HandoffError::BundleTooLarge);
+        }
+        entries.push(entry?);
+    }
     entries.sort_by_key(|e| e.file_name());
     for entry in entries {
         let path = entry.path();
@@ -1277,7 +1333,15 @@ fn collect_matching_codex_files(
             continue;
         }
         if meta.file_type().is_dir() {
-            collect_matching_codex_files(base, &path, session_id, total_bytes, out)?;
+            collect_matching_codex_files(
+                base,
+                &path,
+                session_id,
+                depth + 1,
+                entry_count,
+                total_bytes,
+                out,
+            )?;
         } else if meta.file_type().is_file() {
             let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
                 continue;
@@ -1306,10 +1370,22 @@ fn collect_matching_codex_files(
 fn collect_files_recursive(
     base: &Path,
     dir: &Path,
+    depth: usize,
+    entry_count: &mut usize,
     total_bytes: &mut u64,
     out: &mut Vec<(String, Vec<u8>)>,
 ) -> Result<(), HandoffError> {
-    let mut entries: Vec<_> = std::fs::read_dir(dir)?.collect::<Result<Vec<_>, _>>()?;
+    if depth > MAX_SESSION_SCAN_DEPTH {
+        return Err(HandoffError::BundleTooLarge);
+    }
+    let mut entries = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        *entry_count = entry_count.saturating_add(1);
+        if *entry_count > MAX_UNTRACKED_ENTRIES {
+            return Err(HandoffError::BundleTooLarge);
+        }
+        entries.push(entry?);
+    }
     entries.sort_by_key(|e| e.file_name());
     for entry in entries {
         let path = entry.path();
@@ -1318,7 +1394,7 @@ fn collect_files_recursive(
             continue;
         }
         if meta.file_type().is_dir() {
-            collect_files_recursive(base, &path, total_bytes, out)?;
+            collect_files_recursive(base, &path, depth + 1, entry_count, total_bytes, out)?;
         } else if meta.file_type().is_file() {
             *total_bytes = total_bytes.saturating_add(meta.len());
             if *total_bytes > MAX_HARNESS_SESSION_BYTES {
@@ -2632,5 +2708,63 @@ mod tests {
                 0o644
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_intermediate_symlink_before_creating_child_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let outside = tmp.path().join("outside");
+        let root = tmp.path().join("root");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
+
+        let mut created = Vec::new();
+        let err = ensure_parent_dirs_tracked(
+            &root,
+            &root.join("link/nested/deep"),
+            &mut created,
+        );
+        assert!(matches!(err, Err(HandoffError::UnsafeArchivePath(_))));
+        assert!(created.is_empty());
+        assert!(!outside.join("nested").exists());
+
+        let err2 = ensure_parent_dirs_no_symlink(&root, Path::new("link/nested/deep"), None);
+        assert!(matches!(err2, Err(HandoffError::UnsafeArchivePath(_))));
+        assert!(!outside.join("nested").exists());
+    }
+
+    #[test]
+    fn session_scan_enforces_max_recursion_depth() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("sessions");
+        let mut deep = base.clone();
+        for i in 0..=MAX_SESSION_SCAN_DEPTH + 1 {
+            deep = deep.join(format!("d{i}"));
+        }
+        std::fs::create_dir_all(&deep).unwrap();
+        let sid = "019a-codex-1234";
+        std::fs::write(deep.join(format!("rollout-{sid}.jsonl")), "{}\n").unwrap();
+
+        let mut entry_count = 0usize;
+        let mut total_bytes = 0u64;
+        let mut out = Vec::new();
+        let err = collect_matching_codex_files(
+            &base,
+            &base,
+            sid,
+            0,
+            &mut entry_count,
+            &mut total_bytes,
+            &mut out,
+        );
+        assert!(matches!(err, Err(HandoffError::BundleTooLarge)));
+
+        let mut entry_count = 0usize;
+        let mut total_bytes = 0u64;
+        let mut out = Vec::new();
+        let err = collect_files_recursive(&base, &base, 0, &mut entry_count, &mut total_bytes, &mut out);
+        assert!(matches!(err, Err(HandoffError::BundleTooLarge)));
     }
 }

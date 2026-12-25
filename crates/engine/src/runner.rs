@@ -580,17 +580,65 @@ async fn apply_boot_handoff_if_needed(
         None,
     );
     match cloud
-        .get_handoff_bundle(&session.thread_id, handoff_epoch)
+        .get_handoff_bundle_opt(&session.thread_id, handoff_epoch)
         .await
     {
-        Ok((bundle_bytes, header_sha)) => {
+        Ok(None) => {
+            let has_applied_marker = crate::rpc::handoff_rpc::read_handoff_applied_marker(
+                data_dir,
+                &session.thread_id,
+                handoff_epoch,
+            )
+            .is_some_and(|cached| {
+                cached
+                    .sha256
+                    .as_deref()
+                    .map(str::trim)
+                    .is_some_and(|s| !s.is_empty())
+            });
+            if has_applied_marker {
+                finish_step(step, "Applied workspace handoff".into(), None, true);
+                return;
+            }
+            tracing::warn!(
+                chat = %session.thread_id,
+                epoch = handoff_epoch,
+                "runner: handoff bundle not found (404) on boot and no applied marker present"
+            );
+            finish_step(
+                step,
+                "Could not download workspace handoff".into(),
+                Some("Handoff bundle not found (404)".into()),
+                false,
+            );
+        }
+        Ok(Some((bundle_bytes, header_sha))) => {
+            let Some(header_sha_trimmed) = header_sha
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+            else {
+                tracing::warn!(
+                    chat = %session.thread_id,
+                    epoch = handoff_epoch,
+                    "runner: handoff bundle response missing required x-pacific-sha256 header"
+                );
+                finish_step(
+                    step,
+                    "Workspace handoff failed".into(),
+                    Some("Handoff bundle missing required x-pacific-sha256 header".into()),
+                    false,
+                );
+                return;
+            };
             if let Some(cached) = crate::rpc::handoff_rpc::read_handoff_applied_marker(
                 data_dir,
                 &session.thread_id,
                 handoff_epoch,
             ) && crate::rpc::handoff_rpc::marker_sha_matches(
                 cached.sha256.as_deref(),
-                header_sha.as_deref(),
+                Some(header_sha_trimmed.as_str()),
             ) {
                 finish_step(step, "Applied workspace handoff".into(), None, true);
                 return;
@@ -601,11 +649,11 @@ async fn apply_boot_handoff_if_needed(
                 .map(Path::to_path_buf)
                 .unwrap_or_else(|| data_dir.join("worktrees"));
             let chat_id = session.thread_id.clone();
-            let header_sha_for_apply = header_sha.clone();
+            let header_sha_for_apply = header_sha_trimmed.clone();
             match tokio::task::spawn_blocking(move || {
                 crate::handoff::apply_handoff_bundle(
                     &bundle_bytes,
-                    header_sha_for_apply.as_deref(),
+                    Some(header_sha_for_apply.as_str()),
                     &target_dir,
                     &worktrees_root,
                     &chat_id,
@@ -620,7 +668,7 @@ async fn apply_boot_handoff_if_needed(
                         &session.thread_id,
                         handoff_epoch,
                         &applied,
-                        header_sha.as_deref(),
+                        Some(header_sha_trimmed.as_str()),
                     );
                     finish_step(step, "Applied workspace handoff".into(), None, true);
                 }

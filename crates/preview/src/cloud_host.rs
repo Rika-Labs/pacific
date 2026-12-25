@@ -75,7 +75,8 @@ impl CloudPreviewPublisher {
     }
 
     /// Publishes `port` via Edge `POST /cloud/{org}/sessions/{chat}/host-port`,
-    /// falling back to Boat's local `host <port> --localhost` CLI if present in `$PATH`.
+    /// falling back to Boat's local `host <port> --localhost` CLI only when Edge is
+    /// unavailable (not when Edge refuses the request).
     /// Returns the cached URL immediately if already published.
     pub async fn publish(
         &self,
@@ -86,22 +87,60 @@ impl CloudPreviewPublisher {
         port: u16,
         title: Option<&str>,
     ) -> Option<String> {
+        self.publish_with_fallback(
+            edge_url,
+            org_id,
+            chat_id,
+            bearer_token,
+            port,
+            title,
+            || try_local_boat_host(port),
+        )
+        .await
+    }
+
+    async fn publish_with_fallback<F, Fut>(
+        &self,
+        edge_url: Option<&str>,
+        org_id: Option<&str>,
+        chat_id: Option<&str>,
+        bearer_token: Option<&str>,
+        port: u16,
+        title: Option<&str>,
+        fallback: F,
+    ) -> Option<String>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Option<String>>,
+    {
         if let Some(existing) = self.cached(port) {
             return Some(existing);
         }
         if let (Some(edge), Some(org), Some(chat), Some(token)) =
             (edge_url, org_id, chat_id, bearer_token)
-            && let Some(url) = publish_via_edge(edge, org, chat, token, port, title).await
         {
-            self.remember(port, url.clone());
-            return Some(url);
+            match publish_via_edge(edge, org, chat, token, port, title).await {
+                EdgePublish::Published(url) => {
+                    self.remember(port, url.clone());
+                    return Some(url);
+                }
+                EdgePublish::Refused => return None,
+                EdgePublish::Unavailable => {}
+            }
         }
-        if let Some(url) = try_local_boat_host(port).await {
+        if let Some(url) = fallback().await {
             self.remember(port, url.clone());
             return Some(url);
         }
         None
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum EdgePublish {
+    Published(String),
+    Unavailable,
+    Refused,
 }
 
 pub fn is_reserved_boat_port(port: u16) -> bool {
@@ -112,12 +151,28 @@ pub fn is_privileged_or_reserved_boat_port(port: u16) -> bool {
     port < 1024 || is_reserved_boat_port(port)
 }
 
+fn is_valid_dns_label(label: &str) -> bool {
+    !label.is_empty()
+        && label.len() <= 63
+        && label
+            .as_bytes()
+            .first()
+            .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        && label
+            .as_bytes()
+            .last()
+            .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        && label
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
 /// Strictly validates a Cloud HTTPS preview URL:
 /// - must parse cleanly with `reqwest::Url::parse`
 /// - scheme must be `https`
 /// - no username or password
 /// - no control characters or ASCII whitespace
-/// - must be a domain hostname ending in `.on.boat.dev` with a non-empty subdomain
+/// - must be a domain hostname ending in `.on.boat.dev` with valid DNS labels
 ///   (rejects `localhost` and IP literals)
 /// - bounded length (<= 1024)
 pub fn validate_public_url(raw: &str) -> Option<String> {
@@ -143,7 +198,7 @@ pub fn validate_public_url(raw: &str) -> Option<String> {
         return None;
     }
     let sub = host.strip_suffix(".on.boat.dev")?;
-    if sub.is_empty() || sub.starts_with('.') || sub.ends_with('.') {
+    if sub.is_empty() || !sub.split('.').all(is_valid_dns_label) {
         return None;
     }
     Some(trimmed.to_owned())
@@ -156,13 +211,17 @@ async fn publish_via_edge(
     bearer_token: &str,
     port: u16,
     title: Option<&str>,
-) -> Option<String> {
+) -> EdgePublish {
     if is_privileged_or_reserved_boat_port(port) {
-        return None;
+        return EdgePublish::Refused;
     }
-    let mut url = reqwest::Url::parse(edge_url).ok()?;
+    let Ok(mut url) = reqwest::Url::parse(edge_url) else {
+        return EdgePublish::Unavailable;
+    };
     {
-        let mut segments = url.path_segments_mut().ok()?;
+        let Ok(mut segments) = url.path_segments_mut() else {
+            return EdgePublish::Unavailable;
+        };
         segments.pop_if_empty();
         segments.push("cloud");
         segments.push(org_id);
@@ -174,24 +233,37 @@ async fn publish_via_edge(
     if let Some(title) = title.filter(|t| !t.trim().is_empty()) {
         body["title"] = serde_json::Value::String(title.to_owned());
     }
-    let client = reqwest::Client::builder()
-        .timeout(HOST_CLI_TIMEOUT)
-        .build()
-        .ok()?;
-    let resp = client
+    let Ok(client) = reqwest::Client::builder().timeout(HOST_CLI_TIMEOUT).build() else {
+        return EdgePublish::Unavailable;
+    };
+    let Ok(resp) = client
         .post(url)
         .bearer_auth(bearer_token)
         .json(&body)
         .send()
         .await
-        .ok()?;
-    if !resp.status().is_success() {
-        return None;
+    else {
+        return EdgePublish::Unavailable;
+    };
+    let status = resp.status().as_u16();
+    if !(200..300).contains(&status) {
+        return match status {
+            501 | 502 | 503 | 504 => EdgePublish::Unavailable,
+            400 | 401 | 403 | 404 | 422 => EdgePublish::Refused,
+            _ => EdgePublish::Refused,
+        };
     }
-    let json: serde_json::Value = resp.json().await.ok()?;
-    json.get("url")
+    let Ok(json): Result<serde_json::Value, _> = resp.json().await else {
+        return EdgePublish::Refused;
+    };
+    match json
+        .get("url")
         .and_then(|v| v.as_str())
         .and_then(validate_public_url)
+    {
+        Some(url) => EdgePublish::Published(url),
+        None => EdgePublish::Refused,
+    }
 }
 
 /// Extracts the first validated `https://*.on.boat.dev` URL from Boat's `host` CLI output.
@@ -308,6 +380,17 @@ mod tests {
         assert!(validate_public_url("https://127.0.0.1:5173").is_none());
         assert!(validate_public_url("https://[::1]:5173").is_none());
         assert!(validate_public_url("https://evil.example.com").is_none());
+        // Malformed DNS labels rejected
+        assert!(validate_public_url("https://-abc.on.boat.dev").is_none());
+        assert!(validate_public_url("https://abc-.on.boat.dev").is_none());
+        assert!(validate_public_url("https://a..b.on.boat.dev").is_none());
+        assert!(validate_public_url("https://a_b.on.boat.dev").is_none());
+        let label_63 = "a".repeat(63);
+        let label_64 = "a".repeat(64);
+        assert!(validate_public_url(&format!("https://{label_63}.on.boat.dev")).is_some());
+        assert!(validate_public_url(&format!("https://{label_64}.on.boat.dev")).is_none());
+        assert!(validate_public_url("https://my-app.sub-1.on.boat.dev?_token=tok").is_some());
+        assert!(validate_public_url("https://ABC-5173.on.boat.dev?_token=tok").is_some());
         assert!(is_reserved_boat_port(22));
         assert!(is_reserved_boat_port(6080));
         assert!(is_reserved_boat_port(8090));
@@ -321,5 +404,112 @@ mod tests {
         assert!(is_privileged_or_reserved_boat_port(1023));
         assert!(!is_privileged_or_reserved_boat_port(1024));
         assert!(!is_privileged_or_reserved_boat_port(5173));
+    }
+
+    async fn spawn_fixed_status_server(status: u16, body: &'static str) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = [0u8; 4096];
+                let _ = socket.read(&mut buf).await;
+                let resp = format!(
+                    "HTTP/1.1 {status} Test\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(resp.as_bytes()).await;
+            }
+        });
+        format!("http://{addr}")
+    }
+
+    #[tokio::test]
+    async fn edge_refused_does_not_fall_back_to_local_boat_host() {
+        for status in [400, 401, 403, 404, 422] {
+            let edge_url = spawn_fixed_status_server(status, r#"{"error":"refused"}"#).await;
+            let publisher = CloudPreviewPublisher::new();
+            let fallback_called = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let called = fallback_called.clone();
+            let res = publisher
+                .publish_with_fallback(
+                    Some(&edge_url),
+                    Some("org-1"),
+                    Some("chat-1"),
+                    Some("tok"),
+                    5173,
+                    Some("dev"),
+                    move || async move {
+                        called.store(true, std::sync::atomic::Ordering::SeqCst);
+                        Some("https://fallback-5173.on.boat.dev?_token=x".to_owned())
+                    },
+                )
+                .await;
+            assert!(res.is_none(), "status {status} should return None");
+            assert!(
+                !fallback_called.load(std::sync::atomic::Ordering::SeqCst),
+                "status {status} must NOT fall back to local boat host"
+            );
+            assert!(publisher.cached(5173).is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn edge_unavailable_falls_back_to_local_boat_host() {
+        for status in [501, 502, 503, 504] {
+            let edge_url = spawn_fixed_status_server(status, r#"{"error":"unavailable"}"#).await;
+            let publisher = CloudPreviewPublisher::new();
+            let fallback_called = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let called = fallback_called.clone();
+            let res = publisher
+                .publish_with_fallback(
+                    Some(&edge_url),
+                    Some("org-1"),
+                    Some("chat-1"),
+                    Some("tok"),
+                    5173,
+                    Some("dev"),
+                    move || async move {
+                        called.store(true, std::sync::atomic::Ordering::SeqCst);
+                        Some("https://fallback-5173.on.boat.dev?_token=x".to_owned())
+                    },
+                )
+                .await;
+            assert_eq!(
+                res.as_deref(),
+                Some("https://fallback-5173.on.boat.dev?_token=x"),
+                "status {status} should fall back"
+            );
+            assert!(fallback_called.load(std::sync::atomic::Ordering::SeqCst));
+        }
+
+        // Valid 200 publishes without invoking fallback
+        let edge_url = spawn_fixed_status_server(
+            200,
+            r#"{"url":"https://edge-5173.on.boat.dev?_token=edge"}"#,
+        )
+        .await;
+        let publisher = CloudPreviewPublisher::new();
+        let fallback_called = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let called = fallback_called.clone();
+        let res = publisher
+            .publish_with_fallback(
+                Some(&edge_url),
+                Some("org-1"),
+                Some("chat-1"),
+                Some("tok"),
+                5173,
+                Some("dev"),
+                move || async move {
+                    called.store(true, std::sync::atomic::Ordering::SeqCst);
+                    Some("https://fallback-5173.on.boat.dev?_token=x".to_owned())
+                },
+            )
+            .await;
+        assert_eq!(
+            res.as_deref(),
+            Some("https://edge-5173.on.boat.dev?_token=edge")
+        );
+        assert!(!fallback_called.load(std::sync::atomic::Ordering::SeqCst));
     }
 }

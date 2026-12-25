@@ -802,15 +802,14 @@ impl RpcService for HeadlessRpc {
                 .get("forceCheckpoint")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
-            if park
-                && let Some(prev) = self
-                    .park_watchdog
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .take()
-            {
-                prev.cancel();
+            if self.doc_host.is_parked() && park {
+                return RpcReply::value(&serde_json::json!({
+                    "quiesced": true,
+                    "parked": true,
+                    "checkpointed": true
+                }));
             }
+            let was_parked = self.doc_host.is_parked();
             return RpcReply::value(
                 &match self
                     .doc_host
@@ -818,6 +817,14 @@ impl RpcService for HeadlessRpc {
                     .await
                 {
                     Ok(()) if park => {
+                        if let Some(prev) = self
+                            .park_watchdog
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .take()
+                        {
+                            prev.cancel();
+                        }
                         // Drop Edge WebSockets and HostRelay BEFORE flushing and WAL-checkpointing
                         // SQLite so zero sync writes can land after the snapshot checkpoint.
                         self.host_relay
@@ -898,6 +905,15 @@ impl RpcService for HeadlessRpc {
                         })
                     }
                     Ok(()) => {
+                        if !was_parked
+                            && let Some(prev) = self
+                                .park_watchdog
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .take()
+                        {
+                            prev.cancel();
+                        }
                         cloud_disk::pre_sleep_cleanup(&self.data_dir).await;
                         let doc_host = self.doc_host.clone();
                         let checkpointed = tokio::task::spawn_blocking(move || {
@@ -906,7 +922,15 @@ impl RpcService for HeadlessRpc {
                         })
                         .await
                         .unwrap_or(false);
-                        serde_json::json!({ "quiesced": true, "checkpointed": checkpointed })
+                        if was_parked {
+                            serde_json::json!({
+                                "quiesced": true,
+                                "parked": true,
+                                "checkpointed": checkpointed
+                            })
+                        } else {
+                            serde_json::json!({ "quiesced": true, "checkpointed": checkpointed })
+                        }
                     }
                     Err(busy) => serde_json::json!({ "quiesced": false, "busy": busy }),
                 },
@@ -1429,10 +1453,13 @@ impl Engine {
                     if preview_cancel.is_cancelled() {
                         break;
                     }
+                    let resumed = preview_resume.notified();
+                    tokio::pin!(resumed);
+                    resumed.as_mut().enable();
                     if preview_paused.load(std::sync::atomic::Ordering::SeqCst) {
                         tokio::select! {
                             _ = preview_cancel.cancelled() => break,
-                            _ = preview_resume.notified() => continue,
+                            _ = &mut resumed => continue,
                         }
                     }
                     let now = tokio::time::Instant::now();

@@ -296,7 +296,7 @@ fn catalog() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "move_thread",
-            description: "Move a chat between this device and Cloud (or another device), transferring git commits, staged/unstaged/untracked changes, and conversation context in place.",
+            description: "Move a chat between this device and Cloud (or another device), transferring git commits, staged/unstaged/untracked changes, and conversation context in place. Must be initiated from a desktop or mobile client; Cloud machines reject initiating moves directly.",
             input_schema: thread_key_schema(json!({
                 "target": { "type": "string", "description": "Destination: 'cloud', 'local', or a device id/exact name." },
                 "stop_active_turn": { "type": "boolean", "default": false, "description": "Interrupt an active turn on the source host before moving." }
