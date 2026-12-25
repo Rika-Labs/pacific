@@ -21,14 +21,18 @@ pub(super) enum Mode {
 pub(super) enum Wake {
     #[default]
     Each,
+    Any,
     All,
+    Tree,
 }
 
 impl Wake {
     fn wire(self) -> pacific_proto::CompletionWake {
         match self {
             Wake::Each => pacific_proto::CompletionWake::Always,
+            Wake::Any => pacific_proto::CompletionWake::Any,
             Wake::All => pacific_proto::CompletionWake::SettledOnly,
+            Wake::Tree => pacific_proto::CompletionWake::Tree,
         }
     }
 }
@@ -72,13 +76,13 @@ pub(super) fn inherited_access(ceiling: AccessMode, modes: &[AccessMode]) -> Acc
         .unwrap_or(ceiling)
 }
 
-const CREATE_THREAD: &str = "Delegate work to a child of your thread (kind subagent, the default): any connected provider (see list_harnesses), whichever you run on, on this device or another of the person's. Put the whole task in `prompt`. It runs in the background: this returns a taskId at once, you carry on or end your turn, your thread then reads as waiting, and Pacific wakes you with the result. Don't wait or poll. `mode: \"wait\"` blocks instead: only for something short you can't go on without. For several at once use create_threads. Delegation is one level deep: a thread that has a parent cannot create threads. kind side is a side conversation for the person; kind standalone is a session with no parent, on any device: only when the person asks for one, or the work has to live outside this thread. With cloud, the thread runs on a Cloud machine of its own (any built-in agent), from a Cloud thread or a project with a GitHub repository. Without a project, device or cwd it works in your own folder; name a project and/or device to put it elsewhere (catalogs are validated on that host).";
+const CREATE_THREAD: &str = "Delegate work to a child of your thread (kind subagent, the default): any connected provider (see list_harnesses), whichever you run on, on this device or another of the person's. Put the whole task in `prompt`. It runs in the background: this returns a taskId at once, you carry on or end your turn, your thread then reads as waiting, and Pacific wakes you with the result. Don't wait or poll. `mode: \"wait\"` blocks instead: only for something short you can't go on without. For several at once use create_threads. Subagents nest up to the tree's depth limit (default 3) and report vertically to their parent. kind side is a side conversation for the person; kind standalone is a session with no parent, on any device: only when the person asks for one, or the work has to live outside this thread. With cloud or isolation \"cloud\", the thread runs on a Cloud machine of its own (any built-in agent), from a Cloud thread or a project with a GitHub repository. Without a project, device or cwd it works in your own folder; name a project and/or device to put it elsewhere (catalogs are validated on that host).";
 const START_THREAD: &str = "Start a thread of this space: a full session with its own agent and context and, in a Git project, its own worktree and branch. Put the whole brief in `prompt`: it can't see this conversation. It runs in the background: this returns a taskId at once, you carry on or end your turn, and Pacific wakes you with the result. Don't wait or poll. For several at once use create_threads. It uses your agent, model and project unless you name others: name another agent or model only when the person asks. It can run on another of the person's devices (name the project there too), or with cloud on a Cloud machine of its own. kind standalone is a session outside the space: only when the person asks for one.";
 const START_THREADS: &str = "Start several threads of this space at once (create_thread's arguments per request, each with its whole brief in prompt). All run together in the background and wake you as they settle (`wake: \"all\"` on each: once, when every one has). End your turn when you have nothing else to do. Results preserve request order and include per-request errors; successful requests are not rolled back.";
-const SEND_TO_THREAD: &str = "Send one of your threads more work or a correction. Messages are attributed to this space. A thread that's idle starts a turn, one that's working reads it at its next step, and either way its result wakes you (mode async, the default: returns at once). mode 'wait' blocks for the reply instead; 'queue' holds it until the thread's turn ends. Any other thread needs peer: true.";
+const SEND_TO_THREAD: &str = "Send one of your threads more work or a correction. Messages are attributed to this space. A thread that's idle starts a turn, one that's working reads it at its next step, and either way its result wakes you (mode async, the default: returns at once). mode 'wait' blocks for the reply instead; 'queue' holds it until the thread's turn ends. Use delivery 'steer'|'followup'|'inject', no_reply for one-way handoff, or urgent to bypass coalesce holds. Any other thread needs peer: true.";
 const SEND_TO_THREADS: &str = "Send messages to several of your threads at once (send_message's arguments per request). Results preserve request order and include per-request errors; successful sends are not rolled back. Do not include dependent messages to the same thread.";
 const CREATE_THREADS: &str = "Delegate to several children at once (create_thread's arguments per request, each with its prompt). All run together in the background and wake you as they settle (`wake: \"all\"` on each: once, when every one has). End your turn when you have nothing else to do. Results preserve request order and include per-request errors; successful requests are not rolled back.";
-const SEND_MESSAGE: &str = "Send one of your child threads more work or a correction. Messages are attributed to your thread. A child that's idle starts a turn, one that's working reads it at its next step, and either way its result wakes you (mode async, the default: returns at once). mode 'wait' blocks for the reply instead; 'queue' holds it until the child's turn ends. Any other thread needs peer: true.";
+const SEND_MESSAGE: &str = "Send one of your child threads more work or a correction. Messages are attributed to your thread. A child that's idle starts a turn, one that's working reads it at its next step, and either way its result wakes you (mode async, the default: returns at once). mode 'wait' blocks for the reply instead; 'queue' holds it until the child's turn ends. Use delivery 'steer'|'followup'|'inject', no_reply for one-way handoff, or urgent to bypass coalesce holds. Sibling and non-child threads need peer: true (or use board_*/artifact_*).";
 const SEND_MESSAGES: &str = "Send messages to several of your child threads at once (send_message's arguments per request). Results preserve request order and include per-request errors; successful sends are not rolled back. Do not include dependent messages to the same thread.";
 const WAIT_FOR_TURN: &str = "Block until a thread's turn settles: completed, awaitingInput, interrupted, errored, or timedOut. Your children's results come to you without it: end your turn and you're woken. Use it only when the person asked you to wait, or for a thread that isn't your child. Native pendingInput can be answered with respond_to_input; terminalActivity input must be handled in its terminal. Stale/offline activity is not completion.";
 
@@ -90,7 +94,7 @@ pub(super) fn adapt(tools: &mut Vec<ToolDef>, delegation: Delegation) {
     }
     let parent = delegation.hands_out_work();
     let coordinating = delegation == Delegation::Coordinator;
-    let wake = json!({ "type": "string", "enum": ["each", "all"], "default": "each", "description": "When the result wakes you: each as it settles (with whatever else settled by then), or once all the tasks this turn started have." });
+    let wake = json!({ "type": "string", "enum": ["each", "any", "all", "tree"], "default": "each", "description": "When the result wakes you: each, any (first), all (batch settled), or tree (entire subtree settled)." });
     let peer = json!({ "type": "boolean", "default": false, "description": "For a thread that isn't your child: set only when the person asked for this, when you're answering a message that thread sent you, or when there is no other way." });
     for tool in tools.iter_mut() {
         let properties = match tool.name {
@@ -193,7 +197,35 @@ impl Tools {
         if thread.id == origin || thread.parent_thread_id.as_deref() == Some(origin) || thread.is_thread_of(origin) {
             return Ok(());
         }
-        if matches!(self.delegation(), Delegation::Child | Delegation::SpaceThread)
+        if let Ok(threads) = self.pacific.threads().await
+            && let Some(own) = threads.iter().find(|t| t.id == origin)
+        {
+            let own_depth = super::meta_harness::effective_depth(own, &threads);
+            if own_depth > 0
+                && own.parent_thread_id.is_some()
+                && thread.parent_thread_id == own.parent_thread_id
+                && thread.id != own.id
+            {
+                let root = super::meta_harness::effective_root_id(own, &threads);
+                let policy = self.tree_policy(Some(&root)).await;
+                if !policy.allow_sibling_messaging {
+                    anyhow::bail!(
+                        "Sibling messaging is disabled in vertical-tree mode ({} and {} share the same parent). Report vertically to your parent, or coordinate without waking via board_* / artifact_* tools. Set peer: true only if explicitly required.",
+                        short(&own.id),
+                        short(&thread.id),
+                    );
+                }
+                return Ok(());
+            }
+            if matches!(self.delegation(), Delegation::Child | Delegation::SpaceThread)
+                && (own.parent_thread_id.as_deref() == Some(thread.id.as_str())
+                    || own.is_thread_of(&thread.id))
+            {
+                anyhow::bail!(
+                    "That thread delegated this work to you, and your final reply goes back to it by itself: put your result there and end your turn. Set peer: true only if it must hear something before you can finish."
+                );
+            }
+        } else if matches!(self.delegation(), Delegation::Child | Delegation::SpaceThread)
             && self
                 .pacific
                 .resolve_thread(origin)
@@ -218,6 +250,7 @@ impl Tools {
         wait: bool,
         wake: Wake,
         title: Option<&str>,
+        urgent: bool,
     ) -> anyhow::Result<Option<Started>> {
         if !self.is_delegate(thread) {
             return Ok(None);
@@ -233,6 +266,7 @@ impl Tools {
                         "mode": if wait { DelegationMode::Wait } else { DelegationMode::Async },
                         "completionWake": wake.wire(),
                         "title": title,
+                        "urgent": urgent,
                     }),
                 )
                 .await?,

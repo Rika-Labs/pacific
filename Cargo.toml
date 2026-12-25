@@ -28,6 +28,8 @@ members = [
     "crates/mobile-bindgen",
     "crates/client",
     "crates/mcp",
+    "crates/codemode",
+    "crates/eval",
     "crates/text",
     "crates/visual",
     "crates/visual-gpu",
@@ -68,6 +70,8 @@ pacific-mobile = { path = "crates/mobile" }
 pacific-client = { path = "crates/client" }
 pacific-theme = { path = "crates/theme" }
 pacific-mcp = { path = "crates/mcp" }
+pacific-codemode = { path = "crates/codemode" }
+pacific-eval = { path = "crates/eval" }
 pacific-text = { path = "crates/text" }
 zatex = { path = "crates/zatex" }
 pacific-visual = { path = "crates/visual" }

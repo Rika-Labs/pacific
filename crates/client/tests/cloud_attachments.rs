@@ -61,6 +61,13 @@ fn thread() -> Thread {
         archived_at: None,
         artifacts: Vec::new(),
         opening: false,
+        root_chat_id: None,
+        depth: 0,
+        tree_path: None,
+        isolation: None,
+        stacked_on: None,
+        draft: false,
+        labels: Vec::new(),
     }
 }
 

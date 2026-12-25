@@ -1,0 +1,21 @@
+[package]
+name = "pacific-codemode"
+version = "0.3.39"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Sandboxed QuickJS Code Mode / RLM execution engine with typed async SDK and idempotent workflow caching"
+
+[dependencies]
+async-trait = "0.1"
+rquickjs = { version = "0.15", features = ["futures"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+tokio = { version = "1", features = ["rt", "time", "sync"] }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }

@@ -118,7 +118,17 @@
       "subagents": "Subagents",
       "collapse_finished": "Collapse {n} finished subagents",
       "expand_finished": "Expand {n} finished subagents",
-      "finished": "{n} finished"
+      "finished": "{n} finished",
+      "draft": "Draft",
+      "board": "Board",
+      "open_board": "Open tree board",
+      "artifacts": "Artifacts",
+      "open_artifacts": "Open tree artifacts",
+      "isolation": {
+        "shared": "Shared checkout",
+        "worktree": "Worktree checkout",
+        "cloud": "Cloud sandbox"
+      }
     },
     "session_card": {
       "ago": "{when} ago",
@@ -774,6 +784,7 @@
       "visual_failed": "Couldn't show this visual",
       "delegated": {
         "stopped": "Stopped",
+        "draft": "Draft",
         "open_thread": "Open {title}",
         "delegating": "{n, plural, one {Delegating to a subagent} other {Delegating to # subagents}}",
         "delegated": "{n, plural, one {Delegated to a subagent} other {Delegated to # subagents}}",
@@ -787,6 +798,11 @@
         "asks": "Has a question",
         "failed": "Failed",
         "untitled": "Subagent",
+        "isolation": {
+          "shared": "Shared",
+          "worktree": "Worktree",
+          "cloud": "Cloud"
+        },
         "starting_threads": "{n, plural, one {Starting a thread} other {Starting # threads}}",
         "started_threads": "{n, plural, one {Started a thread} other {Started # threads}}",
         "messaging_threads": "{n, plural, one {Messaging a thread} other {Messaging # threads}}",

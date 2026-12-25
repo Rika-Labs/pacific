@@ -19,6 +19,8 @@ mod commands;
 mod artifacts;
 mod delegation;
 mod mcp_servers;
+mod meta_harness;
+pub(crate) use meta_harness::CODEMODE_SDK_TYPES;
 mod plugins;
 mod speaking;
 mod themes;
@@ -109,6 +111,8 @@ pub struct Tools {
     pending_turns: tokio::sync::Mutex<HashMap<String, Arc<PendingTurn>>>,
     plugins: plugins::PluginState,
     command_state: commands::CommandState,
+    doom_loop: std::sync::Mutex<crate::hygiene::ToolDoomLoopGuard>,
+    blobs_dir: Option<std::path::PathBuf>,
 }
 
 fn in_the_old_words(value: Value) -> Value {
@@ -212,47 +216,61 @@ fn catalog() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "create_thread",
-            description: "Create a child of your thread to delegate work to (kind subagent, the default when you speak from a thread or pass parent: listed under that thread's Subagents and in its transcript's subagent block), a side thread (kind side: only when the person should treat it as a side conversation of their own), or a session of its own (kind standalone, no parent). Any connected provider works (see list_harnesses), whichever provider you run on. Delegation is one level deep: a thread that has a parent cannot create threads. With cloud, the thread runs on a Cloud machine of its own (any built-in agent), from a Cloud thread or a project with a GitHub repository. Select a project and/or device; catalogs are validated on that host. Optionally send a first prompt and wait for the reply. For parallel delegation use create_threads, or launch with wait=false and wait only after all threads have started.",
+            description: "Create a child thread (kind subagent, default with parent/origin), side thread (kind side), or standalone thread (kind standalone). Subagents nest up to the tree's depth limit (default 3) and report vertically. Supports isolation (shared|worktree|cloud), stacked_on, draft, labels, and wake.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "kind": { "type": "string", "enum": ["subagent", "side", "standalone"], "description": "subagent (default with a parent or origin thread): delegated work, listed under the parent's Subagents. side: a side conversation for the person, needs a parent or origin. standalone: a session of its own, no parent allowed. Omitted: subagent with a parent/origin, standalone otherwise." },
-                    "project": { "type": "string", "description": "Project id, path, or name. Belongs to a specific device; when device is supplied, search only there. Optional." },
-                    "device": { "type": "string", "description": "Host device (id or name). With project, it must own that project. Without either, use the local engine." },
-                    "parent": { "type": "string", "description": "Parent thread to record (id, prefix, or title). Defaults to the thread you are speaking from." },
-                    "harness": { "type": "string", "description": "Harness id (see list_harnesses with the chosen device). Prefers a connected provider, claude-code first." },
-                    "model": { "type": "string", "description": "Model id from list_models on the chosen device. Omit to use this thread's model when the harness is the same and the device offers it, else the harness default." },
-                    "reasoning": { "type": "string", "description": "Reasoning level the model supports (e.g. low, medium, high, max)." },
-                    "sandbox": { "type": "string", "enum": ["read-only", "workspace-write", "danger-full-access"], "default": "workspace-write", "description": "Never wider than the sandbox of the thread you are speaking from: more is lowered to it (accessCapped)." },
-                    "access": { "type": "string", "enum": ["supervised", "auto-accept-edits", "auto", "full-access"], "description": "What the agent may do without asking: supervised asks before commands and file changes, auto-accept-edits applies edits and asks before the rest, auto lets the agent's own reviewer (Claude Code's auto mode, Codex's auto-review) approve safe actions and ask about the rest, full-access asks nothing. Questions go to the person in the thread. Must be one of the harness's accessModes (list_harnesses). Defaults to the access of the thread you are speaking from, and never exceeds it: more is lowered to it (the reply's accessCapped says so)." },
-                    "plan": { "type": "boolean", "default": false, "description": "Plan mode: explore and propose a plan before changing anything. Only for harnesses with supportsPlan." },
-                    "title": { "type": "string", "description": "Sidebar title. Otherwise the engine titles it from the first exchange." },
-                    "branch": { "type": "string", "description": "Branch label to record on the thread." },
-                    "cwd": { "type": "string", "description": "Working directory override (an existing worktree path). Defaults to the project folder." },
-                    "cloud": { "type": "boolean", "default": false, "description": "Run on a Cloud machine of its own (cloning the project's GitHub repository) instead of the project's device. From a Cloud thread, the child clones the same repository; without cloud it shares this machine, unless device or project names another of the person's devices." },
+                    "kind": { "type": "string", "enum": ["subagent", "side", "standalone"] },
+                    "project": { "type": "string" },
+                    "device": { "type": "string" },
+                    "parent": { "type": "string" },
+                    "harness": { "type": "string" },
+                    "model": { "type": "string" },
+                    "reasoning": { "type": "string" },
+                    "sandbox": { "type": "string", "enum": ["read-only", "workspace-write", "danger-full-access"], "default": "workspace-write" },
+                    "access": { "type": "string", "enum": ["supervised", "auto-accept-edits", "auto", "full-access"] },
+                    "plan": { "type": "boolean", "default": false },
+                    "title": { "type": "string" },
+                    "branch": { "type": "string" },
+                    "cwd": { "type": "string" },
+                    "cloud": { "type": "boolean", "default": false },
                     "placement": { "type": "string", "enum": ["shared", "fresh"], "description": "When cloud is true: 'shared' reuses the parent Cloud VM ($0 extra compute, sees uncommitted files); 'fresh' provisions a dedicated Cloud VM." },
-                    "prompt": { "type": "string", "description": "First message to send right away." },
-                    "wait": { "type": "boolean", "default": false, "description": "With prompt: block until the first turn finishes and return the reply." },
+                    "isolation": { "type": "string", "enum": ["shared", "worktree", "cloud"] },
+                    "stacked_on": { "type": "string" },
+                    "draft": { "type": "boolean", "default": false },
+                    "labels": { "type": "array", "items": { "type": "string" } },
+                    "wake": { "type": "string", "enum": ["each", "any", "all", "tree"] },
+                    "prompt": { "type": "string" },
+                    "wait": { "type": "boolean", "default": false },
                     "timeout_secs": { "type": "integer", "minimum": 1, "maximum": 3600, "default": 600 }
                 }
             }),
         },
         ToolDef {
             name: "read_thread",
-            description: "Read a thread's transcript as plain messages (newest window by default). Tool calls are summarized one per line.",
+            description: "Read a thread's transcript (supports compact, slice, search, and extract modes).",
             input_schema: thread_key_schema(json!({
-                "limit": { "type": "integer", "minimum": 1, "maximum": 500, "default": 40, "description": "How many messages, counted from the newest." },
-                "offset": { "type": "integer", "minimum": 0, "default": 0, "description": "Skip this many newest messages (paging backwards)." },
+                "limit": { "type": "integer", "minimum": 1, "maximum": 500, "default": 40 },
+                "offset": { "type": "integer", "minimum": 0, "default": 0 },
                 "include_reasoning": { "type": "boolean", "default": false },
-                "include_tools": { "type": "boolean", "default": true }
+                "include_tools": { "type": "boolean", "default": true },
+                "mode": { "type": "string", "enum": ["compact", "slice", "search", "extract"] },
+                "question": { "type": "string" },
+                "start": { "type": "integer", "minimum": 0 },
+                "role_glob": { "type": "string" },
+                "pattern": { "type": "string" },
+                "max_chars_per_message": { "type": "integer", "minimum": 1 }
             })),
         },
         ToolDef {
             name: "send_message",
-            description: "Send a message to a thread. Messages are attributed to your thread. mode 'auto' starts a turn when the thread is idle, steers a running turn through its live mailbox (at the next supported input boundary without interrupting the agent). Use mode 'queue' only to explicitly hold a message for later. With wait=true, blocks until the turn finishes and returns the assistant's reply. For parallel work use send_messages, or send to all threads with wait=false before waiting.",
+            description: "Send a message to a thread. Supports mode (auto|run|steer|queue), delivery (steer|followup|inject), no_reply, and urgent.",
             input_schema: thread_key_schema(json!({
                 "text": { "type": "string" },
                 "mode": { "type": "string", "enum": ["auto", "run", "steer", "queue"], "default": "auto" },
+                "delivery": { "type": "string", "enum": ["steer", "followup", "inject"] },
+                "no_reply": { "type": "boolean", "default": false },
+                "urgent": { "type": "boolean", "default": false },
                 "wait": { "type": "boolean", "default": false },
                 "timeout_secs": { "type": "integer", "minimum": 1, "maximum": 3600, "default": 600 }
             })),
@@ -414,42 +432,46 @@ fn catalog() -> Vec<ToolDef> {
     tools.extend(themes::catalog());
     tools.extend(commands::catalog());
     tools.extend(mcp_servers::catalog());
+    tools.extend(meta_harness::catalog());
+    tools.push(meta_harness::pacific_exec_def());
     tools
 }
 
 pub const PACIFIC_DISCOVER: &str = "pacific_discover";
 pub const PACIFIC_CALL: &str = "pacific_call";
+pub const PACIFIC_EXEC: &str = meta_harness::PACIFIC_EXEC;
 
 fn compact_bridge_catalog() -> Vec<ToolDef> {
     vec![
         ToolDef {
             name: PACIFIC_DISCOVER,
-            description: "Discover Pacific tools (threads, devices, commands, visuals, themes, plugins) or connected external MCP server tools, or inspect one tool's full inputSchema. Pass `tool` (plus `server` for external MCP) for full schema; otherwise lists/searches compact summaries.",
+            description: "Discover Pacific tools (threads, devices, commands, visuals, themes, plugins, board, artifacts, discovery, verification) or external MCP tools (BM25 + fuzzy search) with compact TS signatures, or fetch full inputSchema via `tool` (plus `server` for external MCP).",
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "kind": { "type": "string", "enum": ["pacific", "mcp"], "description": "Target catalog: pacific (default) or mcp (auto-selected when server is set)." },
-                    "server": { "type": "string", "description": "External MCP server agentName or id." },
-                    "search": { "type": "string", "description": "Case-insensitive filter over tool names and descriptions." },
-                    "tool": { "type": "string", "description": "Return this tool's full description and inputSchema." },
-                    "refresh": { "type": "boolean", "description": "Bypass cached external MCP tool list." }
+                    "kind": { "type": "string", "enum": ["pacific", "mcp"] },
+                    "server": { "type": "string" },
+                    "search": { "type": "string" },
+                    "tool": { "type": "string" },
+                    "refresh": { "type": "boolean" }
                 }
             }),
         },
         ToolDef {
             name: PACIFIC_CALL,
-            description: "Call a Pacific tool or connected external MCP server tool. Use `pacific_discover` first if unsure of parameters.",
+            description: "Call a Pacific tool or external MCP server tool. Use `pacific_discover` if unsure of parameters.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "kind": { "type": "string", "enum": ["pacific", "mcp"], "description": "Target: pacific (default) or mcp (auto-selected when server is set)." },
-                    "server": { "type": "string", "description": "External MCP server agentName or id (required for mcp)." },
-                    "tool": { "type": "string", "description": "Tool name." },
-                    "arguments": { "type": "object", "description": "Tool arguments object." }
+                    "kind": { "type": "string", "enum": ["pacific", "mcp"] },
+                    "server": { "type": "string" },
+                    "tool": { "type": "string" },
+                    "arguments": { "type": "object" }
                 },
                 "required": ["tool"]
             }),
         },
+        meta_harness::pacific_exec_def(),
     ]
 }
 
@@ -722,7 +744,9 @@ async fn read_visual_assets(
     Ok(out)
 }
 
-async fn read_image(path: &str, cwd: Option<&str>) -> anyhow::Result<Vec<u8>> {
+const SHOW_IMAGE_MAX_SIDE: u32 = 4096;
+
+async fn read_image(path: &str, cwd: Option<&str>) -> anyhow::Result<crate::hygiene::PreparedImage> {
     use tokio::io::AsyncReadExt as _;
     use pacific_proto::IMAGE_MAX_BYTES;
     let resolved = resolve_tool_path(path, cwd);
@@ -731,21 +755,42 @@ async fn read_image(path: &str, cwd: Option<&str>) -> anyhow::Result<Vec<u8>> {
         .await
         .with_context(|| format!("can't read {path}"))?;
     anyhow::ensure!(metadata.is_file(), "{path} is not a file");
-    if metadata.len() > IMAGE_MAX_BYTES as u64 {
+    let max_decode_bytes = IMAGE_MAX_BYTES * 5;
+    if metadata.len() > max_decode_bytes as u64 {
         return Err(too_large());
     }
     let mut bytes = Vec::new();
     tokio::fs::File::open(&resolved)
         .await
         .with_context(|| format!("can't read {path}"))?
-        .take(IMAGE_MAX_BYTES as u64 + 1)
+        .take(max_decode_bytes as u64 + 1)
         .read_to_end(&mut bytes)
         .await
         .with_context(|| format!("can't read {path}"))?;
-    if bytes.len() > IMAGE_MAX_BYTES {
+    if bytes.len() > max_decode_bytes {
         return Err(too_large());
     }
-    Ok(bytes)
+    let raw_len = bytes.len();
+    let prepared = tokio::task::spawn_blocking(move || {
+        crate::hygiene::prepare_image_for_context(
+            &bytes,
+            crate::hygiene::DEFAULT_MAX_IMAGE_SIDE,
+            IMAGE_MAX_BYTES,
+        )
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!("image processing task failed: {e}"))?
+    .map_err(|e| {
+        if raw_len > IMAGE_MAX_BYTES {
+            anyhow::anyhow!("{path} is over {} MB ({e})", IMAGE_MAX_BYTES / (1024 * 1024))
+        } else {
+            e
+        }
+    })?;
+    if prepared.bytes.len() > IMAGE_MAX_BYTES {
+        return Err(too_large());
+    }
+    Ok(prepared)
 }
 
 #[derive(Deserialize)]
@@ -865,6 +910,12 @@ struct CreateThreadArgs {
     cloud: bool,
     #[serde(default)]
     placement: Option<pacific_proto::CloudDelegatePlacement>,
+    isolation: Option<String>,
+    stacked_on: Option<String>,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    labels: Vec<String>,
     prompt: Option<String>,
     #[serde(default)]
     wait: bool,
@@ -901,6 +952,12 @@ struct ReadThreadArgs {
     #[serde(default)]
     include_reasoning: bool,
     include_tools: Option<bool>,
+    mode: Option<String>,
+    question: Option<String>,
+    start: Option<usize>,
+    role_glob: Option<String>,
+    pattern: Option<String>,
+    max_chars_per_message: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -910,6 +967,11 @@ struct SendArgs {
     #[serde(alias = "message", alias = "prompt")]
     text: String,
     mode: Option<String>,
+    delivery: Option<String>,
+    #[serde(default)]
+    no_reply: bool,
+    #[serde(default)]
+    urgent: bool,
     #[serde(default)]
     wait: bool,
     #[serde(default)]
@@ -1068,7 +1130,15 @@ impl Tools {
             pending_turns: Default::default(),
             plugins: Default::default(),
             command_state: Default::default(),
+            doom_loop: std::sync::Mutex::new(crate::hygiene::ToolDoomLoopGuard::default()),
+            blobs_dir: None,
         }
+    }
+
+    /// Configures a directory for atomic disk-spilling of oversized JSON tool outputs.
+    pub fn with_blobs_dir(mut self, dir: std::path::PathBuf) -> Self {
+        self.blobs_dir = Some(dir);
+        self
     }
 
     pub(crate) fn attach_revocation(&self, revocation: Arc<crate::pool::GrantRevocation>) {
@@ -1252,7 +1322,8 @@ impl Tools {
 
     pub fn has(&self, name: &str) -> bool {
         let name = current_tool_name(name);
-        matches!(name, PACIFIC_DISCOVER | PACIFIC_CALL) || self.list().iter().any(|t| t.name == name)
+        matches!(name, PACIFIC_DISCOVER | PACIFIC_CALL | PACIFIC_EXEC)
+            || self.list().iter().any(|t| t.name == name)
     }
 
     pub async fn call_mcp(&self, name: &str, args: Value) -> Result<ToolOutcome, String> {
@@ -1280,7 +1351,11 @@ impl Tools {
                 ) {
                     return Err("grant revoked".into());
                 }
-                self.mcp_call_raw(parsed).await.map(ToolOutcome::Raw)
+                let call_key = format!("mcp:{}:{}", parsed.server, parsed.tool);
+                let raw_args = parsed.arguments.clone();
+                self.mcp_call_raw(parsed)
+                    .await
+                    .map(|res| ToolOutcome::Raw(self.post_process_raw_output(&call_key, &raw_args, res)))
             }
             PACIFIC_CALL => Box::pin(self.pacific_call_outcome(args, from_cli, peer_pid)).await,
             _ => {
@@ -1297,14 +1372,266 @@ impl Tools {
         }
     }
 
+    fn validate_tool_args(&self, name: &str, args: &Value) -> Result<(), String> {
+        let name = current_tool_name(name);
+        if matches!(
+            name,
+            PACIFIC_DISCOVER
+                | PACIFIC_CALL
+                | "create_threads"
+                | "send_messages"
+                | plugins::EXPORT_PLUGIN
+                | plugins::EXPORT_TEMPLATE
+                | plugins::IMPORT_TEMPLATE
+                | plugins::CREATE_TEMPLATE
+                | plugins::USE_TEMPLATE
+                | plugins::TEMPLATE_STATUS
+                | plugins::DELETE_TEMPLATE
+        ) || commands::NAMES.contains(&name)
+            || is_plugin_tool_name(name)
+        {
+            return Ok(());
+        }
+        let Some(def) = self.list().into_iter().find(|t| t.name == name) else {
+            return Ok(());
+        };
+        let mut normalized = if args.is_null() { json!({}) } else { args.clone() };
+        // Normalize legacy serde aliases before strict schema validation.
+        if let Some(obj) = normalized.as_object_mut() {
+            if matches!(
+                name,
+                "get_thread"
+                    | "read_thread"
+                    | "send_message"
+                    | "wait_for_turn"
+                    | "interrupt_thread"
+                    | "respond_to_input"
+                    | "archive_thread"
+            ) && !obj.contains_key("thread")
+                && let Some(chat) = obj.remove("chat")
+            {
+                obj.insert("thread".into(), chat);
+            }
+            if name == "create_thread"
+                && obj.get("kind").and_then(Value::as_str) == Some("chat")
+            {
+                obj.insert("kind".into(), json!("standalone"));
+            }
+            if name == "send_message" && !obj.contains_key("text") {
+                if let Some(msg) = obj.remove("message") {
+                    obj.insert("text".into(), msg);
+                } else if let Some(prompt) = obj.remove("prompt") {
+                    obj.insert("text".into(), prompt);
+                }
+            }
+            if name == speaking::REPLY && !obj.contains_key("text") {
+                if let Some(msg) = obj.remove("message") {
+                    obj.insert("text".into(), msg);
+                } else if let Some(md) = obj.remove("markdown") {
+                    obj.insert("text".into(), md);
+                }
+            }
+            if name == speaking::REACT
+                && !obj.contains_key("messageId")
+                && let Some(mid) = obj.remove("message_id")
+            {
+                obj.insert("messageId".into(), mid);
+            }
+            if name == artifacts::SAVE_ARTIFACT && !obj.contains_key("text") {
+                if let Some(content) = obj.remove("content") {
+                    obj.insert("text".into(), content);
+                } else if let Some(md) = obj.remove("markdown") {
+                    obj.insert("text".into(), md);
+                }
+            }
+            if name == artifacts::READ_ARTIFACT
+                && !obj.contains_key("artifact")
+                && let Some(id) = obj.remove("id")
+            {
+                obj.insert("artifact".into(), id);
+            }
+        }
+        // Also validate top-level schema strictly.
+        if def.input_schema.get("properties").is_none() {
+            return Ok(());
+        }
+        // Allow `peer` on delegated child/parent tools even if called with `Delegation::Off` tests.
+        let mut schema = def.input_schema.clone();
+        if matches!(
+            name,
+            "send_message" | "interrupt_thread" | "respond_to_input" | "archive_thread"
+        ) && let Some(props) = schema.get_mut("properties").and_then(Value::as_object_mut)
+        {
+            props
+                .entry("peer".to_owned())
+                .or_insert_with(|| json!({ "type": "boolean" }));
+        }
+        if name == "create_thread"
+            && let Some(props) = schema.get_mut("properties").and_then(Value::as_object_mut)
+        {
+            props
+                .entry("mode".to_owned())
+                .or_insert_with(|| json!({ "type": "string", "enum": ["async", "wait"] }));
+            props
+                .entry("worktree".to_owned())
+                .or_insert_with(|| json!({ "type": "boolean" }));
+            props
+                .entry("base".to_owned())
+                .or_insert_with(|| json!({ "type": "string" }));
+            if self.delegation() == Delegation::Coordinator
+                && let Some(kind_enum) = props
+                    .get_mut("kind")
+                    .and_then(|k| k.get_mut("enum"))
+                    .and_then(Value::as_array_mut)
+                && !kind_enum.iter().any(|v| v == "subagent")
+            {
+                kind_enum.push(json!("subagent"));
+            }
+        }
+        // Check `additionalProperties` / required / enum / types cleanly.
+        crate::hygiene::validate_args_with_hints(name, &schema, &normalized)
+            .map_err(|report| report.formatted)
+    }
+
+    fn post_process_output(&self, name: &str, args: &Value, mut value: Value) -> Value {
+        let should_guard = !matches!(name, PACIFIC_DISCOVER | PACIFIC_CALL);
+        let warning = if should_guard {
+            let session_id = self.pacific.origin().thread_id.as_deref().unwrap_or("default");
+            self.doom_loop
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .record_call(session_id, name, args)
+        } else {
+            None
+        };
+        if let Some(ref w) = warning
+            && let Some(obj) = value.as_object_mut()
+        {
+            obj.insert("doomLoopWarning".into(), json!(w));
+        }
+        if let Some(blobs_dir) = self.blobs_dir.as_deref()
+            && let Ok(pretty) = serde_json::to_string_pretty(&value)
+            && (pretty.len() > crate::hygiene::DEFAULT_MAX_OUTPUT_BYTES
+                || pretty.lines().count() > crate::hygiene::DEFAULT_MAX_OUTPUT_LINES)
+        {
+            let spill = crate::hygiene::spill_large_output(
+                &pretty,
+                blobs_dir,
+                crate::hygiene::DEFAULT_MAX_OUTPUT_BYTES,
+                crate::hygiene::DEFAULT_MAX_OUTPUT_LINES,
+            );
+            if spill.truncated {
+                let mut out = json!({
+                    "truncated": true,
+                    "spillPath": spill.spill_path,
+                    "totalBytes": spill.total_bytes,
+                    "totalLines": spill.total_lines,
+                    "preview": spill.text,
+                });
+                if let Some(w) = warning {
+                    out["doomLoopWarning"] = json!(w);
+                }
+                return out;
+            }
+        }
+        value
+    }
+
+    pub(crate) fn post_process_raw_output(
+        &self,
+        name: &str,
+        args: &Value,
+        mut result: crate::pool::PooledCallResult,
+    ) -> crate::pool::PooledCallResult {
+        let session_id = self.pacific.origin().thread_id.as_deref().unwrap_or("default");
+        let warning = self
+            .doom_loop
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .record_call(session_id, name, args);
+        if let Some(blobs_dir) = self.blobs_dir.as_deref() {
+            for block in &mut result.content {
+                if block.get("type").and_then(Value::as_str) == Some("text")
+                    && let Some(text) = block.get("text").and_then(Value::as_str)
+                    && (text.len() > crate::hygiene::DEFAULT_MAX_OUTPUT_BYTES
+                        || text.lines().count() > crate::hygiene::DEFAULT_MAX_OUTPUT_LINES)
+                {
+                    let spill = crate::hygiene::spill_large_output(
+                        text,
+                        blobs_dir,
+                        crate::hygiene::DEFAULT_MAX_OUTPUT_BYTES,
+                        crate::hygiene::DEFAULT_MAX_OUTPUT_LINES,
+                    );
+                    if spill.truncated {
+                        block["text"] = json!(spill.text);
+                    }
+                }
+            }
+            if let Some(structured) = result.structured_content.take() {
+                let processed = self.post_process_output_spill_only(structured, warning.as_ref());
+                result.structured_content = Some(processed);
+            }
+        }
+        if let Some(ref w) = warning {
+            if let Some(obj) = result.structured_content.as_mut().and_then(Value::as_object_mut) {
+                obj.entry("doomLoopWarning").or_insert_with(|| json!(w));
+            } else {
+                result.content.push(json!({
+                    "type": "text",
+                    "text": w.nudge,
+                }));
+            }
+        }
+        result
+    }
+
+    fn post_process_output_spill_only(
+        &self,
+        value: Value,
+        warning: Option<&crate::hygiene::DoomLoopWarning>,
+    ) -> Value {
+        if let Some(blobs_dir) = self.blobs_dir.as_deref()
+            && let Ok(pretty) = serde_json::to_string_pretty(&value)
+            && (pretty.len() > crate::hygiene::DEFAULT_MAX_OUTPUT_BYTES
+                || pretty.lines().count() > crate::hygiene::DEFAULT_MAX_OUTPUT_LINES)
+        {
+            let spill = crate::hygiene::spill_large_output(
+                &pretty,
+                blobs_dir,
+                crate::hygiene::DEFAULT_MAX_OUTPUT_BYTES,
+                crate::hygiene::DEFAULT_MAX_OUTPUT_LINES,
+            );
+            if spill.truncated {
+                let mut out = json!({
+                    "truncated": true,
+                    "spillPath": spill.spill_path,
+                    "totalBytes": spill.total_bytes,
+                    "totalLines": spill.total_lines,
+                    "preview": spill.text,
+                });
+                if let Some(w) = warning {
+                    out["doomLoopWarning"] = json!(w);
+                }
+                return out;
+            }
+        }
+        value
+    }
+
     pub async fn call(&self, name: &str, args: Value) -> Result<Value, String> {
         let current = current_tool_name(name);
         if current != name {
             return Box::pin(self.call(current, args)).await.map(in_the_old_words);
         }
+        let raw_args = args.clone();
+        self.validate_tool_args(name, &raw_args)?;
         let result = match name {
             PACIFIC_DISCOVER => return Box::pin(self.pacific_discover(args)).await,
             PACIFIC_CALL => return Box::pin(self.pacific_call(args)).await,
+            PACIFIC_EXEC => {
+                let value = self.pacific_exec(args).await?;
+                return Ok(self.post_process_output(name, &raw_args, value));
+            }
             "whoami" => self.whoami().await,
             "list_devices" => self.list_devices().await,
             DEVICE_STATS => self.device_stats(parse(args)?).await,
@@ -1361,12 +1688,18 @@ impl Tools {
             tool if mcp_servers::NAMES.contains(&tool) => {
                 return self.mcp_servers(tool, args).await;
             }
+            tool if meta_harness::NAMES.contains(&tool) => {
+                let value = self.meta_harness(tool, args).await?;
+                return Ok(self.post_process_output(name, &raw_args, value));
+            }
             plugin if is_plugin_tool_name(plugin) => {
                 return self.call_plugin_tool(plugin, args).await;
             }
             other => return Err(format!("unknown tool: {other}")),
         };
-        result.map_err(|e| format!("{e:#}"))
+        result
+            .map(|v| self.post_process_output(name, &raw_args, v))
+            .map_err(|e| format!("{e:#}"))
     }
 
     async fn pacific_discover(&self, raw: Value) -> Result<Value, String> {
@@ -1410,30 +1743,49 @@ impl Tools {
             let out = serde_json::to_value(found).map_err(|e| e.to_string())?;
             return Ok(enrich_tool_schema(out));
         }
-        let needle = args
+        let filtered_all: Vec<&ListedTool> = all
+            .iter()
+            .filter(|t| !matches!(t.name.as_str(), mcp_servers::MCP_TOOLS | mcp_servers::MCP_CALL))
+            .collect();
+        let tools: Vec<Value> = if let Some(q) = args
             .search
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(str::to_ascii_lowercase);
-        let tools: Vec<Value> = all
-            .iter()
-            .filter_map(|t| {
-                if matches!(t.name.as_str(), mcp_servers::MCP_TOOLS | mcp_servers::MCP_CALL) {
-                    return None;
-                }
-                if let Some(ref q) = needle
-                    && !t.name.to_ascii_lowercase().contains(q)
-                    && !t.description.to_ascii_lowercase().contains(q)
-                {
-                    return None;
-                }
-                Some(json!({
-                    "name": t.name,
-                    "description": crate::pool::summarize_description(&t.description, 140),
-                }))
-            })
-            .collect();
+        {
+            let searchable: Vec<crate::hygiene::SearchableTool> = filtered_all
+                .iter()
+                .map(|t| {
+                    crate::hygiene::SearchableTool::new(
+                        t.name.as_str(),
+                        t.description.as_str(),
+                        t.input_schema.clone(),
+                    )
+                })
+                .collect();
+            crate::hygiene::rank_tools(q, &searchable)
+                .into_iter()
+                .map(|hit| {
+                    let t = filtered_all[hit.index];
+                    json!({
+                        "name": t.name,
+                        "signature": crate::hygiene::format_compact_signature(&t.name, &t.input_schema),
+                        "description": crate::pool::summarize_description(&t.description, 140),
+                    })
+                })
+                .collect()
+        } else {
+            filtered_all
+                .iter()
+                .map(|t| {
+                    json!({
+                        "name": t.name,
+                        "signature": crate::hygiene::format_compact_signature(&t.name, &t.input_schema),
+                        "description": crate::pool::summarize_description(&t.description, 140),
+                    })
+                })
+                .collect()
+        };
         let external_servers = if self.allows_external_pool_calls() {
             self.external_server_names()
         } else {
@@ -1487,6 +1839,8 @@ impl Tools {
             if !self.notify_authenticated_dispatch(&server, &tool, None, from_cli, peer_pid) {
                 return Err("grant revoked".into());
             }
+            let call_key = format!("mcp:{server}:{tool}");
+            let raw_args = arguments.clone();
             return self
                 .mcp_call_raw(mcp_servers::McpCallArgs {
                     server,
@@ -1494,9 +1848,9 @@ impl Tools {
                     arguments,
                 })
                 .await
-                .map(ToolOutcome::Raw);
+                .map(|res| ToolOutcome::Raw(self.post_process_raw_output(&call_key, &raw_args, res)));
         }
-        if matches!(tool.as_str(), PACIFIC_DISCOVER | PACIFIC_CALL) {
+        if matches!(tool.as_str(), PACIFIC_DISCOVER | PACIFIC_CALL | PACIFIC_EXEC) {
             return Err(format!("call `{tool}` directly rather than recursively"));
         }
         if !self.has(&tool) && !is_plugin_tool_name(&tool) {
@@ -1806,16 +2160,50 @@ impl Tools {
             (_, true) => ThreadKind::Subagent,
         };
 
+        let isolation = match args.isolation.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(raw) => Some(
+                pacific_proto::ThreadIsolation::from_str_opt(raw)
+                    .ok_or_else(|| anyhow::anyhow!("unknown isolation {raw:?}; expected shared, worktree, or cloud"))?,
+            ),
+            None if args.cloud => Some(pacific_proto::ThreadIsolation::Cloud),
+            None => None,
+        };
+        let is_cloud = args.cloud || isolation == Some(pacific_proto::ThreadIsolation::Cloud);
+        let stacked_on = args
+            .stacked_on
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let labels: Vec<String> = args
+            .labels
+            .into_iter()
+            .map(|l| l.trim().to_owned())
+            .filter(|l| !l.is_empty())
+            .collect();
+
         let mut ceiling = AccessMode::FullAccess;
         let mut sandbox_ceiling = SandboxLevel::DangerFullAccess;
         let mut own: Option<Thread> = None;
+        let all_threads = if self.pacific.origin().thread_id.is_some() || parent_thread_id.is_some() {
+            self.pacific.threads().await?
+        } else {
+            Vec::new()
+        };
+        let mut root_chat_id: Option<String> = None;
+        let mut child_depth: u8 = 0;
+
         if let Some(origin) = self.pacific.origin().thread_id.as_deref()
             && !pacific_proto::voice::is_orchestrator_thread(origin)
         {
             let origin = self.pacific.resolve_thread(origin).await?;
+            let origin_depth = meta_harness::effective_depth(&origin, &all_threads);
+            let origin_root = meta_harness::effective_root_id(&origin, &all_threads);
+            let policy = self.tree_policy(Some(&origin_root)).await;
             anyhow::ensure!(
-                origin.parent_thread_id.is_none(),
-                "A delegated thread can't create threads of its own. Do the work in this thread, or ask the thread that started you."
+                origin_depth < policy.max_depth,
+                "Delegation depth limit reached ({origin_depth} / max_depth {}): this thread cannot spawn further children. Do the work here or report vertically to your parent.",
+                policy.max_depth
             );
             if let Some(config) = &origin.config {
                 ceiling = config.access;
@@ -1823,13 +2211,20 @@ impl Tools {
             }
             own = Some(origin);
         }
-        if let Some(parent) = parent_thread_id.as_deref() {
-            let parent = self.pacific.resolve_thread(parent).await?;
+        if let Some(parent_id) = parent_thread_id.as_deref() {
+            let parent = self.pacific.resolve_thread(parent_id).await?;
+            let parent_depth = meta_harness::effective_depth(&parent, &all_threads);
+            let parent_root = meta_harness::effective_root_id(&parent, &all_threads);
+            let policy = self.tree_policy(Some(&parent_root)).await;
+            let next_depth = parent_depth.saturating_add(1);
             anyhow::ensure!(
-                parent.parent_thread_id.is_none(),
-                "{} is itself a delegated thread: only top-level threads have side threads.",
-                parent.title.as_deref().unwrap_or(&parent.id)
+                next_depth <= policy.max_depth,
+                "{} is at depth {parent_depth}; spawning a child at depth {next_depth} exceeds max_depth {}.",
+                parent.title.as_deref().unwrap_or(&parent.id),
+                policy.max_depth
             );
+            root_chat_id = Some(parent_root);
+            child_depth = next_depth;
         }
         let (space, device_id) = self
             .pacific
@@ -1841,7 +2236,7 @@ impl Tools {
             .filter(|_| threading || kind == ThreadKind::Subagent && self.delegation().hands_out_work())
             .filter(|own| {
                 args.project.is_none()
-                    && (threading || !args.cloud)
+                    && (threading || !is_cloud)
                     && own.device_id == device_id
                     && (threading || parent_thread_id.as_deref() == Some(own.id.as_str()))
             });
@@ -1851,7 +2246,7 @@ impl Tools {
         };
         let harnesses = self.pacific.harnesses_on(Some(&device_id)).await?;
         let harness = match args.harness.as_deref() {
-            Some(raw) if args.cloud => {
+            Some(raw) if is_cloud => {
                 let id: HarnessId = parse_enum("harness", raw).map_err(anyhow::Error::msg)?;
                 anyhow::ensure!(
                     CLOUD_HARNESSES.contains(&id),
@@ -1859,7 +2254,7 @@ impl Tools {
                 );
                 id
             }
-            None if args.cloud => own_config
+            None if is_cloud => own_config
                 .as_ref()
                 .map(|own| own.harness)
                 .filter(|own| threading && CLOUD_HARNESSES.contains(own))
@@ -1881,7 +2276,7 @@ impl Tools {
             }
             None => default_harness(&harnesses).with_context(|| format!("device {device_id}"))?,
         };
-        if let Some(model) = args.model.as_deref().filter(|_| !args.cloud) {
+        if let Some(model) = args.model.as_deref().filter(|_| !is_cloud) {
             let models = self.pacific.models_on(harness, Some(&device_id)).await?;
             anyhow::ensure!(
                 models.iter().any(|m| m.id == model),
@@ -1895,7 +2290,7 @@ impl Tools {
         }
         let model = match args.model.clone() {
             Some(model) => Some(model),
-            None if args.cloud => own_model
+            None if is_cloud => own_model
                 .filter(|(own_harness, _)| threading && *own_harness == harness)
                 .and_then(|(_, model)| model),
             None => match own_model
@@ -1925,7 +2320,7 @@ impl Tools {
         let modes = harnesses
             .iter()
             .find(|h| h.id == harness)
-            .filter(|_| !args.cloud)
+            .filter(|_| !is_cloud)
             .map(|info| info.access_modes.as_slice())
             .unwrap_or_default();
         let asked_access: AccessMode = match args.access.as_deref() {
@@ -1945,7 +2340,7 @@ impl Tools {
                 asked_sandbox.label(),
             )
         });
-        if let Some(info) = harnesses.iter().find(|h| h.id == harness).filter(|_| !args.cloud) {
+        if let Some(info) = harnesses.iter().find(|h| h.id == harness).filter(|_| !is_cloud) {
             let modes = &info.access_modes;
             anyhow::ensure!(
                 access.is_full_access() || modes.contains(&access),
@@ -2012,6 +2407,22 @@ impl Tools {
                 ThreadKind::Side => pacific_proto::ChildKind::Side,
                 _ => pacific_proto::ChildKind::Subagent,
             });
+            mutate["depth"] = json!(child_depth);
+            if let Some(ref root) = root_chat_id {
+                mutate["rootChatId"] = json!(root);
+            }
+        }
+        if let Some(iso) = isolation {
+            mutate["isolation"] = json!(iso.as_str());
+        }
+        if let Some(ref stacked) = stacked_on {
+            mutate["stackedOn"] = json!(stacked);
+        }
+        if args.draft {
+            mutate["draft"] = json!(true);
+        }
+        if !labels.is_empty() {
+            mutate["labels"] = json!(labels);
         }
         if let Some(branch) = args
             .branch
@@ -2028,7 +2439,7 @@ impl Tools {
         };
         if space.is_none()
             && cwd.is_none()
-            && !args.cloud
+            && !is_cloud
             && self.pacific.devices().await?.iter().any(|d| {
                 d.id == device_id
                     && d.capabilities
@@ -2044,14 +2455,14 @@ impl Tools {
         if let Some(cwd) = &cwd {
             mutate["cwd"] = json!(cwd);
         }
-        if args.cloud {
+        if is_cloud {
             mutate["cloud"] = json!(true);
             if let Some(placement) = args.placement {
                 mutate["placement"] = json!(placement);
             }
         }
         let created = self.pacific.mutate(mutate).await?;
-        let (device_id, cwd) = if args.cloud {
+        let (device_id, cwd) = if is_cloud {
             (
                 created["deviceId"]
                     .as_str()
@@ -2089,7 +2500,16 @@ impl Tools {
             "reasoning": reasoning,
             "title": args.title,
             "parentThreadId": parent_thread_id,
+            "rootChatId": root_chat_id,
+            "depth": child_depth,
+            "isolation": isolation.map(|i| i.as_str()),
+            "stackedOn": stacked_on,
+            "draft": args.draft,
+            "labels": labels,
         });
+        if args.draft {
+            result["status"] = json!("draft");
+        }
         if let Some(coordinator) = &coordinator_id {
             result["coordinatorId"] = json!(coordinator);
         }
@@ -2104,7 +2524,9 @@ impl Tools {
                 "{harness:?} does not look signed in on this device, so its first turn may fail. Pick a connected harness (list_harnesses) if it does."
             ));
         }
-        if let Some(prompt) = args.prompt.filter(|p| !p.trim().is_empty()) {
+        if !args.draft
+            && let Some(prompt) = args.prompt.filter(|p| !p.trim().is_empty())
+        {
             let thread = Thread {
                 id: thread_id.clone(),
                 device_id: device_id.clone(),
@@ -2133,6 +2555,13 @@ impl Tools {
                 sleep: None,
                 host_epoch: 0,
                 dormant_cloud_device_id: None,
+                root_chat_id,
+                depth: child_depth,
+                tree_path: None,
+                isolation,
+                stacked_on,
+                draft: false,
+                labels,
                 role: None,
                 goal: None,
                 coordinator_id: coordinator_id.clone(),
@@ -2143,7 +2572,7 @@ impl Tools {
             let wait = args.wait || args.mode == Some(delegation::Mode::Wait);
             let message_id = uuid::Uuid::new_v4().to_string();
             let task =
-                Box::pin(self.delegate(&thread, &message_id, wait, args.wake, args.title.as_deref())).await?;
+                Box::pin(self.delegate(&thread, &message_id, wait, args.wake, args.title.as_deref(), false)).await?;
             let delivered =
                 Box::pin(self.deliver(&thread, space.as_ref(), &harnesses, None, prompt, "run", message_id, worktree))
                     .await;
@@ -2176,38 +2605,20 @@ impl Tools {
     }
 
     async fn read_thread(&self, args: ReadThreadArgs) -> anyhow::Result<Value> {
-        let thread = self.pacific.resolve_thread(&args.thread).await?;
-        let limit = args.limit.unwrap_or(40).clamp(1, 500);
-        let view = self
-            .pacific
-            .window_of(
-                &thread,
-                TranscriptWindow {
-                    limit,
-                    offset: args.offset,
-                    after: None,
-                },
-            )
-            .await?;
-        let rendered = render_entries(
-            &view.entries,
-            RenderOptions {
-                include_reasoning: args.include_reasoning,
-                include_tools: args.include_tools.unwrap_or(true),
-            },
-        );
-        let total = view.info.total;
-        let start = view.info.start;
-        Ok(json!({
-            "threadId": thread.id,
-            "title": thread.title,
-            "total": total,
-            "returned": rendered.len(),
-            "olderRemaining": start,
-            "newerSkipped": total - start - view.entries.len(),
-            "pendingInput": view.info.pending_input,
-            "messages": rendered,
-        }))
+        self.read_thread_view(meta_harness::ReadViewParams {
+            chat_key: &args.thread,
+            mode: args.mode.as_deref(),
+            question: args.question.as_deref(),
+            start: args.start,
+            limit: args.limit,
+            offset: args.offset,
+            role_glob: args.role_glob.as_deref(),
+            pattern: args.pattern.as_deref(),
+            max_chars_per_message: args.max_chars_per_message,
+            include_reasoning: args.include_reasoning,
+            include_tools: args.include_tools.unwrap_or(true),
+        })
+        .await
     }
 
     async fn send_message(&self, args: SendArgs, index: usize) -> anyhow::Result<Value> {
@@ -2234,10 +2645,16 @@ impl Tools {
             .and_then(|id| spaces.iter().find(|s| s.id == id));
         let baseline = session_for(&sessions, &thread);
         self.ensure_within_reach(&thread, args.peer).await?;
-        let (mode, wait) = match args.mode.as_deref().unwrap_or("auto") {
-            "async" => ("auto", false),
-            "wait" => ("auto", true),
-            mode => (mode, args.wait),
+        let delivery_mode = args.delivery.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let (mode, wait) = match args.mode.as_deref() {
+            Some("async") => ("auto", false),
+            Some("wait") => ("auto", true),
+            None | Some("auto") => match delivery_mode {
+                Some("followup") => ("queue", args.wait),
+                Some("steer" | "inject") => ("steer", args.wait),
+                _ => ("auto", args.wait),
+            },
+            Some(mode) => (mode, args.wait),
         };
         let body = self.attribute(&thread, text).await;
         let mut result = json!({
@@ -2246,9 +2663,16 @@ impl Tools {
         });
         let message_id = uuid::Uuid::new_v4().to_string();
         let child = self.is_delegate(&thread);
-        let mut task = if child && mode != "queue" {
-            self.delegate(&thread, &message_id, wait, args.wake, thread.title.as_deref())
-                .await?
+        let mut task = if child && mode != "queue" && !args.no_reply {
+            self.delegate(
+                &thread,
+                &message_id,
+                wait,
+                args.wake,
+                thread.title.as_deref(),
+                args.urgent,
+            )
+            .await?
         } else {
             None
         };
@@ -2256,13 +2680,30 @@ impl Tools {
             .deliver(&thread, space, &harnesses, baseline.as_ref(), body, mode, message_id, None)
             .await;
         let delivered = self.sent_or_discard(task.as_ref(), delivered).await?;
-        if child && task.is_none() {
+        if child && task.is_none() && !args.no_reply {
             task = self
-                .delegate(&thread, &delivered.message_id, wait, args.wake, thread.title.as_deref())
+                .delegate(
+                    &thread,
+                    &delivered.message_id,
+                    wait,
+                    args.wake,
+                    thread.title.as_deref(),
+                    args.urgent,
+                )
                 .await?;
         }
         Box::pin(self.note_handed(index, &thread.id, None, true)).await;
-        result["sent"] = delivered.receipt;
+        let mut receipt = delivered.receipt;
+        if let Some(d) = delivery_mode {
+            receipt["deliverySemantics"] = json!(d);
+        }
+        if args.no_reply && child {
+            receipt["noReply"] = json!(true);
+        }
+        if args.urgent && task.is_some() {
+            receipt["urgent"] = json!(true);
+        }
+        result["sent"] = receipt;
         if let Some(task) = &task {
             task.describe(&mut result, wait);
         }
@@ -2409,6 +2850,7 @@ impl Tools {
 
     async fn show_image(&self, args: ShowImageArgs) -> anyhow::Result<Value> {
         use base64::Engine as _;
+        use pacific_proto::IMAGE_MAX_BYTES;
         let thread_id = self
             .pacific
             .origin()
@@ -2416,7 +2858,30 @@ impl Tools {
             .clone()
             .context("show_image only works from an agent Pacific launched in a thread")?;
         let cwd = self.pacific.origin().cwd.as_deref();
-        let bytes = read_image(&args.path, cwd).await?;
+        let prepared = read_image(&args.path, cwd).await?;
+        anyhow::ensure!(
+            prepared.bytes.len() <= IMAGE_MAX_BYTES,
+            "{} is over {} MB",
+            args.path,
+            IMAGE_MAX_BYTES / (1024 * 1024)
+        );
+        anyhow::ensure!(
+            prepared.width <= SHOW_IMAGE_MAX_SIDE && prepared.height <= SHOW_IMAGE_MAX_SIDE,
+            "{} dimensions ({}x{}) exceed {SHOW_IMAGE_MAX_SIDE}px limit",
+            args.path,
+            prepared.width,
+            prepared.height
+        );
+        let resized_meta = prepared.resized.then(|| {
+            json!({
+                "resized": true,
+                "width": prepared.width,
+                "height": prepared.height,
+                "originalWidth": prepared.original_width,
+                "originalHeight": prepared.original_height,
+            })
+        });
+        let bytes = prepared.bytes;
         let name = std::path::Path::new(&args.path)
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
@@ -2432,10 +2897,14 @@ impl Tools {
                 }),
             )
             .await?;
-        Ok(json!({
+        let mut out = json!({
             "image": shown,
             "message": "Shown to the reader above your reply. Don't mention or describe the image; reply with only what it doesn't already show.",
-        }))
+        });
+        if let Some(meta) = resized_meta {
+            out["imageTransform"] = meta;
+        }
+        Ok(out)
     }
 
     async fn wait_on_background(&self, args: WaitOnBackgroundArgs) -> anyhow::Result<Value> {
@@ -3154,7 +3623,16 @@ mod tests {
         use base64::Engine as _;
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("before.png");
-        std::fs::write(&file, b"\x89PNG\r\n\x1a\nfixture").unwrap();
+        let mut fixture_png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(image::ImageBuffer::from_pixel(
+            1,
+            1,
+            image::Rgba([255, 0, 0, 255]),
+        ))
+        .write_to(&mut fixture_png, image::ImageFormat::Png)
+        .unwrap();
+        let fixture_bytes = fixture_png.into_inner();
+        std::fs::write(&file, &fixture_bytes).unwrap();
         let path = file.to_string_lossy().into_owned();
         let world = Arc::new(World::default());
         let outside = tools(world.clone(), Origin::default());
@@ -3190,7 +3668,7 @@ mod tests {
             let data = base64::engine::general_purpose::STANDARD
                 .decode(params["data"].as_str().unwrap())
                 .unwrap();
-            assert_eq!(data, b"\x89PNG\r\n\x1a\nfixture");
+            assert_eq!(data, fixture_bytes);
         }
 
         let missing = inside
@@ -4106,44 +4584,71 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn delegation_is_one_level_deep() {
+    async fn delegation_enforces_max_depth_and_vertical_sibling_rule() {
         let world = Arc::new(World {
             beta_parent: Some("thread-alpha-1".into()),
             deep: true,
+            extra_threads: vec![json!({
+                "id": "thread-sibling-2", "deviceId": "dev-local", "title": "Sibling",
+                "parentChatId": "thread-alpha-1", "archived": false, "spaceId": "space-1",
+                "createdAt": "2026-09-02T00:00:00Z"
+            })],
             ..Default::default()
         });
+        // depth 0 -> depth 1 allowed
         let created = tools(world.clone(), origin("thread-alpha-1"))
             .call("create_thread", json!({}))
             .await
             .unwrap();
         assert_eq!(created["parentThreadId"], "thread-alpha-1");
+        assert_eq!(created["rootChatId"], "thread-alpha-1");
+        assert_eq!(created["depth"], 1);
+
+        // depth 1 -> depth 2 allowed
+        let nested = tools(world.clone(), origin("thread-beta-2"))
+            .call("create_thread", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(nested["parentThreadId"], "thread-beta-2");
+        assert_eq!(nested["rootChatId"], "thread-alpha-1");
+        assert_eq!(nested["depth"], 2);
+
+        // depth 2 -> depth 3 allowed
+        let nested3 = tools(world.clone(), origin("thread-gamma-3"))
+            .call("create_thread", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(nested3["parentThreadId"], "thread-gamma-3");
+        assert_eq!(nested3["rootChatId"], "thread-alpha-1");
+        assert_eq!(nested3["depth"], 3);
+
+        // depth 3 -> depth 4 refused (default max_depth = 3)
         for (from, args) in [
-            ("thread-beta-2", json!({})),
-            ("thread-beta-2", json!({"kind":"standalone"})),
-            ("thread-beta-2", json!({"parent":"Alpha"})),
             ("thread-delta-4", json!({})),
+            ("thread-delta-4", json!({"kind":"standalone"})),
+            ("thread-delta-4", json!({"parent":"Alpha"})),
         ] {
             let refused = tools(world.clone(), origin(from))
                 .call("create_thread", args)
                 .await
                 .unwrap_err();
             assert!(
-                refused.contains("can't create threads of its own"),
+                refused.contains("depth limit reached"),
                 "{refused}"
             );
         }
 
         let root = tools(world.clone(), Origin::default());
         assert!(
-            root.call("create_thread", json!({"parent":"Beta"}))
+            root.call("create_thread", json!({"parent":"Delta"}))
                 .await
                 .unwrap_err()
-                .contains("itself a delegated thread")
+                .contains("exceeds max_depth")
         );
         let batch = root
             .call(
                 "create_threads",
-                json!({"requests":[{"parent":"Beta"}, {"parent":"Alpha"}]}),
+                json!({"requests":[{"parent":"Delta"}, {"parent":"Beta"}]}),
             )
             .await
             .unwrap();
@@ -4156,8 +4661,32 @@ mod tests {
                 .lock()
                 .unwrap()
                 .iter()
-                .all(|(_, w)| w["parentChatId"] != "thread-beta-2")
+                .all(|(_, w)| w["parentChatId"] != "thread-delta-4")
         );
+
+        // Capy vertical-tree communication: sibling messaging blocked without peer: true
+        let sib_sender = tools(
+            world.clone(),
+            Origin {
+                thread_id: Some("thread-beta-2".into()),
+                device_id: Some("dev-local".into()),
+                delegation: Delegation::Child,
+                ..Default::default()
+            },
+        );
+        let sib_err = sib_sender
+            .call("send_message", json!({ "thread": "Sibling", "text": "hey" }))
+            .await
+            .unwrap_err();
+        assert!(sib_err.contains("Sibling messaging is disabled"), "{sib_err}");
+        assert!(sib_err.contains("board_*"), "{sib_err}");
+        sib_sender
+            .call(
+                "send_message",
+                json!({ "thread": "Sibling", "text": "urgent handoff", "peer": true, "no_reply": true, "urgent": true, "delivery": "inject" }),
+            )
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
@@ -4267,28 +4796,42 @@ mod tests {
         assert_eq!(created["deviceId"], "dev-remote");
         assert_eq!(created["harness"], "codex");
         assert!(created.get("warning").is_none(), "{created}");
-        for from in ["thread-beta-2", "thread-delta-4"] {
-            let batch = tools(world.clone(), origin(from))
-                .call(
-                    "create_threads",
-                    json!({"requests":[
-                        {"kind":"side", "device":"Worker"},
-                        {"kind":"standalone", "device":"Worker"},
-                        {"parent":"Alpha", "device":"Worker"}
-                    ]}),
-                )
-                .await
-                .unwrap();
-            for result in batch["results"].as_array().unwrap() {
-                assert_eq!(result["isError"], true);
-                assert!(
-                    result["error"]
-                        .as_str()
-                        .unwrap()
-                        .contains("can't create threads of its own"),
-                    "{result}"
-                );
-            }
+        // thread-beta-2 (depth 1) may spawn children on remote host within max_depth 3.
+        let beta_batch = tools(world.clone(), origin("thread-beta-2"))
+            .call(
+                "create_threads",
+                json!({"requests":[
+                    {"kind":"side", "device":"Worker"},
+                    {"kind":"standalone", "device":"Worker"},
+                    {"parent":"Alpha", "device":"Worker"}
+                ]}),
+            )
+            .await
+            .unwrap();
+        for result in beta_batch["results"].as_array().unwrap() {
+            assert_eq!(result["isError"], false, "{result}");
+        }
+        // thread-delta-4 (depth 3) is at max_depth and refused.
+        let delta_batch = tools(world.clone(), origin("thread-delta-4"))
+            .call(
+                "create_threads",
+                json!({"requests":[
+                    {"kind":"side", "device":"Worker"},
+                    {"kind":"standalone", "device":"Worker"},
+                    {"parent":"Alpha", "device":"Worker"}
+                ]}),
+            )
+            .await
+            .unwrap();
+        for result in delta_batch["results"].as_array().unwrap() {
+            assert_eq!(result["isError"], true);
+            assert!(
+                result["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("depth limit reached"),
+                "{result}"
+            );
         }
         let reads = world.reads.lock().unwrap();
         assert!(
@@ -5254,5 +5797,474 @@ mod tests {
             fresh.placement,
             Some(pacific_proto::CloudDelegatePlacement::Fresh)
         );
+    }
+
+    #[tokio::test]
+    async fn meta_harness_tools_fallbacks_hygiene_and_new_params() {
+        use std::io::Cursor;
+
+        // Custom RPC mock that echoes meta-harness RPC calls and handles TREE_POLICY_GET.
+        struct MetaWorld {
+            base: World,
+            recorded: Mutex<Vec<(String, Value)>>,
+            allow_siblings: bool,
+            max_depth: u8,
+        }
+        #[async_trait]
+        impl RpcService for MetaWorld {
+            async fn handle(&self, method: &str, params: Value) -> Result<RpcReply, RpcError> {
+                match method {
+                    methods::TREE_POLICY_GET => Ok(RpcReply::Value(json!({
+                        "maxDepth": self.max_depth,
+                        "allowSiblingMessaging": self.allow_siblings,
+                    }))),
+                    methods::CODEMODE_EXEC
+                    | methods::START_DRAFT_THREADS
+                    | methods::STOP_TREE_CASCADE
+                    | methods::RECORD_PROGRESS_NOTE
+                    | methods::INBOX_READ
+                    | methods::INBOX_COUNT
+                    | methods::ARTIFACT_READ
+                    | methods::ARTIFACT_WRITE
+                    | methods::ARTIFACT_PATCH
+                    | methods::ARTIFACT_LIST
+                    | methods::ARTIFACT_COPY
+                    | methods::ARTIFACT_EXPORT
+                    | methods::BOARD_POST
+                    | methods::BOARD_READ
+                    | methods::BOARD_CLAIM
+                    | methods::BOARD_RELEASE
+                    | methods::BOARD_VOTE
+                    | methods::BOARD_TALLY
+                    | methods::VERIFY_THREAD
+                    | methods::MEMORY_UPSERT
+                    | methods::MEMORY_DELETE
+                    | methods::MEMORY_LIST
+                    | methods::MEMORY_SEARCH
+                    | methods::MEMORY_SNAPSHOT
+                    | methods::REFINE_RECORD
+                    | methods::REFINE_ROLLBACK
+                    | methods::COORDINATOR_GOAL
+                    | methods::EVENT_WAKE_POLICY
+                    | methods::TELEMETRY_SUMMARY => {
+                        self.recorded.lock().unwrap().push((method.into(), params.clone()));
+                        Ok(RpcReply::Value(json!({ "ok": true, "method": method, "params": params })))
+                    }
+                    _ => self.base.handle(method, params).await,
+                }
+            }
+        }
+
+        // 1. Graceful fallbacks on older engine without SEARCH_THREADS / DISCOVER_SPACES / READ_THREAD_VIEW.
+        let fallback_world = Arc::new(World {
+            beta_parent: Some("thread-alpha-1".into()),
+            extra_threads: vec![json!({
+                "id": "thread-draft-9", "deviceId": "dev-local", "title": "Draft Task",
+                "parentChatId": "thread-alpha-1", "archived": false, "spaceId": "space-1",
+                "draft": true, "labels": ["wave-3"], "cwd": "/repo/comet-wt",
+                "createdAt": "2026-09-05T00:00:00Z"
+            })],
+            ..Default::default()
+        });
+        let fb = tools(fallback_world.clone(), origin("thread-alpha-1"));
+
+        let spaces = fb
+            .call("discover_spaces", json!({ "query": "comet", "include_worktrees": true }))
+            .await
+            .unwrap();
+        let space_rows = spaces["spaces"].as_array().unwrap();
+        assert!(!space_rows.is_empty(), "{spaces}");
+        let local_space = space_rows.iter().find(|s| s["id"] == "space-1").unwrap();
+        assert_eq!(local_space["worktrees"], json!(["/repo/comet-wt"]));
+
+        let found = fb
+            .call("find_threads", json!({ "q": "draft:true label:wave-3 Draft" }))
+            .await
+            .unwrap();
+        assert_eq!(found["total"], 1, "{found}");
+        assert_eq!(found["hits"][0]["chatId"], "thread-draft-9");
+
+        // read_thread compact / slice / search / extract fallback modes.
+        let compact = fb
+            .call("read_thread", json!({ "thread": "alpha", "mode": "compact", "max_chars_per_message": 5 }))
+            .await
+            .unwrap();
+        assert_eq!(compact["mode"], "compact");
+        assert!(compact["messages"][1]["text"].as_str().unwrap().starts_with("hello"));
+
+        let searched = fb
+            .call("read_thread", json!({ "thread": "alpha", "mode": "search", "pattern": "back" }))
+            .await
+            .unwrap();
+        assert_eq!(searched["returned"], 1);
+        assert_eq!(searched["messages"][0]["id"], "a1");
+
+        let extracted = fb
+            .call("read_thread", json!({ "thread": "alpha", "mode": "extract", "question": "hello back" }))
+            .await
+            .unwrap();
+        assert_eq!(extracted["mode"], "extract");
+        assert!(extracted["returned"].as_u64().unwrap() >= 1);
+
+        let sliced = fb
+            .call("read_thread", json!({ "thread": "alpha", "mode": "slice", "start": 0, "limit": 1, "role_glob": "user*" }))
+            .await
+            .unwrap();
+        assert_eq!(sliced["returned"], 1);
+        assert_eq!(sliced["messages"][0]["id"], "u1");
+
+        // 2. Self-correcting schema validation error.
+        let bad = fb
+            .call("create_thread", json!({ "isolaton": "worktree" }))
+            .await
+            .unwrap_err();
+        assert!(bad.contains("did you mean 'isolation'"), "{bad}");
+        assert!(bad.contains("Minimal valid example:"), "{bad}");
+
+        // 3. New create_thread params: isolation, stacked_on, draft (does not start), labels.
+        //    Removed no-op fork_context must be rejected by schema validation.
+        let fork_err = fb
+            .call("create_thread", json!({ "fork_context": true }))
+            .await
+            .unwrap_err();
+        assert!(fork_err.contains("unknown_field"), "{fork_err}");
+
+        let draft = fb
+            .call(
+                "create_thread",
+                json!({
+                    "isolation": "worktree",
+                    "stacked_on": "feat/base",
+                    "draft": true,
+                    "labels": ["meta", "w3b"],
+                    "prompt": "do not start yet"
+                }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(draft["draft"], true);
+        assert_eq!(draft["status"], "draft");
+        assert_eq!(draft["isolation"], "worktree");
+        assert_eq!(draft["stackedOn"], "feat/base");
+        assert_eq!(draft["labels"], json!(["meta", "w3b"]));
+        assert!(draft.get("sent").is_none(), "draft must not start");
+        {
+            let writes = fallback_world.writes.lock().unwrap();
+            let create_w = &writes.last().unwrap().1;
+            assert_eq!(create_w["isolation"], "worktree");
+            assert_eq!(create_w["stackedOn"], "feat/base");
+            assert_eq!(create_w["draft"], true);
+            assert!(create_w.get("forkContext").is_none());
+            assert_eq!(create_w["labels"], json!(["meta", "w3b"]));
+        }
+
+        // 4. Doom-loop warning appended on 3rd consecutive identical call.
+        assert!(fb.call("whoami", json!({})).await.unwrap().get("doomLoopWarning").is_none());
+        assert!(fb.call("whoami", json!({})).await.unwrap().get("doomLoopWarning").is_none());
+        let third = fb.call("whoami", json!({})).await.unwrap();
+        assert_eq!(third["doomLoopWarning"]["consecutiveCount"], 3, "{third}");
+
+        // 5. Disk-spill truncation when blobs_dir is configured.
+        let spill_dir = tempfile::tempdir().unwrap();
+        let big_world = Arc::new(World {
+            extra_threads: (0..40)
+                .map(|i| {
+                    json!({
+                        "id": format!("thread-big-{i}"), "deviceId": "dev-local",
+                        "title": format!("Long Thread Title {i} {}", "x".repeat(80)),
+                        "archived": false, "spaceId": "space-1",
+                        "createdAt": "2026-09-01T00:00:00Z"
+                    })
+                })
+                .collect(),
+            ..Default::default()
+        });
+        let spilling = Tools::new(Arc::new(Pacific::with_client(
+            memory_client(big_world),
+            Origin::default(),
+        )))
+        .with_blobs_dir(spill_dir.path().to_path_buf());
+        let spilled = spilling.call("list_threads", json!({ "limit": 50 })).await.unwrap();
+        assert_eq!(spilled["truncated"], true, "{spilled}");
+        let spill_path = spilled["spillPath"].as_str().unwrap();
+        assert!(std::path::Path::new(spill_path).exists());
+
+        // 6. show_image auto-downscales >2048px PNG.
+        let img_dir = tempfile::tempdir().unwrap();
+        let img_path = img_dir.path().join("wide.png");
+        let buf = image::ImageBuffer::from_fn(2400, 1200, |x, y| {
+            image::Rgba([(x % 256) as u8, (y % 256) as u8, 90, 255])
+        });
+        let mut encoded = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(buf)
+            .write_to(&mut encoded, image::ImageFormat::Png)
+            .unwrap();
+        std::fs::write(&img_path, encoded.into_inner()).unwrap();
+        let shown = fb
+            .call("show_image", json!({ "path": img_path.to_string_lossy() }))
+            .await
+            .unwrap();
+        assert_eq!(shown["imageTransform"]["resized"], true, "{shown}");
+        assert!(shown["imageTransform"]["width"].as_u64().unwrap() <= 2048);
+
+        // 7. All meta-harness RPC-backed tools + pacific_exec + dynamic TREE_POLICY_GET.
+        let meta_world = Arc::new(MetaWorld {
+            base: World { beta_parent: Some("thread-alpha-1".into()), deep: true, ..Default::default() },
+            recorded: Mutex::new(Vec::new()),
+            allow_siblings: true,
+            max_depth: 2,
+        });
+        let mt = Tools::new(Arc::new(Pacific::with_client(
+            memory_client(meta_world.clone()),
+            origin("thread-alpha-1"),
+        )));
+
+        // Custom max_depth=2 enforced via TREE_POLICY_GET.
+        assert!(tools_from_arc(meta_world.clone(), "thread-gamma-3")
+            .call("create_thread", json!({}))
+            .await
+            .unwrap_err()
+            .contains("depth limit reached (2 / max_depth 2)"));
+
+        let sdk = mt.call("pacific_exec", json!({ "sdk_types": true })).await.unwrap();
+        assert!(sdk["sdkTypes"].as_str().unwrap().contains("declare const pacific:"));
+
+        for (tool, args) in [
+            ("pacific_exec", json!({ "code": "return 42;", "run_id": "r1", "resume_from_run_id": "r0", "timeout_secs": 15 })),
+            ("start_draft_threads", json!({ "chat_ids": ["c1"] })),
+            ("stop_tree", json!({ "chat": "c1", "reason": "done" })),
+            ("progress_note", json!({ "message": "50%" })),
+            ("inbox_read", json!({ "limit": 10 })),
+            ("inbox_count", json!({})),
+            ("artifact_read", json!({ "path": "a.md" })),
+            ("artifact_write", json!({ "path": "a.md", "content": "hi" })),
+            ("artifact_patch", json!({ "path": "a.md", "target": "hi", "replacement": "yo" })),
+            ("artifact_list", json!({ "prefix": "" })),
+            ("artifact_copy", json!({ "from": "a.md", "to": "b.md" })),
+            ("artifact_export", json!({ "path": "a.md", "destination": "/tmp/a.md" })),
+            ("board_post", json!({ "topic": "t", "body": "b" })),
+            ("board_read", json!({ "topic": "t" })),
+            ("board_claim", json!({ "key": "k" })),
+            ("board_release", json!({ "key": "k" })),
+            ("board_vote", json!({ "proposal_id": "p", "choice": "yes" })),
+            ("board_tally", json!({ "proposal_id": "p" })),
+            ("verify_thread", json!({ "chat": "c1" })),
+            ("memory_upsert", json!({ "path": "m.md", "content": "fact" })),
+            ("memory_delete", json!({ "id": "m1" })),
+            ("memory_list", json!({})),
+            ("memory_search", json!({ "query": "fact" })),
+            ("memory_snapshot", json!({})),
+            ("refine_record", json!({ "trigger": "err", "evidence": "e", "outcome": "ok" })),
+            ("refine_rollback", json!({ "id": "ref1" })),
+            ("coordinator_goal", json!({ "action": "get" })),
+            ("event_wake_policy", json!({ "action": "get" })),
+            ("telemetry_summary", json!({})),
+        ] {
+            let res = mt.call(tool, args).await.unwrap_or_else(|e| panic!("{tool}: {e}"));
+            assert_eq!(res["ok"], true, "{tool}: {res}");
+        }
+        assert_eq!(meta_world.recorded.lock().unwrap().len(), 29);
+
+        // Verify exact param contracts fixed in R2B.
+        {
+            let rec = meta_world.recorded.lock().unwrap();
+            let find = |m: &str| rec.iter().find(|(name, _)| name == m).map(|(_, p)| p);
+
+            let mem_upsert = find(methods::MEMORY_UPSERT).unwrap();
+            assert_eq!(mem_upsert["scope"], "thread");
+            assert_eq!(mem_upsert["scopeId"], "thread-alpha-1");
+
+            let export = find(methods::ARTIFACT_EXPORT).unwrap();
+            assert_eq!(export["destination"], "/tmp/a.md");
+            assert!(export.get("workspaceRoot").is_none());
+            assert!(export.get("destRelPath").is_none());
+
+            let goal = find(methods::COORDINATOR_GOAL).unwrap();
+            assert_eq!(goal["chatId"], "thread-alpha-1");
+            assert!(goal.get("coordinatorChatId").is_none());
+        }
+
+        // discover_spaces({}) must omit hasActiveThreads and includeWorktrees when unset.
+        struct DiscoverCaptureWorld {
+            base: World,
+            recorded: Mutex<Vec<(String, Value)>>,
+        }
+        #[async_trait]
+        impl RpcService for DiscoverCaptureWorld {
+            async fn handle(&self, method: &str, params: Value) -> Result<RpcReply, RpcError> {
+                if method == methods::DISCOVER_SPACES {
+                    self.recorded.lock().unwrap().push((method.into(), params));
+                    return Ok(RpcReply::Value(json!({ "spaces": [] })));
+                }
+                self.base.handle(method, params).await
+            }
+        }
+        let disc_world = Arc::new(DiscoverCaptureWorld {
+            base: World::default(),
+            recorded: Mutex::new(Vec::new()),
+        });
+        let disc_tools = Tools::new(Arc::new(Pacific::with_client(
+            memory_client(disc_world.clone()),
+            origin("thread-alpha-1"),
+        )));
+        disc_tools.call("discover_spaces", json!({})).await.unwrap();
+        {
+            let rec = disc_world.recorded.lock().unwrap();
+            assert_eq!(rec.len(), 1);
+            assert!(rec[0].1.get("hasActiveThreads").is_none(), "{:?}", rec[0].1);
+            assert!(rec[0].1.get("includeWorktrees").is_none(), "{:?}", rec[0].1);
+        }
+
+        // 8. Wrap MetaWorld in pacific_rpc::agent_service to verify ALL calling-thread tools pass AgentGuard.
+        let guarded_world = Arc::new(MetaWorld {
+            base: World { beta_parent: Some("thread-alpha-1".into()), deep: true, ..Default::default() },
+            recorded: Mutex::new(Vec::new()),
+            allow_siblings: true,
+            max_depth: 3,
+        });
+        let guarded_svc = pacific_rpc::agent_service(guarded_world.clone(), "thread-alpha-1".to_owned());
+        let guarded_tools = Tools::new(Arc::new(Pacific::with_client(
+            memory_client(guarded_svc),
+            origin("thread-alpha-1"),
+        )));
+
+        for (tool, args) in [
+            ("pacific_exec", json!({ "code": "return 42;", "run_id": "r1" })),
+            ("start_draft_threads", json!({ "chat_ids": ["c1"] })),
+            ("stop_tree", json!({ "chat": "thread-beta-2", "reason": "done" })),
+            ("progress_note", json!({ "message": "50%" })),
+            ("inbox_read", json!({ "limit": 10 })),
+            ("inbox_count", json!({})),
+            ("artifact_read", json!({ "path": "a.md" })),
+            ("artifact_write", json!({ "path": "a.md", "content": "hi" })),
+            ("artifact_patch", json!({ "path": "a.md", "target": "hi", "replacement": "yo" })),
+            ("artifact_list", json!({ "prefix": "" })),
+            ("artifact_copy", json!({ "from": "a.md", "to": "b.md" })),
+            ("artifact_export", json!({ "path": "a.md", "destination": "out/a.md" })),
+            ("board_post", json!({ "topic": "t", "body": "b" })),
+            ("board_read", json!({ "topic": "t" })),
+            ("board_claim", json!({ "key": "k" })),
+            ("board_release", json!({ "key": "k" })),
+            ("board_vote", json!({ "proposal_id": "p", "choice": "yes" })),
+            ("board_tally", json!({ "proposal_id": "p" })),
+            ("verify_thread", json!({ "chat": "Beta" })),
+            ("refine_record", json!({ "trigger": "err", "evidence": "e", "outcome": "ok", "changes": ["adjusted prompt"] })),
+            ("coordinator_goal", json!({ "action": "get" })),
+            ("event_wake_policy", json!({ "action": "set_thread", "thread_id": "Beta", "rules": [] })),
+        ] {
+            let res = guarded_tools
+                .call(tool, args)
+                .await
+                .unwrap_or_else(|e| panic!("AgentGuard rejected {tool}: {e}"));
+            assert_eq!(res["ok"], true, "{tool}: {res}");
+        }
+        {
+            let rec = guarded_world.recorded.lock().unwrap();
+            let find = |m: &str| rec.iter().find(|(name, _)| name == m).map(|(_, p)| p);
+
+            let stop = find(methods::STOP_TREE_CASCADE).unwrap();
+            assert_eq!(stop["chatId"], "thread-alpha-1");
+            assert_eq!(stop["targetChatId"], "thread-beta-2");
+
+            let verify = find(methods::VERIFY_THREAD).unwrap();
+            assert_eq!(verify["chatId"], "thread-alpha-1");
+            assert_eq!(verify["targetChatId"], "thread-beta-2");
+
+            let refine = find(methods::REFINE_RECORD).unwrap();
+            assert_eq!(refine["chatId"], "thread-alpha-1");
+            assert_eq!(refine["changes"], json!(["adjusted prompt"]));
+            assert!(refine.get("ops").is_none());
+
+            let wake = find(methods::EVENT_WAKE_POLICY).unwrap();
+            assert_eq!(wake["chatId"], "thread-alpha-1");
+            assert_eq!(wake["threadId"], "thread-beta-2");
+
+            let goal = find(methods::COORDINATOR_GOAL).unwrap();
+            assert_eq!(goal["chatId"], "thread-alpha-1");
+            assert!(goal.get("coordinatorChatId").is_none());
+
+            let drafts = find(methods::START_DRAFT_THREADS).unwrap();
+            assert_eq!(drafts["chatId"], "thread-alpha-1");
+            assert_eq!(drafts["chatIds"], json!(["c1"]));
+        }
+
+        // 9. Direct mcp_call routes through post_process_raw_output (spill + doom-loop).
+        let mcp_spill_dir = tempfile::tempdir().unwrap();
+        let pooled_for_direct = Tools::with_pool(
+            Arc::new(Pacific::with_client(memory_client(fallback_world.clone()), origin("thread-alpha-1"))),
+            Some(Arc::new(FakeHugePool)),
+        )
+        .with_blobs_dir(mcp_spill_dir.path().to_path_buf());
+        for i in 1..=3 {
+            let outcome = pooled_for_direct
+                .call_mcp_with_source(
+                    "mcp_call",
+                    json!({ "server": "slack", "tool": "dump", "arguments": { "q": "same" } }),
+                    false,
+                    None,
+                )
+                .await
+                .unwrap();
+            match outcome {
+                ToolOutcome::Raw(res) => {
+                    let text = res.content[0]["text"].as_str().unwrap();
+                    assert!(text.contains("truncated"), "call {i} must spill large output");
+                    if i == 3 {
+                        assert!(
+                            res.content.iter().any(|c| c["text"].as_str().is_some_and(|t| t.contains("Doom-loop guard"))),
+                            "3rd identical direct mcp_call must include doom-loop warning: {:?}",
+                            res.content
+                        );
+                    }
+                }
+                ToolOutcome::Value(v) => panic!("expected Raw outcome, got {v}"),
+            }
+        }
+
+        struct FakeHugePool;
+        impl crate::pool::ExternalMcpPool for FakeHugePool {
+            fn ready_server_names(&self) -> Vec<String> {
+                Vec::new()
+            }
+            fn list_servers(&self) -> crate::pool::PoolFuture<Vec<crate::pool::PooledServerInfo>> {
+                Box::pin(async { Vec::new() })
+            }
+            fn list_tools(
+                &self,
+                _scope: &crate::pool::SessionScope,
+                _server: Option<String>,
+                _search: Option<String>,
+                _refresh: bool,
+            ) -> crate::pool::PoolFuture<Result<Vec<crate::pool::PooledToolSummary>, String>> {
+                Box::pin(async { Ok(Vec::new()) })
+            }
+            fn tool_schema(
+                &self,
+                _scope: &crate::pool::SessionScope,
+                _server: String,
+                _tool: String,
+            ) -> crate::pool::PoolFuture<Result<crate::pool::PooledToolSchema, String>> {
+                Box::pin(async { Err("unused".into()) })
+            }
+            fn call_tool(
+                &self,
+                _scope: &crate::pool::SessionScope,
+                _server: String,
+                _tool: String,
+                _args: Value,
+            ) -> crate::pool::PoolFuture<Result<crate::pool::PooledCallResult, String>> {
+                Box::pin(async {
+                    Ok(crate::pool::PooledCallResult {
+                        content: vec![json!({ "type": "text", "text": "y".repeat(20_000) })],
+                        structured_content: None,
+                        is_error: false,
+                    })
+                })
+            }
+        }
+
+        fn tools_from_arc(w: Arc<MetaWorld>, chat: &str) -> Tools {
+            Tools::new(Arc::new(Pacific::with_client(memory_client(w), origin(chat))))
+        }
     }
 }

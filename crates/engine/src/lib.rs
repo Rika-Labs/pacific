@@ -94,6 +94,17 @@ pub mod workspace_files;
 pub mod workspace_host;
 pub mod workspace_search;
 mod worktree_settings;
+pub mod search_index;
+pub mod thread_reader;
+pub mod tree_governance;
+pub mod worktree_isolation;
+pub mod artifacts;
+pub mod tree_board;
+pub mod telemetry;
+pub mod memory;
+pub mod coordinators;
+pub mod verifier;
+pub mod meta_harness_rpc;
 
 pub use agent_accounts::{AgentAccounts, AgentAccountsConfig};
 pub use auth::{
@@ -108,6 +119,7 @@ pub use diff_sync::{
 pub use doc_host::{ThreadDocHandle, DocHost, DocHostConfig, EdgeConfig};
 pub use instance_lock::InstanceLock;
 pub use mcp_servers::McpServers;
+pub use meta_harness_rpc::MetaHarnessServices;
 pub use profile::EngineProfile;
 pub use project_actions::ProjectActionsStore;
 pub use registry::{HarnessDescriptor, HarnessRegistry, default_registry};
@@ -193,6 +205,7 @@ pub struct EngineCore {
     pub local_import: Option<local_import::LocalImporter>,
     pub plugins: plugins::Plugins,
     pub mcp_servers: Arc<mcp_servers::McpServers>,
+    pub meta_harness: MetaHarnessServices,
     workspace_scope: WorkspaceScope,
     auth: std::sync::Mutex<Option<Auth>>,
     links: std::sync::Mutex<Option<Arc<pacific_rpc::LinkCache>>>,
@@ -266,6 +279,8 @@ impl EngineCore {
         let journal = Arc::new(RunJournal::open(profile.store_root().join("journals"))?);
         let sessions = SessionsEngine::new(device_id.clone(), journal, registry.clone());
         sessions.set_delegations(delegation::Delegations::open(profile.store_root()));
+        let meta_harness = MetaHarnessServices::open(profile.store_root())?;
+        sessions.set_meta_harness(meta_harness.clone());
         let doc_host = DocHost::new(
             store.clone(),
             DocHostConfig {
@@ -487,6 +502,7 @@ impl EngineCore {
             local_import,
             plugins,
             mcp_servers,
+            meta_harness,
             workspace_scope: profile.scope(),
             auth: std::sync::Mutex::new(None),
             links: std::sync::Mutex::new(None),
@@ -504,6 +520,10 @@ impl EngineCore {
 
     pub fn workspace_scope(&self) -> WorkspaceScope {
         self.workspace_scope
+    }
+
+    pub fn meta_harness(&self) -> &MetaHarnessServices {
+        &self.meta_harness
     }
 
     pub fn update_quiescence(&self, cloud: bool) -> pacific_update::QuiescentCheck {
@@ -644,7 +664,8 @@ impl EngineCore {
         .with_harness_updates(self.harness_updates.clone())
         .with_viewport_focus(self.viewport_focus.clone())
         .with_plugins(self.plugins.clone())
-        .with_mcp_servers(self.mcp_servers.clone());
+        .with_mcp_servers(self.mcp_servers.clone())
+        .with_meta_harness(self.meta_harness.clone());
         if let Some(links) = self.links() {
             rpc = rpc.with_links(links);
         }

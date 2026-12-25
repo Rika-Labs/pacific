@@ -348,6 +348,154 @@ struct Revival {
     continuation: Option<String>,
 }
 
+struct FrozenContextCache {
+    entries: HashMap<String, Option<String>>,
+    order: std::collections::VecDeque<String>,
+}
+
+impl FrozenContextCache {
+    const MAX_ENTRIES: usize = 512;
+
+    fn new() -> Self {
+        Self {
+            entries: HashMap::new(),
+            order: std::collections::VecDeque::new(),
+        }
+    }
+
+    fn touch(&mut self, chat_id: &str) {
+        self.order.retain(|id| id != chat_id);
+        self.order.push_back(chat_id.to_owned());
+    }
+
+    fn get(&mut self, chat_id: &str) -> Option<Option<String>> {
+        let value = self.entries.get(chat_id)?.clone();
+        self.touch(chat_id);
+        Some(value)
+    }
+
+    fn insert(&mut self, chat_id: String, value: Option<String>) -> Option<String> {
+        if let Some(existing) = self.entries.get(&chat_id).cloned() {
+            self.touch(&chat_id);
+            return existing;
+        }
+        while self.entries.len() >= Self::MAX_ENTRIES {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            self.entries.remove(&oldest);
+        }
+        self.order.push_back(chat_id.clone());
+        self.entries.insert(chat_id, value.clone());
+        value
+    }
+
+    fn remove(&mut self, chat_id: &str) {
+        if self.entries.remove(chat_id).is_some() {
+            self.order.retain(|id| id != chat_id);
+        }
+    }
+}
+
+const TELEMETRY_QUEUE_CAPACITY: usize = 512;
+
+enum TelemetryWork {
+    Event {
+        mh: crate::meta_harness_rpc::MetaHarnessServices,
+        thread_id: String,
+        thread: Option<pacific_proto::Thread>,
+        touch: Option<(String, &'static str)>,
+        kind: pacific_proto::RunTelemetryEventKind,
+        failure_class: Option<pacific_proto::FailureClass>,
+        payload: serde_json::Value,
+        timestamp: chrono::DateTime<Utc>,
+    },
+    Flush(oneshot::Sender<()>),
+}
+
+fn spawn_telemetry_writer() -> mpsc::Sender<TelemetryWork> {
+    let (tx, mut rx) = mpsc::channel::<TelemetryWork>(TELEMETRY_QUEUE_CAPACITY);
+    let _ = std::thread::Builder::new()
+        .name("pacific-telemetry".into())
+        .spawn(move || {
+            while let Some(work) = rx.blocking_recv() {
+                match work {
+                    TelemetryWork::Event {
+                        mh,
+                        thread_id,
+                        thread,
+                        touch,
+                        kind,
+                        failure_class,
+                        payload,
+                        timestamp,
+                    } => {
+                        let repo_id = thread
+                            .as_ref()
+                            .and_then(|c| c.source_context.as_ref())
+                            .map(|ctx| ctx.checkout_id.as_str());
+                        if let Some((path, op)) = touch
+                            && let Err(err) = mh.search_index.record_file_touch(
+                                &thread_id,
+                                repo_id,
+                                &path,
+                                op,
+                                None,
+                                timestamp,
+                            )
+                        {
+                            tracing::debug!(thread = %thread_id, error = %err, "search index file touch skipped");
+                        }
+                        let run_id = thread
+                            .as_ref()
+                            .and_then(|c| c.root_chat_id.as_deref())
+                            .unwrap_or(&thread_id);
+                        mh.record_event_at(
+                            run_id,
+                            thread.as_ref(),
+                            &thread_id,
+                            kind,
+                            failure_class,
+                            payload,
+                            timestamp,
+                        );
+                    }
+                    TelemetryWork::Flush(done) => {
+                        let _ = done.send(());
+                    }
+                }
+            }
+        });
+    tx
+}
+
+fn append_frozen_context(base: Option<String>, frozen: Option<&str>) -> Option<String> {
+    let Some(frozen) = frozen else {
+        return base;
+    };
+    Some(match base {
+        Some(base) if !base.trim().is_empty() => format!("{base}\n\n{frozen}"),
+        _ => frozen.to_owned(),
+    })
+}
+
+fn tool_kind_name(call: &pacific_proto::ToolCall) -> &'static str {
+    match call {
+        pacific_proto::ToolCall::Exec { .. } => "exec",
+        pacific_proto::ToolCall::ReadFile { .. } => "read_file",
+        pacific_proto::ToolCall::WriteFile { .. } => "write_file",
+        pacific_proto::ToolCall::EditFile { .. } => "edit_file",
+        pacific_proto::ToolCall::ApplyPatch { .. } => "apply_patch",
+        pacific_proto::ToolCall::Search { .. } => "search",
+        pacific_proto::ToolCall::Glob { .. } => "glob",
+        pacific_proto::ToolCall::WebFetch { .. } => "web_fetch",
+        pacific_proto::ToolCall::WebSearch { .. } => "web_search",
+        pacific_proto::ToolCall::Todo { .. } => "todo",
+        pacific_proto::ToolCall::Mcp { .. } => "mcp",
+        pacific_proto::ToolCall::Unknown { .. } => "unknown",
+    }
+}
+
 struct Inner {
     voice: crate::voice::VoiceManager,
     device_id: String,
@@ -389,6 +537,9 @@ struct Inner {
     warm: Mutex<HashMap<String, warm_start::WarmStart>>,
     warm_leases: Mutex<Option<(std::time::Duration, std::time::Duration)>>,
     delegations: OnceLock<crate::delegation::Delegations>,
+    meta_harness: OnceLock<crate::meta_harness_rpc::MetaHarnessServices>,
+    telemetry_tx: OnceLock<mpsc::Sender<TelemetryWork>>,
+    frozen_session_contexts: Mutex<FrozenContextCache>,
     held_ends: Mutex<HashMap<String, HeldEnd>>,
     resuming: Mutex<std::collections::HashSet<String>>,
     runtime_waits: Mutex<HashMap<String, pacific_proto::SessionWaiting>>,
@@ -583,6 +734,9 @@ impl SessionsEngine {
                 warm: Mutex::new(HashMap::new()),
                 warm_leases: Mutex::new(None),
                 delegations: OnceLock::new(),
+                meta_harness: OnceLock::new(),
+                telemetry_tx: OnceLock::new(),
+                frozen_session_contexts: Mutex::new(FrozenContextCache::new()),
                 held_ends: Mutex::new(HashMap::new()),
                 resuming: Mutex::default(),
                 runtime_waits: Mutex::new(HashMap::new()),
@@ -612,6 +766,28 @@ impl SessionsEngine {
             .get()
             .expect("delegations are set as the engine is assembled")
             .clone()
+    }
+
+    pub fn set_meta_harness(&self, services: crate::meta_harness_rpc::MetaHarnessServices) {
+        let _ = self.inner.meta_harness.set(services);
+    }
+
+    pub fn meta_harness(&self) -> Option<crate::meta_harness_rpc::MetaHarnessServices> {
+        self.inner.meta_harness.get().cloned()
+    }
+
+    /// Builds (and freezes on first call per `thread.id`) the cross-harness startup
+    /// context injected into developer/system instructions at turn 0.
+    ///
+    /// Child threads (`thread.parent_thread_id.is_some()`) receive only `CREW.md` and
+    /// never coordinator-only `AGENTS.md` or `NOTES.md`.
+    pub fn build_frozen_session_context(&self, thread: &pacific_proto::Thread) -> Option<String> {
+        self.inner.build_frozen_session_context(thread)
+    }
+
+    /// Removes any cached frozen startup context for `thread_id` when a thread is closed or deleted.
+    pub fn prune_frozen_context(&self, thread_id: &str) {
+        lock(&self.inner.frozen_session_contexts).remove(thread_id);
     }
 
     pub(crate) fn note_handed(&self, thread_id: &str, handed: AgentEvent) -> bool {
@@ -2745,6 +2921,12 @@ impl SessionsEngine {
                 tracing::warn!(thread = %thread_id, error = %err, "shutdown interrupt failed");
             }
         }
+        if let Some(tx) = self.inner.telemetry_tx.get() {
+            let (done_tx, done_rx) = oneshot::channel();
+            if tx.send(TelemetryWork::Flush(done_tx)).await.is_ok() {
+                let _ = done_rx.await;
+            }
+        }
         self.inner.journal.flush_all();
     }
 
@@ -3008,6 +3190,68 @@ impl Inner {
         }
         if let (AgentEvent::Done { result: Some(reply), .. }, Some(plugins)) = (event, self.plugins.get()) {
             plugins.agents().observe_reply(thread_id, reply);
+        }
+        if let Some(mh) = self.meta_harness.get() {
+            let tx = self.telemetry_tx.get_or_init(spawn_telemetry_writer);
+            match event {
+                AgentEvent::ToolCall { call, .. } => {
+                    let thread = self.workspace().and_then(|w| w.thread(thread_id).ok().flatten());
+                    let touch = match call {
+                        pacific_proto::ToolCall::ReadFile { path } => Some((path.clone(), "read")),
+                        pacific_proto::ToolCall::WriteFile { path, .. } => {
+                            Some((path.clone(), "write"))
+                        }
+                        pacific_proto::ToolCall::EditFile { path, .. } => {
+                            Some((path.clone(), "edit"))
+                        }
+                        pacific_proto::ToolCall::ApplyPatch { path: Some(path) } => {
+                            Some((path.clone(), "patch"))
+                        }
+                        _ => None,
+                    };
+                    let tool_kind = tool_kind_name(call);
+                    let timestamp = chrono::Utc::now();
+                    if let Err(err) = tx.try_send(TelemetryWork::Event {
+                        mh: mh.clone(),
+                        thread_id: thread_id.to_owned(),
+                        thread,
+                        touch,
+                        kind: pacific_proto::RunTelemetryEventKind::ToolCalled,
+                        failure_class: None,
+                        payload: serde_json::json!({ "tool": tool_kind }),
+                        timestamp,
+                    }) {
+                        tracing::debug!(thread = %thread_id, error = %err, "telemetry queue full or closed; dropping tool event");
+                    }
+                }
+                AgentEvent::Done { status, error, .. } => {
+                    let thread = self.workspace().and_then(|w| w.thread(thread_id).ok().flatten());
+                    let failure_class = match status {
+                        DoneStatus::Errored => Some(pacific_proto::FailureClass::Error),
+                        DoneStatus::Interrupted => Some(pacific_proto::FailureClass::Time),
+                        _ => None,
+                    };
+                    let status_name = format!("{status:?}");
+                    let has_error = error.is_some();
+                    let timestamp = chrono::Utc::now();
+                    if let Err(err) = tx.try_send(TelemetryWork::Event {
+                        mh: mh.clone(),
+                        thread_id: thread_id.to_owned(),
+                        thread,
+                        touch: None,
+                        kind: pacific_proto::RunTelemetryEventKind::StepCompleted,
+                        failure_class,
+                        payload: serde_json::json!({
+                            "status": status_name,
+                            "hasError": has_error,
+                        }),
+                        timestamp,
+                    }) {
+                        tracing::debug!(thread = %thread_id, error = %err, "telemetry queue full or closed; dropping done event");
+                    }
+                }
+                _ => {}
+            }
         }
         if let Some(hub) = lock(&self.hubs).get(thread_id) {
             let _ = hub.send(JournaledEvent {
@@ -3642,6 +3886,100 @@ impl Inner {
         direct_mcp_enabled()
             || !Self::allows_external_pool_calls_for(mode, access)
             || lock(&self.mcp_endpoint).is_none()
+    }
+
+    fn build_frozen_session_context_checked(
+        &self,
+        thread: &pacific_proto::Thread,
+    ) -> Result<Option<String>, String> {
+        let Some(mh) = self.meta_harness.get() else {
+            return Ok(None);
+        };
+        if let Some(cached) = lock(&self.frozen_session_contexts).get(&thread.id) {
+            return Ok(cached);
+        }
+        let mut sections = Vec::new();
+        let project_id = thread
+            .source_context
+            .as_ref()
+            .map(|s| s.checkout_id.as_str())
+            .or(thread.space_id.as_deref());
+        let snap = mh
+            .memory
+            .build_frozen_startup_snapshot(thread.space_id.as_deref(), project_id, 8_000)
+            .map_err(|e| format!("memory snapshot failed: {e}"))?;
+        if !snap.markdown.trim().is_empty() {
+            sections.push(snap.markdown);
+        }
+        if let Some(parent_id) = thread.parent_thread_id.as_deref().filter(|s| !s.trim().is_empty()) {
+            let fetch_crew = |coord_id: &str| -> Result<Option<String>, String> {
+                let docs = mh
+                    .coordinators
+                    .get_docs(coord_id)
+                    .map_err(|e| format!("coordinator docs lookup failed for {coord_id}: {e}"))?;
+                Ok(docs
+                    .crew_md
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty())
+                    .map(|crew| format!("<!-- pacific:crew-instructions -->\n{crew}\n")))
+            };
+            let crew = match fetch_crew(parent_id)? {
+                Some(block) => Some(block),
+                None => match thread
+                    .root_chat_id
+                    .as_deref()
+                    .filter(|r| *r != parent_id && !r.trim().is_empty())
+                {
+                    Some(root_id) => fetch_crew(root_id)?,
+                    None => None,
+                },
+            };
+            if let Some(block) = crew {
+                sections.push(block);
+            }
+        } else {
+            let docs = mh
+                .coordinators
+                .get_docs(&thread.id)
+                .map_err(|e| format!("coordinator docs lookup failed for {}: {e}", thread.id))?;
+            if let Some(agents) = docs
+                .agents_md
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+            {
+                sections.push(format!("<!-- pacific:coordinator-instructions -->\n{agents}\n"));
+            }
+        }
+        let frozen = if sections.is_empty() {
+            None
+        } else {
+            Some(sections.join("\n\n"))
+        };
+        Ok(lock(&self.frozen_session_contexts).insert(thread.id.clone(), frozen))
+    }
+
+    pub(super) fn build_frozen_session_context(&self, thread: &pacific_proto::Thread) -> Option<String> {
+        match self.build_frozen_session_context_checked(thread) {
+            Ok(frozen) => frozen,
+            Err(err) => {
+                // Do not permanently cache transient store failures as None.
+                tracing::debug!(thread = %thread.id, error = %err, "frozen session context unavailable; not caching");
+                None
+            }
+        }
+    }
+
+    fn resolve_frozen_session_context(&self, thread_id: &str) -> Result<Option<String>, String> {
+        let Some(ws) = self.workspace() else {
+            return Ok(None);
+        };
+        let Some(thread) = ws
+            .thread(thread_id)
+            .map_err(|e| format!("workspace thread lookup failed for {thread_id}: {e}"))?
+        else {
+            return Ok(None);
+        };
+        self.build_frozen_session_context_checked(&thread)
     }
 
     pub(super) fn pacific_system_instructions(
@@ -6124,13 +6462,28 @@ async fn drive_run(
     let expected_access = request.effective_access();
     let expected_tools_mode = inner.pacific_tools_mode_for_access(harness_id, expected_access);
     let expected_extra_mcp_key = inner.expected_extra_mcp_key(harness_id, &request);
-    let expected_instructions = inner.pacific_system_instructions(
+    let base_expected_instructions = inner.pacific_system_instructions(
         &thread_id,
         expected_tools_mode,
         expected_access,
         side_threads_only,
         harness.wakes_on_background(),
     );
+    let frozen_context = inner.resolve_frozen_session_context(&thread_id);
+    let expected_instructions = match &frozen_context {
+        Ok(frozen) => Ok(append_frozen_context(
+            base_expected_instructions,
+            frozen.as_deref(),
+        )),
+        Err(err) => {
+            tracing::debug!(
+                thread = %thread_id,
+                error = %err,
+                "frozen session context unavailable; preserving warm-start comparison"
+            );
+            Err(err.as_str())
+        }
+    };
     if let Some(reason) = warm.as_ref().and_then(|taken| {
         if taken.parked.side_threads_only != side_threads_only {
             Some("native subagents switched")
@@ -6144,7 +6497,10 @@ async fn drive_run(
             Some("direct extra MCP servers changed")
         } else if taken.parked.tools_mode != expected_tools_mode {
             Some("Pacific tools transport changed")
-        } else if taken.parked.system_instructions != expected_instructions {
+        } else if matches!(
+            &expected_instructions,
+            Ok(expected) if taken.parked.system_instructions != *expected
+        ) {
             Some("Pacific system instructions changed")
         } else {
             None
@@ -6190,7 +6546,10 @@ async fn drive_run(
         _mcp_grant = setup.grant;
         verified_run_file = setup.run_file;
         let include_managed_external_mcp = setup.include_managed_external_mcp;
-        request.system_instructions = setup.system_instructions;
+        request.system_instructions = append_frozen_context(
+            setup.system_instructions,
+            frozen_context.as_ref().ok().and_then(|f| f.as_deref()),
+        );
         request.disable_native_subagents = setup.disable_native_subagents;
         if let Some(handle) = lock(&inner.runs)
             .get_mut(&thread_id)

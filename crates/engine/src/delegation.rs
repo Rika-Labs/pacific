@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -9,9 +9,10 @@ use pacific_doc::{
     MessagePart, MessageRole, MessageStatus, SessionCommandEntry, SessionCommandPayload, SessionCommandStatus,
 };
 use pacific_proto::{
-    Thread, CohortDisposition, CompletionWake, DelegatedInput, DelegatedStatus, DelegatedTask, DelegatedTaskView,
-    DelegationBaseline, DelegationMode, DeliveryState, DoneStatus, HarnessId, Session, SessionStatus, WaitingKind,
-    WaitingOn, WakeItem, WakeKind, WakeNotice, delegation,
+    CohortDisposition, CompletionWake, DelegatedInput, DelegatedStatus, DelegatedTask,
+    DelegatedTaskView, DelegationBaseline, DelegationMode, DeliveryState, DoneStatus, HarnessId,
+    Session, SessionStatus, Thread, ThreadIsolation, WaitingKind, WaitingOn, WakeItem, WakeKind,
+    WakeNotice, delegation,
 };
 
 use crate::doc_host::DocHost;
@@ -22,6 +23,7 @@ const RESULT_LIMIT: usize = 12_000;
 const KEEP_SETTLED: chrono::Duration = chrono::Duration::days(3);
 const KEEP_PER_PARENT: usize = 100;
 const HOLDS_MACHINE: chrono::Duration = chrono::Duration::minutes(30);
+const STOPPED_CHAT_WINDOW: chrono::Duration = chrono::Duration::minutes(5);
 const QUESTION_RETRY: Duration = Duration::from_millis(500);
 const MAX_WAKE_TRIES: u32 = 8;
 
@@ -37,13 +39,23 @@ pub struct Timing {
 impl Default for Timing {
     fn default() -> Self {
         Self {
-            coalesce: Duration::from_millis(800),
+            coalesce: Duration::from_millis(1500),
             question_grace: Duration::from_secs(5),
             tick: Duration::from_secs(5),
             reply_local: Duration::from_secs(5),
             reply_remote: Duration::from_secs(120),
         }
     }
+}
+
+/// Additive nested-tree metadata passed to [`Delegations::register_nested`].
+#[derive(Debug, Clone, Default)]
+pub struct NestedTaskMeta {
+    pub root_chat_id: Option<String>,
+    pub depth: u8,
+    pub tree_path: Option<String>,
+    pub urgent: bool,
+    pub isolation: Option<ThreadIsolation>,
 }
 
 #[derive(Debug, Clone)]
@@ -73,6 +85,7 @@ pub enum Stopping {
 struct State {
     tasks: Vec<DelegatedTask>,
     stopped: Vec<(String, String)>,
+    stopped_chats: HashMap<String, DateTime<Utc>>,
 }
 
 #[derive(Clone)]
@@ -99,16 +112,28 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Delegations {
     pub fn open(store_root: &Path) -> Self {
         let path = store_root.join("delegated-tasks.json");
-        let mut state: State = std::fs::read(&path)
-            .ok()
-            .and_then(|bytes| match serde_json::from_slice(&bytes) {
-                Ok(state) => Some(state),
+        let mut state: State = match std::fs::read(&path) {
+            Ok(bytes) => match serde_json::from_slice(&bytes) {
+                Ok(state) => state,
                 Err(error) => {
-                    tracing::error!(%error, "delegated tasks couldn't be read; starting over");
-                    None
+                    let backup = path.with_extension(format!(
+                        "json.corrupt.{}",
+                        Utc::now().timestamp_millis()
+                    ));
+                    if let Err(backup_err) = std::fs::copy(&path, &backup) {
+                        tracing::error!(%backup_err, "failed to back up corrupt delegated tasks");
+                    } else {
+                        tracing::error!(
+                            %error,
+                            backup = %backup.display(),
+                            "delegated tasks couldn't be read; backed up and starting over"
+                        );
+                    }
+                    State::default()
                 }
-            })
-            .unwrap_or_default();
+            },
+            Err(_) => State::default(),
+        };
         for task in &mut state.tasks {
             if task.is_open() {
                 task.mode = DelegationMode::Async;
@@ -135,8 +160,97 @@ impl Delegations {
         self.inner.changed.send_modify(|n| *n += 1);
     }
 
+    #[doc(hidden)]
+    pub fn settle_pending_for_eval(
+        &self,
+        task_id: &str,
+        status: DelegatedStatus,
+        settled_at: DateTime<Utc>,
+    ) -> bool {
+        if !status.is_settled() {
+            return false;
+        }
+        self.update(|state| {
+            let Some(task) = state.tasks.iter_mut().find(|t| t.task_id == task_id) else {
+                return false;
+            };
+            if task.status.is_settled() || task.delivery_state != DeliveryState::Pending {
+                return false;
+            }
+            task.status = status;
+            task.settled_at = Some(settled_at);
+            task.updated_at = settled_at;
+            task.input = None;
+            true
+        })
+    }
+
+    /// Clears a stopped-descendant spawn guard for `chat_id` (for example on a new user turn).
+    pub fn clear_chat_stopped(&self, chat_id: &str) {
+        let removed = {
+            let mut state = lock(&self.inner.state);
+            let removed = state.stopped_chats.remove(chat_id).is_some();
+            if removed {
+                self.persist_locked(&state);
+            }
+            removed
+        };
+        if removed {
+            self.inner.changed.send_modify(|n| *n += 1);
+        }
+    }
+
+    /// Returns `true` if `chat_id` is currently within `STOPPED_CHAT_WINDOW` or if
+    /// `(chat_id, current_turn)` has been marked stopped.
+    pub fn is_chat_stopped(&self, chat_id: &str, current_turn: Option<&str>) -> bool {
+        let now = Utc::now();
+        let state = lock(&self.inner.state);
+        if state
+            .stopped_chats
+            .get(chat_id)
+            .is_some_and(|at| now - *at < STOPPED_CHAT_WINDOW)
+        {
+            return true;
+        }
+        if let Some(turn) = current_turn
+            && state
+                .stopped
+                .iter()
+                .any(|(c, t)| c == chat_id && t == turn)
+        {
+            return true;
+        }
+        false
+    }
+
     fn timing(&self) -> Timing {
         *lock(&self.inner.timing)
+    }
+
+    fn persist_locked(&self, state: &State) {
+        let written = serde_json::to_vec(state)
+            .map_err(std::io::Error::other)
+            .and_then(|bytes| {
+                use std::io::Write as _;
+                let tmp = self.inner.path.with_extension(format!(
+                    "json.{}.tmp",
+                    uuid::Uuid::new_v4().simple()
+                ));
+                let result = (|| {
+                    let mut file = std::fs::File::create(&tmp)?;
+                    file.write_all(&bytes)?;
+                    file.sync_all()?;
+                    drop(file);
+                    std::fs::rename(&tmp, &self.inner.path)
+                })();
+                if result.is_err() {
+                    let _ = std::fs::remove_file(&tmp);
+                }
+                result
+            });
+        if let Err(error) = written {
+            tracing::error!(%error, "delegated tasks weren't saved");
+        }
     }
 
     fn update<T>(&self, change: impl FnOnce(&mut State) -> T) -> T {
@@ -144,20 +258,28 @@ impl Delegations {
             let mut state = lock(&self.inner.state);
             let out = change(&mut state);
             prune(&mut state);
-            let written = serde_json::to_vec(&*state)
-                .map_err(std::io::Error::other)
-                .and_then(|bytes| {
-                    let tmp = self.inner.path.with_extension("json.tmp");
-                    std::fs::write(&tmp, bytes)?;
-                    std::fs::rename(&tmp, &self.inner.path)
-                });
-            if let Err(error) = written {
-                tracing::error!(%error, "delegated tasks weren't saved");
-            }
+            self.persist_locked(&state);
             out
         };
         self.inner.changed.send_modify(|n| *n += 1);
         out
+    }
+
+    /// Public read-only wake query delegating directly to `select_ready_results`.
+    pub fn evaluate_wake_decision(
+        &self,
+        parent: &str,
+        coalesce: Duration,
+        now: DateTime<Utc>,
+    ) -> WakeDecision {
+        let all_tasks = self.all_tasks();
+        match select_ready_results(&all_tasks, parent, coalesce, now) {
+            InternalWakeDecision::Idle => WakeDecision::Idle,
+            InternalWakeDecision::WaitFor(d) => WakeDecision::WaitFor(d),
+            InternalWakeDecision::Deliver(tasks) => {
+                WakeDecision::Deliver(tasks.into_iter().map(|t| t.task_id).collect())
+            }
+        }
     }
 
     fn update_task<T>(&self, task_id: &str, change: impl FnOnce(&mut DelegatedTask) -> T) -> Option<T> {
@@ -169,12 +291,23 @@ impl Delegations {
     }
 
     pub fn register(&self, new: NewTask) -> Result<DelegatedTask, String> {
+        self.register_nested(new, NestedTaskMeta::default())
+    }
+
+    pub fn register_nested(&self, new: NewTask, meta: NestedTaskMeta) -> Result<DelegatedTask, String> {
         self.update(|state| {
+            let now = Utc::now();
+            if state
+                .stopped_chats
+                .get(&new.parent_thread_id)
+                .is_some_and(|at| now - *at < STOPPED_CHAT_WINDOW)
+            {
+                return Err("This chat was stopped: it starts no more work".to_owned());
+            }
             let turn = (new.parent_thread_id.clone(), new.parent_turn_id.clone());
             if state.stopped.contains(&turn) {
                 return Err("This turn was stopped: it starts no more work".to_owned());
             }
-            let now = Utc::now();
             for old in state.tasks.iter_mut().filter(|t| {
                 t.parent_thread_id == new.parent_thread_id && t.child_thread_id == new.child_thread_id && t.holds_parent()
             }) {
@@ -208,6 +341,12 @@ impl Delegations {
                 result: None,
                 input: None,
                 of_space: new.of_space,
+                root_chat_id: meta.root_chat_id,
+                depth: meta.depth,
+                tree_path: meta.tree_path,
+                urgent: meta.urgent,
+                progress_note: None,
+                isolation: meta.isolation,
             };
             state.tasks.push(task.clone());
             Ok(task)
@@ -330,6 +469,158 @@ impl Delegations {
         })
     }
 
+    /// Performs a cycle-safe breadth-first walk starting at `root_or_parent` across both
+    /// `all_threads` (`parent_thread_id`) and tracked delegation tasks, cancels every open
+    /// cohort/task in the subtree, and returns every descendant `thread_id` to interrupt.
+    pub fn stop_tree_cascade(
+        &self,
+        root_or_parent: &str,
+        all_threads: &[Thread],
+        current_turn: Option<&str>,
+    ) -> Vec<String> {
+        let (descendants, dirty) = {
+            let mut state = lock(&self.inner.state);
+            let now = Utc::now();
+            let mut visited: HashSet<String> = HashSet::new();
+            let mut queue: VecDeque<String> = VecDeque::new();
+            let mut descendants: Vec<String> = Vec::new();
+            let mut dirty = false;
+
+            visited.insert(root_or_parent.to_owned());
+            queue.push_back(root_or_parent.to_owned());
+
+            while let Some(node) = queue.pop_front() {
+                for thread in all_threads {
+                    if thread.parent_thread_id.as_deref() == Some(node.as_str())
+                        && visited.insert(thread.id.clone())
+                    {
+                        descendants.push(thread.id.clone());
+                        queue.push_back(thread.id.clone());
+                    }
+                }
+                for task in &state.tasks {
+                    if task.delivery_state != DeliveryState::Disposed
+                        && task.parent_thread_id == node
+                        && visited.insert(task.child_thread_id.clone())
+                    {
+                        descendants.push(task.child_thread_id.clone());
+                        queue.push_back(task.child_thread_id.clone());
+                    }
+                }
+            }
+
+            let mut stop_nodes: Vec<(&str, Option<&str>)> =
+                Vec::with_capacity(1 + descendants.len());
+            stop_nodes.push((root_or_parent, current_turn));
+            for id in &descendants {
+                stop_nodes.push((id.as_str(), None));
+            }
+
+            let mut extra_stopped: Vec<(String, String)> = Vec::new();
+            for (node, node_turn) in stop_nodes {
+                let mut turns: HashSet<String> = node_turn.map(str::to_owned).into_iter().collect();
+                for task in state
+                    .tasks
+                    .iter_mut()
+                    .filter(|t| t.parent_thread_id == node && t.holds_parent())
+                {
+                    turns.insert(task.parent_turn_id.clone());
+                    // Prevent a cancelled descendant from spawning grandchildren mid-turn.
+                    extra_stopped.push((task.child_thread_id.clone(), task.message_id.clone()));
+                    if task.is_open() {
+                        task.status = DelegatedStatus::Cancelled;
+                        task.settled_at = Some(now);
+                    }
+                    task.delivery_state = DeliveryState::Disposed;
+                    task.updated_at = now;
+                    dirty = true;
+                }
+                for turn in turns {
+                    let key = (node.to_owned(), turn);
+                    if !state.stopped.contains(&key) {
+                        state.stopped.push(key);
+                        dirty = true;
+                    }
+                }
+            }
+            for key in extra_stopped {
+                if !state.stopped.contains(&key) {
+                    state.stopped.push(key);
+                    dirty = true;
+                }
+            }
+            // Mark every stopped descendant (including leaves with no held children) so an
+            // in-flight turn cannot race and spawn grandchildren after cancellation.
+            for id in &descendants {
+                let already_stopped = state
+                    .stopped_chats
+                    .get(id)
+                    .is_some_and(|at| now - *at < STOPPED_CHAT_WINDOW);
+                if !already_stopped {
+                    state.stopped_chats.insert(id.clone(), now);
+                    dirty = true;
+                }
+            }
+
+            if dirty {
+                prune(&mut state);
+                self.persist_locked(&state);
+            }
+            (descendants, dirty)
+        };
+        if dirty {
+            self.inner.changed.send_modify(|n| *n += 1);
+        }
+        descendants
+    }
+
+    /// Updates the non-waking `progress_note` on the latest held/matching task for `child_chat_id`.
+    pub fn set_task_progress_note(&self, child_chat_id: &str, note: Option<String>) -> bool {
+        self.update(|state| {
+            let Some(task) = state
+                .tasks
+                .iter_mut()
+                .rev()
+                .find(|t| t.child_thread_id == child_chat_id && t.holds_parent())
+            else {
+                return false;
+            };
+            task.progress_note = note;
+            task.updated_at = Utc::now();
+            true
+        })
+    }
+
+    /// Returns all tasks belonging to `root_chat_id`'s delegation subtree (via `root_chat_id`
+    /// or cycle-safe BFS over `parent_thread_id -> child_thread_id`).
+    pub fn subtree_tasks(&self, root_chat_id: &str) -> Vec<DelegatedTask> {
+        let state = lock(&self.inner.state);
+        let mut reachable: HashSet<String> = HashSet::new();
+        let mut queue: VecDeque<String> = VecDeque::new();
+        reachable.insert(root_chat_id.to_owned());
+        queue.push_back(root_chat_id.to_owned());
+        while let Some(node) = queue.pop_front() {
+            for task in &state.tasks {
+                if task.parent_thread_id == node && reachable.insert(task.child_thread_id.clone()) {
+                    queue.push_back(task.child_thread_id.clone());
+                }
+            }
+        }
+        state
+            .tasks
+            .iter()
+            .filter(|t| {
+                t.root_chat_id.as_deref() == Some(root_chat_id)
+                    || reachable.contains(&t.parent_thread_id)
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn all_tasks(&self) -> Vec<DelegatedTask> {
+        lock(&self.inner.state).tasks.clone()
+    }
+
     pub fn waiting_on(&self, parent: &str) -> Option<Vec<WaitingOn>> {
         let state = lock(&self.inner.state);
         let mut held = state
@@ -410,6 +701,8 @@ fn prune(state: &mut State) {
     if len > 500 {
         state.stopped.drain(..len - 500);
     }
+    let stop_cutoff = Utc::now() - STOPPED_CHAT_WINDOW;
+    state.stopped_chats.retain(|_, at| *at >= stop_cutoff);
 }
 
 fn row_of<'a>(sessions: &'a [Session], task: &DelegatedTask) -> Option<&'a Session> {
@@ -701,46 +994,37 @@ impl Supervisor {
             return Some(*at - now);
         }
         let timing = self.tasks.timing();
-        let held: Vec<DelegatedTask> = self
-            .tasks
-            .held()
-            .into_iter()
-            .filter(|t| t.parent_thread_id == parent)
-            .collect();
-        let open_turns: HashSet<&str> = held
+        let all_tasks = self.tasks.all_tasks();
+        let held: Vec<DelegatedTask> = all_tasks
             .iter()
-            .filter(|t| t.is_open())
-            .map(|t| t.parent_turn_id.as_str())
-            .collect();
-        let results: Vec<DelegatedTask> = held
-            .iter()
-            .filter(|t| t.status.is_settled() && t.delivery_state == DeliveryState::Pending)
-            .filter(|t| {
-                t.completion_wake == CompletionWake::Always || !open_turns.contains(t.parent_turn_id.as_str())
-            })
+            .filter(|t| t.parent_thread_id == parent && t.holds_parent())
             .cloned()
             .collect();
-        if !results.is_empty() {
-            let latest = results.iter().map(|t| t.settled_at.unwrap_or(t.updated_at)).max();
-            let since = latest.map_or(timing.coalesce, |at| (Utc::now() - at).to_std().unwrap_or_default());
-            if since < timing.coalesce {
-                return Some(timing.coalesce - since);
+        match select_ready_results(&all_tasks, parent, timing.coalesce, Utc::now()) {
+            InternalWakeDecision::Deliver(results) => {
+                self.deliver(parent, WakeKind::Results, results, held);
+                return None;
             }
-            self.deliver(parent, WakeKind::Results, results, held);
-            return None;
+            InternalWakeDecision::WaitFor(delay) => return Some(delay),
+            InternalWakeDecision::Idle => {}
         }
         let mut due: Option<Duration> = None;
         let asked = lock(&self.tasks.inner.asked).clone();
         let questions: Vec<DelegatedTask> = held
             .iter()
             .filter(|t| t.is_open() && t.input.as_ref().is_some_and(|i| i.message_id.is_none()))
-            .filter(|t| match asked.get(&t.task_id) {
-                Some(at) if at.elapsed() < timing.question_grace => {
-                    let left = timing.question_grace - at.elapsed();
-                    due = Some(due.map_or(left, |d| d.min(left)));
-                    false
+            .filter(|t| {
+                if t.urgent {
+                    return true;
                 }
-                _ => true,
+                match asked.get(&t.task_id) {
+                    Some(at) if at.elapsed() < timing.question_grace => {
+                        let left = timing.question_grace - at.elapsed();
+                        due = Some(due.map_or(left, |d| d.min(left)));
+                        false
+                    }
+                    _ => true,
+                }
             })
             .cloned()
             .collect();
@@ -829,6 +1113,114 @@ impl Supervisor {
             lock(&this.tasks.inner.waking).remove(&parent);
             this.tasks.inner.changed.send_modify(|n| *n += 1);
         });
+    }
+}
+
+/// Public read-only wake evaluation outcome returned by [`Delegations::evaluate_wake_decision`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WakeDecision {
+    Idle,
+    WaitFor(Duration),
+    Deliver(Vec<String>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum InternalWakeDecision {
+    Deliver(Vec<DelegatedTask>),
+    WaitFor(Duration),
+    Idle,
+}
+
+pub(crate) fn is_urgent_wake(task: &DelegatedTask) -> bool {
+    task.urgent
+        || matches!(
+            task.status,
+            DelegatedStatus::Failed | DelegatedStatus::Cancelled | DelegatedStatus::AwaitingInput
+        )
+}
+
+pub(crate) fn has_open_descendants(all_tasks: &[DelegatedTask], root_child_chat_id: &str) -> bool {
+    let mut visited: HashSet<String> = HashSet::new();
+    let mut queue: VecDeque<String> = VecDeque::new();
+    visited.insert(root_child_chat_id.to_owned());
+    queue.push_back(root_child_chat_id.to_owned());
+    while let Some(node) = queue.pop_front() {
+        for task in all_tasks {
+            if task.parent_thread_id != node {
+                continue;
+            }
+            if task.is_open() {
+                return true;
+            }
+            if visited.insert(task.child_thread_id.clone()) {
+                queue.push_back(task.child_thread_id.clone());
+            }
+        }
+    }
+    false
+}
+
+pub(crate) fn select_ready_results(
+    all_tasks: &[DelegatedTask],
+    parent: &str,
+    coalesce: Duration,
+    now: DateTime<Utc>,
+) -> InternalWakeDecision {
+    let held: Vec<&DelegatedTask> = all_tasks
+        .iter()
+        .filter(|t| t.parent_thread_id == parent && t.holds_parent())
+        .collect();
+    let open_turns: HashSet<&str> = held
+        .iter()
+        .filter(|t| t.is_open())
+        .map(|t| t.parent_turn_id.as_str())
+        .collect();
+
+    let mut cohort_has_open_desc: HashMap<&str, bool> = HashMap::new();
+    for task in &held {
+        if has_open_descendants(all_tasks, &task.child_thread_id) {
+            cohort_has_open_desc.insert(task.parent_turn_id.as_str(), true);
+        }
+    }
+
+    let results: Vec<DelegatedTask> = held
+        .iter()
+        .copied()
+        .filter(|t| t.status.is_settled() && t.delivery_state == DeliveryState::Pending)
+        .filter(|t| match t.completion_wake {
+            CompletionWake::Always | CompletionWake::Any => true,
+            CompletionWake::SettledOnly => !open_turns.contains(t.parent_turn_id.as_str()),
+            CompletionWake::Tree => {
+                !open_turns.contains(t.parent_turn_id.as_str())
+                    && !cohort_has_open_desc
+                        .get(t.parent_turn_id.as_str())
+                        .copied()
+                        .unwrap_or(false)
+            }
+        })
+        .cloned()
+        .collect();
+
+    if results.is_empty() {
+        return InternalWakeDecision::Idle;
+    }
+
+    let bypass_coalesce = results
+        .iter()
+        .any(|t| is_urgent_wake(t) || t.completion_wake == CompletionWake::Any);
+    if bypass_coalesce {
+        return InternalWakeDecision::Deliver(results);
+    }
+
+    let latest = results
+        .iter()
+        .map(|t| t.settled_at.unwrap_or(t.updated_at))
+        .max();
+    let since = latest.map_or(coalesce, |at| (now - at).to_std().unwrap_or_default());
+    if since < coalesce {
+        InternalWakeDecision::WaitFor(coalesce - since)
+    } else {
+        InternalWakeDecision::Deliver(results)
     }
 }
 
@@ -1347,5 +1739,275 @@ mod tests {
         );
         churn.abort();
         core.shutdown().await;
+    }
+
+    fn mk_nested_task(
+        parent: &str,
+        child: &str,
+        turn: &str,
+        wake: CompletionWake,
+        root: &str,
+        depth: u8,
+        tree_path: &str,
+        urgent: bool,
+    ) -> (NewTask, NestedTaskMeta) {
+        (
+            NewTask {
+                parent_thread_id: parent.into(),
+                parent_turn_id: turn.into(),
+                child_thread_id: child.into(),
+                target_device_id: "mac".into(),
+                message_id: format!("m-{child}"),
+                harness: HarnessId::Codex,
+                model: None,
+                title: child.into(),
+                mode: DelegationMode::Async,
+                completion_wake: wake,
+                baseline: DelegationBaseline::default(),
+                of_space: false,
+            },
+            NestedTaskMeta {
+                root_chat_id: Some(root.into()),
+                depth,
+                tree_path: Some(tree_path.into()),
+                urgent,
+                isolation: Some(ThreadIsolation::Worktree),
+            },
+        )
+    }
+
+    fn mk_chat(id: &str, parent: Option<&str>) -> Thread {
+        Thread {
+            id: id.into(),
+            device_id: "mac".into(),
+            title: Some(id.into()),
+            archived: false,
+            cwd: None,
+            branch: None,
+            checkout_id: None,
+            source_context: None,
+            config: None,
+            last_message_preview: None,
+            last_message_at: None,
+            created_at: Utc::now(),
+            harness_session_id: None,
+            harness_session_cwd: None,
+            harness_session_harness: None,
+            space_id: None,
+            last_seen_at: None,
+            room_gen: None,
+            parent_thread_id: parent.map(str::to_owned),
+            child_kind: None,
+            sleep: None,
+            host_epoch: 0,
+            dormant_cloud_device_id: None,
+            role: None,
+            goal: None,
+            coordinator_id: None,
+            archived_at: None,
+            artifacts: Vec::new(),
+            opening: false,
+            root_chat_id: None,
+            depth: 0,
+            tree_path: None,
+            isolation: None,
+            stacked_on: None,
+            draft: false,
+            labels: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn default_coalesce_timing_is_1500ms() {
+        assert_eq!(Timing::default().coalesce, Duration::from_millis(1500));
+    }
+
+    #[test]
+    fn urgent_bypass_and_completion_wake_modes_work() {
+        let (_dir, store_one) = store();
+        let now = Utc::now();
+        let coalesce = Duration::from_millis(1500);
+
+        // Routine completed task waits for coalesce window.
+        let (n1, m1) = mk_nested_task("root", "c1", "t1", CompletionWake::Always, "root", 1, "1", false);
+        let t1 = store_one.register_nested(n1, m1).unwrap();
+        assert_eq!(t1.root_chat_id.as_deref(), Some("root"));
+        assert_eq!(t1.depth, 1);
+        assert_eq!(t1.tree_path.as_deref(), Some("1"));
+        assert_eq!(t1.isolation, Some(ThreadIsolation::Worktree));
+        store_one.update_task(&t1.task_id, |t| {
+            t.status = DelegatedStatus::Completed;
+            t.settled_at = Some(now - chrono::Duration::milliseconds(200));
+        });
+        match select_ready_results(&store_one.all_tasks(), "root", coalesce, now) {
+            InternalWakeDecision::WaitFor(left) => assert!(left > Duration::from_secs(1)),
+            other => panic!("expected WaitFor, got {other:?}"),
+        }
+        assert!(matches!(
+            store_one.evaluate_wake_decision("root", coalesce, now),
+            WakeDecision::WaitFor(left) if left > Duration::from_secs(1)
+        ));
+
+        // Urgent flag bypasses coalesce hold immediately.
+        store_one.update_task(&t1.task_id, |t| t.urgent = true);
+        assert!(matches!(
+            select_ready_results(&store_one.all_tasks(), "root", coalesce, now),
+            InternalWakeDecision::Deliver(v) if v.len() == 1
+        ));
+        assert_eq!(
+            store_one.evaluate_wake_decision("root", coalesce, now),
+            WakeDecision::Deliver(vec![t1.task_id.clone()])
+        );
+
+        // Failure bypasses coalesce hold immediately even with urgent=false.
+        store_one.update_task(&t1.task_id, |t| {
+            t.urgent = false;
+            t.status = DelegatedStatus::Failed;
+        });
+        assert!(matches!(
+            select_ready_results(&store_one.all_tasks(), "root", coalesce, now),
+            InternalWakeDecision::Deliver(v) if v.len() == 1
+        ));
+
+        // Cancelled bypasses coalesce hold immediately.
+        store_one.update_task(&t1.task_id, |t| t.status = DelegatedStatus::Cancelled);
+        assert!(matches!(
+            select_ready_results(&store_one.all_tasks(), "root", coalesce, now),
+            InternalWakeDecision::Deliver(_)
+        ));
+
+        // Any wakes immediately when FIRST task settles while sibling is still running.
+        let (_dir2, store_any) = store();
+        let (na1, ma1) = mk_nested_task("root", "a1", "t-any", CompletionWake::Any, "root", 1, "1", false);
+        let (na2, ma2) = mk_nested_task("root", "a2", "t-any", CompletionWake::Any, "root", 1, "2", false);
+        let ta1 = store_any.register_nested(na1, ma1).unwrap();
+        let _ta2 = store_any.register_nested(na2, ma2).unwrap();
+        store_any.update_task(&ta1.task_id, |t| {
+            t.status = DelegatedStatus::Completed;
+            t.settled_at = Some(now);
+        });
+        match select_ready_results(&store_any.all_tasks(), "root", coalesce, now) {
+            InternalWakeDecision::Deliver(v) => {
+                assert_eq!(v.len(), 1);
+                assert_eq!(v[0].child_thread_id, "a1");
+            }
+            other => panic!("expected immediate Any delivery, got {other:?}"),
+        }
+
+        // Tree waits until direct children AND all open descendants settle.
+        let (_dir3, store_tree) = store();
+        let (nt1, mt1) = mk_nested_task("root", "c1", "t-tree", CompletionWake::Tree, "root", 1, "1", false);
+        let (nt2, mt2) = mk_nested_task("c1", "g1", "tc1", CompletionWake::Always, "root", 2, "1.1", false);
+        let tt1 = store_tree.register_nested(nt1, mt1).unwrap();
+        let tt2 = store_tree.register_nested(nt2, mt2).unwrap();
+        store_tree.update_task(&tt1.task_id, |t| {
+            t.status = DelegatedStatus::Completed;
+            t.settled_at = Some(now - chrono::Duration::seconds(10));
+        });
+        assert_eq!(
+            select_ready_results(&store_tree.all_tasks(), "root", coalesce, now),
+            InternalWakeDecision::Idle,
+            "grandchild g1 is still open"
+        );
+        store_tree.update_task(&tt2.task_id, |t| {
+            t.status = DelegatedStatus::Completed;
+            t.settled_at = Some(now - chrono::Duration::seconds(10));
+        });
+        assert!(matches!(
+            select_ready_results(&store_tree.all_tasks(), "root", coalesce, now),
+            InternalWakeDecision::Deliver(v) if v.len() == 1 && v[0].child_thread_id == "c1"
+        ));
+    }
+
+    #[test]
+    fn stop_tree_cascade_walks_four_levels_and_handles_cycles() {
+        let (_dir, store) = store();
+        // 4-level tree: root -> l1 -> l2 -> l3 -> l4 (with l4 only in chats to test hybrid BFS).
+        let (n1, m1) = mk_nested_task("root", "l1", "tr", CompletionWake::Always, "root", 1, "1", false);
+        let (n2, m2) = mk_nested_task("l1", "l2", "t1", CompletionWake::Always, "root", 2, "1.1", false);
+        let (n3, m3) = mk_nested_task("l2", "l3", "t2", CompletionWake::Always, "root", 3, "1.1.1", false);
+        store.register_nested(n1, m1).unwrap();
+        store.register_nested(n2, m2).unwrap();
+        store.register_nested(n3, m3).unwrap();
+
+        let chats = vec![
+            mk_chat("root", None),
+            mk_chat("l1", Some("root")),
+            mk_chat("l2", Some("l1")),
+            mk_chat("l3", Some("l2")),
+            mk_chat("l4", Some("l3")),
+            // Cycle edge back to root must not loop forever!
+            mk_chat("root-cycle", Some("l4")),
+        ];
+        // Add an explicit cycle task l3 -> root.
+        let (nc, mc) = mk_nested_task("l3", "root", "t3", CompletionWake::Always, "root", 4, "1.1.1.1", false);
+        store.register_nested(nc, mc).unwrap();
+
+        assert_eq!(store.subtree_tasks("root").len(), 4);
+        assert!(store.set_task_progress_note("l2", Some("compiling".into())));
+        assert_eq!(
+            store
+                .of_parent("l1")
+                .iter()
+                .find(|t| t.child_thread_id == "l2")
+                .unwrap()
+                .progress_note
+                .as_deref(),
+            Some("compiling")
+        );
+
+        let interrupted = store.stop_tree_cascade("root", &chats, Some("tr"));
+        assert_eq!(interrupted, vec!["l1", "l2", "l3", "l4", "root-cycle"]);
+        for parent in ["root", "l1", "l2", "l3"] {
+            assert!(store.waiting_on(parent).is_none(), "{parent} must be released");
+            for task in store.of_parent(parent) {
+                assert_eq!(task.status, DelegatedStatus::Cancelled);
+                assert_eq!(task.delivery_state, DeliveryState::Disposed);
+            }
+        }
+        // Cancelled descendant cannot race and spawn a new grandchild mid-turn.
+        let (race_new, race_meta) =
+            mk_nested_task("l3", "grandchild-race", "m-l3", CompletionWake::Always, "root", 4, "1.1.1.2", false);
+        assert!(store.register_nested(race_new, race_meta).is_err());
+
+        // Calling cascade again on an already-stopped empty tree is a no-op (dirty == false).
+        assert_eq!(store.stop_tree_cascade("root", &chats, Some("tr")), interrupted);
+
+        // Leaf descendant (l4, which had no held children) is also refused until cleared.
+        let (leaf_race, leaf_meta) =
+            mk_nested_task("l4", "leaf-grandchild", "fresh-turn", CompletionWake::Always, "root", 5, "1.1.1.1.1", false);
+        assert!(store.register_nested(leaf_race.clone(), leaf_meta.clone()).is_err());
+        store.clear_chat_stopped("l4");
+        assert!(store.register_nested(leaf_race, leaf_meta).is_ok());
+
+        // Stopping again after clearing l4 and registering leaf-grandchild stops leaf-grandchild too.
+        assert_eq!(
+            store.stop_tree_cascade("root", &chats, Some("tr")),
+            vec!["l1", "l2", "l3", "l4", "root-cycle", "leaf-grandchild"]
+        );
+    }
+
+    #[test]
+    fn settle_pending_for_eval_and_corrupt_delegation_backup() {
+        let (dir, store) = store();
+        let task = store.register(new_task("child-eval", "t1")).unwrap();
+        let settled_at = Utc::now() - chrono::Duration::seconds(5);
+        assert!(!store.settle_pending_for_eval(&task.task_id, DelegatedStatus::Running, settled_at));
+        assert!(store.settle_pending_for_eval(&task.task_id, DelegatedStatus::Completed, settled_at));
+        assert!(!store.settle_pending_for_eval(&task.task_id, DelegatedStatus::Failed, settled_at));
+        let loaded = store.of_parent("parent");
+        assert_eq!(loaded[0].status, DelegatedStatus::Completed);
+        assert_eq!(loaded[0].settled_at, Some(settled_at));
+
+        let path = dir.path().join("delegated-tasks.json");
+        std::fs::write(&path, b"{not valid json").unwrap();
+        let reopened = Delegations::open(dir.path());
+        assert!(reopened.of_parent("parent").is_empty());
+        let backups: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".corrupt."))
+            .collect();
+        assert_eq!(backups.len(), 1);
     }
 }

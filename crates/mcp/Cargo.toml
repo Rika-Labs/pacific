@@ -17,6 +17,8 @@ base64 = "0.22"
 tracing.workspace = true
 uuid.workspace = true
 chrono.workspace = true
+sha2.workspace = true
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 async-trait.workspace = true
 futures.workspace = true
 bytes = "1"

@@ -1470,6 +1470,23 @@ impl RegistryDoc {
                 "dormantCloudDeviceId",
                 opt_str(thread.dormant_cloud_device_id.as_deref()),
             ),
+            ("rootChatId", opt_str(thread.root_chat_id.as_deref())),
+            ("depth", if thread.depth > 0 { json!(thread.depth) } else { Value::Null }),
+            ("treePath", opt_str(thread.tree_path.as_deref())),
+            (
+                "isolation",
+                opt_str(thread.isolation.as_ref().map(pacific_proto::ThreadIsolation::as_str)),
+            ),
+            ("stackedOn", opt_str(thread.stacked_on.as_deref())),
+            ("draft", if thread.draft { json!(true) } else { Value::Null }),
+            (
+                "labels",
+                if thread.labels.is_empty() {
+                    Value::Null
+                } else {
+                    json!(thread.labels)
+                },
+            ),
         ]);
         let current = self.overlay_row(KIND_THREADS, &thread.id);
         for (key, value) in fields([
@@ -1487,6 +1504,72 @@ impl RegistryDoc {
         }
         self.write(KIND_THREADS, &thread.id.clone(), OpKind::Upsert, set);
         Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_thread_meta(
+        &mut self,
+        thread_id: &str,
+        root_chat_id: Option<Option<&str>>,
+        depth: Option<u8>,
+        tree_path: Option<Option<&str>>,
+        isolation: Option<Option<pacific_proto::ThreadIsolation>>,
+        stacked_on: Option<Option<&str>>,
+        draft: Option<bool>,
+        labels: Option<&[String]>,
+    ) -> Result<bool, DocError> {
+        if !self.row_exists(KIND_THREADS, thread_id) {
+            return Ok(false);
+        }
+        let mut set = BTreeMap::new();
+        if let Some(root) = root_chat_id {
+            set.insert("rootChatId".into(), opt_str(root));
+        }
+        if let Some(d) = depth {
+            set.insert("depth".into(), if d > 0 { json!(d) } else { Value::Null });
+        }
+        if let Some(path) = tree_path {
+            set.insert("treePath".into(), opt_str(path));
+        }
+        if let Some(iso) = isolation {
+            set.insert(
+                "isolation".into(),
+                opt_str(iso.as_ref().map(pacific_proto::ThreadIsolation::as_str)),
+            );
+        }
+        if let Some(stacked) = stacked_on {
+            set.insert("stackedOn".into(), opt_str(stacked));
+        }
+        if let Some(d) = draft {
+            set.insert("draft".into(), if d { json!(true) } else { Value::Null });
+        }
+        if let Some(lbls) = labels {
+            set.insert(
+                "labels".into(),
+                if lbls.is_empty() {
+                    Value::Null
+                } else {
+                    json!(lbls)
+                },
+            );
+        }
+        if !set.is_empty() {
+            self.write(KIND_THREADS, thread_id, OpKind::Update, set);
+        }
+        Ok(true)
+    }
+
+    pub fn set_thread_draft(&mut self, thread_id: &str, draft: bool) -> Result<bool, DocError> {
+        if !self.row_exists(KIND_THREADS, thread_id) {
+            return Ok(false);
+        }
+        self.write(
+            KIND_THREADS,
+            thread_id,
+            OpKind::Update,
+            fields([("draft", if draft { json!(true) } else { Value::Null })]),
+        );
+        Ok(true)
     }
 
     pub fn set_thread_goal(&mut self, thread_id: &str, goal: Option<&str>) -> Result<bool, DocError> {
@@ -2049,8 +2132,24 @@ impl RegistryDoc {
                     ("spaceId", opt_str(thread.space_id.as_deref())),
                     ("parentChatId", opt_str(thread.parent_thread_id.as_deref())),
                     ("lastSeenAt", opt_ms(thread.last_seen_at)),
-                    ("parentChatId", opt_str(thread.parent_thread_id.as_deref())),
                     ("childKind", opt_str(thread.child_kind.map(pacific_proto::ChildKind::as_str))),
+                    ("rootChatId", opt_str(thread.root_chat_id.as_deref())),
+                    ("depth", if thread.depth > 0 { json!(thread.depth) } else { Value::Null }),
+                    ("treePath", opt_str(thread.tree_path.as_deref())),
+                    (
+                        "isolation",
+                        opt_str(thread.isolation.as_ref().map(pacific_proto::ThreadIsolation::as_str)),
+                    ),
+                    ("stackedOn", opt_str(thread.stacked_on.as_deref())),
+                    ("draft", if thread.draft { json!(true) } else { Value::Null }),
+                    (
+                        "labels",
+                        if thread.labels.is_empty() {
+                            Value::Null
+                        } else {
+                            json!(thread.labels)
+                        },
+                    ),
                 ]),
             );
         }
