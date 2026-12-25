@@ -37,6 +37,19 @@ pub(crate) fn handoff_apply_lock(chat_id: &str, epoch: u64) -> Arc<tokio::sync::
         .clone()
 }
 
+pub(crate) fn move_chat_lock(chat_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+    static LOCKS: OnceLock<std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
+        OnceLock::new();
+    let map = LOCKS.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    let mut guard = map
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    guard
+        .entry(chat_id.to_owned())
+        .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+        .clone()
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PrepareHandoffParams {
@@ -707,6 +720,8 @@ impl EngineRpc {
         }
         refuse_cloud_peer(methods::MOVE_CHAT_HOST)?;
         let p: MoveChatHostParams = parse_params(params)?;
+        let move_mutex = move_chat_lock(&p.chat_id);
+        let _move_guard = move_mutex.lock().await;
         let chat = self
             .workspace
             .thread(&p.chat_id)
