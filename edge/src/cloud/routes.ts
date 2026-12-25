@@ -12,7 +12,7 @@ import { json, jsonError, readJsonBody } from "../http";
 import { isRunnerReach } from "../registry-runner";
 import type { CloudResult, RepoInput } from "./cloud-account";
 import type { SandboxMachine } from "./sandbox-provider";
-import { isEdgeOrigin, isSnapshotRepoUrl } from "./install-script";
+import { isEdgeOrigin, isSnapshotRepoUrl, validateSnapshotRepo } from "./install-script";
 import { DAY_MS, dayKey, isDayKey } from "./metering";
 import {
   MAX_PUBLISH_BODY,
@@ -520,8 +520,9 @@ export const handleCloudRoute = async (
         if (bodyRepoFullName && bodyRepoFullName !== sessionInfo.repoFullName) {
           return jsonError(403, "forbidden", "Runner may only notify snapshots for its own repository.");
         }
-        if (!isSnapshotRepoUrl(sessionInfo.cloneUrl)) {
-          return jsonError(400, "bad_request", "Snapshot cloneUrl must be https://github.com/<owner>/<repo>(.git)?.");
+        const repoError = validateSnapshotRepo(sessionInfo.repoFullName, sessionInfo.cloneUrl);
+        if (repoError) {
+          return jsonError(400, "bad_request", repoError);
         }
         // Never trust cloneUrl, cloneToken, or machine from a runner token.
         return rpc(() =>
@@ -537,12 +538,8 @@ export const handleCloudRoute = async (
       }
 
       const repoFullName = bodyRepoFullName;
-      const cloneUrl =
-        typeof repoObj?.cloneUrl === "string"
-          ? repoObj.cloneUrl
-          : repoFullName
-            ? `https://github.com/${repoFullName}.git`
-            : undefined;
+      const rawCloneUrl = typeof repoObj?.cloneUrl === "string" && repoObj.cloneUrl.trim().length > 0 ? repoObj.cloneUrl.trim() : undefined;
+      const cloneUrl = rawCloneUrl ?? (repoFullName ? `https://github.com/${repoFullName}.git` : undefined);
       const baseBranch =
         typeof body.branch === "string"
           ? body.branch
@@ -551,6 +548,10 @@ export const handleCloudRoute = async (
             : "main";
       if (!repoFullName || !cloneUrl) {
         return jsonError(400, "bad_request", "Expected {repo: {fullName, cloneUrl?, defaultBranch?}, branch?}.");
+      }
+      const repoError = validateSnapshotRepo(repoFullName, cloneUrl);
+      if (repoError) {
+        return jsonError(400, "bad_request", repoError);
       }
       if (!isSnapshotRepoUrl(cloneUrl)) {
         return jsonError(400, "bad_request", "Snapshot cloneUrl must be https://github.com/<owner>/<repo>(.git)?.");

@@ -220,7 +220,9 @@ describe("cloud install script", { timeout: 60_000 }, () => {
     const boot = readFileSync(join(units, "pacific-cloud-boot.service"), "utf8");
     expect(boot).toBe(CLOUD_BOOT_UNIT);
     expect(boot).toContain("RemainAfterExit=yes\n");
-    expect(boot).toContain("ExecStart=/bin/systemctl start --no-block pacific-cloud.service\n");
+    expect(boot).toContain("PACIFIC_FORK_PENDING_SCRUB=1");
+    expect(boot).toContain("/proc/1/environ");
+    expect(boot).toContain("exec /bin/systemctl start --no-block pacific-cloud.service");
     expect(boot).toContain("WantedBy=multi-user.target\n");
   });
 

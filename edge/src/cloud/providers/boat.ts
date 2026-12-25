@@ -70,6 +70,7 @@ const CONFIG = new Set([
 ]);
 
 export const boatErrorKind = (status: number, code: string): SandboxErrorKind => {
+  if (status === 501) return "fatal";
   if (status === 0 || status === 408 || status === 425 || status >= 500) return "retryable";
   if (status === 409 && (code === "idempotency_in_progress" || code === "boat_starting")) return "retryable";
   if (status === 409 && code === "sandbox_starting") return "retryable";

@@ -8,7 +8,8 @@ import {
   DEFAULT_PLAYBOOK_JSON,
   isBranch,
   isSnapshotRepoUrl,
-  toBase64Utf8
+  toBase64Utf8,
+  validateSnapshotRepo
 } from "./install-script";
 import { parseMachine, parseTemplate, projectBakeryName } from "./policy";
 import { activeProviderName, sandboxProvider, type ProviderEnv } from "./providers";
@@ -57,15 +58,15 @@ export interface SnapshotBuildParams {
   readonly machine: SandboxMachine;
 }
 
-const FULL_NAME_RE = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 export const BUILD_RATE_LIMIT_MS = 60 * 60_000;
 export const REUSE_WINDOW_MS = 72 * 60 * 60_000;
 export const UNUSED_SNAPSHOT_GC_MS = 14 * 24 * 60 * 60_000;
 export const STALE_BUILDING_MS = 45 * 60_000;
+export const RETIRED_SNAPSHOT_GRACE_MS = 15 * 60_000;
 const BUILD_TTL_SECONDS = 30 * 60;
 const SETUP_TIMEOUT_SECONDS = 20 * 60;
 
-export { projectBakeryName, isSnapshotRepoUrl };
+export { projectBakeryName, isSnapshotRepoUrl, validateSnapshotRepo };
 
 export const projectBakeryStub = (env: Pick<Env, "PROJECT_BAKERY">, orgId: string, userId: string) =>
   env.PROJECT_BAKERY
@@ -84,14 +85,26 @@ export const projectSnapshotName = async (
   return `pproj-${hex.slice(0, 16)}`;
 };
 
-export const redactSecrets = (text: string): string =>
-  text
+export const redactSecrets = (text: string, literalSecret?: string): string => {
+  let out = text;
+  if (literalSecret && literalSecret.length > 0) {
+    out = out.split(literalSecret).join("[REDACTED_TOKEN]");
+  }
+  return out
     .replace(/\bgh[pousr]_[A-Za-z0-9_]+/g, "[REDACTED_GH_TOKEN]")
+    .replace(/\bgithub_pat_[A-Za-z0-9_]+/g, "[REDACTED_GH_TOKEN]")
+    .replace(/x-access-token:[^@\s"']+/gi, "x-access-token:[REDACTED]")
     .replace(/\bsk-[A-Za-z0-9_-]+/g, "[REDACTED_KEY]")
-    .replace(/Bearer\s+[^\s]+/gi, "Bearer [REDACTED]");
+    .replace(/\bAKIA[0-9A-Z]{16}\b/g, "[REDACTED_AWS_KEY]")
+    .replace(/\bAIza[0-9A-Za-z_-]{35}\b/g, "[REDACTED_GCP_KEY]")
+    .replace(/Bearer\s+[^\s]+/gi, "Bearer [REDACTED]")
+    .replace(/Basic\s+[A-Za-z0-9+/=]{12,}/gi, "Basic [REDACTED]");
+};
 
-const tail = (text: string): string =>
-  redactSecrets(text.trim().split("\n").slice(-15).join("\n").slice(-1000));
+const tail = (text: string, literalSecret?: string): string => {
+  const cleaned = literalSecret && literalSecret.length > 0 ? text.split(literalSecret).join("[REDACTED_TOKEN]") : text;
+  return redactSecrets(cleaned.trim().split("\n").slice(-15).join("\n").slice(-1000));
+};
 
 const rowToRecord = (row: Record<string, SqlStorageValue>): ProjectSnapshotRecord => ({
   repoFullName: row.repo_full_name as string,
@@ -112,10 +125,8 @@ const rowToRecord = (row: Record<string, SqlStorageValue>): ProjectSnapshotRecor
 });
 
 const validateRepo = (repoFullName: string, cloneUrl: string, baseBranch: string): string | undefined => {
-  if (!FULL_NAME_RE.test(repoFullName) || repoFullName.split("/").some((part) => part === "." || part === "..")) {
-    return "Malformed repository name.";
-  }
-  if (!isSnapshotRepoUrl(cloneUrl)) return "Snapshot cloneUrl must be https://github.com/<owner>/<repo>(.git)?.";
+  const repoErr = validateSnapshotRepo(repoFullName, cloneUrl);
+  if (repoErr) return repoErr;
   if (!isBranch(baseBranch)) return "Malformed base branch.";
   return undefined;
 };
@@ -128,14 +139,21 @@ export const buildFetchAndSetupCommand = (input: {
 }): string => {
   const tokenBlock = input.cloneToken
     ? [
-        `tok_file="/tmp/.pacific-clone-token-$$"`,
         `umask 077`,
+        `tok_file="$(mktemp /tmp/.pacific-clone-token-XXXXXX)"`,
+        `chmod 600 "$tok_file"`,
         `printf %s '${toBase64Utf8(input.cloneToken)}' | base64 -d >"$tok_file"`,
-        `helper="/tmp/.pacific-askpass-$$"`,
+        `helper="$(mktemp /tmp/.pacific-askpass-XXXXXX)"`,
+        `chmod 600 "$helper"`,
         `printf '#!/bin/sh\\ncat %s\\n' "$tok_file" >"$helper"`,
         `chmod 700 "$helper"`,
         `export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="$helper"`,
-        `cleanup_tok() { rm -f "$tok_file" "$helper"; }`,
+        `cleanup_tok() {`,
+        `  for _p in "$tok_file" "$helper"; do`,
+        `    [ -e "$_p" ] || continue`,
+        `    if command -v shred >/dev/null 2>&1; then shred -u "$_p" 2>/dev/null || rm -f "$_p"; else rm -f "$_p"; fi`,
+        `  done`,
+        `}`,
         `trap cleanup_tok EXIT`
       ].join("\n")
     : [`export GIT_TERMINAL_PROMPT=0`, `cleanup_tok() { :; }`].join("\n");
@@ -143,22 +161,32 @@ export const buildFetchAndSetupCommand = (input: {
   const script = `#!/bin/sh
 set -eu
 ${tokenBlock}
+# Remove any global git config carried over from a reused snapshot so it cannot poison this build.
+rm -rf "$HOME/.gitconfig" "$HOME/.config/git"
+git_safe() {
+  GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git \\
+    -c core.hooksPath=/dev/null \\
+    -c core.fsmonitor=false \\
+    -c credential.helper= \\
+    -c http.extraHeader= \\
+    "$@"
+}
 repo_dir="$HOME/${input.repoDir}"
 mkdir -p "$(dirname "$repo_dir")"
 if [ -d "$repo_dir/.git" ]; then
   cd "$repo_dir"
-  git remote set-url origin '${input.cloneUrl}'
-  git fetch origin '${input.baseBranch}' --depth=1
-  git checkout -B '${input.baseBranch}' FETCH_HEAD
-  git clean -fd
+  git_safe remote set-url origin '${input.cloneUrl}'
+  git_safe fetch origin '${input.baseBranch}' --depth=1
+  git_safe checkout -B '${input.baseBranch}' FETCH_HEAD
+  git_safe clean -fd
 else
-  git clone --depth=1 --branch '${input.baseBranch}' '${input.cloneUrl}' "$repo_dir"
+  git_safe clone --depth=1 --branch '${input.baseBranch}' '${input.cloneUrl}' "$repo_dir"
   cd "$repo_dir"
 fi
 # Always destroy the short-lived clone token BEFORE running untrusted .agents/setup.
 cleanup_tok
 unset GIT_ASKPASS
-head_sha="$(git rev-parse HEAD)"
+head_sha="$(git_safe rev-parse HEAD)"
 setup_hash=""
 if [ -x ".agents/setup" ]; then
   if command -v sha256sum >/dev/null 2>&1; then
@@ -231,25 +259,40 @@ const SCRUB_TARGETS = [
   '"$HOME/.pacific/runner-key"',
   '"$HOME/.pacific/runner.json"',
   '"$HOME/.pacific/cloud-session.json"',
+  '"$HOME/.pacific/cloud"',
   '"$HOME/.pacific/logs/setup.log"',
+  '"$HOME/.gitconfig"',
   '"$HOME/.git-credentials"',
   '"$HOME/.netrc"',
   '"$HOME/.config/gh/hosts.yml"',
+  '"$HOME/.config/gcloud"',
   '"$HOME/.aws/credentials"',
+  '"$HOME/.azure"',
+  '"$HOME/.kube/config"',
+  '"$HOME/.gnupg"',
   '"$HOME/.npmrc"',
   '"$HOME/.pypirc"',
   '"$HOME/.docker/config.json"',
+  '"$HOME/.claude.json"',
   '"$HOME/.claude/.credentials.json"',
-  '"$HOME/.codex/auth.json"'
+  '"$HOME/.codex/auth.json"',
+  '"$HOME/.bash_history"',
+  '"$HOME/.zsh_history"',
+  '"$HOME/.local/share/keyrings"'
 ].join(" ");
 
 const SCRUB_GLOBS = [
   '"$HOME"/.pacific/docs.sqlite*',
+  '"$HOME"/.pacific/logs/*',
+  '"$HOME"/.config/git/*',
   '"$HOME"/.ssh/*',
   '/tmp/.pacific-*',
   '/tmp/*token*',
   '/var/tmp/*token*'
 ].join(" ");
+
+const GIT_SECRET_PATTERN =
+  "x-access-token|ghs_|ghp_|github_pat_|Authorization:|Bearer |Basic |insteadOf|credential\\.helper|hooksPath|fsmonitor|sshCommand|extraHeader";
 
 export const SECRET_SCRUB_AND_VERIFY_COMMAND = [
   `set -eu`,
@@ -272,17 +315,17 @@ export const SECRET_SCRUB_AND_VERIFY_COMMAND = [
   `for f in ${SCRUB_GLOBS}; do`,
   `  if [ -e "$f" ] || [ -L "$f" ]; then echo "SCRUB_FAILED: $f still exists" >&2; exit 1; fi`,
   `done`,
-  `for g in "$HOME"/*/.git; do`,
-  `  [ -d "$g" ] || continue`,
-  `  repo="$(dirname "$g")"`,
-  `  if git -C "$repo" config --local --list 2>/dev/null | grep -Eq 'x-access-token|ghs_|ghp_'; then`,
-  `    echo "SCRUB_FAILED: git local config in $repo contains token" >&2; exit 1`,
-  `  fi`,
-  `done`,
-  `if [ -d ".git" ] && git config --local --list 2>/dev/null | grep -Eq 'x-access-token|ghs_|ghp_'; then`,
+  `GIT_SECRET_RE='${GIT_SECRET_PATTERN}'`,
+  `bad_git="$(find "$HOME" -maxdepth 4 -name config -path '*/.git/config' 2>/dev/null | while IFS= read -r cfg; do`,
+  `  if grep -Eq "$GIT_SECRET_RE" "$cfg" 2>/dev/null; then printf '%s\\n' "$cfg"; fi`,
+  `done)"`,
+  `if [ -n "$bad_git" ]; then`,
+  `  echo "SCRUB_FAILED: git config contains secret or unsafe directive: $bad_git" >&2; exit 1`,
+  `fi`,
+  `if [ -d ".git" ] && git config --local --list 2>/dev/null | grep -Eq "$GIT_SECRET_RE"; then`,
   `  echo "SCRUB_FAILED: git local config contains token" >&2; exit 1`,
   `fi`,
-  `if git config --global --list 2>/dev/null | grep -Eq 'x-access-token|ghs_|ghp_'; then`,
+  `if git config --global --list 2>/dev/null | grep -Eq "$GIT_SECRET_RE"; then`,
   `  echo "SCRUB_FAILED: git global config contains token" >&2; exit 1`,
   `fi`,
   `for v in PACIFIC_RUNNER_ENROLL GITHUB_TOKEN GH_TOKEN ANTHROPIC_API_KEY OPENAI_API_KEY; do`,
@@ -331,6 +374,10 @@ export class ProjectBakery extends DurableObject<Env> {
     if (!cols.includes("build_gen")) {
       sql.exec("ALTER TABLE snapshots ADD COLUMN build_gen INTEGER NOT NULL DEFAULT 0");
     }
+    sql.exec(`CREATE TABLE IF NOT EXISTS retired_snapshots (
+      snapshot_name TEXT PRIMARY KEY,
+      delete_after INTEGER NOT NULL
+    )`);
   }
 
   latest(repoFullName: string, baseBranch: string): ProjectSnapshotRecord | undefined {
@@ -347,14 +394,20 @@ export class ProjectBakery extends DurableObject<Env> {
   claimForProvision(repoFullName: string, baseBranch: string, nowMs = Date.now()): ProjectSnapshotRecord | undefined {
     const row = [
       ...this.ctx.storage.sql.exec(
-        "SELECT * FROM snapshots WHERE repo_full_name = ? AND base_branch = ? AND status = 'ready'",
+        `SELECT * FROM snapshots
+         WHERE repo_full_name = ? AND base_branch = ?
+           AND snapshot_name IS NOT NULL AND baked_sha IS NOT NULL
+           AND status IN ('ready', 'building')`,
         repoFullName,
         baseBranch
       )
     ][0];
     if (!row) return undefined;
     this.ctx.storage.sql.exec(
-      "UPDATE snapshots SET last_used_at = ? WHERE repo_full_name = ? AND base_branch = ? AND status = 'ready'",
+      `UPDATE snapshots SET last_used_at = ?
+       WHERE repo_full_name = ? AND base_branch = ?
+         AND snapshot_name IS NOT NULL AND baked_sha IS NOT NULL
+         AND status IN ('ready', 'building')`,
       nowMs,
       repoFullName,
       baseBranch
@@ -505,6 +558,14 @@ export class ProjectBakery extends DurableObject<Env> {
       baseBranch,
       buildGen
     );
+    if (previousSnapshotName) {
+      this.ctx.storage.sql.exec(
+        `INSERT INTO retired_snapshots (snapshot_name, delete_after) VALUES (?, ?)
+         ON CONFLICT (snapshot_name) DO UPDATE SET delete_after = excluded.delete_after`,
+        previousSnapshotName,
+        info.builtAt + RETIRED_SNAPSHOT_GRACE_MS
+      );
+    }
     return { applied: true, ...(previousSnapshotName ? { previousSnapshotName } : {}) };
   }
 
@@ -540,13 +601,22 @@ export class ProjectBakery extends DurableObject<Env> {
     const provider = sandboxProvider(this.env, activeProviderName(this.env));
     if (!provider?.deleteSnapshot) return [];
     const cutoff = nowMs - maxIdleMs;
-    const rows = [
-      ...this.ctx.storage.sql.exec(
-        "SELECT repo_full_name, base_branch, snapshot_name, last_used_at, built_at, last_build_attempt_at, status FROM snapshots"
-      )
+    const candidates = [
+      ...this.ctx.storage.sql.exec("SELECT repo_full_name, base_branch FROM snapshots")
     ];
     const deleted: string[] = [];
-    for (const row of rows) {
+    for (const candidate of candidates) {
+      const repoFullName = candidate.repo_full_name as string;
+      const baseBranch = candidate.base_branch as string;
+      // Re-read immediately before flipping to 'deleting' to avoid cross-await TOCTOU.
+      const row = [
+        ...this.ctx.storage.sql.exec(
+          "SELECT status, build_gen, snapshot_name, last_used_at, built_at, last_build_attempt_at FROM snapshots WHERE repo_full_name = ? AND base_branch = ?",
+          repoFullName,
+          baseBranch
+        )
+      ][0];
+      if (!row) continue;
       const prevStatus = row.status as ProjectSnapshotStatus;
       if (prevStatus === "deleting") continue;
       if (prevStatus === "building") {
@@ -555,35 +625,68 @@ export class ProjectBakery extends DurableObject<Env> {
       }
       const lastActive = (row.last_used_at as number | null) ?? (row.built_at as number | null) ?? 0;
       if (lastActive >= cutoff) continue;
-      const repoFullName = row.repo_full_name as string;
-      const baseBranch = row.base_branch as string;
+      const buildGen = Number(row.build_gen ?? 0);
       const name = row.snapshot_name as string;
-      this.ctx.storage.sql.exec(
-        "UPDATE snapshots SET status = 'deleting' WHERE repo_full_name = ? AND base_branch = ? AND status = ?",
+      const claim = this.ctx.storage.sql.exec(
+        "UPDATE snapshots SET status = 'deleting' WHERE repo_full_name = ? AND base_branch = ? AND status = ? AND build_gen = ? AND snapshot_name = ?",
         repoFullName,
         baseBranch,
-        prevStatus
+        prevStatus,
+        buildGen,
+        name
       );
+      if (claim.rowsWritten !== 1) continue;
       try {
         await provider.deleteSnapshot(name);
       } catch (e) {
         if (!(e instanceof SandboxError && e.kind === "notFound")) {
           this.ctx.storage.sql.exec(
-            "UPDATE snapshots SET status = ? WHERE repo_full_name = ? AND base_branch = ? AND status = 'deleting'",
+            "UPDATE snapshots SET status = ? WHERE repo_full_name = ? AND base_branch = ? AND status = 'deleting' AND build_gen = ? AND snapshot_name = ?",
             prevStatus,
             repoFullName,
-            baseBranch
+            baseBranch,
+            buildGen,
+            name
           );
           console.warn("project bakery: failed deleting unused snapshot", name, String(e));
           continue;
         }
       }
       this.ctx.storage.sql.exec(
-        "DELETE FROM snapshots WHERE repo_full_name = ? AND base_branch = ? AND status = 'deleting'",
+        "DELETE FROM snapshots WHERE repo_full_name = ? AND base_branch = ? AND status = 'deleting' AND build_gen = ? AND snapshot_name = ?",
         repoFullName,
-        baseBranch
+        baseBranch,
+        buildGen,
+        name
       );
       deleted.push(name);
+    }
+
+    const expiredRetired = [
+      ...this.ctx.storage.sql.exec(
+        "SELECT snapshot_name FROM retired_snapshots WHERE delete_after <= ?",
+        nowMs
+      )
+    ];
+    for (const retiredRow of expiredRetired) {
+      const retiredName = retiredRow.snapshot_name as string;
+      const stillActive = [
+        ...this.ctx.storage.sql.exec("SELECT 1 FROM snapshots WHERE snapshot_name = ?", retiredName)
+      ];
+      if (stillActive.length > 0) {
+        this.ctx.storage.sql.exec("DELETE FROM retired_snapshots WHERE snapshot_name = ?", retiredName);
+        continue;
+      }
+      try {
+        await provider.deleteSnapshot(retiredName);
+      } catch (e) {
+        if (!(e instanceof SandboxError && e.kind === "notFound")) {
+          console.warn("project bakery: failed deleting retired snapshot", retiredName, String(e));
+          continue;
+        }
+      }
+      this.ctx.storage.sql.exec("DELETE FROM retired_snapshots WHERE snapshot_name = ?", retiredName);
+      deleted.push(retiredName);
     }
     return deleted;
   }
@@ -658,6 +761,8 @@ export class SnapshotBuildWorkflow extends WorkflowEntrypoint<Env, SnapshotBuild
     );
 
     let buildId: string | undefined;
+    let savedSnapshot = false;
+    let recordedApplied = false;
     try {
       const from = p.reuseFrom ?? p.baseTemplate;
       buildId = await step.do("create-build-sandbox", { timeout: "2 minutes" }, async () => {
@@ -711,14 +816,14 @@ export class SnapshotBuildWorkflow extends WorkflowEntrypoint<Env, SnapshotBuild
             return {
               ok: false as const,
               error: `Setup failed (exit ${result.exitCode ?? "?"}${result.timedOut ? ", timed out" : ""})`,
-              logTail: tail(result.stderr || result.stdout)
+              logTail: tail(result.stderr || result.stdout, cloneToken)
             };
           }
           return {
             ok: true as const,
             bakedSha: parseMarker(result.stdout, "PACIFIC_HEAD_SHA"),
             setupHash: parseMarker(result.stdout, "PACIFIC_SETUP_HASH"),
-            logTail: tail(result.stdout)
+            logTail: tail(result.stdout, cloneToken)
           };
         }
       );
@@ -757,7 +862,7 @@ export class SnapshotBuildWorkflow extends WorkflowEntrypoint<Env, SnapshotBuild
         return true;
       });
 
-      await step.do("save-snapshot", { timeout: "5 minutes" }, async () => {
+      savedSnapshot = await step.do("save-snapshot", { timeout: "5 minutes" }, async () => {
         await providerCall("save project snapshot", () => provider.saveSnapshot!(id, p.targetSnapshotName));
         return true;
       });
@@ -778,26 +883,31 @@ export class SnapshotBuildWorkflow extends WorkflowEntrypoint<Env, SnapshotBuild
           ...(res.previousSnapshotName ? { previousSnapshotName: res.previousSnapshotName } : {})
         };
       });
-
-      if (recorded.applied && recorded.previousSnapshotName && provider.deleteSnapshot) {
-        const prevName = recorded.previousSnapshotName;
-        await step.do("delete-previous-snapshot", { timeout: "1 minute" }, async () => {
-          try {
-            await provider.deleteSnapshot!(prevName);
-          } catch (e) {
-            if (!(e instanceof SandboxError && e.kind === "notFound")) {
-              console.warn("project bakery: failed deleting replaced snapshot", prevName, String(e));
-            }
-          }
-          return true;
-        });
-      }
+      recordedApplied = recorded.applied;
     } catch (e) {
       const message = redactSecrets(e instanceof Error ? e.message : String(e)).slice(0, 300);
       await step.do("record-build-error", () =>
         bakery.wfBuildFailed(p.repoFullName, p.baseBranch, p.buildGen, { error: message })
       );
     } finally {
+      if (savedSnapshot && !recordedApplied && provider.deleteSnapshot) {
+        const orphanSnap = p.targetSnapshotName;
+        await step.do(
+          "delete-orphaned-snapshot",
+          { retries: { limit: 3, delay: "5 seconds", backoff: "exponential" }, timeout: "2 minutes" },
+          async () => {
+            try {
+              await provider.deleteSnapshot!(orphanSnap);
+            } catch (e) {
+              if (e instanceof SandboxError && e.kind === "notFound") return true;
+              const failure = classifyFailure(e, "delete orphaned snapshot");
+              if (failure.retryable) throw new Error(failure.message);
+              console.warn("project bakery: non-retryable delete failure for orphaned snapshot", orphanSnap, failure.message);
+            }
+            return true;
+          }
+        );
+      }
       if (buildId) {
         const idToDelete = buildId;
         await step.do(

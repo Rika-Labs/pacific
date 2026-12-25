@@ -85,7 +85,8 @@ type SandboxWebhookWaitEvent = "sandbox-ready" | "sandbox-archived";
 const SCRUB_FORK_IDENTITY_COMMAND = [
   `set -eu`,
   `sudo systemctl stop pacific-cloud.service 2>/dev/null || true`,
-  `rm -rf "$HOME/.pacific/env" "$HOME/.pacific/runner.json" "$HOME/.pacific/runner-key" "$HOME/.pacific/cloud-session.json" "$HOME"/.pacific/docs.sqlite3* "$HOME/.pacific/handoff-applied" "$HOME/.git-credentials"`
+  `sudo systemctl stop zeron-cloud.service 2>/dev/null || true`,
+  `rm -rf "$HOME/.pacific/runner.json" "$HOME/.pacific/runner-key" "$HOME/.pacific/env" "$HOME/.pacific/cloud" "$HOME"/.pacific/logs/* "$HOME/.pacific/handoff-applied" "$HOME/.pacific/snapshot-booted" "$HOME/.pacific/cloud-session.json" "$HOME/.pacific/.fork-pending-scrub" "$HOME"/.pacific/docs.sqlite* "$HOME"/.ssh/* "$HOME/.netrc" "$HOME/.git-credentials" "$HOME/.config/gh/hosts.yml" "$HOME/.aws/credentials" "$HOME/.npmrc" "$HOME/.pypirc" "$HOME/.docker/config.json" "$HOME/.claude/.credentials.json" "$HOME/.codex/auth.json"`
 ].join("\n");
 
 const pollSandbox = async (
@@ -106,8 +107,8 @@ const pollSandbox = async (
       if (i === 1 && waitEvent && provider.capabilities.webhooks) {
         try {
           await Promise.race([
-            step.waitForEvent(`${label}-evt`, { type: waitEvent, timeout: "5 seconds" }),
-            step.waitForEvent(`${label}-err-evt`, { type: "sandbox-error", timeout: "5 seconds" })
+            step.waitForEvent(`${label}-evt`, { type: waitEvent, timeout: "5 seconds" }).catch(() => undefined),
+            step.waitForEvent(`${label}-err-evt`, { type: "sandbox-error", timeout: "5 seconds" }).catch(() => undefined)
           ]);
         } catch {
           // Webhook did not arrive in time; fall back to polling.
@@ -249,12 +250,17 @@ export class ProvisionWorkflow extends WorkflowEntrypoint<Env, ProvisionParams> 
                 idempotencyKey: `${p.deviceId}-g${p.generation}-fork`,
                 machine,
                 ttlSeconds,
-                env: { ...env },
-                noEnv: false
+                env: { ...env, PACIFIC_FORK_PENDING_SCRUB: "1" },
+                noEnv: true
               });
               return { id: forked.sandboxId, createdAt: forked.createdAt ?? Date.now(), forked: true };
             } catch (e) {
-              console.warn("cloud provision: fork failed, falling back to create", p.forkFromSandboxId, String(e));
+              const failure = classifyFailure(e, "fork the Cloud sandbox");
+              const isNotFound = e instanceof SandboxError && e.kind === "notFound";
+              if (failure.retryable && !isNotFound) {
+                throw e;
+              }
+              console.warn("cloud provision: fork failed with non-retryable error, falling back to create", p.forkFromSandboxId, failure.message);
             }
           }
           const sandbox = await providerCall("create the Cloud sandbox", () =>

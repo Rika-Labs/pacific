@@ -87,7 +87,9 @@ describe("devices reach: writes threads as any of the person's devices", () => {
     expect(runnerOpRefusal(CLOUD, laptopThread, upsert("chats", "c2", { title: "x" }), "devices")).toBeNull();
     expect(runnerOpRefusal(CLOUD, laptopThread, upsert("chats", "c2", { archived: true }), "devices")).toBeNull();
     expect(runnerOpRefusal(CLOUD, laptopThread, upsert("chats", "c2", { branch: "dev", config: { harness: "codex" } }), "devices")).toBeNull();
-    expect(runnerOpRefusal(CLOUD, undefined, upsert("chats", "c9", { deviceId: LAPTOP, parentChatId: "c1" }), "devices")).toBeNull();
+    expect(runnerOpRefusal(CLOUD, undefined, upsert("chats", "c9", { deviceId: LAPTOP, parentChatId: "c1" }), "devices")).toMatch(/parentChatId/);
+    expect(runnerOpRefusal(CLOUD, undefined, upsert("chats", "c9", { deviceId: CLOUD, parentChatId: "c1" }), "devices")).toMatch(/parentChatId/);
+    expect(runnerOpRefusal(CLOUD, undefined, upsert("chats", "c9", { deviceId: LAPTOP }), "devices")).toBeNull();
     expect(runnerOpRefusal(CLOUD, laptopThread, upsert("chats", "c2", { deviceId: CLOUD }), "devices")).toMatch(/stays hosted there/);
     expect(runnerOpRefusal(CLOUD, laptopThread, upsert("chats", "c2", { title: "x", deviceId: LAPTOP }), "devices")).toMatch(/stays hosted there/);
   });
