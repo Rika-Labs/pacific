@@ -1051,15 +1051,15 @@ async fn git_status_for_a_project_keeps_its_checkout_scanned() {
     init_repo(&other).await;
     std::fs::write(root.join("a.txt"), "first edit\n").unwrap();
     let core = assemble(&tmp.path().join("data"));
-    for (space, chat, path) in [
+    for (space, thread, path) in [
         ("space", "chat", &root),
-        ("other-space", "other-chat", &other),
+        ("other-space", "other-thread", &other),
     ] {
         core.workspace
             .create_space(space, &core.device_id, &path.to_string_lossy(), None, true)
             .unwrap();
         core.workspace
-            .create_chat(chat, Some(space), None, None, None)
+            .create_thread(thread, Some(space), None, None, None)
             .unwrap();
     }
     core.diff_sync.reconcile_now().await;
@@ -1083,7 +1083,7 @@ async fn git_status_for_a_project_keeps_its_checkout_scanned() {
         }
     })
     .await
-    .expect("the project's status arrives with no chat open");
+    .expect("the project's status arrives with no thread open");
     assert_eq!(status.files[0].path, "a.txt");
     assert_eq!(
         core.diff_sync.tracked_checkouts().len(),
@@ -1093,7 +1093,7 @@ async fn git_status_for_a_project_keeps_its_checkout_scanned() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn checkout_diff_watch_naming_a_chat_keeps_it_scanned() {
+async fn checkout_diff_watch_naming_a_thread_keeps_it_scanned() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("repo");
     init_repo(&root).await;
@@ -1103,7 +1103,7 @@ async fn checkout_diff_watch_naming_a_chat_keeps_it_scanned() {
         .create_space("space", &core.device_id, &root.to_string_lossy(), None, true)
         .unwrap();
     core.workspace
-        .create_chat("chat", Some("space"), None, None, None)
+        .create_thread("chat", Some("space"), None, None, None)
         .unwrap();
     let client = pacific_rpc::memory_client(core.rpc_service());
     let _everything = client
@@ -1130,7 +1130,7 @@ async fn checkout_diff_watch_naming_a_chat_keeps_it_scanned() {
         }
     })
     .await
-    .expect("the chat's diff arrives");
+    .expect("the thread's diff arrives");
     assert_eq!(files[0].path, "a.txt");
 }
 
@@ -1145,15 +1145,15 @@ async fn git_status_stream_is_scoped_deduplicated_and_resets_after_commit() {
     std::fs::write(root.join("a.txt"), "first edit\n").unwrap();
     std::fs::write(other.join("private.txt"), "another checkout\n").unwrap();
     let core = assemble(&tmp.path().join("data"));
-    for (space, chat, path) in [
+    for (space, thread, path) in [
         ("space", "chat", &root),
-        ("other-space", "other-chat", &other),
+        ("other-space", "other-thread", &other),
     ] {
         core.workspace
             .create_space(space, &core.device_id, &path.to_string_lossy(), None, true)
             .unwrap();
         core.workspace
-            .create_chat(chat, Some(space), None, None, None)
+            .create_thread(thread, Some(space), None, None, None)
             .unwrap();
     }
     core.diff_sync.reconcile_now().await;
@@ -1516,7 +1516,7 @@ async fn spaces_sync_stamps_git_presence_and_reacts_to_git_init() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn delete_space_cascades_chats_and_sessions() {
+async fn delete_space_cascades_threads_and_sessions() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let folder = tmp.path().join("folder");
     std::fs::create_dir_all(&folder).expect("folder");
@@ -1532,27 +1532,27 @@ async fn delete_space_cascades_chats_and_sessions() {
         )
         .expect("space row");
     core.workspace
-        .create_chat("chat-1", Some("space-1"), None, None, None)
-        .expect("chat row");
-    let chat = core
+        .create_thread("thread-1", Some("space-1"), None, None, None)
+        .expect("thread row");
+    let thread = core
         .workspace
-        .chat("chat-1")
+        .thread("thread-1")
         .expect("read")
         .expect("exists");
-    assert_eq!(chat.space_id.as_deref(), Some("space-1"));
-    assert_eq!(chat.device_id, core.device_id);
-    assert_eq!(chat.cwd.as_deref(), Some(&*folder.to_string_lossy()));
+    assert_eq!(thread.space_id.as_deref(), Some("space-1"));
+    assert_eq!(thread.device_id, core.device_id);
+    assert_eq!(thread.cwd.as_deref(), Some(&*folder.to_string_lossy()));
 
     let deleted = core.workspace.delete_space("space-1").expect("cascade");
     assert!(deleted.existed);
-    assert_eq!(deleted.chat_ids, vec!["chat-1".to_string()]);
-    assert!(core.workspace.chat("chat-1").expect("read").is_none());
+    assert_eq!(deleted.thread_ids, vec!["thread-1".to_string()]);
+    assert!(core.workspace.thread("thread-1").expect("read").is_none());
     assert!(core.workspace.read_spaces().expect("spaces").is_empty());
     core.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn diff_sync_publishes_without_rewriting_chat_branch() {
+async fn diff_sync_publishes_without_rewriting_thread_branch() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let repo_dir = tmp.path().join("repo");
     init_repo(&repo_dir).await;
@@ -1569,9 +1569,9 @@ async fn diff_sync_publishes_without_rewriting_chat_branch() {
         )
         .expect("space row");
     core.workspace
-        .create_chat("chat-diff", Some("space-diff"), None, None, None)
-        .expect("chat row");
-    let _interest = core.diff_sync.retain_chat("chat-diff");
+        .create_thread("thread-diff", Some("space-diff"), None, None, None)
+        .expect("thread row");
+    let _interest = core.diff_sync.retain_thread("thread-diff");
     core.diff_sync.reconcile_now().await;
 
     let mut diffs_rx = core.diff_sync.watch_diffs();
@@ -1593,14 +1593,14 @@ async fn diff_sync_publishes_without_rewriting_chat_branch() {
     assert!(!diff.checkout_id.is_empty());
     assert!(!diff.checksum.is_empty());
 
-    let chat = core
+    let thread = core
         .workspace
-        .chat("chat-diff")
-        .expect("read chat")
+        .thread("thread-diff")
+        .expect("read thread")
         .expect("row");
-    assert_eq!(chat.branch, None);
-    assert_eq!(chat.source_context, None);
-    assert_eq!(chat.checkout_id.as_deref(), Some(diff.checkout_id.as_str()));
+    assert_eq!(thread.branch, None);
+    assert_eq!(thread.source_context, None);
+    assert_eq!(thread.checkout_id.as_deref(), Some(diff.checkout_id.as_str()));
 
     let before = diff.checksum.clone();
     std::fs::write(repo_dir.join("watched.txt"), "fresh untracked\n").expect("new file");
@@ -1932,17 +1932,17 @@ async fn project_actions_run_in_fresh_host_resolved_terminals() {
         )
         .expect("space");
     core.workspace
-        .create_chat("chat-main", Some("space-actions"), None, None, None)
-        .expect("main chat");
+        .create_thread("thread-main", Some("space-actions"), None, None, None)
+        .expect("main thread");
     core.workspace
-        .create_chat(
-            "chat-worktree",
+        .create_thread(
+            "thread-worktree",
             Some("space-actions"),
             None,
             None,
             Some(worktree.to_string_lossy().into_owned()),
         )
-        .expect("worktree chat");
+        .expect("worktree thread");
     let snapshot = core
         .project_actions
         .upsert(
@@ -1971,7 +1971,7 @@ async fn project_actions_run_in_fresh_host_resolved_terminals() {
             methods::RUN_PROJECT_ACTION,
             serde_json::json!({
                 "spaceId": "space-actions",
-                "chatId": "chat-main",
+                "chatId": "thread-main",
                 "actionId": action_id,
                 "cols": 80,
                 "rows": 24,
@@ -1997,7 +1997,7 @@ async fn project_actions_run_in_fresh_host_resolved_terminals() {
             methods::RUN_PROJECT_ACTION,
             serde_json::json!({
                 "spaceId": "space-actions",
-                "chatId": "chat-main",
+                "chatId": "thread-main",
                 "actionId": action_id,
                 "cols": 80,
                 "rows": 24,
@@ -2012,7 +2012,7 @@ async fn project_actions_run_in_fresh_host_resolved_terminals() {
             methods::RUN_PROJECT_ACTION,
             serde_json::json!({
                 "spaceId": "space-actions",
-                "chatId": "chat-worktree",
+                "chatId": "thread-worktree",
                 "actionId": action_id,
                 "cols": 80,
                 "rows": 24,
@@ -2043,43 +2043,43 @@ async fn project_actions_run_in_fresh_host_resolved_terminals() {
         )
         .expect("other space");
     core.workspace
-        .create_chat("chat-other", Some("space-other"), None, None, None)
-        .expect("other chat");
+        .create_thread("thread-other", Some("space-other"), None, None, None)
+        .expect("other thread");
     assert!(
         client
             .call(
                 methods::RUN_PROJECT_ACTION,
                 serde_json::json!({
                     "spaceId": "space-actions",
-                    "chatId": "chat-other",
+                    "chatId": "thread-other",
                     "actionId": action_id,
                     "cols": 80,
                     "rows": 24,
                 }),
             )
             .await
-            .expect_err("cross-space chat rejected")
+            .expect_err("cross-space thread rejected")
             .to_string()
             .contains("another space")
     );
     let outside = tmp.path().join("outside-actions");
     std::fs::create_dir(&outside).expect("outside Action cwd");
     core.workspace
-        .create_chat(
-            "chat-invalid-cwd",
+        .create_thread(
+            "thread-invalid-cwd",
             Some("space-actions"),
             None,
             None,
             Some(outside.to_string_lossy().into_owned()),
         )
-        .expect("invalid cwd chat");
+        .expect("invalid cwd thread");
     assert!(
         client
             .call(
                 methods::RUN_PROJECT_ACTION,
                 serde_json::json!({
                     "spaceId": "space-actions",
-                    "chatId": "chat-invalid-cwd",
+                    "chatId": "thread-invalid-cwd",
                     "actionId": action_id,
                     "cols": 80,
                     "rows": 24,
@@ -2096,7 +2096,7 @@ async fn project_actions_run_in_fresh_host_resolved_terminals() {
                 methods::RUN_PROJECT_ACTION,
                 serde_json::json!({
                     "spaceId": "space-actions",
-                    "chatId": "chat-main",
+                    "chatId": "thread-main",
                     "actionId": "missing",
                     "cols": 80,
                     "rows": 24,
@@ -2152,8 +2152,8 @@ async fn rpc_dispatch_for_m5_methods() {
         .create_space("space-term", &core.device_id, &repo_path, None, true)
         .expect("search space");
     core.workspace
-        .create_chat("search-chat", Some("space-term"), None, None, None)
-        .expect("search chat");
+        .create_thread("search-thread", Some("space-term"), None, None, None)
+        .expect("search thread");
     let space_matches = client
         .call(
             methods::SEARCH_FILES,
@@ -2162,20 +2162,20 @@ async fn rpc_dispatch_for_m5_methods() {
         .await
         .expect("SearchFiles by space");
     assert_eq!(space_matches[0]["path"], "file.txt");
-    let chat_matches = client
+    let thread_matches = client
         .call(
             methods::SEARCH_FILES,
-            serde_json::json!({ "chatId": "search-chat", "query": "file" }),
+            serde_json::json!({ "chatId": "search-thread", "query": "file" }),
         )
         .await
-        .expect("SearchFiles by chat");
-    assert_eq!(chat_matches[0]["path"], "file.txt");
+        .expect("SearchFiles by thread");
+    assert_eq!(thread_matches[0]["path"], "file.txt");
     assert!(
         client
             .call(
                 methods::SEARCH_FILES,
                 serde_json::json!({
-                    "chatId": "search-chat",
+                    "chatId": "search-thread",
                     "spaceId": "space-term",
                     "query": "file"
                 }),
@@ -2187,23 +2187,23 @@ async fn rpc_dispatch_for_m5_methods() {
     let outside = tmp.path().join("outside");
     std::fs::create_dir(&outside).expect("outside directory");
     core.workspace
-        .create_chat(
-            "outside-chat",
+        .create_thread(
+            "outside-thread",
             Some("space-term"),
             None,
             None,
             Some(outside.to_string_lossy().into_owned()),
         )
-        .expect("outside chat row");
+        .expect("outside thread row");
     assert!(
         client
             .call(
                 methods::SEARCH_FILES,
-                serde_json::json!({ "chatId": "outside-chat", "query": "file" }),
+                serde_json::json!({ "chatId": "outside-thread", "query": "file" }),
             )
             .await
             .is_err(),
-        "chat cwd must stay inside its workspace checkout"
+        "thread cwd must stay inside its workspace checkout"
     );
 
     let branches = client
@@ -2383,7 +2383,7 @@ async fn rpc_dispatch_for_m5_methods() {
             .call(
                 methods::DISCARD_WORKING_TREE,
                 serde_json::json!({
-                    "chatId": "search-chat",
+                    "chatId": "search-thread",
                     "checkoutId": checkout_id.clone(),
                     "expectedChecksum": "stale"
                 }),
@@ -2397,7 +2397,7 @@ async fn rpc_dispatch_for_m5_methods() {
         .call(
             methods::DISCARD_WORKING_TREE,
             serde_json::json!({
-                "chatId": "search-chat",
+                "chatId": "search-thread",
                 "checkoutId": checkout_id,
                 "expectedChecksum": dirty.checksum
             }),
@@ -2429,7 +2429,7 @@ async fn rpc_dispatch_for_m5_methods() {
             methods::MUTATE,
             serde_json::json!({
                 "op": "createChat",
-                "chatId": "chat-term",
+                "chatId": "thread-term",
                 "spaceId": "space-term",
             }),
         )
@@ -2438,15 +2438,15 @@ async fn rpc_dispatch_for_m5_methods() {
     let session = client
         .call(
             methods::OPEN_TERMINAL,
-            serde_json::json!({ "chatId": "chat-term", "cols": 80, "rows": 24 }),
+            serde_json::json!({ "chatId": "thread-term", "cols": 80, "rows": 24 }),
         )
         .await
         .expect("OpenTerminal");
     let terminal_id = session["id"].as_str().expect("terminal id").to_string();
     assert_eq!(session["cwd"], repo_path);
     assert_eq!(
-        core.terminals.chats().get(&terminal_id).map(String::as_str),
-        Some("chat-term")
+        core.terminals.threads().get(&terminal_id).map(String::as_str),
+        Some("thread-term")
     );
 
     client
@@ -2454,7 +2454,7 @@ async fn rpc_dispatch_for_m5_methods() {
             methods::MUTATE,
             serde_json::json!({
                 "op": "createChat",
-                "chatId": "chat-elsewhere",
+                "chatId": "thread-elsewhere",
                 "deviceId": "another-device",
                 "cwd": repo_path,
             }),
@@ -2462,19 +2462,19 @@ async fn rpc_dispatch_for_m5_methods() {
         .await
         .expect("createChat elsewhere");
     assert_eq!(
-        core.workspace.chat("chat-elsewhere").unwrap().unwrap().device_id,
+        core.workspace.thread("thread-elsewhere").unwrap().unwrap().device_id,
         "another-device"
     );
     let elsewhere = client
         .call(
             methods::OPEN_TERMINAL,
-            serde_json::json!({ "chatId": "chat-elsewhere", "cols": 80, "rows": 24 }),
+            serde_json::json!({ "chatId": "thread-elsewhere", "cols": 80, "rows": 24 }),
         )
         .await
-        .expect("OpenTerminal for a chat run elsewhere");
+        .expect("OpenTerminal for a thread run elsewhere");
     assert_ne!(elsewhere["cwd"], repo_path);
     let elsewhere_id = elsewhere["id"].as_str().expect("terminal id");
-    assert!(!core.terminals.chats().contains_key(elsewhere_id));
+    assert!(!core.terminals.threads().contains_key(elsewhere_id));
     client
         .call(
             methods::CLOSE_TERMINAL,

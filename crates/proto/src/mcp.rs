@@ -144,8 +144,9 @@ pub struct RequestMcpChangeParams {
     pub change: McpChange,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    #[serde(rename = "chatId")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub chat_id: Option<String>,
+    pub thread_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -166,8 +167,9 @@ pub struct McpRequestView {
     pub change: McpChange,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    #[serde(rename = "chatId")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub chat_id: Option<String>,
+    pub thread_id: Option<String>,
     pub title: String,
     pub status: McpRequestStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]

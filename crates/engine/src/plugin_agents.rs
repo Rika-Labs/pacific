@@ -3,10 +3,10 @@ use std::sync::Arc;
 
 use futures::future::BoxFuture;
 use pacific_doc::SessionCommandPayload;
-use pacific_proto::{AgentAccount, AgentAccountsSnapshot, Chat, ChatConfig, HarnessId, Model, Session, SessionStatus, UserInputAnswer};
+use pacific_proto::{AgentAccount, AgentAccountsSnapshot, Thread, ThreadConfig, HarnessId, Model, Session, SessionStatus, UserInputAnswer};
 
 use crate::agent_accounts::AgentAccounts;
-use crate::plugins::agents::{AgentHost, Delivery, NewChat, Pin};
+use crate::plugins::agents::{AgentHost, Delivery, NewThread, Pin};
 use crate::registry::HarnessRegistry;
 use crate::sessions::SessionsEngine;
 use crate::workspace_host::WorkspaceHost;
@@ -46,56 +46,56 @@ impl AgentHost for EngineAgentHost {
         })
     }
 
-    fn chats(&self) -> Vec<Chat> {
-        self.workspace.read_chats().unwrap_or_default()
+    fn threads(&self) -> Vec<Thread> {
+        self.workspace.read_threads().unwrap_or_default()
     }
 
     fn sessions(&self) -> Vec<Session> {
         self.sessions.watch_sessions().borrow().clone()
     }
 
-    fn set_chat_config(&self, chat: &str, config: ChatConfig) -> Result<(), String> {
-        self.sessions.voice_manager().retire_chat(chat);
-        self.workspace.set_chat_config(chat, &config).map(drop).map_err(|e| e.to_string())
+    fn set_thread_config(&self, thread: &str, config: ThreadConfig) -> Result<(), String> {
+        self.sessions.voice_manager().retire_thread(thread);
+        self.workspace.set_thread_config(thread, &config).map(drop).map_err(|e| e.to_string())
     }
 
-    fn status(&self, chat: &str) -> Option<SessionStatus> {
-        let here = self.sessions.watch_sessions().borrow().iter().find(|s| s.chat_id == chat).map(|s| s.status);
+    fn status(&self, thread: &str) -> Option<SessionStatus> {
+        let here = self.sessions.watch_sessions().borrow().iter().find(|s| s.thread_id == thread).map(|s| s.status);
         here.or_else(|| {
             self.workspace
                 .read_sessions()
                 .ok()?
                 .into_iter()
-                .find(|s| s.chat_id == chat)
+                .find(|s| s.thread_id == thread)
                 .map(|s| s.status)
         })
     }
 
-    fn deliver(&self, chat: &str, text: &str, attachments: Vec<String>, how: Delivery) -> Result<String, String> {
+    fn deliver(&self, thread: &str, text: &str, attachments: Vec<String>, how: Delivery) -> Result<String, String> {
         let failed = |e: crate::EngineError| e.to_string();
         match how {
-            Delivery::Queue => self.doc_host.queue_message_with_behavior(chat, text, attachments, true).map_err(failed),
+            Delivery::Queue => self.doc_host.queue_message_with_behavior(thread, text, attachments, true).map_err(failed),
             Delivery::Steer => {
                 if !attachments.is_empty() {
                     return Err("A steer carries words only: queue a message with files".into());
                 }
                 let id = crate::new_id();
                 let payload = SessionCommandPayload::Steer { prompt: text.to_owned(), message_id: Some(id.clone()) };
-                self.doc_host.queue_command_with_transfers(chat, payload, Vec::new()).map_err(failed)?;
+                self.doc_host.queue_command_with_transfers(thread, payload, Vec::new()).map_err(failed)?;
                 Ok(id)
             }
             Delivery::Run => {
                 let mut request = self
                     .doc_host
-                    .request_from_chat_row(chat, text)
-                    .ok_or_else(|| format!("There's no chat {chat}"))?;
+                    .request_from_thread_row(thread, text)
+                    .ok_or_else(|| format!("There's no thread {thread}"))?;
                 if request.cwd.is_empty() {
                     request.cwd = "~".into();
                 }
                 request.attachments = attachments;
                 let id = crate::new_id();
                 let payload = SessionCommandPayload::Run { request, message_id: id.clone() };
-                self.doc_host.queue_command_with_transfers(chat, payload, Vec::new()).map_err(failed)?;
+                self.doc_host.queue_command_with_transfers(thread, payload, Vec::new()).map_err(failed)?;
                 Ok(id)
             }
         }
@@ -109,22 +109,22 @@ impl AgentHost for EngineAgentHost {
         self.accounts
             .pins()
             .into_iter()
-            .map(|p| Pin { chat: p.chat, harness: p.harness, account: p.account, since: p.since })
+            .map(|p| Pin { thread: p.thread, harness: p.harness, account: p.account, since: p.since })
             .collect()
     }
 
-    fn set_pin(&self, harness: HarnessId, chat: &str, account: Option<&str>) -> Result<(), String> {
-        self.accounts.set_pin(harness, chat, account);
+    fn set_pin(&self, harness: HarnessId, thread: &str, account: Option<&str>) -> Result<(), String> {
+        self.accounts.set_pin(harness, thread, account);
         Ok(())
     }
 
-    fn create_chat(&self, new: &NewChat) -> Result<(), String> {
+    fn create_thread(&self, new: &NewThread) -> Result<(), String> {
         if new.device.as_deref().is_some_and(|d| pacific_proto::is_cloud_device(d, "")) {
-            return Err("A Cloud chat is started from the composer".into());
+            return Err("A Cloud thread is started from the composer".into());
         }
         self.workspace
-            .create_chat_hosted(
-                &new.chat_id,
+            .create_thread_hosted(
+                &new.thread_id,
                 new.project.as_deref(),
                 new.device.as_deref(),
                 None,
@@ -136,18 +136,18 @@ impl AgentHost for EngineAgentHost {
             .map_err(|e| e.to_string())
     }
 
-    fn pending_input(&self, chat: &str) -> Result<Option<String>, String> {
-        self.doc_host.pending_input(chat).map_err(|e| e.to_string())
+    fn pending_input(&self, thread: &str) -> Result<Option<String>, String> {
+        self.doc_host.pending_input(thread).map_err(|e| e.to_string())
     }
 
-    fn answer(&self, chat: &str, request: &str, answers: Vec<UserInputAnswer>) -> Result<String, String> {
+    fn answer(&self, thread: &str, request: &str, answers: Vec<UserInputAnswer>) -> Result<String, String> {
         let payload = SessionCommandPayload::RespondInput { request_id: request.to_owned(), answers };
-        self.doc_host.queue_command_with_transfers(chat, payload, Vec::new()).map_err(|e| e.to_string())
+        self.doc_host.queue_command_with_transfers(thread, payload, Vec::new()).map_err(|e| e.to_string())
     }
 
-    fn mark_sent_by(&self, chat: &str, id: &str, by: serde_json::Value) {
-        if let Err(error) = self.doc_host.mark_sent_by(chat, id, by) {
-            tracing::warn!(%chat, %error, "plugins: who sent a message wasn't recorded");
+    fn mark_sent_by(&self, thread: &str, id: &str, by: serde_json::Value) {
+        if let Err(error) = self.doc_host.mark_sent_by(thread, id, by) {
+            tracing::warn!(%thread, %error, "plugins: who sent a message wasn't recorded");
         }
     }
 

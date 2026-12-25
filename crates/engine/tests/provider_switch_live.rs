@@ -4,7 +4,7 @@ use pacific_doc::{MessagePart, MessageRole};
 use pacific_engine::{EngineCore, default_registry};
 use pacific_proto::{HarnessId, RunRequest, SandboxLevel, SessionStatus};
 
-const CHAT: &str = "live-switch";
+const THREAD: &str = "live-switch";
 const CODEWORD: &str = "TANGERINE-4417";
 
 fn request(harness: HarnessId, prompt: &str, cwd: &str) -> RunRequest {
@@ -42,7 +42,7 @@ async fn turn(
     let started = Instant::now();
     core.sessions
         .dispatch(
-            CHAT,
+            THREAD,
             harness,
             request(harness, prompt, cwd),
             Some(id.into()),
@@ -50,16 +50,16 @@ async fn turn(
         .await
         .unwrap();
     tokio::time::timeout(Duration::from_secs(240), async {
-        while core.sessions.session_status(CHAT).is_none() {
+        while core.sessions.session_status(THREAD).is_none() {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         loop {
             tokio::time::sleep(Duration::from_millis(100)).await;
             if core
                 .sessions
-                .session_status(CHAT)
+                .session_status(THREAD)
                 .is_some_and(|s| s.status == SessionStatus::Idle)
-                && !core.sessions.turn_in_flight(CHAT)
+                && !core.sessions.turn_in_flight(THREAD)
                 && reply(core).is_some_and(|(after, _)| after == id)
             {
                 break;
@@ -75,7 +75,7 @@ async fn turn(
 fn reply(core: &EngineCore) -> Option<(String, String)> {
     let entries = core
         .doc_host
-        .open(CHAT)
+        .open(THREAD)
         .unwrap()
         .doc()
         .read_entries()
@@ -115,7 +115,7 @@ async fn a_conversation_moves_from_claude_to_codex_and_back_keeping_its_context(
     )
     .unwrap();
     core.workspace
-        .create_chat(CHAT, None, Some(&core.device_id), None, Some(cwd.into()))
+        .create_thread(THREAD, None, Some(&core.device_id), None, Some(cwd.into()))
         .unwrap();
 
     let (r1, t1) = turn(
@@ -129,7 +129,7 @@ async fn a_conversation_moves_from_claude_to_codex_and_back_keeping_its_context(
     eprintln!("[claude ] turn 1 ({t1:.1?}): {r1:?}");
     let claude_session = core
         .workspace
-        .chat(CHAT)
+        .thread(THREAD)
         .unwrap()
         .unwrap()
         .harness_session_id;
@@ -148,7 +148,7 @@ async fn a_conversation_moves_from_claude_to_codex_and_back_keeping_its_context(
         r2.contains(CODEWORD),
         "codex recalled the codeword; got {r2:?}"
     );
-    let row = core.workspace.chat(CHAT).unwrap().unwrap();
+    let row = core.workspace.thread(THREAD).unwrap().unwrap();
     assert_eq!(row.harness_session_harness.as_deref(), Some("codex"));
     assert_ne!(
         row.harness_session_id, claude_session,
@@ -182,7 +182,7 @@ async fn a_conversation_moves_from_claude_to_codex_and_back_keeping_its_context(
 
     let seams: Vec<_> = core
         .doc_host
-        .open(CHAT)
+        .open(THREAD)
         .unwrap()
         .doc()
         .read_entries()

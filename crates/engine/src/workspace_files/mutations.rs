@@ -663,7 +663,7 @@ mod tests {
         let metadata = std::fs::symlink_metadata(root.join(path)).unwrap();
         MoveWorkspaceEntryRequest {
             target: WorkspaceTarget {
-                chat_id: Some("chat".into()),
+                thread_id: Some("chat".into()),
                 space_id: None,
                 checkout_path: None,
             },
@@ -686,7 +686,7 @@ mod tests {
         };
         let request = CreateWorkspaceEntryRequest {
             target: WorkspaceTarget {
-                chat_id: Some("chat".into()),
+                thread_id: Some("chat".into()),
                 space_id: None,
                 checkout_path: None,
             },

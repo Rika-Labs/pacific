@@ -16,7 +16,7 @@ macOS uses its integrated WebKit browser. Linux uses WebKitGTK and requires the 
 
 ## Reproducible validation
 
-The fixture uses synthetic chat data, temporary app storage, and a local HTTP server. Its Markdown corpus includes short and long URLs, misleading labels, rejected destinations, Unicode, and tables:
+The fixture uses synthetic thread data, temporary app storage, and a local HTTP server. Its Markdown corpus includes short and long URLs, misleading labels, rejected destinations, Unicode, and tables:
 
 - [Fixture Markdown](../crates/ui/examples/browser-fixture/transcript-links.md)
 - [Native scenario](../crates/ui/examples/browser-fixture/transcript_links.rs)

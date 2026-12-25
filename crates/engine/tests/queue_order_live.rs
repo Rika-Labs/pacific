@@ -4,9 +4,9 @@ use pacific_engine::{EngineCore, HarnessRegistry};
 use pacific_harness::{
     AcpHarness, ClaudeHarness, CodexHarness, CursorHarness, Harness, OpencodeHarness,
 };
-use pacific_proto::{ChatConfig, HarnessId, RunRequest, SandboxLevel, SessionStatus};
+use pacific_proto::{ThreadConfig, HarnessId, RunRequest, SandboxLevel, SessionStatus};
 
-const CHAT: &str = "order";
+const THREAD: &str = "order";
 
 fn harness(name: &str) -> Arc<dyn Harness> {
     match name {
@@ -82,15 +82,15 @@ impl Rig {
         let model = std::env::var("PACIFIC_TEST_MODEL").ok();
         let cwd = dir.path().to_str().unwrap().to_owned();
         core.workspace
-            .create_space(CHAT, &core.device_id, &cwd, None, false)
+            .create_space(THREAD, &core.device_id, &cwd, None, false)
             .unwrap();
         core.workspace
-            .create_chat(CHAT, Some(CHAT), None, None, None)
+            .create_thread(THREAD, Some(THREAD), None, None, None)
             .unwrap();
         core.workspace
-            .set_chat_config(
-                CHAT,
-                &ChatConfig {
+            .set_thread_config(
+                THREAD,
+                &ThreadConfig {
                     harness: id,
                     model: model.clone(),
                     reasoning: None,
@@ -142,7 +142,7 @@ impl Rig {
         self.core
             .doc_host
             .queue_command(
-                CHAT,
+                THREAD,
                 SessionCommandPayload::Run {
                     message_id: message_id.into(),
                     request: self.request(prompt),
@@ -154,7 +154,7 @@ impl Rig {
     fn entries(&self) -> Vec<SessionMessageEntry> {
         self.core
             .doc_host
-            .open(CHAT)
+            .open(THREAD)
             .unwrap()
             .doc()
             .read_entries()
@@ -162,7 +162,7 @@ impl Rig {
     }
 
     fn status(&self) -> Option<SessionStatus> {
-        self.core.sessions.session_status(CHAT).map(|s| s.status)
+        self.core.sessions.session_status(THREAD).map(|s| s.status)
     }
 
     async fn wait(&self, what: &str, mut done: impl FnMut(&Self) -> bool) {
@@ -203,7 +203,7 @@ impl Rig {
     }
 
     async fn settle(&self, users: usize, acks: usize) {
-        self.wait("every reply and an idle chat", |r| {
+        self.wait("every reply and an idle thread", |r| {
             let entries = r.entries();
             let all = entries
                 .iter()
@@ -219,7 +219,7 @@ impl Rig {
                 && r.status() == Some(SessionStatus::Idle)
                 && r.core
                     .doc_host
-                    .open(CHAT)
+                    .open(THREAD)
                     .unwrap()
                     .doc()
                     .read_queue()
@@ -294,7 +294,7 @@ async fn scenario(name: &str, which: &str) {
             for i in 1..=2 {
                 rig.core
                     .doc_host
-                    .queue_message(CHAT, &Rig::follow_up(i), vec![])
+                    .queue_message(THREAD, &Rig::follow_up(i), vec![])
                     .unwrap();
             }
             rig.settle(3, 3).await;
@@ -304,19 +304,19 @@ async fn scenario(name: &str, which: &str) {
             let row = rig
                 .core
                 .doc_host
-                .queue_message(CHAT, &Rig::follow_up(1), vec![])
+                .queue_message(THREAD, &Rig::follow_up(1), vec![])
                 .unwrap();
             assert!(
                 rig.core
                     .doc_host
-                    .steer_queued_now(CHAT, &row)
+                    .steer_queued_now(THREAD, &row)
                     .await
                     .unwrap()
             );
             rig.core
                 .doc_host
                 .queue_command(
-                    CHAT,
+                    THREAD,
                     SessionCommandPayload::Steer {
                         prompt: Rig::follow_up(2),
                         message_id: Some("steer-2".into()),

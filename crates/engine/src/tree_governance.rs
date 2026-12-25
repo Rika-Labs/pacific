@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use pacific_proto::{
-    Chat, DelegationPolicy, InboxClass, InboxCount, InboxMessage, ProgressNote,
+    DelegationPolicy, InboxClass, InboxCount, InboxMessage, ProgressNote, Thread,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -630,9 +630,9 @@ impl TreeGovernance {
     /// chain-hop, and rolling 1-hour sender rate limits.
     pub fn check_message_allowed(
         &self,
-        sender: &Chat,
-        target: &Chat,
-        chats: &[Chat],
+        sender: &Thread,
+        target: &Thread,
+        chats: &[Thread],
         explicit_peer: bool,
     ) -> Result<MessageRoute, GovernanceRefusal> {
         self.check_message_allowed_at(sender, target, chats, explicit_peer, Utc::now())
@@ -641,9 +641,9 @@ impl TreeGovernance {
     /// Time-parameterized variant of [`Self::check_message_allowed`] for deterministic tests.
     pub fn check_message_allowed_at(
         &self,
-        sender: &Chat,
-        target: &Chat,
-        chats: &[Chat],
+        sender: &Thread,
+        target: &Thread,
+        chats: &[Thread],
         explicit_peer: bool,
         now: DateTime<Utc>,
     ) -> Result<MessageRoute, GovernanceRefusal> {
@@ -698,16 +698,16 @@ impl TreeGovernance {
             .min(target_policy.max_hops_per_chain);
 
         // Capy vertical-tree routing check.
-        let route = if target.parent_chat_id.as_deref() == Some(sender.id.as_str()) {
+        let route = if target.parent_thread_id.as_deref() == Some(sender.id.as_str()) {
             MessageRoute::VerticalParentToChild
-        } else if sender.parent_chat_id.as_deref() == Some(target.id.as_str()) {
+        } else if sender.parent_thread_id.as_deref() == Some(target.id.as_str()) {
             MessageRoute::VerticalChildToParent
         } else if sender_depth == 0 && target_depth == 0 {
             MessageRoute::RootLateralPeer
         } else if sender_depth > 0
             && target_depth > 0
-            && sender.parent_chat_id.is_some()
-            && sender.parent_chat_id == target.parent_chat_id
+            && sender.parent_thread_id.is_some()
+            && sender.parent_thread_id == target.parent_thread_id
         {
             if both_allow_sibling {
                 MessageRoute::SiblingAllowedByPolicy
@@ -932,11 +932,11 @@ impl TreeGovernance {
 
     /// Returns IDs of non-archived subagents whose idle duration meets or exceeds their
     /// tree's `policy.idle_evict_secs`.
-    pub fn find_evictable_subagents(&self, chats: &[Chat], now: DateTime<Utc>) -> Vec<String> {
+    pub fn find_evictable_subagents(&self, chats: &[Thread], now: DateTime<Utc>) -> Vec<String> {
         let state = lock(&self.inner.state);
         let mut evictable = Vec::new();
         for chat in chats {
-            if chat.archived || (chat.parent_chat_id.is_none() && chat.depth == 0) {
+            if chat.archived || (chat.parent_thread_id.is_none() && chat.depth == 0) {
                 continue;
             }
             let root_id = resolve_root_id(chat, chats);
@@ -1339,28 +1339,28 @@ pub fn frame_untrusted_child_reply_with_nonce(
     )
 }
 
-fn chat_by_id<'a>(chats: &'a [Chat], id: &str) -> Option<&'a Chat> {
+fn chat_by_id<'a>(chats: &'a [Thread], id: &str) -> Option<&'a Thread> {
     chats.iter().find(|c| c.id == id)
 }
 
-fn has_ancestry_cycle(start: &Chat, chats: &[Chat]) -> bool {
+fn has_ancestry_cycle(start: &Thread, chats: &[Thread]) -> bool {
     let mut seen = HashSet::new();
     seen.insert(start.id.as_str());
-    let mut cursor = start.parent_chat_id.as_deref();
+    let mut cursor = start.parent_thread_id.as_deref();
     while let Some(parent_id) = cursor {
         if !seen.insert(parent_id) {
             return true;
         }
-        cursor = chat_by_id(chats, parent_id).and_then(|c| c.parent_chat_id.as_deref());
+        cursor = chat_by_id(chats, parent_id).and_then(|c| c.parent_thread_id.as_deref());
     }
     false
 }
 
-fn resolve_root_id(chat: &Chat, chats: &[Chat]) -> String {
-    if chat.parent_chat_id.as_deref().is_some_and(|p| !p.is_empty()) {
+fn resolve_root_id(chat: &Thread, chats: &[Thread]) -> String {
+    if chat.parent_thread_id.as_deref().is_some_and(|p| !p.is_empty()) {
         let mut seen = HashSet::new();
         let mut current = chat.id.as_str();
-        let mut parent = chat.parent_chat_id.as_deref().filter(|p| !p.is_empty());
+        let mut parent = chat.parent_thread_id.as_deref().filter(|p| !p.is_empty());
         seen.insert(current);
         while let Some(parent_id) = parent {
             if !seen.insert(parent_id) {
@@ -1375,7 +1375,7 @@ fn resolve_root_id(chat: &Chat, chats: &[Chat]) -> String {
                     .unwrap_or(parent_id)
                     .to_owned();
             };
-            parent = parent_chat.parent_chat_id.as_deref().filter(|p| !p.is_empty());
+            parent = parent_chat.parent_thread_id.as_deref().filter(|p| !p.is_empty());
         }
         return current.to_owned();
     }
@@ -1385,20 +1385,20 @@ fn resolve_root_id(chat: &Chat, chats: &[Chat]) -> String {
     chat.id.clone()
 }
 
-fn effective_depth(chat: &Chat, chats: &[Chat]) -> u8 {
+pub(crate) fn effective_depth(chat: &Thread, chats: &[Thread]) -> u8 {
     if chat.depth > 0 {
         return chat.depth;
     }
     let mut depth = 0u8;
     let mut seen = HashSet::new();
     seen.insert(chat.id.as_str());
-    let mut cursor = chat.parent_chat_id.as_deref();
+    let mut cursor = chat.parent_thread_id.as_deref();
     while let Some(parent_id) = cursor {
         if !seen.insert(parent_id) {
             break;
         }
         depth = depth.saturating_add(1);
-        cursor = chat_by_id(chats, parent_id).and_then(|c| c.parent_chat_id.as_deref());
+        cursor = chat_by_id(chats, parent_id).and_then(|c| c.parent_thread_id.as_deref());
     }
     depth
 }
@@ -1406,7 +1406,7 @@ fn effective_depth(chat: &Chat, chats: &[Chat]) -> u8 {
 /// Collects all descendant chat IDs reachable from `root_id` via BFS over `chats`.
 /// Provided for cross-module reuse in governance and cancellation checks.
 #[allow(dead_code)]
-pub(crate) fn collect_descendants_bfs(root_id: &str, chats: &[Chat]) -> Vec<String> {
+pub(crate) fn collect_descendants_bfs(root_id: &str, chats: &[Thread]) -> Vec<String> {
     let mut visited = HashSet::new();
     visited.insert(root_id.to_owned());
     let mut queue = VecDeque::new();
@@ -1414,7 +1414,7 @@ pub(crate) fn collect_descendants_bfs(root_id: &str, chats: &[Chat]) -> Vec<Stri
     let mut descendants = Vec::new();
     while let Some(node) = queue.pop_front() {
         for chat in chats {
-            if chat.parent_chat_id.as_deref() == Some(node.as_str())
+            if chat.parent_thread_id.as_deref() == Some(node.as_str())
                 && visited.insert(chat.id.clone())
             {
                 descendants.push(chat.id.clone());
@@ -1435,8 +1435,8 @@ mod tests {
         root: Option<&str>,
         depth: u8,
         tree_path: Option<&str>,
-    ) -> Chat {
-        Chat {
+    ) -> Thread {
+        Thread {
             id: id.into(),
             device_id: "mac".into(),
             title: Some(id.into()),
@@ -1455,9 +1455,15 @@ mod tests {
             space_id: None,
             last_seen_at: None,
             room_gen: None,
-            parent_chat_id: parent.map(str::to_owned),
+            parent_thread_id: parent.map(str::to_owned),
             child_kind: None,
             sleep: None,
+            role: None,
+            goal: None,
+            coordinator_id: None,
+            archived_at: None,
+            artifacts: Vec::new(),
+            opening: false,
             root_chat_id: root.map(str::to_owned),
             depth,
             tree_path: tree_path.map(str::to_owned),

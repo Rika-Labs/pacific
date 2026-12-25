@@ -1,4 +1,4 @@
--- Settings → Appearance: how Pacific looks on this Mac, the shell's own look (screens/shell/appearance: the scheme, which setup chose too; a new chat's wallpaper an
+-- Settings → Appearance: how Pacific looks on this Mac, the shell's own look (screens/shell/appearance: the scheme, which setup chose too; a new thread's wallpaper an
 
 local ds = require("@ds")
 local material = require("@ds/material")
@@ -36,9 +36,9 @@ search.index(M.ID, ui.t("settings.appearance.title"), ui.t("settings.appearance.
 	{ key = "render_math", title = ui.t("settings.appearance.render_math.label"), section = ui.t("settings.appearance.fonts"), terms = ui.t("settings.appearance.render_math.terms") },
 	{ key = "math_font", title = ui.t("settings.appearance.math_font.label"), section = ui.t("settings.appearance.fonts"), terms = ui.t("settings.appearance.math_font.terms") },
 	{ key = "math_size", title = ui.t("settings.appearance.math_size.label"), section = ui.t("settings.appearance.fonts"), terms = ui.t("settings.appearance.math_size.terms") },
-	{ key = "wallpaper", title = ui.t("settings.appearance.wallpaper.label"), section = ui.t("settings.appearance.new_chat"), terms = ui.t("settings.appearance.wallpaper.terms") },
-	{ key = "wallpaper_image", title = ui.t("settings.appearance.wallpaper.image.label"), section = ui.t("settings.appearance.new_chat"), terms = ui.t("settings.appearance.wallpaper.image.terms") },
-	{ key = "effect", title = ui.t("settings.appearance.effect.label"), section = ui.t("settings.appearance.new_chat"), terms = ui.t("settings.appearance.effect.terms") },
+	{ key = "wallpaper", title = ui.t("settings.appearance.wallpaper.label"), section = ui.t("settings.appearance.new_thread"), terms = ui.t("settings.appearance.wallpaper.terms") },
+	{ key = "wallpaper_image", title = ui.t("settings.appearance.wallpaper.image.label"), section = ui.t("settings.appearance.new_thread"), terms = ui.t("settings.appearance.wallpaper.image.terms") },
+	{ key = "effect", title = ui.t("settings.appearance.effect.label"), section = ui.t("settings.appearance.new_thread"), terms = ui.t("settings.appearance.effect.terms") },
 })
 
 local function row(key: string, props: any): Node
@@ -487,10 +487,10 @@ function M.view(): Node
 			},
 		},
 		ds.Settings.Section {
-			title = ui.t("settings.appearance.new_chat"),
-			description = ui.t("settings.appearance.new_chat_description"),
+			title = ui.t("settings.appearance.new_thread"),
+			description = ui.t("settings.appearance.new_thread_description"),
 			ui.column {
-				id = "appearance-new-chat",
+				id = "appearance-new-thread",
 				w_full = true,
 				ds.Settings.Group {
 					ui.column {

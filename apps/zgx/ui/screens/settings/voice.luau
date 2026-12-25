@@ -9,7 +9,7 @@ local people = require("@ds/people")
 local search = require("@app/screens/settings/search")
 local visits = require("@app/screens/settings/visits")
 local keys = require("@app/screens/shell/keys")
-local dictation = require("@app/screens/chat/dictation")
+local dictation = require("@app/screens/thread/dictation")
 
 local M = {}
 

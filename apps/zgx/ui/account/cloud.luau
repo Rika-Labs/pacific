@@ -20,7 +20,7 @@ export type Status = {
 export type Machine = { id: string, name: string?, vcpu: number, memory_gb: number, disk_gb: number, rate: number }
 export type Disk = { used: number, capacity: number, level: string }
 export type Session = {
-	chat: string,
+	thread: string,
 	device: string,
 	state: string,
 	space: string?,
@@ -81,9 +81,9 @@ do
 	local was = M.wakes:peek()
 	if next(was) ~= nil then
 		local next_wakes = {}
-		for chat, w in was do
+		for thread, w in was do
 			if w.failure then
-				next_wakes[chat] = { failure = w.failure }
+				next_wakes[thread] = { failure = w.failure }
 			end
 		end
 		M.wakes:set(next_wakes)
@@ -181,8 +181,8 @@ end
 function M.ask_set_reach(reach: string): any
 	return ui.call("cloud.set_reach", { reach = reach })
 end
-function M.ask_set_session_reach(chat: string, reach: string): any
-	return ui.call("cloud.set_session_reach", { chat = chat, reach = reach })
+function M.ask_set_session_reach(thread: string, reach: string): any
+	return ui.call("cloud.set_session_reach", { thread = thread, reach = reach })
 end
 
 function M.reach(): string?
@@ -204,11 +204,11 @@ function M.on_device(device: string?): boolean
 	return device ~= nil and string.sub(device, 1, 6) == "cloud-"
 end
 
-function M.session_for(chat: string?, device: string?): Session?
+function M.session_for(thread: string?, device: string?): Session?
 	local list = M.sessions:get()
-	if chat then
+	if thread then
 		for _, s in list do
-			if s.chat == chat then
+			if s.thread == thread then
 				return s
 			end
 		end
@@ -285,7 +285,7 @@ local function take_session(s: Session)
 	note_holding({ s })
 	local list = table.clone(M.sessions:peek())
 	for i, was in list do
-		if was.chat == s.chat then
+		if was.thread == s.thread then
 			list[i] = s
 			M.sessions:set(list)
 			return
@@ -338,17 +338,17 @@ function M.follow(on: () -> boolean)
 	end)
 end
 
-function M.wake_state(chat: string?): { busy: boolean?, failure: string? }
-	return (chat and M.wakes:get()[chat]) or {}
+function M.wake_state(thread: string?): { busy: boolean?, failure: string? }
+	return (thread and M.wakes:get()[thread]) or {}
 end
 
-local function set_wake(chat: string, w: { busy: boolean?, failure: string? }?)
-	M.wakes:set_key(chat, w :: any)
+local function set_wake(thread: string, w: { busy: boolean?, failure: string? }?)
+	M.wakes:set_key(thread, w :: any)
 end
 
-function M.clear_failure(chat: string)
-	if M.wakes:peek()[chat] then
-		set_wake(chat, nil)
+function M.clear_failure(thread: string)
+	if M.wakes:peek()[thread] then
+		set_wake(thread, nil)
 	end
 end
 
@@ -356,51 +356,51 @@ local function word_of(e: any): string
 	return if type(e) == "table" and type(e.message) == "string" then e.message else "failed"
 end
 
-local function act(chat: string, ask: () -> any)
-	set_wake(chat, { busy = true })
+local function act(thread: string, ask: () -> any)
+	set_wake(thread, { busy = true })
 	ask():after(function(s: any)
-		set_wake(chat, nil)
+		set_wake(thread, nil)
 		if s then
 			take_session(s)
 		end
 		M.load_sessions(true)
 	end, function(e: any)
-		set_wake(chat, { failure = word_of(e) })
+		set_wake(thread, { failure = word_of(e) })
 		M.load_sessions(true)
 	end)
 end
 
-local function is_busy(chat: string): boolean
-	local w = M.wakes:peek()[chat]
+local function is_busy(thread: string): boolean
+	local w = M.wakes:peek()[thread]
 	return w ~= nil and w.busy == true
 end
 
-function M.wake(chat: string, machine: string?)
-	if not is_busy(chat) then
-		act(chat, function(): any
-			return M.ask_wake({ chat = chat, machine = machine })
+function M.wake(thread: string, machine: string?)
+	if not is_busy(thread) then
+		act(thread, function(): any
+			return M.ask_wake({ thread = thread, machine = machine })
 		end)
 	end
 end
 
-function M.fresh(chat: string, machine: string?)
-	if not is_busy(chat) then
-		act(chat, function(): any
-			return M.ask_retry({ chat = chat, machine = machine })
+function M.fresh(thread: string, machine: string?)
+	if not is_busy(thread) then
+		act(thread, function(): any
+			return M.ask_retry({ thread = thread, machine = machine })
 		end)
 	end
 end
 
-function M.resize(chat: string, machine: string)
-	if is_busy(chat) then
+function M.resize(thread: string, machine: string)
+	if is_busy(thread) then
 		return
 	end
-	set_wake(chat, { busy = true })
-	M.ask_sleep({ chat = chat }):after(function()
-		set_wake(chat, nil)
-		M.wake(chat, machine)
+	set_wake(thread, { busy = true })
+	M.ask_sleep({ thread = thread }):after(function()
+		set_wake(thread, nil)
+		M.wake(thread, machine)
 	end, function(e: any)
-		set_wake(chat, { failure = word_of(e) })
+		set_wake(thread, { failure = word_of(e) })
 	end)
 end
 
@@ -444,8 +444,8 @@ function M.set_reach(reach: string)
 	end)
 end
 
-function M.set_session_reach(chat: string, reach: string)
-	local s = M.session_for(chat, nil)
+function M.set_session_reach(thread: string, reach: string)
+	local s = M.session_for(thread, nil)
 	if not s or s.reach == reach then
 		return
 	end
@@ -453,12 +453,12 @@ function M.set_session_reach(chat: string, reach: string)
 	local shown = table.clone(s) :: any
 	shown.reach = reach
 	take_session(shown)
-	M.ask_set_session_reach(chat, reach):after(function(answer: any)
+	M.ask_set_session_reach(thread, reach):after(function(answer: any)
 		if answer then
 			take_session(answer)
 		end
 	end, function(e: any)
-		local now = M.session_for(chat, nil)
+		local now = M.session_for(thread, nil)
 		if now then
 			local back = table.clone(now) :: any
 			back.reach = was

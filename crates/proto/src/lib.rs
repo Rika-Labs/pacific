@@ -5,7 +5,7 @@ pub mod upstream_names;
 pub mod agent;
 pub mod agent_messages;
 pub mod attachment_mentions;
-pub mod chat_mentions;
+pub mod thread_mentions;
 pub mod delegation;
 pub mod change_request_assessment;
 pub mod cloud;

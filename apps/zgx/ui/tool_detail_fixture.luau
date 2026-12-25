@@ -70,8 +70,8 @@ ui.effect(function()
 	end
 end)
 
-ToolDetail.fetch_output = function(chat: string, id: string): any
-	fetches:append(`whole:{chat}/{id}\n`)
+ToolDetail.fetch_output = function(thread: string, id: string): any
+	fetches:append(`whole:{thread}/{id}\n`)
 	local how = whole:peek()
 	local value = { kind = "output", text = WHOLE, trimmed = false, exit_code = 0 }
 	if how == "hold" then
@@ -124,7 +124,7 @@ local TOOLS = {
 		output_lines = 300,
 		output_bytes = #WHOLE,
 		exit_code = 0,
-		chat = "c1",
+		thread = "c1",
 		execution_key = "ek-p9",
 	},
 }

@@ -30,8 +30,8 @@ function M.delete_action(space: string, device: string?, id: string): any
 	return call("home.delete_action", { space = space, device = device, id = id })
 end
 
-function M.run_action(space: string, chat: string, device: string?, id: string): any
-	return call("home.run_action", { space = space, chat = chat, device = device, id = id })
+function M.run_action(space: string, thread: string, device: string?, id: string): any
+	return call("home.run_action", { space = space, thread = thread, device = device, id = id })
 end
 
 return M

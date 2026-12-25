@@ -1,7 +1,7 @@
 use chrono::Utc;
 use pacific_doc::RegistryDoc;
 use pacific_proto::{
-    ChangeRequestState, ChangeRequestSummary, Chat, ChatConfig, CheckoutChangeRequestStatus,
+    ChangeRequestState, ChangeRequestSummary, Thread, ThreadConfig, CheckoutChangeRequestStatus,
     ChildKind, ConversationSourceContext, Device, HarnessId, ReasoningLevel, SandboxLevel, Session,
     SessionStatus, SessionWaiting, SidebarPinChange, SidebarSectionChange, Space, WaitingKind,
     WaitingOn,
@@ -15,7 +15,7 @@ pub(crate) const MAC: &str = "dev-mac";
 pub(crate) const VPS: &str = "dev-vps";
 pub(crate) const STUDIO: &str = "dev-studio";
 
-pub(crate) struct DemoChat {
+pub(crate) struct DemoThread {
     pub id: &'static str,
     pub space: Option<&'static str>,
     pub device: &'static str,
@@ -35,10 +35,13 @@ pub(crate) struct DemoChat {
     pub waiting_on: Option<&'static str>,
     pub sleep: Option<(i64, i64)>,
     pub delegated: bool,
+    pub is_space: bool,
+    pub goal: Option<&'static str>,
+    pub coordinator: Option<&'static str>,
 }
 
-fn waiting_on_children(parent: &str, all: &[DemoChat], now: i64) -> Option<SessionWaiting> {
-    let open: Vec<&DemoChat> = all
+fn waiting_on_children(parent: &str, all: &[DemoThread], now: i64) -> Option<SessionWaiting> {
+    let open: Vec<&DemoThread> = all
         .iter()
         .filter(|c| c.delegated && c.parent == Some(parent))
         .filter(|c| matches!(c.status, Some(SessionStatus::Working | SessionStatus::AwaitingInput)))
@@ -50,9 +53,9 @@ fn waiting_on_children(parent: &str, all: &[DemoChat], now: i64) -> Option<Sessi
             .iter()
             .map(|c| WaitingOn {
                 id: format!("task-{}", c.id),
-                kind: WaitingKind::SubagentChat,
+                kind: WaitingKind::SubagentThread,
                 label: c.title.into(),
-                child_chat_id: Some(c.id.into()),
+                child_thread_id: Some(c.id.into()),
                 device_id: Some(c.device.into()),
                 harness: Some(c.harness),
                 started_at: Some(ms(now - c.created_ago_ms)),
@@ -65,11 +68,11 @@ const MIN: i64 = 60_000;
 const HOUR: i64 = 60 * MIN;
 const DAY: i64 = 24 * HOUR;
 
-pub(crate) fn chats() -> Vec<DemoChat> {
+pub(crate) fn threads() -> Vec<DemoThread> {
     use ChangeRequestState::*;
     use HarnessId::*;
     use ReasoningLevel::*;
-    let chat = |id, space, device, title, preview| DemoChat {
+    let thread = |id, space, device, title, preview| DemoThread {
         id,
         space,
         device,
@@ -89,23 +92,68 @@ pub(crate) fn chats() -> Vec<DemoChat> {
         waiting_on: None,
         sleep: None,
         delegated: false,
+        is_space: false,
+        goal: None,
+        coordinator: None,
     };
     vec![
-        DemoChat {
+        DemoThread {
+            is_space: true,
+            goal: Some("Coordinate mobile polish, transcript layout, and sync reliability."),
+            last_ago_ms: 8 * MIN,
+            created_ago_ms: 3 * DAY,
+            ..thread(
+                "space-lead-pacific",
+                Some("space-pacific"),
+                MAC,
+                "Pacific Mobile",
+                "Ready whenever you are — what should we focus on next?",
+            )
+        },
+        DemoThread {
+            is_space: true,
+            goal: Some("Keep edge workers healthy and watch deploys."),
+            harness: Codex,
+            model: "gpt-5.6-terra",
+            reasoning: High,
+            last_ago_ms: 42 * MIN,
+            created_ago_ms: 5 * DAY,
+            ..thread(
+                "space-lead-edge",
+                Some("space-edge"),
+                VPS,
+                "Edge Ops",
+                "All workers are healthy; no alerts since last deploy.",
+            )
+        },
+        DemoThread {
+            coordinator: Some("space-lead-pacific"),
+            status: Some(SessionStatus::Working),
+            last_ago_ms: 3 * MIN,
+            created_ago_ms: 25 * MIN,
+            ..thread(
+                "thread-space-drawer",
+                Some("space-pacific"),
+                MAC,
+                "Polish mobile drawer transitions",
+                "Tuning spring damping and edge-swipe threshold.",
+            )
+        },
+        DemoThread {
             branch: Some("veil-fade"),
             pr: Some((90, Open, "Stream pull request status on every client")),
             status: Some(SessionStatus::Working),
             last_ago_ms: 40_000,
             created_ago_ms: HOUR,
-            ..chat(
-                "chat-veil",
+            ..thread(
+                "thread-veil",
                 Some("space-pacific"),
                 MAC,
                 "Streaming veil on transcript rows",
                 "Opening the PR now. Running the checks first:",
             )
         },
-        DemoChat {
+        DemoThread {
             branch: Some("catalog-sync"),
             pr: Some((84, Merged, "Synchronize model catalogs")),
             status: Some(SessionStatus::AwaitingInput),
@@ -113,15 +161,15 @@ pub(crate) fn chats() -> Vec<DemoChat> {
             created_ago_ms: 2 * HOUR,
             seen: false,
             model: "claude-opus-5",
-            ..chat(
-                "chat-picker",
+            ..thread(
+                "thread-picker",
                 Some("space-pacific"),
                 MAC,
                 "Model picker catalog sync",
                 "Before I wire the RPC, two decisions:",
             )
         },
-        DemoChat {
+        DemoThread {
             harness: Codex,
             model: "gpt-5.6-terra",
             reasoning: High,
@@ -129,38 +177,38 @@ pub(crate) fn chats() -> Vec<DemoChat> {
             pr: Some((77, Closed, "Refine tool group colors")),
             last_ago_ms: 15 * MIN,
             seen: false,
-            ..chat(
-                "chat-tabs",
+            ..thread(
+                "thread-tabs",
                 Some("space-pacific"),
                 MAC,
                 "Tool group header colors",
                 "Done — failed children stay quiet.",
             )
         },
-        DemoChat {
+        DemoThread {
             status: Some(SessionStatus::Errored),
             last_ago_ms: 33 * MIN,
             seen: false,
-            ..chat(
-                "chat-errored",
+            ..thread(
+                "thread-errored",
                 Some("space-edge"),
                 VPS,
                 "Durable Object hibernation flush",
                 "Harness exited with status 1: rate limited",
             )
         },
-        DemoChat {
+        DemoThread {
             last_ago_ms: DAY,
             created_ago_ms: 2 * DAY,
-            ..chat(
-                "chat-deploy",
+            ..thread(
+                "thread-deploy",
                 Some("space-edge"),
                 VPS,
                 "Wrangler deploy hygiene",
                 "Hibernation-safe flush timer",
             )
         },
-        DemoChat {
+        DemoThread {
             branch: Some("scroll-pinning"),
             pr: Some((
                 102,
@@ -173,85 +221,85 @@ pub(crate) fn chats() -> Vec<DemoChat> {
             harness: Codex,
             model: "gpt-6.3-astra",
             reasoning: Persistent,
-            ..chat(
-                "chat-ios-scroll",
+            ..thread(
+                "thread-ios-scroll",
                 Some("space-mobile"),
                 MAC,
                 "Transcript scroll pinning",
                 "Clamp the invariant on every geometry change",
             )
         },
-        DemoChat {
+        DemoThread {
             last_ago_ms: 5 * HOUR,
             status: Some(SessionStatus::Idle),
             waiting_on: Some("xcodebuild test -scheme Pacific"),
-            ..chat(
-                "chat-ios-keyboard",
+            ..thread(
+                "thread-ios-keyboard",
                 Some("space-mobile"),
                 MAC,
                 "Keyboard avoidance for composer",
                 "Tracking keyboardLayoutGuide fixes it",
             )
         },
-        DemoChat {
+        DemoThread {
             last_ago_ms: 2 * HOUR,
             model: "claude-sonnet-5",
             reasoning: Medium,
-            ..chat(
-                "chat-home",
+            ..thread(
+                "thread-home",
                 None,
                 MAC,
                 "Clean up ~/Downloads",
                 "Found 412 items older than 90 days.",
             )
         },
-        DemoChat {
+        DemoThread {
             last_ago_ms: 2 * MIN,
-            ..chat(
-                "chat-visuals",
+            ..thread(
+                "thread-visuals",
                 None,
                 MAC,
                 "Agent visuals",
                 "A dashboard, a canvas, a scene and a shader.",
             )
         },
-        DemoChat {
+        DemoThread {
             last_ago_ms: 10 * MIN,
-            ..chat(
-                "chat-cjk",
+            ..thread(
+                "thread-cjk",
                 Some("space-pacific-vps"),
                 VPS,
                 "多言語テキストのレイアウト 🌏",
                 "日本語の長い段落です。",
             )
         },
-        DemoChat {
+        DemoThread {
             last_ago_ms: 5 * DAY,
             created_ago_ms: 6 * DAY,
             sleep: Some((3 * HOUR, 2 * HOUR)),
             model: "",
-            ..chat(
-                "chat-blog",
+            ..thread(
+                "thread-blog",
                 Some("space-blog"),
                 STUDIO,
                 "Draft the launch post",
                 "## Outline",
             )
         },
-        DemoChat {
+        DemoThread {
             last_ago_ms: 3 * MIN,
             created_ago_ms: 20 * MIN,
             status: Some(SessionStatus::Idle),
-            ..chat(
-                "chat-release",
+            ..thread(
+                "thread-release",
                 Some("space-pacific"),
                 MAC,
                 "Release check",
                 "Four subagents are on it; I'll summarise when they report back.",
             )
         },
-        DemoChat {
-            parent: Some("chat-release"),
+        DemoThread {
+            parent: Some("thread-release"),
             delegated: true,
             harness: Codex,
             model: "gpt-5.6-terra",
@@ -259,107 +307,107 @@ pub(crate) fn chats() -> Vec<DemoChat> {
             status: Some(SessionStatus::AwaitingInput),
             last_ago_ms: MIN,
             created_ago_ms: 4 * MIN,
-            ..chat(
-                "chat-release-audit",
+            ..thread(
+                "thread-release-audit",
                 Some("space-pacific-vps"),
                 VPS,
                 "Audit the parser",
                 "Codex wants to run a fuzz target.",
             )
         },
-        DemoChat {
-            parent: Some("chat-release"),
+        DemoThread {
+            parent: Some("thread-release"),
             delegated: true,
             model: "claude-haiku-5-5",
             reasoning: Medium,
             status: Some(SessionStatus::Working),
             last_ago_ms: 20_000,
             created_ago_ms: 4 * MIN - 1_000,
-            ..chat(
-                "chat-release-notes",
+            ..thread(
+                "thread-release-notes",
                 Some("space-pacific"),
                 MAC,
                 "Draft the release notes",
                 "Reading the commits since 0.3.19.",
             )
         },
-        DemoChat {
-            parent: Some("chat-release"),
+        DemoThread {
+            parent: Some("thread-release"),
             delegated: true,
             model: "claude-haiku-5-5",
             reasoning: Medium,
             status: Some(SessionStatus::AwaitingInput),
             last_ago_ms: 40_000,
             created_ago_ms: 4 * MIN - 1_500,
-            ..chat(
-                "chat-release-branch",
+            ..thread(
+                "thread-release-branch",
                 Some("space-pacific"),
                 MAC,
                 "Cut the release branch",
                 "Which branch should 0.3.21 be cut from?",
             )
         },
-        DemoChat {
-            parent: Some("chat-release"),
+        DemoThread {
+            parent: Some("thread-release"),
             delegated: true,
             model: "claude-haiku-5-5",
             reasoning: Medium,
             last_ago_ms: 2 * MIN,
             created_ago_ms: 4 * MIN - 2_000,
-            ..chat(
-                "chat-release-bench",
+            ..thread(
+                "thread-release-bench",
                 Some("space-pacific"),
                 MAC,
                 "Time the benchmark",
                 "bench.py: 0.90s for 60 runs.",
             )
         },
-        DemoChat {
-            parent: Some("chat-veil"),
+        DemoThread {
+            parent: Some("thread-veil"),
             last_ago_ms: 30 * MIN,
-            ..chat(
-                "chat-side",
+            ..thread(
+                "thread-side",
                 Some("space-pacific"),
                 MAC,
-                "Side chat: veil timing",
+                "Side thread: veil timing",
                 "α = 0.2 over inter-append gaps",
             )
         },
-        DemoChat {
-            parent: Some("chat-veil"),
+        DemoThread {
+            parent: Some("thread-veil"),
             harness: Codex,
             model: "gpt-5.6-terra",
             reasoning: High,
             last_ago_ms: 6 * MIN,
-            ..chat(
-                "chat-side-easing",
+            ..thread(
+                "thread-side-easing",
                 Some("space-pacific"),
                 MAC,
                 "Spring vs. power curve for the veil",
                 "Keep the curve; use the spring only for the follow scroll.",
             )
         },
-        DemoChat {
+        DemoThread {
             archived: true,
             last_ago_ms: 3 * DAY,
             created_ago_ms: 4 * DAY,
-            ..chat(
-                "chat-oklch",
+            ..thread(
+                "thread-oklch",
                 Some("space-pacific"),
                 MAC,
                 "OKLCH conversion drift",
                 "Gamma encode matches now.",
             )
         },
-        DemoChat {
+        DemoThread {
             archived: true,
             harness: Codex,
             model: "gpt-5.5",
             reasoning: High,
             last_ago_ms: 6 * DAY,
             created_ago_ms: 7 * DAY,
-            ..chat(
-                "chat-presence",
+            ..thread(
+                "thread-presence",
                 Some("space-edge"),
                 VPS,
                 "Presence beat coalescing",
@@ -521,8 +569,8 @@ pub(crate) fn seed(
     for space in &spaces {
         doc.upsert_space(space)?;
     }
-    let all = chats();
-    for demo in chats() {
+    let all = threads();
+    for demo in threads() {
         let space = demo.space.and_then(|id| spaces.iter().find(|s| s.id == id));
         let last = now - demo.last_ago_ms;
         let source_context = match (demo.branch, space) {
@@ -536,7 +584,7 @@ pub(crate) fn seed(
             }),
             _ => None,
         };
-        let chat = Chat {
+        let thread = Thread {
             id: demo.id.into(),
             device_id: demo.device.into(),
             title: Some(demo.title.into()),
@@ -548,7 +596,7 @@ pub(crate) fn seed(
                 .or_else(|| space.filter(|s| s.git_detected).map(|_| "main".to_owned())),
             checkout_id: source_context.as_ref().map(|s| s.checkout_id.clone()),
             source_context: source_context.clone(),
-            config: Some(ChatConfig {
+            config: Some(ThreadConfig {
                 harness: demo.harness,
                 model: (!demo.model.is_empty()).then(|| demo.model.into()),
                 reasoning: Some(demo.reasoning),
@@ -568,9 +616,15 @@ pub(crate) fn seed(
             space_id: demo.space.map(str::to_owned),
             last_seen_at: Some(ms(if demo.seen { last } else { last - MIN })),
             room_gen: Some(2),
-            parent_chat_id: demo.parent.map(str::to_owned),
+            parent_thread_id: demo.parent.map(str::to_owned),
             child_kind: demo.delegated.then_some(ChildKind::Subagent),
             sleep: None,
+            role: demo.is_space.then_some(pacific_proto::ThreadRole::Coordinator),
+            goal: demo.goal.map(str::to_owned),
+            coordinator_id: demo.coordinator.map(str::to_owned),
+            archived_at: None,
+            artifacts: Vec::new(),
+            opening: false,
             root_chat_id: None,
             depth: 0,
             tree_path: None,
@@ -579,7 +633,7 @@ pub(crate) fn seed(
             draft: false,
             labels: Vec::new(),
         };
-        doc.upsert_chat(&chat)?;
+        doc.upsert_thread(&thread)?;
         if let Some(status) = demo.status {
             doc.upsert_session(&Session {
                 last_completed_turn: None,
@@ -587,7 +641,7 @@ pub(crate) fn seed(
                 terminal_activity: None,
                 running_subagents: 0,
                 background_tasks: Vec::new(),
-                chat_id: demo.id.into(),
+                thread_id: demo.id.into(),
                 device_id: demo.device.into(),
                 status,
                 started_at: Some(ms(now - 95_000)),
@@ -603,7 +657,7 @@ pub(crate) fn seed(
             })?;
         }
         if let Some((until_in, slept_ago)) = demo.sleep {
-            doc.set_chat_sleep(demo.id, Some(ms(now + until_in)), ms(now - slept_ago))?;
+            doc.set_thread_sleep(demo.id, Some(ms(now + until_in)), ms(now - slept_ago))?;
         }
         if let (Some((number, state, title)), Some(source)) = (demo.pr, &source_context) {
             change_requests.push(CheckoutChangeRequestStatus {
@@ -627,7 +681,7 @@ pub(crate) fn seed(
     }
     doc.reconcile_sidebar_pins(true)?;
     let mut after: Option<String> = None;
-    for id in ["chat-veil", "chat-picker"] {
+    for id in ["thread-veil", "thread-picker"] {
         doc.change_sidebar_pin(&SidebarPinChange::Pin {
             session_id: id.into(),
             after: after.clone(),
@@ -636,11 +690,11 @@ pub(crate) fn seed(
         after = Some(id.into());
     }
     for (section, name, members) in [
-        ("section-p0", "P0", &["chat-tabs", "chat-errored"][..]),
+        ("section-p0", "P0", &["thread-tabs", "thread-errored"][..]),
         (
             "section-mobile",
             "Mobile",
-            &["chat-ios-scroll", "chat-ios-keyboard"][..],
+            &["thread-ios-scroll", "thread-ios-keyboard"][..],
         ),
     ] {
         doc.change_sidebar_pin(&SidebarPinChange::Section {

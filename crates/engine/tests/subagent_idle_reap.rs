@@ -14,7 +14,7 @@ use pacific_proto::{
     SessionStatus, SteeringMode, ToolCall,
 };
 
-const CHAT: &str = "chat-subagent-reap";
+const THREAD: &str = "thread-subagent-reap";
 const SPAWN: &str = "toolu_spawn";
 const IDLE_MS: u64 = 400;
 
@@ -134,7 +134,7 @@ impl Harness for FeedHarness {
 
 fn entries(core: &EngineCore) -> Vec<SessionMessageEntry> {
     core.doc_host
-        .open(CHAT)
+        .open(THREAD)
         .ok()
         .and_then(|h| h.doc().read_entries().ok())
         .unwrap_or_default()
@@ -189,7 +189,7 @@ async fn park_after_spawn() -> Parked {
     let core = EngineCore::assemble(dir.path(), Arc::new(registry), HarnessId::Mock, None)
         .expect("engine core assembles");
     core.sessions
-        .dispatch(CHAT, HarnessId::Mock, run_request("fan out"), None)
+        .dispatch(THREAD, HarnessId::Mock, run_request("fan out"), None)
         .await
         .expect("dispatch");
 
@@ -224,7 +224,7 @@ async fn park_after_spawn() -> Parked {
     wait_for(
         || {
             core.sessions
-                .session_status(CHAT)
+                .session_status(THREAD)
                 .is_some_and(|s| s.status == SessionStatus::Idle)
         },
         "park after Done",

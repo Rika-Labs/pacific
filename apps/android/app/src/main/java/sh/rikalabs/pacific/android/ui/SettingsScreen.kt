@@ -164,7 +164,7 @@ fun SettingsScreen(
         }
         section("Wallpaper")
         item { WallpaperSettings(model) }
-        section("Sessions")
+        section("Threads")
         item {
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
                 SegmentedListItem(
@@ -172,7 +172,7 @@ fun SettingsScreen(
                     shapes = segmentedShapes(0, 2),
                     colors = ListItemDefaults.segmentedColors(containerColor = cardColor()),
                     leadingContent = { IconTile(ZIcons.Project) },
-                    supportingContent = { Text("Recent sessions grouped by repository") },
+                    supportingContent = { Text("Recent threads grouped by project") },
                     trailingContent = { Switch(groupByProject, { model.setGroupByProject(it) }) },
                 ) { Text("Group by project") }
                 SegmentedListItem(
@@ -180,9 +180,9 @@ fun SettingsScreen(
                     shapes = segmentedShapes(1, 2),
                     colors = ListItemDefaults.segmentedColors(containerColor = cardColor()),
                     leadingContent = { IconTile(ZIcons.Archive) },
-                    supportingContent = { (workspace?.archived?.size ?: 0).takeIf { it > 0 }?.let { Text("$it sessions") } },
+                    supportingContent = { (workspace?.archived?.size ?: 0).takeIf { it > 0 }?.let { Text("$it archived") } },
                     trailingContent = { ZIcon(ZIcons.ChevronRight, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.outline) },
-                ) { Text("Archived sessions") }
+                ) { Text("Archived threads") }
             }
         }
         item {
@@ -231,7 +231,7 @@ fun SettingsScreen(
                                     listOfNotNull(
                                         if (device.isSelf) "This device" else if (device.online) "Online" else "Offline",
                                         device.version?.let { "v$it" },
-                                        if (device.sessionCount > 0u) "${device.sessionCount} sessions" else null,
+                                        if (device.sessionCount > 0u) "${device.sessionCount} threads" else null,
                                     ).joinToString(" · "),
                                 )
                             },
@@ -325,7 +325,7 @@ private fun WallpaperSettings(model: AppModel) {
             shapes = segmentedShapes(0, rows),
             colors = ListItemDefaults.segmentedColors(containerColor = cardColor()),
             leadingContent = { IconTile(ZIcons.Image) },
-            supportingContent = { Text(if (state.set) state.name ?: "Photo" else "Shown behind new sessions and the sessions list") },
+            supportingContent = { Text(if (state.set) state.name ?: "Photo" else "Shown behind new threads and the threads list") },
         ) { Text(if (state.set) "Change wallpaper" else "Choose wallpaper") }
         if (state.set) {
             Box {

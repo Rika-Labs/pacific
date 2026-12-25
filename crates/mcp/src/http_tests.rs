@@ -25,8 +25,8 @@ impl RpcService for Engine {
     async fn handle(&self, method: &str, params: Value) -> Result<RpcReply, RpcError> {
         match method {
             methods::AWAIT_BACKGROUND => {
-                let chat = params["chatId"].as_str().unwrap_or_default().to_owned();
-                lock(&self.awaited).push(chat);
+                let thread = params["chatId"].as_str().unwrap_or_default().to_owned();
+                lock(&self.awaited).push(thread);
                 if params["taskIds"][0] == "block" {
                     let _signal = DropSignal(lock(&self.dropped).take());
                     std::future::pending::<()>().await;
@@ -39,11 +39,11 @@ impl RpcService for Engine {
     }
 }
 
-fn origin(chat: &str) -> Origin {
+fn origin(thread: &str) -> Origin {
     Origin {
-        chat_id: Some(chat.into()),
+        thread_id: Some(thread.into()),
         device_id: Some("d".into()),
-        side_chats_only: false,
+        side_threads_only: false,
         delegation: Default::default(),
         waits_on_background: true,
         compact_bridge: false,
@@ -59,7 +59,7 @@ fn factory(engine: Arc<Engine>) -> ToolsFactory {
     Arc::new(move |origin: &Origin| {
         let service = pacific_rpc::agent_service(
             engine.clone(),
-            origin.chat_id.clone().unwrap_or_default(),
+            origin.thread_id.clone().unwrap_or_default(),
         );
         Arc::new(Tools::new(Arc::new(Pacific::with_client(
             memory_client(service),
@@ -138,7 +138,7 @@ fn modern_headers(method: &str, name: Option<&str>) -> Vec<(&'static str, String
 #[tokio::test]
 async fn a_request_without_the_run_s_token_is_refused() {
     let server = server(Arc::default()).await;
-    let grant = server.grant(origin("chat-a")).unwrap();
+    let grant = server.grant(origin("thread-a")).unwrap();
     let port = server.port();
     let init = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }).to_string();
 
@@ -169,7 +169,7 @@ async fn a_request_without_the_run_s_token_is_refused() {
 #[tokio::test]
 async fn get_and_delete_are_not_served() {
     let server = server(Arc::default()).await;
-    let grant = server.grant(origin("chat-a")).unwrap();
+    let grant = server.grant(origin("thread-a")).unwrap();
     for method in ["GET", "DELETE"] {
         let (status, head, _) = exchange(server.port(), method, &[bearer(grant.token())], "").await;
         assert_eq!(status, 405, "{method}");
@@ -178,25 +178,25 @@ async fn get_and_delete_are_not_served() {
 }
 
 #[tokio::test]
-async fn one_run_s_token_acts_only_as_its_own_chat() {
+async fn one_run_s_token_acts_only_as_its_own_thread() {
     let engine = Arc::<Engine>::default();
     let server = server(engine.clone()).await;
-    let a = server.grant(origin("chat-a")).unwrap();
-    let b = server.grant(origin("chat-b")).unwrap();
+    let a = server.grant(origin("thread-a")).unwrap();
+    let b = server.grant(origin("thread-b")).unwrap();
     let call = legacy_call(1, "wait_on_background", json!({ "task_ids": ["t1"] }));
     let (status, _, body) = exchange(server.port(), "POST", &[accept(), bearer(a.token())], &call).await;
     assert_eq!(status, 200);
     assert!(body.contains("waiting on that work"), "{body}");
     let (status, ..) = exchange(server.port(), "POST", &[accept(), bearer(b.token())], &call).await;
     assert_eq!(status, 200);
-    assert_eq!(*lock(&engine.awaited), ["chat-a", "chat-b"], "each token speaks for its own run's chat");
+    assert_eq!(*lock(&engine.awaited), ["thread-a", "thread-b"], "each token speaks for its own run's thread");
 
-    let client = memory_client(pacific_rpc::agent_service(engine.clone(), "chat-a".into()));
+    let client = memory_client(pacific_rpc::agent_service(engine.clone(), "thread-a".into()));
     let refused = client
-        .call(methods::AWAIT_BACKGROUND, json!({ "chatId": "chat-b", "taskIds": ["t"], "waiting": true }))
+        .call(methods::AWAIT_BACKGROUND, json!({ "chatId": "thread-b", "taskIds": ["t"], "waiting": true }))
         .await
         .unwrap_err();
-    assert!(refused.to_string().contains("calling chat only"), "{refused}");
+    assert!(refused.to_string().contains("calling thread only"), "{refused}");
     assert_eq!(lock(&engine.awaited).len(), 2, "never reached the engine");
     let refused = client.call(methods::STOP_ENGINE, json!({})).await.unwrap_err();
     assert!(refused.to_string().contains("isn't open to agents"), "{refused}");
@@ -205,7 +205,7 @@ async fn one_run_s_token_acts_only_as_its_own_chat() {
 #[tokio::test]
 async fn modern_requests_are_stateless_and_header_checked() {
     let server = server(Arc::default()).await;
-    let grant = server.grant(origin("chat-a")).unwrap();
+    let grant = server.grant(origin("thread-a")).unwrap();
     let port = server.port();
     let auth = || vec![accept(), bearer(grant.token())];
 
@@ -272,7 +272,7 @@ async fn gone(server: &McpHttpServer) {
 async fn a_closed_stream_cancels_its_call() {
     let engine = Arc::<Engine>::default();
     let server = server(engine.clone()).await;
-    let grant = server.grant(origin("chat-a")).unwrap();
+    let grant = server.grant(origin("thread-a")).unwrap();
     let call = legacy_call(7, "wait_on_background", json!({ "task_ids": ["block"] }));
     let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", server.port())).await.unwrap();
     let request = format!(
@@ -301,7 +301,7 @@ async fn a_closed_stream_cancels_its_call() {
 async fn a_2025_cancel_notification_stops_its_call() {
     let engine = Arc::<Engine>::default();
     let server = server(engine.clone()).await;
-    let grant = server.grant(origin("chat-a")).unwrap();
+    let grant = server.grant(origin("thread-a")).unwrap();
     let port = server.port();
     let token = grant.token().to_owned();
     let call = legacy_call(9, "wait_on_background", json!({ "task_ids": ["block"] }));
@@ -349,7 +349,7 @@ async fn open_listen(port: u16, token: &str) -> tokio::net::TcpStream {
 #[tokio::test]
 async fn a_listen_stream_ends_when_its_run_s_token_does() {
     let server = server(Arc::default()).await;
-    let grant = server.grant(origin("chat-a")).unwrap();
+    let grant = server.grant(origin("thread-a")).unwrap();
     let mut stream = open_listen(server.port(), grant.token()).await;
     assert_eq!(server.listens_open(), 1);
     drop(grant);
@@ -363,7 +363,7 @@ async fn a_listen_stream_ends_when_its_run_s_token_does() {
 #[tokio::test]
 async fn a_closed_listen_stream_is_let_go() {
     let server = server(Arc::default()).await;
-    let grant = server.grant(origin("chat-a")).unwrap();
+    let grant = server.grant(origin("thread-a")).unwrap();
     let stream = open_listen(server.port(), grant.token()).await;
     assert_eq!(server.listens_open(), 1);
     drop(stream);
@@ -406,7 +406,7 @@ async fn a_connection_trickling_its_headers_is_closed() {
 #[tokio::test(start_paused = true)]
 async fn idle_keep_alive_survives_past_header_timeout_but_trickled_followup_closes() {
     let server = server(Arc::default()).await;
-    let grant = server.grant(origin("chat-a")).unwrap();
+    let grant = server.grant(origin("thread-a")).unwrap();
     let port = server.port();
     let ping = json!({ "jsonrpc": "2.0", "id": 1, "method": "ping", "params": {} }).to_string();
     let req = format!(
@@ -443,7 +443,7 @@ async fn idle_keep_alive_survives_past_header_timeout_but_trickled_followup_clos
 #[tokio::test(start_paused = true)]
 async fn pipelined_partial_followup_header_closes_at_header_timeout() {
     let server = server(Arc::default()).await;
-    let grant = server.grant(origin("chat-a")).unwrap();
+    let grant = server.grant(origin("thread-a")).unwrap();
     let port = server.port();
     let ping = json!({ "jsonrpc": "2.0", "id": 1, "method": "ping", "params": {} }).to_string();
     let combined = format!(
@@ -494,7 +494,7 @@ async fn rejected_request_closes_connection_immediately() {
 #[tokio::test]
 async fn grant_token_file_is_stable_private_and_removed_on_drop() {
     let server = server(Arc::default()).await;
-    let grant = server.grant(origin("chat-a")).unwrap();
+    let grant = server.grant(origin("thread-a")).unwrap();
     let path1 = grant.token_file().unwrap();
     let path2 = grant.token_file().unwrap();
     assert_eq!(path1, path2, "warm-start env stability requires one path per grant");
@@ -527,11 +527,11 @@ async fn uds_only_cli_grant_rejects_tcp_and_enforces_kernel_peer_identity() {
     let allow_flag = allow_peer.clone();
     server.set_peer_authorizer(Arc::new(move |pid, origin| {
         assert_eq!(pid, std::process::id());
-        assert_eq!(origin.chat_id.as_deref(), Some("chat-a"));
+        assert_eq!(origin.thread_id.as_deref(), Some("thread-a"));
         allow_flag.load(Ordering::Acquire)
     }));
 
-    let grant = server.grant(origin("chat-a")).unwrap();
+    let grant = server.grant(origin("thread-a")).unwrap();
     grant.require_uds_peer_identity().unwrap();
     let run_file = grant.run_file().unwrap();
     let run_json: Value =
@@ -578,7 +578,7 @@ async fn duplicate_active_jsonrpc_id_is_rejected_without_corrupting_inflight() {
     let (dropped_tx, dropped_rx) = tokio::sync::oneshot::channel();
     *lock(&engine.dropped) = Some(dropped_tx);
     let server = server(engine.clone()).await;
-    let grant = server.grant(origin("chat-a")).unwrap();
+    let grant = server.grant(origin("thread-a")).unwrap();
     let port = server.port();
     let token = grant.token().to_owned();
     let body = json!({
@@ -620,7 +620,7 @@ async fn duplicate_active_jsonrpc_id_is_rejected_without_corrupting_inflight() {
 async fn connections_past_the_cap_wait_for_a_free_one() {
     let engine = Arc::<Engine>::default();
     let server = McpHttpServer::bind_with(factory(engine), 2).await.unwrap();
-    let grant = server.grant(origin("chat-a")).unwrap();
+    let grant = server.grant(origin("thread-a")).unwrap();
     let port = server.port();
     let mut held = Vec::new();
     for _ in 0..2 {
@@ -708,15 +708,15 @@ async fn external_proxy_routes_enforces_auth_and_passes_headers_and_sse() {
     let server = McpHttpServer::bind_with_external(factory(Arc::default()), Some(proxy.clone()))
         .await
         .unwrap();
-    let run_grant = server.grant(origin("chat-a")).unwrap();
-    let grant_linear = server.grant_external_server(origin("chat-a"), "linear").unwrap();
+    let run_grant = server.grant(origin("thread-a")).unwrap();
+    let grant_linear = server.grant_external_server(origin("thread-a"), "linear").unwrap();
     let grant_linear_v2 = server
-        .grant_external_server(origin("chat-a"), "linear-v2.0")
+        .grant_external_server(origin("thread-a"), "linear-v2.0")
         .unwrap();
     let grant_sse = server
-        .grant_external_server(origin("chat-a"), "sse-srv")
+        .grant_external_server(origin("thread-a"), "sse-srv")
         .unwrap();
-    let grant_boom = server.grant_external_server(origin("chat-a"), "boom").unwrap();
+    let grant_boom = server.grant_external_server(origin("thread-a"), "boom").unwrap();
     let port = server.port();
 
     assert_eq!(
@@ -891,7 +891,7 @@ async fn external_proxy_routes_enforces_auth_and_passes_headers_and_sse() {
 #[tokio::test]
 async fn external_proxy_returns_404_when_no_proxy_is_registered() {
     let server = server(Arc::default()).await;
-    let grant = server.grant_external_server(origin("chat-a"), "linear").unwrap();
+    let grant = server.grant_external_server(origin("thread-a"), "linear").unwrap();
     let (status, ..) = exchange_path(
         server.port(),
         "POST",
@@ -955,7 +955,7 @@ async fn external_gateway_sse_stream_terminates_and_drops_upstream_on_grant_drop
     let server = McpHttpServer::bind_with_external(factory(Arc::default()), Some(proxy))
         .await
         .unwrap();
-    let grant = server.grant_external_server(origin("chat-a"), "events").unwrap();
+    let grant = server.grant_external_server(origin("thread-a"), "events").unwrap();
     let port = server.port();
 
     let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
@@ -1035,7 +1035,7 @@ async fn external_gateway_drops_upstream_on_grant_drop_even_when_downstream_is_b
     let server = McpHttpServer::bind_with_external(factory(Arc::default()), Some(proxy))
         .await
         .unwrap();
-    let grant = server.grant_external_server(origin("chat-a"), "events").unwrap();
+    let grant = server.grant_external_server(origin("thread-a"), "events").unwrap();
     let port = server.port();
 
     let (mut client, server_io) = tokio::io::duplex(256);
@@ -1069,7 +1069,7 @@ async fn require_uds_peer_identity_fails_when_uds_is_unavailable() {
         .await
         .unwrap();
     assert!(!server.has_peer_authenticated_transport());
-    let grant = server.grant(origin("chat-a")).unwrap();
+    let grant = server.grant(origin("thread-a")).unwrap();
     assert!(
         grant.require_uds_peer_identity().is_err(),
         "CLI-only peer requirement must fail closed when peer-authenticated transport is unavailable"
@@ -1079,7 +1079,7 @@ async fn require_uds_peer_identity_fails_when_uds_is_unavailable() {
 #[tokio::test(start_paused = true)]
 async fn chunked_request_with_pipelined_partial_header_closes_instead_of_hanging_idle() {
     let server = server(Arc::default()).await;
-    let grant = server.grant(origin("chat-a")).unwrap();
+    let grant = server.grant(origin("thread-a")).unwrap();
     let port = server.port();
     let (mut client, server_io) = tokio::io::duplex(8192);
     let task = server.serve_test_io(server_io);
@@ -1135,12 +1135,12 @@ fn sweep_dead_token_dirs_removes_stale_pids_and_preserves_live_ones() {
 #[tokio::test]
 async fn child_grant_shares_parent_uds_only_restriction_immediately() {
     let server = server(Arc::default()).await;
-    let parent = server.grant(origin("chat-uds-child")).unwrap();
-    let child_before = parent.child_for_exec("chat-uds-child--sub--a", "key-a").unwrap();
-    assert_eq!(child_before.exec_doc_id(), Some("chat-uds-child--sub--a"));
+    let parent = server.grant(origin("thread-uds-child")).unwrap();
+    let child_before = parent.child_for_exec("thread-uds-child--sub--a", "key-a").unwrap();
+    assert_eq!(child_before.exec_doc_id(), Some("thread-uds-child--sub--a"));
     assert_eq!(child_before.execution_key(), Some("key-a"));
     parent.require_uds_peer_identity().unwrap();
-    let child_after = parent.child_for_exec("chat-uds-child--sub--b", "key-b").unwrap();
+    let child_after = parent.child_for_exec("thread-uds-child--sub--b", "key-b").unwrap();
 
     let port = server.port();
     let ping = json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" }).to_string();
@@ -1222,13 +1222,13 @@ async fn grant_revocation_closes_observer_queue_atomically_for_mid_body_pool_cal
         let obs = obs_clone.clone();
         let service = pacific_rpc::agent_service(
             Arc::new(Engine::default()),
-            origin.chat_id.clone().unwrap_or_default(),
+            origin.thread_id.clone().unwrap_or_default(),
         );
         let tools = Tools::with_pool(
             Arc::new(Pacific::with_client(memory_client(service), origin.clone())),
             Some(pool_for_tools.clone()),
         )
-        .with_dispatch_observer(Arc::new(move |_chat_id, dispatch| {
+        .with_dispatch_observer(Arc::new(move |_thread_id, dispatch| {
             obs.lock().unwrap().push(dispatch);
         }));
         Arc::new(tools)
@@ -1238,9 +1238,9 @@ async fn grant_revocation_closes_observer_queue_atomically_for_mid_body_pool_cal
         .await
         .unwrap();
     let port = server.port();
-    let grant = server.grant(origin("chat-atomic-close")).unwrap();
+    let grant = server.grant(origin("thread-atomic-close")).unwrap();
     let child = grant
-        .child_for_exec("chat-atomic-close--sub--1", "ek-child-1")
+        .child_for_exec("thread-atomic-close--sub--1", "ek-child-1")
         .unwrap();
 
     let body = json!({ "server": "linear", "tool": "list_issues", "arguments": {} }).to_string();

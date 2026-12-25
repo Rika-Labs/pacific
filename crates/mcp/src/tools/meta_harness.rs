@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use pacific_doc::TranscriptWindow;
-use pacific_proto::{Chat, DelegationPolicy, Space, Session};
+use pacific_proto::{DelegationPolicy, Session, Space, Thread};
 use pacific_rpc::{RpcError, methods};
 
 use super::{ToolDef, Tools};
@@ -654,7 +654,7 @@ impl Tools {
             .ok_or_else(|| "pacific_exec requires `code` (or pass `sdk_types: true`)".to_owned())?;
         let mut params = json!({
             "code": code,
-            "chatId": self.pacific.origin().chat_id,
+            "chatId": self.pacific.origin().thread_id,
         });
         if let Some(run_id) = args.run_id {
             params["runId"] = json!(run_id);
@@ -674,8 +674,8 @@ impl Tools {
         }
     }
 
-    pub(super) async fn read_chat_view(&self, req: ReadViewParams<'_>) -> anyhow::Result<Value> {
-        let chat = self.pacific.resolve_chat(req.chat_key).await?;
+    pub(super) async fn read_thread_view(&self, req: ReadViewParams<'_>) -> anyhow::Result<Value> {
+        let thread = self.pacific.resolve_thread(req.chat_key).await?;
         let limit = req.limit.unwrap_or(40).clamp(1, 500);
         let has_view_opts = req.mode.is_some()
             || req.question.is_some()
@@ -687,7 +687,7 @@ impl Tools {
         if has_view_opts {
             let mode = req.mode.unwrap_or("compact");
             let rpc_params = json!({
-                "chatId": chat.id,
+                "chatId": thread.id,
                 "mode": mode,
                 "question": req.question,
                 "start": req.start,
@@ -722,7 +722,7 @@ impl Tools {
                     after: None,
                 },
             };
-            let view = self.pacific.window_of(&chat, fetch_window).await?;
+            let view = self.pacific.window_of(&thread, fetch_window).await?;
             let rendered = render_entries(
                 &view.entries,
                 RenderOptions {
@@ -730,13 +730,13 @@ impl Tools {
                     include_tools: req.include_tools,
                 },
             );
-            return Ok(apply_local_read_view(&chat, &rendered, &view.info, req, mode, limit));
+            return Ok(apply_local_read_view(&thread, &rendered, &view.info, req, mode, limit));
         }
 
         let view = self
             .pacific
             .window_of(
-                &chat,
+                &thread,
                 TranscriptWindow {
                     limit,
                     offset: req.offset,
@@ -754,8 +754,8 @@ impl Tools {
         let total = view.info.total;
         let start = view.info.start;
         Ok(json!({
-            "chatId": chat.id,
-            "title": chat.title,
+            "threadId": thread.id,
+            "title": thread.title,
             "total": total,
             "returned": rendered.len(),
             "olderRemaining": start,
@@ -767,7 +767,7 @@ impl Tools {
 
     pub(super) async fn meta_harness(&self, name: &str, args: Value) -> Result<Value, String> {
         let payload = if args.is_null() { json!({}) } else { args };
-        let origin_chat = self.pacific.origin().chat_id.as_deref();
+        let origin_chat = self.pacific.origin().thread_id.as_deref();
         let with_origin_chat_id = |mut v: Value| {
             if let Some(obj) = v.as_object_mut()
                 && !obj.contains_key("chatId")
@@ -1067,9 +1067,9 @@ impl Tools {
             return raw;
         }
         self.pacific
-            .resolve_chat(trimmed)
+            .resolve_thread(trimmed)
             .await
-            .map(|chat| chat.id)
+            .map(|thread| thread.id)
             .unwrap_or(raw)
     }
 
@@ -1111,11 +1111,11 @@ impl Tools {
 
         let include_worktrees = args.include_worktrees.unwrap_or(true);
 
-        // Graceful fallback to spaces()/devices()/chats()/sessions().
-        let (spaces, devices, chats, sessions) = tokio::try_join!(
+        // Graceful fallback to spaces()/devices()/threads()/sessions().
+        let (spaces, devices, threads, sessions) = tokio::try_join!(
             self.pacific.spaces(),
             self.pacific.devices(),
-            self.pacific.chats(),
+            self.pacific.threads(),
             self.pacific.sessions(),
         )
         .map_err(|e| format!("{e:#}"))?;
@@ -1162,7 +1162,7 @@ impl Tools {
                     continue;
                 }
             }
-            let space_chats: Vec<&Chat> = chats
+            let space_threads: Vec<&Thread> = threads
                 .iter()
                 .filter(|c| c.space_id.as_deref() == Some(space.id.as_str()))
                 .collect();
@@ -1170,27 +1170,27 @@ impl Tools {
             let mut waiting = 0usize;
             let mut last_activity: Option<DateTime<Utc>> = None;
             let mut worktrees = HashSet::new();
-            for chat in &space_chats {
+            for thread in &space_threads {
                 let sess = sessions
                     .iter()
-                    .find(|s| s.chat_id == chat.id && s.device_id == chat.device_id)
-                    .or_else(|| sessions.iter().find(|s| s.chat_id == chat.id));
-                let status = pacific_proto::view::display_status(chat, sess, now);
-                if status == pacific_proto::ChatIndicator::Working {
+                    .find(|s| s.thread_id == thread.id && s.device_id == thread.device_id)
+                    .or_else(|| sessions.iter().find(|s| s.thread_id == thread.id));
+                let status = pacific_proto::view::display_status(thread, sess, now);
+                if status == pacific_proto::ThreadIndicator::Working {
                     active += 1;
                 } else if matches!(
                     status,
-                    pacific_proto::ChatIndicator::Waiting
-                        | pacific_proto::ChatIndicator::AwaitingInput
+                    pacific_proto::ThreadIndicator::Waiting
+                        | pacific_proto::ThreadIndicator::AwaitingInput
                 ) {
                     waiting += 1;
                 }
-                let at = chat.last_message_at.unwrap_or(chat.created_at);
+                let at = thread.last_message_at.unwrap_or(thread.created_at);
                 if last_activity.is_none_or(|prev| at > prev) {
                     last_activity = Some(at);
                 }
                 if include_worktrees
-                    && let Some(ref cwd) = chat.cwd
+                    && let Some(ref cwd) = thread.cwd
                     && cwd != &space.path
                 {
                     worktrees.insert(cwd.clone());
@@ -1215,7 +1215,7 @@ impl Tools {
                 "worktrees": worktree_list,
                 "activeThreadCount": active,
                 "waitingThreadCount": waiting,
-                "totalThreadCount": space_chats.len(),
+                "totalThreadCount": space_threads.len(),
                 "lastActivityAt": last_activity,
             }));
         }
@@ -1241,9 +1241,9 @@ impl Tools {
             Err(err) => return Err(format!("{err}")),
         }
 
-        // Graceful client-side DSL fallback over chats().
-        let (chats, spaces, sessions) = tokio::try_join!(
-            self.pacific.chats(),
+        // Graceful client-side DSL fallback over threads().
+        let (threads, spaces, sessions) = tokio::try_join!(
+            self.pacific.threads(),
             self.pacific.spaces(),
             self.pacific.sessions(),
         )
@@ -1253,14 +1253,14 @@ impl Tools {
         let space_map: HashMap<&str, &Space> =
             spaces.iter().map(|s| (s.id.as_str(), s)).collect();
         let mut child_counts: HashMap<&str, usize> = HashMap::new();
-        for c in &chats {
-            if let Some(ref p) = c.parent_chat_id {
+        for c in &threads {
+            if let Some(ref p) = c.parent_thread_id {
                 *child_counts.entry(p.as_str()).or_insert(0) += 1;
             }
         }
 
         let mut hits: Vec<(f64, Option<DateTime<Utc>>, Value)> = Vec::new();
-        for chat in &chats {
+        for chat in &threads {
             if chat.archived && !args.include_archived && query.archived != Some(true) {
                 continue;
             }
@@ -1276,8 +1276,8 @@ impl Tools {
             }
             let sess: Option<&Session> = sessions
                 .iter()
-                .find(|s| s.chat_id == chat.id && s.device_id == chat.device_id)
-                .or_else(|| sessions.iter().find(|s| s.chat_id == chat.id));
+                .find(|s| s.thread_id == chat.id && s.device_id == chat.device_id)
+                .or_else(|| sessions.iter().find(|s| s.thread_id == chat.id));
             let status = pacific_proto::view::display_status(chat, sess, now);
             let status_str = serde_json::to_value(status)
                 .ok()
@@ -1293,7 +1293,7 @@ impl Tools {
                 let matches_tree = root.starts_with(tree_id.as_str())
                     || chat.id.starts_with(tree_id.as_str())
                     || chat
-                        .parent_chat_id
+                        .parent_thread_id
                         .as_deref()
                         .is_some_and(|p| p.starts_with(tree_id.as_str()));
                 if !matches_tree {
@@ -1318,7 +1318,7 @@ impl Tools {
                 continue;
             }
             if let Some(depth_q) = query.depth {
-                let eff_depth = effective_depth(chat, &chats);
+                let eff_depth = effective_depth(chat, &threads);
                 if eff_depth != depth_q {
                     continue;
                 }
@@ -1386,9 +1386,9 @@ impl Tools {
                     "status": status,
                     "harness": chat.config.as_ref().map(|c| c.harness),
                     "model": chat.config.as_ref().and_then(|c| c.model.clone()),
-                    "parentChatId": chat.parent_chat_id,
+                    "parentChatId": chat.parent_thread_id,
                     "rootChatId": chat.root_chat_id,
-                    "depth": effective_depth(chat, &chats),
+                    "depth": effective_depth(chat, &threads),
                     "treePath": chat.tree_path,
                     "isolation": chat.isolation,
                     "draft": chat.draft,
@@ -1414,45 +1414,45 @@ impl Tools {
     }
 }
 
-/// Computes a chat's effective delegation depth, walking `parent_chat_id` links if
-/// `chat.depth` has not been populated by the engine/fixture yet.
-pub(super) fn effective_depth(chat: &Chat, all_chats: &[Chat]) -> u8 {
-    if chat.depth > 0 {
-        return chat.depth;
+/// Computes a thread's effective delegation depth, walking `parent_thread_id` links if
+/// `thread.depth` has not been populated by the engine/fixture yet.
+pub(super) fn effective_depth(thread: &Thread, all_threads: &[Thread]) -> u8 {
+    if thread.depth > 0 {
+        return thread.depth;
     }
     let mut depth = 0u8;
-    let mut current = chat.parent_chat_id.as_deref();
+    let mut current = thread.parent_thread_id.as_deref();
     let mut seen = HashSet::new();
-    seen.insert(chat.id.as_str());
+    seen.insert(thread.id.as_str());
     while let Some(pid) = current {
         if !seen.insert(pid) {
             break;
         }
         depth = depth.saturating_add(1);
-        let Some(parent) = all_chats.iter().find(|c| c.id == pid) else {
+        let Some(parent) = all_threads.iter().find(|c| c.id == pid) else {
             break;
         };
         if parent.depth > 0 {
             return depth.saturating_add(parent.depth);
         }
-        current = parent.parent_chat_id.as_deref();
+        current = parent.parent_thread_id.as_deref();
     }
     depth
 }
 
-/// Finds the root chat id of a tree by walking `parent_chat_id` links when `root_chat_id` is absent.
-pub(super) fn effective_root_id(chat: &Chat, all_chats: &[Chat]) -> String {
-    if let Some(ref root) = chat.root_chat_id {
+/// Finds the root thread id of a tree by walking `parent_thread_id` links when `root_chat_id` is absent.
+pub(super) fn effective_root_id(thread: &Thread, all_threads: &[Thread]) -> String {
+    if let Some(ref root) = thread.root_chat_id {
         return root.clone();
     }
-    let mut current = chat;
+    let mut current = thread;
     let mut seen = HashSet::new();
     seen.insert(current.id.as_str());
-    while let Some(pid) = current.parent_chat_id.as_deref() {
+    while let Some(pid) = current.parent_thread_id.as_deref() {
         if !seen.insert(pid) {
             break;
         }
-        let Some(parent) = all_chats.iter().find(|c| c.id == pid) else {
+        let Some(parent) = all_threads.iter().find(|c| c.id == pid) else {
             return pid.to_owned();
         };
         if let Some(ref root) = parent.root_chat_id {
@@ -1565,7 +1565,7 @@ fn parse_after(s: &str) -> Option<DateTime<Utc>> {
 }
 
 fn apply_local_read_view(
-    chat: &Chat,
+    chat: &Thread,
     rendered: &[RenderedMessage],
     info: &pacific_doc::TranscriptWindowInfo,
     req: ReadViewParams<'_>,

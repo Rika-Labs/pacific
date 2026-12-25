@@ -36,9 +36,9 @@ pub struct Notice {
 const USE_DEFAULT: Action = Action { label: "Use default interface", command: super::USE_PACIFIC_TEMPLATE };
 
 impl Notice {
-    pub fn switched(name: &str, to_default: bool, by_chat: bool, in_preview: bool) -> Self {
-        let body = if by_chat {
-            "A chat switched the template. You didn't choose it here."
+    pub fn switched(name: &str, to_default: bool, by_thread: bool, in_preview: bool) -> Self {
+        let body = if by_thread {
+            "A thread switched the template. You didn't choose it here."
         } else {
             "The template changed without you choosing it here."
         };
@@ -663,7 +663,7 @@ mod tests {
         notice(Notice::switched("Ledger", false, true, false));
         app.frames(6);
         let texts = app.texts().join("|");
-        assert!(texts.contains("Switched to Ledger") && texts.contains("A chat switched the template. You didn't choose it here."), "{texts}");
+        assert!(texts.contains("Switched to Ledger") && texts.contains("A thread switched the template. You didn't choose it here."), "{texts}");
         assert!(app.find("role:button \"Use default interface\"").is_some(), "a way back");
         let (switch, preview_card) = (bounds(&mut app, "role:status \"Switched to Ledger\""), bounds(&mut app, "#host-preview"));
         assert!(switch.y + switch.height <= preview_card.y, "over the preview's: {switch:?} {preview_card:?}");

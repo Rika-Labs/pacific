@@ -85,7 +85,7 @@ end)
 test("one that can't be read is a quiet line; its reason is never drawn in the reply", function()
 	local app = open()
 	expect(app:has('"Settings couldn\'t be shown"')).to_be(true)
-	expect(app:has('text "No such file in the chat\'s folder"')).to_be(false)
+	expect(app:has('text "No such file in the thread\'s folder"')).to_be(false)
 	expect(app:has('"Open Settings"')).to_be(false)
 end)
 

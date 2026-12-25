@@ -52,7 +52,7 @@ return {
 					wide = true,
 					title = "You're all set",
 					body = function()
-						return if projects() then "Pick a project and start a chat." else "A project is a folder on one of your devices. Add one to start a chat."
+						return if projects() then "Pick a project and start a thread." else "A project is a folder on one of your devices. Add one to start a thread."
 					end,
 					ds.Settings.Group(rows :: any),
 				},

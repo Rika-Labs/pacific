@@ -7,16 +7,16 @@ final class DelegationFlowTests: XCTestCase {
 
     func testCompanionsListDelegatedSubagentsAndAllowTheirApproval() {
         let app = XCUIApplication()
-        app.launchArguments = ["-demo", "-fast", "-route", "chat:chat-release", "-companions"]
+        app.launchArguments = ["-demo", "-fast", "-route", "thread:thread-release", "-companions"]
         app.launch()
         let list = app.collectionViews["companions"]
         XCTAssertTrue(list.waitForExistence(timeout: 10))
-        XCTAssertTrue(list.cells["companion-delegated-chat-release-audit"].waitForExistence(timeout: 10))
-        for chat in ["chat-release-notes", "chat-release-bench", "chat-release-branch"] {
-            XCTAssertTrue(delegatedRow(list, chat).exists, chat)
+        XCTAssertTrue(list.cells["companion-delegated-thread-release-audit"].waitForExistence(timeout: 10))
+        for thread in ["thread-release-notes", "thread-release-bench", "thread-release-branch"] {
+            XCTAssertTrue(delegatedRow(list, thread).exists, thread)
         }
-        XCTAssertEqual(list.cells.matching(identifier: "companion-side-chat").count, 0)
-        let audit = list.cells["companion-delegated-chat-release-audit"]
+        XCTAssertEqual(list.cells.matching(identifier: "companion-side-thread").count, 0)
+        let audit = list.cells["companion-delegated-thread-release-audit"]
         for _ in 0..<4 where !(audit.exists && audit.isHittable) { list.swipeDown(velocity: .slow) }
         XCTAssertTrue(audit.waitForExistence(timeout: 5))
 
@@ -38,7 +38,7 @@ final class DelegationFlowTests: XCTestCase {
     func testQuestionOptionAnswersIt() {
         let app = launch()
         let list = app.collectionViews["companions"]
-        let branch = delegatedRow(list, "chat-release-branch")
+        let branch = delegatedRow(list, "thread-release-branch")
         XCTAssertTrue(branch.exists)
         XCTAssertTrue(branch.staticTexts["Which branch should 0.3.21 be cut from?"].exists)
         for option in ["main", "release/0.3", "next"] {
@@ -51,10 +51,10 @@ final class DelegationFlowTests: XCTestCase {
         XCTAssertTrue(branch.exists)
     }
 
-    func testAnswerInItsChatOpensTheChild() {
+    func testAnswerInItsThreadOpensTheChild() {
         let app = launch()
         let list = app.collectionViews["companions"]
-        let branch = delegatedRow(list, "chat-release-branch")
+        let branch = delegatedRow(list, "thread-release-branch")
         XCTAssertTrue(branch.exists)
         branch.buttons["delegated-open"].tap()
         XCTAssertTrue(app.navigationBars.staticTexts["Subagent"].waitForExistence(timeout: 10))
@@ -63,14 +63,14 @@ final class DelegationFlowTests: XCTestCase {
 
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-demo", "-fast", "-route", "chat:chat-release", "-companions"]
+        app.launchArguments = ["-demo", "-fast", "-route", "thread:thread-release", "-companions"]
         app.launch()
         XCTAssertTrue(app.collectionViews["companions"].waitForExistence(timeout: 10))
         return app
     }
 
-    private func delegatedRow(_ list: XCUIElement, _ chat: String) -> XCUIElement {
-        let row = list.cells["companion-delegated-\(chat)"]
+    private func delegatedRow(_ list: XCUIElement, _ thread: String) -> XCUIElement {
+        let row = list.cells["companion-delegated-\(thread)"]
         for _ in 0..<4 where !(row.exists && row.isHittable) { list.swipeUp(velocity: .slow) }
         return row
     }

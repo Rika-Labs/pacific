@@ -130,7 +130,7 @@ local function wholes(app: any): number
 	return n
 end
 
-test("a command the chat kept the end of loads all lines automatically on open and caches them", function()
+test("a command the thread kept the end of loads all lines automatically on open and caches them", function()
 	local app = work()
 	app:set_state("test_tool_whole", "hold")
 	open_row(app, "Ran cargo test --workspace")

@@ -1,5 +1,5 @@
-local function chat(): any
-	local app = mount("chat_fixture.luau")
+local function thread(): any
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	app:command("go_s2")
 	app:frames(30)
@@ -32,7 +32,7 @@ local function chip(app: any, label: string, nth: number): string
 end
 
 test("a skill's chip shows its name alone, no `$`; a command's keeps its `/`", function()
-	local app = chat()
+	local app = thread()
 	local tree = app:tree("#transcript")
 	expect(tree).to_contain('text "frontend-design and"')
 	expect(tree).to_contain('text "frontend-design as well"')
@@ -40,9 +40,9 @@ test("a skill's chip shows its name alone, no `$`; a command's keeps its `/`", f
 	expect(tree).to_contain('text "/review last"')
 end)
 
-test("a file and a chat are chips in the prompt, and the same in the reply; a web link stays a link", function()
-	local app = chat()
-	for _, label in { "AGENTS.md", "Long chat" } do
+test("a file and a thread are chips in the prompt, and the same in the reply; a web link stays a link", function()
+	local app = thread()
+	for _, label in { "AGENTS.md", "Long thread" } do
 		expect(chip(app, label, 1)).to_be(`{label} #1: chip`)
 		expect(chip(app, label, 2)).to_be(`{label} #2: chip`)
 	end
@@ -50,7 +50,7 @@ test("a file and a chat are chips in the prompt, and the same in the reply; a we
 end)
 
 test("a reply's file chip opens the file, as its link did", function()
-	local app = chat()
+	local app = thread()
 	local calls = app:state("calls")
 	app:click('role:link "AGENTS.md"[2]')
 	app:frames(10)
@@ -58,7 +58,7 @@ test("a reply's file chip opens the file, as its link did", function()
 end)
 
 test("a find in a chip's name never cuts it: still one chip", function()
-	local app = chat()
+	local app = thread()
 	app:command("find_open")
 	app:frames(20)
 	app:type('role:textbox "Find"', "AGENTS")
@@ -70,7 +70,7 @@ test("a find in a chip's name never cuts it: still one chip", function()
 end)
 
 test("a reply's link to one of the agent's skills (its SKILL.md, wherever it's kept) is that skill's chip, by its name; one not listed stays a link", function()
-	local app = chat()
+	local app = thread()
 	expect(app:wait('~"code-review is one"', { timeout_ms = 2000 })).to_be(true)
 	expect(app:state("calls")).to_contain("invocations:claude-code:s2")
 	expect(app:has('role:link "the review skill"')).to_be(false)
@@ -78,7 +78,7 @@ test("a reply's link to one of the agent's skills (its SKILL.md, wherever it's k
 	expect(chip(app, "that skill", 1)).to_be("that skill #1: link")
 end)
 
-test("a file outside the chat's folder stays a link", function()
-	local app = chat()
+test("a file outside the thread's folder stays a link", function()
+	local app = thread()
 	expect(chip(app, "hosts", 1)).to_be("hosts #1: link")
 end)

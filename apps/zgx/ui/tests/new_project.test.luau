@@ -81,7 +81,7 @@ test("this computer comes first, then its places, then its folders, hidden ones 
 	expect(app:wait(`{LIST} >> role:option "zephyr"`, { timeout_ms = 2000 })).to_be(true)
 end)
 
-test("Add this folder makes the project on that device and lands in a new chat in it", function()
+test("Add this folder makes the project on that device and lands in a new thread in it", function()
 	local app = open()
 	app:command("shell.new_project")
 	app:frames(20)
@@ -294,7 +294,7 @@ test("Tab completes a folder's name and goes in, a path's too", function()
 	expect(calls(app)).to_contain("folders:mac:/Users/me/notes")
 end)
 
-test("with no project yet, a new chat asks for one in the composer’s place until one is added", function()
+test("with no project yet, a new thread asks for one in the composer’s place until one is added", function()
 	local app = open()
 	expect(app:has('role:textbox "Message"')).to_be(true)
 	app:command("no_projects")

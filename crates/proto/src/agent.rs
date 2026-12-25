@@ -35,7 +35,7 @@ impl std::fmt::Debug for RegistryAgent {
     }
 }
 
-/// A provider slug from a newer peer that this build has no harness for. Only chat configs read
+/// A provider slug from a newer peer that this build has no harness for. Only thread configs read
 /// from the workspace produce it; it never runs, and it is written back as-is.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct UnrecognizedHarness(&'static str);
@@ -566,9 +566,9 @@ impl RunRequest {
         }
     }
 
-    /// Fills what a sender left unset from the chat's own config: a client that could not read
-    /// the config (or its level) must not run the chat on the harness's default model or level.
-    pub fn inherit_chat_config(&mut self, harness: HarnessId, config: &crate::ChatConfig) {
+    /// Fills what a sender left unset from the thread's own config: a client that could not read
+    /// the config (or its level) must not run the thread on the harness's default model or level.
+    pub fn inherit_thread_config(&mut self, harness: HarnessId, config: &crate::ThreadConfig) {
         if config.harness != harness || self.reasoning.is_some() {
             return;
         }
@@ -705,22 +705,22 @@ impl McpServer {
     pub const TOKEN_FILE_ENV: &'static str = "PACIFIC_MCP_TOKEN_FILE";
     pub const RUN_FILE_ENV: &'static str = "PACIFIC_RUN_FILE";
 
-    pub const SIDE_CHATS_ONLY_ENV: &'static str = "PACIFIC_SIDE_CHATS_ONLY";
+    pub const SIDE_THREADS_ONLY_ENV: &'static str = "PACIFIC_SIDE_CHATS_ONLY";
 
-    pub fn side_chats_only(&self) -> bool {
+    pub fn side_threads_only(&self) -> bool {
         self.env
-            .get(Self::SIDE_CHATS_ONLY_ENV)
+            .get(Self::SIDE_THREADS_ONLY_ENV)
             .is_some_and(|value| value == "1")
     }
 
     pub const ASYNC_DELEGATION_ENV: &'static str = "PACIFIC_ASYNC_DELEGATION";
 
-    pub const CHAT_ID_ENV: &'static str = "PACIFIC_CHAT_ID";
+    pub const THREAD_ID_ENV: &'static str = "PACIFIC_CHAT_ID";
 
     pub const WAITS_ON_BACKGROUND_ENV: &'static str = "PACIFIC_WAITS_ON_BACKGROUND";
 
     pub fn waits_on_background(&self) -> bool {
-        self.env.get(Self::CHAT_ID_ENV).is_some_and(|id| !id.is_empty())
+        self.env.get(Self::THREAD_ID_ENV).is_some_and(|id| !id.is_empty())
             && self
                 .env
                 .get(Self::WAITS_ON_BACKGROUND_ENV)
@@ -733,6 +733,8 @@ impl McpServer {
 pub struct WorktreeSpec {
     pub repo_path: String,
     pub base: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space_id: Option<String>,
 }
@@ -1050,6 +1052,20 @@ pub enum AgentEvent {
         path: String,
         title: String,
     },
+    Reply {
+        id: String,
+        text: String,
+    },
+    React {
+        message_id: String,
+        emoji: String,
+        #[serde(default)]
+        remove: bool,
+    },
+    StaySilent {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
     ReasoningDelta {
         text: String,
     },
@@ -1139,7 +1155,8 @@ pub enum AgentEvent {
     #[serde(rename_all = "camelCase")]
     Handed {
         index: usize,
-        chat_id: String,
+        #[serde(rename = "chatId")]
+        thread_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
         #[serde(default)]
@@ -1164,7 +1181,7 @@ mod tests {
         .unwrap()
     }
 
-    fn astra_persistent() -> crate::ChatConfig {
+    fn astra_persistent() -> crate::ThreadConfig {
         serde_json::from_value(serde_json::json!({
             "harness": "codex",
             "model": "gpt-6.3-astra",
@@ -1176,18 +1193,18 @@ mod tests {
     }
 
     #[test]
-    fn a_send_from_a_client_that_could_not_read_the_config_runs_the_chats_model() {
+    fn a_send_from_a_client_that_could_not_read_the_config_runs_the_threads_model() {
         let mut request = run_request(None, None);
-        request.inherit_chat_config(HarnessId::Codex, &astra_persistent());
+        request.inherit_thread_config(HarnessId::Codex, &astra_persistent());
         assert_eq!(request.model.as_deref(), Some("gpt-6.3-astra"));
         assert_eq!(request.reasoning, Some(ReasoningLevel::Persistent));
         assert_eq!(request.model_options["serviceTier"], "fast");
     }
 
     #[test]
-    fn a_send_without_a_level_it_could_not_name_keeps_the_chats_level() {
+    fn a_send_without_a_level_it_could_not_name_keeps_the_threads_level() {
         let mut request = run_request(Some(HarnessId::Codex), Some("gpt-6.3-astra"));
-        request.inherit_chat_config(HarnessId::Codex, &astra_persistent());
+        request.inherit_thread_config(HarnessId::Codex, &astra_persistent());
         assert_eq!(request.reasoning, Some(ReasoningLevel::Persistent));
         assert!(
             request.model_options.is_empty(),
@@ -1198,22 +1215,22 @@ mod tests {
     #[test]
     fn an_explicit_model_level_or_provider_is_never_overridden() {
         let mut other_model = run_request(Some(HarnessId::Codex), Some("gpt-6.2-sol"));
-        other_model.inherit_chat_config(HarnessId::Codex, &astra_persistent());
+        other_model.inherit_thread_config(HarnessId::Codex, &astra_persistent());
         assert_eq!(other_model.model.as_deref(), Some("gpt-6.2-sol"));
         assert_eq!(other_model.reasoning, None);
 
         let mut leveled = run_request(Some(HarnessId::Codex), Some("gpt-6.3-astra"));
         leveled.reasoning = Some(ReasoningLevel::Low);
-        leveled.inherit_chat_config(HarnessId::Codex, &astra_persistent());
+        leveled.inherit_thread_config(HarnessId::Codex, &astra_persistent());
         assert_eq!(leveled.reasoning, Some(ReasoningLevel::Low));
 
         let mut switched = run_request(Some(HarnessId::ClaudeCode), None);
-        switched.inherit_chat_config(HarnessId::ClaudeCode, &astra_persistent());
+        switched.inherit_thread_config(HarnessId::ClaudeCode, &astra_persistent());
         assert_eq!((switched.model, switched.reasoning), (None, None));
     }
 
     #[test]
-    fn chat_config_round_trips_a_provider_and_sandbox_from_a_newer_peer() {
+    fn thread_config_round_trips_a_provider_and_sandbox_from_a_newer_peer() {
         let raw = serde_json::json!({
             "harness": "nova-code",
             "model": "nova-2",
@@ -1223,7 +1240,7 @@ mod tests {
             "access": "supervised",
             "plan": true,
         });
-        let config: crate::ChatConfig = serde_json::from_value(raw.clone()).unwrap();
+        let config: crate::ThreadConfig = serde_json::from_value(raw.clone()).unwrap();
         assert!(!config.harness.is_recognized());
         assert_eq!(config.harness.as_str(), "nova-code");
         assert_ne!(config.harness, HarnessId::ClaudeCode);
@@ -1240,10 +1257,10 @@ mod tests {
         assert_eq!(serde_json::to_value(&config).unwrap(), raw);
 
         let malformed = serde_json::json!({ "harness": "Not A Slug", "sandbox": "read-only" });
-        assert!(serde_json::from_value::<crate::ChatConfig>(malformed).is_err());
+        assert!(serde_json::from_value::<crate::ThreadConfig>(malformed).is_err());
         assert!(
             serde_json::from_value::<HarnessId>(serde_json::json!("nova-code")).is_err(),
-            "only chat configs from peers accept providers this build doesn't know"
+            "only thread configs from peers accept providers this build doesn't know"
         );
         assert_eq!(HarnessId::from_peer_slug("codex"), Some(HarnessId::Codex));
         let gemini = HarnessId::from_peer_slug("acp.gemini").and_then(HarnessId::registry);
@@ -1251,7 +1268,7 @@ mod tests {
     }
 
     #[test]
-    fn chat_config_round_trips_a_level_from_a_newer_peer() {
+    fn thread_config_round_trips_a_level_from_a_newer_peer() {
         let raw = serde_json::json!({
             "harness": "codex",
             "model": "gpt-6.3-astra",
@@ -1259,7 +1276,7 @@ mod tests {
             "modelOptions": {},
             "sandbox": "workspace-write",
         });
-        let config: crate::ChatConfig = serde_json::from_value(raw.clone()).unwrap();
+        let config: crate::ThreadConfig = serde_json::from_value(raw.clone()).unwrap();
         assert_eq!(config.reasoning, None);
         assert_eq!(config.unrecognized_reasoning.as_deref(), Some("hyperfocus"));
         assert_eq!(config.reasoning_wire().as_deref(), Some("hyperfocus"));
@@ -1414,6 +1431,7 @@ mod tests {
             worktree: Some(WorktreeSpec {
                 repo_path: "/repos/comet".into(),
                 base: "main".into(),
+                branch: None,
                 space_id: Some("space-1".into()),
             }),
             ..req

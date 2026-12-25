@@ -27,7 +27,9 @@ One scheme's colours. Each is `#rrggbb` (or `#rrggbbaa`).
 | `accent` | the accent: buttons, links, the focus ring |
 | `danger`, `warning`, `success` | the tones |
 | `syntax` | 12 code colours, in order: comment, keyword, string, number, type, function, property, variable, punctuation, tag, attribute, invalid |
-| `shell`, `card` | optional: the sidebar and title bar, and a card (the window's colour where absent) |
+| `sidebar` | optional: the sidebar. Left out, it has the window's colour, so only the tabs and what they show stand out |
+| `card` | optional: a card: a menu, a dialog, the terminal (the window's colour where absent) |
+| `shell` | optional: a deeper colour that menus, the message box and sunken wells take on (the window's colour where absent) |
 | `terminal`, `ansi` | optional: the terminal's background and its 16 colours (black, red, green, yellow, blue, magenta, cyan, white, then the bright ones) |
 
 A minimal dark palette:

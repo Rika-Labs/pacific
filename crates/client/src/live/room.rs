@@ -10,18 +10,18 @@ use tokio::sync::{Notify, broadcast};
 use tokio_util::sync::CancellationToken;
 use pacific_doc::SessionDoc;
 use pacific_proto::relay_gen::RELAY_ROOM_GEN;
-use pacific_sync::chat_client::{ChatTransport, EnqueueReplayResult, RowImportOutcome};
-use pacific_sync::chat_export::{CappedExport, OwnOpsOrder};
-use pacific_sync::chat_relay::{RelayHandle, RelayImport, RelayPolicy};
+use pacific_sync::thread_client::{ThreadTransport, EnqueueReplayResult, RowImportOutcome};
+use pacific_sync::thread_export::{CappedExport, OwnOpsOrder};
+use pacific_sync::thread_relay::{RelayHandle, RelayImport, RelayPolicy};
 use pacific_sync::{
-    ChatClient, ChatDocSink, ChatEvent, CheckpointFetcher, DocsStore, SyncError, UrlProvider,
+    ThreadClient, ThreadDocSink, ThreadEvent, CheckpointFetcher, DocsStore, SyncError, UrlProvider,
 };
 
 use super::urls::PullReader;
 use super::{Bearer, JOIN_RETRY_BASE, JOIN_RETRY_CAP, urls};
 use crate::lock;
 
-pub(crate) const CHAT2_DOC_EPOCH: u32 = 2;
+pub(crate) const THREAD2_DOC_EPOCH: u32 = 2;
 const SAVE_INTERVAL: Duration = Duration::from_secs(1);
 
 pub(crate) struct LocalDoc {
@@ -31,32 +31,32 @@ pub(crate) struct LocalDoc {
     pub journaled: i64,
 }
 
-pub(crate) fn parked_inbox(chat_id: &str) -> String {
-    format!("{chat_id}#parked")
+pub(crate) fn parked_inbox(thread_id: &str) -> String {
+    format!("{thread_id}#parked")
 }
 
-pub(crate) fn load_local(store: &DocsStore, chat_id: &str) -> LocalDoc {
+pub(crate) fn load_local(store: &DocsStore, thread_id: &str) -> LocalDoc {
     let raw = loro::LoroDoc::new();
     let mut cursor = 0;
     let mut had_content = false;
-    match store.load_snapshot_with_cursor(chat_id) {
-        Ok(Some((bytes, stored_cursor, epoch))) if epoch >= CHAT2_DOC_EPOCH => {
+    match store.load_snapshot_with_cursor(thread_id) {
+        Ok(Some((bytes, stored_cursor, epoch))) if epoch >= THREAD2_DOC_EPOCH => {
             match raw.import(&bytes) {
                 Ok(_) => {
                     had_content = true;
-                    if store.snapshot_cursor_verified(chat_id).unwrap_or(false) {
+                    if store.snapshot_cursor_verified(thread_id).unwrap_or(false) {
                         cursor = stored_cursor;
                     }
                 }
                 Err(err) => {
-                    tracing::warn!(chat = %chat_id, error = %err, "chat snapshot unreadable; starting fresh")
+                    tracing::warn!(thread = %thread_id, error = %err, "thread snapshot unreadable; starting fresh")
                 }
             }
         }
         Ok(_) => {}
-        Err(err) => tracing::warn!(chat = %chat_id, error = %err, "chat snapshot load failed"),
+        Err(err) => tracing::warn!(thread = %thread_id, error = %err, "thread snapshot load failed"),
     }
-    if let Ok(pending) = store.pending_chat_updates(chat_id) {
+    if let Ok(pending) = store.pending_thread_updates(thread_id) {
         for (_, bytes) in pending {
             if raw.import(&bytes).is_ok() {
                 had_content = true;
@@ -64,33 +64,33 @@ pub(crate) fn load_local(store: &DocsStore, chat_id: &str) -> LocalDoc {
         }
     }
     let mut journaled = 0;
-    match store.pending_chat_inbox(chat_id) {
+    match store.pending_thread_inbox(thread_id) {
         Ok((received, newest)) => {
             journaled = newest;
             for bytes in received {
                 match raw.import(&bytes) {
                     Ok(_) => had_content = true,
                     Err(err) => {
-                        tracing::warn!(chat = %chat_id, error = %err, "couldn't replay a kept relay update")
+                        tracing::warn!(thread = %thread_id, error = %err, "couldn't replay a kept relay update")
                     }
                 }
             }
         }
-        Err(err) => tracing::warn!(chat = %chat_id, error = %err, "relay journal load failed"),
+        Err(err) => tracing::warn!(thread = %thread_id, error = %err, "relay journal load failed"),
     }
-    let parked_key = parked_inbox(chat_id);
-    if let Ok((parked, newest)) = store.pending_chat_inbox(&parked_key)
+    let parked_key = parked_inbox(thread_id);
+    if let Ok((parked, newest)) = store.pending_thread_inbox(&parked_key)
         && !parked.is_empty()
     {
         let mut waiting = false;
         for bytes in &parked {
             match raw.import(bytes) {
                 Ok(status) => waiting |= status.pending.is_some(),
-                Err(err) => tracing::warn!(chat = %chat_id, error = %err, "couldn't replay a parked relay update"),
+                Err(err) => tracing::warn!(thread = %thread_id, error = %err, "couldn't replay a parked relay update"),
             }
         }
         if !waiting {
-            let _ = store.retire_chat_inbox(&parked_key, newest);
+            let _ = store.retire_thread_inbox(&parked_key, newest);
         }
     }
     LocalDoc {
@@ -104,7 +104,7 @@ pub(crate) fn load_local(store: &DocsStore, chat_id: &str) -> LocalDoc {
 pub(crate) struct Persister {
     doc: Weak<SessionDoc>,
     store: Arc<DocsStore>,
-    chat_id: String,
+    thread_id: String,
     cursor: AtomicU64,
     generation: AtomicU64,
     saved: AtomicU64,
@@ -119,13 +119,13 @@ impl Persister {
     pub(crate) fn new(
         doc: &Arc<SessionDoc>,
         store: Arc<DocsStore>,
-        chat_id: &str,
+        thread_id: &str,
         cursor: u64,
     ) -> Arc<Self> {
         Arc::new(Self {
             doc: Arc::downgrade(doc),
             store,
-            chat_id: chat_id.to_owned(),
+            thread_id: thread_id.to_owned(),
             cursor: AtomicU64::new(cursor),
             generation: AtomicU64::new(0),
             saved: AtomicU64::new(0),
@@ -205,29 +205,29 @@ impl Persister {
         let bytes = match doc.export_snapshot() {
             Ok(bytes) => bytes,
             Err(err) => {
-                tracing::warn!(chat = %self.chat_id, error = %err, "chat snapshot export failed");
+                tracing::warn!(thread = %self.thread_id, error = %err, "thread snapshot export failed");
                 return;
             }
         };
         match self.store.save_verified_snapshot_with_cursor(
-            &self.chat_id,
+            &self.thread_id,
             &bytes,
             cursor,
-            CHAT2_DOC_EPOCH,
+            THREAD2_DOC_EPOCH,
         ) {
             Ok(()) => {
                 self.saved.store(generation, Ordering::Release);
                 if journaled > self.retired.load(Ordering::Acquire) {
-                    match self.store.retire_chat_inbox(&self.chat_id, journaled) {
+                    match self.store.retire_thread_inbox(&self.thread_id, journaled) {
                         Ok(()) => self.retired.store(journaled, Ordering::Release),
                         Err(err) => {
-                            tracing::warn!(chat = %self.chat_id, error = %err, "relay journal retirement failed")
+                            tracing::warn!(thread = %self.thread_id, error = %err, "relay journal retirement failed")
                         }
                     }
                 }
             }
             Err(err) => {
-                tracing::warn!(chat = %self.chat_id, error = %err, "chat snapshot save failed")
+                tracing::warn!(thread = %self.thread_id, error = %err, "thread snapshot save failed")
             }
         }
     }
@@ -318,7 +318,7 @@ impl Drop for RetiringGuard {
 
 fn flush_pending_to_store_locked(
     store: &DocsStore,
-    chat_id: &str,
+    thread_id: &str,
     barrier: &BarrierState,
     pending: &mut Vec<ViewerPending>,
 ) -> Result<bool, ()> {
@@ -335,7 +335,7 @@ fn flush_pending_to_store_locked(
             )
         })
         .collect();
-    if store.enqueue_chat_outbox_entries(chat_id, &entries).is_err() {
+    if store.enqueue_thread_outbox_entries(thread_id, &entries).is_err() {
         return Err(());
     }
     if pending.iter().any(|entry| entry.needs_checkpoint) {
@@ -348,7 +348,7 @@ fn flush_pending_to_store_locked(
 pub(crate) struct ViewerSink {
     pub(crate) doc: Weak<SessionDoc>,
     pub(crate) store: Arc<DocsStore>,
-    pub(crate) chat_id: String,
+    pub(crate) thread_id: String,
     pub(crate) persister: Arc<Persister>,
     pub(crate) on_applied: Arc<dyn Fn() + Send + Sync>,
     pub(crate) relay: bool,
@@ -367,7 +367,7 @@ impl ViewerSink {
         if flush_allowed {
             let _ = flush_pending_to_store_locked(
                 &self.store,
-                &self.chat_id,
+                &self.thread_id,
                 &self.barrier,
                 pending_guard,
             );
@@ -379,7 +379,7 @@ impl ViewerSink {
             };
             let raw = self
                 .store
-                .pending_uploadable_chat_updates(&self.chat_id)
+                .pending_uploadable_thread_updates(&self.thread_id)
                 .map_err(|e| e.to_string())?;
             let r = lock(&self.barrier.retiring);
             if r.retired_seq != before_seq {
@@ -396,9 +396,9 @@ impl ViewerSink {
         let mut updates = Vec::new();
         let mut promoted = false;
         for (id, bytes) in pending {
-            if bytes.len() > pacific_sync::chat_client::MAX_PUSH_BYTES {
+            if bytes.len() > pacific_sync::thread_client::MAX_PUSH_BYTES {
                 self.store
-                    .reject_chat_update(&self.chat_id, &id)
+                    .reject_thread_update(&self.thread_id, &id)
                     .map_err(|e| e.to_string())?;
                 promoted = true;
                 break;
@@ -408,7 +408,7 @@ impl ViewerSink {
         let has_durable_rejected = promoted
             || self
                 .store
-                .has_rejected_chat_updates(&self.chat_id)
+                .has_rejected_thread_updates(&self.thread_id)
                 .unwrap_or(true);
         let has_in_memory_checkpoint = pending_guard.iter().any(|entry| entry.needs_checkpoint);
         self.barrier
@@ -432,12 +432,12 @@ impl ViewerSink {
             return;
         }
         loop {
-            let epoch_before = slot.client.as_ref().map(ChatClient::rejection_epoch);
+            let epoch_before = slot.client.as_ref().map(ThreadClient::rejection_epoch);
             let mut pending = lock(&self.barrier.pending);
             let client_flushed = slot
                 .client
                 .as_ref()
-                .is_none_or(ChatClient::flush_undurable);
+                .is_none_or(ThreadClient::flush_undurable);
             let (durable_updates, has_durable_rejected) =
                 match self.select_uploadable_prefix_locked(&mut pending, client_flushed) {
                     Ok(result) => result,
@@ -492,11 +492,11 @@ impl ViewerSink {
             let client_flushed = slot
                 .client
                 .as_ref()
-                .is_none_or(ChatClient::flush_undurable);
+                .is_none_or(ThreadClient::flush_undurable);
             let flushed_any = if client_flushed {
                 flush_pending_to_store_locked(
                     &self.store,
-                    &self.chat_id,
+                    &self.thread_id,
                     &self.barrier,
                     &mut pending,
                 )
@@ -518,7 +518,7 @@ impl ViewerSink {
                     idx += 1;
                 }
             }
-            if let Ok(rejected) = self.store.rejected_chat_updates(&self.chat_id) {
+            if let Ok(rejected) = self.store.rejected_thread_updates(&self.thread_id) {
                 for (batch_id, bytes) in rejected {
                     let covered = loro::LoroDoc::decode_import_blob_meta(&bytes, true)
                         .ok()
@@ -526,7 +526,7 @@ impl ViewerSink {
                     if covered
                         && self
                             .store
-                            .acknowledge_chat_update(&self.chat_id, &batch_id)
+                            .acknowledge_thread_update(&self.thread_id, &batch_id)
                             .is_ok()
                     {
                         retired = true;
@@ -573,7 +573,7 @@ impl ViewerSink {
         }
     }
 
-    fn can_viewer_checkpoint_locked(&self, client: &ChatClient) -> bool {
+    fn can_viewer_checkpoint_locked(&self, client: &ThreadClient) -> bool {
         if !self.barrier.blocked.load(Ordering::Acquire) {
             return false;
         }
@@ -601,7 +601,7 @@ impl ViewerSink {
         has_in_memory_obligation
             || self
                 .store
-                .has_rejected_chat_updates(&self.chat_id)
+                .has_rejected_thread_updates(&self.thread_id)
                 .unwrap_or(false)
     }
 
@@ -664,7 +664,7 @@ impl ViewerSink {
         shortcut: Option<&(RelayHandle, Arc<AtomicBool>)>,
     ) {
         self.wake_checkpoint_if_parked_for_size();
-        if bytes.len() > pacific_sync::chat_client::MAX_PUSH_BYTES {
+        if bytes.len() > pacific_sync::thread_client::MAX_PUSH_BYTES {
             self.handle_oversized_update(batch_id, bytes, shortcut);
         } else {
             self.handle_local_batches(vec![(batch_id, bytes.to_vec())], shortcut);
@@ -686,11 +686,11 @@ impl ViewerSink {
                 && slot
                     .client
                     .as_ref()
-                    .is_none_or(ChatClient::flush_undurable);
+                    .is_none_or(ThreadClient::flush_undurable);
             let flush_result = if client_flushed {
                 flush_pending_to_store_locked(
                     &self.store,
-                    &self.chat_id,
+                    &self.thread_id,
                     &self.barrier,
                     &mut pending,
                 )
@@ -702,10 +702,10 @@ impl ViewerSink {
                     flushed_any = flushed;
                     if let Err(err) = self
                         .store
-                        .enqueue_rejected_chat_update(&self.chat_id, &batch_id, bytes)
+                        .enqueue_rejected_thread_update(&self.thread_id, &batch_id, bytes)
                     {
                         tracing::warn!(
-                            chat = %self.chat_id,
+                            thread = %self.thread_id,
                             error = %err,
                             "outbox rejection write failed; retaining checkpoint obligation"
                         );
@@ -718,7 +718,7 @@ impl ViewerSink {
                 }
                 Err(()) => {
                     tracing::warn!(
-                        chat = %self.chat_id,
+                        thread = %self.thread_id,
                         "outbox rejection write deferred behind pending retry queue"
                     );
                     pending.push(ViewerPending {
@@ -770,11 +770,11 @@ impl ViewerSink {
                     && slot
                         .client
                         .as_ref()
-                        .is_none_or(ChatClient::flush_undurable);
+                        .is_none_or(ThreadClient::flush_undurable);
                 let flush_result = if client_flushed {
                     flush_pending_to_store_locked(
                         &self.store,
-                        &self.chat_id,
+                        &self.thread_id,
                         &self.barrier,
                         &mut pending,
                     )
@@ -783,10 +783,10 @@ impl ViewerSink {
                 };
                 if let Ok(flushed) = flush_result {
                     flushed_any |= flushed;
-                    match self.store.enqueue_chat_updates(&self.chat_id, &batches) {
+                    match self.store.enqueue_thread_updates(&self.thread_id, &batches) {
                         Ok(()) => persisted = true,
                         Err(err) => {
-                            tracing::warn!(chat = %self.chat_id, error = %err, "outbox enqueue failed");
+                            tracing::warn!(thread = %self.thread_id, error = %err, "outbox enqueue failed");
                         }
                     }
                 }
@@ -910,7 +910,7 @@ impl ViewerSink {
         };
         let undurable = client
             .as_ref()
-            .map(ChatClient::take_undurable_on_teardown)
+            .map(ThreadClient::take_undurable_on_teardown)
             .unwrap_or_default();
         let _slot = lock(&self.slot);
         let mut pending = lock(&self.barrier.pending);
@@ -931,7 +931,7 @@ impl ViewerSink {
         }
         let _ = flush_pending_to_store_locked(
             &self.store,
-            &self.chat_id,
+            &self.thread_id,
             &self.barrier,
             &mut pending,
         );
@@ -950,7 +950,7 @@ impl ViewerSink {
                 RowImportOutcome::Applied
             }
             Err(err) => {
-                tracing::warn!(chat = %self.chat_id, error = %err, "chat row import failed; skipping");
+                tracing::warn!(thread = %self.thread_id, error = %err, "thread row import failed; skipping");
                 self.persister.applied(cursor, urgent);
                 RowImportOutcome::Applied
             }
@@ -958,10 +958,10 @@ impl ViewerSink {
     }
 }
 
-impl ChatDocSink for ViewerSink {
+impl ThreadDocSink for ViewerSink {
     fn cursor_is_verified(&self) -> bool {
         self.store
-            .snapshot_cursor_verified(&self.chat_id)
+            .snapshot_cursor_verified(&self.thread_id)
             .unwrap_or(false)
     }
 
@@ -975,7 +975,7 @@ impl ChatDocSink for ViewerSink {
 
     fn persist_update(&self, batch_id: &str, bytes: &[u8]) -> Result<(), String> {
         self.store
-            .enqueue_chat_update(&self.chat_id, batch_id, bytes)
+            .enqueue_thread_update(&self.thread_id, batch_id, bytes)
             .map_err(|e| e.to_string())
     }
 
@@ -986,7 +986,7 @@ impl ChatDocSink for ViewerSink {
     fn acknowledge_update(&self, batch_id: &str) -> Result<(), String> {
         let persister = self.persister.clone();
         let store = self.store.clone();
-        let chat_id = self.chat_id.clone();
+        let thread_id = self.thread_id.clone();
         let batch_id = batch_id.to_owned();
         let barrier = self.barrier.clone();
         {
@@ -999,8 +999,8 @@ impl ChatDocSink for ViewerSink {
                 batch_id: batch_id.clone(),
             };
             persister.flush();
-            if let Err(err) = store.acknowledge_chat_update(&chat_id, &batch_id) {
-                tracing::warn!(chat = %chat_id, error = %err, "outbox retirement failed");
+            if let Err(err) = store.acknowledge_thread_update(&thread_id, &batch_id) {
+                tracing::warn!(thread = %thread_id, error = %err, "outbox retirement failed");
             }
         });
         Ok(())
@@ -1010,7 +1010,7 @@ impl ChatDocSink for ViewerSink {
         {
             let _pending = lock(&self.barrier.pending);
             self.store
-                .reject_chat_update(&self.chat_id, batch_id)
+                .reject_thread_update(&self.thread_id, batch_id)
                 .map_err(|e| e.to_string())?;
             self.barrier.blocked.store(true, Ordering::Release);
         }
@@ -1128,19 +1128,19 @@ impl ChatDocSink for ViewerSink {
         let status = match doc.import(bytes) {
             Ok(status) => status,
             Err(err) => {
-                tracing::warn!(chat = %self.chat_id, error = %err, "relay import failed");
+                tracing::warn!(thread = %self.thread_id, error = %err, "relay import failed");
                 return RelayImport::Unreadable;
             }
         };
         if status.pending.is_some() {
-            if let Err(err) = self.store.journal_chat_inbox(&parked_inbox(&self.chat_id), bytes) {
-                tracing::warn!(chat = %self.chat_id, error = %err, "parked relay journal write failed")
+            if let Err(err) = self.store.journal_thread_inbox(&parked_inbox(&self.thread_id), bytes) {
+                tracing::warn!(thread = %self.thread_id, error = %err, "parked relay journal write failed")
             }
         } else if doc.doc().oplog_vv() != before {
-            match self.store.journal_chat_inbox(&self.chat_id, bytes) {
+            match self.store.journal_thread_inbox(&self.thread_id, bytes) {
                 Ok(ordinal) => self.persister.note_journaled(ordinal),
                 Err(err) => {
-                    tracing::warn!(chat = %self.chat_id, error = %err, "relay journal write failed")
+                    tracing::warn!(thread = %self.thread_id, error = %err, "relay journal write failed")
                 }
             }
         }
@@ -1165,38 +1165,38 @@ impl ChatDocSink for ViewerSink {
     }
 }
 
-pub(crate) struct ChatUrl {
+pub(crate) struct ThreadUrl {
     pub(crate) bearer: Bearer,
     pub(crate) edge: String,
-    pub(crate) chat_id: String,
+    pub(crate) thread_id: String,
     pub(crate) device_id: String,
     pub(crate) host: Arc<Mutex<String>>,
 }
 
-impl UrlProvider for ChatUrl {
+impl UrlProvider for ThreadUrl {
     fn url(&self) -> BoxFuture<'static, Result<String, SyncError>> {
         let bearer = self.bearer.clone();
         let host = lock(&self.host).clone();
-        let (edge, chat, device) = (
+        let (edge, thread, device) = (
             self.edge.clone(),
-            self.chat_id.clone(),
+            self.thread_id.clone(),
             self.device_id.clone(),
         );
         Box::pin(async move {
             let token = bearer.get().await?;
             Ok(format!(
                 "{}&hostDevice={}",
-                urls::chat_ws(&edge, &chat, &token, &device),
+                urls::thread_ws(&edge, &thread, &token, &device),
                 urls::encode(&host)
             ))
         })
     }
 }
 
-pub(crate) struct ChatHttp {
+pub(crate) struct ThreadHttp {
     pub(crate) bearer: Bearer,
     pub(crate) edge: String,
-    pub(crate) chat_id: String,
+    pub(crate) thread_id: String,
     pub(crate) device_id: String,
     pub(crate) host: Arc<Mutex<String>>,
     pub(crate) relay: bool,
@@ -1285,10 +1285,10 @@ where
     )))
 }
 
-impl CheckpointFetcher for ChatHttp {
+impl CheckpointFetcher for ThreadHttp {
     fn fetch(&self) -> BoxFuture<'static, Result<Vec<u8>, SyncError>> {
         let bearer = self.bearer.clone();
-        let url = urls::chat_checkpoint(&self.edge, &self.chat_id);
+        let url = urls::thread_checkpoint(&self.edge, &self.thread_id);
         Box::pin(async move {
             fetch_checkpoint_with_resume(&url, move || {
                 let bearer = bearer.clone();
@@ -1299,10 +1299,10 @@ impl CheckpointFetcher for ChatHttp {
     }
 }
 
-impl ChatHttp {
+impl ThreadHttp {
     fn pull(&self, after: u64, reader: PullReader) -> BoxFuture<'static, Result<Vec<u8>, SyncError>> {
         let bearer = self.bearer.clone();
-        let url = urls::chat_rows(&self.edge, &self.chat_id, after, &self.device_id, reader);
+        let url = urls::thread_rows(&self.edge, &self.thread_id, after, &self.device_id, reader);
         Box::pin(async move {
             let _permit = pacific_sync::budget::shared()
                 .http(pacific_sync::budget::Priority::Interactive)
@@ -1317,7 +1317,7 @@ impl ChatHttp {
                 .map_err(http_err)?;
             if !response.status().is_success() {
                 return Err(pacific_sync::http_status_error(
-                    "chat pull",
+                    "thread pull",
                     response.status(),
                     response.headers(),
                 ));
@@ -1345,7 +1345,7 @@ where
         .map_err(http_err)?;
     if !response.status().is_success() {
         return Err(pacific_sync::http_status_error(
-            "chat push",
+            "thread push",
             response.status(),
             response.headers(),
         ));
@@ -1353,7 +1353,7 @@ where
     response.text().await.map_err(http_err)
 }
 
-impl ChatTransport for ChatHttp {
+impl ThreadTransport for ThreadHttp {
     fn fetch_rows(&self, after: u64) -> BoxFuture<'static, Result<Vec<u8>, SyncError>> {
         let reader = if self.relay { PullReader::Relay } else { PullReader::Stored };
         self.pull(after, reader)
@@ -1372,7 +1372,7 @@ impl ChatTransport for ChatHttp {
         let bearer = self.bearer.clone();
         let url = format!(
             "{}&hostDevice={}",
-            urls::chat_push(&self.edge, &self.chat_id, &batch_id, &self.device_id),
+            urls::thread_push(&self.edge, &self.thread_id, &batch_id, &self.device_id),
             urls::encode(&lock(&self.host))
         );
         Box::pin(
@@ -1488,7 +1488,7 @@ where
     }
 }
 
-impl CheckpointPoster for ChatHttp {
+impl CheckpointPoster for ThreadHttp {
     fn post_checkpoint(
         &self,
         seq_covered: u64,
@@ -1496,9 +1496,9 @@ impl CheckpointPoster for ChatHttp {
         snapshot: Vec<u8>,
     ) -> BoxFuture<'static, Result<(), ViewerCheckpointError>> {
         let bearer = self.bearer.clone();
-        let checkpoint_url = urls::chat_checkpoint(&self.edge, &self.chat_id);
-        let part_url = urls::chat_checkpoint_upload_part(&self.edge, &self.chat_id);
-        let commit_url = urls::chat_checkpoint_upload_commit(&self.edge, &self.chat_id);
+        let checkpoint_url = urls::thread_checkpoint(&self.edge, &self.thread_id);
+        let part_url = urls::thread_checkpoint_upload_part(&self.edge, &self.thread_id);
+        let commit_url = urls::thread_checkpoint_upload_commit(&self.edge, &self.thread_id);
         let device = urls::encode(&self.device_id);
         Box::pin(async move {
             post_checkpoint_http(
@@ -1548,7 +1548,7 @@ impl RoomRelay {
 }
 
 pub(crate) struct Room {
-    pub(crate) chat_id: String,
+    pub(crate) thread_id: String,
     slot: Arc<Mutex<Slot>>,
     sink: Arc<ViewerSink>,
     pub(crate) status: Arc<RoomStatus>,
@@ -1569,7 +1569,7 @@ struct RoomRelay {
 
 #[derive(Default)]
 struct Slot {
-    client: Option<ChatClient>,
+    client: Option<ThreadClient>,
     has_unsent_durable: bool,
     tearing_down: bool,
 }
@@ -1591,11 +1591,11 @@ pub(crate) struct RoomDeps {
 impl Room {
     pub(crate) fn start(
         doc: &Arc<SessionDoc>,
-        chat_id: &str,
+        thread_id: &str,
         cursor: u64,
         deps: RoomDeps,
     ) -> Arc<Self> {
-        let persister = Persister::new(doc, deps.store.clone(), chat_id, cursor);
+        let persister = Persister::new(doc, deps.store.clone(), thread_id, cursor);
         let cancel = deps.cancel.child_token();
         persister.start(cancel.clone());
         if deps.journaled > 0 {
@@ -1605,7 +1605,7 @@ impl Room {
         let slot = Arc::new(Mutex::new(Slot::default()));
         let barrier = Arc::new(BarrierState::new(
             deps.store
-                .has_rejected_chat_updates(chat_id)
+                .has_rejected_thread_updates(thread_id)
                 .unwrap_or(false),
         ));
         let relayed = Arc::new(AtomicBool::new(
@@ -1614,7 +1614,7 @@ impl Room {
         let sink = Arc::new(ViewerSink {
             doc: Arc::downgrade(doc),
             store: deps.store.clone(),
-            chat_id: chat_id.to_owned(),
+            thread_id: thread_id.to_owned(),
             persister: persister.clone(),
             on_applied: deps.on_applied.clone(),
             relay: deps.relay_layer,
@@ -1655,7 +1655,7 @@ impl Room {
             .subscribe_local_update(Box::new(move |bytes: &Vec<u8>| {
                 let exported = match publish_doc.upgrade() {
                     Some(doc) => lock(&own_order).order(doc.doc(), bytes),
-                    None if bytes.len() > pacific_sync::chat_client::MAX_PUSH_BYTES => {
+                    None if bytes.len() > pacific_sync::thread_client::MAX_PUSH_BYTES => {
                         CappedExport::NeedsCheckpoint {
                             blob: bytes.clone(),
                         }
@@ -1667,7 +1667,7 @@ impl Room {
             }));
 
         let room = Arc::new(Self {
-            chat_id: chat_id.to_owned(),
+            thread_id: thread_id.to_owned(),
             slot,
             sink: sink.clone(),
             status: Arc::new(RoomStatus::default()),
@@ -1701,17 +1701,17 @@ impl Room {
 
 
     fn spawn_join(self: &Arc<Self>, sink: Arc<ViewerSink>, host: Arc<Mutex<String>>, deps: RoomDeps) {
-        let url: Arc<dyn UrlProvider> = Arc::new(ChatUrl {
+        let url: Arc<dyn UrlProvider> = Arc::new(ThreadUrl {
             bearer: deps.bearer.clone(),
             edge: deps.edge.clone(),
-            chat_id: self.chat_id.clone(),
+            thread_id: self.thread_id.clone(),
             device_id: deps.device_id.clone(),
             host: host.clone(),
         });
-        let http = Arc::new(ChatHttp {
+        let http = Arc::new(ThreadHttp {
             bearer: deps.bearer.clone(),
             edge: deps.edge.clone(),
-            chat_id: self.chat_id.clone(),
+            thread_id: self.thread_id.clone(),
             device_id: deps.device_id.clone(),
             host,
             relay: deps.relay_layer,
@@ -1734,7 +1734,7 @@ impl Room {
                 let cursor = room.persister.cursor();
                 let status = room.status.clone();
                 drop(room);
-                let attempt = ChatClient::connect_via_relay(
+                let attempt = ThreadClient::connect_via_relay(
                     url.clone(),
                     sink.clone(),
                     http.clone(),
@@ -1810,7 +1810,7 @@ impl Room {
 
     pub(crate) fn answered(&self) -> bool {
         self.status.caught_up.load(Ordering::Acquire)
-            || lock(&self.slot).client.as_ref().is_some_and(ChatClient::caught_up)
+            || lock(&self.slot).client.as_ref().is_some_and(ThreadClient::caught_up)
     }
 
     pub(crate) fn connected(&self) -> bool {
@@ -1847,7 +1847,7 @@ async fn run_room_event_loop(
     sink: Arc<ViewerSink>,
     status: Arc<RoomStatus>,
     cancel: CancellationToken,
-    mut events: broadcast::Receiver<ChatEvent>,
+    mut events: broadcast::Receiver<ThreadEvent>,
     poster: Arc<dyn CheckpointPoster>,
     on_applied: Arc<dyn Fn() + Send + Sync>,
     on_status: Arc<dyn Fn() + Send + Sync>,
@@ -2004,7 +2004,7 @@ async fn run_room_event_loop(
             }
             event = events.recv() => {
                 match event {
-                    Ok(ChatEvent::Connected) => {
+                    Ok(ThreadEvent::Connected) => {
                         status.connected.store(true, Ordering::Release);
                         *lock(&status.last_failure) = None;
                         drain_pending(&sink, &mut pending_retry_at, &mut pending_backoff, false);
@@ -2017,7 +2017,7 @@ async fn run_room_event_loop(
                         );
                         on_status();
                     }
-                    Ok(ChatEvent::CaughtUp { .. }) => {
+                    Ok(ThreadEvent::CaughtUp { .. }) => {
                         status.connected.store(true, Ordering::Release);
                         status.caught_up.store(true, Ordering::Release);
                         drain_pending(&sink, &mut pending_retry_at, &mut pending_backoff, false);
@@ -2031,15 +2031,15 @@ async fn run_room_event_loop(
                         on_applied();
                         on_status();
                     }
-                    Ok(ChatEvent::Disconnected) => {
+                    Ok(ThreadEvent::Disconnected) => {
                         status.connected.store(false, Ordering::Release);
                         on_status();
                     }
-                    Ok(ChatEvent::Applied) => {
+                    Ok(ThreadEvent::Applied) => {
                         drain_pending(&sink, &mut pending_retry_at, &mut pending_backoff, false);
                         on_applied();
                     }
-                    Ok(ChatEvent::PushRejected) => {
+                    Ok(ThreadEvent::PushRejected) => {
                         start_checkpoint(
                             &sink,
                             &poster,
@@ -2076,19 +2076,19 @@ async fn run_room_event_loop(
 mod tests {
     use super::*;
 
-    fn sink(store: Arc<DocsStore>, doc: &Arc<SessionDoc>, chat: &str) -> ViewerSink {
+    fn sink(store: Arc<DocsStore>, doc: &Arc<SessionDoc>, thread: &str) -> ViewerSink {
         ViewerSink {
             doc: Arc::downgrade(doc),
             store: store.clone(),
-            chat_id: chat.into(),
-            persister: Persister::new(doc, store.clone(), chat, 0),
+            thread_id: thread.into(),
+            persister: Persister::new(doc, store.clone(), thread, 0),
             on_applied: Arc::new(|| {}),
             relay: true,
             relayed: Arc::new(AtomicBool::new(true)),
             defer_checkpoint: Arc::new(AtomicBool::new(false)),
             slot: Arc::new(Mutex::new(Slot::default())),
             barrier: Arc::new(BarrierState::new(
-                store.has_rejected_chat_updates(chat).unwrap_or(false),
+                store.has_rejected_thread_updates(thread).unwrap_or(false),
             )),
         }
     }
@@ -2110,15 +2110,15 @@ mod tests {
         let (_, first) = update("first");
         assert_eq!(sink.relay_import(&first, false), RelayImport::Applied);
         assert_eq!(sink.relay_import(&first, false), RelayImport::Applied, "idempotent");
-        assert_eq!(store.pending_chat_inbox("chat").unwrap().0.len(), 1, "one row, however often it comes");
+        assert_eq!(store.pending_thread_inbox("chat").unwrap().0.len(), 1, "one row, however often it comes");
         assert!(sink.relay_durable());
 
         sink.persister.flush();
-        assert!(store.pending_chat_inbox("chat").unwrap().0.is_empty(), "the save holds it");
+        assert!(store.pending_thread_inbox("chat").unwrap().0.is_empty(), "the save holds it");
 
         let (_, second) = update("second");
         assert_eq!(sink.relay_import(&second, false), RelayImport::Applied);
-        assert_eq!(store.pending_chat_inbox("chat").unwrap().0.len(), 1);
+        assert_eq!(store.pending_thread_inbox("chat").unwrap().0.len(), 1);
         let local = load_local(&store, "chat");
         assert!(local.had_content);
         assert!(local.journaled > 0, "the load knows what it replayed");
@@ -2138,17 +2138,17 @@ mod tests {
         remote.commit();
         let later = remote.export(loro::ExportMode::updates(&at)).unwrap();
         assert_eq!(sink.relay_import(&later, false), RelayImport::Parked);
-        assert!(store.pending_chat_inbox("chat").unwrap().0.is_empty());
-        assert_eq!(store.pending_chat_inbox(&parked_inbox("chat")).unwrap().0, vec![later.clone()]);
+        assert!(store.pending_thread_inbox("chat").unwrap().0.is_empty());
+        assert_eq!(store.pending_thread_inbox(&parked_inbox("chat")).unwrap().0, vec![later.clone()]);
         let reloaded = load_local(&store, "chat");
         assert_eq!(reloaded.doc.doc().get_text("t").to_string(), "");
-        assert_eq!(store.pending_chat_inbox(&parked_inbox("chat")).unwrap().0.len(), 1, "still waiting");
+        assert_eq!(store.pending_thread_inbox(&parked_inbox("chat")).unwrap().0.len(), 1, "still waiting");
         assert_eq!(sink.relay_import(&first, false), RelayImport::Applied);
-        assert_eq!(store.pending_chat_inbox("chat").unwrap().0.len(), 1);
+        assert_eq!(store.pending_thread_inbox("chat").unwrap().0.len(), 1);
         assert_eq!(doc.doc().get_text("t").to_string(), "second first");
         let complete = load_local(&store, "chat");
         assert_eq!(complete.doc.doc().get_text("t").to_string(), "second first");
-        assert!(store.pending_chat_inbox(&parked_inbox("chat")).unwrap().0.is_empty());
+        assert!(store.pending_thread_inbox(&parked_inbox("chat")).unwrap().0.is_empty());
     }
 
     #[test]
@@ -2168,7 +2168,7 @@ mod tests {
         let store = Arc::new(DocsStore::open(dir.path()).unwrap());
         let doc = Arc::new(SessionDoc::from_doc(loro::LoroDoc::new()));
         let sink = sink(store.clone(), &doc, "chat");
-        store.enqueue_chat_update("chat", "sent", &[1]).unwrap();
+        store.enqueue_thread_update("chat", "sent", &[1]).unwrap();
         let caller = std::thread::current().id();
         let hooked_here = Arc::new(AtomicBool::new(false));
         let flag = hooked_here.clone();
@@ -2183,7 +2183,7 @@ mod tests {
         sink.acknowledge_update("sent").unwrap();
         assert!(!hooked_here.load(Ordering::SeqCst), "exported under the caller's lock");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !store.pending_chat_updates("chat").unwrap().is_empty() {
+        while !store.pending_thread_updates("chat").unwrap().is_empty() {
             assert!(std::time::Instant::now() < deadline, "the outbox row was never retired");
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
@@ -2198,9 +2198,9 @@ mod tests {
         let (_, first) = update("first");
         sink.relay_import(&first, false);
         let (_, second) = update("second");
-        let row = store.journal_chat_inbox("chat", &second).unwrap();
+        let row = store.journal_thread_inbox("chat", &second).unwrap();
         sink.persister.flush();
-        let kept = store.pending_chat_inbox("chat").unwrap();
+        let kept = store.pending_thread_inbox("chat").unwrap();
         assert_eq!(kept.0.len(), 1, "the later row stays");
         assert_eq!(kept.1, row);
         let text = load_local(&store, "chat").doc.doc().get_text("t").to_string();
@@ -2272,10 +2272,10 @@ mod tests {
         let (doc_a, bytes_a) = update("first");
         let (_, bytes_b) = update("second");
         store
-            .enqueue_chat_update("viewer-barrier", "batch-a", &bytes_a)
+            .enqueue_thread_update("viewer-barrier", "batch-a", &bytes_a)
             .unwrap();
         store
-            .enqueue_chat_update("viewer-barrier", "batch-b", &bytes_b)
+            .enqueue_thread_update("viewer-barrier", "batch-b", &bytes_b)
             .unwrap();
 
         sink.reject_update("batch-a").unwrap();
@@ -2291,7 +2291,7 @@ mod tests {
         assert!(!sink.barrier.blocked.load(Ordering::Acquire));
         assert!(
             store
-                .rejected_chat_updates("viewer-barrier")
+                .rejected_thread_updates("viewer-barrier")
                 .unwrap()
                 .is_empty()
         );
@@ -2316,7 +2316,7 @@ mod tests {
             .unwrap();
 
         let oversized_doc = loro::LoroDoc::new();
-        let mut big = String::with_capacity(pacific_sync::chat_client::MAX_PUSH_BYTES + 200_000);
+        let mut big = String::with_capacity(pacific_sync::thread_client::MAX_PUSH_BYTES + 200_000);
         for i in 0..70_000u32 {
             use std::fmt::Write;
             let _ = write!(&mut big, "{i:08x}-{}", i.wrapping_mul(2654435761));
@@ -2326,13 +2326,13 @@ mod tests {
         let oversized_bytes = oversized_doc
             .export(loro::ExportMode::all_updates())
             .unwrap();
-        assert!(oversized_bytes.len() > pacific_sync::chat_client::MAX_PUSH_BYTES);
+        assert!(oversized_bytes.len() > pacific_sync::thread_client::MAX_PUSH_BYTES);
 
         sink.handle_local_update("oversized-o".into(), &oversized_bytes, None);
         assert!(sink.barrier.blocked.load(Ordering::Acquire));
         assert!(
             store
-                .rejected_chat_updates("viewer-oversized")
+                .rejected_thread_updates("viewer-oversized")
                 .unwrap()
                 .is_empty(),
             "failed insert must not have persisted yet"
@@ -2353,7 +2353,7 @@ mod tests {
 
         assert!(lock(&sink.barrier.pending).is_empty());
         assert!(sink.barrier.blocked.load(Ordering::Acquire));
-        let rejected = store.rejected_chat_updates("viewer-oversized").unwrap();
+        let rejected = store.rejected_thread_updates("viewer-oversized").unwrap();
         assert_eq!(rejected.len(), 1);
         assert_eq!(rejected[0].0, "oversized-o");
         assert!(
@@ -2367,7 +2367,7 @@ mod tests {
         assert!(!sink.barrier.blocked.load(Ordering::Acquire));
         assert!(
             store
-                .rejected_chat_updates("viewer-oversized")
+                .rejected_thread_updates("viewer-oversized")
                 .unwrap()
                 .is_empty()
         );
@@ -2392,7 +2392,7 @@ mod tests {
             .unwrap();
 
         let oversized_doc = loro::LoroDoc::new();
-        let mut big = String::with_capacity(pacific_sync::chat_client::MAX_PUSH_BYTES + 200_000);
+        let mut big = String::with_capacity(pacific_sync::thread_client::MAX_PUSH_BYTES + 200_000);
         for i in 0..70_000u32 {
             use std::fmt::Write;
             let _ = write!(&mut big, "{i:08x}-{}", i.wrapping_mul(2654435761));
@@ -2402,7 +2402,7 @@ mod tests {
         let oversized_bytes = oversized_doc
             .export(loro::ExportMode::all_updates())
             .unwrap();
-        assert!(oversized_bytes.len() > pacific_sync::chat_client::MAX_PUSH_BYTES);
+        assert!(oversized_bytes.len() > pacific_sync::thread_client::MAX_PUSH_BYTES);
 
         let (_, small_bytes) = update("still-failing");
         sink.handle_local_update("oversized-o".into(), &oversized_bytes, None);
@@ -2433,10 +2433,10 @@ mod tests {
         let (_, bytes_c) = update("fourth-later");
 
         store
-            .enqueue_chat_update("viewer-undurable", "batch-a", &bytes_a)
+            .enqueue_thread_update("viewer-undurable", "batch-a", &bytes_a)
             .unwrap();
         store
-            .enqueue_chat_update("viewer-undurable", "batch-b", &bytes_b)
+            .enqueue_thread_update("viewer-undurable", "batch-b", &bytes_b)
             .unwrap();
 
         sink.reject_update("batch-a").unwrap();
@@ -2471,10 +2471,10 @@ mod tests {
         }
     }
 
-    async fn spawn_mock_chat_ws() -> (String, tokio::task::JoinHandle<Vec<String>>) {
+    async fn spawn_mock_thread_ws() -> (String, tokio::task::JoinHandle<Vec<String>>) {
         use futures::{SinkExt, StreamExt};
         use tokio_tungstenite::tungstenite::Message as WsMessage;
-        use pacific_sync::chat_frames::{decode, encode, frame_type};
+        use pacific_sync::thread_frames::{decode, encode, frame_type};
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -2540,7 +2540,7 @@ mod tests {
 
     fn oversized_update() -> (loro::LoroDoc, Vec<u8>) {
         let doc = loro::LoroDoc::new();
-        let mut big = String::with_capacity(pacific_sync::chat_client::MAX_PUSH_BYTES + 200_000);
+        let mut big = String::with_capacity(pacific_sync::thread_client::MAX_PUSH_BYTES + 200_000);
         for i in 0..70_000u32 {
             use std::fmt::Write;
             let _ = write!(&mut big, "{i:08x}-{}", i.wrapping_mul(2654435761));
@@ -2548,7 +2548,7 @@ mod tests {
         doc.get_text("t").insert(0, &big).unwrap();
         doc.commit();
         let bytes = doc.export(loro::ExportMode::all_updates()).unwrap();
-        assert!(bytes.len() > pacific_sync::chat_client::MAX_PUSH_BYTES);
+        assert!(bytes.len() > pacific_sync::thread_client::MAX_PUSH_BYTES);
         (doc, bytes)
     }
 
@@ -2559,8 +2559,8 @@ mod tests {
         let doc = Arc::new(SessionDoc::from_doc(loro::LoroDoc::new()));
         let sink = Arc::new(sink(store.clone(), &doc, "viewer-teardown"));
 
-        let (ws_url, server) = spawn_mock_chat_ws().await;
-        let client = ChatClient::connect(
+        let (ws_url, server) = spawn_mock_thread_ws().await;
+        let client = ThreadClient::connect(
             &ws_url,
             sink.clone(),
             Arc::new(EmptyFetcher),
@@ -2591,7 +2591,7 @@ mod tests {
         assert!(lock(&sink.slot).client.is_none());
         assert!(
             store
-                .pending_chat_updates("viewer-teardown")
+                .pending_thread_updates("viewer-teardown")
                 .unwrap()
                 .is_empty(),
             "failed teardown flush must not persist suffix without undurable prefix"
@@ -2613,12 +2613,12 @@ mod tests {
         assert!(lock(&sink.barrier.pending).is_empty());
         assert_eq!(
             store
-                .pending_uploadable_chat_updates("viewer-teardown")
+                .pending_uploadable_thread_updates("viewer-teardown")
                 .unwrap(),
             vec![("batch-a".to_string(), bytes_a)]
         );
         assert_eq!(
-            store.rejected_chat_updates("viewer-teardown").unwrap(),
+            store.rejected_thread_updates("viewer-teardown").unwrap(),
             vec![("oversized-b".to_string(), oversized_b)]
         );
         let _ = server.await;
@@ -2631,8 +2631,8 @@ mod tests {
         let doc = Arc::new(SessionDoc::from_doc(loro::LoroDoc::new()));
         let sink = Arc::new(sink(store.clone(), &doc, "viewer-pending-flag"));
 
-        let (ws_url, server) = spawn_mock_chat_ws().await;
-        let client = ChatClient::connect(
+        let (ws_url, server) = spawn_mock_thread_ws().await;
+        let client = ThreadClient::connect(
             &ws_url,
             sink.clone(),
             Arc::new(EmptyFetcher),
@@ -2688,7 +2688,7 @@ mod tests {
     async fn viewer_teardown_waits_for_rejection_handoff_before_flushing_outbox() {
         use futures::{SinkExt, StreamExt};
         use tokio_tungstenite::tungstenite::Message as WsMessage;
-        use pacific_sync::chat_frames::{decode, encode, frame_type};
+        use pacific_sync::thread_frames::{decode, encode, frame_type};
 
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(DocsStore::open(dir.path()).unwrap());
@@ -2767,7 +2767,7 @@ mod tests {
             }
         });
 
-        let client = ChatClient::connect(
+        let client = ThreadClient::connect(
             &format!("ws://{addr}"),
             sink.clone(),
             Arc::new(EmptyFetcher),
@@ -2807,7 +2807,7 @@ mod tests {
         reject_now.notify_one();
         tokio::time::timeout(Duration::from_secs(5), async {
             while !store
-                .rejected_chat_updates("viewer-handoff-teardown")
+                .rejected_thread_updates("viewer-handoff-teardown")
                 .unwrap()
                 .iter()
                 .any(|(id, _)| id == "batch-a")
@@ -2820,7 +2820,7 @@ mod tests {
         sink.teardown_flush();
 
         let all_rows = store
-            .pending_chat_updates("viewer-handoff-teardown")
+            .pending_thread_updates("viewer-handoff-teardown")
             .unwrap();
         let ids: Vec<&str> = all_rows.iter().map(|(id, _)| id.as_str()).collect();
         assert_eq!(
@@ -2833,7 +2833,7 @@ mod tests {
         reopen_sink.observe_checkpoint_frontier(&frontier_a);
         assert_eq!(
             store
-                .pending_uploadable_chat_updates("viewer-handoff-teardown")
+                .pending_uploadable_thread_updates("viewer-handoff-teardown")
                 .unwrap(),
             vec![("batch-b".to_string(), bytes_b)]
         );
@@ -2893,21 +2893,21 @@ mod tests {
         map.insert("c", third_val.as_str()).unwrap();
         doc.doc().commit();
         let raw = doc.doc().export(loro::ExportMode::all_updates()).unwrap();
-        assert!(raw.len() > pacific_sync::chat_client::MAX_PUSH_BYTES);
+        assert!(raw.len() > pacific_sync::thread_client::MAX_PUSH_BYTES);
 
         let exported = own_order.order(doc.doc(), &raw);
         assert!(matches!(exported, CappedExport::Chunks(ref c) if c.len() >= 2));
         sink.handle_local_export(exported, None);
 
         assert!(!sink.barrier.blocked.load(Ordering::Acquire));
-        assert!(store.rejected_chat_updates("viewer-chunked").unwrap().is_empty());
+        assert!(store.rejected_thread_updates("viewer-chunked").unwrap().is_empty());
         let uploadable = store
-            .pending_uploadable_chat_updates("viewer-chunked")
+            .pending_uploadable_thread_updates("viewer-chunked")
             .unwrap();
         assert!(uploadable.len() >= 2);
         let restored = loro::LoroDoc::new();
         for (_, chunk) in uploadable {
-            assert!(chunk.len() <= pacific_sync::chat_client::MAX_PUSH_BYTES);
+            assert!(chunk.len() <= pacific_sync::thread_client::MAX_PUSH_BYTES);
             restored.import(&chunk).unwrap();
         }
         assert_eq!(
@@ -2933,8 +2933,8 @@ mod tests {
         s.relay = false;
         let sink = Arc::new(s);
 
-        let (ws_url, server) = spawn_mock_chat_ws().await;
-        let client = ChatClient::connect(
+        let (ws_url, server) = spawn_mock_thread_ws().await;
+        let client = ThreadClient::connect(
             &ws_url,
             sink.clone(),
             Arc::new(EmptyFetcher),
@@ -2950,7 +2950,7 @@ mod tests {
             while !lock(&sink.slot)
                 .client
                 .as_ref()
-                .is_some_and(ChatClient::caught_up)
+                .is_some_and(ThreadClient::caught_up)
             {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
@@ -2976,7 +2976,7 @@ mod tests {
             Arc::new(|| {}),
         ));
 
-        let mut big = String::with_capacity(pacific_sync::chat_client::MAX_PUSH_BYTES + 200_000);
+        let mut big = String::with_capacity(pacific_sync::thread_client::MAX_PUSH_BYTES + 200_000);
         for i in 0..70_000u32 {
             use std::fmt::Write;
             let _ = write!(&mut big, "{i:08x}-{}", i.wrapping_mul(2654435761));
@@ -2984,7 +2984,7 @@ mod tests {
         doc.doc().get_text("t").insert(0, &big).unwrap();
         doc.doc().commit();
         let oversized_bytes = doc.doc().export(loro::ExportMode::all_updates()).unwrap();
-        assert!(oversized_bytes.len() > pacific_sync::chat_client::MAX_PUSH_BYTES);
+        assert!(oversized_bytes.len() > pacific_sync::thread_client::MAX_PUSH_BYTES);
 
         let (_, small_bytes) = update("followup-after-oversized");
         sink.handle_local_update("oversized-o".into(), &oversized_bytes, None);
@@ -3001,7 +3001,7 @@ mod tests {
         assert!(!sink.barrier.blocked.load(Ordering::Acquire));
         assert!(
             store
-                .rejected_chat_updates("viewer-non-relay-cp")
+                .rejected_thread_updates("viewer-non-relay-cp")
                 .unwrap()
                 .is_empty()
         );
@@ -3022,7 +3022,7 @@ mod tests {
     async fn viewer_drains_retry_queue_when_outbox_writes_recover_on_same_connection() {
         use futures::{SinkExt, StreamExt};
         use tokio_tungstenite::tungstenite::Message as WsMessage;
-        use pacific_sync::chat_frames::{decode, encode, frame_type};
+        use pacific_sync::thread_frames::{decode, encode, frame_type};
 
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(DocsStore::open(dir.path()).unwrap());
@@ -3118,7 +3118,7 @@ mod tests {
             pushed
         });
 
-        let client = ChatClient::connect(
+        let client = ThreadClient::connect(
             &format!("ws://{addr}"),
             sink.clone(),
             Arc::new(EmptyFetcher),
@@ -3193,7 +3193,7 @@ mod tests {
     async fn viewer_rechecks_doc_version_after_checkpoint_413() {
         use futures::{SinkExt, StreamExt};
         use tokio_tungstenite::tungstenite::Message as WsMessage;
-        use pacific_sync::chat_frames::{decode, encode, frame_type};
+        use pacific_sync::thread_frames::{decode, encode, frame_type};
 
         struct Gated413Poster {
             started_first: Arc<Notify>,
@@ -3270,7 +3270,7 @@ mod tests {
             }
         });
 
-        let client = ChatClient::connect(
+        let client = ThreadClient::connect(
             &format!("ws://{addr}"),
             sink.clone(),
             Arc::new(EmptyFetcher),
@@ -3361,10 +3361,10 @@ mod tests {
     async fn viewer_conflict_refreshes_checkpoint_merges_peer_edit_and_retries() {
         use futures::{SinkExt, StreamExt};
         use tokio_tungstenite::tungstenite::Message as WsMessage;
-        use pacific_sync::chat_frames::{decode, encode, frame_type};
+        use pacific_sync::thread_frames::{decode, encode, frame_type};
 
         struct SnapshotFetcher(Arc<Mutex<Option<Vec<u8>>>>);
-        impl pacific_sync::chat_client::CheckpointFetcher for SnapshotFetcher {
+        impl pacific_sync::thread_client::CheckpointFetcher for SnapshotFetcher {
             fn fetch(&self) -> BoxFuture<'static, Result<Vec<u8>, SyncError>> {
                 let bytes = self.0.lock().unwrap().clone().unwrap_or_default();
                 Box::pin(async move { Ok(bytes) })
@@ -3463,7 +3463,7 @@ mod tests {
         s.relay = false;
         let sink = Arc::new(s);
 
-        let client = ChatClient::connect(
+        let client = ThreadClient::connect(
             &format!("ws://{addr}"),
             sink.clone(),
             Arc::new(SnapshotFetcher(server_snapshot.clone())),
@@ -3516,7 +3516,7 @@ mod tests {
         assert_eq!(restored.get_text("peer_b").to_string(), "viewer-b-oversized");
         assert!(
             store
-                .rejected_chat_updates("viewer-conflict-merge")
+                .rejected_thread_updates("viewer-conflict-merge")
                 .unwrap()
                 .is_empty()
         );
@@ -3536,10 +3536,10 @@ mod tests {
         let (_, lead_bytes) = update("lead");
         let (_, next_bytes) = update("next");
         store
-            .enqueue_chat_update("viewer-retiring-filter", "lead-0", &lead_bytes)
+            .enqueue_thread_update("viewer-retiring-filter", "lead-0", &lead_bytes)
             .unwrap();
         store
-            .enqueue_chat_update("viewer-retiring-filter", "next-1", &next_bytes)
+            .enqueue_thread_update("viewer-retiring-filter", "next-1", &next_bytes)
             .unwrap();
 
         {
@@ -3619,7 +3619,7 @@ mod tests {
     async fn viewer_posts_checkpoint_in_gen2_stored_room_on_relay_capable_edge_with_host_offline() {
         use futures::{SinkExt, StreamExt};
         use tokio_tungstenite::tungstenite::Message as WsMessage;
-        use pacific_sync::chat_frames::{decode, encode, frame_type};
+        use pacific_sync::thread_frames::{decode, encode, frame_type};
 
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(DocsStore::open(dir.path()).unwrap());
@@ -3677,7 +3677,7 @@ mod tests {
             pushed
         });
 
-        let client = ChatClient::connect(
+        let client = ThreadClient::connect(
             &format!("ws://{addr}"),
             sink.clone(),
             Arc::new(EmptyFetcher),
@@ -3705,7 +3705,7 @@ mod tests {
             Arc::new(|| {}),
         ));
 
-        let mut big = String::with_capacity(pacific_sync::chat_client::MAX_PUSH_BYTES + 200_000);
+        let mut big = String::with_capacity(pacific_sync::thread_client::MAX_PUSH_BYTES + 200_000);
         for i in 0..70_000u32 {
             use std::fmt::Write;
             let _ = write!(&mut big, "{i:08x}-{}", i.wrapping_mul(2654435761));
@@ -3713,7 +3713,7 @@ mod tests {
         doc.doc().get_text("t").insert(0, &big).unwrap();
         doc.doc().commit();
         let oversized_bytes = doc.doc().export(loro::ExportMode::all_updates()).unwrap();
-        assert!(oversized_bytes.len() > pacific_sync::chat_client::MAX_PUSH_BYTES);
+        assert!(oversized_bytes.len() > pacific_sync::thread_client::MAX_PUSH_BYTES);
 
         let (_, small_bytes) = update("followup-in-gen2");
         sink.handle_local_update("oversized-gen2".into(), &oversized_bytes, None);
@@ -3850,7 +3850,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn chat_http_push_maps_overloaded_503_and_429_retry_after_to_throttled() {
+    async fn thread_http_push_maps_overloaded_503_and_429_retry_after_to_throttled() {
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -3869,7 +3869,7 @@ mod tests {
             }
         });
 
-        let url = format!("http://{addr}/chat2/chat-overload/rows?batchId=b1&device=dev-1");
+        let url = format!("http://{addr}/chat2/thread-overload/rows?batchId=b1&device=dev-1");
         let err503 = push_row_http(&url, vec![1, 2, 3], || async {
             Ok("test-token".to_owned())
         })

@@ -8,7 +8,8 @@ mod agents;
 mod appshots;
 mod auth;
 mod carried_settings;
-mod chat;
+mod carried_threads;
+mod thread;
 mod cloud;
 mod dev;
 mod dictation;
@@ -52,6 +53,8 @@ mod visuals;
 mod audit_shots;
 #[cfg(test)]
 mod menu_tests;
+#[cfg(test)]
+mod sides;
 #[cfg(test)]
 mod shell_tests;
 #[cfg(test)]
@@ -272,7 +275,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         engine::start_ahead();
     }
 
-    heavier_text::start(zgx_script::app_data_dir(APP_ID).map(|dir| dir.join("script-state").join("app.luau")).as_deref());
+    let kept = zgx_script::app_data_dir(APP_ID).map(|dir| dir.join("script-state").join("app.luau"));
+    carried_threads::carry(kept.as_deref());
+    heavier_text::start(kept.as_deref());
     let mut application = Application::new();
     for font in fonts() {
         application = application.font(font?);
@@ -688,7 +693,7 @@ fn script_host_at(cx: &mut WindowContext, path: PathBuf, entry: &str) -> ScriptH
         terminal::install(cx, &host);
         session_home::install(&host);
         engine_update::install(cx, &host);
-        chat::install(cx, &host);
+        thread::install(cx, &host);
         dictation::install(cx, &host);
         visuals::install(cx, &host);
         settings::install(cx, &host);
@@ -2028,7 +2033,7 @@ return Root {}
             r#"
 local ds = require("@ds")
 ds.setup()
-local Completions = require("@app/screens/chat/completions")
+local Completions = require("@app/screens/thread/completions")
 
 local Root = ui.component(function()
 	local draft = ui.shared("stale_test.draft", "")
@@ -2042,9 +2047,9 @@ local Root = ui.component(function()
 			return nil
 		end,
 		files = function()
-			return { device = "d1", chat = "c1" }
+			return { device = "d1", thread = "c1" }
 		end,
-		in_chat = function()
+		in_thread = function()
 			return true
 		end,
 		run = function() end,

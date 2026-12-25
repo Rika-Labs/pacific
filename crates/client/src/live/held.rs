@@ -25,8 +25,8 @@ impl HeldSends {
         let sends = live.store.held_sends().unwrap_or_default();
         let mut started = HashSet::new();
         for send in sends {
-            if send.failure.is_none() && started.insert(send.chat_id.clone()) {
-                self.spawn(inner, &send.chat_id);
+            if send.failure.is_none() && started.insert(send.thread_id.clone()) {
+                self.spawn(inner, &send.thread_id);
             }
         }
     }
@@ -55,25 +55,25 @@ impl HeldSends {
         self.kick.notify_waiters();
     }
 
-    pub(crate) fn spawn(&self, inner: &Arc<ClientInner>, chat_id: &str) {
-        if !lock(&self.active).insert(chat_id.to_owned()) {
+    pub(crate) fn spawn(&self, inner: &Arc<ClientInner>, thread_id: &str) {
+        if !lock(&self.active).insert(thread_id.to_owned()) {
             return;
         }
         let weak = Arc::downgrade(inner);
-        let chat = chat_id.to_owned();
+        let thread = thread_id.to_owned();
         let cancel = inner.cancel.clone();
         let kick = self.kick.clone();
         crate::runtime::shared().spawn(async move {
             loop {
-                run(weak.clone(), &chat, &cancel, &kick).await;
+                run(weak.clone(), &thread, &cancel, &kick).await;
                 let Some(inner) = weak.upgrade() else { return };
                 let Some(live) = inner.live() else { return };
-                lock(&live.held.active).remove(&chat);
+                lock(&live.held.active).remove(&thread);
                 let more = live
                     .store
-                    .next_held_send(&chat)
+                    .next_held_send(&thread)
                     .is_ok_and(|next| next.is_some());
-                if cancel.is_cancelled() || !more || !lock(&live.held.active).insert(chat.clone()) {
+                if cancel.is_cancelled() || !more || !lock(&live.held.active).insert(thread.clone()) {
                     return;
                 }
             }
@@ -81,16 +81,16 @@ impl HeldSends {
     }
 }
 
-async fn run(weak: Weak<ClientInner>, chat: &str, cancel: &CancellationToken, kick: &Notify) {
+async fn run(weak: Weak<ClientInner>, thread: &str, cancel: &CancellationToken, kick: &Notify) {
     let mut backoff = BACKOFF_BASE;
     loop {
         let Some(inner) = weak.upgrade() else { return };
         let Some(live) = inner.live() else { return };
-        let send = match live.store.next_held_send(chat) {
+        let send = match live.store.next_held_send(thread) {
             Ok(Some(send)) => send,
             Ok(None) => return,
             Err(err) => {
-                tracing::warn!(%chat, %err, "held sends unreadable");
+                tracing::warn!(%thread, %err, "held sends unreadable");
                 return;
             }
         };
@@ -106,22 +106,22 @@ async fn run(weak: Weak<ClientInner>, chat: &str, cancel: &CancellationToken, ki
                     continue;
                 }
                 Err(err) => {
-                    tracing::warn!(%chat, send = %send.id, %err, "held send not released");
+                    tracing::warn!(%thread, send = %send.id, %err, "held send not released");
                 }
             },
             Err(PutError::Permanent(why)) => {
-                tracing::warn!(%chat, send = %send.id, %why, "attachment upload failed permanently");
+                tracing::warn!(%thread, send = %send.id, %why, "attachment upload failed permanently");
                 if let Err(err) = live.store.fail_held_send(&send.id, &why) {
-                    tracing::warn!(%chat, %err, "held send failure not recorded");
+                    tracing::warn!(%thread, %err, "held send failure not recorded");
                 }
-                if let Some(core) = inner.session_core(chat) {
+                if let Some(core) = inner.session_core(thread) {
                     core.reload_held();
                 }
                 continue;
             }
             Err(PutError::Unsupported) => {}
             Err(PutError::Transient(why)) => {
-                tracing::warn!(%chat, send = %send.id, %why, "attachment upload retrying");
+                tracing::warn!(%thread, send = %send.id, %why, "attachment upload retrying");
             }
         }
         drop(inner);
@@ -155,8 +155,8 @@ async fn store_uploads(inner: &Arc<ClientInner>, send: &HeldSend) -> Result<bool
             .bearer()
             .await
             .map_err(|err| PutError::Transient(format!("no token: {err}")))?;
-        let url = attachment_store::blob_url(&edge, &send.chat_id, &upload.upload_id);
-        let core = inner.session_core(&send.chat_id);
+        let url = attachment_store::blob_url(&edge, &send.thread_id, &upload.upload_id);
+        let core = inner.session_core(&send.thread_id);
         let progress_core = core.as_ref().map(Arc::downgrade);
         let total = bytes.len().max(1) as f64;
         let progress = move |sent: u64| {
@@ -171,11 +171,11 @@ async fn store_uploads(inner: &Arc<ClientInner>, send: &HeldSend) -> Result<bool
         }
         match stored {
             Ok(()) => {
-                tracing::info!(chat = %send.chat_id, upload = %upload.upload_id,
+                tracing::info!(thread = %send.thread_id, upload = %upload.upload_id,
                     "attachment stored for its Cloud machine");
             }
             Err(PutError::Unsupported) => {
-                tracing::info!(chat = %send.chat_id, "this edge has no attachment store");
+                tracing::info!(thread = %send.thread_id, "this edge has no attachment store");
                 return Ok(false);
             }
             Err(err) => return Err(err),
@@ -189,7 +189,7 @@ fn release(
     send: &HeldSend,
     store_used: bool,
 ) -> crate::error::Result<()> {
-    let session = inner.resume_delivery(&send.chat_id)?;
+    let session = inner.resume_delivery(&send.thread_id)?;
     let core = &session.core;
     let Some(live) = inner.live() else {
         return Ok(());
@@ -225,7 +225,7 @@ fn forget(inner: &Arc<ClientInner>, send: &HeldSend) {
     for upload in &send.payload.uploads {
         live.escorts.remove_stored(&upload.upload_id);
     }
-    if let Some(core) = inner.session_core(&send.chat_id) {
+    if let Some(core) = inner.session_core(&send.thread_id) {
         core.reload_held();
     }
     if send.payload.uploads.is_empty() {
@@ -241,7 +241,7 @@ fn forget(inner: &Arc<ClientInner>, send: &HeldSend) {
             return;
         };
         for upload in &send.payload.uploads {
-            let url = attachment_store::blob_url(&edge, &send.chat_id, &upload.upload_id);
+            let url = attachment_store::blob_url(&edge, &send.thread_id, &upload.upload_id);
             if let Err(err) = attachment_store::delete(crate::auth::http(), &url, &token).await {
                 tracing::warn!(send = %send.id, %err, "removed send's file not deleted");
             }

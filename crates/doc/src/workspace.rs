@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 use loro::{ExportMode, LoroDoc, LoroMap, LoroValue, ToJson};
 use serde::{Deserialize, Serialize};
 
-use pacific_proto::{Chat, ChatConfig, Device, Session, SessionStatus, Space};
+use pacific_proto::{Thread, ThreadConfig, Device, Session, SessionStatus, Space};
 
 use crate::schema::DocError;
 
@@ -17,14 +17,15 @@ pub fn presence_key(device_id: &str) -> String {
 pub struct WorkspaceState {
     pub devices: Vec<Device>,
     pub spaces: Vec<Space>,
-    pub chats: Vec<Chat>,
+    #[serde(rename = "chats")]
+    pub threads: Vec<Thread>,
     pub sessions: Vec<Session>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DeletedSpace {
     pub existed: bool,
-    pub chat_ids: Vec<String>,
+    pub thread_ids: Vec<String>,
 }
 
 pub struct WorkspaceDoc {
@@ -175,97 +176,97 @@ impl WorkspaceDoc {
     pub fn delete_space(&self, space_id: &str) -> Result<DeletedSpace, DocError> {
         let spaces = self.doc.get_map("spaces");
         let existed = spaces.get(space_id).is_some();
-        let chat_ids: Vec<String> = self
-            .read_chats()?
+        let thread_ids: Vec<String> = self
+            .read_threads()?
             .into_iter()
             .filter(|c| c.space_id.as_deref() == Some(space_id))
             .map(|c| c.id)
             .collect();
-        let chats = self.doc.get_map("chats");
+        let threads = self.doc.get_map("chats");
         let sessions = self.doc.get_map("sessions");
-        for chat_id in &chat_ids {
-            chats.delete(chat_id)?;
-            sessions.delete(chat_id)?;
+        for thread_id in &thread_ids {
+            threads.delete(thread_id)?;
+            sessions.delete(thread_id)?;
         }
         spaces.delete(space_id)?;
         self.doc.commit();
-        Ok(DeletedSpace { existed, chat_ids })
+        Ok(DeletedSpace { existed, thread_ids })
     }
 
-    pub fn upsert_chat(&self, chat: &Chat) -> Result<(), DocError> {
-        let row = self.row("chats", &chat.id)?;
-        row.insert("id", chat.id.as_str())?;
-        row.insert("deviceId", chat.device_id.as_str())?;
-        set_opt_str(&row, "title", chat.title.as_deref())?;
-        row.insert("archived", chat.archived)?;
-        set_opt_str(&row, "cwd", chat.cwd.as_deref())?;
-        set_opt_str(&row, "branch", chat.branch.as_deref())?;
-        set_opt_str(&row, "checkoutId", chat.checkout_id.as_deref())?;
-        match &chat.source_context {
+    pub fn upsert_thread(&self, thread: &Thread) -> Result<(), DocError> {
+        let row = self.row("chats", &thread.id)?;
+        row.insert("id", thread.id.as_str())?;
+        row.insert("deviceId", thread.device_id.as_str())?;
+        set_opt_str(&row, "title", thread.title.as_deref())?;
+        row.insert("archived", thread.archived)?;
+        set_opt_str(&row, "cwd", thread.cwd.as_deref())?;
+        set_opt_str(&row, "branch", thread.branch.as_deref())?;
+        set_opt_str(&row, "checkoutId", thread.checkout_id.as_deref())?;
+        match &thread.source_context {
             Some(context) => row.insert(
                 "sourceContext",
                 LoroValue::from(serde_json::to_value(context)?),
             )?,
             None => row.delete("sourceContext")?,
         }
-        match &chat.config {
+        match &thread.config {
             Some(config) => row.insert("config", LoroValue::from(serde_json::to_value(config)?))?,
             None => row.delete("config")?,
         }
         set_opt_str(
             &row,
             "lastMessagePreview",
-            chat.last_message_preview.as_deref(),
+            thread.last_message_preview.as_deref(),
         )?;
-        set_opt_ms(&row, "lastMessageAt", chat.last_message_at)?;
-        row.insert("createdAt", chat.created_at.timestamp_millis())?;
-        set_opt_str(&row, "harnessSessionId", chat.harness_session_id.as_deref())?;
+        set_opt_ms(&row, "lastMessageAt", thread.last_message_at)?;
+        row.insert("createdAt", thread.created_at.timestamp_millis())?;
+        set_opt_str(&row, "harnessSessionId", thread.harness_session_id.as_deref())?;
         set_opt_str(
             &row,
             "harnessSessionCwd",
-            chat.harness_session_cwd.as_deref(),
+            thread.harness_session_cwd.as_deref(),
         )?;
         set_opt_str(
             &row,
             "harnessSessionHarness",
-            chat.harness_session_harness.as_deref(),
+            thread.harness_session_harness.as_deref(),
         )?;
-        set_opt_str(&row, "spaceId", chat.space_id.as_deref())?;
-        set_opt_str(&row, "parentChatId", chat.parent_chat_id.as_deref())?;
-        set_opt_ms(&row, "lastSeenAt", chat.last_seen_at)?;
-        set_opt_str(&row, "childKind", chat.child_kind.map(pacific_proto::ChildKind::as_str))?;
-        set_opt_str(&row, "rootChatId", chat.root_chat_id.as_deref())?;
-        if chat.depth > 0 {
-            row.insert("depth", i64::from(chat.depth))?;
+        set_opt_str(&row, "spaceId", thread.space_id.as_deref())?;
+        set_opt_str(&row, "parentChatId", thread.parent_thread_id.as_deref())?;
+        set_opt_ms(&row, "lastSeenAt", thread.last_seen_at)?;
+        set_opt_str(&row, "childKind", thread.child_kind.map(pacific_proto::ChildKind::as_str))?;
+        set_opt_str(&row, "rootChatId", thread.root_chat_id.as_deref())?;
+        if thread.depth > 0 {
+            row.insert("depth", i64::from(thread.depth))?;
         } else {
             row.delete("depth")?;
         }
-        set_opt_str(&row, "treePath", chat.tree_path.as_deref())?;
+        set_opt_str(&row, "treePath", thread.tree_path.as_deref())?;
         set_opt_str(
             &row,
             "isolation",
-            chat.isolation.as_ref().map(pacific_proto::ThreadIsolation::as_str),
+            thread.isolation.as_ref().map(pacific_proto::ThreadIsolation::as_str),
         )?;
-        set_opt_str(&row, "stackedOn", chat.stacked_on.as_deref())?;
-        if chat.draft {
+        set_opt_str(&row, "stackedOn", thread.stacked_on.as_deref())?;
+        if thread.draft {
             row.insert("draft", true)?;
         } else {
             row.delete("draft")?;
         }
-        if chat.labels.is_empty() {
+        if thread.labels.is_empty() {
             row.delete("labels")?;
         } else {
             row.insert(
                 "labels",
-                crate::schema::loro_value_from_json(&serde_json::json!(&chat.labels)),
+                crate::schema::loro_value_from_json(&serde_json::json!(&thread.labels)),
             )?;
         }
         self.doc.commit();
         Ok(())
     }
 
-    pub fn set_chat_seen(&self, chat_id: &str, at: DateTime<Utc>) -> Result<bool, DocError> {
-        let Some(row) = self.existing_row("chats", chat_id) else {
+    pub fn set_thread_seen(&self, thread_id: &str, at: DateTime<Utc>) -> Result<bool, DocError> {
+        let Some(row) = self.existing_row("chats", thread_id) else {
             return Ok(false);
         };
         let current = match row.get("lastSeenAt") {
@@ -280,32 +281,32 @@ impl WorkspaceDoc {
         Ok(true)
     }
 
-    pub fn chat(&self, chat_id: &str) -> Result<Option<Chat>, DocError> {
-        let Some(row) = self.existing_row("chats", chat_id) else {
+    pub fn thread(&self, thread_id: &str) -> Result<Option<Thread>, DocError> {
+        let Some(row) = self.existing_row("chats", thread_id) else {
             return Ok(None);
         };
         let value = row.get_deep_value().to_json_value();
-        match serde_json::from_value::<RawChat>(value) {
+        match serde_json::from_value::<RawThread>(value) {
             Ok(raw) => Ok(Some(raw.into())),
             Err(err) => {
-                tracing::warn!(row = %chat_id, error = %err, "skipping malformed chat row");
+                tracing::warn!(row = %thread_id, error = %err, "skipping malformed thread row");
                 Ok(None)
             }
         }
     }
 
-    pub fn read_chats(&self) -> Result<Vec<Chat>, DocError> {
-        let mut chats: Vec<Chat> = self
-            .read_rows::<RawChat>("chats")?
+    pub fn read_threads(&self) -> Result<Vec<Thread>, DocError> {
+        let mut threads: Vec<Thread> = self
+            .read_rows::<RawThread>("chats")?
             .into_iter()
-            .map(Chat::from)
+            .map(Thread::from)
             .collect();
-        chats.sort_by(|a, b| a.id.cmp(&b.id));
-        Ok(chats)
+        threads.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(threads)
     }
 
-    pub fn rename_chat(&self, chat_id: &str, title: &str) -> Result<bool, DocError> {
-        let Some(row) = self.existing_row("chats", chat_id) else {
+    pub fn rename_thread(&self, thread_id: &str, title: &str) -> Result<bool, DocError> {
+        let Some(row) = self.existing_row("chats", thread_id) else {
             return Ok(false);
         };
         row.insert("title", title)?;
@@ -313,8 +314,8 @@ impl WorkspaceDoc {
         Ok(true)
     }
 
-    pub fn set_chat_archived(&self, chat_id: &str, archived: bool) -> Result<bool, DocError> {
-        let Some(row) = self.existing_row("chats", chat_id) else {
+    pub fn set_thread_archived(&self, thread_id: &str, archived: bool) -> Result<bool, DocError> {
+        let Some(row) = self.existing_row("chats", thread_id) else {
             return Ok(false);
         };
         row.insert("archived", archived)?;
@@ -322,8 +323,8 @@ impl WorkspaceDoc {
         Ok(true)
     }
 
-    pub fn set_chat_branch(&self, chat_id: &str, branch: &str) -> Result<bool, DocError> {
-        let Some(row) = self.existing_row("chats", chat_id) else {
+    pub fn set_thread_branch(&self, thread_id: &str, branch: &str) -> Result<bool, DocError> {
+        let Some(row) = self.existing_row("chats", thread_id) else {
             return Ok(false);
         };
         row.insert("branch", branch)?;
@@ -331,12 +332,12 @@ impl WorkspaceDoc {
         Ok(true)
     }
 
-    pub fn set_chat_source_context(
+    pub fn set_thread_source_context(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         context: &pacific_proto::ConversationSourceContext,
     ) -> Result<bool, DocError> {
-        let Some(row) = self.existing_row("chats", chat_id) else {
+        let Some(row) = self.existing_row("chats", thread_id) else {
             return Ok(false);
         };
         row.insert(
@@ -349,8 +350,8 @@ impl WorkspaceDoc {
         Ok(true)
     }
 
-    pub fn set_chat_cwd(&self, chat_id: &str, cwd: &str) -> Result<bool, DocError> {
-        let Some(row) = self.existing_row("chats", chat_id) else {
+    pub fn set_thread_cwd(&self, thread_id: &str, cwd: &str) -> Result<bool, DocError> {
+        let Some(row) = self.existing_row("chats", thread_id) else {
             return Ok(false);
         };
         row.insert("cwd", cwd)?;
@@ -358,8 +359,8 @@ impl WorkspaceDoc {
         Ok(true)
     }
 
-    pub fn set_chat_checkout(&self, chat_id: &str, checkout_id: &str) -> Result<bool, DocError> {
-        let Some(row) = self.existing_row("chats", chat_id) else {
+    pub fn set_thread_checkout(&self, thread_id: &str, checkout_id: &str) -> Result<bool, DocError> {
+        let Some(row) = self.existing_row("chats", thread_id) else {
             return Ok(false);
         };
         row.insert("checkoutId", checkout_id)?;
@@ -367,8 +368,8 @@ impl WorkspaceDoc {
         Ok(true)
     }
 
-    pub fn set_chat_config(&self, chat_id: &str, config: &ChatConfig) -> Result<bool, DocError> {
-        let Some(row) = self.existing_row("chats", chat_id) else {
+    pub fn set_thread_config(&self, thread_id: &str, config: &ThreadConfig) -> Result<bool, DocError> {
+        let Some(row) = self.existing_row("chats", thread_id) else {
             return Ok(false);
         };
         row.insert("config", LoroValue::from(serde_json::to_value(config)?))?;
@@ -376,14 +377,14 @@ impl WorkspaceDoc {
         Ok(true)
     }
 
-    pub fn set_chat_harness_session(
+    pub fn set_thread_harness_session(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         session_id: &str,
         cwd: &str,
         harness: Option<&str>,
     ) -> Result<bool, DocError> {
-        let Some(row) = self.existing_row("chats", chat_id) else {
+        let Some(row) = self.existing_row("chats", thread_id) else {
             return Ok(false);
         };
         row.insert("harnessSessionId", session_id)?;
@@ -393,13 +394,13 @@ impl WorkspaceDoc {
         Ok(true)
     }
 
-    pub fn set_chat_last_message(
+    pub fn set_thread_last_message(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         preview: &str,
         at: DateTime<Utc>,
     ) -> Result<bool, DocError> {
-        let Some(row) = self.existing_row("chats", chat_id) else {
+        let Some(row) = self.existing_row("chats", thread_id) else {
             return Ok(false);
         };
         row.insert("lastMessagePreview", preview)?;
@@ -408,18 +409,18 @@ impl WorkspaceDoc {
         Ok(true)
     }
 
-    pub fn delete_chat(&self, chat_id: &str) -> Result<bool, DocError> {
-        let chats = self.doc.get_map("chats");
-        let existed = chats.get(chat_id).is_some();
-        chats.delete(chat_id)?;
-        self.doc.get_map("sessions").delete(chat_id)?;
+    pub fn delete_thread(&self, thread_id: &str) -> Result<bool, DocError> {
+        let threads = self.doc.get_map("chats");
+        let existed = threads.get(thread_id).is_some();
+        threads.delete(thread_id)?;
+        self.doc.get_map("sessions").delete(thread_id)?;
         self.doc.commit();
         Ok(existed)
     }
 
     pub fn upsert_session(&self, session: &Session) -> Result<(), DocError> {
-        let row = self.row("sessions", &session.chat_id)?;
-        row.insert("chatId", session.chat_id.as_str())?;
+        let row = self.row("sessions", &session.thread_id)?;
+        row.insert("chatId", session.thread_id.as_str())?;
         row.insert("deviceId", session.device_id.as_str())?;
         row.insert("status", status_str(session.status))?;
         set_opt_str(
@@ -454,7 +455,7 @@ impl WorkspaceDoc {
             .into_iter()
             .map(Session::from)
             .collect();
-        sessions.sort_by(|a, b| a.chat_id.cmp(&b.chat_id));
+        sessions.sort_by(|a, b| a.thread_id.cmp(&b.thread_id));
         Ok(sessions)
     }
 
@@ -462,7 +463,7 @@ impl WorkspaceDoc {
         Ok(WorkspaceState {
             devices: self.read_devices()?,
             spaces: self.read_spaces()?,
-            chats: self.read_chats()?,
+            threads: self.read_threads()?,
             sessions: self.read_sessions()?,
         })
     }
@@ -633,7 +634,7 @@ impl From<RawSpace> for Space {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct RawChat {
+pub(crate) struct RawThread {
     id: String,
     device_id: String,
     #[serde(default)]
@@ -648,8 +649,8 @@ pub(crate) struct RawChat {
     checkout_id: Option<String>,
     #[serde(default)]
     source_context: Option<pacific_proto::ConversationSourceContext>,
-    #[serde(default, deserialize_with = "lenient_chat_config")]
-    config: Option<ChatConfig>,
+    #[serde(default, deserialize_with = "lenient_thread_config")]
+    config: Option<ThreadConfig>,
     #[serde(default)]
     last_message_preview: Option<String>,
     #[serde(default)]
@@ -668,8 +669,9 @@ pub(crate) struct RawChat {
     last_seen_at: Option<i64>,
     #[serde(default)]
     room_gen: Option<u32>,
+    #[serde(rename = "parentChatId")]
     #[serde(default)]
-    parent_chat_id: Option<String>,
+    parent_thread_id: Option<String>,
     #[serde(default, deserialize_with = "pacific_proto::lenient_child_kind")]
     child_kind: Option<pacific_proto::ChildKind>,
     #[serde(default)]
@@ -678,6 +680,18 @@ pub(crate) struct RawChat {
     slept_at: Option<i64>,
     #[serde(default)]
     sleep_woke_at: Option<i64>,
+    #[serde(default, deserialize_with = "pacific_proto::lenient_thread_role")]
+    role: Option<pacific_proto::ThreadRole>,
+    #[serde(default)]
+    goal: Option<String>,
+    #[serde(default)]
+    coordinator_id: Option<String>,
+    #[serde(default)]
+    archived_at: Option<i64>,
+    #[serde(default, deserialize_with = "lenient_artifacts")]
+    artifacts: Vec<RawArtifact>,
+    #[serde(default)]
+    opening: Option<bool>,
     #[serde(default)]
     root_chat_id: Option<String>,
     #[serde(default, deserialize_with = "lenient_depth")]
@@ -730,23 +744,53 @@ where
     })
 }
 
-fn lenient_chat_config<'de, D>(deserializer: D) -> Result<Option<ChatConfig>, D::Error>
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct RawArtifact {
+    id: String,
+    title: String,
+    at: i64,
+}
+
+impl From<&pacific_proto::ThreadArtifact> for RawArtifact {
+    fn from(artifact: &pacific_proto::ThreadArtifact) -> Self {
+        RawArtifact {
+            id: artifact.id.clone(),
+            title: artifact.title.clone(),
+            at: artifact.at.timestamp_millis(),
+        }
+    }
+}
+
+fn lenient_artifacts<'de, D>(deserializer: D) -> Result<Vec<RawArtifact>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
     let value = Option::<serde_json::Value>::deserialize(deserializer)?;
-    Ok(value.and_then(|value| match serde_json::from_value::<ChatConfig>(value) {
+    Ok(match value {
+        Some(serde_json::Value::Array(items)) => {
+            items.into_iter().filter_map(|item| serde_json::from_value(item).ok()).collect()
+        }
+        _ => Vec::new(),
+    })
+}
+
+fn lenient_thread_config<'de, D>(deserializer: D) -> Result<Option<ThreadConfig>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| match serde_json::from_value::<ThreadConfig>(value) {
         Ok(config) => Some(config),
         Err(err) => {
-            tracing::warn!(error = %err, "chat config from a newer peer; showing the row without it");
+            tracing::warn!(error = %err, "thread config from a newer peer; showing the row without it");
             None
         }
     }))
 }
 
-impl From<RawChat> for Chat {
-    fn from(raw: RawChat) -> Self {
-        Chat {
+impl From<RawThread> for Thread {
+    fn from(raw: RawThread) -> Self {
+        Thread {
             id: raw.id,
             device_id: raw.device_id,
             title: raw.title,
@@ -765,13 +809,27 @@ impl From<RawChat> for Chat {
             space_id: raw.space_id,
             last_seen_at: raw.last_seen_at.map(dt),
             room_gen: raw.room_gen,
-            parent_chat_id: raw.parent_chat_id,
+            parent_thread_id: raw.parent_thread_id,
             child_kind: raw.child_kind,
-            sleep: raw.sleep_until.map(|until| pacific_proto::ChatSleep {
+            sleep: raw.sleep_until.map(|until| pacific_proto::ThreadSleep {
                 until: dt(until),
                 at: dt(raw.slept_at.unwrap_or(until)),
                 woke_at: raw.sleep_woke_at.map(dt),
             }),
+            role: raw.role,
+            goal: raw.goal,
+            coordinator_id: raw.coordinator_id,
+            archived_at: raw.archived_at.filter(|_| raw.archived).map(dt),
+            artifacts: raw
+                .artifacts
+                .into_iter()
+                .map(|artifact| pacific_proto::ThreadArtifact {
+                    id: artifact.id,
+                    title: artifact.title,
+                    at: dt(artifact.at),
+                })
+                .collect(),
+            opening: raw.opening.unwrap_or_default(),
             root_chat_id: raw.root_chat_id,
             depth: raw.depth.clamp(0, i64::from(u8::MAX)) as u8,
             tree_path: raw.tree_path,
@@ -792,7 +850,8 @@ pub(crate) struct RawSession {
     terminal_activity: Option<pacific_proto::TerminalActivity>,
     #[serde(default)]
     last_completed_turn: Option<String>,
-    chat_id: String,
+    #[serde(rename = "chatId")]
+    thread_id: String,
     device_id: String,
     status: SessionStatus,
     #[serde(default)]
@@ -821,7 +880,7 @@ impl From<RawSession> for Session {
     fn from(raw: RawSession) -> Self {
         Session {
             last_completed_turn: raw.last_completed_turn,
-            chat_id: raw.chat_id,
+            thread_id: raw.thread_id,
             device_id: raw.device_id,
             status: raw.status,
             started_at: raw.started_at.map(dt),
@@ -887,17 +946,17 @@ mod tests {
         assert_eq!(remote.read_devices().unwrap()[0].cursor_sdk_version, None);
     }
 
-    fn chat(id: &str, device_id: &str) -> Chat {
-        Chat {
+    fn thread(id: &str, device_id: &str) -> Thread {
+        Thread {
             id: id.into(),
             device_id: device_id.into(),
-            title: Some("First chat".into()),
+            title: Some("First thread".into()),
             archived: false,
             cwd: Some("/tmp/repo".into()),
             branch: Some("main".into()),
             checkout_id: None,
             source_context: None,
-            config: Some(ChatConfig {
+            config: Some(ThreadConfig {
                 harness: HarnessId::Mock,
                 model: Some("mock-1".into()),
                 reasoning: None,
@@ -914,12 +973,18 @@ mod tests {
             harness_session_id: None,
             harness_session_cwd: None,
             harness_session_harness: None,
-            parent_chat_id: Some("parent-chat".into()),
+            parent_thread_id: Some("parent-thread".into()),
             child_kind: None,
             space_id: None,
             last_seen_at: None,
             room_gen: None,
             sleep: None,
+            role: None,
+            goal: None,
+            coordinator_id: None,
+            archived_at: None,
+            artifacts: Vec::new(),
+            opening: false,
             root_chat_id: None,
             depth: 0,
             tree_path: None,
@@ -946,10 +1011,10 @@ mod tests {
         }
     }
 
-    fn session(chat_id: &str, device_id: &str, status: SessionStatus) -> Session {
+    fn session(thread_id: &str, device_id: &str, status: SessionStatus) -> Session {
         Session {
             last_completed_turn: None,
-            chat_id: chat_id.into(),
+            thread_id: thread_id.into(),
             device_id: device_id.into(),
             status,
             started_at: Some(ts(3_000)),
@@ -977,15 +1042,15 @@ mod tests {
     }
 
     #[test]
-    fn set_chat_config_round_trips_and_ignores_missing_rows() {
+    fn set_thread_config_round_trips_and_ignores_missing_rows() {
         let ws = WorkspaceDoc::new();
-        ws.upsert_chat(&chat("chat-1", "dev-a")).unwrap();
+        ws.upsert_thread(&thread("thread-1", "dev-a")).unwrap();
         let mut options = serde_json::Map::new();
         options.insert(
             "contextWindow".into(),
             serde_json::Value::String("1m".into()),
         );
-        let config = ChatConfig {
+        let config = ThreadConfig {
             harness: HarnessId::ClaudeCode,
             model: Some("claude-fable-5".into()),
             reasoning: Some(pacific_proto::ReasoningLevel::XHigh),
@@ -996,17 +1061,17 @@ mod tests {
             access: Default::default(),
             plan: false,
         };
-        assert!(ws.set_chat_config("chat-1", &config).unwrap());
-        let row = ws.chat("chat-1").unwrap().expect("row exists");
+        assert!(ws.set_thread_config("thread-1", &config).unwrap());
+        let row = ws.thread("thread-1").unwrap().expect("row exists");
         assert_eq!(row.config, Some(config.clone()));
-        assert!(!ws.set_chat_config("nope", &config).unwrap());
-        assert!(ws.chat("nope").unwrap().is_none());
+        assert!(!ws.set_thread_config("nope", &config).unwrap());
+        assert!(ws.thread("nope").unwrap().is_none());
     }
 
     #[test]
-    fn meta_harness_chat_fields_round_trip_and_default_on_legacy_rows() {
+    fn meta_harness_thread_fields_round_trip_and_default_on_legacy_rows() {
         let ws = WorkspaceDoc::new();
-        let mut rich = chat("chat-meta", "dev-a");
+        let mut rich = thread("thread-meta", "dev-a");
         rich.root_chat_id = Some("root-chat".into());
         rich.depth = 3;
         rich.tree_path = Some("1.2.1".into());
@@ -1014,9 +1079,9 @@ mod tests {
         rich.stacked_on = Some("child-parent".into());
         rich.draft = true;
         rich.labels = vec!["wave-1".into(), "swarm".into()];
-        ws.upsert_chat(&rich).unwrap();
+        ws.upsert_thread(&rich).unwrap();
 
-        let restored = ws.chat("chat-meta").unwrap().expect("chat exists");
+        let restored = ws.thread("thread-meta").unwrap().expect("thread exists");
         assert_eq!(restored, rich);
 
         // Clearing fields removes them cleanly on upsert.
@@ -1027,17 +1092,17 @@ mod tests {
         rich.stacked_on = None;
         rich.draft = false;
         rich.labels.clear();
-        ws.upsert_chat(&rich).unwrap();
-        let cleared = ws.chat("chat-meta").unwrap().expect("chat exists");
+        ws.upsert_thread(&rich).unwrap();
+        let cleared = ws.thread("thread-meta").unwrap().expect("thread exists");
         assert_eq!(cleared, rich);
 
         // Legacy row lacking all meta-harness keys deserializes with defaults.
-        let legacy = ws.row("chats", "legacy-chat").unwrap();
-        legacy.insert("id", "legacy-chat").unwrap();
+        let legacy = ws.row("chats", "legacy-thread").unwrap();
+        legacy.insert("id", "legacy-thread").unwrap();
         legacy.insert("deviceId", "dev-a").unwrap();
         legacy.insert("createdAt", 2_000_i64).unwrap();
         ws.doc.commit();
-        let parsed = ws.chat("legacy-chat").unwrap().expect("legacy chat exists");
+        let parsed = ws.thread("legacy-thread").unwrap().expect("legacy thread exists");
         assert_eq!(parsed.root_chat_id, None);
         assert_eq!(parsed.depth, 0);
         assert_eq!(parsed.tree_path, None);
@@ -1049,11 +1114,11 @@ mod tests {
         // Unknown isolation value from a newer peer degrades to None without dropping the row.
         legacy.insert("isolation", "future-vm").unwrap();
         ws.doc.commit();
-        let future = ws.chat("legacy-chat").unwrap().expect("row preserved");
+        let future = ws.thread("legacy-thread").unwrap().expect("row preserved");
         assert_eq!(future.isolation, None);
 
         // Explicit null or mismatched types on depth/draft/labels fall back cleanly.
-        let malformed: RawChat = serde_json::from_value(serde_json::json!({
+        let malformed: RawThread = serde_json::from_value(serde_json::json!({
             "id": "malformed",
             "deviceId": "dev-a",
             "createdAt": 3000,
@@ -1062,12 +1127,12 @@ mod tests {
             "labels": ["ok", 42, null, "keep"]
         }))
         .unwrap();
-        let malformed_chat = Chat::from(malformed);
-        assert_eq!(malformed_chat.depth, 0);
-        assert!(!malformed_chat.draft);
-        assert_eq!(malformed_chat.labels, vec!["ok", "keep"]);
+        let malformed_thread = Thread::from(malformed);
+        assert_eq!(malformed_thread.depth, 0);
+        assert!(!malformed_thread.draft);
+        assert_eq!(malformed_thread.labels, vec!["ok", "keep"]);
 
-        let null_labels: RawChat = serde_json::from_value(serde_json::json!({
+        let null_labels: RawThread = serde_json::from_value(serde_json::json!({
             "id": "null-labels",
             "deviceId": "dev-a",
             "createdAt": 3000,
@@ -1076,17 +1141,17 @@ mod tests {
             "labels": null
         }))
         .unwrap();
-        let null_labels_chat = Chat::from(null_labels);
-        assert_eq!(null_labels_chat.depth, 0);
-        assert!(!null_labels_chat.draft);
-        assert!(null_labels_chat.labels.is_empty());
+        let null_labels_thread = Thread::from(null_labels);
+        assert_eq!(null_labels_thread.depth, 0);
+        assert!(!null_labels_thread.draft);
+        assert!(null_labels_thread.labels.is_empty());
     }
 
     #[test]
-    fn chat_config_keeps_its_model_and_level_when_the_level_is_from_a_newer_peer() {
+    fn thread_config_keeps_its_model_and_level_when_the_level_is_from_a_newer_peer() {
         let ws = WorkspaceDoc::new();
-        ws.upsert_chat(&chat("chat-1", "dev-a")).unwrap();
-        let row = ws.existing_row("chats", "chat-1").unwrap();
+        ws.upsert_thread(&thread("thread-1", "dev-a")).unwrap();
+        let row = ws.existing_row("chats", "thread-1").unwrap();
         row.insert(
             "config",
             LoroValue::from(serde_json::json!({
@@ -1100,7 +1165,7 @@ mod tests {
         .unwrap();
         ws.doc.commit();
         let config = ws
-            .chat("chat-1")
+            .thread("thread-1")
             .unwrap()
             .unwrap()
             .config
@@ -1110,20 +1175,20 @@ mod tests {
         assert_eq!(config.reasoning, None);
         assert_eq!(config.reasoning_wire().as_deref(), Some("hyperfocus"));
 
-        let changed = ChatConfig {
+        let changed = ThreadConfig {
             model: Some("gpt-6.2-sol".into()),
             ..config
         };
-        assert!(ws.set_chat_config("chat-1", &changed).unwrap());
-        let config = ws.chat("chat-1").unwrap().unwrap().config.unwrap();
+        assert!(ws.set_thread_config("thread-1", &changed).unwrap());
+        let config = ws.thread("thread-1").unwrap().unwrap().config.unwrap();
         assert_eq!(config.model.as_deref(), Some("gpt-6.2-sol"));
         assert_eq!(config.reasoning_wire().as_deref(), Some("hyperfocus"));
     }
 
     #[test]
-    fn chat_config_keeps_its_model_when_the_provider_or_sandbox_is_from_a_newer_peer() {
+    fn thread_config_keeps_its_model_when_the_provider_or_sandbox_is_from_a_newer_peer() {
         let ws = WorkspaceDoc::new();
-        ws.upsert_chat(&chat("chat-1", "dev-a")).unwrap();
+        ws.upsert_thread(&thread("thread-1", "dev-a")).unwrap();
         let raw = serde_json::json!({
             "harness": "nova-code",
             "model": "nova-2",
@@ -1133,11 +1198,11 @@ mod tests {
             "access": "supervised",
             "plan": true
         });
-        let row = ws.existing_row("chats", "chat-1").unwrap();
+        let row = ws.existing_row("chats", "thread-1").unwrap();
         row.insert("config", LoroValue::from(raw.clone())).unwrap();
         ws.doc.commit();
         let config = ws
-            .chat("chat-1")
+            .thread("thread-1")
             .unwrap()
             .unwrap()
             .config
@@ -1149,15 +1214,15 @@ mod tests {
         assert_eq!(config.access, pacific_proto::AccessMode::Supervised);
         assert!(config.plan);
 
-        assert!(ws.set_chat_config("chat-1", &config).unwrap());
-        let back = ws.chat("chat-1").unwrap().unwrap().config.unwrap();
+        assert!(ws.set_thread_config("thread-1", &config).unwrap());
+        let back = ws.thread("thread-1").unwrap().unwrap().config.unwrap();
         assert_eq!(serde_json::to_value(&back).unwrap(), raw);
     }
 
     #[test]
     fn conversation_source_context_round_trips_with_legacy_fields() {
         let ws = WorkspaceDoc::new();
-        ws.upsert_chat(&chat("chat-1", "dev-a")).unwrap();
+        ws.upsert_thread(&thread("thread-1", "dev-a")).unwrap();
         let context = pacific_proto::ConversationSourceContext {
             checkout_id: "checkout-a".into(),
             repo_root: "/repo".into(),
@@ -1166,8 +1231,8 @@ mod tests {
             head_sha: Some("abc123".into()),
             observed_at: ts(8_000),
         };
-        assert!(ws.set_chat_source_context("chat-1", &context).unwrap());
-        let row = ws.chat("chat-1").unwrap().expect("row exists");
+        assert!(ws.set_thread_source_context("thread-1", &context).unwrap());
+        let row = ws.thread("thread-1").unwrap().expect("row exists");
         assert_eq!(row.source_context, Some(context));
         assert_eq!(row.branch.as_deref(), Some("feature/sidebar"));
         assert_eq!(row.checkout_id.as_deref(), Some("checkout-a"));
@@ -1176,14 +1241,14 @@ mod tests {
     #[test]
     fn completion_marker_survives_workspace_sync_and_legacy_rows() {
         let ws = WorkspaceDoc::new();
-        let mut row = session("chat-1", "dev-a", SessionStatus::Idle);
+        let mut row = session("thread-1", "dev-a", SessionStatus::Idle);
         row.last_completed_turn = Some("turn-one".into());
         ws.upsert_session(&row).unwrap();
         assert_eq!(ws.read_sessions().unwrap(), vec![row.clone()]);
         row.status = SessionStatus::Working;
         ws.upsert_session(&row).unwrap();
         assert_eq!(ws.read_sessions().unwrap(), vec![row]);
-        ws.row("sessions", "chat-1")
+        ws.row("sessions", "thread-1")
             .unwrap()
             .delete("lastCompletedTurn")
             .unwrap();
@@ -1193,13 +1258,13 @@ mod tests {
     #[test]
     fn a_child_kind_round_trips() {
         let ws = WorkspaceDoc::new();
-        let mut sub = chat("chat-1", "dev-a");
+        let mut sub = thread("thread-1", "dev-a");
         sub.child_kind = Some(pacific_proto::ChildKind::Subagent);
-        ws.upsert_chat(&sub).unwrap();
-        assert_eq!(ws.chat("chat-1").unwrap(), Some(sub.clone()));
+        ws.upsert_thread(&sub).unwrap();
+        assert_eq!(ws.thread("thread-1").unwrap(), Some(sub.clone()));
         sub.child_kind = None;
-        ws.upsert_chat(&sub).unwrap();
-        assert_eq!(ws.chat("chat-1").unwrap().unwrap().child_kind, None);
+        ws.upsert_thread(&sub).unwrap();
+        assert_eq!(ws.thread("thread-1").unwrap().unwrap().child_kind, None);
     }
 
     #[test]
@@ -1208,41 +1273,41 @@ mod tests {
         let mut device = device("dev-a", "laptop");
         device.capabilities = vec![pacific_proto::capabilities::MESSAGE_QUEUE_V1.into()];
         ws.upsert_device(&device).unwrap();
-        ws.upsert_chat(&chat("chat-1", "dev-a")).unwrap();
-        ws.upsert_session(&session("chat-1", "dev-a", SessionStatus::Working))
+        ws.upsert_thread(&thread("thread-1", "dev-a")).unwrap();
+        ws.upsert_session(&session("thread-1", "dev-a", SessionStatus::Working))
             .unwrap();
 
         let state = ws.read_all().unwrap();
         assert_eq!(state.devices, vec![device]);
-        assert_eq!(state.chats, vec![chat("chat-1", "dev-a")]);
+        assert_eq!(state.threads, vec![thread("thread-1", "dev-a")]);
         assert_eq!(
             state.sessions,
-            vec![session("chat-1", "dev-a", SessionStatus::Working)]
+            vec![session("thread-1", "dev-a", SessionStatus::Working)]
         );
 
-        let mut busy = session("chat-1", "dev-a", SessionStatus::Working);
+        let mut busy = session("thread-1", "dev-a", SessionStatus::Working);
         busy.running_subagents = 4;
         ws.upsert_session(&busy).unwrap();
         assert_eq!(ws.read_sessions().unwrap(), vec![busy]);
-        ws.upsert_session(&session("chat-1", "dev-a", SessionStatus::Working))
+        ws.upsert_session(&session("thread-1", "dev-a", SessionStatus::Working))
             .unwrap();
 
-        let mut updated = chat("chat-1", "dev-a");
+        let mut updated = thread("thread-1", "dev-a");
         updated.title = None;
         updated.last_message_preview = Some("hello".into());
         updated.last_message_at = Some(ts(9_000));
-        ws.upsert_chat(&updated).unwrap();
-        let chats = ws.read_chats().unwrap();
-        assert_eq!(chats.len(), 1);
-        assert_eq!(chats[0].title, None);
-        assert_eq!(chats[0].last_message_preview.as_deref(), Some("hello"));
+        ws.upsert_thread(&updated).unwrap();
+        let threads = ws.read_threads().unwrap();
+        assert_eq!(threads.len(), 1);
+        assert_eq!(threads[0].title, None);
+        assert_eq!(threads[0].last_message_preview.as_deref(), Some("hello"));
     }
 
     #[test]
     fn snapshot_round_trips_between_docs() {
         let ws = WorkspaceDoc::new();
         ws.upsert_device(&device("dev-a", "laptop")).unwrap();
-        ws.upsert_chat(&chat("chat-1", "dev-a")).unwrap();
+        ws.upsert_thread(&thread("thread-1", "dev-a")).unwrap();
         let bytes = ws.export_snapshot().unwrap();
 
         let other = LoroDoc::new();
@@ -1255,40 +1320,40 @@ mod tests {
     fn field_mutators_round_trip() {
         let ws = WorkspaceDoc::new();
         ws.upsert_device(&device("dev-a", "laptop")).unwrap();
-        ws.upsert_chat(&chat("chat-1", "dev-a")).unwrap();
+        ws.upsert_thread(&thread("thread-1", "dev-a")).unwrap();
 
-        assert!(ws.rename_chat("chat-1", "Renamed").unwrap());
-        assert!(ws.set_chat_archived("chat-1", true).unwrap());
+        assert!(ws.rename_thread("thread-1", "Renamed").unwrap());
+        assert!(ws.set_thread_archived("thread-1", true).unwrap());
         assert!(
-            ws.set_chat_last_message("chat-1", "preview text", ts(5_000))
+            ws.set_thread_last_message("thread-1", "preview text", ts(5_000))
                 .unwrap()
         );
         assert!(ws.rename_device("dev-a", "workstation").unwrap());
         assert!(ws.set_device_last_seen("dev-a", ts(6_000)).unwrap());
-        assert!(!ws.rename_chat("nope", "x").unwrap());
-        assert!(!ws.set_chat_archived("nope", true).unwrap());
+        assert!(!ws.rename_thread("nope", "x").unwrap());
+        assert!(!ws.set_thread_archived("nope", true).unwrap());
         assert!(!ws.rename_device("nope", "x").unwrap());
 
-        let chat = ws.chat("chat-1").unwrap().unwrap();
-        assert_eq!(chat.title.as_deref(), Some("Renamed"));
-        assert!(chat.archived);
-        assert_eq!(chat.last_message_preview.as_deref(), Some("preview text"));
-        assert_eq!(chat.last_message_at, Some(ts(5_000)));
+        let thread = ws.thread("thread-1").unwrap().unwrap();
+        assert_eq!(thread.title.as_deref(), Some("Renamed"));
+        assert!(thread.archived);
+        assert_eq!(thread.last_message_preview.as_deref(), Some("preview text"));
+        assert_eq!(thread.last_message_at, Some(ts(5_000)));
         let dev = &ws.read_devices().unwrap()[0];
         assert_eq!(dev.name, "workstation");
         assert_eq!(dev.last_seen_at, Some(ts(6_000)));
     }
 
     #[test]
-    fn delete_chat_tombstones_row_and_session() {
+    fn delete_thread_tombstones_row_and_session() {
         let ws = WorkspaceDoc::new();
-        ws.upsert_chat(&chat("chat-1", "dev-a")).unwrap();
-        ws.upsert_session(&session("chat-1", "dev-a", SessionStatus::Idle))
+        ws.upsert_thread(&thread("thread-1", "dev-a")).unwrap();
+        ws.upsert_session(&session("thread-1", "dev-a", SessionStatus::Idle))
             .unwrap();
-        assert!(ws.delete_chat("chat-1").unwrap());
-        assert!(ws.read_chats().unwrap().is_empty());
+        assert!(ws.delete_thread("thread-1").unwrap());
+        assert!(ws.read_threads().unwrap().is_empty());
         assert!(ws.read_sessions().unwrap().is_empty());
-        assert!(!ws.delete_chat("chat-1").unwrap());
+        assert!(!ws.delete_thread("thread-1").unwrap());
     }
 
     #[test]
@@ -1296,11 +1361,11 @@ mod tests {
         let a = WorkspaceDoc::new();
         let b = WorkspaceDoc::new();
         a.upsert_device(&device("dev-a", "laptop")).unwrap();
-        a.upsert_chat(&chat("chat-a", "dev-a")).unwrap();
-        a.upsert_session(&session("chat-a", "dev-a", SessionStatus::Working))
+        a.upsert_thread(&thread("thread-a", "dev-a")).unwrap();
+        a.upsert_session(&session("thread-a", "dev-a", SessionStatus::Working))
             .unwrap();
         b.upsert_device(&device("dev-b", "vps")).unwrap();
-        b.upsert_chat(&chat("chat-b", "dev-b")).unwrap();
+        b.upsert_thread(&thread("thread-b", "dev-b")).unwrap();
 
         cross_sync(&a, &b);
 
@@ -1312,8 +1377,8 @@ mod tests {
             vec!["dev-a", "dev-b"]
         );
         assert_eq!(
-            sa.chats.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
-            vec!["chat-a", "chat-b"]
+            sa.threads.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+            vec!["thread-a", "thread-b"]
         );
         assert_eq!(sa.sessions.len(), 1);
     }
@@ -1368,13 +1433,13 @@ mod tests {
         let a = WorkspaceDoc::new();
         a.upsert_space(&space("sp-1", "dev-a", "/tmp/one")).unwrap();
         a.upsert_space(&space("sp-2", "dev-a", "/tmp/two")).unwrap();
-        let mut in_space = chat("chat-1", "dev-a");
+        let mut in_space = thread("thread-1", "dev-a");
         in_space.space_id = Some("sp-1".into());
-        let mut other = chat("chat-2", "dev-a");
+        let mut other = thread("thread-2", "dev-a");
         other.space_id = Some("sp-2".into());
-        a.upsert_chat(&in_space).unwrap();
-        a.upsert_chat(&other).unwrap();
-        a.upsert_session(&session("chat-1", "dev-a", SessionStatus::Working))
+        a.upsert_thread(&in_space).unwrap();
+        a.upsert_thread(&other).unwrap();
+        a.upsert_session(&session("thread-1", "dev-a", SessionStatus::Working))
             .unwrap();
 
         let b = WorkspaceDoc::from_doc({
@@ -1385,7 +1450,7 @@ mod tests {
 
         let deleted = a.delete_space("sp-1").unwrap();
         assert!(deleted.existed);
-        assert_eq!(deleted.chat_ids, vec!["chat-1".to_string()]);
+        assert_eq!(deleted.thread_ids, vec!["thread-1".to_string()]);
         cross_sync(&a, &b);
 
         for ws in [&a, &b] {
@@ -1400,47 +1465,47 @@ mod tests {
             );
             assert_eq!(
                 state
-                    .chats
+                    .threads
                     .iter()
                     .map(|c| c.id.as_str())
                     .collect::<Vec<_>>(),
-                vec!["chat-2"]
+                vec!["thread-2"]
             );
             assert!(state.sessions.is_empty());
         }
         let again = b.delete_space("sp-1").unwrap();
         assert!(!again.existed);
-        assert!(again.chat_ids.is_empty());
+        assert!(again.thread_ids.is_empty());
     }
 
     #[test]
-    fn chat_seen_is_monotonic_and_settles_lww() {
+    fn thread_seen_is_monotonic_and_settles_lww() {
         let a = WorkspaceDoc::new();
-        a.upsert_chat(&chat("chat-1", "dev-a")).unwrap();
-        assert!(a.set_chat_seen("chat-1", ts(5_000)).unwrap());
+        a.upsert_thread(&thread("thread-1", "dev-a")).unwrap();
+        assert!(a.set_thread_seen("thread-1", ts(5_000)).unwrap());
         assert_eq!(
-            a.chat("chat-1").unwrap().unwrap().last_seen_at,
+            a.thread("thread-1").unwrap().unwrap().last_seen_at,
             Some(ts(5_000))
         );
         let before = a.doc().oplog_vv();
-        assert!(a.set_chat_seen("chat-1", ts(4_000)).unwrap());
+        assert!(a.set_thread_seen("thread-1", ts(4_000)).unwrap());
         assert_eq!(a.doc().oplog_vv(), before);
         assert_eq!(
-            a.chat("chat-1").unwrap().unwrap().last_seen_at,
+            a.thread("thread-1").unwrap().unwrap().last_seen_at,
             Some(ts(5_000))
         );
-        assert!(!a.set_chat_seen("nope", ts(1)).unwrap());
+        assert!(!a.set_thread_seen("nope", ts(1)).unwrap());
 
         let b = WorkspaceDoc::from_doc({
             let d = LoroDoc::new();
             d.import(&a.export_snapshot().unwrap()).unwrap();
             d
         });
-        a.set_chat_seen("chat-1", ts(9_000)).unwrap();
-        b.set_chat_seen("chat-1", ts(9_001)).unwrap();
+        a.set_thread_seen("thread-1", ts(9_000)).unwrap();
+        b.set_thread_seen("thread-1", ts(9_001)).unwrap();
         cross_sync(&a, &b);
-        let seen_a = a.chat("chat-1").unwrap().unwrap().last_seen_at;
-        let seen_b = b.chat("chat-1").unwrap().unwrap().last_seen_at;
+        let seen_a = a.thread("thread-1").unwrap().unwrap().last_seen_at;
+        let seen_b = b.thread("thread-1").unwrap().unwrap().last_seen_at;
         assert_eq!(seen_a, seen_b);
         assert!(matches!(seen_a, Some(t) if t == ts(9_000) || t == ts(9_001)));
     }
@@ -1463,24 +1528,24 @@ mod tests {
     #[test]
     fn concurrent_rename_settles_lww_on_both_peers() {
         let a = WorkspaceDoc::new();
-        a.upsert_chat(&chat("chat-1", "dev-a")).unwrap();
+        a.upsert_thread(&thread("thread-1", "dev-a")).unwrap();
         let b = WorkspaceDoc::from_doc({
             let d = LoroDoc::new();
             d.import(&a.export_snapshot().unwrap()).unwrap();
             d
         });
 
-        a.rename_chat("chat-1", "from a").unwrap();
-        b.rename_chat("chat-1", "from b").unwrap();
+        a.rename_thread("thread-1", "from a").unwrap();
+        b.rename_thread("thread-1", "from b").unwrap();
         cross_sync(&a, &b);
 
-        let title_a = a.chat("chat-1").unwrap().unwrap().title;
-        let title_b = b.chat("chat-1").unwrap().unwrap().title;
+        let title_a = a.thread("thread-1").unwrap().unwrap().title;
+        let title_b = b.thread("thread-1").unwrap().unwrap().title;
         assert_eq!(title_a, title_b);
         assert!(matches!(
             title_a.as_deref(),
             Some("from a") | Some("from b")
         ));
-        assert_eq!(a.chat("chat-1").unwrap().unwrap().device_id, "dev-a");
+        assert_eq!(a.thread("thread-1").unwrap().unwrap().device_id, "dev-a");
     }
 }

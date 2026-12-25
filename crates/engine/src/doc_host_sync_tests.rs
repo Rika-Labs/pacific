@@ -2,7 +2,7 @@ use super::*;
 use futures::{SinkExt, StreamExt};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use pacific_sync::chat_frames::{decode, encode, frame_type};
+use pacific_sync::thread_frames::{decode, encode, frame_type};
 
 #[derive(Clone, Copy)]
 enum Hold {
@@ -15,7 +15,7 @@ struct Relay {
     url: String,
     release: watch::Sender<bool>,
     joins: Arc<AtomicUsize>,
-    joins_by_chat: Arc<Mutex<HashMap<String, usize>>>,
+    joins_by_thread: Arc<Mutex<HashMap<String, usize>>>,
     rows_requests: Arc<AtomicUsize>,
     received: Arc<Mutex<HashMap<String, loro::LoroDoc>>>,
     task: tokio::task::JoinHandle<()>,
@@ -42,8 +42,8 @@ async fn relay(hold: Hold) -> Relay {
     let joins = Arc::new(AtomicUsize::new(0));
     let rows_requests = Arc::new(AtomicUsize::new(0));
     let joined = joins.clone();
-    let joins_by_chat = Arc::new(Mutex::new(HashMap::new()));
-    let joined_by_chat = joins_by_chat.clone();
+    let joins_by_thread = Arc::new(Mutex::new(HashMap::new()));
+    let joined_by_thread = joins_by_thread.clone();
     let requested = rows_requests.clone();
     let received = Arc::new(Mutex::new(HashMap::<String, loro::LoroDoc>::new()));
     let received_by_peer = received.clone();
@@ -56,7 +56,7 @@ async fn relay(hold: Hold) -> Relay {
                     let checkpoint = checkpoint.clone();
                     let frontier = frontier.clone();
                     let joined = joined.clone();
-                    let joined_by_chat = joined_by_chat.clone();
+                    let joined_by_thread = joined_by_thread.clone();
                     let requested = requested.clone();
                     let received = received_by_peer.clone();
                     let mut gate = gate.clone();
@@ -88,8 +88,8 @@ async fn relay(hold: Hold) -> Relay {
                         }
                         let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await else { return };
                         joined.fetch_add(1, Ordering::SeqCst);
-                        let chat = headers.lines().next().unwrap().split('/').nth(2).unwrap().to_owned();
-                        *lock(&joined_by_chat).entry(chat.clone()).or_default() += 1;
+                        let thread = headers.lines().next().unwrap().split('/').nth(2).unwrap().to_owned();
+                        *lock(&joined_by_thread).entry(thread.clone()).or_default() += 1;
                         let mut sequence = 0u64;
                         while let Some(Ok(message)) = ws.next().await {
                             if let tokio_tungstenite::tungstenite::Message::Text(text) = &message {
@@ -114,7 +114,7 @@ async fn relay(hold: Hold) -> Relay {
                                     encode(frame_type::ROWS_DONE, &serde_json::json!({"headSeq": sequence}), &[])
                                 }
                                 frame_type::PUSH => {
-                                    lock(&received).entry(chat.clone()).or_default().import(&frame.payload).unwrap();
+                                    lock(&received).entry(thread.clone()).or_default().import(&frame.payload).unwrap();
                                     sequence += 1;
                                     encode(frame_type::ACK, &serde_json::json!({"batchId": frame.header["batchId"], "seq": sequence, "dup": false}), &[])
                                 }
@@ -133,7 +133,7 @@ async fn relay(hold: Hold) -> Relay {
         url,
         release,
         joins,
-        joins_by_chat,
+        joins_by_thread,
         rows_requests,
         received,
         task,
@@ -169,7 +169,7 @@ async fn slow_checkpoints_survive_idle_grace_with_all_slots_occupied() {
     let store = Arc::new(DocsStore::open(dir.path()).unwrap());
     for i in 0..ACTIVE_SYNC_CAP {
         let id = format!("slow-{i:02}");
-        store.initialize_chat_outbox(&id, &[]).unwrap();
+        store.initialize_thread_outbox(&id, &[]).unwrap();
         store.schedule_sync_job(&id, "wake").unwrap();
     }
     let host = host(store.clone(), &relay);
@@ -208,17 +208,17 @@ async fn new_wake_during_stalled_backfill_does_not_block_other_admissions() {
     let relay = relay(Hold::Backfill).await;
     let dir = tempfile::tempdir().unwrap();
     let store = Arc::new(DocsStore::open(dir.path()).unwrap());
-    store.initialize_chat_outbox("stalled", &[]).unwrap();
+    store.initialize_thread_outbox("stalled", &[]).unwrap();
     let host = host(store, &relay);
     let stalled = host.open("stalled").unwrap();
     until(|| relay.rows_requests.load(Ordering::SeqCst) == 1).await;
     host.enqueue_wakeup("stalled").unwrap();
     tokio::time::sleep(Duration::from_millis(250)).await;
     let other = host.open("unrelated").unwrap();
-    until(|| lock(&other.chat2).is_some()).await;
+    until(|| lock(&other.thread2).is_some()).await;
     assert!(other.sync_started.load(Ordering::Acquire));
-    assert!(!lock(&stalled.chat2).as_ref().is_some_and(|c| c.caught_up()));
-    assert_eq!(lock(&relay.joins_by_chat).get("stalled"), Some(&1));
+    assert!(!lock(&stalled.thread2).as_ref().is_some_and(|c| c.caught_up()));
+    assert_eq!(lock(&relay.joins_by_thread).get("stalled"), Some(&1));
     assert!(
         host.inner
             .store
@@ -239,13 +239,13 @@ async fn idle_connection_closes_while_caller_keeps_document() {
     let dir = tempfile::tempdir().unwrap();
     let host = host(Arc::new(DocsStore::open(dir.path()).unwrap()), &relay);
     let handle = host.open("idle").unwrap();
-    until(|| lock(&handle.chat2).as_ref().is_some_and(|c| c.caught_up())).await;
-    until(|| !host.inner.store.has_pending_chat_updates("idle").unwrap()).await;
+    until(|| lock(&handle.thread2).as_ref().is_some_and(|c| c.caught_up())).await;
+    until(|| !host.inner.store.has_pending_thread_updates("idle").unwrap()).await;
     handle
         .last_access
         .store(now_ms() - SYNC_IDLE_MS - 1, Ordering::Release);
     until(|| !handle.sync_started.load(Ordering::Acquire)).await;
-    assert!(lock(&handle.chat2).is_none());
+    assert!(lock(&handle.thread2).is_none());
     assert!(lock(&host.inner.handles).contains_key("idle"));
     let writer = handle.writer();
     assert_eq!(handle.writers.load(Ordering::Acquire), 1);
@@ -256,34 +256,34 @@ async fn idle_connection_closes_while_caller_keeps_document() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn slow_hello_reads_as_connecting_until_the_room_answers() {
-    use pacific_proto::ChatSyncState as S;
+    use pacific_proto::ThreadSyncState as S;
     let _budget_guard = SYNC_TEST_LOCK.lock().await;
     let relay = relay(Hold::Hello).await;
     let dir = tempfile::tempdir().unwrap();
     let store = Arc::new(DocsStore::open(dir.path()).unwrap());
-    store.initialize_chat_outbox("slow", &[]).unwrap();
+    store.initialize_thread_outbox("slow", &[]).unwrap();
     let host = host(store, &relay);
     let _handle = host.open("slow").unwrap();
-    let chat = |host: &DocHost| {
-        let chat = host
+    let thread = |host: &DocHost| {
+        let thread = host
             .compute_connectivity()
-            .chats
+            .threads
             .into_iter()
-            .find(|chat| chat.chat_id == "slow")
-            .expect("an open chat is reported");
-        (chat.sync_state, chat.connected, chat.delivery_live)
+            .find(|thread| thread.thread_id == "slow")
+            .expect("an open thread is reported");
+        (thread.sync_state, thread.connected, thread.delivery_live)
     };
     until(|| relay.joins.load(Ordering::SeqCst) == 1).await;
     assert_eq!(
-        chat(&host),
+        thread(&host),
         (S::Connecting, true, false),
         "inside the grace"
     );
     tokio::time::sleep(DEGRADE_GRACE + Duration::from_millis(500)).await;
-    assert_eq!(chat(&host), (S::Connecting, false, false));
+    assert_eq!(thread(&host), (S::Connecting, false, false));
     relay.release.send_replace(true);
-    until(|| chat(&host).2).await;
-    assert_eq!(chat(&host), (S::Synced, true, true));
+    until(|| thread(&host).2).await;
+    assert_eq!(thread(&host), (S::Synced, true, true));
     host.shutdown_workers().await;
 }
 
@@ -409,7 +409,7 @@ async fn rejoin_after_idle_retirement_resumes_from_its_cursor() {
     let relay = rows_relay(5, 2).await;
     let dir = tempfile::tempdir().unwrap();
     let store = Arc::new(DocsStore::open(dir.path()).unwrap());
-    store.initialize_chat_outbox("remote", &[]).unwrap();
+    store.initialize_thread_outbox("remote", &[]).unwrap();
     let host = DocHost::new(
         store.clone(),
         DocHostConfig {
@@ -425,7 +425,7 @@ async fn rejoin_after_idle_retirement_resumes_from_its_cursor() {
             .map(|(_, after)| *after)
     };
     let handle = host.open("remote").unwrap();
-    until(|| lock(&handle.chat2).as_ref().is_some_and(|c| c.caught_up())).await;
+    until(|| lock(&handle.thread2).as_ref().is_some_and(|c| c.caught_up())).await;
     until(|| {
         store.snapshot_cursor("remote").unwrap() == 5
             && store.snapshot_cursor_verified("remote").unwrap()
@@ -448,7 +448,7 @@ async fn rejoin_after_idle_retirement_resumes_from_its_cursor() {
         Some(5),
         "rejoin rewound to the checkpoint"
     );
-    until(|| lock(&handle.chat2).as_ref().is_some_and(|c| c.caught_up())).await;
+    until(|| lock(&handle.thread2).as_ref().is_some_and(|c| c.caught_up())).await;
     assert_eq!(store.snapshot_cursor("remote").unwrap(), 5);
     assert_eq!(handle.doc.doc().get_text("log").to_string(), "1;2;3;4;5;");
     host.shutdown_workers().await;
@@ -470,13 +470,13 @@ fn workspace(store: Arc<DocsStore>) -> WorkspaceHost {
     .unwrap()
 }
 
-fn legacy_chat(workspace: &WorkspaceHost, id: &str, device: &str, generation: Option<u32>) {
+fn legacy_thread(workspace: &WorkspaceHost, id: &str, device: &str, generation: Option<u32>) {
     workspace
-        .create_chat(id, None, Some(device), None, None)
+        .create_thread(id, None, Some(device), None, None)
         .unwrap();
-    let mut row = workspace.chat(id).unwrap().unwrap();
+    let mut row = workspace.thread(id).unwrap().unwrap();
     row.room_gen = generation;
-    workspace.import_chat_row(&row).unwrap();
+    workspace.import_thread_row(&row).unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -489,7 +489,7 @@ async fn twelve_foreign_legacy_wakes_do_not_block_interactive_sync() {
     let workspace = workspace(store.clone());
     for i in 0..ACTIVE_SYNC_CAP {
         let id = format!("legacy-{i:02}");
-        legacy_chat(
+        legacy_thread(
             &workspace,
             &id,
             "another-host",
@@ -511,7 +511,7 @@ async fn twelve_foreign_legacy_wakes_do_not_block_interactive_sync() {
     let interactive = host.open("interactive").unwrap();
     let _view = interactive.watch_messages();
     tokio::time::timeout(Duration::from_secs(2), async {
-        while !lock(&interactive.chat2)
+        while !lock(&interactive.thread2)
             .as_ref()
             .is_some_and(|c| c.caught_up())
         {
@@ -524,7 +524,7 @@ async fn twelve_foreign_legacy_wakes_do_not_block_interactive_sync() {
     assert!(
         lock(&host.inner.handles)
             .values()
-            .filter(|h| h.chat_id.starts_with("legacy-"))
+            .filter(|h| h.thread_id.starts_with("legacy-"))
             .all(|h| !h.sync_started.load(Ordering::Acquire)
                 && !h.sync_requested.load(Ordering::Acquire))
     );
@@ -549,21 +549,21 @@ async fn admissible_wakes_preserve_missing_rows_modern_readers_and_local_epoch()
     let store = Arc::new(DocsStore::open(dir.path()).unwrap());
     let workspace = workspace(store.clone());
     workspace
-        .create_chat("modern-foreign", None, Some("another-host"), None, None)
+        .create_thread("modern-foreign", None, Some("another-host"), None, None)
         .unwrap();
-    legacy_chat(&workspace, "epoch-override", "another-host", Some(1));
+    legacy_thread(&workspace, "epoch-override", "another-host", Some(1));
     let thin = SessionDoc::init("epoch-override").unwrap();
     store
         .save_snapshot_with_cursor(
             "epoch-override",
             &thin.export_snapshot().unwrap(),
             0,
-            crate::chat2_host::CHAT2_DOC_EPOCH,
+            crate::thread2_host::THREAD2_DOC_EPOCH,
         )
         .unwrap();
     let ids = ["missing-row", "modern-foreign", "epoch-override"];
     for id in ids {
-        store.initialize_chat_outbox(id, &[]).unwrap();
+        store.initialize_thread_outbox(id, &[]).unwrap();
         store.schedule_sync_job(id, "wake").unwrap();
     }
     let host = host(store.clone(), &relay);
@@ -578,9 +578,9 @@ async fn admissible_wakes_preserve_missing_rows_modern_readers_and_local_epoch()
             "retired before catch-up"
         );
     }
-    assert!(workspace.chat("missing-row").unwrap().is_none());
+    assert!(workspace.thread("missing-row").unwrap().is_none());
     workspace
-        .create_chat("missing-row", None, Some("another-host"), None, None)
+        .create_thread("missing-row", None, Some("another-host"), None, None)
         .unwrap();
     relay.release.send_replace(true);
     until(|| store.sync_work_counts().unwrap().1 == 0).await;
@@ -599,7 +599,7 @@ async fn legacy_admission_rechecks_owner_and_retires_only_the_captured_wake() {
     let dir = tempfile::tempdir().unwrap();
     let store = Arc::new(DocsStore::open(dir.path()).unwrap());
     let workspace = workspace(store.clone());
-    legacy_chat(&workspace, "reassigned", "host", None);
+    legacy_thread(&workspace, "reassigned", "host", None);
     let host = DocHost::new(
         store.clone(),
         DocHostConfig {
@@ -622,19 +622,19 @@ async fn legacy_admission_rechecks_owner_and_retires_only_the_captured_wake() {
         .insert(0, "keep this edit")
         .unwrap();
     handle.doc.doc().commit();
-    let crate::chat2_host::CappedExport::Chunks(updates) =
-        crate::chat2_host::publication_updates(handle.doc.doc()).unwrap()
+    let crate::thread2_host::CappedExport::Chunks(updates) =
+        crate::thread2_host::publication_updates(handle.doc.doc()).unwrap()
     else {
         panic!("expected small publication chunks");
     };
     store
-        .enqueue_chat_update("reassigned", "local-batch", &updates[0])
+        .enqueue_thread_update("reassigned", "local-batch", &updates[0])
         .unwrap();
-    let outbox = store.pending_chat_updates("reassigned").unwrap();
+    let outbox = store.pending_thread_updates("reassigned").unwrap();
     host.enqueue_wakeup("reassigned").unwrap();
     let old = store.sync_job_version("reassigned", "wake").unwrap();
     workspace
-        .set_chat_host("reassigned", "another-host")
+        .set_thread_host("reassigned", "another-host")
         .unwrap();
     host.enqueue_wakeup("reassigned").unwrap();
     let newer = store.sync_job_version("reassigned", "wake").unwrap();
@@ -645,12 +645,12 @@ async fn legacy_admission_rechecks_owner_and_retires_only_the_captured_wake() {
     assert!(!handle.sync_started.load(Ordering::Acquire));
     assert_eq!(host.prepare_sync_admission(&handle, newer).unwrap(), None);
     assert_eq!(store.sync_job_version("reassigned", "wake").unwrap(), None);
-    assert_eq!(store.pending_chat_updates("reassigned").unwrap(), outbox);
+    assert_eq!(store.pending_thread_updates("reassigned").unwrap(), outbox);
     assert_eq!(
         handle.doc.doc().get_text("local-edit").to_string(),
         "keep this edit"
     );
-    workspace.set_chat_room_gen("reassigned", 2).unwrap();
+    workspace.set_thread_room_gen("reassigned", 2).unwrap();
     host.enqueue_wakeup("reassigned").unwrap();
     let cutover = store.sync_job_version("reassigned", "wake").unwrap();
     assert_eq!(host.prepare_sync_admission(&handle, cutover).unwrap(), None);
@@ -662,9 +662,9 @@ async fn legacy_admission_rechecks_owner_and_retires_only_the_captured_wake() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn forty_eight_chats_drain_without_restarting_views_or_writers() {
+async fn forty_eight_threads_drain_without_restarting_views_or_writers() {
     let _budget_guard = SYNC_TEST_LOCK.lock().await;
-    const CHATS: usize = 48;
+    const THREADS: usize = 48;
     const PROTECTED: usize = 8;
     let relay = relay(Hold::Backfill).await;
     relay.release.send_replace(true);
@@ -674,9 +674,9 @@ async fn forty_eight_chats_drain_without_restarting_views_or_writers() {
     let mut handles = Vec::new();
     let mut views = Vec::new();
     let mut writers = Vec::new();
-    for i in 0..CHATS {
+    for i in 0..THREADS {
         let id = format!("load-{i:02}");
-        store.initialize_chat_outbox(&id, &[]).unwrap();
+        store.initialize_thread_outbox(&id, &[]).unwrap();
         let handle = host.open_local(&id).unwrap();
         if i < PROTECTED / 2 {
             views.push(handle.watch_messages());
@@ -691,7 +691,7 @@ async fn forty_eight_chats_drain_without_restarting_views_or_writers() {
     until(|| {
         handles[..PROTECTED]
             .iter()
-            .all(|h| lock(&h.chat2).as_ref().is_some_and(|c| c.caught_up()))
+            .all(|h| lock(&h.thread2).as_ref().is_some_and(|c| c.caught_up()))
     })
     .await;
     let mut peak = 0;
@@ -701,7 +701,7 @@ async fn forty_eight_chats_drain_without_restarting_views_or_writers() {
                 .store(now_ms() - SYNC_QUANTUM_MS - 1, Ordering::Release);
             h.last_access
                 .store(now_ms() - SYNC_IDLE_MS - 1, Ordering::Release);
-            host.enqueue_wakeup(&h.chat_id).unwrap();
+            host.enqueue_wakeup(&h.thread_id).unwrap();
         }
         if round == 0 {
             for h in &handles[PROTECTED..] {
@@ -723,7 +723,7 @@ async fn forty_eight_chats_drain_without_restarting_views_or_writers() {
                         h.sync_started.load(Ordering::Acquire),
                         "protected client retired"
                     );
-                    assert_eq!(lock(&relay.joins_by_chat).get(&h.chat_id), Some(&1));
+                    assert_eq!(lock(&relay.joins_by_thread).get(&h.thread_id), Some(&1));
                 }
                 if store.sync_work_counts().unwrap() == (0, 0) {
                     break;
@@ -734,13 +734,13 @@ async fn forty_eight_chats_drain_without_restarting_views_or_writers() {
         .await
         .expect("48-chat backlog did not drain");
     }
-    assert_eq!(lock(&relay.joins_by_chat).len(), CHATS);
+    assert_eq!(lock(&relay.joins_by_thread).len(), THREADS);
     assert!(
         peak > PROTECTED as u64,
         "background never competed for capacity"
     );
     eprintln!(
-        "48 chats, 3 wake waves, peak clients={peak}, protected reconnects=0, durable backlog=0"
+        "48 threads, 3 wake waves, peak clients={peak}, protected reconnects=0, durable backlog=0"
     );
     drop((views, writers));
     host.shutdown_workers().await;
@@ -757,18 +757,18 @@ async fn active_outboxes_do_not_rotate_clients_even_at_capacity() {
     let mut handles = Vec::new();
     for i in 0..ACTIVE_SYNC_CAP {
         let id = format!("active-{i:02}");
-        store.initialize_chat_outbox(&id, &[]).unwrap();
+        store.initialize_thread_outbox(&id, &[]).unwrap();
         handles.push(host.open(&id).unwrap());
     }
     until(|| {
         handles
             .iter()
-            .all(|h| lock(&h.chat2).as_ref().is_some_and(|c| c.caught_up()))
+            .all(|h| lock(&h.thread2).as_ref().is_some_and(|c| c.caught_up()))
     })
     .await;
     for h in &handles {
         store
-            .enqueue_chat_update(&h.chat_id, "pending", b"held")
+            .enqueue_thread_update(&h.thread_id, "pending", b"held")
             .unwrap();
         h.sync_last_started
             .store(now_ms() - SYNC_QUANTUM_MS - 1, Ordering::Release);
@@ -795,7 +795,7 @@ async fn spare_capacity_admits_waiters_without_rotating_aged_clients() {
     let mut writers = Vec::new();
     for i in 0..20 {
         let id = format!("spare-{i:02}");
-        store.initialize_chat_outbox(&id, &[]).unwrap();
+        store.initialize_thread_outbox(&id, &[]).unwrap();
         let h = host.open(&id).unwrap();
         writers.push(h.writer());
         handles.push(h);
@@ -803,20 +803,20 @@ async fn spare_capacity_admits_waiters_without_rotating_aged_clients() {
     until(|| {
         handles
             .iter()
-            .all(|h| lock(&h.chat2).as_ref().is_some_and(|c| c.caught_up()))
+            .all(|h| lock(&h.thread2).as_ref().is_some_and(|c| c.caught_up()))
     })
     .await;
     for h in &handles {
         h.sync_last_started
             .store(now_ms() - SYNC_QUANTUM_MS - 1, Ordering::Release);
     }
-    host.focus_chat("extra").unwrap();
+    host.focus_thread("extra").unwrap();
     let extra = host.open("extra").unwrap();
     let _writer = extra.writer();
-    until(|| lock(&extra.chat2).as_ref().is_some_and(|c| c.caught_up())).await;
+    until(|| lock(&extra.thread2).as_ref().is_some_and(|c| c.caught_up())).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     for h in &handles {
-        assert_eq!(lock(&relay.joins_by_chat).get(&h.chat_id), Some(&1));
+        assert_eq!(lock(&relay.joins_by_thread).get(&h.thread_id), Some(&1));
     }
     host.shutdown_workers().await;
 }
@@ -832,13 +832,13 @@ async fn contention_retires_only_one_unprotected_client_for_one_waiter() {
     let mut handles = Vec::new();
     for i in 0..ACTIVE_SYNC_CAP {
         let id = format!("rotate-{i:02}");
-        store.initialize_chat_outbox(&id, &[]).unwrap();
+        store.initialize_thread_outbox(&id, &[]).unwrap();
         handles.push(host.open(&id).unwrap());
     }
     until(|| {
         handles
             .iter()
-            .all(|h| lock(&h.chat2).as_ref().is_some_and(|c| c.caught_up()))
+            .all(|h| lock(&h.thread2).as_ref().is_some_and(|c| c.caught_up()))
     })
     .await;
     for h in &handles {
@@ -848,7 +848,7 @@ async fn contention_retires_only_one_unprotected_client_for_one_waiter() {
     }
     let extra = host.open("extra").unwrap();
     let _view = extra.watch_messages();
-    until(|| lock(&extra.chat2).as_ref().is_some_and(|c| c.caught_up())).await;
+    until(|| lock(&extra.thread2).as_ref().is_some_and(|c| c.caught_up())).await;
     let stopped = handles
         .iter()
         .filter(|h| !h.sync_started.load(Ordering::Acquire))
@@ -858,7 +858,7 @@ async fn contention_retires_only_one_unprotected_client_for_one_waiter() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn forty_eight_chats_preserve_fresh_views_then_drain_when_one_view_closes() {
+async fn forty_eight_threads_preserve_fresh_views_then_drain_when_one_view_closes() {
     let _budget_guard = SYNC_TEST_LOCK.lock().await;
     let relay = relay(Hold::Backfill).await;
     relay.release.send_replace(true);
@@ -869,7 +869,7 @@ async fn forty_eight_chats_preserve_fresh_views_then_drain_when_one_view_closes(
     let mut views = Vec::new();
     for i in 0..ACTIVE_SYNC_CAP {
         let id = format!("view-{i:02}");
-        store.initialize_chat_outbox(&id, &[]).unwrap();
+        store.initialize_thread_outbox(&id, &[]).unwrap();
         let h = host.open(&id).unwrap();
         views.push(h.watch_messages());
         handles.push(h);
@@ -877,12 +877,12 @@ async fn forty_eight_chats_preserve_fresh_views_then_drain_when_one_view_closes(
     until(|| {
         handles
             .iter()
-            .all(|h| lock(&h.chat2).as_ref().is_some_and(|c| c.caught_up()))
+            .all(|h| lock(&h.thread2).as_ref().is_some_and(|c| c.caught_up()))
     })
     .await;
     for i in 0..(48 - ACTIVE_SYNC_CAP) {
         let id = format!("background-{i:02}");
-        store.initialize_chat_outbox(&id, &[]).unwrap();
+        store.initialize_thread_outbox(&id, &[]).unwrap();
         host.enqueue_wakeup(&id).unwrap();
     }
     tokio::time::sleep(Duration::from_millis(700)).await;
@@ -902,14 +902,14 @@ async fn forty_eight_chats_preserve_fresh_views_then_drain_when_one_view_closes(
             );
             for h in &handles[..ACTIVE_SYNC_CAP - 1] {
                 assert!(h.sync_started.load(Ordering::Acquire));
-                assert_eq!(lock(&relay.joins_by_chat).get(&h.chat_id), Some(&1));
+                assert_eq!(lock(&relay.joins_by_thread).get(&h.thread_id), Some(&1));
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await
     .expect("background work did not resume when a view closed");
-    assert_eq!(lock(&relay.joins_by_chat).len(), 48);
+    assert_eq!(lock(&relay.joins_by_thread).len(), 48);
     host.shutdown_workers().await;
 }
 
@@ -924,14 +924,14 @@ async fn saturated_protected_clients_do_not_load_cold_backlog() {
     let mut views = Vec::new();
     for n in 0..ACTIVE_SYNC_CAP {
         let id = format!("view-{n}");
-        store.initialize_chat_outbox(&id, &[]).unwrap();
+        store.initialize_thread_outbox(&id, &[]).unwrap();
         views.push(host.open(&id).unwrap().watch_messages());
     }
     until(|| relay.joins.load(Ordering::SeqCst) == ACTIVE_SYNC_CAP).await;
     let loads = host.inner.document_loads.load(Ordering::Relaxed);
     for n in 0..128 {
         let id = format!("cold-{n:03}");
-        store.initialize_chat_outbox(&id, &[]).unwrap();
+        store.initialize_thread_outbox(&id, &[]).unwrap();
         host.enqueue_wakeup(&id).unwrap();
     }
     tokio::time::sleep(Duration::from_millis(1300)).await;
@@ -954,7 +954,7 @@ async fn newer_view_displaces_one_older_view_without_reconnect_ping_pong() {
     let mut writers = Vec::new();
     for n in 0..ACTIVE_SYNC_CAP {
         let id = format!("view-{n:02}");
-        store.initialize_chat_outbox(&id, &[]).unwrap();
+        store.initialize_thread_outbox(&id, &[]).unwrap();
         let h = host.open(&id).unwrap();
         views.push(h.watch_messages());
         if n == 0 {
@@ -965,7 +965,7 @@ async fn newer_view_displaces_one_older_view_without_reconnect_ping_pong() {
     until(|| {
         handles
             .iter()
-            .all(|h| lock(&h.chat2).as_ref().is_some_and(|c| c.caught_up()))
+            .all(|h| lock(&h.thread2).as_ref().is_some_and(|c| c.caught_up()))
     })
     .await;
     for (n, h) in handles.iter().enumerate() {
@@ -975,10 +975,10 @@ async fn newer_view_displaces_one_older_view_without_reconnect_ping_pong() {
     for n in 0..32 {
         host.enqueue_wakeup(&format!("cold-{n}")).unwrap();
     }
-    host.focus_chat("new-view").unwrap();
+    host.focus_thread("new-view").unwrap();
     let fresh = host.open("new-view").unwrap();
     let _fresh_view = fresh.watch_messages();
-    until(|| lock(&fresh.chat2).as_ref().is_some_and(|c| c.caught_up())).await;
+    until(|| lock(&fresh.thread2).as_ref().is_some_and(|c| c.caught_up())).await;
     tokio::time::sleep(Duration::from_millis(1000)).await;
     assert_eq!(relay.joins.load(Ordering::SeqCst), ACTIVE_SYNC_CAP + 1);
     assert_eq!(
@@ -990,7 +990,7 @@ async fn newer_view_displaces_one_older_view_without_reconnect_ping_pong() {
     );
     assert!(handles[0].sync_started.load(Ordering::Acquire));
     assert!(!handles[1].sync_started.load(Ordering::Acquire));
-    host.focus_chat(&handles[1].chat_id).unwrap();
+    host.focus_thread(&handles[1].thread_id).unwrap();
     until(|| handles[1].sync_started.load(Ordering::Acquire)).await;
     assert!(handles[0].sync_started.load(Ordering::Acquire));
     host.shutdown_workers().await;
@@ -1007,18 +1007,18 @@ async fn focused_waiter_displaces_one_running_writer_without_stopping_local_writ
     let mut writers = Vec::new();
     for n in 0..ACTIVE_SYNC_CAP {
         let id = format!("writer-{n}");
-        store.initialize_chat_outbox(&id, &[]).unwrap();
+        store.initialize_thread_outbox(&id, &[]).unwrap();
         writers.push(host.open(&id).unwrap().writer());
-        host.focus_chat(&id).unwrap();
+        host.focus_thread(&id).unwrap();
     }
     until(|| relay.joins.load(Ordering::SeqCst) == ACTIVE_SYNC_CAP).await;
-    host.focus_chat("writer-0").unwrap();
+    host.focus_thread("writer-0").unwrap();
     host.open("writer-1").unwrap();
-    host.focus_chat("new-view").unwrap();
+    host.focus_thread("new-view").unwrap();
     let fresh = host.open("new-view").unwrap();
     let _view = fresh.watch_messages();
 
-    until(|| lock(&fresh.chat2).as_ref().is_some_and(|c| c.caught_up())).await;
+    until(|| lock(&fresh.thread2).as_ref().is_some_and(|c| c.caught_up())).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(relay.joins.load(Ordering::SeqCst), ACTIVE_SYNC_CAP + 1);
     let handles: Vec<_> = lock(&host.inner.handles).values().cloned().collect();
@@ -1030,25 +1030,25 @@ async fn focused_waiter_displaces_one_running_writer_without_stopping_local_writ
         .collect();
     assert_eq!(displaced.len(), 1);
     let h = displaced[0];
-    assert_eq!(h.chat_id, "writer-1");
+    assert_eq!(h.thread_id, "writer-1");
     h.doc
         .doc()
         .get_text("while-queued")
         .insert(0, "still running")
         .unwrap();
     h.doc.doc().commit();
-    until(|| store.has_pending_chat_updates(&h.chat_id).unwrap()).await;
+    until(|| store.has_pending_thread_updates(&h.thread_id).unwrap()).await;
     assert!(h.sync_requested.load(Ordering::Acquire));
     let old_focus = h.last_focus.load(Ordering::Acquire);
-    let reread = host.open(&h.chat_id).unwrap();
+    let reread = host.open(&h.thread_id).unwrap();
     let _read = reread.watch_messages();
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(!h.sync_started.load(Ordering::Acquire));
     assert_eq!(h.last_focus.load(Ordering::Acquire), old_focus);
-    host.focus_chat(&h.chat_id).unwrap();
+    host.focus_thread(&h.thread_id).unwrap();
     until(|| {
-        lock(&h.chat2).as_ref().is_some_and(|c| c.caught_up())
-            && !store.has_pending_chat_updates(&h.chat_id).unwrap()
+        lock(&h.thread2).as_ref().is_some_and(|c| c.caught_up())
+            && !store.has_pending_thread_updates(&h.thread_id).unwrap()
     })
     .await;
     assert_eq!(
@@ -1076,7 +1076,7 @@ async fn interactive_handoff_prefers_an_unprotected_slot_over_a_view() {
     let mut views = Vec::new();
     for n in 0..ACTIVE_SYNC_CAP {
         let id = format!("existing-{n:02}");
-        store.initialize_chat_outbox(&id, &[]).unwrap();
+        store.initialize_thread_outbox(&id, &[]).unwrap();
         let h = host.open(&id).unwrap();
         if n > 0 {
             views.push(h.watch_messages());
@@ -1086,7 +1086,7 @@ async fn interactive_handoff_prefers_an_unprotected_slot_over_a_view() {
     until(|| {
         handles
             .iter()
-            .all(|h| lock(&h.chat2).as_ref().is_some_and(|c| c.caught_up()))
+            .all(|h| lock(&h.thread2).as_ref().is_some_and(|c| c.caught_up()))
     })
     .await;
     for h in &handles {
@@ -1095,14 +1095,14 @@ async fn interactive_handoff_prefers_an_unprotected_slot_over_a_view() {
     for n in 0..32 {
         host.enqueue_wakeup(&format!("cold-{n}")).unwrap();
     }
-    host.focus_chat("new-view").unwrap();
+    host.focus_thread("new-view").unwrap();
     let fresh = host.open("new-view").unwrap();
     let _view = fresh.watch_messages();
-    until(|| lock(&fresh.chat2).as_ref().is_some_and(|c| c.caught_up())).await;
+    until(|| lock(&fresh.thread2).as_ref().is_some_and(|c| c.caught_up())).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     for h in &handles[1..] {
         assert!(h.sync_started.load(Ordering::Acquire));
-        assert_eq!(lock(&relay.joins_by_chat).get(h.chat_id()), Some(&1));
+        assert_eq!(lock(&relay.joins_by_thread).get(h.thread_id()), Some(&1));
     }
     host.shutdown_workers().await;
 }
@@ -1110,7 +1110,7 @@ async fn interactive_handoff_prefers_an_unprotected_slot_over_a_view() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn forty_eight_parent_and_subagent_writers_all_get_service_at_capacity() {
     let _budget_guard = SYNC_TEST_LOCK.lock().await;
-    const CHATS: usize = 48;
+    const THREADS: usize = 48;
     let relay = relay(Hold::Backfill).await;
     relay.release.send_replace(true);
     let dir = tempfile::tempdir().unwrap();
@@ -1118,7 +1118,7 @@ async fn forty_eight_parent_and_subagent_writers_all_get_service_at_capacity() {
     let host = host(store.clone(), &relay);
     let mut handles = Vec::new();
     let mut writers = Vec::new();
-    for n in 0..CHATS {
+    for n in 0..THREADS {
         let id = if n < 20 {
             format!("parent-{n:02}")
         } else {
@@ -1127,7 +1127,7 @@ async fn forty_eight_parent_and_subagent_writers_all_get_service_at_capacity() {
                 &format!("child-{n:02}"),
             )
         };
-        store.initialize_chat_outbox(&id, &[]).unwrap();
+        store.initialize_thread_outbox(&id, &[]).unwrap();
         let h = host.open_local(&id).unwrap();
         let remote = loro::LoroDoc::new();
         remote.import(&h.doc.export_snapshot().unwrap()).unwrap();
@@ -1141,10 +1141,10 @@ async fn forty_eight_parent_and_subagent_writers_all_get_service_at_capacity() {
     until(|| {
         handles[..ACTIVE_SYNC_CAP]
             .iter()
-            .all(|h| lock(&h.chat2).as_ref().is_some_and(|c| c.caught_up()))
+            .all(|h| lock(&h.thread2).as_ref().is_some_and(|c| c.caught_up()))
     })
     .await;
-    host.focus_chat(&handles[0].chat_id).unwrap();
+    host.focus_thread(&handles[0].thread_id).unwrap();
     for h in &handles[ACTIVE_SYNC_CAP..] {
         host.activate_sync(h);
     }
@@ -1183,13 +1183,13 @@ async fn forty_eight_parent_and_subagent_writers_all_get_service_at_capacity() {
                 );
                 assert!(pacific_sync::budget::shared().stats().sockets <= 32);
                 assert_eq!(
-                    lock(&relay.joins_by_chat).get(&handles[0].chat_id),
+                    lock(&relay.joins_by_thread).get(&handles[0].thread_id),
                     Some(&1),
                     "latest user focus was rotated"
                 );
                 if handles.iter().all(|h| {
                     lock(&relay.received)
-                        .get(&h.chat_id)
+                        .get(&h.thread_id)
                         .is_some_and(|doc| doc.get_text(marker.as_str()).to_string() == "delivered")
                 }) {
                     break;
@@ -1203,25 +1203,25 @@ async fn forty_eight_parent_and_subagent_writers_all_get_service_at_capacity() {
                 .iter()
                 .filter(|h| {
                     !lock(&relay.received)
-                        .get(&h.chat_id)
+                        .get(&h.thread_id)
                         .is_some_and(|doc| doc.get_text(marker.as_str()).to_string() == "delivered")
                 })
                 .map(|h| {
                     (
-                        h.chat_id.clone(),
+                        h.thread_id.clone(),
                         h.sync_started.load(Ordering::Acquire),
-                        store.has_pending_chat_updates(&h.chat_id).unwrap(),
-                        lock(&relay.joins_by_chat).get(&h.chat_id).copied(),
+                        store.has_pending_thread_updates(&h.thread_id).unwrap(),
+                        lock(&relay.joins_by_thread).get(&h.thread_id).copied(),
                     )
                 })
                 .collect();
             panic!("round {round} failed: {error}; missing={missing:?}");
         });
     }
-    assert_eq!(lock(&relay.joins_by_chat).len(), CHATS);
+    assert_eq!(lock(&relay.joins_by_thread).len(), THREADS);
     assert_eq!(
         writers.len(),
-        CHATS,
+        THREADS,
         "agent leases must survive transport rotation"
     );
     host.shutdown_workers().await;
@@ -1239,7 +1239,7 @@ async fn overdue_writer_gets_a_full_service_turn_despite_new_focuses() {
     let mut writers = Vec::new();
     for n in 0..ACTIVE_SYNC_CAP {
         let id = format!("writer-{n:02}");
-        store.initialize_chat_outbox(&id, &[]).unwrap();
+        store.initialize_thread_outbox(&id, &[]).unwrap();
         let h = host.open(&id).unwrap();
         writers.push(h.writer());
         handles.push(h);
@@ -1247,7 +1247,7 @@ async fn overdue_writer_gets_a_full_service_turn_despite_new_focuses() {
     until(|| {
         handles
             .iter()
-            .all(|h| lock(&h.chat2).as_ref().is_some_and(|c| c.caught_up()))
+            .all(|h| lock(&h.thread2).as_ref().is_some_and(|c| c.caught_up()))
     })
     .await;
     let overdue = host.open("overdue-child").unwrap();
@@ -1259,16 +1259,16 @@ async fn overdue_writer_gets_a_full_service_turn_despite_new_focuses() {
     overdue
         .sync_wait_since
         .store(now_ms() - SYNC_QUANTUM_MS - 1, Ordering::Release);
-    until(|| lock(&overdue.chat2).as_ref().is_some_and(|c| c.caught_up())).await;
+    until(|| lock(&overdue.thread2).as_ref().is_some_and(|c| c.caught_up())).await;
     assert!(overdue.sync_service_until.load(Ordering::Acquire) > now_ms());
     for n in 0..6 {
         let id = format!("new-focus-{n}");
-        host.focus_chat(&id).unwrap();
+        host.focus_thread(&id).unwrap();
         let h = host.open(&id).unwrap();
         let _view = h.watch_messages();
-        until(|| lock(&h.chat2).as_ref().is_some_and(|c| c.caught_up())).await;
+        until(|| lock(&h.thread2).as_ref().is_some_and(|c| c.caught_up())).await;
         assert!(overdue.sync_started.load(Ordering::Acquire));
-        assert_eq!(lock(&relay.joins_by_chat).get("overdue-child"), Some(&1));
+        assert_eq!(lock(&relay.joins_by_thread).get("overdue-child"), Some(&1));
     }
     host.shutdown_workers().await;
 }
@@ -1302,7 +1302,7 @@ async fn global_saturation_rotates_between_profiles_below_their_local_caps() {
                     .store(now_ms() - SYNC_QUANTUM_MS - 1, Ordering::Release);
             }
             assert!(pacific_sync::budget::shared().stats().sockets <= 32);
-            if lock(&relay.joins_by_chat).len() == 40 {
+            if lock(&relay.joins_by_thread).len() == 40 {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -1331,13 +1331,13 @@ async fn cold_jobs_get_a_real_timed_turn_without_any_writer_ending() {
     let mut writers = Vec::new();
     for n in 0..ACTIVE_SYNC_CAP {
         let id = format!("resident-{n:02}");
-        store.initialize_chat_outbox(&id, &[]).unwrap();
+        store.initialize_thread_outbox(&id, &[]).unwrap();
         writers.push(host.open(&id).unwrap().writer());
     }
     until(|| relay.joins.load(Ordering::SeqCst) == ACTIVE_SYNC_CAP).await;
     for n in 0..8 {
         let id = format!("cold-timed-{n:02}");
-        store.initialize_chat_outbox(&id, &[]).unwrap();
+        store.initialize_thread_outbox(&id, &[]).unwrap();
         host.enqueue_wakeup(&id).unwrap();
     }
     tokio::time::sleep(Duration::from_millis(700)).await;
@@ -1358,7 +1358,7 @@ async fn cold_jobs_get_a_real_timed_turn_without_any_writer_ending() {
     )
     .await
     .expect("cold work starved behind active writers");
-    assert_eq!(lock(&relay.joins_by_chat).len(), ACTIVE_SYNC_CAP + 8);
+    assert_eq!(lock(&relay.joins_by_thread).len(), ACTIVE_SYNC_CAP + 8);
     assert_eq!(writers.len(), ACTIVE_SYNC_CAP);
     host.shutdown_workers().await;
 }
@@ -1370,17 +1370,17 @@ async fn a_completed_wake_is_not_rechecked_every_tick() {
     relay.release.send_replace(true);
     let dir = tempfile::tempdir().unwrap();
     let store = Arc::new(DocsStore::open(dir.path()).unwrap());
-    store.initialize_chat_outbox("busy", &[]).unwrap();
+    store.initialize_thread_outbox("busy", &[]).unwrap();
     let host = host(store.clone(), &relay);
     let busy = host.open("busy").unwrap();
-    until(|| lock(&busy.chat2).as_ref().is_some_and(|c| c.caught_up())).await;
+    until(|| lock(&busy.thread2).as_ref().is_some_and(|c| c.caught_up())).await;
     host.enqueue_wakeup("busy").unwrap();
     until(|| store.sync_job_version("busy", "wake").unwrap().is_none()).await;
-    assert!(busy.sync_started.load(Ordering::Acquire), "the chat must still sync");
+    assert!(busy.sync_started.load(Ordering::Acquire), "the thread must still sync");
     let before = host.inner.wake_checks.load(Ordering::Relaxed);
     tokio::time::sleep(Duration::from_millis(1_000)).await;
     busy.touch();
-    assert!(busy.sync_started.load(Ordering::Acquire), "the chat must still sync");
+    assert!(busy.sync_started.load(Ordering::Acquire), "the thread must still sync");
     let rechecks = host.inner.wake_checks.load(Ordering::Relaxed) - before;
     assert!(rechecks <= 1, "a completed wake was re-checked {rechecks} times in 1 s");
     host.enqueue_wakeup("busy").unwrap();
@@ -1399,8 +1399,8 @@ async fn a_watched_caught_up_connection_runs_no_passes() {
     let host = host(store.clone(), &relay);
     let handle = host.open("viewed").unwrap();
     let view = handle.watch_messages();
-    until(|| lock(&handle.chat2).as_ref().is_some_and(|c| c.caught_up())).await;
-    until(|| !store.has_pending_chat_updates("viewed").unwrap()).await;
+    until(|| lock(&handle.thread2).as_ref().is_some_and(|c| c.caught_up())).await;
+    until(|| !store.has_pending_thread_updates("viewed").unwrap()).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     let passes = || host.inner.scheduler_passes.load(Ordering::Relaxed);
     let settled = passes();
@@ -1413,7 +1413,7 @@ async fn a_watched_caught_up_connection_runs_no_passes() {
         .store(now_ms() - SYNC_IDLE_MS - 1, Ordering::Release);
     drop(view);
     until(|| !handle.sync_started.load(Ordering::Acquire)).await;
-    assert!(lock(&handle.chat2).is_none());
+    assert!(lock(&handle.thread2).is_none());
     host.shutdown_workers().await;
 }
 
@@ -1447,15 +1447,15 @@ const ROOM_HOST: &str = "host-device";
 
 struct HostPeer {
     doc: pacific_doc::SessionDoc,
-    relay: pacific_sync::chat_relay::RelayHandle,
+    relay: pacific_sync::thread_relay::RelayHandle,
     sent: Mutex<loro::VersionVector>,
 }
 
 struct PeerDoc(loro::LoroDoc);
 
-impl pacific_sync::chat_client::ChatDocSink for PeerDoc {
-    fn apply_row(&self, _: &[u8], _: u64) -> pacific_sync::chat_client::RowImportOutcome {
-        pacific_sync::chat_client::RowImportOutcome::Applied
+impl pacific_sync::thread_client::ThreadDocSink for PeerDoc {
+    fn apply_row(&self, _: &[u8], _: u64) -> pacific_sync::thread_client::RowImportOutcome {
+        pacific_sync::thread_client::RowImportOutcome::Applied
     }
     fn apply_checkpoint(&self, _: &[u8], _: u64) -> Result<(), String> {
         Ok(())
@@ -1480,11 +1480,11 @@ impl pacific_sync::chat_client::ChatDocSink for PeerDoc {
         }
         self.0.export(loro::ExportMode::updates(&vv)).ok()
     }
-    fn relay_import(&self, bytes: &[u8], _: bool) -> pacific_sync::chat_relay::RelayImport {
+    fn relay_import(&self, bytes: &[u8], _: bool) -> pacific_sync::thread_relay::RelayImport {
         match self.0.import(bytes) {
-            Ok(status) if status.pending.is_some() => pacific_sync::chat_relay::RelayImport::Parked,
-            Ok(_) => pacific_sync::chat_relay::RelayImport::Applied,
-            Err(_) => pacific_sync::chat_relay::RelayImport::Unreadable,
+            Ok(status) if status.pending.is_some() => pacific_sync::thread_relay::RelayImport::Parked,
+            Ok(_) => pacific_sync::thread_relay::RelayImport::Applied,
+            Err(_) => pacific_sync::thread_relay::RelayImport::Unreadable,
         }
     }
 }
@@ -1492,10 +1492,10 @@ impl pacific_sync::chat_client::ChatDocSink for PeerDoc {
 impl HostPeer {
     fn new() -> Arc<Self> {
         let loro = loro::LoroDoc::new();
-        let relay = pacific_sync::chat_relay::RelayHandle::spawn(
+        let relay = pacific_sync::thread_relay::RelayHandle::spawn(
             ROOM_HOST,
             Arc::new(PeerDoc(loro.clone())),
-            pacific_sync::chat_relay::RelayPolicy { confirm_queue: true },
+            pacific_sync::thread_relay::RelayPolicy { confirm_queue: true },
         );
         Arc::new(Self {
             doc: pacific_doc::SessionDoc::from_doc(loro),
@@ -1515,6 +1515,7 @@ impl HostPeer {
                 status: None,
                 continuation_of: None,
                 duration_ms: None,
+                reactions: Vec::new(),
             })
             .unwrap();
         let mut sent = lock(&self.sent);
@@ -1526,7 +1527,7 @@ impl HostPeer {
 
 enum RoomPeer {
     Socket(tokio::sync::mpsc::UnboundedSender<tokio_tungstenite::tungstenite::Message>),
-    Host(pacific_sync::chat_relay::RelayHandle),
+    Host(pacific_sync::thread_relay::RelayHandle),
 }
 
 #[derive(Default)]
@@ -1644,7 +1645,7 @@ impl RelayRoom {
             RoomPeer::Socket(tx) => {
                 let _ = tx.send(encode(kind, &header, payload).into());
             }
-            RoomPeer::Host(relay) => relay.room_frame(pacific_sync::chat_frames::WireFrame {
+            RoomPeer::Host(relay) => relay.room_frame(pacific_sync::thread_frames::WireFrame {
                 kind,
                 header,
                 payload: payload.to_vec(),
@@ -1652,7 +1653,7 @@ impl RelayRoom {
         }
     }
 
-    fn route(&self, from: &str, frame: pacific_sync::chat_frames::WireFrame) {
+    fn route(&self, from: &str, frame: pacific_sync::thread_frames::WireFrame) {
         let mut state = lock(&self.state);
         let mut header = frame.header.clone();
         let to = header.as_object_mut().and_then(|h| h.remove("to"));
@@ -1709,7 +1710,7 @@ impl RelayRoom {
         }
         state.peers.insert(ROOM_HOST.into(), RoomPeer::Host(self.host.relay.clone()));
         drop(state);
-        let (tx, mut rx) = tokio::sync::mpsc::channel(pacific_sync::chat_relay::PATH_QUEUE);
+        let (tx, mut rx) = tokio::sync::mpsc::channel(pacific_sync::thread_relay::PATH_QUEUE);
         self.host.relay.room_up(tx);
         let stop = CancellationToken::new();
         *lock(&self.host_socket) = Some(stop.clone());
@@ -1735,7 +1736,7 @@ impl RelayRoom {
     }
 }
 
-fn entry_ids(handle: &ChatDocHandle) -> Vec<String> {
+fn entry_ids(handle: &ThreadDocHandle) -> Vec<String> {
     handle
         .doc
         .read_entries()
@@ -1746,7 +1747,7 @@ fn entry_ids(handle: &ChatDocHandle) -> Vec<String> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn reopening_a_stale_relayed_chat_brings_what_its_host_finished_meanwhile() {
+async fn reopening_a_stale_relayed_thread_brings_what_its_host_finished_meanwhile() {
     use pacific_doc::MessageRole::{Assistant, User};
     let _budget_guard = SYNC_TEST_LOCK.lock().await;
     let room = RelayRoom::open().await;
@@ -1785,14 +1786,14 @@ async fn reopening_a_stale_relayed_chat_brings_what_its_host_finished_meanwhile(
         created_at: None,
         version: None,
         cursor_sdk_version: None,
-        capabilities: vec![pacific_proto::relay_gen::CHAT_RELAY_CAPABILITY.into()],
+        capabilities: vec![pacific_proto::relay_gen::THREAD_RELAY_CAPABILITY.into()],
     });
-    legacy_chat(&workspace, "chat", ROOM_HOST, Some(pacific_proto::relay_gen::RELAY_ROOM_GEN));
+    legacy_thread(&workspace, "chat", ROOM_HOST, Some(pacific_proto::relay_gen::RELAY_ROOM_GEN));
     viewer.set_workspace(workspace);
 
     let handle = viewer.open("chat").unwrap();
     let _view = handle.watch_messages();
-    let caught_up = || lock(&handle.chat2).as_ref().is_some_and(|c| c.caught_up());
+    let caught_up = || lock(&handle.thread2).as_ref().is_some_and(|c| c.caught_up());
     tokio::time::timeout(Duration::from_secs(10), async {
         while entry_ids(&handle) != ["u1", "a1"] || !caught_up() {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -1822,7 +1823,7 @@ async fn reopening_a_stale_relayed_chat_brings_what_its_host_finished_meanwhile(
         }
     })
     .await
-    .expect("reopening the chat never brought the end of the host's turn");
+    .expect("reopening the thread never brought the end of the host's turn");
     assert!(reopened.elapsed() < Duration::from_secs(5), "took {:?}", reopened.elapsed());
     assert_eq!(lock(&room.state).wakes, 1, "the viewer's ask woke the host once");
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -1834,7 +1835,7 @@ async fn reopening_a_stale_relayed_chat_brings_what_its_host_finished_meanwhile(
     .expect("the reopen's ask was answered and settled");
 
     let asked_at = lock(&handle.reopen).asked_at;
-    viewer.focus_chat("chat").unwrap();
+    viewer.focus_thread("chat").unwrap();
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(lock(&handle.reopen).asked_at, asked_at);
     assert!(lock(&handle.reopen).pending.is_none());

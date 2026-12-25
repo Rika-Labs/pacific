@@ -87,9 +87,9 @@ pub fn install(cx: &mut WindowContext, host: &ScriptHost) {
         async move { f.read(arg).await }
     });
     let f = files.clone();
-    host.async_action("files.chat_image", move |arg| {
+    host.async_action("files.thread_image", move |arg| {
         let f = f.clone();
-        async move { f.chat_image(arg).await }
+        async move { f.thread_image(arg).await }
     });
     let f = files.clone();
     host.async_action("files.attachment", move |arg| {
@@ -507,8 +507,8 @@ impl Files {
     async fn params(&self, target: Option<&Value>) -> Result<Map<String, Json>, String> {
         let target = target.ok_or("no target")?;
         let mut out = Map::new();
-        if let Some(chat) = opt_text(target.field("chat")) {
-            out.insert("chatId".into(), Json::String(chat));
+        if let Some(thread) = opt_text(target.field("thread")) {
+            out.insert("chatId".into(), Json::String(thread));
         } else if let Some(space) = opt_text(target.field("space")) {
             out.insert("spaceId".into(), Json::String(space));
         } else {
@@ -681,7 +681,7 @@ impl Files {
         Ok(Value::Nil)
     }
 
-    async fn chat_image(&self, arg: Value) -> Result<Value, String> {
+    async fn thread_image(&self, arg: Value) -> Result<Value, String> {
         self.picture(arg, "ReadChatImageChunk").await
     }
 
@@ -693,14 +693,14 @@ impl Files {
         use std::hash::{Hash, Hasher};
         let mut params = self.params(arg.field("target")).await?;
         if !params.contains_key("chatId") {
-            return Err("no chat".into());
+            return Err("no thread".into());
         }
         if method == "ReadAttachmentChunk" {
             params.remove("chatId");
         }
         let path = text(arg.field("path"));
         if !host_absolute(&path) {
-            return Err("That picture isn't a path on the chat's device.".into());
+            return Err("That picture isn't a path on the thread's device.".into());
         }
         params.insert("path".into(), Json::String(path));
         let mut read = PictureRead::default();

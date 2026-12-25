@@ -15,6 +15,7 @@ export type Palette = {
 	success: string,
 	syntax: { string },
 	entry: string?,
+	sidebar: string?,
 	shell: string?,
 	card: string?,
 	terminal: string?,
@@ -197,7 +198,7 @@ function M.tokens(p: Palette): ({ [string]: any }?, { Fix })
 	local card = p.card or bg
 	local raised = p.raised
 	local menu = M.mix(card, raised, pick(0.34, 0.02))
-	local surfaces = { bg, shell, card, menu }
+	local surfaces = { bg, shell, card, menu, p.sidebar or bg }
 	local code = { bg, card }
 
 	local text = ensure("text.primary", p.text, surfaces, 4.5)
@@ -255,6 +256,7 @@ function M.tokens(p: Palette): ({ [string]: any }?, { Fix })
 		["pacific.segmented.thumb"] = pick(a(text, 0.14), a(card, 0.55)),
 		["pacific.menu.tint"] = a(shell, pick(0.65, 0.45)),
 		["pacific.menu.solid"] = menu,
+		["pacific.menu.popover_shadow"] = pick("0 10 14 0 #00000052", "0 8 14 0 #0000001c"),
 		["pacific.menu.selected"] = a(text, pick(0.09, 0.06)),
 		["pacific.composer.tint"] = pick(a(shell, 0.35), a(card, 0.55)),
 		["pacific.composer.solid"] = pick(M.mix(card, raised, 0.18), card),
@@ -342,6 +344,14 @@ function M.tokens(p: Palette): ({ [string]: any }?, { Fix })
 		if color then
 			out[`pacific.visual.series.{name}`] = ensure(`pacific.visual.series.{name}`, color, { bg }, 3)
 		end
+	end
+	if not dark and M.contrast(bg, WHITE) < 1.04 then
+		out["pacific.inset.bg"] = a(text, 0.035)
+		out["pacific.inset.inactive"] = a(text, 0.035)
+		out["pacific.inset.active"] = a(text, 0.02)
+	end
+	if p.sidebar then
+		out["pacific.sidebar.bg"] = p.sidebar
 	end
 	terminal(out, p, dark, surfaces, card, text, fill.accent, ensure)
 	return out, fixes

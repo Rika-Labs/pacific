@@ -17,7 +17,7 @@ use pacific_proto::{
     SteeringMode,
 };
 
-const CHAT: &str = "chat-queued-att";
+const THREAD: &str = "thread-queued-att";
 
 struct AckHarness;
 
@@ -94,7 +94,7 @@ where
 
 fn entries(core: &EngineCore) -> Vec<SessionMessageEntry> {
     core.doc_host
-        .open(CHAT)
+        .open(THREAD)
         .ok()
         .and_then(|h| h.doc().read_entries().ok())
         .unwrap_or_default()
@@ -154,17 +154,17 @@ async fn run_defers_until_attachment_bytes_land_then_executes_rewritten() {
     client
         .call(
             pacific_rpc::methods::MUTATE,
-            serde_json::json!({ "op": "createChat", "chatId": CHAT, "deviceId": core.device_id }),
+            serde_json::json!({ "op": "createChat", "chatId": THREAD, "deviceId": core.device_id }),
         )
         .await
         .expect("createChat");
     core.workspace
-        .rename_chat(CHAT, "Pre-titled")
-        .expect("rename chat");
+        .rename_thread(THREAD, "Pre-titled")
+        .expect("rename thread");
 
     let pending_ref = "pending://att-1/photo one.png";
     core.doc_host
-        .queue_command(CHAT, run_payload("msg-qa-1", pending_ref))
+        .queue_command(THREAD, run_payload("msg-qa-1", pending_ref))
         .expect("queue run command");
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(
@@ -174,7 +174,7 @@ async fn run_defers_until_attachment_bytes_land_then_executes_rewritten() {
     );
     let commands = core
         .doc_host
-        .open(CHAT)
+        .open(THREAD)
         .unwrap()
         .doc()
         .read_commands()
@@ -247,16 +247,16 @@ async fn run_with_a_non_image_file_defers_executes_and_reads_back() {
     client
         .call(
             pacific_rpc::methods::MUTATE,
-            serde_json::json!({ "op": "createChat", "chatId": CHAT, "deviceId": core.device_id }),
+            serde_json::json!({ "op": "createChat", "chatId": THREAD, "deviceId": core.device_id }),
         )
         .await
         .expect("createChat");
     core.workspace
-        .rename_chat(CHAT, "Pre-titled")
-        .expect("rename chat");
+        .rename_thread(THREAD, "Pre-titled")
+        .expect("rename thread");
 
     core.doc_host
-        .queue_command(CHAT, run_payload("msg-file-1", "pending://att-2/notes.md"))
+        .queue_command(THREAD, run_payload("msg-file-1", "pending://att-2/notes.md"))
         .expect("queue run command");
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(
@@ -332,20 +332,20 @@ async fn queued_row_waits_for_attachment_bytes_then_sends_resolved_paths() {
     client
         .call(
             pacific_rpc::methods::MUTATE,
-            serde_json::json!({ "op": "createChat", "chatId": CHAT, "deviceId": core.device_id }),
+            serde_json::json!({ "op": "createChat", "chatId": THREAD, "deviceId": core.device_id }),
         )
         .await
         .expect("createChat");
     core.workspace
-        .rename_chat(CHAT, "Pre-titled")
-        .expect("rename chat");
+        .rename_thread(THREAD, "Pre-titled")
+        .expect("rename thread");
     core.workspace
-        .set_chat_cwd(CHAT, "~")
-        .expect("set chat cwd");
+        .set_thread_cwd(THREAD, "~")
+        .expect("set thread cwd");
 
     let pending_ref = "pending://att-q1/queued shot.png";
     core.doc_host
-        .queue_message_with_behavior(CHAT, "what is this", vec![pending_ref.into()], false)
+        .queue_message_with_behavior(THREAD, "what is this", vec![pending_ref.into()], false)
         .expect("queue row");
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(
@@ -353,7 +353,7 @@ async fn queued_row_waits_for_attachment_bytes_then_sends_resolved_paths() {
         0,
         "a queued row must wait while its attachment bytes are in transit"
     );
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
     assert_eq!(
         handle.doc().read_queue().unwrap().len(),
         1,

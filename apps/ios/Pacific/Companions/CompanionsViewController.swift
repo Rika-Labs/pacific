@@ -2,35 +2,35 @@ import UIKit
 
 final class CompanionsViewController: UIViewController, UICollectionViewDelegate {
     enum Section: Int, CaseIterable {
-        case agents, sideChats, terminals
+        case agents, sideThreads, terminals
 
         var title: String {
             switch self {
             case .agents: "Agents"
-            case .sideChats: "Side chats"
+            case .sideThreads: "Side threads"
             case .terminals: "Terminals"
             }
         }
     }
 
     enum Action: Hashable {
-        case newSideChat, fork, newTerminal
+        case newSideThread, fork, newTerminal
     }
 
     private enum Item: Hashable {
         case header(Section)
         case agent(String)
         case delegated(String)
-        case sideChat(String)
+        case sideThread(String)
         case terminal(ObjectIdentifier)
         case action(Action)
         case empty(Section)
     }
 
     private let app: AppModel
-    let chatId: String
+    let threadId: String
     var open: ((UIViewController) -> Void)?
-    var openSideChat: ((String) -> Void)?
+    var openSideThread: ((String) -> Void)?
     var initialSection: Section?
     var close: (() -> Void)?
     private var collectionView: UICollectionView!
@@ -46,9 +46,9 @@ final class CompanionsViewController: UIViewController, UICollectionViewDelegate
     private var forking = false
     private let inSheet: Bool
 
-    init(app: AppModel, chatId: String, inSheet: Bool) {
+    init(app: AppModel, threadId: String, inSheet: Bool) {
         self.app = app
-        self.chatId = chatId
+        self.threadId = threadId
         self.inSheet = inSheet
         super.init(nibName: nil, bundle: nil)
     }
@@ -58,8 +58,8 @@ final class CompanionsViewController: UIViewController, UICollectionViewDelegate
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = inSheet ? .clear : Palette.background
-        navigationItem.title = app.row(chatId)?.title ?? "Session"
-        navigationItem.subtitle = "Agents, side chats & terminals"
+        navigationItem.title = app.row(threadId)?.title ?? "Thread"
+        navigationItem.subtitle = app.row(threadId)?.isSpace == true ? "Threads & terminals" : "Agents, side threads & terminals"
         navigationItem.largeTitleDisplayMode = .never
         if inSheet {
             navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
@@ -80,7 +80,9 @@ final class CompanionsViewController: UIViewController, UICollectionViewDelegate
         view.addSubview(collectionView)
 
         let header = UICollectionView.CellRegistration<CompanionHeaderCell, Section> { [weak self] cell, _, section in
-            cell.configure(title: section.title, button: self?.headerButton(section))
+            let isSpace = self.flatMap { $0.app.row($0.threadId)?.isSpace } == true
+            let title = section == .sideThreads && isSpace ? "Threads in this space" : section.title
+            cell.configure(title: title, button: self?.headerButton(section))
         }
         let agent = UICollectionView.CellRegistration<CompanionCell, String> { [weak self] cell, _, id in
             guard let row = self?.agents[id] else { return }
@@ -96,7 +98,7 @@ final class CompanionsViewController: UIViewController, UICollectionViewDelegate
         let side = UICollectionView.CellRegistration<SessionCell, String> { [weak self] cell, _, id in
             guard let vm = self?.sides[id] else { return }
             cell.configure(vm)
-            cell.accessibilityIdentifier = "companion-side-chat"
+            cell.accessibilityIdentifier = "companion-side-thread"
         }
         let terminal = UICollectionView.CellRegistration<CompanionCell, ObjectIdentifier> { [weak self] cell, _, id in
             guard let self, let tab = self.terminals[id] else { return }
@@ -109,8 +111,8 @@ final class CompanionsViewController: UIViewController, UICollectionViewDelegate
             var c = UIListContentConfiguration.cell()
             c.text = switch section {
             case .agents: "No subagents yet"
-            case .sideChats: "Ask something on the side without derailing the main thread."
-            case .terminals: "A shell on this session's computer, in its folder."
+            case .sideThreads: "Ask something on the side without derailing the main thread."
+            case .terminals: "A shell on this thread's computer, in its folder."
             }
             c.textProperties.font = Fonts.ui(.sans, 14)
             c.textProperties.color = Palette.tertiary
@@ -125,16 +127,16 @@ final class CompanionsViewController: UIViewController, UICollectionViewDelegate
             case let .header(s): cv.dequeueConfiguredReusableCell(using: header, for: path, item: s)
             case let .agent(id): cv.dequeueConfiguredReusableCell(using: agent, for: path, item: id)
             case let .delegated(id): cv.dequeueConfiguredReusableCell(using: delegatedCell, for: path, item: id)
-            case let .sideChat(id): cv.dequeueConfiguredReusableCell(using: side, for: path, item: id)
+            case let .sideThread(id): cv.dequeueConfiguredReusableCell(using: side, for: path, item: id)
             case let .terminal(id): cv.dequeueConfiguredReusableCell(using: terminal, for: path, item: id)
             case let .action(a): cv.dequeueConfiguredReusableCell(using: action, for: path, item: a)
             case let .empty(s): cv.dequeueConfiguredReusableCell(using: empty, for: path, item: s)
             }
         }
-        tokens.append(app.observeSession(chatId) { [weak self] in self?.scheduleReload() })
+        tokens.append(app.observeSession(threadId) { [weak self] in self?.scheduleReload() })
         tokens.append(app.observe { [weak self] in self?.scheduleReload() })
-        tokens.append(app.terminals.observe { [weak self] chat in
-            guard let self, chat == self.chatId else { return }
+        tokens.append(app.terminals.observe { [weak self] thread in
+            guard let self, thread == self.threadId else { return }
             self.scheduleReload()
         })
         reload(animated: false)
@@ -151,7 +153,7 @@ final class CompanionsViewController: UIViewController, UICollectionViewDelegate
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        app.client?.warmDirect(chatId: chatId)
+        app.client?.warmDirect(threadId: threadId)
         ticker?.invalidate()
         ticker = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
         if let section = initialSection {
@@ -186,13 +188,13 @@ final class CompanionsViewController: UIViewController, UICollectionViewDelegate
             c.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6)
             return c
         }())
-        if section == .sideChats {
+        if section == .sideThreads {
             button.menu = UIMenu(children: [
-                UIAction(title: "New Side Chat", image: UIImage(systemName: "bubble.left.and.text.bubble.right")) { [weak self] _ in self?.perform(.newSideChat) },
-                UIAction(title: "Fork This Chat", image: UIImage(systemName: "arrow.triangle.branch")) { [weak self] _ in self?.perform(.fork) },
+                UIAction(title: "New Side Thread", image: UIImage(systemName: "bubble.left.and.text.bubble.right")) { [weak self] _ in self?.perform(.newSideThread) },
+                UIAction(title: "Fork This Thread", image: UIImage(systemName: "arrow.triangle.branch")) { [weak self] _ in self?.perform(.fork) },
             ])
             button.showsMenuAsPrimaryAction = true
-            button.accessibilityLabel = "Add side chat"
+            button.accessibilityLabel = "Add side thread"
         } else {
             button.addAction(UIAction { [weak self] _ in self?.perform(.newTerminal) }, for: .touchUpInside)
             button.accessibilityLabel = "New terminal"
@@ -213,38 +215,39 @@ final class CompanionsViewController: UIViewController, UICollectionViewDelegate
     }
 
     private func reload(animated: Bool = true) {
-        let allAgents = app.sessionSubagents(chatId)
-        let agentRows = allAgents.filter { $0.chatId == nil }
-        let delegatedRows = allAgents.filter { $0.chatId != nil }
+        let allAgents = app.sessionSubagents(threadId)
+        let agentRows = allAgents.filter { $0.threadId == nil }
+        let delegatedRows = allAgents.filter { $0.threadId != nil }
         let ordered = agentRows.enumerated().sorted { a, b in
             let (ra, rb) = (a.element.state == .running, b.element.state == .running)
             return ra != rb ? ra : a.offset > b.offset
         }.map(\.element)
-        let sideRows = app.sideChats(of: chatId)
-        let tabs = app.terminals.tabs(for: chatId)
+        let isSpace = app.row(threadId)?.isSpace == true
+        let sideRows = isSpace ? app.spaceThreads(of: threadId) : app.sideThreads(of: threadId)
+        let tabs = app.terminals.tabs(for: threadId)
         var changed: [Item] = []
         let oldAgents = agents
         agents = Dictionary(agentRows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         changed += agents.filter { oldAgents[$0.key] != $0.value }.map { .agent($0.key) }
         let oldDelegated = delegated
-        delegated = Dictionary(delegatedRows.compactMap { r in r.chatId.map { ($0, r) } }, uniquingKeysWith: { a, _ in a })
+        delegated = Dictionary(delegatedRows.compactMap { r in r.threadId.map { ($0, r) } }, uniquingKeysWith: { a, _ in a })
         changed += syncAskers().map { .delegated($0) }
         changed += delegated.filter { oldDelegated[$0.key] != $0.value }.map { .delegated($0.key) }
         let oldSides = sides
         sides = Dictionary(sideRows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        changed += sides.filter { oldSides[$0.key] != $0.value }.map { .sideChat($0.key) }
+        changed += sides.filter { oldSides[$0.key] != $0.value }.map { .sideThread($0.key) }
         terminals = Dictionary(tabs.map { (ObjectIdentifier($0), $0) }, uniquingKeysWith: { a, _ in a })
         changed += tabs.map { .terminal(ObjectIdentifier($0)) }
 
         var s = NSDiffableDataSourceSnapshot<Section, Item>()
         if !ordered.isEmpty || !delegatedRows.isEmpty {
             s.appendSections([.agents])
-            s.appendItems([.header(.agents)] + ordered.map { .agent($0.id) } + delegatedRows.compactMap { $0.chatId.map(Item.delegated) }, toSection: .agents)
+            s.appendItems([.header(.agents)] + ordered.map { .agent($0.id) } + delegatedRows.compactMap { $0.threadId.map(Item.delegated) }, toSection: .agents)
         }
-        s.appendSections([.sideChats])
-        s.appendItems([.header(.sideChats)] + (sideRows.isEmpty ? [.empty(.sideChats)] : sideRows.map { .sideChat($0.id) }), toSection: .sideChats)
+        s.appendSections([.sideThreads])
+        s.appendItems([.header(.sideThreads)] + (sideRows.isEmpty ? [.empty(.sideThreads)] : sideRows.map { .sideThread($0.id) }), toSection: .sideThreads)
         if sideRows.isEmpty {
-            s.appendItems([.action(.newSideChat), .action(.fork)], toSection: .sideChats)
+            s.appendItems([.action(.newSideThread), .action(.fork)], toSection: .sideThreads)
         }
         s.appendSections([.terminals])
         s.appendItems([.header(.terminals)] + (tabs.isEmpty ? [.empty(.terminals), .action(.newTerminal)] : tabs.map { .terminal(ObjectIdentifier($0)) }), toSection: .terminals)
@@ -259,7 +262,7 @@ final class CompanionsViewController: UIViewController, UICollectionViewDelegate
         let asking = agentRows.filter { $0.asks && $0.state == .running }.count
         let running = agentRows.filter { $0.state == .running }.count
         navigationItem.subtitle = asking > 0 ? "\(asking) need\(asking == 1 ? "s" : "") you"
-            : running > 0 ? "\(running) agent\(running == 1 ? "" : "s") working" : "Agents, side chats & terminals"
+            : running > 0 ? "\(running) agent\(running == 1 ? "" : "s") working" : "Agents, side threads & terminals"
     }
 
     private final class Asker {
@@ -283,8 +286,8 @@ final class CompanionsViewController: UIViewController, UICollectionViewDelegate
         for id in asking {
             if askers[id] == nil {
                 guard let client = app.client else { continue }
-                let existing = client.session(chatId: id)
-                guard let handle = existing ?? (try? client.openSession(chatId: id)) else { continue }
+                let existing = client.session(threadId: id)
+                guard let handle = existing ?? (try? client.openSession(threadId: id)) else { continue }
                 let asker = Asker(handle: handle, opened: existing == nil)
                 asker.token = app.observeSession(id) { [weak self] in self?.scheduleReload() }
                 askers[id] = asker
@@ -304,18 +307,18 @@ final class CompanionsViewController: UIViewController, UICollectionViewDelegate
         guard let asker = askers.removeValue(forKey: id) else { return }
         held[id] = nil
         if asker.opened, SessionViewController.live(id) == nil {
-            app.client?.closeSession(chatId: id)
+            app.client?.closeSession(threadId: id)
         }
     }
 
     private func answer(_ id: String, _ answer: DelegatedAgentCell.Answer) {
-        if case .openChat = answer { return openSideChat?(id) ?? () }
+        if case .openThread = answer { return openSideThread?(id) ?? () }
         guard let asker = askers[id], let ask = asker.ask, held[id] == nil else { return }
         let label: String = switch answer {
         case .allow: "Yes"
         case .deny: "No"
         case let .option(o): o
-        case .openChat: ""
+        case .openThread: ""
         }
         do {
             try asker.handle.respondInput(requestId: ask.requestId, answers: [UserInputAnswer(questionId: ask.questionId, labels: [label])])
@@ -334,7 +337,7 @@ final class CompanionsViewController: UIViewController, UICollectionViewDelegate
 
     private func stopDelegated(_ id: String) {
         guard let client = app.client else { return }
-        let handle = askers[id]?.handle ?? client.session(chatId: id) ?? (try? client.openSession(chatId: id))
+        let handle = askers[id]?.handle ?? client.session(threadId: id) ?? (try? client.openSession(threadId: id))
         do {
             guard let handle else { throw CoreError.Closed }
             try handle.interrupt()
@@ -366,14 +369,14 @@ final class CompanionsViewController: UIViewController, UICollectionViewDelegate
         switch item {
         case let .agent(id):
             guard let row = agents[id], let doc = row.docId else { return }
-            open?(SubagentViewController(app: app, parentId: chatId, docId: doc, title: row.title, running: row.state == .running))
+            open?(SubagentViewController(app: app, parentId: threadId, docId: doc, title: row.title, running: row.state == .running))
         case let .delegated(id):
-            openSideChat?(id)
-        case let .sideChat(id):
-            openSideChat?(id)
+            openSideThread?(id)
+        case let .sideThread(id):
+            openSideThread?(id)
         case let .terminal(id):
             guard let tab = terminals[id] else { return }
-            open?(TerminalViewController(app: app, chatId: chatId, tab: tab))
+            open?(TerminalViewController(app: app, threadId: threadId, tab: tab))
         case let .action(a):
             perform(a)
         case .header, .empty:
@@ -383,11 +386,11 @@ final class CompanionsViewController: UIViewController, UICollectionViewDelegate
 
     func perform(_ action: Action) {
         switch action {
-        case .newSideChat:
-            guard let id = app.createSideChat(parentId: chatId) else {
-                return Toast.show("Couldn't start a side chat", in: view.window)
+        case .newSideThread:
+            guard let id = app.createSideThread(parentId: threadId) else {
+                return Toast.show("Couldn't start a side thread", in: view.window)
             }
-            openSideChat?(id)
+            openSideThread?(id)
         case .fork:
             guard !forking else { return }
             forking = true
@@ -398,22 +401,22 @@ final class CompanionsViewController: UIViewController, UICollectionViewDelegate
                     reconfigure(.action(.fork))
                 }
                 do {
-                    let id = try await app.forkSideChat(sourceId: chatId)
+                    let id = try await app.forkSideThread(sourceId: threadId)
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
-                    openSideChat?(id)
+                    openSideThread?(id)
                 } catch {
                     Toast.show(Self.forkError(error), in: view.window)
                 }
             }
         case .newTerminal:
-            open?(TerminalViewController(app: app, chatId: chatId, tab: nil))
+            open?(TerminalViewController(app: app, threadId: threadId, tab: nil))
         }
     }
 
     static func forkError(_ error: Error) -> String {
         if case CoreError.HostUnavailable = error { return "Its computer isn't reachable right now" }
         if case CoreError.Unsupported = error { return "Its computer needs a newer Pacific to fork" }
-        return "Couldn't fork this chat"
+        return "Couldn't fork this thread"
     }
 
     private func reconfigure(_ item: Item) {
@@ -433,7 +436,7 @@ final class CompanionsViewController: UIViewController, UICollectionViewDelegate
             }
             close.image = UIImage(systemName: "xmark")
             return UISwipeActionsConfiguration(actions: [close])
-        case let .sideChat(id):
+        case let .sideThread(id):
             let archive = UIContextualAction(style: .normal, title: "Archive") { [weak self] _, _, done in
                 self?.app.archive(id)
                 done(true)
@@ -561,8 +564,8 @@ final class CompanionCell: UICollectionViewListCell {
         styleText(titleColor: Palette.accent)
         tile.backgroundColor = Palette.accentSoft
         let (symbol, text) = switch action {
-        case .newSideChat: ("plus", "New side chat")
-        case .fork: ("arrow.triangle.branch", busy ? "Forking…" : "Fork this chat")
+        case .newSideThread: ("plus", "New side thread")
+        case .fork: ("arrow.triangle.branch", busy ? "Forking…" : "Fork this thread")
         case .newTerminal: ("plus", "New terminal")
         }
         icon.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .bold))

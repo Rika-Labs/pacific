@@ -195,8 +195,8 @@ impl UpdatePlan {
         }
     }
 
-    fn while_chats_run(&self, harness: HarnessId) -> Result<(), &'static str> {
-        const REPLACES_FILES: &str = "Updating replaces files running chats still load.";
+    fn while_threads_run(&self, harness: HarnessId) -> Result<(), &'static str> {
+        const REPLACES_FILES: &str = "Updating replaces files running threads still load.";
         match self {
             UpdatePlan::Registry(_) | UpdatePlan::AntigravityArchive | UpdatePlan::CodexStandalone(_) => Ok(()),
             UpdatePlan::Homebrew(_) => Err("Homebrew deletes the old version straight away."),
@@ -204,7 +204,7 @@ impl UpdatePlan {
                 Err("Updating replaces the program in place.")
             }
             UpdatePlan::Package { .. } => Err(REPLACES_FILES),
-            UpdatePlan::MuseLauncher(_) => Err("Updating removes the version running chats use."),
+            UpdatePlan::MuseLauncher(_) => Err("Updating removes the version running threads use."),
             UpdatePlan::Command { executable, .. } => {
                 let real = std::fs::canonicalize(executable).unwrap_or_else(|_| executable.clone());
                 match harness {
@@ -1588,10 +1588,10 @@ impl HarnessUpdateCoordinator {
                 },
             );
         }
-        let wait_reason = match plan.while_chats_run(harness) {
+        let wait_reason = match plan.while_threads_run(harness) {
             Ok(()) if !automatic => None,
-            Ok(()) => Some("Waiting for running chats to finish, as automatic updates do.".to_owned()),
-            Err(why) => Some(format!("Waiting for running chats to finish. {why}")),
+            Ok(()) => Some("Waiting for running threads to finish, as automatic updates do.".to_owned()),
+            Err(why) => Some(format!("Waiting for running threads to finish. {why}")),
         };
         let mut intent = UpdateIntentGuard {
             coordinator: self.clone(),
@@ -5737,7 +5737,7 @@ esac
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn an_update_someone_asked_for_goes_ahead_under_a_running_chat() {
+    async fn an_update_someone_asked_for_goes_ahead_under_a_running_thread() {
         let (temp, coordinator) = cli_fixture("standalone");
         coordinator.check_one(HarnessId::Grok).await.unwrap();
         assert_eq!(coordinator.status(HarnessId::Grok).phase, HarnessUpdatePhase::Available);
@@ -5745,7 +5745,7 @@ esac
 
         let version = tokio::time::timeout(Duration::from_secs(10), coordinator.apply(HarnessId::Grok))
             .await
-            .expect("it must not wait for the running chat")
+            .expect("it must not wait for the running thread")
             .unwrap();
         assert_eq!(version, "2.0.0");
         assert_eq!(std::fs::read_to_string(temp.path().join("version")).unwrap(), "2.0.0\n");
@@ -5757,7 +5757,7 @@ esac
             coordinator.inner.registry.execution_lease(HarnessId::Grok),
         )
         .await
-        .expect("a new chat must not be held up");
+        .expect("a new thread must not be held up");
         drop((running, another));
         coordinator.shutdown().await;
     }
@@ -5791,7 +5791,7 @@ esac
         };
         wait_for_phase(&coordinator, HarnessId::Grok, HarnessUpdatePhase::WaitingForIdle).await;
         let reason = coordinator.status(HarnessId::Grok).wait_reason.unwrap();
-        assert!(reason.contains("replaces files running chats still load"), "{reason}");
+        assert!(reason.contains("replaces files running threads still load"), "{reason}");
         assert_eq!(std::fs::read_to_string(temp.path().join("version")).unwrap(), "1.0.0\n");
         drop(running);
         assert_eq!(apply.await.unwrap().unwrap(), "2.0.0");
@@ -5801,7 +5801,7 @@ esac
 
     #[cfg(unix)]
     #[test]
-    fn which_installers_can_go_ahead_while_chats_run() {
+    fn which_installers_can_go_ahead_while_threads_run() {
         use super::UpdatePlan;
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
@@ -5820,7 +5820,7 @@ esac
         let grok_standalone = file(".grok/bin/grok");
         let grok_npm = file("lib/node_modules/@xai-official/grok/bin/grok");
         let plain = file("bin/tool");
-        let ok = |plan: UpdatePlan, harness| plan.while_chats_run(harness).is_ok();
+        let ok = |plan: UpdatePlan, harness| plan.while_threads_run(harness).is_ok();
 
         assert!(ok(command(&claude_native), HarnessId::ClaudeCode));
         assert!(!ok(command(&claude_other), HarnessId::ClaudeCode));

@@ -4,15 +4,15 @@ Twelve plugins, each proving one thing Pacific's plugins can do. They are **not 
 
 | Folder | Proves | Asks for | Who signs it |
 |---|---|---|---|
-| `account-rotate` | Your agents' usage and accounts, and their events, in a service with no window open: when the active Claude Code account drops below 10% remaining, it switches to the next saved account with more left, once that provider's running chats have finished (`when_idle`); its window says so in a toast | `service`, `usage.read`, `accounts.read`, `accounts.switch` | you: the switch is always asked, even for your own |
-| `account-pin` | A chat's account, decided by a plugin: right before a new Claude Code chat's first run Pacific asks it (`run.preparing`), and it answers with the saved account that has the fewest chats (`pacific.pins`); the active account is never switched, so other chats and your terminals keep running on it. The window says so in a toast | `service`, `accounts.read`, `accounts.pin`, `sessions.read` | you: pinning is always asked, even for your own |
-| `keep-going` | Sending messages from a service with no window open (`messages.send`): when a chat's turn finishes and its reply ends with the line `[continue]`, it sends that chat "continue", as the composer would; a loop of its own is stopped at 16 in a row | `service`, `sessions.read`, `messages.read`, `messages.send` | you: sending messages is always asked, even for your own |
+| `account-rotate` | Your agents' usage and accounts, and their events, in a service with no window open: when the active Claude Code account drops below 10% remaining, it switches to the next saved account with more left, once that provider's running threads have finished (`when_idle`); its window says so in a toast | `service`, `usage.read`, `accounts.read`, `accounts.switch` | you: the switch is always asked, even for your own |
+| `account-pin` | A thread's account, decided by a plugin: right before a new Claude Code thread's first run Pacific asks it (`run.preparing`), and it answers with the saved account that has the fewest threads (`pacific.pins`); the active account is never switched, so other threads and your terminals keep running on it. The window says so in a toast | `service`, `accounts.read`, `accounts.pin`, `sessions.read` | you: pinning is always asked, even for your own |
+| `keep-going` | Sending messages from a service with no window open (`messages.send`): when a thread's turn finishes and its reply ends with the line `[continue]`, it sends that thread "continue", as the composer would; a loop of its own is stopped at 16 in a row | `service`, `sessions.read`, `messages.read`, `messages.send` | you: sending messages is always asked, even for your own |
 | `checkout-status` | A service (`service.luau`, run headless by the engine on each device): a session row's menu asks the service on that session's device for its checkout's branch and changes (running that device's `git`), and agents get the same through a tool with no window open | `ui.add`, `sessions.read`, `files.read`, `service`, `commands` (`git`), `tools` | you, installed and allowed on each device that should answer |
 | `compact-sidebar` | Replacing a whole screen module (`ui.override` of `@app/screens/shell/sidebar`, wrapping `@app-original`) | `ui.replace` | you: loads once you've allowed `ui.replace` |
 | `focus` | A title-bar button (`pacific.place` at `#titlebar-actions`) and a filtered sidebar (`sidebar.filter`) | `ui.add`, `ui.change` | another account: the consent sheet shows "Made by @…" |
-| `notes-tool` | Luau tools agents call through Pacific's MCP server (`count_words`, `open_chat`) | `tools`, `sessions.read` | you |
+| `notes-tool` | Luau tools agents call through Pacific's MCP server (`count_words`, `open_thread`) | `tools`, `sessions.read` | you |
 | `ping` | A message between two of your devices, and back | `ui.add`, `devices` | you, installed on both devices |
-| `session-status` | A node placed in each chat's header that reads its session (`pacific.need("session")`); placed where there's none, Settings says why | `ui.add`, `sessions.read` | you |
+| `session-status` | A node placed in each thread's header that reads its session (`pacific.need("session")`); placed where there's none, Settings says why | `ui.add`, `sessions.read` | you |
 | `settings-demo` | Settings declared in its manifest, drawn by Pacific as its own page (Settings → Greeter), read with `pacific.setting(id)` and heard with `pacific.on_setting` | `ui.add` | you |
 
 Each folder has its manifest (`pacific-plugin.json`), its `init.luau`, and a copy of Pacific's helpers (`pacific.luau`, from `apps/zgx/plugins-sdk/`), which `pacific plugin new` puts in every new plugin.
@@ -70,7 +70,7 @@ pacific.place {
 }
 ```
 
-`pacific.luau`'s header lists everything, and the permission each part needs. A control in the title bar looks right as an island control: 24 points tall (`$pacific.island.control`) and quiet, its ink `$text.secondary`, washed with `$hover` under the pointer. Over a new chat's wallpaper the title bar gathers its glass around it. Plugins can't reach Pacific's design system's modules, but they can use its theme tokens (`$text.primary`, `$hover`, `$pacific.island.control`, …).
+`pacific.luau`'s header lists everything, and the permission each part needs. A control in the title bar looks right as an island control: 24 points tall (`$pacific.island.control`) and quiet, its ink `$text.secondary`, washed with `$hover` under the pointer. Over a new thread's wallpaper the title bar gathers its glass around it. Plugins can't reach Pacific's design system's modules, but they can use its theme tokens (`$text.primary`, `$hover`, `$pacific.island.control`, …).
 
 **Where it goes: selectors.** `pacific.place { at = <selector>, before | after | replace = <build> }` places a node at every element the selector matches: `#id`, `.class`, `#a >> .b` (a `.b` inside `#a`) or `role:button "Send"`. The build function runs once per match, as a component of its own. Agents get the full map from `describe_elements` (one of Pacific's MCP tools): each element's selector, where it is in words, what it gives to what's placed in it, and whether the window running now has it. The main ones:
 
@@ -79,7 +79,7 @@ pacific.place {
 | The window | `#shell` | `profile`, `appearance`, `route` (everywhere) |
 | Sidebar | `#sidebar`, `.session-row`, `.session-title`, `.section-header`, `#sidebar-actions`, `#rail` | `sessions`; a row its `session`; a header its `project` |
 | Title bar | `#titlebar`, `#titlebar-actions` | |
-| Chat | `#chat-home`, `#chat-session`, `#session-header`, `#transcript`, `.message`, `.message-actions`, `#chat-composer`, `#composer-toolbar` | the session page its `session`; a message its `message` |
+| Thread | `#thread-home`, `#thread-session`, `#session-header`, `#transcript`, `.message`, `.message-actions`, `#chat-composer`, `#composer-toolbar` | the session page its `session`; a message its `message` |
 | Files | `#files-pane`, `#file-tree`, `#files-header`, `.file-row`, `.file-tab`, `#file-viewer` | a row, tab or the viewer its `file` |
 | Side panel | `#panel`, `#panel-strip`, `.panel-tab`, `#panel-empty` | a tab its `panel` |
 
@@ -92,7 +92,7 @@ Adding (`before`, `after`) needs `ui.add`. Anything marked `hook = false` (or pr
 | Grant | Adds |
 |---|---|
 | `sessions.read` | a session's title, status, project, device and times |
-| `messages.read` | a message's role and text, in the open chat |
+| `messages.read` | a message's role and text, in the open thread |
 | `profile.read` | your id, name, username and avatar |
 | `account.email` | your email (never while you hide email addresses) |
 | `files.read` | a file's path and name; without it a file is an id of the plugin's own, never its path |

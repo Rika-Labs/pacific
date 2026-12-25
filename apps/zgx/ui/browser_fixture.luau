@@ -4,7 +4,7 @@ ds.setup()
 
 local Panel = require("@app/screens/panel")
 local state = require("@app/screens/panel/state")
-local shared = require("@app/screens/chat/shared")
+local shared = require("@app/screens/thread/shared")
 local Cargo = require("@ds/composer_cargo")
 
 local session = ui.state("fixture_session", { id = "browser-fixture", cwd = "/" } :: any)
@@ -68,7 +68,7 @@ local seed_path = ui.state("fixture_seed_path", "")
 local seeded = ui.state("fixture_seeded", "")
 ui.command {
 	id = "fixture.seed",
-	title = "Seed a Project Chat",
+	title = "Seed a Project Thread",
 	run = function()
 		local path = seed_path:peek()
 		local here: string? = nil
@@ -82,11 +82,11 @@ ui.command {
 			return
 		end
 		ui.call("projects.create", { device = here, path = path }):after(function(space: any)
-			ui.call("sessions.create", { project = tostring(space), device = here, cwd = path, title = "Preview scratch" }):after(function(chat: any)
-				session:set({ id = tostring(chat), cwd = path, device = here })
-				seeded:set(tostring(chat))
+			ui.call("sessions.create", { project = tostring(space), device = here, cwd = path, title = "Preview scratch" }):after(function(thread: any)
+				session:set({ id = tostring(thread), cwd = path, device = here })
+				seeded:set(tostring(thread))
 			end, function(e: any)
-				seeded:set(`chat failed: {tostring(e)}`)
+				seeded:set(`thread failed: {tostring(e)}`)
 			end)
 		end, function(e: any)
 			seeded:set(`project failed: {tostring(e)}`)

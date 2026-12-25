@@ -24,15 +24,15 @@ const world = async () => {
   const cloud = `cloud-${rand()}`;
   const user = userBearer(u);
   const runner = `Bearer runner:${u.userId}@org1:${cloud}`;
-  const laptopChat = `lc-${rand()}`;
+  const laptopThread = `lc-${rand()}`;
   const space = `sp-${rand()}`;
   await push(user, [
     upsert("devices", laptop, { name: "MacBook" }, laptop),
     upsert("spaces", space, { deviceId: laptop, name: "secret space" }, laptop),
-    upsert("chats", laptopChat, { deviceId: laptop, title: "secret plans", spaceId: space }, laptop),
-    upsert("sessions", laptopChat, { deviceId: laptop, status: "running" }, laptop)
+    upsert("chats", laptopThread, { deviceId: laptop, title: "secret plans", spaceId: space }, laptop),
+    upsert("sessions", laptopThread, { deviceId: laptop, status: "running" }, laptop)
   ]);
-  return { u, user, runner, laptop, cloud, laptopChat, space };
+  return { u, user, runner, laptop, cloud, laptopChat: laptopThread, space };
 };
 
 const ws = { upgrade: "websocket" };
@@ -73,42 +73,42 @@ describe("device rooms", () => {
   });
 });
 
-describe("chat-scoped data", () => {
-  it("opens chat2 and blobs for any of the person's chats, wherever they're hosted", async () => {
-    const { user, runner, cloud, laptopChat } = await world();
-    const cloudChat = `cc-${rand()}`;
-    expect((await push(runner, [upsert("chats", cloudChat, { deviceId: cloud, title: "cloud work" }, cloud)], cloud)).applied).toBe(1);
+describe("thread-scoped data", () => {
+  it("opens chat2 and blobs for any of the person's threads, wherever they're hosted", async () => {
+    const { user, runner, cloud, laptopChat: laptopThread } = await world();
+    const cloudThread = `cc-${rand()}`;
+    expect((await push(runner, [upsert("chats", cloudThread, { deviceId: cloud, title: "cloud work" }, cloud)], cloud)).applied).toBe(1);
 
-    expect((await call("GET", `/chat2/${laptopChat}/stats`, runner)).status).toBe(200);
-    expect((await call("GET", `/chat2/${laptopChat}--sub--toolu_01/stats`, runner)).status).toBe(200);
-    expect((await call("GET", `/chat2/${cloudChat}/stats`, runner)).status).toBe(200);
-    expect((await call("PUT", `/blob/${laptopChat}/p1`, runner, "out")).status).toBe(200);
-    expect((await call("PUT", `/blob/${cloudChat}/p1`, runner, "out")).status).toBe(200);
-    expect((await call("GET", `/chat2/${laptopChat}/stats`, user)).status).toBe(200);
+    expect((await call("GET", `/chat2/${laptopThread}/stats`, runner)).status).toBe(200);
+    expect((await call("GET", `/chat2/${laptopThread}--sub--toolu_01/stats`, runner)).status).toBe(200);
+    expect((await call("GET", `/chat2/${cloudThread}/stats`, runner)).status).toBe(200);
+    expect((await call("PUT", `/blob/${laptopThread}/p1`, runner, "out")).status).toBe(200);
+    expect((await call("PUT", `/blob/${cloudThread}/p1`, runner, "out")).status).toBe(200);
+    expect((await call("GET", `/chat2/${laptopThread}/stats`, user)).status).toBe(200);
   });
 
-  it("refuses a runner's attempt to claim a laptop chat", async () => {
-    const { user, runner, cloud, laptop, laptopChat } = await world();
-    const claim = await push(runner, [upsert("chats", laptopChat, { deviceId: cloud }, cloud)], cloud);
+  it("refuses a runner's attempt to claim a laptop thread", async () => {
+    const { user, runner, cloud, laptop, laptopChat: laptopThread } = await world();
+    const claim = await push(runner, [upsert("chats", laptopThread, { deviceId: cloud }, cloud)], cloud);
     expect(claim.applied).toBe(0);
-    expect(claim.rejected).toEqual([{ kind: "chats", id: laptopChat, error: "a chat on another device stays hosted there" }]);
-    expect(find(await rows(user), "chats", laptopChat)?.fields).toMatchObject({ deviceId: laptop, title: "secret plans" });
+    expect(claim.rejected).toEqual([{ kind: "chats", id: laptopThread, error: "a thread on another device stays hosted there" }]);
+    expect(find(await rows(user), "chats", laptopThread)?.fields).toMatchObject({ deviceId: laptop, title: "secret plans" });
   });
 });
 
 describe("registry writes", () => {
   it("skips the ops a runner doesn't own and applies the rest of the batch", async () => {
-    const { user, runner, cloud, laptop, laptopChat, space } = await world();
-    const cloudChat = `cc-${rand()}`;
+    const { user, runner, cloud, laptop, laptopChat: laptopThread, space } = await world();
+    const cloudThread = `cc-${rand()}`;
     const result = await push(
       runner,
       [
         upsert("devices", cloud, { name: "Cloud", platform: "cloud" }, cloud),
-        upsert("chats", cloudChat, { deviceId: cloud, title: "mine" }, cloud),
+        upsert("chats", cloudThread, { deviceId: cloud, title: "mine" }, cloud),
         upsert("devices", laptop, { name: "pwned" }, cloud),
-        upsert("sessions", laptopChat, { status: "failed" }, cloud),
+        upsert("sessions", laptopThread, { status: "failed" }, cloud),
         upsert("spaces", space, { deviceId: cloud }, cloud),
-        { kind: "chats", id: laptopChat, op: "delete", hlc: hlc(cloud) },
+        { kind: "chats", id: laptopThread, op: "delete", hlc: hlc(cloud) },
         upsert("preferences", "sidebar", { collapsed: true }, cloud)
       ],
       cloud
@@ -116,29 +116,29 @@ describe("registry writes", () => {
     expect(result.applied).toBe(2);
     expect(result.rejected?.map((r) => `${r.kind}/${r.id}`)).toEqual([
       `devices/${laptop}`,
-      `sessions/${laptopChat}`,
+      `sessions/${laptopThread}`,
       `spaces/${space}`,
-      `chats/${laptopChat}`,
+      `chats/${laptopThread}`,
       "preferences/sidebar"
     ]);
     const all = await rows(user);
     expect(find(all, "devices", laptop)?.fields.name).toBe("MacBook");
-    expect(find(all, "sessions", laptopChat)?.fields.status).toBe("running");
-    expect(find(all, "chats", laptopChat)?.deleted).toBe(false);
-    expect(find(all, "chats", cloudChat)?.fields.deviceId).toBe(cloud);
+    expect(find(all, "sessions", laptopThread)?.fields.status).toBe("running");
+    expect(find(all, "chats", laptopThread)?.deleted).toBe(false);
+    expect(find(all, "chats", cloudThread)?.fields.deviceId).toBe(cloud);
 
     const startedThere = `lc-${rand()}`;
     const allowed = await push(
       runner,
       [
-        upsert("chats", laptopChat, { title: "renamed from Cloud", archived: true }, cloud),
+        upsert("chats", laptopThread, { title: "renamed from Cloud", archived: true }, cloud),
         upsert("chats", startedThere, { deviceId: laptop, title: "started from Cloud" }, cloud)
       ],
       cloud
     );
     expect(allowed).toMatchObject({ applied: 2 });
     const after = await rows(user);
-    expect(find(after, "chats", laptopChat)?.fields).toMatchObject({ deviceId: laptop, title: "renamed from Cloud", archived: true });
+    expect(find(after, "chats", laptopThread)?.fields).toMatchObject({ deviceId: laptop, title: "renamed from Cloud", archived: true });
     expect(find(after, "chats", startedThere)?.fields.deviceId).toBe(laptop);
 
     expect((await push(user, [upsert("devices", laptop, { name: "Renamed" }, laptop)])).applied).toBe(1);
@@ -147,39 +147,39 @@ describe("registry writes", () => {
 
 describe("registry reads", () => {
   it("sends a Cloud machine that synced before every row it now sees, until it has them", async () => {
-    const { user, runner, laptopChat } = await world();
+    const { user, runner, laptopChat: laptopThread } = await world();
     type Pulled = { seq: number; full: boolean; rows: WireRow[] };
     const pull = async (bearer: string, since: number) =>
       (await (await call("GET", `/registry/org1/rows?since=${since}`, bearer)).json()) as Pulled;
     const head = (await pull(user, 0)).seq;
     const first = await pull(runner, head);
     expect(first.full).toBe(true);
-    expect(find(first.rows, "chats", laptopChat)).toBeDefined();
+    expect(find(first.rows, "chats", laptopThread)).toBeDefined();
     expect((await pull(runner, head)).full).toBe(true);
     expect((await pull(runner, head)).full).toBe(true);
     expect((await pull(runner, head)).full).toBe(false);
-    await push(user, [upsert("chats", laptopChat, { title: "renamed" }, "laptop")]);
+    await push(user, [upsert("chats", laptopThread, { title: "renamed" }, "laptop")]);
     const after = (await pull(user, 0)).seq;
     const caughtUp = await pull(runner, after);
     expect(caughtUp.full).toBe(false);
-    await push(user, [upsert("chats", laptopChat, { title: "renamed again" }, "laptop")]);
+    await push(user, [upsert("chats", laptopThread, { title: "renamed again" }, "laptop")]);
     const next = await pull(runner, after);
     expect(next.full).toBe(false);
-    expect(next.rows.map((r) => r.id)).toEqual([laptopChat]);
+    expect(next.rows.map((r) => r.id)).toEqual([laptopThread]);
   });
 
-  it("delivers every device, chat, project and session, never the user's own kinds", async () => {
-    const { user, runner, cloud, laptop, laptopChat, space } = await world();
-    const cloudChat = `cc-${rand()}`;
+  it("delivers every device, thread, project and session, never the user's own kinds", async () => {
+    const { user, runner, cloud, laptop, laptopChat: laptopThread, space } = await world();
+    const cloudThread = `cc-${rand()}`;
     await push(user, [upsert("preferences", "sidebar", { collapsed: true }, laptop)]);
-    await push(runner, [upsert("devices", cloud, { name: "Cloud" }, cloud), upsert("chats", cloudChat, { deviceId: cloud, title: "mine" }, cloud)], cloud);
+    await push(runner, [upsert("devices", cloud, { name: "Cloud" }, cloud), upsert("chats", cloudThread, { deviceId: cloud, title: "mine" }, cloud)], cloud);
 
     const seen = await rows(runner);
     expect(find(seen, "devices", laptop)).toBeDefined();
     expect(find(seen, "devices", cloud)).toBeDefined();
-    expect(find(seen, "chats", cloudChat)).toBeDefined();
-    expect(find(seen, "chats", laptopChat)?.fields.title).toBe("secret plans");
-    expect(find(seen, "sessions", laptopChat)).toBeDefined();
+    expect(find(seen, "chats", cloudThread)).toBeDefined();
+    expect(find(seen, "chats", laptopThread)?.fields.title).toBe("secret plans");
+    expect(find(seen, "sessions", laptopThread)).toBeDefined();
     expect(find(seen, "spaces", space)).toBeDefined();
     expect(find(seen, "preferences", "sidebar")).toBeUndefined();
 
@@ -192,23 +192,23 @@ describe("registry reads", () => {
     socket.send(JSON.stringify({ t: "hello", cursor: null, device: laptop }));
     await expect.poll(() => frames.some((f) => f.t === "state")).toBe(true);
     const state = frames.find((f) => f.t === "state") as { rows: WireRow[] };
-    expect(find(state.rows, "chats", cloudChat)).toBeDefined();
-    expect(find(state.rows, "chats", laptopChat)).toBeDefined();
+    expect(find(state.rows, "chats", cloudThread)).toBeDefined();
+    expect(find(state.rows, "chats", laptopThread)).toBeDefined();
     expect(find(state.rows, "preferences", "sidebar")).toBeUndefined();
 
-    await push(user, [upsert("chats", laptopChat, { title: "more plans" }, laptop)]);
+    await push(user, [upsert("chats", laptopThread, { title: "more plans" }, laptop)]);
     await push(user, [upsert("preferences", "sidebar", { collapsed: false }, laptop)]);
     await expect.poll(() => frames.filter((f) => f.t === "rows").length).toBe(2);
     const broadcasts = frames.filter((f) => f.t === "rows") as { rows: WireRow[] }[];
-    expect(broadcasts[0]!.rows.map((r) => r.id)).toEqual([laptopChat]);
+    expect(broadcasts[0]!.rows.map((r) => r.id)).toEqual([laptopThread]);
     expect(broadcasts[1]!.rows).toEqual([]);
 
-    socket.send(JSON.stringify({ t: "push", batch: "ws-1", ops: [upsert("chats", laptopChat, { deviceId: cloud }, cloud)] }));
+    socket.send(JSON.stringify({ t: "push", batch: "ws-1", ops: [upsert("chats", laptopThread, { deviceId: cloud }, cloud)] }));
     await expect.poll(() => frames.some((f) => f.t === "ack" && f.batch === "ws-1")).toBe(true);
     expect(frames.find((f) => f.t === "error" && f.code === "not_owner")).toMatchObject({
-      message: `chats/${laptopChat}: a chat on another device stays hosted there`
+      message: `chats/${laptopThread}: a thread on another device stays hosted there`
     });
-    expect(frames.find((f) => f.t === "ack" && f.batch === "ws-1")).toMatchObject({ applied: 0, rejected: [expect.objectContaining({ id: laptopChat })] });
+    expect(frames.find((f) => f.t === "ack" && f.batch === "ws-1")).toMatchObject({ applied: 0, rejected: [expect.objectContaining({ id: laptopThread })] });
     socket.close();
   });
 });

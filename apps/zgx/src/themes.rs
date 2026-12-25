@@ -381,6 +381,39 @@ mod tests {
         assert_ne!(rig.wear(&slots_of(&find_builtin("dracula").unwrap()), "dark")["asked"], pacific["asked"]);
     }
 
+    #[test]
+    fn the_tabs_card_stands_out_from_the_window_in_every_theme() {
+        let rig = Rig::new();
+        rig.app.host.shared("theme_check.keys", Value::Nil).set(json_value(&json!(["pacific.window", "pacific.inset.bg", "pacific.sidebar.bg"])));
+        let mut same = Vec::new();
+        for theme in builtin() {
+            let slots = slots_of(&theme);
+            for v in &theme.variants {
+                let kind = if v.appearance.is_dark() { "dark" } else { "light" };
+                let asked = &rig.wear(&slots, kind)["asked"];
+                let window = color(&asked["pacific.window"]);
+                assert_eq!(color(&asked["pacific.sidebar.bg"]).a, 0, "{}: the sidebar has the window's colour", v.name);
+                let card = color(&asked["pacific.inset.bg"]).blend_over(window);
+                let apart = card.r.abs_diff(window.r).max(card.g.abs_diff(window.g)).max(card.b.abs_diff(window.b));
+                if apart < 4 {
+                    same.push(format!("{} ({kind}): the window {window}, the card {card}", v.name));
+                }
+            }
+        }
+        assert!(same.is_empty(), "{}", same.join("\n"));
+    }
+
+    #[test]
+    fn a_theme_can_colour_the_sidebar_and_else_it_has_the_window_s() {
+        let rig = Rig::new();
+        let mut nord = palette(find_builtin("nord").unwrap().variant(true).unwrap(), "nord");
+        let plain = rig.wear(&json!({ "dark": nord }), "dark");
+        assert!(plain["written"].as_object().unwrap().get("pacific.sidebar.bg").is_none(), "{}", plain["written"]["pacific.sidebar.bg"]);
+        nord["sidebar"] = json!("#223344");
+        let own = rig.wear(&json!({ "dark": nord }), "dark");
+        assert!(same(own["resolved"]["pacific.sidebar.bg"].as_str().unwrap(), "#223344"), "{}", own["resolved"]["pacific.sidebar.bg"]);
+    }
+
     fn terminal_colors(rig: &Rig) -> (Option<String>, Vec<Option<String>>) {
         let colors = zgx::terminal::TerminalColors::of(rig.app.ui.theme().root());
         let hex = |c: Option<zgx::scene::Color>| c.map(|zgx::scene::Color(r, g, b, _)| format!("#{r:02x}{g:02x}{b:02x}"));

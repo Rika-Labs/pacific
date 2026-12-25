@@ -93,7 +93,7 @@ pub struct Capabilities {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Prepare {
     pub attempt_key: AttemptKey,
-    pub config: crate::ChatConfig,
+    pub config: crate::ThreadConfig,
     #[serde(default)]
     pub voice: Option<String>,
 }
@@ -101,7 +101,8 @@ pub struct Prepare {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Prepared {
     pub lease: Lease,
-    pub chat_id: String,
+    #[serde(rename = "chatId")]
+    pub thread_id: String,
     pub voices: Vec<String>,
     pub heartbeat_seconds: u64,
     pub lease_seconds: u64,

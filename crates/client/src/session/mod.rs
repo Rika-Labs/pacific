@@ -13,7 +13,7 @@ use pacific_doc::{
 };
 use pacific_sync::attachment_store::{HeldBody, HeldPayload, HeldSend, HeldUpload};
 use pacific_proto::{
-    ChatIndicator, ContextUsage, RunRequest, SandboxLevel, UserInputAnswer, WorktreeSpec,
+    ThreadIndicator, ContextUsage, RunRequest, SandboxLevel, UserInputAnswer, WorktreeSpec,
 };
 
 pub use snapshot::{
@@ -149,7 +149,7 @@ struct CoreState {
 }
 
 pub(crate) struct SessionCore {
-    pub(crate) chat_id: String,
+    pub(crate) thread_id: String,
     client: Weak<ClientInner>,
     room: Mutex<Option<Arc<crate::live::room::Room>>>,
     initial_cursor: u64,
@@ -171,7 +171,7 @@ pub(crate) struct SessionCore {
 
 impl SessionCore {
     pub(crate) fn new(
-        chat_id: &str,
+        thread_id: &str,
         client: &Arc<ClientInner>,
         doc: SessionDoc,
         cursor: u64,
@@ -183,14 +183,14 @@ impl SessionCore {
             lock(&sink).observe(&event);
         }));
         let (transcript_tx, _) = watch::channel(Arc::new(SessionSnapshot {
-            chat_id: chat_id.to_owned(),
+            thread_id: thread_id.to_owned(),
             ..Default::default()
         }));
-        let composer = Arc::new(empty_composer(chat_id));
+        let composer = Arc::new(empty_composer(thread_id));
         let refresh_wake = Arc::new(tokio::sync::Notify::new());
         let tasks = client.cancel.child_token();
         let core = Arc::new(Self {
-            chat_id: chat_id.to_owned(),
+            thread_id: thread_id.to_owned(),
             client: Arc::downgrade(client),
             room: Mutex::new(None),
             initial_cursor: cursor,
@@ -208,11 +208,11 @@ impl SessionCore {
                 commands: Vec::new(),
                 held: client
                     .live()
-                    .and_then(|live| live.store.held_sends_for(chat_id).ok())
+                    .and_then(|live| live.store.held_sends_for(thread_id).ok())
                     .unwrap_or_default(),
                 kept: client
                     .live()
-                    .map(|live| live.escorts.kept_for_chat(chat_id))
+                    .map(|live| live.escorts.kept_for_thread(thread_id))
                     .unwrap_or_default()
                     .into_iter()
                     .fold(HashMap::new(), |mut kept, (message, upload)| {
@@ -272,10 +272,10 @@ impl SessionCore {
         if lock(&self.room).is_some() {
             return;
         }
-        let Some(chat) = client.workspace.chat(&self.chat_id) else {
+        let Some(thread) = client.workspace.thread(&self.thread_id) else {
             return;
         };
-        if chat.room_gen.unwrap_or(1) < 2 {
+        if thread.room_gen.unwrap_or(1) < 2 {
             let newly = !std::mem::replace(&mut lock(&self.state).hydrated, true);
             if newly {
                 self.schedule_refresh();
@@ -294,7 +294,7 @@ impl SessionCore {
                         !std::mem::replace(&mut st.hydrated, true)
                     };
                     if newly {
-                        tracing::debug!(chat = %core.chat_id, "session hydrated from the room");
+                        tracing::debug!(thread = %core.thread_id, "session hydrated from the room");
                     }
                 }
                 core.schedule_refresh();
@@ -312,7 +312,7 @@ impl SessionCore {
         });
         let room = crate::live::room::Room::start(
             &self.doc,
-            &self.chat_id,
+            &self.thread_id,
             self.initial_cursor,
             crate::live::room::RoomDeps {
                 bearer: crate::live::LiveBackend::bearer(client),
@@ -323,7 +323,7 @@ impl SessionCore {
                 on_status,
                 cancel: client.cancel.clone(),
                 relay_layer: client.config.relay_layer,
-                route: self.relay_route(client, &chat),
+                route: self.relay_route(client, &thread),
                 journaled: self.journaled.load(Ordering::Acquire),
                 path: client.path_gate(),
             },
@@ -341,19 +341,19 @@ impl SessionCore {
     fn relay_route(
         &self,
         client: &Arc<ClientInner>,
-        chat: &pacific_proto::Chat,
+        thread: &pacific_proto::Thread,
     ) -> crate::live::room::RelayRoute {
-        use pacific_proto::relay_gen::CHAT_RELAY_CAPABILITY;
+        use pacific_proto::relay_gen::THREAD_RELAY_CAPABILITY;
         let workspace = client.workspace.snapshot();
-        let device = workspace.device(&chat.device_id);
+        let device = workspace.device(&thread.device_id);
         let host_online = device.is_some_and(|d| d.online);
         let on_screen = self.view_attached();
-        let generation = chat.room_gen.unwrap_or(1);
+        let generation = thread.room_gen.unwrap_or(1);
         crate::live::room::RelayRoute {
             generation,
-            host: chat.device_id.clone(),
+            host: thread.device_id.clone(),
             host_reads_queue: device
-                .is_some_and(|d| d.capabilities.iter().any(|c| c == CHAT_RELAY_CAPABILITY)),
+                .is_some_and(|d| d.capabilities.iter().any(|c| c == THREAD_RELAY_CAPABILITY)),
             on_screen,
             host_online,
         }
@@ -361,10 +361,10 @@ impl SessionCore {
 
     pub(crate) fn refresh_relay(&self, client: &Arc<ClientInner>) {
         let Some(room) = self.room() else { return };
-        let Some(chat) = client.workspace.chat(&self.chat_id) else {
+        let Some(thread) = client.workspace.thread(&self.thread_id) else {
             return;
         };
-        room.set_route(&self.relay_route(client, &chat));
+        room.set_route(&self.relay_route(client, &thread));
     }
 
     pub(crate) fn flush(&self) {
@@ -398,7 +398,7 @@ impl SessionCore {
             let result = f(&self.doc)?;
             if let Some(live) = client.live() {
                 live.store
-                    .schedule_sync_job(&self.chat_id, crate::live::delivery::JOB)
+                    .schedule_sync_job(&self.thread_id, crate::live::delivery::JOB)
                     .map_err(|err| ClientError::Storage(err.to_string()))?;
                 live.delivery_wake.notify_one();
             }
@@ -437,18 +437,18 @@ impl SessionCore {
         let Ok(client) = self.client() else { return };
         let dirty = std::mem::take(&mut *lock(&self.dirty));
         let now = now_ms();
-        let degraded = client.chat_delivery_degraded(&self.chat_id);
+        let degraded = client.thread_delivery_degraded(&self.thread_id);
         let workspace = client.workspace.snapshot();
         let (indicator_working, working_since_ms) = workspace
-            .session(&self.chat_id)
+            .session(&self.thread_id)
             .map_or((false, None), |row| {
                 (
-                    row.host_indicator == ChatIndicator::Working,
+                    row.host_indicator == ThreadIndicator::Working,
                     row.working_since_ms,
                 )
             });
         let machine = workspace
-            .session(&self.chat_id)
+            .session(&self.thread_id)
             .filter(|row| pacific_proto::is_cloud_device(&row.device_id, ""))
             .map_or(MachineWait::Up, |row| {
                 if client.cloud_machine_updating(&row.device_id) {
@@ -463,7 +463,7 @@ impl SessionCore {
             });
         let cloud_booting = machine == MachineWait::Booting;
         let restored_at_ms = workspace
-            .session(&self.chat_id)
+            .session(&self.thread_id)
             .filter(|row| pacific_proto::is_cloud_device(&row.device_id, ""))
             .and_then(|row| client.cloud_store_restored(&row.device_id, now));
         drop(workspace);
@@ -524,13 +524,13 @@ impl SessionCore {
                 || st.transcript_revision == 0
             {
                 st.transcript_revision += 1;
-                let snapshot = build_snapshot(&self.chat_id, &st, change, live, &previous);
+                let snapshot = build_snapshot(&self.thread_id, &st, change, live, &previous);
                 transcript_event = Some(snapshot.revision);
                 self.transcript_tx.send_replace(Arc::new(snapshot));
             }
         }
         if let Some(revision) = transcript_event {
-            client.events.session(&self.chat_id, revision);
+            client.events.session(&self.thread_id, revision);
         }
         if let Some(live) = client.live() {
             for upload_id in ran_uploads {
@@ -546,10 +546,10 @@ impl SessionCore {
     pub(crate) fn recompute_composer(&self, client: &Arc<ClientInner>) {
         let _gate = lock(&self.recompute_gate);
         let workspace = client.workspace.snapshot();
-        let row = workspace.session(&self.chat_id).cloned();
+        let row = workspace.session(&self.thread_id).cloned();
         let snapshot = self.snapshot();
-        let degraded = client.chat_delivery_degraded(&self.chat_id);
-        let room = client.room_state(&self.chat_id);
+        let degraded = client.thread_delivery_degraded(&self.thread_id);
+        let room = client.room_state(&self.thread_id);
         let mut st = lock(&self.state);
         let host_id = row
             .as_ref()
@@ -558,22 +558,22 @@ impl SessionCore {
         let device = workspace.device(&host_id);
         let capabilities =
             client.host_capabilities(&host_id, row.as_ref().and_then(|r| r.harness.as_deref()));
-        let indicator = row.as_ref().map_or(ChatIndicator::Idle, |r| r.indicator);
+        let indicator = row.as_ref().map_or(ThreadIndicator::Idle, |r| r.indicator);
         let host_indicator = row
             .as_ref()
-            .map_or(ChatIndicator::Idle, |r| r.host_indicator);
+            .map_or(ThreadIndicator::Idle, |r| r.host_indicator);
         let busy = matches!(
             host_indicator,
-            ChatIndicator::Working | ChatIndicator::AwaitingInput
+            ThreadIndicator::Working | ThreadIndicator::AwaitingInput
         );
-        let turn_running = host_indicator == ChatIndicator::Working || snapshot.streaming;
+        let turn_running = host_indicator == ThreadIndicator::Working || snapshot.streaming;
         let transcript_load = self.transcript_load(client, &snapshot, row.as_deref(), device);
         let mut next = ComposerState {
-            chat_id: self.chat_id.clone(),
+            thread_id: self.thread_id.clone(),
             revision: 0,
             title: row
                 .as_ref()
-                .map_or_else(|| "New session".into(), |r| r.title.clone()),
+                .map_or_else(|| "New thread".into(), |r| r.title.clone()),
             host: HostInfo {
                 device_id: host_id.clone(),
                 name: device.map(|d| d.name.clone()),
@@ -585,7 +585,7 @@ impl SessionCore {
                 turn_running,
                 working_since_ms: row.as_ref().and_then(|r| r.working_since_ms),
                 streaming: snapshot.streaming,
-                can_interrupt: (busy || host_indicator == ChatIndicator::Waiting || snapshot.streaming) && !degraded,
+                can_interrupt: (busy || host_indicator == ThreadIndicator::Waiting || snapshot.streaming) && !degraded,
             },
             queue: st
                 .queue
@@ -613,7 +613,7 @@ impl SessionCore {
         drop(st);
         let revision = next.revision;
         *write(&self.composer) = Arc::new(next);
-        client.events.composer(&self.chat_id, revision);
+        client.events.composer(&self.thread_id, revision);
     }
 
     fn transcript_load(
@@ -632,8 +632,8 @@ impl SessionCore {
             has_content: false,
             has_messages: client
                 .workspace
-                .chat(&self.chat_id)
-                .is_some_and(|chat| chat.last_message_at.is_some()),
+                .thread(&self.thread_id)
+                .is_some_and(|thread| thread.last_message_at.is_some()),
             network: client.network_online()
                 && client.connectivity().state != ConnectivityState::Offline,
             generation: row.map_or(1, |r| r.room_gen),
@@ -679,8 +679,8 @@ impl SessionCore {
         let cloud = self
             .client()
             .ok()
-            .and_then(|client| client.workspace.chat(&self.chat_id))
-            .is_some_and(|chat| pacific_proto::is_cloud_device(&chat.device_id, ""));
+            .and_then(|client| client.workspace.thread(&self.thread_id))
+            .is_some_and(|thread| pacific_proto::is_cloud_device(&thread.device_id, ""));
         let entry = SessionCommandEntry {
             id,
             payload,
@@ -729,7 +729,7 @@ impl SessionCore {
         let Ok(client) = self.client() else { return };
         let held = client
             .live()
-            .and_then(|live| live.store.held_sends_for(&self.chat_id).ok())
+            .and_then(|live| live.store.held_sends_for(&self.thread_id).ok())
             .unwrap_or_default();
         lock(&self.state).held = held;
         self.refresh();
@@ -748,11 +748,11 @@ impl SessionCore {
     }
 }
 
-fn empty_composer(chat_id: &str) -> ComposerState {
+fn empty_composer(thread_id: &str) -> ComposerState {
     ComposerState {
-        chat_id: chat_id.to_owned(),
+        thread_id: thread_id.to_owned(),
         revision: 0,
-        title: "New session".into(),
+        title: "New thread".into(),
         host: HostInfo {
             device_id: String::new(),
             name: None,
@@ -760,7 +760,7 @@ fn empty_composer(chat_id: &str) -> ComposerState {
             capabilities: HostCapabilities::default(),
         },
         live: LiveStatus {
-            indicator: ChatIndicator::Idle,
+            indicator: ThreadIndicator::Idle,
             turn_running: false,
             working_since_ms: None,
             streaming: false,
@@ -1001,6 +1001,7 @@ fn derive_pending(
                             status: Some(MessageStatus::Complete),
                             continuation_of: None,
                             duration_ms: None,
+                            reactions: Vec::new(),
                         }),
                         echo: Some(LocalEcho {
                             state: pending.state,
@@ -1096,7 +1097,7 @@ fn refresh_setup_placeholder(st: &mut CoreState, machine: MachineWait) -> bool {
                     output_truncated: false,
                     output_lines: None,
                     review: None,
-                    chats: Vec::new(),
+                    threads: Vec::new(),
                     privacy_suppressed: false,
                     execution_key: None,
                 }],
@@ -1105,6 +1106,7 @@ fn refresh_setup_placeholder(st: &mut CoreState, machine: MachineWait) -> bool {
                 status: Some(MessageStatus::Streaming),
                 continuation_of: None,
                 duration_ms: None,
+                reactions: Vec::new(),
             }),
             echo: None,
             append: None,
@@ -1116,7 +1118,7 @@ fn refresh_setup_placeholder(st: &mut CoreState, machine: MachineWait) -> bool {
 }
 
 fn build_snapshot(
-    chat_id: &str,
+    thread_id: &str,
     st: &CoreState,
     change: Option<transcript::TranscriptChange>,
     live: LiveFlags,
@@ -1141,7 +1143,7 @@ fn build_snapshot(
         .collect();
     let streaming = transcript.last().is_some_and(|e| e.is_streaming());
     let mut snapshot = SessionSnapshot {
-        chat_id: chat_id.to_owned(),
+        thread_id: thread_id.to_owned(),
         revision: st.transcript_revision,
         entries,
         transcript_len,
@@ -1185,20 +1187,20 @@ pub struct SessionHandle {
 impl std::fmt::Debug for SessionHandle {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SessionHandle")
-            .field("chat_id", &self.core.chat_id)
+            .field("chat_id", &self.core.thread_id)
             .finish()
     }
 }
 
 impl SessionHandle {
-    pub fn chat_id(&self) -> &str {
-        &self.core.chat_id
+    pub fn thread_id(&self) -> &str {
+        &self.core.thread_id
     }
 
     pub fn subagents(&self) -> Vec<crate::SubagentInfo> {
         let entries = self.snapshot().transcript_messages();
         match self.core.client() {
-            Ok(client) => crate::subagents::all_subagents(&entries, &self.core.chat_id, &client.workspace.snapshot()),
+            Ok(client) => crate::subagents::all_subagents(&entries, &self.core.thread_id, &client.workspace.snapshot()),
             Err(_) => crate::subagents::subagents(&entries),
         }
     }
@@ -1212,7 +1214,7 @@ impl SessionHandle {
         let device_id = client
             .workspace
             .snapshot()
-            .session(&self.core.chat_id)
+            .session(&self.core.thread_id)
             .map(|row| row.device_id.clone());
         if let Some(device_id) = device_id {
             client.dismiss_cloud_store_restored(&device_id);
@@ -1271,16 +1273,16 @@ impl SessionHandle {
 
     pub fn mark_seen(&self) {
         if let Ok(client) = self.core.client() {
-            client.mark_seen(&self.core.chat_id);
+            client.mark_seen(&self.core.thread_id);
         }
     }
 
     pub fn send(&self, request: SendRequest) -> Result<SendOutcome> {
         let client = self.core.client()?;
-        let chat = client
+        let thread = client
             .workspace
-            .chat(&self.core.chat_id)
-            .ok_or_else(|| ClientError::NotFound(self.core.chat_id.clone()))?;
+            .thread(&self.core.thread_id)
+            .ok_or_else(|| ClientError::NotFound(self.core.thread_id.clone()))?;
         if request.text.trim().is_empty() && request.attachments.is_empty() {
             return Err(ClientError::InvalidArgument("empty message".into()));
         }
@@ -1301,11 +1303,11 @@ impl SessionHandle {
         }
         let via_store = !request.attachments.is_empty()
             && client.live().is_some()
-            && pacific_proto::is_cloud_device(&chat.device_id, "")
+            && pacific_proto::is_cloud_device(&thread.device_id, "")
             && composer.host.capabilities.attachment_store;
         let refs = client.stage_attachments(
-            &self.core.chat_id,
-            &chat.device_id,
+            &self.core.thread_id,
+            &thread.device_id,
             &request.attachments,
             via_store,
         )?;
@@ -1353,14 +1355,14 @@ impl SessionHandle {
                 )?;
                 SendOutcome::Steered { message_id }
             } else {
-                let config = chat.config.as_ref();
+                let config = thread.config.as_ref();
                 let request = RunRequest {
                     prompt: content,
                     harness: config.map(|c| c.harness),
                     model: config.and_then(|c| c.model.clone()),
                     reasoning: config.and_then(|c| c.reasoning),
                     model_options: config.map(|c| c.model_options.clone()).unwrap_or_default(),
-                    cwd: chat.cwd.clone().unwrap_or_else(|| "~".into()),
+                    cwd: thread.cwd.clone().unwrap_or_else(|| "~".into()),
                     sandbox: config.map_or(SandboxLevel::WorkspaceWrite, |c| c.sandbox),
                     auto_approve: false,
                     access: config.map(|c| c.access).unwrap_or_default(),
@@ -1417,7 +1419,7 @@ impl SessionHandle {
     fn behind_held(&self, client: &Arc<ClientInner>) -> bool {
         client.live().is_some_and(|live| {
             live.store
-                .has_active_held_send(&self.core.chat_id)
+                .has_active_held_send(&self.core.thread_id)
                 .unwrap_or(false)
         })
     }
@@ -1466,10 +1468,10 @@ impl SessionHandle {
             }
         }
         live.store
-            .hold_send(id, &self.core.chat_id, &payload, now_ms())
+            .hold_send(id, &self.core.thread_id, &payload, now_ms())
             .map_err(|err| ClientError::Storage(err.to_string()))?;
         self.core.reload_held();
-        live.held.spawn(client, &self.core.chat_id);
+        live.held.spawn(client, &self.core.thread_id);
         Ok(())
     }
 
@@ -1480,7 +1482,7 @@ impl SessionHandle {
         };
         let held = live
             .store
-            .held_sends_for(&self.core.chat_id)
+            .held_sends_for(&self.core.thread_id)
             .map_err(|err| ClientError::Storage(err.to_string()))?;
         let Some(send) = held
             .iter()
@@ -1628,7 +1630,7 @@ impl SessionHandle {
             .queue_rpc(
                 pacific_rpc::methods::BEGIN_QUEUED_MESSAGE_EDIT,
                 serde_json::json!({
-                    "chatId": self.core.chat_id,
+                    "chatId": self.core.thread_id,
                     "id": id,
                     "editorDeviceId": client.config.device_id,
                     "editorInstanceId": instance_id,
@@ -1667,7 +1669,7 @@ impl SessionHandle {
         self.queue_rpc(
             pacific_rpc::methods::RENEW_QUEUED_MESSAGE_EDIT,
             serde_json::json!({
-                "chatId": self.core.chat_id,
+                "chatId": self.core.thread_id,
                 "id": lease.row_id,
                 "leaseId": lease.lease_id,
             }),
@@ -1683,7 +1685,7 @@ impl SessionHandle {
         text: Option<String>,
     ) -> QueueEditFinish {
         let mut params = serde_json::json!({
-            "chatId": self.core.chat_id,
+            "chatId": self.core.thread_id,
             "id": lease.row_id,
             "leaseId": lease.lease_id,
             "action": action.wire(),
@@ -1732,7 +1734,7 @@ impl SessionHandle {
         let result = self
             .queue_rpc(
                 method,
-                serde_json::json!({ "chatId": self.core.chat_id, "id": id }),
+                serde_json::json!({ "chatId": self.core.thread_id, "id": id }),
             )
             .await;
         let label = if send_now { "send now" } else { "remove" };
@@ -1749,7 +1751,7 @@ impl SessionHandle {
                     .to_owned(),
             ),
             Err(err) => Err(format!(
-                "Couldn't complete {label}. Check the connection to the chat host and the queue before retrying. ({err})"
+                "Couldn't complete {label}. Check the connection to the thread host and the queue before retrying. ({err})"
             )),
         };
         let id = id.to_owned();
@@ -1804,11 +1806,11 @@ impl SessionHandle {
         let device_id = client.config.device_id.clone();
         if let Some(live) = client.live() {
             live.store
-                .retry_held_sends(&self.core.chat_id, now)
+                .retry_held_sends(&self.core.thread_id, now)
                 .map_err(|err| ClientError::Storage(err.to_string()))?;
             self.core.reload_held();
             live.held.kick();
-            live.held.spawn(&client, &self.core.chat_id);
+            live.held.spawn(&client, &self.core.thread_id);
         }
         let (commands, pending_ids) = {
             let mut st = lock(&self.core.state);
@@ -1861,7 +1863,7 @@ impl SessionHandle {
             if live.contains(&message_id) {
                 continue;
             }
-            tracing::info!(chat = %self.core.chat_id, old = %attempt.id, "retry re-issues a dead send attempt");
+            tracing::info!(thread = %self.core.thread_id, old = %attempt.id, "retry re-issues a dead send attempt");
             let uploads = command_uploads(&attempt.payload);
             let kept = !uploads.is_empty()
                 && client
@@ -1894,7 +1896,7 @@ impl SessionHandle {
         }
         self.core.refresh();
         client.after_command(&self.core, true);
-        client.kick_room(&self.core.chat_id);
+        client.kick_room(&self.core.thread_id);
         Ok(())
     }
 }
@@ -1947,6 +1949,7 @@ mod setup_placeholder_tests {
                     status: Some(MessageStatus::Complete),
                     continuation_of: None,
                     duration_ms: None,
+                    reactions: Vec::new(),
                 }),
                 echo: Some(LocalEcho { state: pending.state, sent_at_ms: 1_000 }),
                 append: None,
@@ -1957,7 +1960,7 @@ mod setup_placeholder_tests {
     }
 
     #[test]
-    fn a_new_cloud_chat_shows_its_machine_starting_until_the_machine_is_up() {
+    fn a_new_cloud_thread_shows_its_machine_starting_until_the_machine_is_up() {
         let mut st = state_with_pending_send();
         assert!(refresh_setup_placeholder(&mut st, MachineWait::Booting));
         let placeholder = st.setup_placeholder.clone().expect("placeholder under the message");
@@ -1974,7 +1977,7 @@ mod setup_placeholder_tests {
     }
 
     #[test]
-    fn a_chat_on_a_machine_that_is_up_shows_no_placeholder() {
+    fn a_thread_on_a_machine_that_is_up_shows_no_placeholder() {
         let mut st = state_with_pending_send();
         assert!(!refresh_setup_placeholder(&mut st, MachineWait::Up));
         assert!(st.setup_placeholder.is_none());

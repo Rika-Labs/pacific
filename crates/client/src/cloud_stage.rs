@@ -9,7 +9,7 @@ pub(crate) const RESTORED_NOTE_MS: i64 = 7 * 24 * 60 * 60_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MachineWait {
-    pub chat_id: String,
+    pub thread_id: String,
     pub device_id: String,
     pub sent_at_ms: i64,
     pub booting: bool,
@@ -65,7 +65,7 @@ impl CloudStages {
 
     pub(crate) fn wants_read(&mut self, waits: &[MachineWait], now: i64) -> bool {
         self.waited
-            .retain(|chat, _| waits.iter().any(|w| &w.chat_id == chat));
+            .retain(|thread, _| waits.iter().any(|w| &w.thread_id == thread));
         if waits.is_empty() {
             self.updating.clear();
             self.slow.clear();
@@ -75,7 +75,7 @@ impl CloudStages {
             let held = wait.booting || self.updating(&wait.device_id) || self.slow(&wait.device_id);
             let waited = self
                 .waited
-                .entry(wait.chat_id.clone())
+                .entry(wait.thread_id.clone())
                 .or_insert(wait.sent_at_ms);
             if held {
                 *waited = now;
@@ -131,7 +131,7 @@ mod tests {
 
     fn wait(booting: bool) -> MachineWait {
         MachineWait {
-            chat_id: "c".into(),
+            thread_id: "c".into(),
             device_id: "cloud-s1".into(),
             sent_at_ms: 0,
             booting,
@@ -168,7 +168,7 @@ mod tests {
     }
 
     #[test]
-    fn opening_a_cloud_chat_glances_at_the_list_now_and_then() {
+    fn opening_a_cloud_thread_glances_at_the_list_now_and_then() {
         let mut stages = CloudStages::default();
         assert!(stages.wants_glance(0));
         assert!(!stages.wants_glance(1_000), "still reading");
@@ -180,7 +180,7 @@ mod tests {
     fn sessions(stage: Option<&str>) -> CloudSessions {
         CloudSessions {
             sessions: vec![CloudSession {
-                chat_id: "c".into(),
+                thread_id: "c".into(),
                 device_id: "cloud-s1".into(),
                 space_id: "sp".into(),
                 state: CloudState::Ready,

@@ -6,7 +6,7 @@ use tokio::sync::watch;
 
 use pacific_doc::{DeletedSpace, REGISTRY_DOC_ID, RegistryDoc, WorkspaceDoc};
 use pacific_proto::projectless;
-use pacific_proto::{Chat, ChatConfig, Device, HarnessId, Session, SidebarPreferencesState, Space};
+use pacific_proto::{Thread, ThreadConfig, Device, HarnessId, Session, SidebarPreferencesState, Space};
 use pacific_sync::{DocsStore, RegistryClient, RegistryTuning};
 
 use crate::doc_host::EdgeConfig;
@@ -76,13 +76,13 @@ pub(crate) fn join_retry_jitter() -> std::time::Duration {
 }
 
 fn new_projectless_cwd(
-    chat_id: &str,
+    thread_id: &str,
     requested: Option<&str>,
     created_at: chrono::DateTime<Utc>,
 ) -> String {
     match requested.map(str::trim) {
         Some(cwd) if projectless::is_scratch_cwd(cwd) => cwd.to_string(),
-        _ => projectless::scratch_cwd(chat_id, created_at),
+        _ => projectless::scratch_cwd(thread_id, created_at),
     }
 }
 
@@ -92,7 +92,7 @@ fn device_capabilities() -> Vec<String> {
         capabilities.push(pacific_proto::CLOUD_SESSION_CAPABILITY.to_string());
     }
     if crate::doc_host::relay_layer_enabled() {
-        capabilities.push(pacific_proto::relay_gen::CHAT_RELAY_CAPABILITY.to_string());
+        capabilities.push(pacific_proto::relay_gen::THREAD_RELAY_CAPABILITY.to_string());
     }
     capabilities
 }
@@ -108,7 +108,7 @@ pub struct WorkspaceHostConfig {
     pub local_only: bool,
 }
 
-/// Meta-Harness `Chat` metadata update payload applied directly to `RegistryDoc`.
+/// Meta-Harness `Thread` metadata update payload applied directly to `RegistryDoc`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ChatMetaOverlay {
     pub root_chat_id: Option<String>,
@@ -121,7 +121,7 @@ pub struct ChatMetaOverlay {
 }
 
 impl ChatMetaOverlay {
-    fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.root_chat_id.is_none()
             && self.depth.is_none()
             && self.tree_path.is_none()
@@ -131,27 +131,27 @@ impl ChatMetaOverlay {
             && self.labels.is_none()
     }
 
-    fn apply_to(&self, chat: &mut Chat) {
+    fn apply_to(&self, thread: &mut Thread) {
         if let Some(root) = &self.root_chat_id {
-            chat.root_chat_id = Some(root.clone());
+            thread.root_chat_id = Some(root.clone());
         }
         if let Some(depth) = self.depth {
-            chat.depth = depth;
+            thread.depth = depth;
         }
         if let Some(tree_path) = &self.tree_path {
-            chat.tree_path = Some(tree_path.clone());
+            thread.tree_path = Some(tree_path.clone());
         }
         if let Some(isolation) = self.isolation {
-            chat.isolation = Some(isolation);
+            thread.isolation = Some(isolation);
         }
         if let Some(stacked_on) = &self.stacked_on {
-            chat.stacked_on = Some(stacked_on.clone());
+            thread.stacked_on = Some(stacked_on.clone());
         }
         if let Some(draft) = self.draft {
-            chat.draft = draft;
+            thread.draft = draft;
         }
         if let Some(labels) = &self.labels {
-            chat.labels = labels.clone();
+            thread.labels = labels.clone();
         }
     }
 }
@@ -160,7 +160,7 @@ struct WorkspaceHostInner {
     store: Arc<DocsStore>,
     config: WorkspaceHostConfig,
     reg: Arc<Mutex<RegistryDoc>>,
-    chats_tx: watch::Sender<Vec<Chat>>,
+    threads_tx: watch::Sender<Vec<Thread>>,
     devices_tx: watch::Sender<Vec<Device>>,
     sessions_tx: watch::Sender<Vec<Session>>,
     spaces_tx: watch::Sender<Vec<Space>>,
@@ -198,7 +198,7 @@ const REGISTRY_COMPACT_AT_MOST_EVERY: std::time::Duration =
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct PublishedVersions {
-    chats: u64,
+    threads: u64,
     sessions: u64,
     devices: u64,
     spaces: u64,
@@ -227,6 +227,11 @@ pub struct StoredHarnessSession {
     pub session_id: String,
     pub cwd: Option<String>,
     pub harness: Option<HarnessId>,
+}
+
+fn goal_text(goal: &str) -> Option<String> {
+    let goal: String = goal.trim().chars().take(pacific_proto::THREAD_GOAL_MAX_CHARS).collect();
+    (!goal.is_empty()).then_some(goal)
 }
 
 #[derive(Clone)]
@@ -313,7 +318,7 @@ impl WorkspaceHost {
         })?;
 
         let state = doc.read_all()?;
-        let (chats_tx, _) = watch::channel(state.chats);
+        let (threads_tx, _) = watch::channel(state.threads);
         let (devices_tx, _) = watch::channel(state.devices);
         let (sessions_tx, _) = watch::channel(state.sessions);
         let (spaces_tx, _) = watch::channel(state.spaces);
@@ -338,7 +343,7 @@ impl WorkspaceHost {
                 store,
                 config,
                 reg: Arc::new(Mutex::new(doc)),
-                chats_tx,
+                threads_tx,
                 devices_tx,
                 sessions_tx,
                 spaces_tx,
@@ -620,21 +625,21 @@ impl WorkspaceHost {
         f(&lock(&self.inner.reg))
     }
 
-    pub fn chat(&self, chat_id: &str) -> Result<Option<Chat>, EngineError> {
-        Ok(self.read(|doc| doc.chat(chat_id))?)
+    pub fn thread(&self, thread_id: &str) -> Result<Option<Thread>, EngineError> {
+        Ok(self.read(|doc| doc.thread(thread_id))?)
     }
 
-    pub fn parent_unknown(&self, chat_id: &str) -> bool {
-        lock(&self.inner.claimed).contains(chat_id)
-            && !self.read(|doc| doc.chat_parent_recorded(chat_id))
+    pub fn parent_unknown(&self, thread_id: &str) -> bool {
+        lock(&self.inner.claimed).contains(thread_id)
+            && !self.read(|doc| doc.thread_parent_recorded(thread_id))
     }
 
     pub fn space(&self, space_id: &str) -> Result<Option<Space>, EngineError> {
         Ok(self.read(|doc| doc.space(space_id))?)
     }
 
-    pub fn read_chats(&self) -> Result<Vec<Chat>, EngineError> {
-        Ok(self.read(|doc| doc.read_chats())?)
+    pub fn read_threads(&self) -> Result<Vec<Thread>, EngineError> {
+        Ok(self.read(|doc| doc.read_threads())?)
     }
 
     pub fn read_devices(&self) -> Result<Vec<Device>, EngineError> {
@@ -675,8 +680,8 @@ impl WorkspaceHost {
         Ok(())
     }
 
-    pub fn watch_chats(&self) -> watch::Receiver<Vec<Chat>> {
-        self.inner.chats_tx.subscribe()
+    pub fn watch_threads(&self) -> watch::Receiver<Vec<Thread>> {
+        self.inner.threads_tx.subscribe()
     }
 
     pub fn watch_devices(&self) -> watch::Receiver<Vec<Device>> {
@@ -737,38 +742,38 @@ impl WorkspaceHost {
         rx
     }
 
-    pub fn chat_deleted(&self, chat_id: &str) -> bool {
-        self.read(|doc| doc.chat_deleted(chat_id))
+    pub fn thread_deleted(&self, thread_id: &str) -> bool {
+        self.read(|doc| doc.thread_deleted(thread_id))
     }
 
-    pub fn is_host(&self, chat_id: &str) -> bool {
-        match self.read(|doc| doc.chat(chat_id)) {
-            Ok(Some(chat)) => chat.device_id == self.inner.config.device_id,
+    pub fn is_host(&self, thread_id: &str) -> bool {
+        match self.read(|doc| doc.thread(thread_id)) {
+            Ok(Some(thread)) => thread.device_id == self.inner.config.device_id,
             Ok(None) => true,
             Err(err) => {
-                tracing::warn!(chat = %chat_id, error = %err, "registry chat read failed");
+                tracing::warn!(thread = %thread_id, error = %err, "registry thread read failed");
                 true
             }
         }
     }
 
-    pub fn claim_chat(&self, chat_id: &str, cwd: Option<&str>) -> Result<(), EngineError> {
-        if self.read(|doc| doc.chat(chat_id))?.is_some() {
+    pub fn claim_thread(&self, thread_id: &str, cwd: Option<&str>) -> Result<(), EngineError> {
+        if self.read(|doc| doc.thread(thread_id))?.is_some() {
             return Ok(());
         }
-        if self.chat_deleted(chat_id) {
+        if self.thread_deleted(thread_id) {
             return Ok(());
         }
         let now = Utc::now();
         let (cwd, space_id) = match cwd {
             Some(cwd) if projectless::is_projectless_cwd(Some(cwd)) => {
-                (Some(new_projectless_cwd(chat_id, Some(cwd), now)), None)
+                (Some(new_projectless_cwd(thread_id, Some(cwd), now)), None)
             }
             Some(cwd) => (Some(cwd.to_string()), Some(self.space_for_path(cwd)?)),
             None => (None, None),
         };
-        self.mutate(|doc| doc.claim_chat(chat_id, cwd.as_deref(), space_id.as_deref(), now));
-        lock(&self.inner.claimed).insert(chat_id.to_owned());
+        self.mutate(|doc| doc.claim_thread(thread_id, cwd.as_deref(), space_id.as_deref(), now));
+        lock(&self.inner.claimed).insert(thread_id.to_owned());
         Ok(())
     }
 
@@ -807,145 +812,200 @@ impl WorkspaceHost {
         Ok(space.id)
     }
 
-    pub fn chat_config(&self, chat_id: &str) -> Option<ChatConfig> {
-        match self.read(|doc| doc.chat(chat_id)) {
-            Ok(chat) => chat.and_then(|c| c.config),
+    pub fn thread_config(&self, thread_id: &str) -> Option<ThreadConfig> {
+        match self.read(|doc| doc.thread(thread_id)) {
+            Ok(thread) => thread.and_then(|c| c.config),
             Err(err) => {
-                tracing::warn!(chat = %chat_id, error = %err, "registry chat read failed");
+                tracing::warn!(thread = %thread_id, error = %err, "registry thread read failed");
                 None
             }
         }
     }
 
-    pub fn note_message(&self, chat_id: &str, text: &str) {
+    pub fn note_message(&self, thread_id: &str, text: &str) {
         let text = pacific_proto::annotation::annotation_display(text);
         let preview: String = text.chars().take(120).collect();
-        let result = self.claim_chat(chat_id, None).and_then(|_| {
-            self.mutate(|doc| doc.set_chat_last_message(chat_id, &preview, Utc::now()))
+        let result = self.claim_thread(thread_id, None).and_then(|_| {
+            self.mutate(|doc| doc.set_thread_last_message(thread_id, &preview, Utc::now()))
                 .map_err(EngineError::from)
         });
         if let Err(err) = result {
-            tracing::warn!(chat = %chat_id, error = %err, "registry last-message write failed");
+            tracing::warn!(thread = %thread_id, error = %err, "registry last-message write failed");
         }
     }
 
-    pub fn set_chat_harness_session(
+    pub fn set_thread_harness_session(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         session_id: &str,
         cwd: &str,
         harness: Option<HarnessId>,
     ) {
         let slug = harness.map(HarnessId::as_str);
-        match self.mutate(|doc| doc.set_chat_harness_session(chat_id, session_id, cwd, slug)) {
+        match self.mutate(|doc| doc.set_thread_harness_session(thread_id, session_id, cwd, slug)) {
             Ok(_) => {}
             Err(err) => {
-                tracing::warn!(chat = %chat_id, error = %err, "registry harness-session write failed");
+                tracing::warn!(thread = %thread_id, error = %err, "registry harness-session write failed");
             }
         }
     }
 
-    pub fn chat_harness_session(&self, chat_id: &str) -> Option<StoredHarnessSession> {
-        match self.read(|doc| doc.chat(chat_id)) {
-            Ok(chat) => {
-                let chat = chat?;
-                let id = chat.harness_session_id?;
+    pub fn thread_harness_session(&self, thread_id: &str) -> Option<StoredHarnessSession> {
+        match self.read(|doc| doc.thread(thread_id)) {
+            Ok(thread) => {
+                let thread = thread?;
+                let id = thread.harness_session_id?;
                 Some(StoredHarnessSession {
                     session_id: id,
-                    cwd: chat.harness_session_cwd,
-                    harness: chat
+                    cwd: thread.harness_session_cwd,
+                    harness: thread
                         .harness_session_harness
                         .as_deref()
                         .and_then(HarnessId::from_slug),
                 })
             }
             Err(err) => {
-                tracing::warn!(chat = %chat_id, error = %err, "registry chat read failed");
+                tracing::warn!(thread = %thread_id, error = %err, "registry thread read failed");
                 None
             }
         }
     }
 
     pub fn record_session(&self, session: &Session) {
-        if self.chat_deleted(&session.chat_id) {
+        if self.thread_deleted(&session.thread_id) {
             return;
         }
         if let Err(err) = self.mutate(|doc| doc.upsert_session(session)) {
-            tracing::warn!(chat = %session.chat_id, error = %err, "registry session write failed");
+            tracing::warn!(thread = %session.thread_id, error = %err, "registry session write failed");
         }
     }
 
-    pub fn create_chat(
+    pub fn create_thread(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         space_id: Option<&str>,
         device_id: Option<&str>,
-        config: Option<ChatConfig>,
+        config: Option<ThreadConfig>,
         cwd: Option<String>,
     ) -> Result<(), EngineError> {
-        self.create_chat_with_parent(chat_id, space_id, device_id, config, cwd, None)
+        self.create_thread_with_parent(thread_id, space_id, device_id, config, cwd, None)
     }
 
-    pub fn create_chat_with_parent(
+    pub fn create_thread_with_parent(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         space_id: Option<&str>,
         device_id: Option<&str>,
-        config: Option<ChatConfig>,
+        config: Option<ThreadConfig>,
         cwd: Option<String>,
-        parent_chat_id: Option<String>,
+        parent_thread_id: Option<String>,
     ) -> Result<(), EngineError> {
-        self.create_chat_hosted(
-            chat_id,
+        self.create_thread_hosted(
+            thread_id,
             space_id,
             device_id,
             None,
             config,
             cwd,
-            parent_chat_id,
+            parent_thread_id,
             None,
         )
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn create_chat_hosted(
+    pub fn create_thread_hosted(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         space_id: Option<&str>,
         device_id: Option<&str>,
         host: Option<&str>,
-        config: Option<ChatConfig>,
+        config: Option<ThreadConfig>,
         cwd: Option<String>,
-        parent_chat_id: Option<String>,
+        parent_thread_id: Option<String>,
         child_kind: Option<pacific_proto::ChildKind>,
     ) -> Result<(), EngineError> {
-        self.create_chat_hosted_with_meta(
-            chat_id,
+        self.create_coordinated_thread(
+            thread_id,
             space_id,
             device_id,
             host,
             config,
             cwd,
-            parent_chat_id,
+            parent_thread_id,
             child_kind,
+            pacific_proto::Coordination::default(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_thread_hosted_with_meta(
+        &self,
+        thread_id: &str,
+        space_id: Option<&str>,
+        device_id: Option<&str>,
+        host: Option<&str>,
+        config: Option<ThreadConfig>,
+        cwd: Option<String>,
+        parent_thread_id: Option<String>,
+        child_kind: Option<pacific_proto::ChildKind>,
+        meta: ChatMetaOverlay,
+    ) -> Result<(), EngineError> {
+        self.create_thread_inner(
+            thread_id,
+            space_id,
+            device_id,
+            host,
+            config,
+            cwd,
+            parent_thread_id,
+            child_kind,
+            pacific_proto::Coordination::default(),
+            meta,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_coordinated_thread(
+        &self,
+        thread_id: &str,
+        space_id: Option<&str>,
+        device_id: Option<&str>,
+        host: Option<&str>,
+        config: Option<ThreadConfig>,
+        cwd: Option<String>,
+        parent_thread_id: Option<String>,
+        child_kind: Option<pacific_proto::ChildKind>,
+        coordination: pacific_proto::Coordination,
+    ) -> Result<(), EngineError> {
+        self.create_thread_inner(
+            thread_id,
+            space_id,
+            device_id,
+            host,
+            config,
+            cwd,
+            parent_thread_id,
+            child_kind,
+            coordination,
             ChatMetaOverlay::default(),
         )
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn create_chat_hosted_with_meta(
+    fn create_thread_inner(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         space_id: Option<&str>,
         device_id: Option<&str>,
         host: Option<&str>,
-        config: Option<ChatConfig>,
+        config: Option<ThreadConfig>,
         cwd: Option<String>,
-        parent_chat_id: Option<String>,
+        parent_thread_id: Option<String>,
         child_kind: Option<pacific_proto::ChildKind>,
+        coordination: pacific_proto::Coordination,
         meta: ChatMetaOverlay,
     ) -> Result<(), EngineError> {
-        if self.read(|doc| doc.chat(chat_id))?.is_some() {
+        if self.read(|doc| doc.thread(thread_id))?.is_some() {
             return Ok(());
         }
         let space = match space_id {
@@ -965,21 +1025,26 @@ impl WorkspaceHost {
                 ));
             }
         };
+        if coordination.role.is_some() && pacific_proto::is_cloud_device(&host_device, "") {
+            return Err(EngineError::Other(
+                "A space runs on one of your own devices. Its threads can run on Cloud.".into(),
+            ));
+        }
         let created_at = Utc::now();
         let cwd = match &space {
             Some(space) => cwd.unwrap_or_else(|| space.path.clone()),
             None if projectless::is_projectless_cwd(cwd.as_deref()) => {
                 if self.hosts_scratch_folders(&host_device)? {
-                    new_projectless_cwd(chat_id, cwd.as_deref(), created_at)
+                    new_projectless_cwd(thread_id, cwd.as_deref(), created_at)
                 } else {
                     "~".to_string()
                 }
             }
             None => cwd.unwrap_or_default(),
         };
-        let parent = parent_chat_id.filter(|p| !p.trim().is_empty());
-        let mut chat = Chat {
-            id: chat_id.to_string(),
+        let parent = parent_thread_id.filter(|p| !p.trim().is_empty());
+        let mut thread = Thread {
+            id: thread_id.to_string(),
             device_id: host_device.clone(),
             title: None,
             archived: false,
@@ -998,8 +1063,14 @@ impl WorkspaceHost {
             space_id: space.as_ref().map(|s| s.id.clone()),
             last_seen_at: None,
             child_kind: child_kind.filter(|_| parent.is_some()),
-            parent_chat_id: parent,
+            parent_thread_id: parent,
             sleep: None,
+            role: coordination.role,
+            goal: coordination.goal.as_deref().and_then(goal_text),
+            coordinator_id: coordination.coordinator_id,
+            archived_at: None,
+            artifacts: Vec::new(),
+            opening: coordination.role.is_some(),
             root_chat_id: None,
             depth: 0,
             tree_path: None,
@@ -1009,17 +1080,29 @@ impl WorkspaceHost {
             labels: Vec::new(),
         };
         if !meta.is_empty() {
-            meta.apply_to(&mut chat);
+            meta.apply_to(&mut thread);
         }
-        self.mutate(|doc| doc.upsert_chat(&chat))?;
-        self.inner.refresh_chats_now();
+        let inserted = self.mutate(|doc| {
+            if doc.thread(thread_id)?.is_some() {
+                return Ok::<bool, pacific_doc::DocError>(false);
+            }
+            doc.upsert_thread(&thread)?;
+            Ok(true)
+        })?;
+        if inserted {
+            self.inner.refresh_threads_now();
+        }
         Ok(())
     }
 
-    pub fn set_chat_meta(&self, chat_id: &str, meta: ChatMetaOverlay) -> Result<bool, EngineError> {
+    pub fn set_thread_meta(
+        &self,
+        thread_id: &str,
+        meta: ChatMetaOverlay,
+    ) -> Result<bool, EngineError> {
         let updated = self.mutate(|doc| {
-            doc.set_chat_meta(
-                chat_id,
+            doc.set_thread_meta(
+                thread_id,
                 meta.root_chat_id.as_deref().map(Some),
                 meta.depth,
                 meta.tree_path.as_deref().map(Some),
@@ -1030,16 +1113,16 @@ impl WorkspaceHost {
             )
         })?;
         if updated {
-            self.inner.refresh_chats_now();
+            self.inner.refresh_threads_now();
         }
         Ok(updated)
     }
 
     /// Updates or explicitly clears optional meta-harness fields in `RegistryDoc`.
     #[allow(clippy::too_many_arguments)]
-    pub fn set_chat_meta_fields(
+    pub fn set_thread_meta_fields(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         root_chat_id: Option<Option<&str>>,
         depth: Option<u8>,
         tree_path: Option<Option<&str>>,
@@ -1049,8 +1132,8 @@ impl WorkspaceHost {
         labels: Option<&[String]>,
     ) -> Result<bool, EngineError> {
         let updated = self.mutate(|doc| {
-            doc.set_chat_meta(
-                chat_id,
+            doc.set_thread_meta(
+                thread_id,
                 root_chat_id,
                 depth,
                 tree_path,
@@ -1061,15 +1144,15 @@ impl WorkspaceHost {
             )
         })?;
         if updated {
-            self.inner.refresh_chats_now();
+            self.inner.refresh_threads_now();
         }
         Ok(updated)
     }
 
-    pub fn set_chat_draft(&self, chat_id: &str, draft: bool) -> Result<bool, EngineError> {
-        let updated = self.mutate(|doc| doc.set_chat_draft(chat_id, draft))?;
+    pub fn set_thread_draft(&self, thread_id: &str, draft: bool) -> Result<bool, EngineError> {
+        let updated = self.mutate(|doc| doc.set_thread_draft(thread_id, draft))?;
         if updated {
-            self.inner.refresh_chats_now();
+            self.inner.refresh_threads_now();
         }
         Ok(updated)
     }
@@ -1174,24 +1257,24 @@ impl WorkspaceHost {
         Ok(self.mutate(|doc| doc.delete_space(space_id))?)
     }
 
-    pub fn set_chat_sleep(
+    pub fn set_thread_sleep(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         until: Option<chrono::DateTime<Utc>>,
     ) -> Result<bool, EngineError> {
-        Ok(self.mutate(|doc| doc.set_chat_sleep(chat_id, until, Utc::now()))?)
+        Ok(self.mutate(|doc| doc.set_thread_sleep(thread_id, until, Utc::now()))?)
     }
 
-    pub fn wake_chat(&self, chat_id: &str, at: chrono::DateTime<Utc>) -> Result<bool, EngineError> {
-        Ok(self.mutate(|doc| doc.wake_chat(chat_id, at))?)
+    pub fn wake_thread(&self, thread_id: &str, at: chrono::DateTime<Utc>) -> Result<bool, EngineError> {
+        Ok(self.mutate(|doc| doc.wake_thread(thread_id, at))?)
     }
 
-    pub fn mark_chat_seen(
+    pub fn mark_thread_seen(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         at: chrono::DateTime<Utc>,
     ) -> Result<bool, EngineError> {
-        Ok(self.mutate(|doc| doc.set_chat_seen(chat_id, at))?)
+        Ok(self.mutate(|doc| doc.set_thread_seen(thread_id, at))?)
     }
 
     pub fn set_space_git(
@@ -1274,45 +1357,76 @@ impl WorkspaceHost {
         Ok(self.read(|doc| doc.read_spaces())?)
     }
 
-    pub fn rename_chat(&self, chat_id: &str, title: &str) -> Result<bool, EngineError> {
-        Ok(self.mutate(|doc| doc.rename_chat(chat_id, title))?)
+    pub fn rename_thread(&self, thread_id: &str, title: &str) -> Result<bool, EngineError> {
+        Ok(self.mutate(|doc| doc.rename_thread(thread_id, title))?)
     }
 
-    pub fn set_chat_activity(
+    pub fn set_thread_activity(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         last_message_at: Option<i64>,
         created_at: Option<i64>,
     ) -> Result<bool, EngineError> {
-        Ok(self.mutate(|doc| doc.set_chat_activity(chat_id, last_message_at, created_at))?)
+        Ok(self.mutate(|doc| doc.set_thread_activity(thread_id, last_message_at, created_at))?)
     }
 
-    pub fn set_chat_host(&self, chat_id: &str, device_id: &str) -> Result<bool, EngineError> {
-        Ok(self.mutate(|doc| doc.set_chat_host(chat_id, device_id))?)
+    pub fn set_thread_host(&self, thread_id: &str, device_id: &str) -> Result<bool, EngineError> {
+        Ok(self.mutate(|doc| doc.set_thread_host(thread_id, device_id))?)
     }
 
-    pub fn import_chat_row(&self, chat: &Chat) -> Result<(), EngineError> {
-        Ok(self.mutate(|doc| doc.upsert_chat(chat))?)
+    pub fn import_thread_row(&self, thread: &Thread) -> Result<(), EngineError> {
+        Ok(self.mutate(|doc| doc.upsert_thread(thread))?)
     }
 
     pub fn import_space_row(&self, space: &Space) -> Result<(), EngineError> {
         Ok(self.mutate(|doc| doc.upsert_space(space))?)
     }
 
-    pub fn set_chat_room_gen(&self, chat_id: &str, room_gen: u32) -> Result<bool, EngineError> {
-        Ok(self.mutate(|doc| doc.set_chat_room_gen(chat_id, room_gen))?)
+    pub fn set_thread_room_gen(&self, thread_id: &str, room_gen: u32) -> Result<bool, EngineError> {
+        Ok(self.mutate(|doc| doc.set_thread_room_gen(thread_id, room_gen))?)
     }
 
-    pub fn set_chat_archived(&self, chat_id: &str, archived: bool) -> Result<bool, EngineError> {
-        Ok(self.mutate(|doc| doc.set_chat_archived(chat_id, archived))?)
+    pub fn set_thread_goal(&self, thread_id: &str, goal: Option<&str>) -> Result<bool, EngineError> {
+        let goal = goal.and_then(goal_text);
+        Ok(self.mutate(|doc| doc.set_thread_goal(thread_id, goal.as_deref()))?)
     }
 
-    pub fn set_chat_config(&self, chat_id: &str, config: &ChatConfig) -> Result<bool, EngineError> {
-        Ok(self.mutate(|doc| doc.set_chat_config(chat_id, config))?)
+    pub fn clear_thread_opening(&self, thread_id: &str) -> Result<bool, EngineError> {
+        Ok(self.mutate(|doc| doc.clear_thread_opening(thread_id))?)
     }
 
-    pub fn delete_chat(&self, chat_id: &str) -> Result<bool, EngineError> {
-        Ok(self.mutate(|doc| doc.delete_chat(chat_id))?)
+    pub fn put_thread_artifact(
+        &self,
+        thread_id: &str,
+        artifact: &pacific_proto::ThreadArtifact,
+    ) -> Result<bool, EngineError> {
+        Ok(self.mutate(|doc| doc.put_thread_artifact(thread_id, artifact))?)
+    }
+
+    pub fn threads_of(&self, coordinator: &str) -> Result<Vec<Thread>, EngineError> {
+        let mut threads = self.read_threads()?;
+        threads.retain(|thread| thread.is_thread_of(coordinator));
+        Ok(threads)
+    }
+
+    pub fn coordinator_of(&self, thread: &Thread) -> Option<Thread> {
+        let coordinator = thread.coordinator_id.as_deref()?;
+        self.thread(coordinator)
+            .ok()
+            .flatten()
+            .filter(|space| space.is_coordinator() && !space.archived)
+    }
+
+    pub fn set_thread_archived(&self, thread_id: &str, archived: bool) -> Result<bool, EngineError> {
+        Ok(self.mutate(|doc| doc.set_thread_archived(thread_id, archived))?)
+    }
+
+    pub fn set_thread_config(&self, thread_id: &str, config: &ThreadConfig) -> Result<bool, EngineError> {
+        Ok(self.mutate(|doc| doc.set_thread_config(thread_id, config))?)
+    }
+
+    pub fn delete_thread(&self, thread_id: &str) -> Result<bool, EngineError> {
+        Ok(self.mutate(|doc| doc.delete_thread(thread_id))?)
     }
 
     pub fn rename_device(&self, device_id: &str, name: &str) -> Result<bool, EngineError> {
@@ -1323,24 +1437,24 @@ impl WorkspaceHost {
         Ok(self.mutate(|doc| doc.delete_device(device_id))?)
     }
 
-    pub fn set_chat_branch(&self, chat_id: &str, branch: &str) -> Result<bool, EngineError> {
-        Ok(self.mutate(|doc| doc.set_chat_branch(chat_id, branch))?)
+    pub fn set_thread_branch(&self, thread_id: &str, branch: &str) -> Result<bool, EngineError> {
+        Ok(self.mutate(|doc| doc.set_thread_branch(thread_id, branch))?)
     }
 
-    pub fn set_chat_source_context(
+    pub fn set_thread_source_context(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         context: &pacific_proto::ConversationSourceContext,
     ) -> Result<bool, EngineError> {
-        Ok(self.mutate(|doc| doc.set_chat_source_context(chat_id, context))?)
+        Ok(self.mutate(|doc| doc.set_thread_source_context(thread_id, context))?)
     }
 
-    pub fn set_chat_cwd(&self, chat_id: &str, cwd: &str) -> Result<bool, EngineError> {
-        Ok(self.mutate(|doc| doc.set_chat_cwd(chat_id, cwd))?)
+    pub fn set_thread_cwd(&self, thread_id: &str, cwd: &str) -> Result<bool, EngineError> {
+        Ok(self.mutate(|doc| doc.set_thread_cwd(thread_id, cwd))?)
     }
 
-    pub fn set_chat_checkout(&self, chat_id: &str, checkout_id: &str) -> Result<bool, EngineError> {
-        Ok(self.mutate(|doc| doc.set_chat_checkout(chat_id, checkout_id))?)
+    pub fn set_thread_checkout(&self, thread_id: &str, checkout_id: &str) -> Result<bool, EngineError> {
+        Ok(self.mutate(|doc| doc.set_thread_checkout(thread_id, checkout_id))?)
     }
 
     pub fn flush(&self) {
@@ -1408,7 +1522,7 @@ impl WorkspaceHostInner {
         let mut published = lock(&self.published);
         let mut doc = lock(&self.reg);
         let now = PublishedVersions {
-            chats: doc.kind_version(pacific_doc::KIND_CHATS),
+            threads: doc.kind_version(pacific_doc::KIND_THREADS),
             sessions: doc.kind_version(pacific_doc::KIND_SESSIONS),
             devices: doc.kind_version(pacific_doc::KIND_DEVICES),
             spaces: doc.kind_version(pacific_doc::KIND_SPACES)
@@ -1416,18 +1530,18 @@ impl WorkspaceHostInner {
         };
         let last = *published;
         let changed = |pick: fn(&PublishedVersions) -> u64| last.is_none_or(|last| pick(&last) != pick(&now));
-        let chats = changed(|v| v.chats).then(|| doc.read_chats());
+        let threads = changed(|v| v.threads).then(|| doc.read_threads());
         let sessions = changed(|v| v.sessions).then(|| doc.read_sessions());
         let devices = (clock_tick || changed(|v| v.devices)).then(|| doc.read_devices());
         let spaces = changed(|v| v.spaces).then(|| doc.read_spaces());
-        let reconciled = match &chats {
-            Some(Ok(chats)) => doc.reconcile_sidebar_pins_with(
+        let reconciled = match &threads {
+            Some(Ok(threads)) => doc.reconcile_sidebar_pins_with(
                 registry_synced && owns_sidebar,
-                chats.iter().map(|c| c.id.as_str()),
+                threads.iter().map(|c| c.id.as_str()),
             ),
             Some(Err(_)) => doc.reconcile_sidebar_pins(registry_synced && owns_sidebar),
             None => {
-                let current = self.chats_tx.borrow();
+                let current = self.threads_tx.borrow();
                 doc.reconcile_sidebar_pins_with(
                     registry_synced && owns_sidebar,
                     current.iter().map(|c| c.id.as_str()),
@@ -1448,8 +1562,8 @@ impl WorkspaceHostInner {
         self.publish_sidebar_preferences(&doc, registry_synced);
         drop(doc);
         let mut failed = false;
-        match chats {
-            Some(Ok(chats)) => publish_if_changed(&self.chats_tx, chats),
+        match threads {
+            Some(Ok(threads)) => publish_if_changed(&self.threads_tx, threads),
             Some(Err(err)) => {
                 failed = true;
                 tracing::warn!(error = %err, "registry read failed");
@@ -1520,11 +1634,11 @@ impl WorkspaceHostInner {
         });
     }
 
-    fn refresh_chats_now(&self) {
-        let Ok(chats) = lock(&self.reg).read_chats() else {
+    fn refresh_threads_now(&self) {
+        let Ok(threads) = lock(&self.reg).read_threads() else {
             return;
         };
-        publish_if_changed(&self.chats_tx, chats);
+        publish_if_changed(&self.threads_tx, threads);
     }
 
     fn overlay_presence(&self, devices: &mut [Device]) {
@@ -1711,13 +1825,13 @@ fn merge_sessions(device_id: &str, rows: &[Session], local: &[Session]) -> Vec<S
     let mut merged: std::collections::HashMap<String, Session> = rows
         .iter()
         .filter(|s| s.device_id != device_id)
-        .map(|s| (s.chat_id.clone(), s.clone()))
+        .map(|s| (s.thread_id.clone(), s.clone()))
         .collect();
     for session in local {
-        merged.insert(session.chat_id.clone(), session.clone());
+        merged.insert(session.thread_id.clone(), session.clone());
     }
     let mut list: Vec<Session> = merged.into_values().collect();
-    list.sort_by(|a, b| a.chat_id.cmp(&b.chat_id));
+    list.sort_by(|a, b| a.thread_id.cmp(&b.thread_id));
     list
 }
 
@@ -2183,13 +2297,13 @@ mod tests {
             },
         )
         .unwrap();
-        let session = |chat: &str, status| Session {
+        let session = |thread: &str, status| Session {
             last_completed_turn: None,
             last_turn_outcome: None,
             terminal_activity: None,
             running_subagents: 0,
             background_tasks: Vec::new(),
-            chat_id: chat.into(),
+            thread_id: thread.into(),
             device_id: "test-device".into(),
             status,
             started_at: None,
@@ -2198,8 +2312,8 @@ mod tests {
             blocked_on_wait: false,
         };
         for i in 0..300 {
-            let id = format!("chat-{i:03}");
-            host.create_chat(&id, None, Some("test-device"), None, Some(format!("/work/{i}"))).unwrap();
+            let id = format!("thread-{i:03}");
+            host.create_thread(&id, None, Some("test-device"), None, Some(format!("/work/{i}"))).unwrap();
             host.record_session(&session(&id, SessionStatus::Idle));
         }
         host.flush();
@@ -2207,13 +2321,13 @@ mod tests {
         let whole = || host.inner.whole_saves.load(std::sync::atomic::Ordering::Relaxed);
         let parsed = || lock(&host.inner.reg).rows_parsed();
         let (whole_before, parsed_before) = (whole(), parsed());
-        let mut chats = host.watch_chats();
-        chats.mark_unchanged();
+        let mut threads = host.watch_threads();
+        threads.mark_unchanged();
         let mut sessions = host.watch_session_rows();
         sessions.mark_unchanged();
         let statuses = [SessionStatus::Working, SessionStatus::Idle];
         for turn in 0..100 {
-            host.record_session(&session(&format!("chat-{:03}", turn % 5), statuses[turn % 2]));
+            host.record_session(&session(&format!("thread-{:03}", turn % 5), statuses[turn % 2]));
             host.inner.publish();
             let written = host.inner.persist(false).unwrap();
             assert!(written < 4_096, "change {turn} saved {written} B");
@@ -2222,12 +2336,12 @@ mod tests {
         assert_eq!(store.row_delta_stats(REGISTRY_DOC_ID).unwrap().0, 100);
         let reparsed = parsed() - parsed_before;
         assert!(reparsed <= 100, "{reparsed} rows parsed for 100 one-row changes");
-        assert!(!chats.has_changed().unwrap(), "the chat list republished for session changes");
+        assert!(!threads.has_changed().unwrap(), "the thread list republished for session changes");
         assert!(sessions.has_changed().unwrap());
 
         let loaded = load_registry(&store, "test-device").unwrap().unwrap();
         assert_eq!(loaded.read_sessions().unwrap(), host.read_sessions().unwrap());
-        assert_eq!(loaded.read_chats().unwrap(), host.read_chats().unwrap());
+        assert_eq!(loaded.read_threads().unwrap(), host.read_threads().unwrap());
         host.flush();
         assert_eq!(store.row_delta_stats(REGISTRY_DOC_ID).unwrap(), (0, 0));
         assert_eq!(whole(), whole_before + 1);
@@ -2297,13 +2411,13 @@ mod tests {
             },
         )
         .unwrap();
-        let chats = host.watch_chats();
+        let threads = host.watch_threads();
         let sessions = host.watch_session_rows();
         let mut spaces = host.watch_spaces();
         let devices = host.watch_devices();
 
         host.inner.publish();
-        assert!(!chats.has_changed().unwrap());
+        assert!(!threads.has_changed().unwrap());
         assert!(!sessions.has_changed().unwrap());
         assert!(!spaces.has_changed().unwrap());
         assert!(!devices.has_changed().unwrap());
@@ -2312,7 +2426,7 @@ mod tests {
             devices.has_changed().unwrap(),
             "presence expiry still ticks"
         );
-        assert!(!chats.has_changed().unwrap());
+        assert!(!threads.has_changed().unwrap());
         assert!(!sessions.has_changed().unwrap());
         assert!(!spaces.has_changed().unwrap());
 
@@ -2324,7 +2438,7 @@ mod tests {
             "real changes must wake readers"
         );
         assert_eq!(spaces.borrow_and_update()[0].id, "space");
-        assert!(!chats.has_changed().unwrap());
+        assert!(!threads.has_changed().unwrap());
         assert!(!sessions.has_changed().unwrap());
         drop(spaces);
 
@@ -2375,7 +2489,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_claimed_chat_knows_its_parent_once_its_create_lands() {
+    async fn a_claimed_thread_knows_its_parent_once_its_create_lands() {
         use super::*;
 
         let dir = tempfile::tempdir().unwrap();
@@ -2392,15 +2506,15 @@ mod tests {
             },
         )
         .unwrap();
-        host.create_chat("created", None, Some("test-device"), None, None)
+        host.create_thread("created", None, Some("test-device"), None, None)
             .unwrap();
         assert!(!host.parent_unknown("created"));
 
-        host.claim_chat("claimed", Some("/tmp")).unwrap();
+        host.claim_thread("claimed", Some("/tmp")).unwrap();
         assert!(host.parent_unknown("claimed"));
-        let mut chat = host.chat("claimed").unwrap().expect("the claimed row");
-        chat.parent_chat_id = None;
-        host.mutate(|doc| doc.upsert_chat(&chat)).unwrap();
+        let mut thread = host.thread("claimed").unwrap().expect("the claimed row");
+        thread.parent_thread_id = None;
+        host.mutate(|doc| doc.upsert_thread(&thread)).unwrap();
         assert!(!host.parent_unknown("claimed"));
     }
 
@@ -2443,7 +2557,7 @@ mod tests {
             !preferences.has_changed().unwrap(),
             "unchanged acknowledgements must not churn watches"
         );
-        host.create_chat("cached", None, Some("test-device"), None, None)
+        host.create_thread("cached", None, Some("test-device"), None, None)
             .unwrap();
         host.change_sidebar_pin(&pacific_proto::SidebarPinChange::Pin {
             session_id: "cached".into(),
@@ -2497,7 +2611,7 @@ mod tests {
 
     fn running_session(at: chrono::DateTime<chrono::Utc>) -> pacific_proto::Session {
         pacific_proto::Session {
-            chat_id: "chat-1".into(),
+            thread_id: "thread-1".into(),
             device_id: "test-device".into(),
             status: pacific_proto::SessionStatus::Working,
             last_completed_turn: None,
@@ -2604,7 +2718,7 @@ mod tests {
                     "batch": format!("b-{i}"),
                     "ops": [{
                         "kind": "chats",
-                        "id": "chat-1",
+                        "id": "thread-1",
                         "op": "update",
                         "set": { "lastMessagePreview": preview },
                         "hlc": format!("{:013}-000000-test-device", i + 1),
@@ -2709,7 +2823,7 @@ mod tests {
         {
             let store = Arc::new(DocsStore::open(dir.path()).unwrap());
             let host = WorkspaceHost::open(store, cfg.clone()).unwrap();
-            host.create_chat_hosted_with_meta(
+            host.create_thread_hosted_with_meta(
                 "root-chat",
                 None,
                 Some("test-device"),
@@ -2721,7 +2835,7 @@ mod tests {
                 ChatMetaOverlay::default(),
             )
             .unwrap();
-            host.create_chat_hosted_with_meta(
+            host.create_thread_hosted_with_meta(
                 "child-chat",
                 None,
                 Some("test-device"),
@@ -2747,7 +2861,7 @@ mod tests {
             let store = Arc::new(DocsStore::open(dir.path()).unwrap());
             let reopened = WorkspaceHost::open(store, cfg).unwrap();
             let loaded = reopened
-                .read_chats()
+                .read_threads()
                 .unwrap()
                 .into_iter()
                 .find(|c| c.id == "child-chat")
@@ -2760,9 +2874,9 @@ mod tests {
             assert!(loaded.draft);
             assert_eq!(loaded.labels, vec!["wave-1", "urgent"]);
 
-            // Duplicate create_chat_hosted_with_meta must never overwrite existing metadata.
+            // Duplicate create_thread_hosted_with_meta must never overwrite existing metadata.
             reopened
-                .create_chat_hosted_with_meta(
+                .create_thread_hosted_with_meta(
                     "child-chat",
                     None,
                     Some("test-device"),
@@ -2782,17 +2896,17 @@ mod tests {
                     },
                 )
                 .unwrap();
-            let unchanged = reopened.chat("child-chat").unwrap().unwrap();
+            let unchanged = reopened.thread("child-chat").unwrap().unwrap();
             assert_eq!(unchanged.root_chat_id.as_deref(), Some("root-chat"));
             assert_eq!(unchanged.depth, 2);
             assert_eq!(unchanged.tree_path.as_deref(), Some("1.3"));
             assert_eq!(unchanged.labels, vec!["wave-1", "urgent"]);
             assert!(unchanged.draft);
 
-            assert!(reopened.set_chat_draft("child-chat", false).unwrap());
+            assert!(reopened.set_thread_draft("child-chat", false).unwrap());
             assert!(
                 reopened
-                    .set_chat_meta_fields(
+                    .set_thread_meta_fields(
                         "child-chat",
                         None,
                         None,
@@ -2819,7 +2933,7 @@ mod tests {
             })
             .unwrap();
             let loaded = reopened
-                .read_chats()
+                .read_threads()
                 .unwrap()
                 .into_iter()
                 .find(|c| c.id == "child-chat")

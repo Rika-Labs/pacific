@@ -57,12 +57,12 @@ impl VoiceManager {
         self.inner.identity_epoch.load(Ordering::Acquire)
     }
     #[cfg(test)]
-    pub(crate) fn reserve(&self, chat: &str) -> Result<VoiceLease, VoiceRejection> {
-        self.reserve_with_deadline(chat, self.identity_epoch(), 5)
+    pub(crate) fn reserve(&self, thread: &str) -> Result<VoiceLease, VoiceRejection> {
+        self.reserve_with_deadline(thread, self.identity_epoch(), 5)
     }
     fn reserve_with_deadline(
         &self,
-        chat: &str,
+        thread: &str,
         epoch: u64,
         seconds: u64,
     ) -> Result<VoiceLease, VoiceRejection> {
@@ -81,7 +81,7 @@ impl VoiceManager {
         };
         let snapshot = VoiceSnapshot {
             session_id: lease.session_id.clone(),
-            chat_id: chat.into(),
+            thread_id: thread.into(),
             generation,
             phase: VoicePhase::Starting,
             muted: false,
@@ -211,13 +211,13 @@ impl VoiceManager {
         });
     }
     #[cfg(test)]
-    pub(crate) fn owns_chat(&self, chat: &str) -> bool {
+    pub(crate) fn owns_thread(&self, thread: &str) -> bool {
         self.inner
             .slot
             .lock()
             .unwrap()
             .as_ref()
-            .is_some_and(|s| s.snapshot.chat_id == chat)
+            .is_some_and(|s| s.snapshot.thread_id == thread)
     }
     pub fn retire(&self) {
         let mut state = self.inner.slot.lock().unwrap();
@@ -232,10 +232,10 @@ impl VoiceManager {
             Self::close_slot(slot, None);
         }
     }
-    pub(crate) fn retire_chat(&self, chat: &str) {
+    pub(crate) fn retire_thread(&self, thread: &str) {
         let mut state = self.inner.slot.lock().unwrap();
         self.inner.identity_epoch.fetch_add(1, Ordering::AcqRel);
-        let old = if state.as_ref().is_some_and(|s| s.snapshot.chat_id == chat) {
+        let old = if state.as_ref().is_some_and(|s| s.snapshot.thread_id == thread) {
             state.take()
         } else {
             None
@@ -279,9 +279,9 @@ mod tests {
         let owner = manager.own(next).unwrap();
         tokio::time::advance(Duration::from_secs(6)).await;
         tokio::task::yield_now().await;
-        assert!(manager.owns_chat("next"));
+        assert!(manager.owns_thread("next"));
         drop(owner);
-        assert!(!manager.owns_chat("next"));
+        assert!(!manager.owns_thread("next"));
     }
 
     #[tokio::test]

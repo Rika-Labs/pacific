@@ -73,37 +73,37 @@ pub(crate) fn registry_push_target(edge: &str, org_id: &str, device_id: &str) ->
     )
 }
 
-pub(crate) fn chat_ws(edge: &str, chat_id: &str, token: &str, device_id: &str) -> String {
+pub(crate) fn thread_ws(edge: &str, thread_id: &str, token: &str, device_id: &str) -> String {
     format!(
         "{}/chat2/{}/ws?token={}&device={}",
         ws_base(edge),
-        encode(chat_id),
+        encode(thread_id),
         encode(token),
         encode(device_id)
     )
 }
 
-pub(crate) fn chat_checkpoint(edge: &str, chat_id: &str) -> String {
+pub(crate) fn thread_checkpoint(edge: &str, thread_id: &str) -> String {
     format!(
         "{}/chat2/{}/checkpoint",
         edge.trim_end_matches('/'),
-        encode(chat_id)
+        encode(thread_id)
     )
 }
 
-pub(crate) fn chat_checkpoint_upload_part(edge: &str, chat_id: &str) -> String {
+pub(crate) fn thread_checkpoint_upload_part(edge: &str, thread_id: &str) -> String {
     format!(
         "{}/chat2/{}/checkpoint-upload-part",
         edge.trim_end_matches('/'),
-        encode(chat_id)
+        encode(thread_id)
     )
 }
 
-pub(crate) fn chat_checkpoint_upload_commit(edge: &str, chat_id: &str) -> String {
+pub(crate) fn thread_checkpoint_upload_commit(edge: &str, thread_id: &str) -> String {
     format!(
         "{}/chat2/{}/checkpoint-upload-commit",
         edge.trim_end_matches('/'),
-        encode(chat_id)
+        encode(thread_id)
     )
 }
 
@@ -114,9 +114,9 @@ pub(crate) enum PullReader {
     Socketless,
 }
 
-pub(crate) fn chat_rows(
+pub(crate) fn thread_rows(
     edge: &str,
-    chat_id: &str,
+    thread_id: &str,
     after: u64,
     device_id: &str,
     reader: PullReader,
@@ -129,16 +129,16 @@ pub(crate) fn chat_rows(
     format!(
         "{}/chat2/{}/rows?after={after}&device={}{query}",
         edge.trim_end_matches('/'),
-        encode(chat_id),
+        encode(thread_id),
         encode(device_id)
     )
 }
 
-pub(crate) fn chat_push(edge: &str, chat_id: &str, batch_id: &str, device_id: &str) -> String {
+pub(crate) fn thread_push(edge: &str, thread_id: &str, batch_id: &str, device_id: &str) -> String {
     format!(
         "{}/chat2/{}/rows?batchId={}&device={}",
         edge.trim_end_matches('/'),
-        encode(chat_id),
+        encode(thread_id),
         encode(batch_id),
         encode(device_id)
     )
@@ -169,7 +169,7 @@ mod tests {
             "wss://e.sh/registry/org_1/ws?token=a.b&device=ios-1"
         );
         assert_eq!(
-            chat_ws("https://e.sh", "c1", "t@o", "ios-1"),
+            thread_ws("https://e.sh", "c1", "t@o", "ios-1"),
             "wss://e.sh/chat2/c1/ws?token=t%40o&device=ios-1"
         );
         assert_eq!(
@@ -181,16 +181,16 @@ mod tests {
             "https://e.sh/registry/o/rows?device=d&beat=1&since=7&relay=1"
         );
         assert_eq!(
-            chat_rows("https://e.sh", "c", 3, "d", PullReader::Stored),
+            thread_rows("https://e.sh", "c", 3, "d", PullReader::Stored),
             "https://e.sh/chat2/c/rows?after=3&device=d",
             "a client without the layer sends what shipped phones send"
         );
         assert_eq!(
-            chat_rows("https://e.sh", "c", 3, "d", PullReader::Relay),
+            thread_rows("https://e.sh", "c", 3, "d", PullReader::Relay),
             "https://e.sh/chat2/c/rows?after=3&device=d&relay=1"
         );
         assert_eq!(
-            chat_rows("https://e.sh", "c", 3, "d", PullReader::Socketless),
+            thread_rows("https://e.sh", "c", 3, "d", PullReader::Socketless),
             "https://e.sh/chat2/c/rows?after=3&device=d&relay=1&fallback=1"
         );
         assert_eq!(

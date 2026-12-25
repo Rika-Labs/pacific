@@ -80,15 +80,15 @@ pub async fn sync_cli(ipc_port: u16, data_dir: &std::path::Path) -> anyhow::Resu
         "Workspace: {}",
         room_line(status.get("workspace").filter(|v| !v.is_null()))
     );
-    let chats = status
+    let threads = status
         .get("chats")
         .and_then(|v| v.as_array())
         .cloned()
         .unwrap_or_default();
-    if chats.is_empty() {
-        println!("Chats:     none open");
+    if threads.is_empty() {
+        println!("Threads:   none open");
     }
-    let chat_line = |room: Option<&serde_json::Value>| -> String {
+    let thread_line = |room: Option<&serde_json::Value>| -> String {
         let Some(room) = room else {
             return "no room (dialing or edge-less)".into();
         };
@@ -121,14 +121,14 @@ pub async fn sync_cli(ipc_port: u16, data_dir: &std::path::Path) -> anyhow::Resu
             },
         )
     };
-    for chat in &chats {
+    for thread in &threads {
         println!(
-            "Chat {}: {}",
-            chat.get("chatId")
+            "Thread {}: {}",
+            thread.get("chatId")
                 .and_then(|v| v.as_str())
                 .map(|s| &s[..s.len().min(8)])
                 .unwrap_or("?"),
-            chat_line(chat.get("room").filter(|v| !v.is_null()))
+            thread_line(thread.get("room").filter(|v| !v.is_null()))
         );
     }
     Ok(())

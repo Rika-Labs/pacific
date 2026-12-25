@@ -715,7 +715,7 @@ async fn cancel_drops_hung_host_invoke_and_holds_semaphore_until_worker_exits() 
                 std::thread::sleep(self.drop_sleep);
             }
             self.dropped.store(true, Ordering::SeqCst);
-            self.dropped_notify.notify_waiters();
+            self.dropped_notify.notify_one();
         }
     }
 
@@ -727,7 +727,7 @@ async fn cancel_drops_hung_host_invoke_and_holds_semaphore_until_worker_exits() 
                 dropped_notify: self.dropped_notify.clone(),
                 drop_sleep: self.drop_sleep,
             };
-            self.started.notify_waiters();
+            self.started.notify_one();
             tokio::time::sleep(Duration::from_secs(30)).await;
             Ok(json!({ "ok": true }))
         }

@@ -12,7 +12,7 @@ installs nor launches `pi-acp`, and existing adapter files need not be deleted.
 
 Sessions retain their native UUID and JSONL history. Pacific records the UUID to
 absolute file mapping in `PI_CODING_AGENT_DIR/pacific-sessions` (normally
-`~/.pi/agent/pacific-sessions`). For older chats it also reads
+`~/.pi/agent/pacific-sessions`). For older threads it also reads
 `~/.pi/pi-acp/session-map.json`, then searches native session directories,
 including configured `sessionDir` locations. It validates the session header
 before reopening the exact file. A session that cannot be found starts a new
@@ -21,7 +21,7 @@ written can retain its UUID through `--session-id` only after ordered native
 queries prove it has no conversation or extension entries. The proof is revoked
 before another input is sent. Unsaved custom extension state cannot be recreated:
 Pi only materializes it after its first assistant response, so if that file
-never existed the chat continues in a new session with the same notice. Session changes made by extensions
+never existed the thread continues in a new session with the same notice. Session changes made by extensions
 refresh the UUID and file mapping before turn completion.
 
 Models and supported thinking levels come from native RPC discovery. The
@@ -52,7 +52,7 @@ questions. Notifications appear in the transcript. Terminal-only extension UI
 such as widgets and custom TUI components is not rendered.
 
 Pacific's existing delegation uses a temporary MCP bridge loaded with
-`--extension`. Tools and chat identity retain the existing engine contract;
+`--extension`. Tools and thread identity retain the existing engine contract;
 no Pi subagent extension is installed. Image attachments are sent as native
 image blocks; image-only tool results do not yet render inline in Pacific.
 

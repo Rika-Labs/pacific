@@ -81,8 +81,8 @@ local function settle(app: any)
 	app:frames(30)
 end
 
-local function chat(): any
-	local app = mount("chat_fixture.luau")
+local function thread(): any
+	local app = mount("thread_fixture.luau")
 	app:resize(1000, 800)
 	app:command("go_s2")
 	settle(app)
@@ -102,7 +102,7 @@ local function sent(app: any): string
 end
 
 test("a picture with a screenshot's name, mentioned, goes with its cleaned screenshot name and its chip shows", function()
-	local app = chat()
+	local app = thread()
 	app:command("attach_odd")
 	settle(app)
 	app:type(BOX, "what is ")
@@ -119,7 +119,7 @@ test("a picture with a screenshot's name, mentioned, goes with its cleaned scree
 end)
 
 test("files with odd names go as their escaped links, each by its own number, and show as their chips", function()
-	local app = chat()
+	local app = thread()
 	app:command("attach_odd")
 	settle(app)
 	mention(app, "notes")
@@ -134,7 +134,7 @@ test("files with odd names go as their escaped links, each by its own number, an
 end)
 
 test("two files of one name are two numbers, each its own", function()
-	local app = chat()
+	local app = thread()
 	app:command("attach_odd")
 	settle(app)
 	app:type(BOX, "@same")
@@ -149,7 +149,7 @@ test("two files of one name are two numbers, each its own", function()
 end)
 
 test("removing an attachment deletes inline chips mentioning it; one typed by hand that names nothing is words", function()
-	local app = chat()
+	local app = thread()
 	app:command("attach_odd")
 	settle(app)
 	mention(app, "Screenshot")
@@ -172,7 +172,7 @@ test("removing an attachment deletes inline chips mentioning it; one typed by ha
 end)
 
 test("an Appshot mentioned goes by its window title with image extension", function()
-	local app = chat()
+	local app = thread()
 	app:set_state("appshots.captured", { n = 1, shot = { id = "a1", app = "Safari", bundle = "com.apple.Safari", title = "Release notes", path = "assets/composer/shell.png", bytes = 1024 } })
 	settle(app)
 	app:type(BOX, "look ")
@@ -186,7 +186,7 @@ test("an Appshot mentioned goes by its window title with image extension", funct
 end)
 
 test("after a relaunch, read back with its uploads' names, the message shows its chips", function()
-	local app = chat()
+	local app = thread()
 	app:command("mention_turn")
 	settle(app)
 	local tree = app:tree("#mu1")
@@ -194,20 +194,24 @@ test("after a relaunch, read back with its uploads' names, the message shows its
 	expect(tree).never.to_contain("pacific-")
 end)
 
-test("dragged in from the panel, a file and a side chat are mentioned as what's attached", function()
+test("dragged in from the panel, a file and a side thread are mentioned as what's attached", function()
 	local app = mount("panel_context_fixture.luau")
 	app:resize(1400, 900)
 	app:frames(30)
 	app:click('#shell-sidebar >> role:button "Fix the build"')
-	app:command("side_chats")
+	app:command("side_threads")
 	for _, command in { "context.file", "context.side" } do
 		app:command(command)
 		app:frames(30)
 	end
+	app:click('#session-tabs >> role:tab "Fix the build"')
+	app:frames(30)
+	app:click("#titlebar-split")
+	app:frames(30)
 	local field = "#chat-composer >> role:textbox"
-	app:drag('#panel-strip >> role:tab "notes.md"', field)
+	app:drag('#session-tabs >> role:tab "notes.md"', field)
 	app:frames(20)
-	app:drag('#panel-strip >> role:tab "Look into the flake"', field)
+	app:drag('#session-tabs >> role:tab "Look into the flake"', field)
 	app:frames(20)
 	app:command("context.snapshot")
 	local cargo = app:state("context.snapshot").main
@@ -234,12 +238,12 @@ test("dragged in from the panel, a file and a side chat are mentioned as what's 
 	expect(text).to_contain("[Look into the flake](pacific-chat:s1)")
 	expect(AM.prompt(text)).to_contain("see notes.md")
 	expect(app:error()).to_be_nil()
-	local page = mount("chat_fixture.luau")
+	local page = mount("thread_fixture.luau")
 	page:resize(1000, 800)
 	page:command("go_s2")
 	page:frames(30)
-	page:set_state("chat.messages", {
-		{ id = "dragged1", role = "user", text = text, attachments = { { kind = "file", name = "notes.md" }, { kind = "chat", name = "Look into the flake", chat = "s1" } } },
+	page:set_state("thread.messages", {
+		{ id = "dragged1", role = "user", text = text, attachments = { { kind = "file", name = "notes.md" }, { kind = "thread", name = "Look into the flake", thread = "s1" } } },
 	})
 	page:frames(30)
 	local tree = page:tree("#dragged1")

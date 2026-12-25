@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,11 +20,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -34,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -42,6 +47,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -89,7 +95,7 @@ fun PacificRoot(model: AppModel) {
 
 object Routes {
     const val HOME = "home"
-    const val CHAT = "chat/{id}"
+    const val THREAD = "thread/{id}"
     const val NEW = "new"
     const val SEARCH = "search"
     const val SETTINGS = "settings"
@@ -102,13 +108,13 @@ object Routes {
     const val CLOUD_REPOS = "cloud-repos"
     const val ACCOUNTS = "accounts/{target}?signin={signin}"
     const val WELCOME = "welcome?step={step}"
-    const val TERMINAL = "terminal/{chat}?id={id}"
+    const val TERMINAL = "terminal/{thread}?id={id}"
     const val SUBAGENT = "subagent/{parent}/{doc}?title={title}&running={running}"
-    fun chat(id: String) = "chat/$id"
+    fun thread(id: String) = "thread/$id"
     fun providers(target: String?) = "providers" + (target?.let { "?target=${Uri.encode(it)}" } ?: "")
     fun accounts(target: String, signIn: Boolean) = "accounts/${Uri.encode(target)}?signin=$signIn"
     fun welcome(step: String?) = "welcome" + (step?.let { "?step=${Uri.encode(it)}" } ?: "")
-    fun terminal(chat: String, id: String?) = "terminal/${Uri.encode(chat)}" + (id?.let { "?id=${Uri.encode(it)}" } ?: "")
+    fun terminal(thread: String, id: String?) = "terminal/${Uri.encode(thread)}" + (id?.let { "?id=${Uri.encode(it)}" } ?: "")
     fun subagent(parent: String, doc: String, title: String, running: Boolean) =
         "subagent/${Uri.encode(parent)}/${Uri.encode(doc)}?title=${Uri.encode(title)}&running=$running"
 }
@@ -122,15 +128,28 @@ private fun MainNav(model: AppModel) {
     val roomy = maxWidth >= 1100.dp
     val sidebarWidth = if (maxWidth < 1000.dp) 320.dp else 380.dp
     val shell = remember { TabletShellState() }
-    val open: (String) -> Unit = { id -> if (wide) shell.select(id) else nav.navigate(Routes.chat(id)) }
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val drawerScope = rememberCoroutineScope()
+    var creatingSpace by remember { mutableStateOf(false) }
+    val open: (String) -> Unit = { id ->
+        if (wide) {
+            shell.select(id)
+        } else {
+            drawerScope.launch { drawerState.close() }
+            nav.navigate(Routes.thread(id)) {
+                popUpTo(Routes.HOME) { inclusive = false }
+                launchSingleTop = true
+            }
+        }
+    }
     LaunchedEffect(wide) {
         if (!wide) {
             val id = shell.selected ?: return@LaunchedEffect
             shell.select(null)
-            nav.navigate(Routes.chat(id))
+            nav.navigate(Routes.thread(id))
         } else {
             val entry = nav.currentBackStackEntry ?: return@LaunchedEffect
-            if (entry.destination.route == Routes.CHAT) {
+            if (entry.destination.route == Routes.THREAD) {
                 val id = entry.arguments?.getString("id")
                 nav.popBackStack(Routes.HOME, inclusive = false)
                 shell.select(id)
@@ -142,10 +161,12 @@ private fun MainNav(model: AppModel) {
         val parts = route.split(':')
         when (parts[0]) {
             "new" -> if (wide) shell.newSession() else nav.navigate(Routes.NEW)
+            "threads", "drawer" -> if (!wide) drawerScope.launch { drawerState.open() }
+            "new-space" -> creatingSpace = true
             "search" -> if (wide) shell.searching = true else nav.navigate(Routes.SEARCH)
             "settings", "more" -> if (wide) shell.settings = Routes.SETTINGS else nav.navigate(Routes.SETTINGS)
             "archived" -> nav.navigate(Routes.ARCHIVED)
-            "chat" -> open(route.removePrefix("chat:"))
+            "thread" -> open(route.removePrefix("thread:"))
             "welcome" -> nav.navigate(Routes.welcome(parts.getOrNull(1)))
             "cloud", "billing", "providers", "accounts" -> {
                 val target = when {
@@ -173,41 +194,48 @@ private fun MainNav(model: AppModel) {
     var sendPending by rememberSaveable { mutableStateOf(model.launch.sendOnOpen) }
 
     @Composable
-    fun Session(id: String, onBack: () -> Unit, beside: Boolean = false) {
-        val launchChat = model.launch.route?.removePrefix("chat:")
+    fun Session(id: String, onBack: () -> Unit, beside: Boolean = false, onOpenDrawer: (() -> Unit)? = null) {
+        val launchThread = model.launch.route?.removePrefix("thread:")
         SessionScreen(
             model,
             id,
             onBack = onBack,
+            onOpenDrawer = onOpenDrawer,
             onOpenVoice = { nav.navigate(Routes.VOICE) { launchSingleTop = true } },
             onVoiceSettings = { nav.navigate(Routes.VOICE_SETTINGS) },
-            onOpenSideChat = { side -> if (beside) shell.push(id, InspectorPage.SideChat(side)) else nav.navigate(Routes.chat(side)) },
-            onOpenChat = { chat -> if (beside) shell.select(chat) else nav.navigate(Routes.chat(chat)) },
-            onOpenTerminal = { chat, terminal -> if (beside) shell.push(chat, InspectorPage.Terminal(terminal)) else nav.navigate(Routes.terminal(chat, terminal)) },
+            onOpenSideThread = { side -> if (beside) shell.push(id, InspectorPage.SideThread(side)) else nav.navigate(Routes.thread(side)) },
+            onOpenThread = { thread -> if (beside) shell.select(thread) else nav.navigate(Routes.thread(thread)) },
+            onOpenTerminal = { thread, terminal -> if (beside) shell.push(thread, InspectorPage.Terminal(terminal)) else nav.navigate(Routes.terminal(thread, terminal)) },
             onOpenSubagent = { parent, doc, title, running ->
                 if (beside) shell.push(id, InspectorPage.Subagent(parent, doc, title, running)) else nav.navigate(Routes.subagent(parent, doc, title, running))
             },
-            openCompanion = companionPending?.takeIf { id == launchChat }?.also { companionPending = null },
-            sendOnOpen = sendPending?.takeIf { id == launchChat }?.also { sendPending = null },
+            openCompanion = companionPending?.takeIf { id == launchThread }?.also { companionPending = null },
+            sendOnOpen = sendPending?.takeIf { id == launchThread }?.also { sendPending = null },
             onOpenAccounts = { target, signIn -> nav.navigate(Routes.accounts(target.encode(), signIn)) },
             onOpenBilling = { if (wide) shell.settings = Routes.BILLING else nav.navigate(Routes.BILLING) },
             onShowCompanions = if (beside) ({ section -> shell.toggleCompanions(id, section) }) else null,
         )
     }
 
+    val navEntry by nav.currentBackStackEntryAsState()
+    val activePhoneThread = navEntry?.takeIf { it.destination.route == Routes.THREAD }?.arguments?.getString("id")
+    val drawerGestures = !wide && (navEntry?.destination?.route == Routes.HOME || navEntry?.destination?.route == Routes.THREAD)
+
+    @Composable
+    fun AppContent() {
     Box(
         Modifier.fillMaxSize().onPreviewKeyEvent { e ->
             if (e.type != KeyEventType.KeyDown || !(e.isCtrlPressed || e.isMetaPressed)) return@onPreviewKeyEvent false
-            val chat = if (wide) shell.selected else nav.currentBackStackEntry?.takeIf { it.destination.route == Routes.CHAT }?.arguments?.getString("id")
+            val thread = if (wide) shell.selected else activePhoneThread
             when {
                 e.key == Key.N -> true.also { if (wide) shell.newSession() else nav.navigate(Routes.NEW) }
                 e.key == Key.F && e.isShiftPressed -> true.also { if (wide) shell.searching = true else nav.navigate(Routes.SEARCH) }
                 e.key == Key.B && wide -> true.also { shell.sidebar = !shell.sidebar }
-                e.key == Key.J && chat != null -> true.also {
-                    val live = model.terminals.tabs(chat).firstOrNull { it.isLive }?.ref?.id
-                    if (wide) shell.push(chat, InspectorPage.Terminal(live)) else nav.navigate(Routes.terminal(chat, live))
+                e.key == Key.J && thread != null -> true.also {
+                    val live = model.terminals.tabs(thread).firstOrNull { it.isLive }?.ref?.id
+                    if (wide) shell.push(thread, InspectorPage.Terminal(live)) else nav.navigate(Routes.terminal(thread, live))
                 }
-                e.key == Key.Zero && e.isAltPressed && chat != null && wide -> true.also { shell.toggleCompanions(chat, null) }
+                e.key == Key.Zero && e.isAltPressed && thread != null && wide -> true.also { shell.toggleCompanions(thread, null) }
                 else -> false
             }
         },
@@ -215,15 +243,13 @@ private fun MainNav(model: AppModel) {
     NavHost(nav, startDestination = Routes.HOME) {
         composable(Routes.HOME) {
             if (!wide) {
-                Home(
+                NewSessionScreen(
                     model,
-                    open,
-                    onSettings = { nav.navigate(Routes.SETTINGS) },
-                    onSearch = { nav.navigate(Routes.SEARCH) },
-                    onNew = { nav.navigate(Routes.NEW) },
-                    onArchived = { nav.navigate(Routes.ARCHIVED) },
-                    onVoice = { nav.navigate(Routes.VOICE) { launchSingleTop = true } },
-                    onVoiceSettings = { nav.navigate(Routes.VOICE_SETTINGS) },
+                    onClose = null,
+                    onOpenDrawer = { drawerScope.launch { drawerState.open() } },
+                    onCreated = { id -> open(id) },
+                    onOpenBilling = { nav.navigate(Routes.BILLING) },
+                    focusOnAppear = false,
                 )
             } else {
                 TabletShell(
@@ -245,6 +271,7 @@ private fun MainNav(model: AppModel) {
                                 onSettings = { shell.settings = Routes.SETTINGS },
                                 onSearch = { shell.searching = true },
                                 onNew = { shell.newSession() },
+                                onNewSpace = { creatingSpace = true },
                                 onArchived = { shell.settings = Routes.ARCHIVED },
                                 onVoice = { nav.navigate(Routes.VOICE) { launchSingleTop = true } },
                                 onVoiceSettings = { nav.navigate(Routes.VOICE_SETTINGS) },
@@ -261,26 +288,31 @@ private fun MainNav(model: AppModel) {
                             focusOnAppear = shell.draftToken > 0,
                         )
                     },
-                    page = { chat, page -> InspectorPageContent(model, shell, chat, page) },
+                    page = { thread, page -> InspectorPageContent(model, shell, thread, page) },
                 )
             }
         }
-        settingsGraph(nav, model, openChat = { id ->
+        settingsGraph(nav, model, openThread = { id ->
             nav.popBackStack(Routes.HOME, inclusive = false)
             open(id)
         })
-        composable(Routes.CHAT) { entry ->
+        composable(Routes.THREAD) { entry ->
             val id = entry.arguments?.getString("id") ?: return@composable
-            Session(id, onBack = { nav.popBackStack() })
+            val isChild = model.row(id)?.parentThreadId != null
+            Session(
+                id,
+                onBack = { nav.popBackStack() },
+                onOpenDrawer = if (!wide && !isChild) ({ drawerScope.launch { drawerState.open() } }) else null,
+            )
         }
         composable(
             Routes.TERMINAL,
-            arguments = listOf(navArgument("chat") { type = NavType.StringType }, navArgument("id") { type = NavType.StringType; nullable = true }),
+            arguments = listOf(navArgument("thread") { type = NavType.StringType }, navArgument("id") { type = NavType.StringType; nullable = true }),
         ) { entry ->
-            val chat = entry.arguments?.getString("chat") ?: return@composable
+            val thread = entry.arguments?.getString("thread") ?: return@composable
             TerminalScreen(
                 model,
-                chat,
+                thread,
                 terminalId = entry.arguments?.getString("id"),
                 onBack = { nav.popBackStack() },
                 script = if (model.launch.terminalDemo) TERMINAL_DEMO else emptyList(),
@@ -310,9 +342,9 @@ private fun MainNav(model: AppModel) {
             sh.rikalabs.pacific.android.voice.VoiceStageScreen(
                 model.voice,
                 onClose = { nav.popBackStack() },
-                onOpenChat = { chatId ->
+                onOpenThread = { threadId ->
                     nav.popBackStack()
-                    open(chatId)
+                    open(threadId)
                 },
                 wallpaper = model.wallpaper,
             )
@@ -344,12 +376,85 @@ private fun MainNav(model: AppModel) {
         }
     }
     shell.settings?.let { start ->
-        SettingsDialog(model, start, onDismiss = { shell.settings = null }, openChat = { id ->
+        SettingsDialog(model, start, onDismiss = { shell.settings = null }, openThread = { id ->
             shell.settings = null
             open(id)
         })
     }
+    if (creatingSpace) {
+        NewSpaceDialog(
+            model,
+            onDismiss = { creatingSpace = false },
+            onCreated = { id ->
+                creatingSpace = false
+                open(id)
+            },
+        )
+    }
     Toasts(model, nav)
+    }
+    }
+
+    if (wide) {
+        AppContent()
+    } else {
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            gesturesEnabled = drawerGestures,
+            drawerContent = {
+                ModalDrawerSheet(
+                    drawerContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    windowInsets = WindowInsets(0, 0, 0, 0),
+                    modifier = Modifier.width((maxWidth * 0.85f).coerceIn(296.dp, 360.dp)),
+                ) {
+                    SessionsScreen(
+                        model,
+                        onOpen = open,
+                        onArchived = {
+                            drawerScope.launch { drawerState.close() }
+                            nav.navigate(Routes.ARCHIVED)
+                        },
+                        selected = activePhoneThread,
+                        onSearch = {
+                            drawerScope.launch { drawerState.close() }
+                            nav.navigate(Routes.SEARCH)
+                        },
+                        onSettings = {
+                            drawerScope.launch { drawerState.close() }
+                            nav.navigate(Routes.SETTINGS)
+                        },
+                        onNew = {
+                            drawerScope.launch { drawerState.close() }
+                            nav.popBackStack(Routes.HOME, inclusive = false)
+                        },
+                        onNewSpace = {
+                            drawerScope.launch { drawerState.close() }
+                            creatingSpace = true
+                        },
+                        inDrawer = true,
+                        searchActions = {
+                            if (sh.rikalabs.pacific.android.voice.rememberVoiceVisible(model.voice)) {
+                                sh.rikalabs.pacific.android.voice.VoiceHeaderButton(
+                                    model.voice,
+                                    onOpenStage = {
+                                        drawerScope.launch { drawerState.close() }
+                                        nav.navigate(Routes.VOICE) { launchSingleTop = true }
+                                    },
+                                    onOpenSettings = {
+                                        drawerScope.launch { drawerState.close() }
+                                        nav.navigate(Routes.VOICE_SETTINGS)
+                                    },
+                                    size = 40.dp,
+                                    container = Color.Transparent,
+                                )
+                            }
+                        },
+                    )
+                }
+            },
+        ) {
+            AppContent()
+        }
     }
     }
 }
@@ -359,7 +464,7 @@ private val TERMINAL_DEMO = listOf("git log --oneline -5", "cargo test -p pacifi
 private fun androidx.navigation.NavGraphBuilder.settingsGraph(
     nav: NavHostController,
     model: AppModel,
-    openChat: (String) -> Unit,
+    openThread: (String) -> Unit,
     onClose: (() -> Unit)? = null,
 ) {
     fun back() {
@@ -379,7 +484,7 @@ private fun androidx.navigation.NavGraphBuilder.settingsGraph(
         }
     }
     composable(Routes.ARCHIVED) {
-        ArchivedScreen(model, onBack = ::back, onOpen = openChat)
+        ArchivedScreen(model, onBack = ::back, onOpen = openThread)
     }
     composable(Routes.VOICE_SETTINGS) {
         sh.rikalabs.pacific.android.voice.VoiceSettingsScreen(model.voice, onBack = ::back)
@@ -418,7 +523,7 @@ private fun androidx.navigation.NavGraphBuilder.settingsGraph(
 }
 
 @Composable
-private fun SettingsDialog(model: AppModel, start: String, onDismiss: () -> Unit, openChat: (String) -> Unit) {
+private fun SettingsDialog(model: AppModel, start: String, onDismiss: () -> Unit, openThread: (String) -> Unit) {
     androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
@@ -430,7 +535,7 @@ private fun SettingsDialog(model: AppModel, start: String, onDismiss: () -> Unit
             modifier = Modifier.fillMaxWidth(0.9f).widthIn(max = 720.dp).fillMaxHeight(0.92f),
         ) {
             NavHost(nav, startDestination = start) {
-                settingsGraph(nav, model, openChat = openChat, onClose = onDismiss)
+                settingsGraph(nav, model, openThread = openThread, onClose = onDismiss)
             }
         }
     }
@@ -451,7 +556,7 @@ private fun androidx.compose.foundation.layout.BoxScope.Toasts(model: AppModel, 
     val entry by nav.currentBackStackEntryAsState()
     val inset = when (entry?.destination?.route) {
         Routes.HOME -> 96.dp
-        Routes.CHAT, Routes.NEW -> 96.dp
+        Routes.THREAD, Routes.NEW -> 96.dp
         Routes.TERMINAL, Routes.SUBAGENT -> 72.dp
         Routes.WELCOME -> 120.dp
         else -> 16.dp
@@ -468,50 +573,33 @@ private fun Home(
     onSettings: () -> Unit,
     onSearch: () -> Unit,
     onNew: () -> Unit,
+    onNewSpace: () -> Unit = {},
     onArchived: () -> Unit,
     onVoice: () -> Unit,
     onVoiceSettings: () -> Unit,
 ) {
-    var fabExpanded by rememberSaveable { mutableStateOf(true) }
-    val fabScroll = remember {
-        object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
-            override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
-                if (available.y < -4f) fabExpanded = false else if (available.y > 4f) fabExpanded = true
-                return androidx.compose.ui.geometry.Offset.Zero
-            }
-        }
-    }
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        Box(Modifier.fillMaxSize().nestedScroll(fabScroll)) {
-            SessionsScreen(
-                model,
-                onOpen = open,
-                onArchived = onArchived,
-                selected = selected,
-                onSearch = onSearch,
-                onSettings = onSettings,
-                searchActions = {
-                    if (sh.rikalabs.pacific.android.voice.rememberVoiceVisible(model.voice)) {
-                        sh.rikalabs.pacific.android.voice.VoiceHeaderButton(
-                            model.voice,
-                            onOpenStage = onVoice,
-                            onOpenSettings = onVoiceSettings,
-                            size = 40.dp,
-                            container = Color.Transparent,
-                        )
-                    }
-                },
-            )
-        }
-        ExtendedFloatingActionButton(
-            text = { Text("New session") },
-            icon = { ZIcon(ZIcons.NewSession, null, Modifier.size(24.dp)) },
-            onClick = onNew,
-            expanded = fabExpanded,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .navigationBarsPadding()
-                .padding(16.dp),
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerLow)) {
+        SessionsScreen(
+            model,
+            onOpen = open,
+            onArchived = onArchived,
+            selected = selected,
+            onSearch = onSearch,
+            onSettings = onSettings,
+            onNew = onNew,
+            onNewSpace = onNewSpace,
+            inDrawer = true,
+            searchActions = {
+                if (sh.rikalabs.pacific.android.voice.rememberVoiceVisible(model.voice)) {
+                    sh.rikalabs.pacific.android.voice.VoiceHeaderButton(
+                        model.voice,
+                        onOpenStage = onVoice,
+                        onOpenSettings = onVoiceSettings,
+                        size = 40.dp,
+                        container = Color.Transparent,
+                    )
+                }
+            },
         )
     }
 }

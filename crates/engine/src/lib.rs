@@ -32,14 +32,15 @@ pub fn builtin_plugins_digest() -> &'static str {
 pub mod auth;
 mod change_request_store;
 pub mod change_requests;
-mod chat2_checkpoint;
-pub mod chat2_host;
-mod chat_persistence;
+mod thread2_checkpoint;
+pub mod thread2_host;
+mod thread_persistence;
 mod cloud_accounts;
 pub mod cloud_client;
 pub mod cloud_disk;
 pub mod commands;
 pub mod commit_credit;
+pub mod coordination;
 pub mod delegation;
 pub mod credentials;
 pub mod deferred;
@@ -61,6 +62,7 @@ pub mod mcp_servers;
 mod hosted_models;
 mod model_catalogs;
 pub mod model_publish;
+pub mod opening;
 mod plugin_agents;
 pub mod plugins;
 pub mod profile;
@@ -77,6 +79,7 @@ pub mod self_schedule;
 pub mod sign_in_catalog;
 pub mod sessions;
 pub mod source_control;
+mod space_turn;
 pub mod spaces;
 pub mod terminals;
 pub mod titles;
@@ -111,7 +114,7 @@ pub use diff_sync::{
     capture_commit_diff, capture_diff, capture_diff_against, capture_turn_diff,
     discard_working_tree, merge_base, read_diff_file_text, snapshot_tree, working_diff_base,
 };
-pub use doc_host::{ChatDocHandle, DocHost, DocHostConfig, EdgeConfig};
+pub use doc_host::{ThreadDocHandle, DocHost, DocHostConfig, EdgeConfig};
 pub use instance_lock::InstanceLock;
 pub use mcp_servers::McpServers;
 pub use meta_harness_rpc::MetaHarnessServices;
@@ -303,15 +306,15 @@ impl EngineCore {
             registry.follow_cloud_choices(move |harness| workspace.cloud_agent_choices(harness));
         }
         doc_host.set_sessions(sessions.clone());
-        sessions.follow_chat_deletions(workspace.watch_chats());
+        sessions.follow_thread_deletions(workspace.watch_threads());
         let plugins = plugins::Plugins::new(data_dir, &device_id);
         plugins.set_workspace(workspace.clone());
         {
             let (workspace, device_id) = (workspace.clone(), device_id.clone());
             plugins.set_folders(move || {
-                let chats = workspace.read_chats().unwrap_or_default();
+                let threads = workspace.read_threads().unwrap_or_default();
                 let spaces = workspace.read_spaces().unwrap_or_default();
-                let mut folders: Vec<String> = chats
+                let mut folders: Vec<String> = threads
                     .into_iter()
                     .filter(|c| c.device_id == device_id)
                     .filter_map(|c| c.cwd)
@@ -367,7 +370,7 @@ impl EngineCore {
             runner::session().and_then(|session| {
                 Some(workspace_files::CloudCheckout {
                     path: std::path::PathBuf::from(session.path.clone()?),
-                    chat_id: session.chat_id.clone(),
+                    thread_id: session.thread_id.clone(),
                 })
             }),
         );
@@ -380,8 +383,14 @@ impl EngineCore {
             workspace: workspace.clone(),
         }
         .spawn();
+        opening::Opener {
+            sessions: sessions.clone(),
+            doc_host: doc_host.clone(),
+            workspace: workspace.clone(),
+        }
+        .spawn();
         let commands = commands::Commands::default();
-        commands.follow_chats(workspace.watch_chats());
+        commands.follow_threads(workspace.watch_threads());
         let project_actions = ProjectActionsStore::open(profile.store_root())?;
         doc_host.set_project_action_runtime(project_actions.clone(), terminals.clone());
         let previews = pacific_preview::PreviewService::new(
@@ -431,9 +440,9 @@ impl EngineCore {
         )));
         {
             let agents = plugins.agents().clone();
-            agent_accounts.set_pin_hook(Arc::new(move |harness, chat| {
+            agent_accounts.set_pin_hook(Arc::new(move |harness, thread| {
                 let agents = agents.clone();
-                Box::pin(async move { agents.preparing(harness, &chat).await })
+                Box::pin(async move { agents.preparing(harness, &thread).await })
             }));
         }
         plugins.agents().set_host(Arc::new(plugin_agents::EngineAgentHost {
@@ -448,7 +457,7 @@ impl EngineCore {
         plugins.follow_agents(
             agent_accounts.watch_snapshots(),
             sessions.watch_sessions(),
-            workspace.watch_chats(),
+            workspace.watch_threads(),
         );
         acp_registry::start(data_dir, &registry);
         let harness_updates =
@@ -461,8 +470,8 @@ impl EngineCore {
         ));
         let diff_sync = CheckoutDiffSync::start(repos.clone(), workspace.clone(), &device_id, edge);
         let turn_diff = diff_sync.clone();
-        sessions.set_turn_listener(Arc::new(move |chat_id, cwd| {
-            turn_diff.note_turn_start(chat_id, cwd);
+        sessions.set_turn_listener(Arc::new(move |thread_id, cwd| {
+            turn_diff.note_turn_start(thread_id, cwd);
         }));
         let spaces_sync = SpacesSync::start(repos.clone(), workspace.clone(), &device_id);
         plugins.start();
@@ -607,12 +616,12 @@ impl EngineCore {
             config.on_connected = Some(Arc::new(|| wake_trace::mark(wake_trace::Stage::Relay)));
         }
         let doc_host = self.doc_host.clone();
-        let on_nudge: pacific_rpc::NudgeHandler = Arc::new(move |chat_id: String| {
+        let on_nudge: pacific_rpc::NudgeHandler = Arc::new(move |thread_id: String| {
             wake_trace::mark(wake_trace::Stage::Nudge);
-            match doc_host.enqueue_wakeup(&chat_id) {
+            match doc_host.enqueue_wakeup(&thread_id) {
                 Ok(()) => true,
                 Err(err) => {
-                    tracing::warn!(chat = %chat_id, %err, "nudge: durable admission failed; withholding ACK");
+                    tracing::warn!(thread = %thread_id, %err, "nudge: durable admission failed; withholding ACK");
                     false
                 }
             }
@@ -818,7 +827,7 @@ impl EngineRuntime {
         self.stop_notifier();
         self.core
             .doc_host
-            .checkpoint_relayed_chats_before_stop(std::time::Duration::from_secs(5))
+            .checkpoint_relayed_threads_before_stop(std::time::Duration::from_secs(5))
             .await;
         self.disconnect_edge();
         self.core.shutdown().await;
@@ -884,7 +893,7 @@ impl Engine {
             WorkspaceScope::Synced
         } else if !auth.workos_enabled() {
             WorkspaceScope::Development
-        } else if auth.loaded_workos_session() && !auth.keeps_chats_local() {
+        } else if auth.loaded_workos_session() && !auth.keeps_threads_local() {
             WorkspaceScope::Synced
         } else {
             WorkspaceScope::Local
@@ -1085,7 +1094,7 @@ impl Engine {
             if runner::session().is_some()
                 && let Err(err) = core.doc_host.enqueue_wakeup("*")
             {
-                tracing::warn!(error = %err, "runner: couldn't schedule the hosted chats' reconcile");
+                tracing::warn!(error = %err, "runner: couldn't schedule the hosted threads' reconcile");
             }
             if let Some(session) = runner::session()
                 && session.repo.is_some()
@@ -1100,18 +1109,18 @@ impl Engine {
             }
             core.set_cloud(runner::CloudRunner::new(broker, activity, heartbeat));
         }
-        let preview_chats = core.workspace.watch_chats();
+        let preview_threads = core.workspace.watch_threads();
         let preview_device = core.device_id.clone();
         let preview_terminals = core.terminals.clone();
         let preview_sessions = core.sessions.clone();
         let projects = Arc::new(move || pacific_preview::Scope {
-            chats: preview_chats
+            threads: preview_threads
                 .borrow()
                 .iter()
-                .filter(|chat| chat.device_id == preview_device)
-                .filter_map(|chat| Some((chat.id.clone(), std::path::PathBuf::from(chat.cwd.clone()?))))
+                .filter(|thread| thread.device_id == preview_device)
+                .filter_map(|thread| Some((thread.id.clone(), std::path::PathBuf::from(thread.cwd.clone()?))))
                 .collect(),
-            terminals: preview_terminals.chats(),
+            terminals: preview_terminals.threads(),
             reserved_ports: pacific_harness::agent_ports::reserved(),
             live: preview_sessions.active_count() > 0 || preview_terminals.any_open(),
         });
@@ -1119,24 +1128,24 @@ impl Engine {
             let previews = core.previews.clone();
             let mut sessions = core.sessions.watch_sessions();
             let mut terminals = core.terminals.watch_opened();
-            let mut chats = core.workspace.watch_chats();
+            let mut threads = core.workspace.watch_threads();
             let device = core.device_id.clone();
-            let folders = move |chats: &[pacific_proto::Chat]| -> Vec<(String, Option<String>)> {
-                chats
+            let folders = move |threads: &[pacific_proto::Thread]| -> Vec<(String, Option<String>)> {
+                threads
                     .iter()
-                    .filter(|chat| chat.device_id == device)
-                    .map(|chat| (chat.id.clone(), chat.cwd.clone()))
+                    .filter(|thread| thread.device_id == device)
+                    .map(|thread| (thread.id.clone(), thread.cwd.clone()))
                     .collect()
             };
-            let mut served = folders(&chats.borrow_and_update());
+            let mut served = folders(&threads.borrow_and_update());
             tokio::spawn(async move {
                 loop {
                     tokio::select! {
                         changed = sessions.changed() => if changed.is_err() { break },
                         changed = terminals.changed() => if changed.is_err() { break },
-                        changed = chats.changed() => {
+                        changed = threads.changed() => {
                             if changed.is_err() { break }
-                            let now = folders(&chats.borrow_and_update());
+                            let now = folders(&threads.borrow_and_update());
                             if now == served { continue }
                             served = now;
                         }
@@ -1240,7 +1249,7 @@ impl Engine {
                 platform = %runner::device_platform(), "runner: Cloud device mode");
             let session = runner::CloudSession::resolve(&config.data_dir);
             if let Some(session) = &session {
-                tracing::info!(chat = %session.chat_id, account = %session.account,
+                tracing::info!(thread = %session.thread_id, account = %session.account,
                     "runner: Cloud session machine");
             }
             runner::set_session(session);

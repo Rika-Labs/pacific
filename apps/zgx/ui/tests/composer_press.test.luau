@@ -20,8 +20,8 @@ local function away(app: any)
 	expect(has_keys(app)).to_be(false)
 end
 
-local function chat(go: string): any
-	local app = mount("chat_fixture.luau")
+local function thread(go: string): any
+	local app = mount("thread_fixture.luau")
 	app:resize(1000, 800)
 	app:command(go)
 	settle(app)
@@ -30,7 +30,7 @@ end
 
 for _, go in { "go_s2", "go_home" } do
 	test(`{go}: a press on the composer's blank room gives the draft the keys`, function()
-		local app = chat(go)
+		local app = thread(go)
 		local targets = if go == "go_s2" then { "#chat-composer", "#composer-toolbar" } else { "#chat-composer" }
 		for _, target in targets do
 			away(app)
@@ -42,7 +42,7 @@ for _, go in { "go_s2", "go_home" } do
 end
 
 test("a control pressed does its own thing, not the draft's", function()
-	local app = chat("go_s2")
+	local app = thread("go_s2")
 	away(app)
 	app:click('role:button "Access"')
 	settle(app)

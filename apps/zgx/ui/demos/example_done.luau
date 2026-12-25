@@ -30,8 +30,8 @@ return {
 							lead = ds.AvatarStack { people = { { id = "theo", name = "Theo Lindqvist" }, { id = "priya", name = "Priya Raman" } }, size = 24 },
 						},
 						ds.Settings.Row {
-							label = "Chats stay in step",
-							description = "Your chats and agents sync across all your devices.",
+							label = "Threads stay in step",
+							description = "Your threads and agents sync across all your devices.",
 							lead = ui.row {
 								w = 32,
 								h = 32,

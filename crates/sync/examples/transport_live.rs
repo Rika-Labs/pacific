@@ -5,8 +5,8 @@ use std::sync::{
     atomic::{AtomicU64, Ordering::Relaxed},
 };
 use std::time::{Duration, Instant};
-use pacific_sync::chat_client::{ChatTransport, RowImportOutcome};
-use pacific_sync::{ChatClient, ChatDocSink, CheckpointFetcher, DocsStore, StaticUrl, SyncError};
+use pacific_sync::thread_client::{ThreadTransport, RowImportOutcome};
+use pacific_sync::{ThreadClient, ThreadDocSink, CheckpointFetcher, DocsStore, StaticUrl, SyncError};
 
 struct Sink {
     doc: Mutex<LoroDoc>,
@@ -43,20 +43,20 @@ impl Sink {
         self.doc.lock().unwrap().get_text("text").to_string()
     }
 }
-impl ChatDocSink for Sink {
+impl ThreadDocSink for Sink {
     fn pending_updates(&self) -> Result<Vec<(String, Vec<u8>)>, String> {
         self.store
-            .pending_chat_updates("live")
+            .pending_thread_updates("live")
             .map_err(|e| e.to_string())
     }
     fn persist_update(&self, id: &str, bytes: &[u8]) -> Result<(), String> {
         self.store
-            .enqueue_chat_update("live", id, bytes)
+            .enqueue_thread_update("live", id, bytes)
             .map_err(|e| e.to_string())
     }
     fn acknowledge_update(&self, id: &str) -> Result<(), String> {
         self.store
-            .acknowledge_chat_update("live", id)
+            .acknowledge_thread_update("live", id)
             .map_err(|e| e.to_string())
     }
     fn apply_row(&self, bytes: &[u8], cursor: u64) -> RowImportOutcome {
@@ -123,7 +123,7 @@ impl Http {
             .to_vec())
     }
 }
-impl ChatTransport for Http {
+impl ThreadTransport for Http {
     fn fetch_rows(&self, after: u64) -> BoxFuture<'static, Result<Vec<u8>, SyncError>> {
         let this = self.clone();
         Box::pin(async move {
@@ -165,24 +165,24 @@ async fn until(mut check: impl FnMut() -> bool, seconds: u64) {
 }
 async fn connect(
     base: &str,
-    chat: &str,
+    thread: &str,
     token: &str,
     device: &str,
     sink: Arc<Sink>,
     http: reqwest::Client,
     fallback: bool,
-) -> ChatClient {
+) -> ThreadClient {
     let transport = Arc::new(Http {
         client: http,
-        room: format!("{base}/chat2/{chat}"),
+        room: format!("{base}/chat2/{thread}"),
         token: token.into(),
     });
     let ws = format!(
-        "{}/chat2/{chat}/ws?token={token}&device={device}",
+        "{}/chat2/{thread}/ws?token={token}&device={device}",
         base.replacen("http", "ws", 1)
     );
     if fallback {
-        ChatClient::connect_via_transport(
+        ThreadClient::connect_via_transport(
             Arc::new(StaticUrl(ws)),
             sink,
             transport.clone(),
@@ -193,7 +193,7 @@ async fn connect(
         .await
         .unwrap()
     } else {
-        ChatClient::connect(&ws, sink, transport, device, 0)
+        ThreadClient::connect(&ws, sink, transport, device, 0)
             .await
             .unwrap()
     }
@@ -207,7 +207,7 @@ async fn main() {
         origin.contains("pacific-transport-385-20260915"),
         "only the isolated test worker is allowed"
     );
-    let chat = format!("net-{}", uuid::Uuid::new_v4().simple());
+    let thread = format!("net-{}", uuid::Uuid::new_v4().simple());
     let token = format!("test-{}", uuid::Uuid::new_v4().simple());
     let http = reqwest::Client::builder()
         .timeout(Duration::from_secs(180))
@@ -231,14 +231,14 @@ async fn main() {
         update_bytes = update.len();
         let direct = Http {
             client: http.clone(),
-            room: format!("{origin}/chat2/{chat}"),
+            room: format!("{origin}/chat2/{thread}"),
             token: token.clone(),
         };
         if mode == "catchup" {
             direct.push("seed".into(), update).await.unwrap();
             let client = connect(
                 base,
-                &chat,
+                &thread,
                 &token,
                 "reader",
                 receiver.clone(),
@@ -255,7 +255,7 @@ async fn main() {
         } else {
             let sender = connect(
                 base,
-                &chat,
+                &thread,
                 &token,
                 "sender",
                 source.clone(),
@@ -265,7 +265,7 @@ async fn main() {
             .await;
             let reader = connect(
                 base,
-                &chat,
+                &thread,
                 &token,
                 "reader",
                 receiver.clone(),
@@ -289,7 +289,7 @@ async fn main() {
     } else {
         let sender = connect(
             base,
-            &chat,
+            &thread,
             &token,
             "sender",
             source.clone(),
@@ -299,7 +299,7 @@ async fn main() {
         .await;
         let reader = connect(
             base,
-            &chat,
+            &thread,
             &token,
             "reader",
             receiver.clone(),
@@ -342,7 +342,7 @@ async fn main() {
         let stats: serde_json::Value = serde_json::from_slice(
             &Http {
                 client: http.clone(),
-                room: format!("{origin}/chat2/{chat}"),
+                room: format!("{origin}/chat2/{thread}"),
                 token: token.clone(),
             }
             .request(reqwest::Method::GET, "/stats", None)

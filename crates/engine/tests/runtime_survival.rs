@@ -15,7 +15,7 @@ use pacific_proto::{
     SessionStatus, SteeringMode,
 };
 
-const CHAT: &str = "chat-runtime-survival";
+const THREAD: &str = "thread-runtime-survival";
 
 #[derive(Default)]
 struct Ledger {
@@ -232,7 +232,7 @@ fn request(prompt: &str) -> RunRequest {
 }
 
 fn status(core: &EngineCore) -> Option<SessionStatus> {
-    core.sessions.session_status(CHAT).map(|s| s.status)
+    core.sessions.session_status(THREAD).map(|s| s.status)
 }
 
 async fn wait_for(mut predicate: impl FnMut() -> bool, what: &str) {
@@ -262,7 +262,7 @@ async fn sends_with_images_or_respelled_options_join_the_live_runtime() {
     let rig = rig();
     rig.core
         .sessions
-        .dispatch(CHAT, HarnessId::Mock, request("launch the scouts"), None)
+        .dispatch(THREAD, HarnessId::Mock, request("launch the scouts"), None)
         .await
         .unwrap();
     settle(&rig, 1).await;
@@ -274,7 +274,7 @@ async fn sends_with_images_or_respelled_options_join_the_live_runtime() {
     follow_up.attachments = vec!["/tmp/shot.png".into()];
     rig.core
         .sessions
-        .dispatch(CHAT, HarnessId::Mock, follow_up, None)
+        .dispatch(THREAD, HarnessId::Mock, follow_up, None)
         .await
         .unwrap();
     settle(&rig, 2).await;
@@ -282,7 +282,7 @@ async fn sends_with_images_or_respelled_options_join_the_live_runtime() {
     rig.core
         .doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Run {
                 request: request("and one more"),
                 message_id: "m-3".into(),
@@ -303,7 +303,7 @@ async fn sends_with_images_or_respelled_options_join_the_live_runtime() {
     other_model.model = Some("process-2".into());
     rig.core
         .sessions
-        .dispatch(CHAT, HarnessId::Mock, other_model, None)
+        .dispatch(THREAD, HarnessId::Mock, other_model, None)
         .await
         .unwrap();
     settle(&rig, 4).await;
@@ -316,7 +316,7 @@ async fn a_model_switch_is_adopted_by_the_live_runtime() {
     let rig = rig_with(true);
     rig.core
         .sessions
-        .dispatch(CHAT, HarnessId::Mock, request("launch the scouts"), None)
+        .dispatch(THREAD, HarnessId::Mock, request("launch the scouts"), None)
         .await
         .unwrap();
     settle(&rig, 1).await;
@@ -326,7 +326,7 @@ async fn a_model_switch_is_adopted_by_the_live_runtime() {
     other_model.reasoning = Some(ReasoningLevel::Medium);
     rig.core
         .sessions
-        .dispatch(CHAT, HarnessId::Mock, other_model, None)
+        .dispatch(THREAD, HarnessId::Mock, other_model, None)
         .await
         .unwrap();
     settle(&rig, 2).await;
@@ -336,7 +336,7 @@ async fn a_model_switch_is_adopted_by_the_live_runtime() {
     again.reasoning = Some(ReasoningLevel::Medium);
     rig.core
         .sessions
-        .dispatch(CHAT, HarnessId::Mock, again, None)
+        .dispatch(THREAD, HarnessId::Mock, again, None)
         .await
         .unwrap();
     settle(&rig, 3).await;
@@ -352,7 +352,7 @@ async fn a_model_switch_is_adopted_by_the_live_runtime() {
     elsewhere.cwd = "/var".into();
     rig.core
         .sessions
-        .dispatch(CHAT, HarnessId::Mock, elsewhere, None)
+        .dispatch(THREAD, HarnessId::Mock, elsewhere, None)
         .await
         .unwrap();
     settle(&rig, 4).await;
@@ -365,7 +365,7 @@ async fn a_message_orphaned_by_a_dying_runtime_replays_as_sent() {
     let rig = rig_with(true);
     rig.core
         .sessions
-        .dispatch(CHAT, HarnessId::Mock, request("hold: working"), None)
+        .dispatch(THREAD, HarnessId::Mock, request("hold: working"), None)
         .await
         .unwrap();
     wait_for(
@@ -379,7 +379,7 @@ async fn a_message_orphaned_by_a_dying_runtime_replays_as_sent() {
     sent.attachments = vec!["/tmp/shot.png".into()];
     rig.core
         .sessions
-        .dispatch(CHAT, HarnessId::Mock, sent, Some("m-orphan".into()))
+        .dispatch(THREAD, HarnessId::Mock, sent, Some("m-orphan".into()))
         .await
         .unwrap();
     settle(&rig, 2).await;
@@ -402,7 +402,7 @@ async fn a_message_orphaned_by_a_dying_runtime_replays_as_sent() {
     let entries = rig
         .core
         .doc_host
-        .open(CHAT)
+        .open(THREAD)
         .unwrap()
         .doc()
         .read_entries()
@@ -423,7 +423,7 @@ fn record_pings(rig: &Rig) -> (Arc<Mutex<Vec<String>>>, tokio::task::JoinHandle<
     let task = tokio::spawn(async move {
         loop {
             if let Some(ping) = sessions
-                .session_status(CHAT)
+                .session_status(THREAD)
                 .and_then(|s| s.last_completed_turn)
             {
                 let mut seen = seen.lock().unwrap();
@@ -440,7 +440,7 @@ fn record_pings(rig: &Rig) -> (Arc<Mutex<Vec<String>>>, tokio::task::JoinHandle<
 fn queued(rig: &Rig) -> Vec<String> {
     rig.core
         .doc_host
-        .open(CHAT)
+        .open(THREAD)
         .unwrap()
         .watch_queue()
         .borrow()
@@ -455,7 +455,7 @@ async fn a_send_held_for_the_turn_end_runs_as_sent_without_a_ping() {
     let (pings, recorder) = record_pings(&rig);
     rig.core
         .sessions
-        .dispatch(CHAT, HarnessId::Mock, request("wait: first"), None)
+        .dispatch(THREAD, HarnessId::Mock, request("wait: first"), None)
         .await
         .unwrap();
     wait_for(
@@ -469,7 +469,7 @@ async fn a_send_held_for_the_turn_end_runs_as_sent_without_a_ping() {
     rig.core
         .doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Run {
                 request: sent,
                 message_id: "m-held".into(),
@@ -484,7 +484,7 @@ async fn a_send_held_for_the_turn_end_runs_as_sent_without_a_ping() {
         || {
             rig.core
                 .sessions
-                .session_status(CHAT)
+                .session_status(THREAD)
                 .and_then(|s| s.last_completed_turn)
                 .is_some()
         },
@@ -507,7 +507,7 @@ async fn a_send_held_for_the_turn_end_runs_as_sent_without_a_ping() {
     let last_reply = rig
         .core
         .doc_host
-        .open(CHAT)
+        .open(THREAD)
         .unwrap()
         .doc()
         .read_entries()
@@ -528,7 +528,7 @@ async fn a_stop_keeps_a_held_send_in_the_queue_until_the_next_message() {
     let rig = rig_full(false, true);
     rig.core
         .sessions
-        .dispatch(CHAT, HarnessId::Mock, request("wait: first"), None)
+        .dispatch(THREAD, HarnessId::Mock, request("wait: first"), None)
         .await
         .unwrap();
     wait_for(
@@ -539,7 +539,7 @@ async fn a_stop_keeps_a_held_send_in_the_queue_until_the_next_message() {
     rig.core
         .doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Run {
                 request: request("held before the stop"),
                 message_id: "m-held".into(),
@@ -553,7 +553,7 @@ async fn a_stop_keeps_a_held_send_in_the_queue_until_the_next_message() {
     .await;
     rig.core
         .doc_host
-        .queue_command(CHAT, SessionCommandPayload::Interrupt {})
+        .queue_command(THREAD, SessionCommandPayload::Interrupt {})
         .unwrap();
     wait_for(
         || {
@@ -569,7 +569,7 @@ async fn a_stop_keeps_a_held_send_in_the_queue_until_the_next_message() {
     rig.core
         .doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Run {
                 request: request("after the stop"),
                 message_id: "m-after".into(),
@@ -588,7 +588,7 @@ async fn a_message_the_stop_cancelled_never_reaches_a_fresh_runtime() {
     let rig = rig();
     rig.core
         .sessions
-        .dispatch(CHAT, HarnessId::Mock, request("hold: working"), None)
+        .dispatch(THREAD, HarnessId::Mock, request("hold: working"), None)
         .await
         .unwrap();
     wait_for(
@@ -598,12 +598,12 @@ async fn a_message_the_stop_cancelled_never_reaches_a_fresh_runtime() {
     .await;
     rig.core
         .sessions
-        .cancel_sent_messages(CHAT, vec!["m-late".into()]);
-    rig.core.sessions.interrupt(CHAT).await.unwrap();
+        .cancel_sent_messages(THREAD, vec!["m-late".into()]);
+    rig.core.sessions.interrupt(THREAD).await.unwrap();
     rig.core
         .sessions
         .dispatch(
-            CHAT,
+            THREAD,
             HarnessId::Mock,
             request("hold: sent before the stop"),
             Some("m-late".into()),
@@ -620,7 +620,7 @@ async fn a_message_the_stop_cancelled_never_reaches_a_fresh_runtime() {
     rig.core
         .sessions
         .dispatch(
-            CHAT,
+            THREAD,
             HarnessId::Mock,
             request("after the stop"),
             Some("m-next".into()),
@@ -637,7 +637,7 @@ async fn send_now_keeps_the_runtime_and_stop_tears_it_down() {
     let rig = rig();
     rig.core
         .sessions
-        .dispatch(CHAT, HarnessId::Mock, request("hold: build it"), None)
+        .dispatch(THREAD, HarnessId::Mock, request("hold: build it"), None)
         .await
         .unwrap();
     wait_for(
@@ -653,9 +653,9 @@ async fn send_now_keeps_the_runtime_and_stop_tears_it_down() {
     )
     .await;
 
-    assert!(rig.core.sessions.stop_turn(CHAT).await.unwrap());
+    assert!(rig.core.sessions.stop_turn(THREAD).await.unwrap());
     assert_eq!(status(&rig.core), Some(SessionStatus::Idle));
-    let doc = rig.core.doc_host.open(CHAT).unwrap();
+    let doc = rig.core.doc_host.open(THREAD).unwrap();
     assert!(
         doc.doc()
             .read_entries()
@@ -666,12 +666,12 @@ async fn send_now_keeps_the_runtime_and_stop_tears_it_down() {
     );
     assert_eq!(rig.ledger.kills.load(Ordering::SeqCst), 0, "no teardown");
     assert!(
-        !rig.core.sessions.stop_turn(CHAT).await.unwrap(),
+        !rig.core.sessions.stop_turn(THREAD).await.unwrap(),
         "a parked runtime has no turn to stop"
     );
     rig.core
         .sessions
-        .dispatch(CHAT, HarnessId::Mock, request("hold: again"), None)
+        .dispatch(THREAD, HarnessId::Mock, request("hold: again"), None)
         .await
         .unwrap();
     wait_for(
@@ -687,7 +687,7 @@ async fn send_now_keeps_the_runtime_and_stop_tears_it_down() {
 
     rig.core
         .doc_host
-        .queue_command(CHAT, SessionCommandPayload::Interrupt {})
+        .queue_command(THREAD, SessionCommandPayload::Interrupt {})
         .unwrap();
     wait_for(
         || status(&rig.core) == Some(SessionStatus::Idle),
@@ -699,11 +699,11 @@ async fn send_now_keeps_the_runtime_and_stop_tears_it_down() {
         "the runtime to be torn down",
     )
     .await;
-    assert!(!rig.core.sessions.live_run_steerable(CHAT));
+    assert!(!rig.core.sessions.live_run_steerable(THREAD));
 
     rig.core
         .sessions
-        .dispatch(CHAT, HarnessId::Mock, request("status?"), None)
+        .dispatch(THREAD, HarnessId::Mock, request("status?"), None)
         .await
         .unwrap();
     settle(&rig, 3).await;
@@ -717,7 +717,7 @@ async fn a_stop_right_after_send_stops_that_turn() {
     rig.core
         .doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Run {
                 request: request("hold: the essay"),
                 message_id: "m-1".into(),
@@ -726,7 +726,7 @@ async fn a_stop_right_after_send_stops_that_turn() {
         .unwrap();
     rig.core
         .doc_host
-        .queue_command(CHAT, SessionCommandPayload::Interrupt {})
+        .queue_command(THREAD, SessionCommandPayload::Interrupt {})
         .unwrap();
     wait_for(
         || rig.ledger.kills.load(Ordering::SeqCst) == 1,
@@ -735,7 +735,7 @@ async fn a_stop_right_after_send_stops_that_turn() {
     .await;
     wait_for(
         || status(&rig.core) == Some(SessionStatus::Idle),
-        "the stopped chat to settle",
+        "the stopped thread to settle",
     )
     .await;
     assert_eq!(rig.ledger.prompts.lock().unwrap().len(), 1);
@@ -747,7 +747,7 @@ async fn a_send_right_after_stop_runs_in_a_fresh_runtime() {
     let rig = rig();
     rig.core
         .sessions
-        .dispatch(CHAT, HarnessId::Mock, request("hold: working"), None)
+        .dispatch(THREAD, HarnessId::Mock, request("hold: working"), None)
         .await
         .unwrap();
     wait_for(
@@ -757,12 +757,12 @@ async fn a_send_right_after_stop_runs_in_a_fresh_runtime() {
     .await;
     rig.core
         .doc_host
-        .queue_command(CHAT, SessionCommandPayload::Interrupt {})
+        .queue_command(THREAD, SessionCommandPayload::Interrupt {})
         .unwrap();
     rig.core
         .doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Run {
                 request: request("after the stop"),
                 message_id: "m-2".into(),
@@ -796,7 +796,7 @@ async fn a_send_accepted_by_a_stopping_runtime_is_redispatched() {
     let rig = rig();
     rig.core
         .sessions
-        .dispatch(CHAT, HarnessId::Mock, request("hold: working"), None)
+        .dispatch(THREAD, HarnessId::Mock, request("hold: working"), None)
         .await
         .unwrap();
     wait_for(
@@ -805,10 +805,10 @@ async fn a_send_accepted_by_a_stopping_runtime_is_redispatched() {
     )
     .await;
     let (stop, send) = tokio::join!(
-        rig.core.sessions.interrupt(CHAT),
+        rig.core.sessions.interrupt(THREAD),
         rig.core
             .sessions
-            .dispatch(CHAT, HarnessId::Mock, request("racing the stop"), None)
+            .dispatch(THREAD, HarnessId::Mock, request("racing the stop"), None)
     );
     stop.unwrap();
     send.unwrap();
@@ -840,7 +840,7 @@ async fn a_steer_sent_before_stop_is_cancelled_with_it() {
     let rig = rig();
     rig.core
         .sessions
-        .dispatch(CHAT, HarnessId::Mock, request("hold: working"), None)
+        .dispatch(THREAD, HarnessId::Mock, request("hold: working"), None)
         .await
         .unwrap();
     wait_for(
@@ -851,7 +851,7 @@ async fn a_steer_sent_before_stop_is_cancelled_with_it() {
     rig.core
         .doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Run {
                 request: request("hold: steer before stop"),
                 message_id: "m-steer".into(),
@@ -860,7 +860,7 @@ async fn a_steer_sent_before_stop_is_cancelled_with_it() {
         .unwrap();
     rig.core
         .doc_host
-        .queue_command(CHAT, SessionCommandPayload::Interrupt {})
+        .queue_command(THREAD, SessionCommandPayload::Interrupt {})
         .unwrap();
     wait_for(
         || {
@@ -886,7 +886,7 @@ async fn stop_ends_a_parked_runtime_holding_background_work() {
     rig.core
         .sessions
         .dispatch(
-            CHAT,
+            THREAD,
             HarnessId::Mock,
             request("launch a background scout"),
             None,
@@ -896,7 +896,7 @@ async fn stop_ends_a_parked_runtime_holding_background_work() {
     settle(&rig, 1).await;
     rig.core
         .doc_host
-        .queue_command(CHAT, SessionCommandPayload::Interrupt {})
+        .queue_command(THREAD, SessionCommandPayload::Interrupt {})
         .unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(rig.ledger.kills.load(Ordering::SeqCst), 0);
@@ -905,14 +905,14 @@ async fn stop_ends_a_parked_runtime_holding_background_work() {
     turn.set_background(1);
     rig.core
         .doc_host
-        .queue_command(CHAT, SessionCommandPayload::Interrupt {})
+        .queue_command(THREAD, SessionCommandPayload::Interrupt {})
         .unwrap();
     wait_for(
         || rig.ledger.kills.load(Ordering::SeqCst) == 1,
         "the Stop to end the background work",
     )
     .await;
-    assert!(!rig.core.sessions.live_run_steerable(CHAT));
+    assert!(!rig.core.sessions.live_run_steerable(THREAD));
     rig.core.sessions.shutdown().await;
 }
 
@@ -922,7 +922,7 @@ async fn the_idle_reaper_spares_a_runtime_holding_background_work() {
     rig.core
         .sessions
         .dispatch(
-            CHAT,
+            THREAD,
             HarnessId::Mock,
             request("launch a background scout"),
             None,
@@ -935,7 +935,7 @@ async fn the_idle_reaper_spares_a_runtime_holding_background_work() {
 
     tokio::time::sleep(Duration::from_secs(3 * 60 * 60 + 20 * 60)).await;
     assert!(
-        rig.core.sessions.live_run_steerable(CHAT),
+        rig.core.sessions.live_run_steerable(THREAD),
         "the reaper killed a runtime holding live background work"
     );
     assert_eq!(rig.ledger.kills.load(Ordering::SeqCst), 0);
@@ -943,7 +943,7 @@ async fn the_idle_reaper_spares_a_runtime_holding_background_work() {
     turn.set_background(0);
     tokio::time::sleep(Duration::from_secs(29 * 60)).await;
     assert!(
-        rig.core.sessions.live_run_steerable(CHAT),
+        rig.core.sessions.live_run_steerable(THREAD),
         "the reaper killed the runtime as its background work ended"
     );
     tokio::time::sleep(Duration::from_secs(2 * 60 * 60)).await;

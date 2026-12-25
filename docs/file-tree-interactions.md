@@ -3,7 +3,7 @@
 Right-click a file or folder in the explorer to open the shared context menu.
 The same menu opens with the Menu key or Shift+F10 on the selected row.
 
-- **Add to chat** inserts a workspace reference into the current draft and focuses
+- **Add to thread** inserts a workspace reference into the current draft and focuses
   the composer, one per selected entry. It keeps existing text and does not
   send a message.
 - **Copy path** copies the full path using the owning workspace's root and path
@@ -38,7 +38,7 @@ drags can move entries.
 Holding a compatible drag over a closed folder opens it after 650 ms. Dragging
 near the top or bottom of the list scrolls it. Escape, leaving the tree,
 switching sessions, and closing the explorer clear the feedback and timers.
-Folders opened by hover stay open. The chat column retains its own drop zone,
+Folders opened by hover stay open. The thread column retains its own drop zone,
 so a gesture ending there adds a reference instead of moving the entry; a
 dragged selection adds one reference per entry. OS file attachments continue
 through the existing composer attachment pipeline.
@@ -75,7 +75,7 @@ case-insensitive substrings.
 
 Operations run through the owning engine, locally or remotely. Directory pages
 announce the host's mutation capabilities and checkout identity; older hosts
-remain usable for navigation, Copy path and Add to chat. Mutation requests
+remain usable for navigation, Copy path and Add to thread. Mutation requests
 carry the expected checkout and an opaque metadata revision. A stale source
 must be refreshed before another explicit attempt. Symlinks cannot be renamed,
 moved or deleted through these actions, and traversal through symlink parents

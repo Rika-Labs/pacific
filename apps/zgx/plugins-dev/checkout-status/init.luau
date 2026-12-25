@@ -16,7 +16,7 @@ pacific.menu {
 	run = function(row: any)
 		local session = pacific.sessions()[row.id]
 		if not session or not session.cwd then
-			pacific.toast("This chat has no checkout")
+			pacific.toast("This thread has no checkout")
 			return
 		end
 		pacific.service(session.device):call("status", { cwd = session.cwd }):after(function(s: any)

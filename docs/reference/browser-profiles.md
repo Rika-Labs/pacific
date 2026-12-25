@@ -18,14 +18,14 @@ settings control persistence; Pacific does not embed WebView2.
 ## Identity and storage
 
 Tabs and windows in one Pacific process share the same browser context for the
-same profile. Chat, project, repository, and navigation changes do not choose a
+same profile. Thread, project, repository, and navigation changes do not choose a
 new profile. Local workspace identity uses the local device ID. Signed-in
 identity uses workspace scope, user ID, and organization ID. Local, synced, and
 development scopes stay separate. Signing out/unresolving the identity closes
 the old tabs without deleting their saved website data.
 
 Website data stays on the UI device, including when viewing a remote engine's
-chat. Browser data is not part of Pacific's workspace synchronization.
+thread. Browser data is not part of Pacific's workspace synchronization.
 
 On Linux, storage lives under:
 

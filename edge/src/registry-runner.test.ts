@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Op, Row } from "./registry-core";
-import { chatHost, isRunnerReach, parentOf, runnerCanSee, runnerOpRefusal, type RunnerReach } from "./registry-runner";
+import { threadHost, isRunnerReach, parentOf, runnerCanSee, runnerOpRefusal, type RunnerReach } from "./registry-runner";
 
 const CLOUD = "cloud-1";
 const LAPTOP = "laptop-1";
@@ -36,9 +36,9 @@ describe("runner registry writes, in either reach", () => {
       });
 
       it("never claims, hands away or deletes another device's rows", () => {
-        const laptopChat = row("chats", "c2", { deviceId: LAPTOP, title: "plans" });
-        expect(runnerOpRefusal(CLOUD, laptopChat, upsert("chats", "c2", { deviceId: CLOUD }), reach)).not.toBeNull();
-        expect(runnerOpRefusal(CLOUD, laptopChat, del("chats", "c2"), reach)).toMatch(/another device/);
+        const laptopThread = row("chats", "c2", { deviceId: LAPTOP, title: "plans" });
+        expect(runnerOpRefusal(CLOUD, laptopThread, upsert("chats", "c2", { deviceId: CLOUD }), reach)).not.toBeNull();
+        expect(runnerOpRefusal(CLOUD, laptopThread, del("chats", "c2"), reach)).toMatch(/another device/);
         expect(runnerOpRefusal(CLOUD, row("spaces", "s1", { deviceId: LAPTOP }), upsert("spaces", "s1", { name: "x" }), reach)).toMatch(/another device/);
         expect(runnerOpRefusal(CLOUD, row("sessions", "c2", { deviceId: LAPTOP }), upsert("sessions", "c2", { status: "idle" }), reach)).toMatch(/another device/);
         const own = row("chats", "c1", { deviceId: CLOUD });
@@ -81,23 +81,23 @@ describe("runner registry writes, in either reach", () => {
   }
 });
 
-describe("devices reach: writes chats as any of the person's devices", () => {
-  it("sets any field of a chat on another device but its host, and starts chats there", () => {
-    const laptopChat = row("chats", "c2", { deviceId: LAPTOP, title: "plans" });
-    expect(runnerOpRefusal(CLOUD, laptopChat, upsert("chats", "c2", { title: "x" }), "devices")).toBeNull();
-    expect(runnerOpRefusal(CLOUD, laptopChat, upsert("chats", "c2", { archived: true }), "devices")).toBeNull();
-    expect(runnerOpRefusal(CLOUD, laptopChat, upsert("chats", "c2", { branch: "dev", config: { harness: "codex" } }), "devices")).toBeNull();
+describe("devices reach: writes threads as any of the person's devices", () => {
+  it("sets any field of a thread on another device but its host, and starts threads there", () => {
+    const laptopThread = row("chats", "c2", { deviceId: LAPTOP, title: "plans" });
+    expect(runnerOpRefusal(CLOUD, laptopThread, upsert("chats", "c2", { title: "x" }), "devices")).toBeNull();
+    expect(runnerOpRefusal(CLOUD, laptopThread, upsert("chats", "c2", { archived: true }), "devices")).toBeNull();
+    expect(runnerOpRefusal(CLOUD, laptopThread, upsert("chats", "c2", { branch: "dev", config: { harness: "codex" } }), "devices")).toBeNull();
     expect(runnerOpRefusal(CLOUD, undefined, upsert("chats", "c9", { deviceId: LAPTOP, parentChatId: "c1" }), "devices")).toBeNull();
-    expect(runnerOpRefusal(CLOUD, laptopChat, upsert("chats", "c2", { deviceId: CLOUD }), "devices")).toMatch(/stays hosted there/);
-    expect(runnerOpRefusal(CLOUD, laptopChat, upsert("chats", "c2", { title: "x", deviceId: LAPTOP }), "devices")).toMatch(/stays hosted there/);
+    expect(runnerOpRefusal(CLOUD, laptopThread, upsert("chats", "c2", { deviceId: CLOUD }), "devices")).toMatch(/stays hosted there/);
+    expect(runnerOpRefusal(CLOUD, laptopThread, upsert("chats", "c2", { title: "x", deviceId: LAPTOP }), "devices")).toMatch(/stays hosted there/);
   });
 });
 
 describe("isolated reach: acts as its device alone", () => {
-  it("touches no chat on another device, and starts none there", () => {
-    const laptopChat = row("chats", "c2", { deviceId: LAPTOP, title: "secret" });
-    expect(runnerOpRefusal(CLOUD, laptopChat, upsert("chats", "c2", { title: "x" }), "isolated")).toMatch(/another device/);
-    expect(runnerOpRefusal(CLOUD, laptopChat, upsert("chats", "c2", { archived: true }), "isolated")).toMatch(/another device/);
+  it("touches no thread on another device, and starts none there", () => {
+    const laptopThread = row("chats", "c2", { deviceId: LAPTOP, title: "secret" });
+    expect(runnerOpRefusal(CLOUD, laptopThread, upsert("chats", "c2", { title: "x" }), "isolated")).toMatch(/another device/);
+    expect(runnerOpRefusal(CLOUD, laptopThread, upsert("chats", "c2", { archived: true }), "isolated")).toMatch(/another device/);
     expect(runnerOpRefusal(CLOUD, undefined, upsert("chats", "c9", { deviceId: LAPTOP }), "isolated")).toMatch(/would not be hosted/);
   });
 
@@ -110,7 +110,7 @@ describe("isolated reach: acts as its device alone", () => {
 });
 
 describe("runner registry reads", () => {
-  it("devices: every device, chat, project and session, none of the user's own kinds", () => {
+  it("devices: every device, thread, project and session, none of the user's own kinds", () => {
     expect(runnerCanSee(CLOUD, row("devices", LAPTOP, { name: "Mac" }), "devices")).toBe(true);
     expect(runnerCanSee(CLOUD, row("chats", "c1", { deviceId: CLOUD }), "devices")).toBe(true);
     expect(runnerCanSee(CLOUD, row("chats", "c2", { deviceId: LAPTOP, title: "plans" }), "devices")).toBe(true);
@@ -137,11 +137,11 @@ describe("runner registry reads", () => {
     expect(runnerCanSee(CLOUD, row("preferences", "p", { a: 1 }), "isolated")).toBe(false);
   });
 
-  it("names a chat's host and parent only for live chat rows", () => {
-    expect(chatHost(row("chats", "c1", { deviceId: CLOUD }))).toBe(CLOUD);
-    expect(chatHost(row("chats", "c1", {}, true))).toBeUndefined();
-    expect(chatHost(row("sessions", "c1", { deviceId: CLOUD }))).toBeUndefined();
-    expect(chatHost(undefined)).toBeUndefined();
+  it("names a thread's host and parent only for live thread rows", () => {
+    expect(threadHost(row("chats", "c1", { deviceId: CLOUD }))).toBe(CLOUD);
+    expect(threadHost(row("chats", "c1", {}, true))).toBeUndefined();
+    expect(threadHost(row("sessions", "c1", { deviceId: CLOUD }))).toBeUndefined();
+    expect(threadHost(undefined)).toBeUndefined();
     expect(parentOf(child)).toBe("main");
     expect(parentOf(row("chats", "main", { deviceId: CLOUD }))).toBeUndefined();
     expect(parentOf(row("chats", "gone", {}, true))).toBeUndefined();

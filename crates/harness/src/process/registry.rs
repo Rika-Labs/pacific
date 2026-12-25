@@ -184,8 +184,8 @@ pub(crate) fn forget(pid: u32) {
 }
 
 #[cfg(unix)]
-pub fn authorize_peer_pid_for_chat(peer_pid: u32, chat_id: &str) -> bool {
-    let expected_origin = pacific_proto::chat_origin(chat_id);
+pub fn authorize_peer_pid_for_thread(peer_pid: u32, thread_id: &str) -> bool {
+    let expected_origin = pacific_proto::thread_origin(thread_id);
     let (own_agents, other_agents): (Vec<(i32, u64)>, Vec<(i32, u64)>) = {
         let st = state();
         let mut own = Vec::new();
@@ -841,16 +841,16 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn authorize_peer_pid_isolates_simultaneous_chats() {
-        assert!(!authorize_peer_pid_for_chat(
+    async fn authorize_peer_pid_isolates_simultaneous_threads() {
+        assert!(!authorize_peer_pid_for_thread(
             std::process::id(),
-            "peer-chat-unregistered"
+            "peer-thread-unregistered"
         ));
 
         let mut cmd_a = Command::new("/bin/sh");
         cmd_a
             .args(["-c", "sleep 30 & wait"])
-            .env(pacific_proto::ORIGIN_ENV, pacific_proto::chat_origin("peer-chat-a"));
+            .env(pacific_proto::ORIGIN_ENV, pacific_proto::thread_origin("peer-thread-a"));
         crate::process::owned::configure(&mut cmd_a);
         let mut child_a = crate::process::owned::Child::new(spawn(&mut cmd_a).unwrap());
         let pid_a = child_a.id().unwrap();
@@ -858,7 +858,7 @@ mod tests {
         let mut cmd_b = Command::new("/bin/sh");
         cmd_b
             .args(["-c", "sleep 30 & wait"])
-            .env(pacific_proto::ORIGIN_ENV, pacific_proto::chat_origin("peer-chat-b"));
+            .env(pacific_proto::ORIGIN_ENV, pacific_proto::thread_origin("peer-thread-b"));
         crate::process::owned::configure(&mut cmd_b);
         let mut child_b = crate::process::owned::Child::new(spawn(&mut cmd_b).unwrap());
         let pid_b = child_b.id().unwrap();
@@ -871,7 +871,7 @@ mod tests {
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
-        assert!(!desc_a.is_empty(), "expected descendant process under chat-a");
+        assert!(!desc_a.is_empty(), "expected descendant process under thread-a");
         let child_of_a = desc_a[0].pid as u32;
         let child_ppid = super::super::proc_table::read()
             .into_iter()
@@ -880,7 +880,7 @@ mod tests {
         assert_eq!(
             child_ppid,
             Some(pid_a as i32),
-            "descendant must genuinely report chat-a shell as its kernel parent"
+            "descendant must genuinely report thread-a shell as its kernel parent"
         );
 
         let mut cmd_pgid_spoof = std::process::Command::new("sleep");
@@ -900,18 +900,18 @@ mod tests {
         let spoof_pgid = unsafe { libc::getpgid(spoof_pid as libc::pid_t) };
         assert_eq!(
             spoof_pgid, target_pgid,
-            "spoof sibling must genuinely share chat-a's process group"
+            "spoof sibling must genuinely share thread-a's process group"
         );
 
-        assert!(authorize_peer_pid_for_chat(pid_a, "peer-chat-a"));
-        assert!(authorize_peer_pid_for_chat(child_of_a, "peer-chat-a"));
-        assert!(!authorize_peer_pid_for_chat(pid_b, "peer-chat-a"));
-        assert!(!authorize_peer_pid_for_chat(spoof_pid, "peer-chat-a"));
-        assert!(authorize_peer_pid_for_chat(pid_b, "peer-chat-b"));
-        assert!(!authorize_peer_pid_for_chat(pid_a, "peer-chat-b"));
-        assert!(!authorize_peer_pid_for_chat(child_of_a, "peer-chat-b"));
-        assert!(!authorize_peer_pid_for_chat(std::process::id(), "peer-chat-a"));
-        assert!(!authorize_peer_pid_for_chat(pid_a, "peer-chat-unregistered"));
+        assert!(authorize_peer_pid_for_thread(pid_a, "peer-thread-a"));
+        assert!(authorize_peer_pid_for_thread(child_of_a, "peer-thread-a"));
+        assert!(!authorize_peer_pid_for_thread(pid_b, "peer-thread-a"));
+        assert!(!authorize_peer_pid_for_thread(spoof_pid, "peer-thread-a"));
+        assert!(authorize_peer_pid_for_thread(pid_b, "peer-thread-b"));
+        assert!(!authorize_peer_pid_for_thread(pid_a, "peer-thread-b"));
+        assert!(!authorize_peer_pid_for_thread(child_of_a, "peer-thread-b"));
+        assert!(!authorize_peer_pid_for_thread(std::process::id(), "peer-thread-a"));
+        assert!(!authorize_peer_pid_for_thread(pid_a, "peer-thread-unregistered"));
 
         {
             let mut st = state();
@@ -921,8 +921,8 @@ mod tests {
                 }
             }
         }
-        assert!(!authorize_peer_pid_for_chat(pid_a, "peer-chat-a"));
-        assert!(!authorize_peer_pid_for_chat(child_of_a, "peer-chat-a"));
+        assert!(!authorize_peer_pid_for_thread(pid_a, "peer-thread-a"));
+        assert!(!authorize_peer_pid_for_thread(child_of_a, "peer-thread-a"));
 
         let _ = pgid_spoof.kill();
         let _ = pgid_spoof.wait();

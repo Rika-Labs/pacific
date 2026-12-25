@@ -1,7 +1,7 @@
 import type { Verified } from "./auth";
 import type { Env } from "./env";
 import { json } from "./http";
-import { runnerChatGate } from "./runner-access";
+import { runnerThreadGate } from "./runner-access";
 import { isUnlimited } from "./cloud/policy";
 import { OLD_BLOB_PREFIX } from "./upstream-names";
 
@@ -10,8 +10,8 @@ export const MAX_ATTACHMENT_BYTES = 32 * 1024 * 1024;
 const SHA256_RE = /^[0-9a-f]{64}$/;
 export const SHA256_HEADER = "x-pacific-sha256";
 
-export const attachmentKey = (userId: string, chatId: string, uploadId: string): string =>
-  `attachments/${userId}/${chatId}/${uploadId}`;
+export const attachmentKey = (userId: string, threadId: string, uploadId: string): string =>
+  `attachments/${userId}/${threadId}/${uploadId}`;
 
 export const DEFAULT_QUOTA_BYTES = 1024 * 1024 * 1024;
 export const DEFAULT_QUOTA_OBJECTS = 500;
@@ -56,12 +56,12 @@ export const handleAttachmentBlob = async (
   request: Request,
   env: Pick<Env, "BLOBS" | "REGISTRY_ROOMS"> & QuotaEnv,
   auth: Verified,
-  chatId: string,
+  threadId: string,
   uploadId: string
 ): Promise<Response> => {
-  const admission = await runnerChatGate(env, auth, chatId);
+  const admission = await runnerThreadGate(env, auth, threadId);
   if (admission.refused) return admission.refused;
-  const key = attachmentKey(auth.userId, chatId, uploadId);
+  const key = attachmentKey(auth.userId, threadId, uploadId);
 
   switch (request.method) {
     case "PUT": {
@@ -153,13 +153,13 @@ export const handleToolSidecarBlob = async (
   request: Request,
   env: Env,
   auth: Verified,
-  chatId: string,
+  threadId: string,
   partId: string,
   maxBytes: number
 ): Promise<Response> => {
-  const admission = await runnerChatGate(env, auth, chatId);
+  const admission = await runnerThreadGate(env, auth, threadId);
   if (admission.refused) return admission.refused;
-  const key = `blob/${auth.userId}/${chatId}/${partId}`;
+  const key = `blob/${auth.userId}/${threadId}/${partId}`;
   if (request.method === "PUT") {
     const revHeader = request.headers.get("x-pacific-blob-rev");
     let incomingRev: bigint | undefined;

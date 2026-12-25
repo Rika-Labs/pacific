@@ -2449,19 +2449,19 @@ async fn handle(
     let era = era(&message);
     match (era, method.as_str()) {
         (Era::Legacy, "initialize") => tracing::info!(
-            chat = ?grant.origin.chat_id,
+            thread = ?grant.origin.thread_id,
             version = %params["protocolVersion"],
             client = %params["clientInfo"],
             header = header(&headers, "mcp-protocol-version").unwrap_or("-"),
             "agent MCP: legacy initialize"
         ),
         (Era::Modern(version), "server/discover") => tracing::info!(
-            chat = ?grant.origin.chat_id,
+            thread = ?grant.origin.thread_id,
             version,
             client = %params["_meta"]["io.modelcontextprotocol/clientInfo"],
             "agent MCP: modern discover"
         ),
-        _ => tracing::debug!(chat = ?grant.origin.chat_id, method, ?era, "agent MCP request"),
+        _ => tracing::debug!(thread = ?grant.origin.thread_id, method, ?era, "agent MCP request"),
     }
 
     let Some(id) = id else {
@@ -2514,7 +2514,7 @@ async fn handle(
                                 "_meta": { META_SERVER_INFO: server_info() },
                                 "instructions": crate::jsonrpc::instructions_for_mode(
                                     tools.waits_on_background(),
-                                    tools.side_chats_only(),
+                                    tools.side_threads_only(),
                                     tools.delegation(),
                                     &tools.external_server_names(),
                                     tools.is_compact_bridge(),

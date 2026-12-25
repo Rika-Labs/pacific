@@ -36,12 +36,12 @@ The engine leases live terminal activity into the ordinary session watch and
 synced registry every ten seconds. Programs do not have to heartbeat. A live
 session lease older than 45 seconds is stale: it does not display Working,
 Needs input, or a false successful completion. Settled results remain until seen
-or cleared. Terminal completions use the chat's existing synced seen marker,
+or cleared. Terminal completions use the thread's existing synced seen marker,
 including when there is no new assistant message.
 
 ## MCP contract
 
-`list_chats`, `get_chat`, and `wait_for_turn` return the same `status` as the
+`list_threads`, `get_thread`, and `wait_for_turn` return the same `status` as the
 sidebar (`working`, `awaitingInput`, `completed`, `errored`, `idle`). Additional
 fields distinguish the sources:
 
@@ -72,7 +72,7 @@ The receiver bounds a sequence to 4096 bytes and each terminal to 256 records,
 validates ids, UTF-8/base64 text and protocol field limits before applying a
 report, and disarms bidi overrides in displayed messages. It handles sequences
 split across arbitrary PTY chunks and ignores OSC-shaped data inside other
-terminal control strings. Only one bounded summary per chat is replicated.
+terminal control strings. Only one bounded summary per thread is replicated.
 
 ## Verification
 

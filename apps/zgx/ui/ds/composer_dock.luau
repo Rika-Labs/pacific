@@ -1115,7 +1115,7 @@ local function task_row(t: Task, row: State<Task>, now: State<number>, props: Pr
 		return row:get().ended ~= nil
 	end
 	local agent = t.kind == "agent"
-	local glyph: Icon.Name = if t.kind == "terminal" then "terminal" elseif agent then "side-chat" else "action-play"
+	local glyph: Icon.Name = if t.kind == "terminal" then "terminal" elseif agent then "side-thread" else "action-play"
 	local opens = agent and props.on_open_task ~= nil
 	local function open()
 		if props.on_open_task then
@@ -1881,7 +1881,7 @@ local function build(props: Props): ({ Tab }, State<Tray?>, { [string]: number }
 					exit = { opacity = 0, duration = 120 },
 				}),
 			}
-			local glyph_name: Icon.Name = if agents then "side-chat" else "terminal"
+			local glyph_name: Icon.Name = if agents then "side-thread" else "terminal"
 			local function asking(): string
 				if agents then
 					for _, t in running() do

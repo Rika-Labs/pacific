@@ -31,23 +31,23 @@ export type Props = {
 	on_open_in_new_tab: ((path: string) -> ())?,
 	initial: string?,
 	open_elsewhere: ((path: string) -> boolean)?,
-	on_add_to_chat: ((paths: { string }, root: string?) -> ())?,
+	on_add_to_thread: ((paths: { string }, root: string?) -> ())?,
 	escape_hint: string?,
 	[any]: any,
 }
 
 local M = {}
 
-local function add_to_chat_fn(): ((paths: { string }, root: string?) -> ())?
+local function add_to_thread_fn(): ((paths: { string }, root: string?) -> ())?
 	local ok, shared = pcall(function(): any
-		return (require :: any)("@app/screens/chat/shared")
+		return (require :: any)("@app/screens/thread/shared")
 	end)
-	if ok and shared and type(shared.add_to_chat) == "function" then
-		return shared.add_to_chat
+	if ok and shared and type(shared.add_to_thread) == "function" then
+		return shared.add_to_thread
 	end
 	return nil
 end
-local add_to_chat = add_to_chat_fn()
+local add_to_thread = add_to_thread_fn()
 
 local LIMIT = 8 * 1024 * 1024
 
@@ -65,7 +65,7 @@ local function where_of(project: any, session: any): Where?
 	local name: string = (if type(pv) == "table" then pv.name :: string? else nil)
 		or (if root then string.match(root, "[^/]+$") else nil)
 		or ui.t("files.name_fallback"):get()
-	local key = `{target.device or "here"}:{root or target.chat or target.space}`
+	local key = `{target.device or "here"}:{root or target.thread or target.space}`
 	return { key = key, target = target, name = name }
 end
 
@@ -239,7 +239,7 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 		return w.here:get()
 	end
 	local function session_id(): string?
-		return w.target.chat
+		return w.target.thread
 	end
 	local function more_menu(path: string, kind: string): { any }
 		if not menus then
@@ -298,7 +298,7 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 			openable = here,
 			more_menu = more_menu :: any,
 			on_open_new = props.on_open_in_new_tab,
-			on_add_to_chat = props.on_add_to_chat or add_to_chat,
+			on_add_to_thread = props.on_add_to_thread or add_to_thread,
 		},
 		viewer = {
 			id = "file-viewer",
@@ -500,7 +500,7 @@ local Folder = ui.component(function(props: Props): Node
 	end
 	local box: { [any]: any } = {}
 	for k, v in props do
-		if k ~= "project" and k ~= "session" and k ~= "radius" and k ~= "children" and k ~= "view" and k ~= "on_open_in_new_tab" and k ~= "initial" and k ~= "open_elsewhere" and k ~= "on_add_to_chat" and k ~= "escape_hint" then
+		if k ~= "project" and k ~= "session" and k ~= "radius" and k ~= "children" and k ~= "view" and k ~= "on_open_in_new_tab" and k ~= "initial" and k ~= "open_elsewhere" and k ~= "on_add_to_thread" and k ~= "escape_hint" then
 			box[k] = v
 		end
 	end

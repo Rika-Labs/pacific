@@ -4,7 +4,7 @@ local service = pacific.service()
 
 service:on("rotating", function(e)
 	if e.status == "waiting" then
-		pacific.toast(`Claude Code is at {e.remaining}% ({e.window}). Switching to {e.to} when its chats finish.`)
+		pacific.toast(`Claude Code is at {e.remaining}% ({e.window}). Switching to {e.to} when its threads finish.`)
 	end
 end)
 

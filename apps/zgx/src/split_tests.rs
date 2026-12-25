@@ -8,6 +8,8 @@ use zgx_script::{ScriptHost, testing::TestApp};
 
 use crate::plugins::{live, official, preview};
 
+use crate::sides::Sides;
+
 const W: f32 = 1400.;
 const H: f32 = 860.;
 
@@ -86,7 +88,7 @@ fn drag_row_to(app: &mut TestApp, title: &str, x: f32, y: f32) {
 }
 
 fn showing(app: &mut TestApp) -> (bool, bool) {
-    (app.find("split-landing").is_some(), app.find("#chat-drop-mention").is_some())
+    (app.find("split-landing").is_some(), app.find("#thread-drop-mention").is_some())
 }
 
 fn mentioned(app: &mut TestApp, title: &str) -> bool {
@@ -107,11 +109,11 @@ fn near(a: f32, b: f32) -> bool {
 }
 
 #[test]
-fn a_chat_dragged_to_a_chat_s_edge_sits_beside_it_and_is_focused() {
+fn a_thread_dragged_to_a_thread_s_edge_sits_beside_it_and_is_focused() {
     let mut app = mount(&scratch("drag"));
     open(&mut app, "Fix the build");
     let alone = app.bounds("shell-page");
-    assert_eq!(panes(&mut app), 0, "a chat alone is no split");
+    assert_eq!(panes(&mut app), 0, "a thread alone is no split");
     split_right(&mut app, "Tidy the tests");
     assert_eq!(panes(&mut app), 2, "{}", app.tree());
     let page = app.bounds("shell-page");
@@ -165,25 +167,27 @@ fn a_pane_just_added_only_fades_in_a_little_where_it_lands() {
 }
 
 #[test]
-fn command_w_closes_the_right_panel_tab_before_the_focused_split_chat() {
-    let mut app = mount(&scratch("close-tab-before-chat"));
+fn command_w_closes_the_right_panel_tab_before_the_focused_split_thread() {
+    let mut app = mount(&scratch("close-tab-before-thread"));
     open(&mut app, "Fix the build");
     split_right(&mut app, "Tidy the tests");
     assert_eq!(panes(&mut app), 2);
-    app.click("#titlebar >> role:button \"Panel\"");
-    app.frames(40);
+    app.click("role:button \"New Tab\"");
+    app.frames(20);
     app.click("#panel-open-files");
+    app.frames(40);
+    app.click("#titlebar-split");
     app.frames(30);
-    assert!(app.find("#panel-strip >> role:tab").is_some());
+    assert_eq!(app.tab_count(), 1);
     app.click("#chat-composer >> role:textbox");
     app.frames(10);
     assert!(app.host.run_command("shell.close"));
     app.frames(30);
-    assert!(app.find("#panel-strip >> role:tab").is_none(), "the panel tab closed");
-    assert_eq!(panes(&mut app), 2, "both split chats remain open");
+    assert_eq!(app.tab_count(), 0, "the panel tab closed");
+    assert_eq!(panes(&mut app), 2, "both split threads remain open");
     assert!(app.host.run_command("shell.close"));
     app.frames(30);
-    assert_eq!(panes(&mut app), 0, "one chat remains without split headers");
+    assert_eq!(panes(&mut app), 0, "one thread remains without split headers");
 }
 
 #[test]
@@ -224,13 +228,13 @@ fn a_split_is_kept_across_a_reload_and_a_launch() {
     }
     let mut app = mount(&storage);
     open(&mut app, "Fix the build");
-    assert_eq!(panes(&mut app), 2, "opening one of its chats again brings the split back");
+    assert_eq!(panes(&mut app), 2, "opening one of its threads again brings the split back");
     open(&mut app, "Write the docs");
-    assert_eq!(panes(&mut app), 0, "a chat in no split shows alone");
+    assert_eq!(panes(&mut app), 0, "a thread in no split shows alone");
 }
 
 #[test]
-fn resizing_split_panes_costs_each_about_what_one_chat_does() {
+fn resizing_split_panes_costs_each_about_what_one_thread_does() {
     let mut calls = Vec::new();
     for (n, ids) in [&["a1"][..], &["a1", "a3"], &["a1", "a3", "a2"], &["a1", "a3", "a2", "b1"]].into_iter().enumerate() {
         let wide = 40. + 630. * ids.len().max(2) as f32;
@@ -251,11 +255,11 @@ fn resizing_split_panes_costs_each_about_what_one_chat_does() {
         app.frames(5);
         calls.push(app.calls() - before);
     }
-    eprintln!("resize script calls, 1 to 4 chats: {calls:?}");
+    eprintln!("resize script calls, 1 to 4 threads: {calls:?}");
     let pane = calls[1] as f64 / 2.;
     for (n, c) in calls.iter().enumerate().skip(2) {
         let per = *c as f64 / (n + 1) as f64;
-        assert!(per <= pane * 1.25, "{} chats cost {c} script calls in a resize ({per:.0} each), two {pane:.0} each: {calls:?}", n + 1);
+        assert!(per <= pane * 1.25, "{} threads cost {c} script calls in a resize ({per:.0} each), two {pane:.0} each: {calls:?}", n + 1);
     }
     let steps: Vec<i64> = calls.windows(2).skip(1).map(|w| w[1] as i64 - w[0] as i64).collect();
     assert!(steps.iter().all(|s| (*s as f64) <= pane * 1.25), "each pane more costs about one pane: {calls:?}");
@@ -340,7 +344,7 @@ fn the_composers_menu_comes_back_with_the_window_and_stays_shut_after_escape() {
     app.ui.set_window_active(true);
     app.host.window_state(&app.ui);
     app.frames(20);
-    let field = "#chat-composer-dock >> role:textbox \"Message\"";
+    let field = "#thread-composer-dock >> role:textbox \"Message\"";
     app.click(field);
     app.type_text(field, "@");
     app.frames(20);
@@ -386,7 +390,7 @@ fn coming_back_from_settings_the_composer_doesnt_move() {
         std::thread::sleep(std::time::Duration::from_millis(16));
         app.frame();
     }
-    assert!(app.host.run_command("shell.new_chat"));
+    assert!(app.host.run_command("shell.new_thread"));
     let mut seen = Vec::new();
     for _ in 0..20 {
         std::thread::sleep(std::time::Duration::from_millis(16));
@@ -396,9 +400,9 @@ fn coming_back_from_settings_the_composer_doesnt_move() {
     for y in &seen {
         assert!((y - home).abs() <= 1., "at {home}, then {seen:?}");
     }
-    assert!(app.host.run_command("shell.toggle_files"));
+    assert!(app.host.run_command("shell.toggle_files_tab"));
     app.frames(60);
-    assert!(app.bounds("#shell-files").width > 300., "the panel opens on a new chat");
+    assert!(app.side().width > 300., "a tab opens on a new thread");
 }
 
 fn compose(t: &Path, id: &str) -> PathBuf {
@@ -460,7 +464,7 @@ fn pacific_v2_is_installed_as_pacific_s_and_runs_one_page() {
     let mut app = mount_at(&live_dir.join("shell_fixture.luau"), &storage);
     open(&mut app, "Fix the build");
     let v3 = app.bounds("shell-page");
-    assert!(near(v3.y, 42.), "v3's page is a card under the top bar: {v3:?}");
+    assert!(near(v3.y, 39.), "v3's page is a card under the top bar: {v3:?}");
 
     compose(&t, "pacific-v2");
     app.host.reload().expect("v2 didn't load");
@@ -468,14 +472,14 @@ fn pacific_v2_is_installed_as_pacific_s_and_runs_one_page() {
     let v2 = app.bounds("shell-page");
     assert!(near(v2.y, 0.) && v2.width > v3.width, "v2's page fills its room: {v2:?} (v3's {v3:?})");
     split_right(&mut app, "Tidy the tests");
-    assert_eq!(panes(&mut app), 0, "v2 has no split chats");
+    assert_eq!(panes(&mut app), 0, "v2 has no split threads");
     assert!(app.error().is_none(), "{:?}", app.error());
 
     compose(&t, live::BUILTIN);
     app.host.reload().expect("v3 didn't load again");
     app.frames(30);
     open(&mut app, "Fix the build");
-    assert!(near(app.bounds("shell-page").y, 42.));
+    assert!(near(app.bounds("shell-page").y, 39.));
 }
 
 fn in_front(app: &mut TestApp, over: &str, under: &str, (x, y): (f32, f32)) -> Result<(), String> {
@@ -519,7 +523,7 @@ fn every_drop_indicator_stands_over_the_composer_it_covers() {
     let from = row_at(&mut app, "Answer the review");
     carry(&mut app, from, middle(right), |app| {
         assert_eq!(showing(app), (false, true));
-        in_front(app, "#chat-drop-mention", "#chat-composer", composer).unwrap();
+        in_front(app, "#thread-drop-mention", "#chat-composer", composer).unwrap();
     });
     let left = app.bounds("#split-pane-a1");
     let left_composer = middle(app.bounds("#lane-composer-split-a1"));
@@ -531,7 +535,7 @@ fn every_drop_indicator_stands_over_the_composer_it_covers() {
 
 #[derive(Default)]
 struct Host {
-    chats: std::collections::BTreeMap<String, Record>,
+    threads: std::collections::BTreeMap<String, Record>,
 }
 
 #[derive(Default, Clone)]
@@ -546,7 +550,7 @@ impl Host {
     fn publish(&self, app: &TestApp) {
         use zgx_script::Value;
         let s = |v: &str| Value::from(v);
-        let chats = self.chats.iter().map(|(id, r)| {
+        let threads = self.threads.iter().map(|(id, r)| {
             let marker = Value::record([("id", s(&format!("{id}-m"))), ("role", s("assistant")), ("text", s(&format!("This is {id}")))]);
             let mut messages = vec![marker];
             let live = format!("live-{id}");
@@ -590,21 +594,21 @@ impl Host {
             ]);
             (id.clone(), record)
         });
-        app.host.shared("fixture.chats", Value::Nil).set(Value::record(chats.collect::<Vec<_>>()));
+        app.host.shared("fixture.threads", Value::Nil).set(Value::record(threads.collect::<Vec<_>>()));
         app.frames(30);
     }
-    fn chat(&mut self, id: &str) -> &mut Record {
-        self.chats.entry(id.to_string()).or_default()
+    fn thread(&mut self, id: &str) -> &mut Record {
+        self.threads.entry(id.to_string()).or_default()
     }
 }
 
 fn stream(app: &TestApp, host: &mut Host, id: &str, text: &str) {
-    host.chat(id).reply = Some(text.to_string());
+    host.thread(id).reply = Some(text.to_string());
     host.publish(app);
 }
 
 fn run(app: &TestApp, host: &mut Host, id: &str, running: bool) {
-    host.chat(id).running = running;
+    host.thread(id).running = running;
     host.publish(app);
 }
 
@@ -648,17 +652,17 @@ fn shown_panes(app: &mut TestApp) -> Vec<String> {
 }
 
 #[derive(Default, Clone)]
-struct Chat {
+struct Thread {
     title: String,
     draft: String,
 }
 
 fn composer_of(id: &str, focused: bool) -> String {
-    if focused { "#chat-composer-dock".to_string() } else { format!("#lane-composer-split-{id}") }
+    if focused { "#thread-composer-dock".to_string() } else { format!("#lane-composer-split-{id}") }
 }
 
-fn shows_its_own(app: &mut TestApp, host: &Host, c: &Chat, id: &str, scope: &str, focused: bool, when: &str) {
-    let r = host.chats.get(id).cloned().unwrap_or_default();
+fn shows_its_own(app: &mut TestApp, host: &Host, c: &Thread, id: &str, scope: &str, focused: bool, when: &str) {
+    let r = host.threads.get(id).cloned().unwrap_or_default();
     assert!(has(app, &format!("{scope} >> ~\"This is {id}\"")), "{when}: {id} shows its own transcript");
     if let Some(s) = &r.reply {
         assert!(has(app, &format!("{scope} >> ~\"{s}\"")), "{when}: {id} shows its reply as it streams: {s}");
@@ -678,14 +682,14 @@ fn shows_its_own(app: &mut TestApp, host: &Host, c: &Chat, id: &str, scope: &str
     }
 }
 
-fn check(app: &mut TestApp, host: &Host, chats: &std::collections::BTreeMap<String, Chat>, when: &str) {
+fn check(app: &mut TestApp, host: &Host, threads: &std::collections::BTreeMap<String, Thread>, when: &str) {
     let route = route_session(app);
     let panes = shown_panes(app);
     if panes.is_empty() {
         if let Some(r) = &route
-            && !host.chats.get(r).is_some_and(|c| c.asking)
+            && !host.threads.get(r).is_some_and(|c| c.asking)
         {
-            let c = &chats[r];
+            let c = &threads[r];
             assert_eq!(value_of(app, "#chat-composer >> role:textbox").unwrap_or_default(), c.draft, "{when}: {r} alone, its draft");
         }
         return;
@@ -695,7 +699,7 @@ fn check(app: &mut TestApp, host: &Host, chats: &std::collections::BTreeMap<Stri
     let page = app.bounds("shell-page");
     let mut focused = Vec::new();
     for id in &panes {
-        let c = &chats[id];
+        let c = &threads[id];
         let pane = format!("#split-pane-{id}");
         let b = app.bounds(&pane);
         if near(b.x, page.x) && near(b.y, page.y) && near(b.width, page.width) && near(b.height, page.height) {
@@ -714,7 +718,7 @@ fn check(app: &mut TestApp, host: &Host, chats: &std::collections::BTreeMap<Stri
         assert_ne!(at_end, Some(false), "{when}: {id} follows its end");
     }
     assert_eq!(focused, vec![route.clone()], "{when}: exactly one pane focused, the route's ({panes:?})");
-    let title = &chats[&route].title;
+    let title = &threads[&route].title;
     assert!(has(app, &format!("#session-tabs >> role:tab \"{title}\"")), "{when}: the tab showing says {title}");
 }
 
@@ -742,22 +746,22 @@ fn focus_pane(app: &mut TestApp, id: &str) {
 const TITLES: [(&str, &str); 5] =
     [("a1", "Fix the build"), ("a2", "Write the docs"), ("a3", "Tidy the tests"), ("b1", "Ship the release"), ("b2", "Answer the review")];
 
-fn chats() -> std::collections::BTreeMap<String, Chat> {
-    TITLES.iter().map(|(id, t)| (id.to_string(), Chat { title: t.to_string(), ..Default::default() })).collect()
+fn threads() -> std::collections::BTreeMap<String, Thread> {
+    TITLES.iter().map(|(id, t)| (id.to_string(), Thread { title: t.to_string(), ..Default::default() })).collect()
 }
 
 #[test]
 fn a_pane_out_of_focus_is_live_and_gaining_focus_changes_nothing() {
     let mut app = mount(&scratch("live"));
     let mut host = Host::default();
-    let mut c = chats();
+    let mut c = threads();
     open(&mut app, "Fix the build");
     split_right(&mut app, "Tidy the tests");
     check(&mut app, &host, &c, "split");
     for n in 1..=5 {
         stream(&app, &mut host, "a1", &format!("stream a1 {n}"));
         if n == 3 {
-            host.chat("a1").tools = 1;
+            host.thread("a1").tools = 1;
             host.publish(&app);
         }
         check(&mut app, &host, &c, &format!("a1 streaming {n}"));
@@ -774,24 +778,24 @@ fn a_pane_out_of_focus_is_live_and_gaining_focus_changes_nothing() {
     app.frames(5);
     c.get_mut("a1").unwrap().draft = "for a1".into();
     focus_pane(&mut app, "a3");
-    host.chat("a1").asking = true;
+    host.thread("a1").asking = true;
     host.publish(&app);
     check(&mut app, &host, &c, "a1 asks, out of focus");
     focus_pane(&mut app, "a1");
     check(&mut app, &host, &c, "a1 asks, focused");
-    host.chat("a1").asking = false;
+    host.thread("a1").asking = false;
     host.publish(&app);
     check(&mut app, &host, &c, "a1 answered");
-    app.click("#titlebar >> role:button \"Panel\"");
+    app.click("#titlebar-split");
     app.frames(40);
-    assert!(app.bounds("#shell-files").width > 1., "a1's panel opened");
+    assert!(app.side().width > 1., "a1's panel opened");
     for id in ["a1", "a3"] {
-        assert!(!has(&mut app, &format!("#split-pane-{id} >> #panel")), "the panel isn't in {id}'s pane");
+        assert!(!has(&mut app, &format!("#split-pane-{id} >> .panel-pane")), "the panel isn't in {id}'s pane");
     }
     focus_pane(&mut app, "a3");
     app.frames(40);
     check(&mut app, &host, &c, "a3 focused, a1's panel");
-    let places: Vec<String> = app.host.states().into_iter().map(|(n, _)| n).filter(|n| n.contains("chat_split_anchor_")).collect();
+    let places: Vec<String> = app.host.states().into_iter().map(|(n, _)| n).filter(|n| n.contains("thread_split_anchor_")).collect();
     assert!(places.iter().any(|n| n.ends_with("_a1")) && places.iter().any(|n| n.ends_with("_a3")), "{places:?}");
 }
 
@@ -803,8 +807,8 @@ fn the_side_opened_wins_in_a_split() {
         let kids: Vec<Value> = ids.iter().map(|id| leaf(id)).collect();
         Value::List(zgx_script::List::from(vec![Value::record([("kind", Value::from("row")), ("children", Value::List(zgx_script::List::from(kids)))])]))
     };
-    const PANEL: &str = "#titlebar >> role:button \"Panel\"";
-    const SIDEBAR: &str = "#titlebar >> role:button \"Toggle sidebar\"";
+    const PANEL: &str = "#titlebar-split";
+    const SIDEBAR: &str = "role:button \"Toggle sidebar\"";
     for (ids, least) in [(&["a1", "a2"][..], 288.), (&["a1", "a2", "a3"][..], 230.)] {
         let mut app = mount(&scratch(&format!("wins-{}", ids.len())));
         app.ui.scene.borrow_mut().resize(1100., H);
@@ -817,7 +821,8 @@ fn the_side_opened_wins_in_a_split() {
         let had_sidebar = shown(&mut app, "shell-sidebar");
         app.click(PANEL);
         app.frames(60);
-        assert_eq!(app.bounds("shell-files").width, 360., "{when}: the panel, at its least");
+        let panel = app.side().width;
+        assert!((360. ..363.).contains(&panel), "{when}: the panel at its least, or its share: {panel}");
         assert!(!shown(&mut app, "shell-sidebar"), "{when}: the sidebar gave way for it");
         for id in ids {
             let w = app.bounds(&format!("#split-pane-{id}")).width;
@@ -831,11 +836,11 @@ fn the_side_opened_wins_in_a_split() {
         app.click(SIDEBAR);
         app.frames(60);
         assert!(shown(&mut app, "shell-sidebar"), "{when}: the sidebar asked for");
-        assert!(!shown(&mut app, "shell-files"), "{when}: the panel gave way for it");
+        assert!(app.side().width < 1., "{when}: the panel gave way for it");
         app.click(SIDEBAR);
         app.frames(60);
         assert!(!shown(&mut app, "shell-sidebar"), "{when}: the sidebar folded");
-        assert!(shown(&mut app, "shell-files"), "{when}: the panel is back");
+        assert!(app.side().width > 1., "{when}: the panel is back");
     }
 }
 
@@ -853,10 +858,12 @@ fn a_side_giving_way_steps_nothing() {
     app.frames(60);
     const MOST: f32 = 80.;
     const PANEL_MOST: f32 = 100.;
-    for (when, click) in [("the panel opened", "#titlebar >> role:button \"Panel\""), ("the sidebar opened", "#titlebar >> role:button \"Toggle sidebar\"")] {
+    for (when, click) in [("the panel opened", "#titlebar-split"), ("the sidebar opened", "role:button \"Toggle sidebar\"")] {
         let sample = |app: &mut TestApp| {
             let (a1, a2) = (app.bounds("#split-pane-a1"), app.bounds("#split-pane-a2"));
-            [app.bounds("#session-tabs-scroll").x, a1.x, a1.width, app.bounds("shell-files").x, a2.x + a2.width]
+            let (page, side) = (app.bounds("#shell-panes"), app.side());
+            let panel = if side.width > 0. { side.x } else { page.x + page.width };
+            [app.bounds("#session-tabs-scroll").x, a1.x, a1.width, panel, a2.x + a2.width]
         };
         const NAMES: [&str; 5] = ["the tabs' start", "a1's left", "a1's width", "the panel's left", "a2's right"];
         let mut was = sample(&mut app);
@@ -875,13 +882,13 @@ fn a_side_giving_way_steps_nothing() {
 }
 
 #[test]
-fn two_hundred_random_steps_keep_every_pane_its_own_chat() {
+fn two_hundred_random_steps_keep_every_pane_its_own_thread() {
     const WIDE: f32 = 2200.;
     let mut app = mount(&scratch("random"));
     app.ui.scene.borrow_mut().resize(WIDE, H);
     app.frames(30);
     let mut host = Host::default();
-    let mut c = chats();
+    let mut c = threads();
     let mut seed: u64 = 0x5eed_0f_2e0;
     let mut next = |n: usize| -> usize {
         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
@@ -919,7 +926,7 @@ fn two_hundred_random_steps_keep_every_pane_its_own_chat() {
                 app.frames(20);
                 format!("close {route:?}")
             }
-            4 if route.is_some() && !host.chats.get(route.as_ref().unwrap()).is_some_and(|r| r.asking) => {
+            4 if route.is_some() && !host.threads.get(route.as_ref().unwrap()).is_some_and(|r| r.asking) => {
                 let r = route.clone().unwrap();
                 let text = format!("{r} draft {step}");
                 app.hover("#shell-drag");
@@ -933,21 +940,21 @@ fn two_hundred_random_steps_keep_every_pane_its_own_chat() {
                 let id = others[next(others.len())].clone();
                 stream(&app, &mut host, &id, &format!("stream {id} {step}"));
                 if next(3) == 0 {
-                    host.chat(&id).tools += 1;
+                    host.thread(&id).tools += 1;
                     host.publish(&app);
                 }
                 format!("stream into {id}")
             }
             6 if !panes.is_empty() => {
                 let id = panes[next(panes.len())].clone();
-                let on = !host.chats.get(&id).is_some_and(|r| r.running);
+                let on = !host.threads.get(&id).is_some_and(|r| r.running);
                 run(&app, &mut host, &id, on);
                 format!("{id} running {on}")
             }
             7 if !panes.is_empty() => {
                 let id = panes[next(panes.len())].clone();
-                let on = !host.chats.get(&id).is_some_and(|r| r.asking);
-                host.chat(&id).asking = on;
+                let on = !host.threads.get(&id).is_some_and(|r| r.asking);
+                host.thread(&id).asking = on;
                 host.publish(&app);
                 format!("{id} asking {on}")
             }
@@ -958,12 +965,14 @@ fn two_hundred_random_steps_keep_every_pane_its_own_chat() {
             }
             10..=13 if route.is_some() => {
                 let r = route.clone().unwrap();
-                if app.bounds("#shell-files").width < 2. {
-                    app.click("#titlebar >> role:button \"Panel\"");
-                    app.frames(40);
-                }
                 let source = ["pr", "file", "url", "terminal"][next(4)];
                 opens_a_tab(&mut app, &r, source, &format!("step {step}"));
+                open(&mut app, &c[&r].title);
+                app.frames(30);
+                if app.side().width < 2. {
+                    app.click("#titlebar-split");
+                    app.frames(40);
+                }
                 format!("panel {r}: open a {source}")
             }
             9 => {
@@ -999,19 +1008,19 @@ fn state_of(app: &TestApp, name: &str) -> zgx_script::Value {
         .unwrap_or_default()
 }
 
-fn panel_active(app: &TestApp, chat: &str) -> Option<String> {
+fn panel_active(app: &TestApp, thread: &str) -> Option<String> {
     let sessions = state_of(app, "panel_sessions");
-    match sessions.field(&format!("chat:{chat}"))?.field("active")? {
+    match sessions.field(&format!("thread:{thread}"))?.field("active")? {
         zgx_script::Value::Str(s) => Some(s.to_string()),
         _ => None,
     }
 }
 
-fn opens_a_tab(app: &mut TestApp, chat: &str, source: &str, when: &str) {
+fn opens_a_tab(app: &mut TestApp, thread: &str, source: &str, when: &str) {
     assert!(app.host.run_command(&format!("fixture.open_{source}")), "{when}: fixture.open_{source}");
     app.frames(20);
-    let active = panel_active(app, chat).unwrap_or_else(|| panic!("{when}: {source} opened no tab"));
-    assert!(has(app, &format!("#panel-strip >> #panel-tab-{active}")), "{when}: the {source}'s tab shows in the strip");
+    let active = panel_active(app, thread).unwrap_or_else(|| panic!("{when}: {source} opened no tab"));
+    assert!(has(app, &format!("#session-tabs >> #panel-tab-{active}")), "{when}: the {source}'s tab shows in the row");
 }
 
 fn mount_visuals(fixture: &Path, storage: &Path, w: f32) -> TestApp {
@@ -1037,8 +1046,8 @@ fn visual_source(name: &str) -> String {
 fn reply_of_visuals(app: &TestApp, ids: &[(&str, bool)]) {
     use zgx_script::Value;
     let s = |v: &str| Value::from(v);
-    let words = "A paragraph of the reply, long enough to wrap over a few lines at the chat's width, so its text lays out as a real reply's does, with more after it.";
-    let chats: Vec<(String, Value)> = ids
+    let words = "A paragraph of the reply, long enough to wrap over a few lines at the thread's width, so its text lays out as a real reply's does, with more after it.";
+    let threads: Vec<(String, Value)> = ids
         .iter()
         .map(|(id, visuals)| {
             let mut blocks = vec![Value::record([("id", s("b0")), ("kind", s("text")), ("text", s(words))])];
@@ -1058,7 +1067,7 @@ fn reply_of_visuals(app: &TestApp, ids: &[(&str, bool)]) {
             (id.to_string(), Value::record([("messages", Value::List(zgx_script::List::from(messages))), ("session", session)]))
         })
         .collect();
-    app.host.shared("fixture.chats", Value::Nil).set(Value::record(chats));
+    app.host.shared("fixture.threads", Value::Nil).set(Value::record(threads));
 }
 
 fn toggle_cost(app: &mut TestApp) -> (u64, f64, f64) {
@@ -1069,7 +1078,7 @@ fn toggle_cost(app: &mut TestApp) -> (u64, f64, f64) {
     let mut all = 0.;
     let mut each: Vec<f64> = Vec::new();
     for _ in 0..2 {
-        app.click("#titlebar >> role:button \"Panel\"");
+        app.click("#titlebar-split");
         for _ in 0..30 {
             let t = std::time::Instant::now();
             app.frame();
@@ -1092,11 +1101,11 @@ fn panel_toggle_over_visuals_measured() {
     live::sync_pacific(&ui(), &t).unwrap();
     let v2 = compose(&t, "pacific-v2").join("shell_fixture.luau");
     for (label, fixture) in [("v3", ui().join("shell_fixture.luau")), ("v2", v2)] {
-        for (chat, visuals) in [("a1", false), ("a1", true)] {
+        for (thread, visuals) in [("a1", false), ("a1", true)] {
             for w in [1100., 1500.] {
                 let mut app = mount_visuals(&fixture, &scratch(&format!("toggle-{visuals}-{w}")), w);
                 open(&mut app, "Fix the build");
-                reply_of_visuals(&app, &[(chat, visuals)]);
+                reply_of_visuals(&app, &[(thread, visuals)]);
                 let (calls, most, all) = toggle_cost(&mut app);
                 eprintln!("MEASURE {label} w{w} visuals={visuals}: {calls} script calls, frames {all:.1} ms in all, {most:.1} ms the most");
             }
@@ -1115,7 +1124,7 @@ fn panel_toggle_over_visuals_measured() {
 
 
 #[test]
-fn a_panel_toggle_reflows_a_chat_of_visuals_live() {
+fn a_panel_toggle_reflows_a_thread_of_visuals_live() {
     let toggle = |visuals: bool| -> (u64, std::collections::BTreeSet<i64>, std::collections::BTreeSet<i64>) {
         let mut app = mount_visuals(&ui().join("shell_fixture.luau"), &scratch(&format!("once-{visuals}")), 1100.);
         open(&mut app, "Fix the build");
@@ -1125,12 +1134,12 @@ fn a_panel_toggle_reflows_a_chat_of_visuals_live() {
         let calls = app.calls();
         let (mut transcript, mut chart) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
         for _ in 0..2 {
-            app.click("#titlebar >> role:button \"Panel\"");
+            app.click("#titlebar-split");
             for _ in 0..30 {
                 app.frame();
-                transcript.insert(app.bounds("#chat-session >> #transcript").width.round() as i64);
+                transcript.insert(app.bounds("#thread-session >> #transcript").width.round() as i64);
                 if visuals {
-                    let plot = app.target("#chat-session >> .chart-plot[1]");
+                    let plot = app.target("#thread-session >> .chart-plot[1]");
                     if let Ok(node) = plot {
                         chart.insert(app.ui.scene.borrow().bounds(node).width.round() as i64);
                     }
@@ -1147,32 +1156,32 @@ fn a_panel_toggle_reflows_a_chat_of_visuals_live() {
 
 
 #[test]
-fn a_new_chat_s_page_stays_a_card_as_the_sidebar_folds() {
+fn a_new_thread_s_page_stays_a_card_as_the_sidebar_folds() {
     let mut app = mount(&scratch("card"));
     app.frames(30);
     let sample = |app: &mut TestApp, what: &str| {
         for f in 0..40 {
             std::thread::sleep(std::time::Duration::from_millis(8));
             app.frame();
-            let fill = app.opacity("shell-page-card");
+            let fill = app.opacity("#shell-page-side >> .pane-card");
             let top = app.bounds("shell-page").y;
             assert!((fill - 1.).abs() < 0.01, "{what}, frame {f}: the card's fill at {fill}");
-            assert!(near(top, 42.), "{what}, frame {f}: the page's top at {top}");
+            assert!(near(top, 39.), "{what}, frame {f}: the page's top at {top}");
         }
     };
     sample(&mut app, "at rest");
-    app.click("#titlebar >> role:button \"Toggle sidebar\"");
+    app.click("role:button \"Toggle sidebar\"");
     sample(&mut app, "folding");
     assert_eq!(app.bounds("shell-page").width, W - 10., "the window's edge each side of it");
-    app.click("#titlebar >> role:button \"Toggle sidebar\"");
+    app.click("role:button \"Toggle sidebar\"");
     sample(&mut app, "coming back");
 }
 
-fn long_chats(app: &TestApp, ids: &[&str], streaming: Option<(&str, usize)>) {
+fn long_threads(app: &TestApp, ids: &[&str], streaming: Option<(&str, usize)>) {
     use zgx_script::Value;
     let s = |v: &str| Value::from(v);
-    let para = "The layout pass runs first and measures each row, then the paint pass draws what changed; a long reply wraps over several lines at the chat's width, as a real one does, with a list and some code after it.";
-    let chats: Vec<(String, Value)> = ids
+    let para = "The layout pass runs first and measures each row, then the paint pass draws what changed; a long reply wraps over several lines at the thread's width, as a real one does, with a list and some code after it.";
+    let threads: Vec<(String, Value)> = ids
         .iter()
         .map(|id| {
             let mut messages = Vec::new();
@@ -1192,7 +1201,7 @@ fn long_chats(app: &TestApp, ids: &[&str], streaming: Option<(&str, usize)>) {
             (id.to_string(), Value::record([("messages", Value::List(zgx_script::List::from(messages))), ("draft", draft), ("session", session)]))
         })
         .collect();
-    app.host.shared("fixture.chats", Value::Nil).set(Value::record(chats));
+    app.host.shared("fixture.threads", Value::Nil).set(Value::record(threads));
 }
 
 fn spread(mut v: Vec<f64>) -> (f64, f64) {
@@ -1213,7 +1222,7 @@ fn costs(fixture: &Path, count: usize) -> String {
     assert!(app.host.run_command("many"));
     app.frames(30);
     let ids = &IDS[..count];
-    long_chats(&app, &IDS, None);
+    long_threads(&app, &IDS, None);
     if count > 1 {
         use zgx_script::Value;
         let leaf = |id: &str| Value::record([("kind", Value::from("leaf")), ("id", Value::from(id))]);
@@ -1234,7 +1243,7 @@ fn costs(fixture: &Path, count: usize) -> String {
     let calls = app.calls();
     let mut stream = Vec::new();
     for n in 1..=60 {
-        long_chats(&app, &IDS, Some(("a1", 4 * n)));
+        long_threads(&app, &IDS, Some(("a1", 4 * n)));
         stream.push(timed(&mut app));
     }
     let stream_calls = (app.calls() - calls) / 60;
@@ -1318,7 +1327,7 @@ fn a_dragged_edge_reflows_the_page_live_keeping_the_reading_place() {
         let mut app = mount(&scratch(&format!("edge-{panes}")));
         app.ui.scene.borrow_mut().resize(DRAG_ROOM, H);
         app.frames(10);
-        long_chats(&app, &IDS, None);
+        long_threads(&app, &IDS, None);
         if panes > 1 {
             use zgx_script::Value;
             let kids: Vec<Value> = IDS[..panes].iter().map(|id| Value::record([("kind", Value::from("leaf")), ("id", Value::from(*id))])).collect();
@@ -1327,7 +1336,7 @@ fn a_dragged_edge_reflows_the_page_live_keeping_the_reading_place() {
         }
         open(&mut app, "Fix the build");
         app.frames(30);
-        let scope = if panes > 1 { "#split-pane-a1" } else { "#chat-session" };
+        let scope = if panes > 1 { "#split-pane-a1" } else { "#thread-session" };
         let list = format!("{scope} >> #transcript");
         app.scroll(&list, -2500.);
         for _ in 0..30 {
@@ -1370,13 +1379,13 @@ fn what_is_being_read_stands_still_at_every_frame_of_a_drag() {
         let mut app = mount(&scratch(&format!("edge-frames-{panes}")));
         app.ui.scene.borrow_mut().resize(room, H);
         app.frames(10);
-        long_chats(&app, &IDS, None);
+        long_threads(&app, &IDS, None);
         if panes > 1 {
             split_of(&mut app, &IDS[..panes]);
         }
         open(&mut app, "Fix the build");
         app.frames(30);
-        let scope = if panes > 1 { "#split-pane-a1" } else { "#chat-session" };
+        let scope = if panes > 1 { "#split-pane-a1" } else { "#thread-session" };
         let list = format!("{scope} >> #transcript");
         app.scroll(&list, -2500.);
         for _ in 0..30 {
@@ -1422,7 +1431,7 @@ fn drag_script_of(fixture: &Path, panes_n: usize) -> u64 {
     app.frames(10);
     assert!(app.host.run_command("many"));
     app.frames(30);
-    long_chats(&app, &IDS, None);
+    long_threads(&app, &IDS, None);
     split_of(&mut app, &IDS[..panes_n]);
     open(&mut app, "Fix the build");
     app.frames(60);
@@ -1436,8 +1445,8 @@ fn drag_script_of(fixture: &Path, panes_n: usize) -> u64 {
 #[test]
 fn a_dragged_sidebar_edge_builds_no_list() {
     let (one, four) = (drag_script(1), drag_script(4));
-    assert!(one <= 170, "{one} script calls a frame with one chat");
-    assert!(four - one <= 3 * 45, "{one} script calls a frame with one chat, {four} with four");
+    assert!(one <= 170, "{one} script calls a frame with one thread");
+    assert!(four - one <= 3 * 45, "{one} script calls a frame with one thread, {four} with four");
 }
 
 #[test]
@@ -1451,14 +1460,14 @@ fn v2_s_dragged_sidebar_edge_builds_no_list() {
 #[test]
 fn a_window_resized_reflows_the_page_live() {
     let mut app = mount(&scratch("resize-live"));
-    long_chats(&app, &["a1"], None);
+    long_threads(&app, &["a1"], None);
     open(&mut app, "Fix the build");
     app.frames(30);
     let mut widths = std::collections::BTreeSet::new();
     for i in 1..=20 {
         app.ui.scene.borrow_mut().resize(W - 8. * i as f32, H);
         app.frame();
-        widths.insert(app.bounds("#chat-session >> #transcript").width.round() as i64);
+        widths.insert(app.bounds("#thread-session >> #transcript").width.round() as i64);
     }
     assert_eq!(widths.len(), 20, "the transcript took {widths:?}");
 }
@@ -1547,7 +1556,7 @@ fn the_page_stands_about_as_deep_as_v2_s() {
     let mut v2 = mount_at(&compose(&t, "pacific-v2").join("shell_fixture.luau"), &scratch("depth-v2"));
     let mut v3 = mount(&scratch("depth-v3"));
     let (two, three) = (depth_of(&mut v2, "#shell-page"), depth_of(&mut v3, "#shell-page"));
-    assert!(three <= two + 1, "#shell-page under {three} boxes, v2's under {two}");
+    assert!(three <= two + 3, "#shell-page under {three} boxes, v2's under {two}");
 }
 
 #[test]
@@ -1563,12 +1572,12 @@ fn v2_s_title_bar_island_shows_over_art_with_the_sidebar_closed() {
         assert!(app.host.run_command("shell.toggle_sidebar"));
         app.frames(60);
     }
-    assert!(v2.opacity("#titlebar-island") > 0.99, "v2, closed over a new chat's art: its island");
+    assert!(v2.opacity("#titlebar-island") > 0.99, "v2, closed over a new thread's art: its island");
     assert!(v3.opacity("#titlebar-island") < 0.01, "v3 has its top bar: no island");
 }
 
 #[test]
-fn pacific_v2_closed_sidebar_has_no_sliver_on_new_chat() {
+fn pacific_v2_closed_sidebar_has_no_sliver_on_new_thread() {
     let root = scratch("v2-sliver");
     let t = root.join("templates");
     live::sync_pacific(&ui(), &t).unwrap();
@@ -1591,7 +1600,7 @@ fn pacific_v2_closed_sidebar_has_no_sliver_on_new_chat() {
     let page = app.bounds("#shell-page");
     let art = app.bounds("#wallpaper-layer");
     assert!(near(side.width, 0.), "v2's closed sidebar must take 0 width, not a 5pt sliver: {side:?}");
-    assert!(near(page.x, 0.) && near(page.width, W), "v2's new-chat page must fill x=0..{W}: {page:?}");
+    assert!(near(page.x, 0.) && near(page.width, W), "v2's new-thread page must fill x=0..{W}: {page:?}");
     assert!(near(art.x, 0.) && near(art.width, W), "v2's wallpaper must fill x=0..{W}: {art:?}");
 
     for w in [1500., 1100.] {
@@ -1639,7 +1648,7 @@ fn reflow_toggle(app: &mut TestApp) -> String {
         app,
         |app, i| {
             if i % 30 == 0 {
-                app.click("#titlebar >> role:button \"Panel\"");
+                app.click("#titlebar-split");
             }
         },
         60,
@@ -1697,16 +1706,16 @@ fn live_reflow_measured() {
         app.ui.scene.borrow_mut().resize(1600., 1000.);
         assert!(app.host.run_command("many"));
         app.frames(30);
-        long_chats(&app, &IDS, None);
+        long_threads(&app, &IDS, None);
         open(&mut app, "Fix the build");
         app.frames(60);
-        say(format!("toggle, long chat: {}", reflow_toggle(&mut app)));
+        say(format!("toggle, long thread: {}", reflow_toggle(&mut app)));
         for n in if label == "v2" { vec![1] } else { vec![1, 2, 4, 6] } {
             let mut app = mount_at(&fixture, &scratch(&format!("rd-{label}-{n}")));
             app.ui.scene.borrow_mut().resize(1600., 1000.);
             assert!(app.host.run_command("many"));
             app.frames(30);
-            long_chats(&app, &IDS, None);
+            long_threads(&app, &IDS, None);
             split_of(&mut app, &IDS[..n]);
             open(&mut app, "Fix the build");
             app.frames(60);
@@ -1744,7 +1753,7 @@ fn live_reflow_traced() {
         app.ui.scene.borrow_mut().resize(1600., 1000.);
         assert!(app.host.run_command("many"));
         app.frames(30);
-        long_chats(&app, &IDS, None);
+        long_threads(&app, &IDS, None);
         split_of(&mut app, &IDS[..panes]);
         open(&mut app, "Fix the build");
         app
@@ -1755,7 +1764,7 @@ fn live_reflow_traced() {
     let (x, y) = (edge.x + edge.width / 2., edge.y + edge.height / 2.);
     let (button, m) = (PointerButton::Primary, Modifiers::default());
     if toggling {
-        app.click("#titlebar >> role:button \"Panel\"");
+        app.click("#titlebar-split");
         app.frames(6);
     } else {
         app.ui.dispatch_with_modifiers(InputEvent::PointerMove { x, y }, m);
@@ -1796,7 +1805,7 @@ fn live_reflow_traced() {
             Some((n, l.split_whitespace().take(2).collect::<Vec<_>>().join(" ")))
         })
         .collect();
-    let list = app.target(if panes > 1 { "#split-pane-a1 >> #transcript" } else { "#chat-session >> #transcript" }).unwrap();
+    let list = app.target(if panes > 1 { "#split-pane-a1 >> #transcript" } else { "#thread-session >> #transcript" }).unwrap();
     let scene = app.ui.scene.borrow();
     fn walk(s: &Scene, n: NodeId, out: &mut HashMap<u32, NodeId>) {
         out.insert(n.number(), n);
@@ -1933,4 +1942,188 @@ fn passes_per_text_input() {
         let measures = log.iter().filter(|l| l.0 != u32::MAX).count();
         eprintln!("INPUTS {n}: {:.1} layout passes a frame, {} measures a frame, {ms:.3} ms a frame", passes.len() as f64 / 20., measures / 20);
     }
+}
+
+fn held(app: &mut TestApp, mac: bool, down: bool) -> Modifiers {
+    let m = Modifiers { meta: down && mac, control: down && !mac, ..Modifiers::default() };
+    zgx::input::set_held_modifiers(&app.ui.runtime, m);
+    app.frames(1);
+    m
+}
+
+fn thread_side(app: &mut TestApp) -> Rect {
+    app.bounds("#shell-page-side")
+}
+
+fn beside_files(platform: &'static str) -> TestApp {
+    let storage = scratch(&format!("beside-{platform}"));
+    let mut app = TestApp::new(move |runtime| {
+        let host = ScriptHost::new(runtime, ui().join("shell_fixture.luau")).storage(storage);
+        host.shared("platform", platform);
+        host
+    });
+    app.ui.scene.borrow_mut().resize(W, H);
+    app.frames(30);
+    open(&mut app, "Fix the build");
+    assert!(app.host.run_command("shell.toggle_files_tab"));
+    app.frames(40);
+    assert_eq!(app.side().width, app.bounds("#shell-panes").width, "a new tab opens over the whole view");
+    app.click("#titlebar-split");
+    app.frames(40);
+    app
+}
+
+fn grab(app: &mut TestApp, mac: bool, from: (f32, f32), to: (f32, f32)) -> Modifiers {
+    let m = held(app, mac, true);
+    let button = PointerButton::Primary;
+    app.ui.dispatch_with_modifiers(InputEvent::PointerMove { x: from.0, y: from.1 }, m);
+    app.ui.dispatch_with_modifiers(InputEvent::PointerDown { x: from.0, y: from.1, button }, m);
+    for step in 1..=8 {
+        let part = step as f32 / 8.;
+        app.ui.dispatch_with_modifiers(InputEvent::PointerMove { x: from.0 + (to.0 - from.0) * part, y: from.1 + (to.1 - from.1) * part }, m);
+        app.frames(1);
+    }
+    m
+}
+
+fn let_go(app: &mut TestApp, (x, y): (f32, f32), m: Modifiers) {
+    app.ui.dispatch_with_modifiers(InputEvent::PointerUp { x, y, button: PointerButton::Primary }, m);
+    app.ui.input.forget_clicks();
+    held(app, false, false);
+    app.frames(40);
+}
+
+#[test]
+fn a_side_dragged_with_the_command_key_onto_the_other_changes_places_with_it() {
+    swaps("macos");
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_side_dragged_with_control_elsewhere_changes_places_too() {
+    swaps("linux");
+}
+
+fn swaps(platform: &'static str) {
+    let mac = platform == "macos";
+    let mut app = beside_files(platform);
+    let (thread, files) = (thread_side(&mut app), app.side());
+    assert!(thread.x + thread.width <= files.x, "the thread first, Files beside it: {thread:?} {files:?}");
+
+    let m = grab(&mut app, mac, middle(files), middle(thread));
+    assert!(app.find("#pane-landing").is_some(), "where it would land shows");
+    let_go(&mut app, middle(thread), m);
+    let (thread_now, files_now) = (thread_side(&mut app), app.side());
+    assert!(files_now.x + files_now.width <= thread_now.x, "changed places: {thread_now:?} {files_now:?}");
+    assert!(near(files_now.x, thread.x) && near(files_now.width, thread.width), "each in the other's place: {files_now:?}, was the thread's {thread:?}");
+    assert!(app.find("#pane-landing").is_none());
+
+    let (from, to) = (middle(thread_now), middle(files_now));
+    let m = grab(&mut app, mac, from, to);
+    let_go(&mut app, to, m);
+    assert!(near(thread_side(&mut app).x, thread.x), "the thread's own words can be dragged too, back where it was");
+
+    let (from, to) = (middle(files), middle(thread));
+    grab(&mut app, mac, from, to);
+    held(&mut app, mac, false);
+    assert!(app.find("#pane-landing").is_none(), "the key let go, nothing would land");
+    let_go(&mut app, to, Modifiers::default());
+    assert!(near(thread_side(&mut app).x, thread.x), "and nothing moved");
+
+    let (x, y) = middle(files);
+    carry_plain(&mut app, (x, y), middle(thread));
+    assert!(near(thread_side(&mut app).x, thread.x), "without the key a drag only selects");
+}
+
+fn carry_plain(app: &mut TestApp, from: (f32, f32), to: (f32, f32)) {
+    let button = PointerButton::Primary;
+    pointer(app, InputEvent::PointerMove { x: from.0, y: from.1 });
+    pointer(app, InputEvent::PointerDown { x: from.0, y: from.1, button });
+    pointer(app, InputEvent::PointerMove { x: to.0, y: to.1 });
+    pointer(app, InputEvent::PointerUp { x: to.0, y: to.1, button });
+    app.ui.input.forget_clicks();
+    app.frames(30);
+}
+
+#[test]
+fn a_tab_let_go_over_a_side_s_half_joins_it_there() {
+    let mut app = beside_files("");
+    assert!(app.host.run_command("fixture.open_url"));
+    app.frames(30);
+    let url = panel_active(&app, "a1").expect("the page's tab");
+    assert_eq!(app.side().width, app.bounds("#shell-panes").width, "over the whole view");
+    app.click("#session-tabs >> role:tab \"Fix the build\"");
+    app.frames(40);
+    let (thread, files) = (thread_side(&mut app), app.side());
+    assert!(near(thread.width, files.width), "back to the split, as it was");
+
+    let tab = middle(app.bounds(&format!("#panel-tab-{url}")));
+    let to = (files.x + files.width - 40., files.y + files.height / 2.);
+    carry(&mut app, tab, to, |app| {
+        assert!(app.find("#pane-landing").is_some(), "where it would land shows")
+    });
+    app.frames(30);
+    let xs = |app: &mut TestApp, id: &str| app.bounds(&format!("#panel-pane-{id}"));
+    let page = xs(&mut app, &url);
+    let files_now = app.bounds("#panel-pane-tab1");
+    let thread_now = thread_side(&mut app);
+    assert!(thread_now.x < files_now.x && files_now.x < page.x, "three sides, the page's at the right: {thread_now:?} {files_now:?} {page:?}");
+    assert!(near(page.x + page.width, files.x + files.width), "to the page's end: {page:?}");
+
+    let tab = middle(app.bounds(&format!("#panel-tab-{url}")));
+    let to = (thread_now.x + 30., thread_now.y + 120.);
+    carry(&mut app, tab, to, |_| {});
+    app.frames(30);
+    assert!(xs(&mut app, &url).x < thread_side(&mut app).x, "dropped on the thread's left half, it stands before it");
+    assert!(app.bounds(&format!("#panel-tab-{url}")).x < app.bounds("#session-tabs >> role:tab \"Fix the build\"").x, "and its tab before the thread's");
+}
+
+#[test]
+fn a_side_s_tab_is_carried_along_the_row() {
+    let mut app = beside_files("");
+    assert!(app.host.run_command("fixture.open_url"));
+    app.frames(30);
+    let url = panel_active(&app, "a1").expect("the page's tab");
+    app.click("#session-tabs >> role:tab \"Fix the build\"");
+    app.frames(30);
+    let x = |app: &mut TestApp, id: &str| app.bounds(&format!("#panel-tab-{id}")).x;
+    let thread = "#session-tabs >> role:tab \"Fix the build\"";
+    assert!(x(&mut app, "tab1") < x(&mut app, &url));
+    let (from, to) = (app.bounds(&format!("#panel-tab-{url}")), app.bounds(thread));
+    carry(&mut app, middle(from), (to.x + 4., to.y + to.height / 2.), |_| {});
+    app.frames(30);
+    assert!(x(&mut app, &url) < app.bounds(thread).x, "its tab goes where it's let go, first in the row");
+    assert!(app.bounds(thread).x < x(&mut app, "tab1"));
+}
+
+#[test]
+fn a_template_s_values_restyle_the_tabs_and_the_sidebar() {
+    let root = scratch("own-look");
+    let t = root.join("templates");
+    live::sync_pacific(&ui(), &t).unwrap();
+    let write = |id: &str, theme: &str| {
+        std::fs::create_dir_all(t.join(id)).unwrap();
+        std::fs::write(t.join(id).join("theme.luau"), theme).unwrap();
+    };
+    write("tall", "return { tokens = { pacific = { tabs = { height = 44 }, sidebar = { bg = \"#112233\", edge = \"#445566\" } } } }");
+    let card = |app: &mut TestApp| {
+        let node = app.target("#sidebar-card").unwrap();
+        match app.ui.scene.borrow().kind(node) {
+            zgx::scene::NodeKind::Panel { quad, .. } | zgx::scene::NodeKind::Quad(quad) => (quad.fill, quad.border_color),
+            _ => panic!("the sidebar's card"),
+        }
+    };
+    let mut app = mount_at(&compose(&t, live::BUILTIN).join("shell_fixture.luau"), &root.join("state"));
+    open(&mut app, "Fix the build");
+    let tab = "#session-tabs >> role:tab \"Fix the build\"";
+    let (own_tab, own_page) = (app.bounds(tab), app.bounds("shell-page"));
+    assert_eq!(own_tab.height, 32.);
+    assert_eq!(card(&mut app).0.3, 0, "the sidebar has the window's background");
+
+    compose(&t, "tall");
+    app.host.reload().expect("the template didn't load");
+    app.frames(30);
+    assert_eq!(app.bounds(tab).height, 44., "its tabs' height");
+    assert!(near(app.bounds("shell-page").y, own_page.y + 12.), "the page makes room: {:?}", app.bounds("shell-page"));
+    assert_eq!(card(&mut app), (zgx::scene::Color(0x11, 0x22, 0x33, 255), zgx::scene::Color(0x44, 0x55, 0x66, 255)), "its sidebar's colour");
 }

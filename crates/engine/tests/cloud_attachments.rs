@@ -23,7 +23,7 @@ use pacific_proto::{
 };
 use pacific_rpc::methods;
 
-const CHAT: &str = "chat-cloud-att";
+const THREAD: &str = "thread-cloud-att";
 const HOST: &str = "cloud-machine";
 const PNG: &[u8] = b"\x89PNG not really, but bytes";
 const SIXTEEN_MINUTES_MS: i64 = 16 * 60 * 1000;
@@ -117,7 +117,7 @@ impl FakeEdge {
 }
 
 fn path_of(upload_id: &str) -> String {
-    format!("/blob/{CHAT}/attachments/{upload_id}")
+    format!("/blob/{THREAD}/attachments/{upload_id}")
 }
 
 fn sha256(bytes: &[u8]) -> String {
@@ -316,15 +316,15 @@ fn assemble(dir: &Path, device_id: &str, edge: Option<&FakeEdge>) -> EngineCore 
     core
 }
 
-async fn create_chat(core: &EngineCore, host: &str) {
+async fn create_thread(core: &EngineCore, host: &str) {
     pacific_rpc::memory_client(core.rpc_service())
         .call(
             methods::MUTATE,
-            serde_json::json!({ "op": "createChat", "chatId": CHAT, "deviceId": host }),
+            serde_json::json!({ "op": "createChat", "chatId": THREAD, "deviceId": host }),
         )
         .await
         .expect("createChat");
-    core.workspace.rename_chat(CHAT, "Pre-titled").unwrap();
+    core.workspace.rename_thread(THREAD, "Pre-titled").unwrap();
 }
 
 async fn sender(dir: &Path, edge: Option<&FakeEdge>, host: &str, capable: bool) -> EngineCore {
@@ -343,7 +343,7 @@ async fn sender(dir: &Path, edge: Option<&FakeEdge>, host: &str, capable: bool) 
             vec![pacific_proto::capabilities::MESSAGE_QUEUE_V1.to_string()]
         },
     });
-    create_chat(&core, host).await;
+    create_thread(&core, host).await;
     core
 }
 
@@ -402,7 +402,7 @@ fn text_request(prompt: &str) -> RunRequest {
 
 fn arrive(core: &EngineCore, entry: &SessionCommandEntry) {
     core.doc_host
-        .open(CHAT)
+        .open(THREAD)
         .unwrap()
         .doc()
         .queue_command(entry)
@@ -428,7 +428,7 @@ fn now() -> i64 {
 
 fn commands(core: &EngineCore) -> Vec<SessionCommandEntry> {
     core.doc_host
-        .open(CHAT)
+        .open(THREAD)
         .unwrap()
         .doc()
         .read_commands()
@@ -437,7 +437,7 @@ fn commands(core: &EngineCore) -> Vec<SessionCommandEntry> {
 
 fn replies(core: &EngineCore) -> usize {
     core.doc_host
-        .open(CHAT)
+        .open(THREAD)
         .unwrap()
         .doc()
         .read_entries()
@@ -449,7 +449,7 @@ fn replies(core: &EngineCore) -> usize {
 
 fn user_text(core: &EngineCore) -> String {
     core.doc_host
-        .open(CHAT)
+        .open(THREAD)
         .unwrap()
         .doc()
         .read_entries()
@@ -487,7 +487,7 @@ async fn send(core: &EngineCore, message_id: &str, upload_id: &str) -> String {
         .call(
             methods::QUEUE_COMMAND,
             serde_json::json!({
-                "chatId": CHAT,
+                "chatId": THREAD,
                 "command": serde_json::to_value(run_payload(message_id, upload_id)).unwrap(),
                 "transfers": [{ "uploadId": upload_id, "fileName": "photo.png" }],
             }),
@@ -502,7 +502,7 @@ async fn queue_row_with_image(core: &EngineCore, upload_id: &str) -> String {
         .call(
             methods::QUEUE_MESSAGE,
             serde_json::json!({
-                "chatId": CHAT,
+                "chatId": THREAD,
                 "text": "for after this turn",
                 "attachments": [pending_ref(upload_id)],
                 "holdForTurnEnd": true,
@@ -519,7 +519,7 @@ async fn send_text(core: &EngineCore, message_id: &str, text: &str) {
         .call(
             methods::QUEUE_COMMAND,
             serde_json::json!({
-                "chatId": CHAT,
+                "chatId": THREAD,
                 "command": serde_json::to_value(SessionCommandPayload::Run {
                     request: text_request(text),
                     message_id: message_id.into(),
@@ -540,7 +540,7 @@ async fn a_machine_asleep_past_the_cap_still_runs_a_message_whose_bytes_are_stor
     let edge = FakeEdge::start().await;
     edge.store("up-asleep", PNG);
     let core = assemble(&tmp.path().join("machine"), HOST, Some(&edge));
-    create_chat(&core, HOST).await;
+    create_thread(&core, HOST).await;
 
     arrive(
         &core,
@@ -573,7 +573,7 @@ async fn an_app_capture_reaches_the_agent_with_its_final_path() {
     let edge = FakeEdge::start().await;
     edge.store("up-shot", PNG);
     let core = assemble(&tmp.path().join("machine"), HOST, Some(&edge));
-    create_chat(&core, HOST).await;
+    create_thread(&core, HOST).await;
 
     let reference = "pending://up-shot/shot&1.png";
     let mut request = text_request("");
@@ -614,7 +614,7 @@ async fn a_message_keeps_waiting_while_the_store_cant_answer() {
     edge.store("up-flaky", PNG);
     edge.fail_gets(&[503, 500]);
     let core = assemble(&tmp.path().join("machine"), HOST, Some(&edge));
-    create_chat(&core, HOST).await;
+    create_thread(&core, HOST).await;
     edge.state.lock().unwrap().corrupt_next_get = true;
 
     arrive(
@@ -639,7 +639,7 @@ async fn the_cap_still_applies_when_nothing_is_on_the_way() {
     let tmp = tempfile::tempdir().unwrap();
     let edge = FakeEdge::start().await;
     let core = assemble(&tmp.path().join("machine"), HOST, Some(&edge));
-    create_chat(&core, HOST).await;
+    create_thread(&core, HOST).await;
 
     arrive(
         &core,
@@ -668,7 +668,7 @@ async fn an_old_senders_peer_transfer_still_lands_on_a_cloud_machine() {
     let tmp = tempfile::tempdir().unwrap();
     let edge = FakeEdge::start().await;
     let core = assemble(&tmp.path().join("machine"), HOST, Some(&edge));
-    create_chat(&core, HOST).await;
+    create_thread(&core, HOST).await;
 
     arrive(&core, &entry("cmd-1", run_payload("m1", "up-peer"), now()));
     wait_for(|| edge.count("GET") >= 1, "the machine to check the store").await;
@@ -686,12 +686,12 @@ async fn a_queue_row_on_a_cloud_machine_gets_its_bytes_from_the_store() {
     let edge = FakeEdge::start().await;
     edge.store("up-row", PNG);
     let core = assemble(&tmp.path().join("machine"), HOST, Some(&edge));
-    create_chat(&core, HOST).await;
-    core.workspace.set_chat_cwd(CHAT, "~").unwrap();
+    create_thread(&core, HOST).await;
+    core.workspace.set_thread_cwd(THREAD, "~").unwrap();
 
     let mut row = QueuedMessage::new("row-1", "what is this", "phone");
     row.attachments = vec![pending_ref("up-row")];
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
     handle.doc().push_queued(&row).unwrap();
 
     wait_for(|| replies(&core) == 1, "the row to send").await;
@@ -705,22 +705,22 @@ async fn a_row_on_a_cloud_machines_disk_goes_out_when_it_comes_back() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("machine");
     let before = assemble(&dir, HOST, None);
-    create_chat(&before, HOST).await;
-    before.workspace.set_chat_cwd(CHAT, "~").unwrap();
+    create_thread(&before, HOST).await;
+    before.workspace.set_thread_cwd(THREAD, "~").unwrap();
     before.shutdown().await;
     drop(before);
 
-    let doc = pacific_doc::SessionDoc::init(CHAT).unwrap();
+    let doc = pacific_doc::SessionDoc::init(THREAD).unwrap();
     doc.push_queued(&QueuedMessage::new("row-1", "and then this", "phone"))
         .unwrap();
     let store = pacific_sync::DocsStore::open(dir.join("orgs/dev-org/dev-user")).unwrap();
     store
-        .save_snapshot(CHAT, &doc.export_snapshot().unwrap())
+        .save_snapshot(THREAD, &doc.export_snapshot().unwrap())
         .unwrap();
     drop(store);
 
     let after = assemble(&dir, HOST, None);
-    let handle = after.doc_host.open(CHAT).unwrap();
+    let handle = after.doc_host.open(THREAD).unwrap();
     wait_for(|| replies(&after) == 1, "the row to send").await;
     assert!(handle.doc().read_queue().unwrap().is_empty());
     after.shutdown().await;
@@ -731,13 +731,13 @@ async fn a_row_on_a_machines_disk_waits_for_the_turn_the_kill_cut_off() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("machine");
     let before = assemble(&dir, HOST, None);
-    create_chat(&before, HOST).await;
-    before.workspace.set_chat_cwd(CHAT, "~").unwrap();
+    create_thread(&before, HOST).await;
+    before.workspace.set_thread_cwd(THREAD, "~").unwrap();
     before.shutdown().await;
     drop(before);
 
     let now = now();
-    let doc = pacific_doc::SessionDoc::init(CHAT).unwrap();
+    let doc = pacific_doc::SessionDoc::init(THREAD).unwrap();
     doc.push_message(&pacific_doc::SessionMessageEntry {
         id: "m1".into(),
         role: MessageRole::User,
@@ -750,6 +750,7 @@ async fn a_row_on_a_machines_disk_waits_for_the_turn_the_kill_cut_off() {
         status: Some(MessageStatus::Complete),
         continuation_of: None,
         duration_ms: None,
+        reactions: Vec::new(),
     })
     .unwrap();
     doc.push_message(&pacific_doc::SessionMessageEntry {
@@ -764,6 +765,7 @@ async fn a_row_on_a_machines_disk_waits_for_the_turn_the_kill_cut_off() {
         status: Some(MessageStatus::Streaming),
         continuation_of: None,
         duration_ms: None,
+        reactions: Vec::new(),
     })
     .unwrap();
     doc.push_queued(&QueuedMessage::new("row-1", "and then this", "phone"))
@@ -771,13 +773,13 @@ async fn a_row_on_a_machines_disk_waits_for_the_turn_the_kill_cut_off() {
     let store_dir = dir.join("orgs/dev-org/dev-user");
     let store = pacific_sync::DocsStore::open(&store_dir).unwrap();
     store
-        .save_snapshot(CHAT, &doc.export_snapshot().unwrap())
+        .save_snapshot(THREAD, &doc.export_snapshot().unwrap())
         .unwrap();
     drop(store);
     pacific_engine::RunJournal::open(store_dir.join("journals"))
         .unwrap()
         .append(
-            CHAT,
+            THREAD,
             &AgentEvent::SessionStarted {
                 harness: HarnessId::Mock,
                 model: "mock-1".into(),
@@ -790,7 +792,7 @@ async fn a_row_on_a_machines_disk_waits_for_the_turn_the_kill_cut_off() {
         .unwrap();
 
     let after = assemble(&dir, HOST, None);
-    let handle = after.doc_host.open(CHAT).unwrap();
+    let handle = after.doc_host.open(THREAD).unwrap();
     wait_for(
         || handle.doc().read_queue().unwrap().is_empty() && replies(&after) >= 2,
         "the killed turn, then the row",
@@ -822,12 +824,12 @@ async fn a_row_on_a_machines_disk_waits_for_the_turn_the_kill_cut_off() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_computer_hosting_a_chat_never_asks_the_store() {
+async fn a_computer_hosting_a_thread_never_asks_the_store() {
     let tmp = tempfile::tempdir().unwrap();
     let edge = FakeEdge::start().await;
     edge.store("up-local", PNG);
     let core = assemble(&tmp.path().join("laptop"), "my-laptop", Some(&edge));
-    create_chat(&core, "my-laptop").await;
+    create_thread(&core, "my-laptop").await;
 
     arrive(&core, &entry("cmd-1", run_payload("m1", "up-local"), now()));
     tokio::time::sleep(Duration::from_millis(400)).await;
@@ -840,7 +842,7 @@ async fn a_computer_hosting_a_chat_never_asks_the_store() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_message_stays_off_the_chat_until_its_bytes_are_stored() {
+async fn the_message_stays_off_the_thread_until_its_bytes_are_stored() {
     let tmp = tempfile::tempdir().unwrap();
     let edge = FakeEdge::start().await;
     edge.fail_puts(&[503]);
@@ -881,7 +883,7 @@ async fn a_send_after_a_held_one_does_not_overtake_it() {
     assert_eq!(held(&core).len(), 2);
     let row = core
         .doc_host
-        .queue_message(CHAT, "and a queued one", Vec::new())
+        .queue_message(THREAD, "and a queued one", Vec::new())
         .unwrap();
     assert_eq!(held(&core).len(), 3);
 
@@ -894,7 +896,7 @@ async fn a_send_after_a_held_one_does_not_overtake_it() {
         })
         .collect();
     assert_eq!(order, ["m1", "m2"]);
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
     wait_for(
         || {
             handle
@@ -924,7 +926,7 @@ async fn a_retry_still_refused_leaves_the_machine_asleep() {
     )
     .await;
 
-    core.doc_host.retry_delivery(CHAT).unwrap();
+    core.doc_host.retry_delivery(THREAD).unwrap();
     wait_for(|| edge.count("PUT") == 2, "the retry's upload").await;
     wait_for(
         || held(&core).first().is_some_and(|s| s.failure.is_some()),
@@ -934,7 +936,7 @@ async fn a_retry_still_refused_leaves_the_machine_asleep() {
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(edge.count("NUDGE"), 0, "nothing there for it to find");
 
-    core.doc_host.retry_delivery(CHAT).unwrap();
+    core.doc_host.retry_delivery(THREAD).unwrap();
     wait_for(|| commands(&core).len() == 1, "the message").await;
     wait_for(|| edge.count("NUDGE") >= 1, "the wake").await;
     core.shutdown().await;
@@ -966,7 +968,7 @@ async fn a_refused_upload_tells_the_user_and_a_retry_sends_it() {
     send_text(&core, "m2", "unrelated").await;
     assert_eq!(commands(&core).len(), 1, "goes straight out");
 
-    core.doc_host.retry_delivery(CHAT).unwrap();
+    core.doc_host.retry_delivery(THREAD).unwrap();
     wait_for(|| commands(&core).len() == 2, "the retried message").await;
     wait_for(|| held(&core).is_empty(), "the outbox row to go").await;
     assert_eq!(edge.stored("up-1").as_deref(), Some(PNG));
@@ -1029,7 +1031,7 @@ async fn a_rejected_message_goes_through_the_store_again_on_retry() {
     rejected.resolution = Some("attachments never arrived".into());
     arrive(&core, &rejected);
 
-    core.doc_host.retry_delivery(CHAT).unwrap();
+    core.doc_host.retry_delivery(THREAD).unwrap();
 
     wait_for(|| edge.stored("up-1").is_some(), "the bytes to go up again").await;
     wait_for(|| commands(&core).len() == 2, "a fresh attempt").await;
@@ -1047,10 +1049,10 @@ async fn a_row_queued_during_a_turn_waits_for_its_bytes_too() {
 
     let id = queue_row_with_image(&core, "up-1").await;
 
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
     assert!(
         handle.doc().read_queue().unwrap().is_empty(),
-        "off the chat"
+        "off the thread"
     );
     let status = held(&core).remove(0);
     assert!(status.queue_row);
@@ -1087,8 +1089,8 @@ async fn a_refused_row_says_so_and_a_retry_sends_it() {
     )
     .await;
 
-    core.doc_host.retry_delivery(CHAT).unwrap();
-    let handle = core.doc_host.open(CHAT).unwrap();
+    core.doc_host.retry_delivery(THREAD).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
     wait_for(
         || !handle.doc().read_queue().unwrap().is_empty(),
         "the retried row",
@@ -1098,7 +1100,7 @@ async fn a_refused_row_says_so_and_a_retry_sends_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_row_for_a_computer_goes_straight_into_the_chat() {
+async fn a_row_for_a_computer_goes_straight_into_the_thread() {
     let tmp = tempfile::tempdir().unwrap();
     let edge = FakeEdge::start().await;
     let core = sender(
@@ -1110,7 +1112,7 @@ async fn a_row_for_a_computer_goes_straight_into_the_chat() {
     .await;
     stage(&core, "up-1").await;
     queue_row_with_image(&core, "up-1").await;
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
     assert_eq!(handle.doc().read_queue().unwrap().len(), 1);
     assert!(held(&core).is_empty());
     assert_eq!(edge.count("PUT"), 0);
@@ -1131,7 +1133,7 @@ async fn the_machine_runs_a_message_after_its_sender_went_offline() {
     drop(laptop);
 
     let machine = assemble(&tmp.path().join("machine"), HOST, Some(&edge));
-    create_chat(&machine, HOST).await;
+    create_thread(&machine, HOST).await;
     arrive(&machine, &row);
 
     wait_for(|| replies(&machine) == 1, "the machine to run it").await;
@@ -1159,7 +1161,7 @@ async fn a_host_too_old_for_the_store_gets_the_original_flow() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_chat_on_another_computer_keeps_the_peer_path() {
+async fn a_thread_on_another_computer_keeps_the_peer_path() {
     let tmp = tempfile::tempdir().unwrap();
     let edge = FakeEdge::start().await;
     let core = sender(
@@ -1201,7 +1203,7 @@ async fn a_machine_that_has_not_reported_in_gets_the_store_and_the_peer_path() {
     let tmp = tempfile::tempdir().unwrap();
     let edge = FakeEdge::start().await;
     let core = assemble(&tmp.path().join("laptop"), "laptop", Some(&edge));
-    create_chat(&core, HOST).await;
+    create_thread(&core, HOST).await;
     stage(&core, "up-1").await;
     send(&core, "m1", "up-1").await;
     wait_for(|| commands(&core).len() == 1, "the message to go out").await;
@@ -1227,7 +1229,7 @@ fn ttl_of(command: &SessionCommandEntry) -> i64 {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_message_to_a_cloud_chat_waits_a_week_and_others_a_day() {
+async fn a_message_to_a_cloud_thread_waits_a_week_and_others_a_day() {
     let tmp = tempfile::tempdir().unwrap();
     let edge = FakeEdge::start().await;
     let core = sender(&tmp.path().join("laptop"), Some(&edge), HOST, true).await;
@@ -1257,7 +1259,7 @@ async fn a_message_held_for_days_still_runs_once() {
     let edge = FakeEdge::start().await;
     edge.store("up-days", PNG);
     let core = assemble(&tmp.path().join("machine"), HOST, Some(&edge));
-    create_chat(&core, HOST).await;
+    create_thread(&core, HOST).await;
 
     let sent = now() - 3 * DAY_MS;
     let mut waited = entry("cmd-1", run_payload("m1", "up-days"), sent);
@@ -1277,7 +1279,7 @@ async fn a_message_past_a_week_expires_and_a_retry_sends_it_again() {
     let edge = FakeEdge::start().await;
     edge.store("up-week", PNG);
     let machine = assemble(&tmp.path().join("machine"), HOST, Some(&edge));
-    create_chat(&machine, HOST).await;
+    create_thread(&machine, HOST).await;
     let sent = now() - 8 * DAY_MS;
     let mut stale = entry("cmd-1", run_payload("m1", "up-week"), sent);
     stale.expires_at = Some(sent + 7 * DAY_MS);
@@ -1295,7 +1297,7 @@ async fn a_message_past_a_week_expires_and_a_retry_sends_it_again() {
     let mut expired = stale.clone();
     expired.status = SessionCommandStatus::Expired;
     arrive(&laptop, &expired);
-    laptop.doc_host.retry_delivery(CHAT).unwrap();
+    laptop.doc_host.retry_delivery(THREAD).unwrap();
     wait_for(|| commands(&laptop).len() == 2, "a fresh attempt").await;
     let fresh = &commands(&laptop)[1];
     assert_eq!(fresh.status, SessionCommandStatus::Pending);
@@ -1321,7 +1323,7 @@ async fn a_full_store_says_so_and_a_retry_sends_it_once_there_is_room() {
     assert!(why.contains("waiting for Cloud machines"), "{why}");
     assert!(commands(&core).is_empty(), "not sent, and not dropped");
 
-    core.doc_host.retry_delivery(CHAT).unwrap();
+    core.doc_host.retry_delivery(THREAD).unwrap();
     wait_for(|| commands(&core).len() == 1, "the retried message").await;
     assert_eq!(edge.stored("up-1").as_deref(), Some(PNG));
     core.shutdown().await;
@@ -1337,7 +1339,7 @@ async fn waiting_messages_say_how_old_each_is() {
     let mut stream = client
         .subscribe(
             methods::WATCH_WAITING_MESSAGES,
-            serde_json::json!({ "chatId": CHAT }),
+            serde_json::json!({ "chatId": THREAD }),
         )
         .await
         .expect("watch");
@@ -1356,7 +1358,7 @@ async fn waiting_messages_say_how_old_each_is() {
     )
     .await;
 
-    let waiting = core.doc_host.waiting_messages(CHAT).unwrap();
+    let waiting = core.doc_host.waiting_messages(THREAD).unwrap();
     assert_eq!(waiting.len(), 2, "{waiting:?}");
     assert_eq!(waiting[0].message_id.as_deref(), Some("m-old"));
     assert_eq!(waiting[0].sent_at, sent);
@@ -1381,12 +1383,12 @@ async fn waiting_messages_say_how_old_each_is() {
         }
     }
 
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
     handle
         .doc()
         .set_command_status("cmd-old", SessionCommandStatus::Applied, None)
         .unwrap();
-    let waiting = core.doc_host.waiting_messages(CHAT).unwrap();
+    let waiting = core.doc_host.waiting_messages(THREAD).unwrap();
     assert_eq!(waiting.len(), 1);
     assert!(waiting[0].held);
     core.shutdown().await;
@@ -1396,7 +1398,7 @@ async fn remove_held(core: &EngineCore, id: &str) -> bool {
     pacific_rpc::memory_client(core.rpc_service())
         .call(
             methods::REMOVE_HELD_SEND,
-            serde_json::json!({ "chatId": CHAT, "id": id }),
+            serde_json::json!({ "chatId": THREAD, "id": id }),
         )
         .await
         .expect("remove")["removed"]
@@ -1438,9 +1440,9 @@ async fn a_failed_send_is_removed_by_its_person_and_never_goes_out() {
 
     assert!(remove_held(&core, &id).await);
     assert!(held(&core).is_empty());
-    assert!(core.doc_host.waiting_messages(CHAT).unwrap().is_empty());
+    assert!(core.doc_host.waiting_messages(THREAD).unwrap().is_empty());
     assert!(!remove_held(&core, &id).await, "already gone");
-    core.doc_host.retry_delivery(CHAT).unwrap();
+    core.doc_host.retry_delivery(THREAD).unwrap();
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(commands(&core).is_empty());
     assert_eq!(edge.count("PUT"), 1);
@@ -1505,7 +1507,7 @@ async fn sends_weeks_old_are_kept_and_still_tried() {
         also_peer: false,
     };
     store
-        .hold_send("failed", CHAT, &payload("m-failed", "up-gone"), month_ago)
+        .hold_send("failed", THREAD, &payload("m-failed", "up-gone"), month_ago)
         .unwrap();
     store
         .fail_held_send("failed", "the file was refused")
@@ -1513,7 +1515,7 @@ async fn sends_weeks_old_are_kept_and_still_tried() {
     store
         .hold_send(
             "trying",
-            CHAT,
+            THREAD,
             &payload("m-trying", "up-old"),
             month_ago + 1,
         )
@@ -1531,12 +1533,12 @@ async fn sends_weeks_old_are_kept_and_still_tried() {
 }
 
 fn queue_row_sent(core: &EngineCore, id: &str, upload: &str, age_ms: i64) {
-    core.workspace.set_chat_cwd(CHAT, "~").unwrap();
+    core.workspace.set_thread_cwd(THREAD, "~").unwrap();
     let mut row = QueuedMessage::new(id, "what is this", "laptop");
     row.attachments = vec![pending_ref(upload)];
     row.issued_at = now() - age_ms;
     core.doc_host
-        .open(CHAT)
+        .open(THREAD)
         .unwrap()
         .doc()
         .push_queued(&row)
@@ -1549,12 +1551,12 @@ async fn a_row_queued_weeks_ago_still_runs_while_its_file_is_stored() {
     let edge = FakeEdge::start().await;
     edge.store("up-weeks", PNG);
     let core = assemble(&tmp.path().join("machine"), HOST, Some(&edge));
-    create_chat(&core, HOST).await;
+    create_thread(&core, HOST).await;
     queue_row_sent(&core, "row-1", "up-weeks", 20 * DAY_MS);
     wait_for(|| replies(&core) == 1, "the row to run").await;
     assert!(
         core.doc_host
-            .open(CHAT)
+            .open(THREAD)
             .unwrap()
             .doc()
             .read_queue()
@@ -1569,7 +1571,7 @@ async fn a_row_whose_file_aged_out_fails_with_a_retry_that_sends_it() {
     let tmp = tempfile::tempdir().unwrap();
     let edge = FakeEdge::start().await;
     let machine = assemble(&tmp.path().join("machine"), HOST, Some(&edge));
-    create_chat(&machine, HOST).await;
+    create_thread(&machine, HOST).await;
     queue_row_sent(&machine, "row-1", "up-lost", 40 * DAY_MS);
     wait_for(
         || {
@@ -1580,7 +1582,7 @@ async fn a_row_whose_file_aged_out_fails_with_a_retry_that_sends_it() {
         "the row to fail",
     )
     .await;
-    let handle = machine.doc_host.open(CHAT).unwrap();
+    let handle = machine.doc_host.open(THREAD).unwrap();
     assert!(
         handle.doc().read_queue().unwrap().is_empty(),
         "out of the queue"
@@ -1608,7 +1610,7 @@ async fn a_row_whose_file_aged_out_fails_with_a_retry_that_sends_it() {
     let laptop = sender(&tmp.path().join("laptop"), Some(&edge), HOST, true).await;
     stage(&laptop, "up-lost").await;
     arrive(&laptop, &failed);
-    laptop.doc_host.retry_delivery(CHAT).unwrap();
+    laptop.doc_host.retry_delivery(THREAD).unwrap();
     wait_for(
         || edge.stored("up-lost").is_some(),
         "the file to go up again",

@@ -4,7 +4,7 @@ test("a streaming reply's links and inline code fade in and settle without an er
 		table.insert(parts, `The plan costs $5 and $10 a seat, or \\$3 with the discount; the bound is $O(n \\log n)$ for part {i}, and **the rest** follows from it. A [link](https://example.com/{i}) and \`inline code\` too.\n\n`)
 	end
 	local text = table.concat(parts)
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	app:frames(2)
 	app:command("go_s2")
@@ -13,7 +13,7 @@ test("a streaming reply's links and inline code fade in and settle without an er
 	app:frames(5)
 	for n = 24, #text + 23, 24 do
 		local now = string.sub(text, 1, math.min(n, #text))
-		app:set_state("chat.draft", { id = "live", text = now, part = "t", part_text = now })
+		app:set_state("thread.draft", { id = "live", text = now, part = "t", part_text = now })
 		app:frames(1)
 		expect(app:error()).to_be(nil)
 	end
@@ -31,7 +31,7 @@ test("streaming markdown with multi-byte UTF-8 and shifting syntax never splits 
 		"Start — **alpha** — *café* — “日本語” and **🚀em—dash** plus `code—日本語`",
 		"Start — **alpha** — *café* — “日本語” and **🚀em—dash** plus `code—日本語` and **x*y—z*w** end!\n\n```lua\nlocal s = \"日本語—🚀\"\n```",
 	}
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	app:frames(2)
 	app:command("go_s2")
@@ -39,7 +39,7 @@ test("streaming markdown with multi-byte UTF-8 and shifting syntax never splits 
 	app:command("start_block_reply")
 	app:frames(5)
 	for _, now in steps do
-		app:set_state("chat.draft", { id = "live", text = now, part = "t", part_text = now })
+		app:set_state("thread.draft", { id = "live", text = now, part = "t", part_text = now })
 		app:frames(1)
 		expect(app:error()).to_be(nil)
 	end
@@ -49,7 +49,7 @@ test("streaming markdown with multi-byte UTF-8 and shifting syntax never splits 
 		local next_pos = utf8.offset(final, 2, pos)
 		pos = if next_pos then next_pos else #final + 1
 		local slice = string.sub(final, 1, pos - 1)
-		app:set_state("chat.draft", { id = "live", text = slice, part = "t", part_text = slice })
+		app:set_state("thread.draft", { id = "live", text = slice, part = "t", part_text = slice })
 		app:frames(1)
 		expect(app:error()).to_be(nil)
 	end
@@ -72,7 +72,7 @@ test("fenced code with backslash before multi-byte UTF-8 keeps every character i
 		'const re = /\\日本語/g; const s = "\\café"',
 		"```",
 	}, "\n")
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	app:frames(2)
 	app:command("go_s2")
@@ -84,7 +84,7 @@ test("fenced code with backslash before multi-byte UTF-8 keeps every character i
 		local next_pos = utf8.offset(body, 2, pos)
 		pos = if next_pos then next_pos else #body + 1
 		local slice = string.sub(body, 1, pos - 1)
-		app:set_state("chat.draft", { id = "live", text = slice, part = "t", part_text = slice })
+		app:set_state("thread.draft", { id = "live", text = slice, part = "t", part_text = slice })
 		app:frames(1)
 		expect(app:error()).to_be(nil)
 	end

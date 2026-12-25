@@ -16,9 +16,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         self.window = window
         let push = PushNotifications.shared
         push.install(app: app)
-        push.openChat = { [weak self] chatId in
+        push.openThread = { [weak self] threadId in
             guard let router = self?.window?.rootViewController as? AppRouter else { return false }
-            router.openSession(chatId)
+            router.openSession(threadId)
             return true
         }
         app.onSignedIn = { [weak self] in
@@ -50,7 +50,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             showRoot(animated: false)
         }
         window.makeKeyAndVisible()
-        openChat(in: connectionOptions.urlContexts)
+        openThread(in: connectionOptions.urlContexts)
         if !args.contains("-lab") { shellShown() }
 
         #if DEBUG
@@ -68,8 +68,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         if let router = window.rootViewController as? AppRouter, let i = args.firstIndex(of: "-route"), i + 1 < args.count {
             let route = args[i + 1]
             DispatchQueue.main.async {
-                if route.hasPrefix("chat:") { router.openSession(String(route.dropFirst(5))) }
+                if route.hasPrefix("thread:") { router.openSession(String(route.dropFirst("thread:".count))) }
                 if route == "new" { router.presentNewSession(prompt: nil) }
+                if route == "threads" || route == "drawer" { router.showThreadsDrawer() }
+                if route == "new-space" { router.presentNewSpace() }
                 if route == "more" { router.showSettings() }
                 if route == "search" { router.showSearch() }
                 #if DEBUG
@@ -162,7 +164,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     /// `pacific://open/chat/{id}`: what a commit's link opens. The first shell to show opens it.
-    private func openChat(in contexts: Set<UIOpenURLContext>) {
+    private func openThread(in contexts: Set<UIOpenURLContext>) {
         for url in contexts.map(\.url) where url.scheme == "pacific" && url.host == "open" {
             let parts = url.pathComponents
             guard parts.count == 3, parts[1] == "chat" else { continue }
@@ -171,7 +173,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
-        openChat(in: URLContexts)
+        openThread(in: URLContexts)
         guard URLContexts.contains(where: { $0.url.scheme == "pacific" && $0.url.host == "voice" }),
               app.voice.live, let root = window?.rootViewController
         else { return }

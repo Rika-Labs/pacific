@@ -16,7 +16,7 @@ pub enum SubagentState {
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct SubagentRow {
     pub id: String,
-    pub chat_id: Option<String>,
+    pub thread_id: Option<String>,
     pub device_name: Option<String>,
     pub harness: Option<String>,
     pub asks: bool,
@@ -31,12 +31,12 @@ pub struct SubagentRow {
 
 impl From<zc::SubagentInfo> for SubagentRow {
     fn from(s: zc::SubagentInfo) -> Self {
-        let (chat_id, device_name, harness, asks) = match s.origin {
+        let (thread_id, device_name, harness, asks) = match s.origin {
             zc::SubagentOrigin::Native => (None, None, None, false),
-            zc::SubagentOrigin::Delegated { chat_id, device_name, harness, asks, .. } => (Some(chat_id), device_name, harness, asks),
+            zc::SubagentOrigin::Delegated { thread_id, device_name, harness, asks, .. } => (Some(thread_id), device_name, harness, asks),
         };
         Self {
-            chat_id,
+            thread_id,
             device_name,
             harness,
             asks,
@@ -69,13 +69,13 @@ impl SessionHandle {
 
 #[uniffi::export]
 impl CoreClient {
-    pub fn create_side_chat(&self, parent_id: String) -> CoreResult<String> {
-        Ok(self.client.create_side_chat(&parent_id)?)
+    pub fn create_side_thread(&self, parent_id: String) -> CoreResult<String> {
+        Ok(self.client.create_side_thread(&parent_id)?)
     }
 
-    pub async fn fork_side_chat(&self, source_id: String) -> CoreResult<String> {
+    pub async fn fork_side_thread(&self, source_id: String) -> CoreResult<String> {
         let client = self.client.clone();
-        zc::runtime::run(async move { client.fork_side_chat(&source_id).await })
+        zc::runtime::run(async move { client.fork_side_thread(&source_id).await })
             .await
             .map_err(Into::into)
     }
@@ -85,14 +85,14 @@ pub(crate) struct SubagentFollow(#[allow(dead_code)] pub(crate) zc::SubagentWatc
 
 pub(crate) fn follow_subagent(
     client: &CoreClient,
-    chat_id: &str,
+    thread_id: &str,
     doc_id: &str,
     frozen: bool,
     sink: Arc<dyn zc::SubagentSink>,
 ) -> Option<SubagentFollow> {
     client
         .client
-        .watch_subagent(chat_id, doc_id, frozen, sink)
+        .watch_subagent(thread_id, doc_id, frozen, sink)
         .ok()
         .map(SubagentFollow)
 }

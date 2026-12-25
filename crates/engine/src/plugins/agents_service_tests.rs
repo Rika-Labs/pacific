@@ -4,7 +4,7 @@ use std::time::Duration;
 use futures::StreamExt;
 use serde_json::json;
 
-use super::agents::tests::{Host, account, chat};
+use super::agents::tests::{Host, account, thread};
 use super::*;
 
 const ROTATE: &str = r#"
@@ -50,7 +50,7 @@ fn fixture() -> Fixture {
         accounts: vec![account("a1", true, 0.5), account("a2", false, 0.1)],
         warnings: vec![],
     };
-    *lock(&host.chats) = vec![chat("c1", "opus")];
+    *lock(&host.threads) = vec![thread("c1", "opus")];
     plugins.agents().set_host(host.clone());
     Fixture { _dir: dir, plugins, host }
 }
@@ -249,7 +249,7 @@ async fn agents_another_device_is_decided_by_this_devices_grants() {
 }
 
 #[tokio::test]
-async fn agents_the_account_rotate_example_switches_once_a_running_chat_finishes() {
+async fn agents_the_account_rotate_example_switches_once_a_running_thread_finishes() {
     let f = fixture();
     let dir = f.plugins.plugins_dir().join("account-rotate");
     std::fs::create_dir_all(&dir).unwrap();
@@ -283,7 +283,7 @@ async fn agents_the_account_rotate_example_switches_once_a_running_chat_finishes
     agents.observe_accounts(&snapshot(&f));
     until("its switch is waiting", || !agents.status("account-rotate")["actions"].is_null()).await;
     assert_eq!(agents.status("account-rotate")["actions"][0]["waiting"], true);
-    assert_eq!(f.host.activations.load(Ordering::SeqCst), 0, "never under a running chat");
+    assert_eq!(f.host.activations.load(Ordering::SeqCst), 0, "never under a running thread");
     *lock(&f.host.sessions) = vec![super::agents::tests::session(
         "c1",
         pacific_proto::SessionStatus::Idle,
@@ -297,7 +297,7 @@ async fn agents_the_account_rotate_example_switches_once_a_running_chat_finishes
 }
 
 #[tokio::test]
-async fn agents_the_account_pin_example_spreads_new_chats_across_saved_accounts() {
+async fn agents_the_account_pin_example_spreads_new_threads_across_saved_accounts() {
     let f = fixture();
     lock(&f.host.mechanisms).insert(pacific_proto::HarnessId::ClaudeCode, "env");
     let dir = f.plugins.plugins_dir().join("account-pin");
@@ -326,11 +326,11 @@ async fn agents_the_account_pin_example_spreads_new_chats_across_saved_accounts(
     let agents = f.plugins.agents().clone();
     agents.observe_accounts(&snapshot(&f));
     let mut chosen = Vec::new();
-    for chat in ["c1", "c2", "c3", "c4"] {
-        chosen.push(agents.preparing(pacific_proto::HarnessId::ClaudeCode, chat).await);
+    for thread in ["c1", "c2", "c3", "c4"] {
+        chosen.push(agents.preparing(pacific_proto::HarnessId::ClaudeCode, thread).await);
     }
     let chosen: Vec<Option<&str>> = chosen.iter().map(|c| c.as_deref()).collect();
-    assert_eq!(chosen, [Some("a1"), Some("a2"), Some("a1"), Some("a2")], "the fewest chats, in turn");
+    assert_eq!(chosen, [Some("a1"), Some("a2"), Some("a1"), Some("a2")], "the fewest threads, in turn");
     assert_eq!(lock(&f.host.pinned).len(), 4);
     assert_eq!(f.host.activations.load(Ordering::SeqCst), 0, "the active account is never switched");
     let state = call(&f.plugins, methods::PLUGIN_STATUS, json!({ "id": "account-pin" })).await;
@@ -366,7 +366,7 @@ const SENDER: &str = r#"
 local pacific = require("./pacific")("svc")
 
 pacific.serve("send", function(args)
-	return pacific.send_message({ chat = args.chat, text = args.text, mode = args.mode }):await()
+	return pacific.send_message({ thread = args.chat, text = args.text, mode = args.mode }):await()
 end)
 
 pacific.serve("start", function(args)
@@ -374,7 +374,7 @@ pacific.serve("start", function(args)
 end)
 
 pacific.serve("answer", function(args)
-	return pacific.answer({ chat = args.chat, answers = { q1 = "Yes" } }):await()
+	return pacific.answer({ thread = args.chat, answers = { q1 = "Yes" } }):await()
 end)
 "#;
 
@@ -406,12 +406,12 @@ async fn messages_a_service_sends_starts_and_answers_with_messages_send() {
     assert_eq!(sent["value"]["delivery"], "run");
     let started = ask(&f.plugins, "start", json!({ "prompt": "Fix the build" })).await;
     assert_eq!(started["ok"], true, "{started}");
-    let chat = started["value"]["chat"].as_str().unwrap().to_owned();
+    let thread = started["value"]["chat"].as_str().unwrap().to_owned();
     lock(&f.host.pending).insert("c1".into(), "r1".into());
     let answered = ask(&f.plugins, "answer", json!({ "chat": "c1" })).await;
     assert_eq!(answered["value"]["request"], "r1", "{answered}");
     let d = delivered(&f);
-    assert_eq!(d.iter().map(|x| (x.0.as_str(), x.1.as_str())).collect::<Vec<_>>(), [("c1", "hello"), (chat.as_str(), "Fix the build")]);
+    assert_eq!(d.iter().map(|x| (x.0.as_str(), x.1.as_str())).collect::<Vec<_>>(), [("c1", "hello"), (thread.as_str(), "Fix the build")]);
     let marks = lock(&f.host.sent_by).clone();
     assert!(marks.iter().all(|(_, _, by)| by["plugin"] == "svc" && by["name"] == "Svc"), "{marks:?}");
     let state = call(&f.plugins, methods::PLUGIN_STATUS, json!({ "id": "svc" })).await;

@@ -605,16 +605,16 @@ impl DocsStore {
         &self.path
     }
 
-    pub fn enqueue_chat_update(
+    pub fn enqueue_thread_update(
         &self,
         doc_id: &str,
         batch_id: &str,
         bytes: &[u8],
     ) -> Result<(), StoreError> {
-        store_blocking(|| self.enqueue_chat_update_blocking(doc_id, batch_id, bytes))
+        store_blocking(|| self.enqueue_thread_update_blocking(doc_id, batch_id, bytes))
     }
 
-    pub fn enqueue_chat_updates(
+    pub fn enqueue_thread_updates(
         &self,
         doc_id: &str,
         updates: &[(String, Vec<u8>)],
@@ -624,16 +624,16 @@ impl DocsStore {
                 .iter()
                 .map(|(batch_id, bytes)| (batch_id.as_str(), bytes.as_slice(), false))
                 .collect();
-            self.enqueue_chat_outbox_entries_blocking(doc_id, &entries)
+            self.enqueue_thread_outbox_entries_blocking(doc_id, &entries)
         })
     }
 
-    pub fn enqueue_chat_outbox_entries(
+    pub fn enqueue_thread_outbox_entries(
         &self,
         doc_id: &str,
         entries: &[(&str, &[u8], bool)],
     ) -> Result<(), StoreError> {
-        store_blocking(|| self.enqueue_chat_outbox_entries_blocking(doc_id, entries))
+        store_blocking(|| self.enqueue_thread_outbox_entries_blocking(doc_id, entries))
     }
 
     #[cfg(feature = "mock-server")]
@@ -692,7 +692,7 @@ impl DocsStore {
         )
     }
 
-    fn enqueue_chat_update_blocking(
+    fn enqueue_thread_update_blocking(
         &self,
         doc_id: &str,
         batch_id: &str,
@@ -718,11 +718,11 @@ impl DocsStore {
         Ok(())
     }
 
-    pub fn pending_chat_updates(&self, doc_id: &str) -> Result<Vec<(String, Vec<u8>)>, StoreError> {
-        store_blocking(|| self.pending_chat_updates_blocking(doc_id))
+    pub fn pending_thread_updates(&self, doc_id: &str) -> Result<Vec<(String, Vec<u8>)>, StoreError> {
+        store_blocking(|| self.pending_thread_updates_blocking(doc_id))
     }
 
-    pub fn pending_non_rejected_chat_updates(
+    pub fn pending_non_rejected_thread_updates(
         &self,
         doc_id: &str,
     ) -> Result<Vec<(String, Vec<u8>)>, StoreError> {
@@ -737,7 +737,7 @@ impl DocsStore {
         })
     }
 
-    pub fn pending_uploadable_chat_updates(
+    pub fn pending_uploadable_thread_updates(
         &self,
         doc_id: &str,
     ) -> Result<Vec<(String, Vec<u8>)>, StoreError> {
@@ -758,7 +758,7 @@ impl DocsStore {
         })
     }
 
-    pub fn has_rejected_chat_updates(&self, doc_id: &str) -> Result<bool, StoreError> {
+    pub fn has_rejected_thread_updates(&self, doc_id: &str) -> Result<bool, StoreError> {
         store_blocking(|| {
             Ok(self.conn().query_row(
                 "SELECT EXISTS(SELECT 1 FROM chat_outbox WHERE doc_id=?1 AND needs_checkpoint=1)",
@@ -768,7 +768,7 @@ impl DocsStore {
         })
     }
 
-    pub fn has_pending_chat_updates(&self, doc_id: &str) -> Result<bool, StoreError> {
+    pub fn has_pending_thread_updates(&self, doc_id: &str) -> Result<bool, StoreError> {
         store_blocking(|| {
             Ok(self.conn().query_row(
                 "SELECT EXISTS(SELECT 1 FROM chat_outbox WHERE doc_id=?1)",
@@ -778,7 +778,7 @@ impl DocsStore {
         })
     }
 
-    fn pending_chat_updates_blocking(
+    fn pending_thread_updates_blocking(
         &self,
         doc_id: &str,
     ) -> Result<Vec<(String, Vec<u8>)>, StoreError> {
@@ -790,7 +790,7 @@ impl DocsStore {
             .collect::<Result<_, _>>()?)
     }
 
-    fn enqueue_chat_outbox_entries_blocking(
+    fn enqueue_thread_outbox_entries_blocking(
         &self,
         doc_id: &str,
         entries: &[(&str, &[u8], bool)],
@@ -800,9 +800,9 @@ impl DocsStore {
         }
         if let [(batch_id, bytes, needs_checkpoint)] = entries {
             return if *needs_checkpoint {
-                self.enqueue_rejected_chat_update_blocking(doc_id, batch_id, bytes)
+                self.enqueue_rejected_thread_update_blocking(doc_id, batch_id, bytes)
             } else {
-                self.enqueue_chat_update_blocking(doc_id, batch_id, bytes)
+                self.enqueue_thread_update_blocking(doc_id, batch_id, bytes)
             };
         }
         let _waiter = OutboxWaiterGuard::enter(&self.outbox_gate);
@@ -831,16 +831,16 @@ impl DocsStore {
         Ok(())
     }
 
-    pub fn enqueue_rejected_chat_update(
+    pub fn enqueue_rejected_thread_update(
         &self,
         doc_id: &str,
         batch_id: &str,
         bytes: &[u8],
     ) -> Result<(), StoreError> {
-        store_blocking(|| self.enqueue_rejected_chat_update_blocking(doc_id, batch_id, bytes))
+        store_blocking(|| self.enqueue_rejected_thread_update_blocking(doc_id, batch_id, bytes))
     }
 
-    fn enqueue_rejected_chat_update_blocking(
+    fn enqueue_rejected_thread_update_blocking(
         &self,
         doc_id: &str,
         batch_id: &str,
@@ -866,7 +866,7 @@ impl DocsStore {
         Ok(())
     }
 
-    pub fn initialize_chat_outbox_rejected(
+    pub fn initialize_thread_outbox_rejected(
         &self,
         doc_id: &str,
         bytes: &[u8],
@@ -895,11 +895,11 @@ impl DocsStore {
         })
     }
 
-    pub fn reject_chat_update(&self, doc_id: &str, batch_id: &str) -> Result<(), StoreError> {
-        store_blocking(|| self.reject_chat_update_blocking(doc_id, batch_id))
+    pub fn reject_thread_update(&self, doc_id: &str, batch_id: &str) -> Result<(), StoreError> {
+        store_blocking(|| self.reject_thread_update_blocking(doc_id, batch_id))
     }
 
-    fn reject_chat_update_blocking(&self, doc_id: &str, batch_id: &str) -> Result<(), StoreError> {
+    fn reject_thread_update_blocking(&self, doc_id: &str, batch_id: &str) -> Result<(), StoreError> {
         let _waiter = OutboxWaiterGuard::enter(&self.outbox_gate);
         self.retry_conn(|conn| {
             conn.execute(
@@ -910,14 +910,14 @@ impl DocsStore {
         Ok(())
     }
 
-    pub fn rejected_chat_updates(
+    pub fn rejected_thread_updates(
         &self,
         doc_id: &str,
     ) -> Result<Vec<(String, Vec<u8>)>, StoreError> {
-        store_blocking(|| self.rejected_chat_updates_blocking(doc_id))
+        store_blocking(|| self.rejected_thread_updates_blocking(doc_id))
     }
 
-    fn rejected_chat_updates_blocking(
+    fn rejected_thread_updates_blocking(
         &self,
         doc_id: &str,
     ) -> Result<Vec<(String, Vec<u8>)>, StoreError> {
@@ -928,7 +928,7 @@ impl DocsStore {
             .collect::<Result<_, _>>()?)
     }
 
-    pub fn journal_chat_inbox(&self, doc_id: &str, bytes: &[u8]) -> Result<i64, StoreError> {
+    pub fn journal_thread_inbox(&self, doc_id: &str, bytes: &[u8]) -> Result<i64, StoreError> {
         store_blocking(|| {
             let _waiter = OutboxWaiterGuard::enter(&self.outbox_gate);
             self.retry_conn(|conn| {
@@ -941,7 +941,7 @@ impl DocsStore {
         })
     }
 
-    pub fn pending_chat_inbox(&self, doc_id: &str) -> Result<(Vec<Vec<u8>>, i64), StoreError> {
+    pub fn pending_thread_inbox(&self, doc_id: &str) -> Result<(Vec<Vec<u8>>, i64), StoreError> {
         store_blocking(|| {
             let conn = self.conn();
             let mut stmt =
@@ -960,7 +960,7 @@ impl DocsStore {
         })
     }
 
-    pub fn retire_chat_inbox(&self, doc_id: &str, through: i64) -> Result<(), StoreError> {
+    pub fn retire_thread_inbox(&self, doc_id: &str, through: i64) -> Result<(), StoreError> {
         store_blocking(|| {
             let _waiter = OutboxWaiterGuard::enter(&self.outbox_gate);
             self.retry_conn(|conn| {
@@ -973,11 +973,11 @@ impl DocsStore {
         })
     }
 
-    pub fn acknowledge_chat_update(&self, doc_id: &str, batch_id: &str) -> Result<(), StoreError> {
-        store_blocking(|| self.acknowledge_chat_update_blocking(doc_id, batch_id))
+    pub fn acknowledge_thread_update(&self, doc_id: &str, batch_id: &str) -> Result<(), StoreError> {
+        store_blocking(|| self.acknowledge_thread_update_blocking(doc_id, batch_id))
     }
 
-    pub fn retire_non_rejected_chat_updates(
+    pub fn retire_non_rejected_thread_updates(
         &self,
         doc_id: &str,
         batch_ids: &[String],
@@ -1003,15 +1003,15 @@ impl DocsStore {
         })
     }
 
-    pub fn acknowledge_chat_updates(
+    pub fn acknowledge_thread_updates(
         &self,
         doc_id: &str,
         batch_ids: &[String],
     ) -> Result<(), StoreError> {
-        self.retire_non_rejected_chat_updates(doc_id, batch_ids)
+        self.retire_non_rejected_thread_updates(doc_id, batch_ids)
     }
 
-    fn acknowledge_chat_update_blocking(
+    fn acknowledge_thread_update_blocking(
         &self,
         doc_id: &str,
         batch_id: &str,
@@ -1026,11 +1026,11 @@ impl DocsStore {
         Ok(())
     }
 
-    pub fn chat_outbox_initialized(&self, doc_id: &str) -> Result<bool, StoreError> {
-        store_blocking(|| self.chat_outbox_initialized_blocking(doc_id))
+    pub fn thread_outbox_initialized(&self, doc_id: &str) -> Result<bool, StoreError> {
+        store_blocking(|| self.thread_outbox_initialized_blocking(doc_id))
     }
 
-    fn chat_outbox_initialized_blocking(&self, doc_id: &str) -> Result<bool, StoreError> {
+    fn thread_outbox_initialized_blocking(&self, doc_id: &str) -> Result<bool, StoreError> {
         Ok(self
             .conn()
             .query_row(
@@ -1042,15 +1042,15 @@ impl DocsStore {
             .is_some())
     }
 
-    pub fn initialize_chat_outbox(
+    pub fn initialize_thread_outbox(
         &self,
         doc_id: &str,
         updates: &[Vec<u8>],
     ) -> Result<(), StoreError> {
-        store_blocking(|| self.initialize_chat_outbox_blocking(doc_id, updates))
+        store_blocking(|| self.initialize_thread_outbox_blocking(doc_id, updates))
     }
 
-    fn initialize_chat_outbox_blocking(
+    fn initialize_thread_outbox_blocking(
         &self,
         doc_id: &str,
         updates: &[Vec<u8>],
@@ -1747,7 +1747,7 @@ impl DocsStore {
     pub fn next_sidecar_rev(
         &self,
         blob_key: &str,
-        chat_id: &str,
+        thread_id: &str,
         part_id: &str,
         content_type: &str,
         durable_body: Option<&[u8]>,
@@ -1774,7 +1774,7 @@ impl DocsStore {
                             ELSE sidecar_blobs.pending_body
                         END
                      RETURNING rev",
-                    params![blob_key, chat_id, part_id, content_type, durable_body],
+                    params![blob_key, thread_id, part_id, content_type, durable_body],
                     |row| row.get(0),
                 )
             })?;
@@ -1815,7 +1815,7 @@ impl DocsStore {
                 .query_map([], |row| {
                     Ok(PendingSidecarCorrection {
                         blob_key: row.get(0)?,
-                        chat_id: row.get(1)?,
+                        thread_id: row.get(1)?,
                         part_id: row.get(2)?,
                         content_type: row.get(3)?,
                         rev: row.get::<_, i64>(4)? as u64,
@@ -1839,7 +1839,7 @@ impl DocsStore {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingSidecarCorrection {
     pub blob_key: String,
-    pub chat_id: String,
+    pub thread_id: String,
     pub part_id: String,
     pub content_type: String,
     pub rev: u64,
@@ -2259,7 +2259,7 @@ mod tests {
             .unwrap();
         assert_eq!(loaded_text(&store), ("base one".into(), 11));
         assert_eq!(store.snapshot_cursor("chat").unwrap(), 11);
-        assert_eq!(store.pending_chat_inbox("chat#parked").unwrap().0, vec![deltas[2].clone()]);
+        assert_eq!(store.pending_thread_inbox("chat#parked").unwrap().0, vec![deltas[2].clone()]);
         assert_eq!(store.snapshot_delta_stats("chat").unwrap().0, 1);
         let plain = loro::LoroDoc::new();
         plain.import(&store.load_snapshot("chat").unwrap().unwrap()).unwrap();
@@ -2324,7 +2324,7 @@ mod tests {
             assert!(text == "base" || text == "base old", "shape {shape}: {text}");
             let reloaded = loro::LoroDoc::new();
             reloaded.import(&bytes).unwrap();
-            for parked in store.pending_chat_inbox("chat#parked").unwrap().0 {
+            for parked in store.pending_thread_inbox("chat#parked").unwrap().0 {
                 reloaded.import(&parked).unwrap();
             }
             let vv = reloaded.oplog_vv();
@@ -2384,7 +2384,7 @@ mod tests {
         let loaded = loro::LoroDoc::new();
         loaded.import(&bytes).unwrap();
         assert_eq!(loaded.get_text("t").to_string(), "base one");
-        assert_eq!(store.pending_chat_inbox("chat#parked").unwrap().0, vec![q]);
+        assert_eq!(store.pending_thread_inbox("chat#parked").unwrap().0, vec![q]);
     }
 
     #[test]
@@ -2395,12 +2395,12 @@ mod tests {
         assert!(store.append_snapshot_delta("chat", base, &deltas[0], 11).unwrap());
         assert!(store.append_snapshot_delta("chat", base, &deltas[2], 13).unwrap());
         assert_eq!(loaded_text(&store), ("base one".into(), 11));
-        assert_eq!(store.pending_chat_inbox("chat#parked").unwrap().0, vec![deltas[2].clone()]);
+        assert_eq!(store.pending_thread_inbox("chat#parked").unwrap().0, vec![deltas[2].clone()]);
         let (bytes, _, _) = store.load_snapshot_with_cursor("chat").unwrap().unwrap();
         store.save_base_snapshot("chat", &bytes, 11, 2).unwrap();
         assert_eq!(store.snapshot_delta_stats("chat").unwrap(), (0, 0));
         assert_eq!(
-            store.pending_chat_inbox("chat#parked").unwrap().0,
+            store.pending_thread_inbox("chat#parked").unwrap().0,
             vec![deltas[2].clone()],
             "the whole save took the parked rows"
         );
@@ -2507,20 +2507,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = DocsStore::open(dir.path()).unwrap();
 
-        assert_eq!(store.load_snapshot("chat-1").unwrap(), None);
-        store.save_snapshot("chat-1", b"v1").unwrap();
+        assert_eq!(store.load_snapshot("thread-1").unwrap(), None);
+        store.save_snapshot("thread-1", b"v1").unwrap();
         assert_eq!(
-            store.load_snapshot("chat-1").unwrap().as_deref(),
+            store.load_snapshot("thread-1").unwrap().as_deref(),
             Some(&b"v1"[..])
         );
-        store.save_snapshot("chat-1", b"v2-longer-bytes").unwrap();
+        store.save_snapshot("thread-1", b"v2-longer-bytes").unwrap();
         assert_eq!(
-            store.load_snapshot("chat-1").unwrap().as_deref(),
+            store.load_snapshot("thread-1").unwrap().as_deref(),
             Some(&b"v2-longer-bytes"[..])
         );
-        store.save_snapshot("chat-2", b"other").unwrap();
+        store.save_snapshot("thread-2", b"other").unwrap();
         assert_eq!(
-            store.load_snapshot("chat-1").unwrap().as_deref(),
+            store.load_snapshot("thread-1").unwrap().as_deref(),
             Some(&b"v2-longer-bytes"[..])
         );
     }
@@ -2530,24 +2530,24 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = DocsStore::open(dir.path()).unwrap();
 
-        store.save_snapshot("chat-1", b"v1").unwrap();
+        store.save_snapshot("thread-1", b"v1").unwrap();
         assert_eq!(
-            store.load_snapshot_with_cursor("chat-1").unwrap(),
+            store.load_snapshot_with_cursor("thread-1").unwrap(),
             Some((b"v1".to_vec(), 0, 0))
         );
         store
-            .save_snapshot_with_cursor("chat-1", b"v2", 41, 2)
+            .save_snapshot_with_cursor("thread-1", b"v2", 41, 2)
             .unwrap();
         assert_eq!(
-            store.load_snapshot_with_cursor("chat-1").unwrap(),
+            store.load_snapshot_with_cursor("thread-1").unwrap(),
             Some((b"v2".to_vec(), 41, 2))
         );
         assert_eq!(
-            store.load_snapshot("chat-1").unwrap().as_deref(),
+            store.load_snapshot("thread-1").unwrap().as_deref(),
             Some(&b"v2"[..])
         );
-        store.save_snapshot("chat-1", b"v3").unwrap();
-        let (bytes, cursor, epoch) = store.load_snapshot_with_cursor("chat-1").unwrap().unwrap();
+        store.save_snapshot("thread-1", b"v3").unwrap();
+        let (bytes, cursor, epoch) = store.load_snapshot_with_cursor("thread-1").unwrap().unwrap();
         assert_eq!((bytes.as_slice(), cursor, epoch), (&b"v3"[..], 41, 2));
     }
 
@@ -2570,12 +2570,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         {
             let store = DocsStore::open(dir.path()).unwrap();
-            store.save_snapshot("chat-1", b"persisted").unwrap();
+            store.save_snapshot("thread-1", b"persisted").unwrap();
             store.mark_processed("cmd-1").unwrap();
         }
         let store = DocsStore::open(dir.path()).unwrap();
         assert_eq!(
-            store.load_snapshot("chat-1").unwrap().as_deref(),
+            store.load_snapshot("thread-1").unwrap().as_deref(),
             Some(&b"persisted"[..])
         );
         assert!(store.is_processed("cmd-1").unwrap());
@@ -2596,21 +2596,21 @@ mod publication_tests {
                 .save_snapshot_with_cursor("chat", b"snapshot", 40229, 2)
                 .unwrap();
             store
-                .initialize_chat_outbox("chat", &[b"legacy-tail".to_vec()])
+                .initialize_thread_outbox("chat", &[b"legacy-tail".to_vec()])
                 .unwrap();
-            original = store.pending_chat_updates("chat").unwrap();
+            original = store.pending_thread_updates("chat").unwrap();
             store
-                .enqueue_chat_update("chat", "stable-id", b"new-turn")
+                .enqueue_thread_update("chat", "stable-id", b"new-turn")
                 .unwrap();
             store
-                .enqueue_chat_update("chat", "stable-id", b"new-turn")
+                .enqueue_thread_update("chat", "stable-id", b"new-turn")
                 .unwrap();
         }
         let store = DocsStore::open(dir.path()).unwrap();
         store
-            .initialize_chat_outbox("chat", &[b"must-not-reseed".to_vec()])
+            .initialize_thread_outbox("chat", &[b"must-not-reseed".to_vec()])
             .unwrap();
-        let pending = store.pending_chat_updates("chat").unwrap();
+        let pending = store.pending_thread_updates("chat").unwrap();
         assert_eq!(pending.len(), 2);
         assert_eq!(pending[0], original[0]);
         assert_eq!(pending[1], ("stable-id".into(), b"new-turn".to_vec()));
@@ -2619,14 +2619,14 @@ mod publication_tests {
             (b"snapshot".to_vec(), 40229, 2)
         );
         store
-            .acknowledge_chat_update("other-chat", "stable-id")
+            .acknowledge_thread_update("other-thread", "stable-id")
             .unwrap();
-        assert_eq!(store.pending_chat_updates("chat").unwrap().len(), 2);
-        store.acknowledge_chat_update("chat", "stable-id").unwrap();
-        assert_eq!(store.pending_chat_updates("chat").unwrap(), original);
+        assert_eq!(store.pending_thread_updates("chat").unwrap().len(), 2);
+        store.acknowledge_thread_update("chat", "stable-id").unwrap();
+        assert_eq!(store.pending_thread_updates("chat").unwrap(), original);
         store.delete_snapshot("chat").unwrap();
-        assert!(store.pending_chat_updates("chat").unwrap().is_empty());
-        assert!(!store.chat_outbox_initialized("chat").unwrap());
+        assert!(store.pending_thread_updates("chat").unwrap().is_empty());
+        assert!(!store.thread_outbox_initialized("chat").unwrap());
     }
 }
 
@@ -2649,7 +2649,7 @@ mod publication_failure_tests {
             })
             .collect();
         store.save_snapshot_with_cursor("whale", &blob, 1, 2).unwrap();
-        store.initialize_chat_outbox("busy", &[]).unwrap();
+        store.initialize_thread_outbox("busy", &[]).unwrap();
         let saving = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
         let saver = {
             let (store, saving) = (saver_store, saving.clone());
@@ -2668,7 +2668,7 @@ mod publication_failure_tests {
             batch += 1;
             let started = Instant::now();
             store
-                .enqueue_chat_update("busy", &format!("batch-{batch}"), b"a streamed token")
+                .enqueue_thread_update("busy", &format!("batch-{batch}"), b"a streamed token")
                 .unwrap();
             latencies.push(started.elapsed().as_secs_f64() * 1000.0);
             std::thread::sleep(Duration::from_millis(5));
@@ -2704,23 +2704,23 @@ mod publication_failure_tests {
         let base = store
             .save_base_snapshot("chat", &doc.export(loro::ExportMode::Snapshot).unwrap(), 42, 2)
             .unwrap();
-        store.initialize_chat_outbox("chat", &[]).unwrap();
+        store.initialize_thread_outbox("chat", &[]).unwrap();
         store.conn().execute_batch("CREATE TRIGGER fail_publication BEFORE INSERT ON chat_outbox BEGIN SELECT RAISE(FAIL, 'injected disk failure'); END;").unwrap();
-        assert!(store.enqueue_chat_update("chat", "batch", b"op").is_err());
+        assert!(store.enqueue_thread_update("chat", "batch", b"op").is_err());
         doc.get_text("t").insert(4, " + op").unwrap();
         doc.commit();
         let update = doc.export(loro::ExportMode::updates(&vv)).unwrap();
 
         store.conn().execute_batch("CREATE TRIGGER fail_delta BEFORE INSERT ON snapshot_deltas BEGIN SELECT RAISE(FAIL, 'injected disk failure'); END;").unwrap();
         assert!(store.append_snapshot_delta("chat", base, &update, 43).is_err());
-        assert!(store.chat_outbox_initialized("chat").unwrap());
+        assert!(store.thread_outbox_initialized("chat").unwrap());
         assert_eq!(store.snapshot_cursor("chat").unwrap(), 42);
 
         store.conn().execute_batch("DROP TRIGGER fail_delta;").unwrap();
         assert!(store.append_snapshot_delta("chat", base, &update, 43).unwrap());
         drop(store);
         let reopened = DocsStore::open(dir.path()).unwrap();
-        assert!(!reopened.chat_outbox_initialized("chat").unwrap());
+        assert!(!reopened.thread_outbox_initialized("chat").unwrap());
         let (bytes, cursor, _) = reopened.load_snapshot_with_cursor("chat").unwrap().unwrap();
         let loaded = loro::LoroDoc::new();
         loaded.import(&bytes).unwrap();
@@ -2734,11 +2734,11 @@ mod publication_failure_tests {
             store
                 .save_snapshot_with_cursor("chat", b"before", 42, 2)
                 .unwrap();
-            store.initialize_chat_outbox("chat", &[]).unwrap();
+            store.initialize_thread_outbox("chat", &[]).unwrap();
             store.conn().execute_batch("CREATE TRIGGER fail_publication BEFORE INSERT ON chat_outbox BEGIN SELECT RAISE(FAIL, 'injected disk failure'); END;").unwrap();
             assert!(
                 store
-                    .enqueue_chat_update("chat", "batch", b"cleanup")
+                    .enqueue_thread_update("chat", "batch", b"cleanup")
                     .is_err()
             );
             if cursor_save {
@@ -2750,7 +2750,7 @@ mod publication_failure_tests {
             }
             drop(store);
             let reopened = DocsStore::open(dir.path()).unwrap();
-            assert!(!reopened.chat_outbox_initialized("chat").unwrap());
+            assert!(!reopened.thread_outbox_initialized("chat").unwrap());
             assert_eq!(
                 reopened.load_snapshot_with_cursor("chat").unwrap().unwrap(),
                 (b"after".to_vec(), if cursor_save { 43 } else { 42 }, 2)
@@ -2759,10 +2759,10 @@ mod publication_failure_tests {
     }
 
     #[test]
-    fn enqueue_chat_update_retries_through_busy_lock_beyond_single_timeout() {
+    fn enqueue_thread_update_retries_through_busy_lock_beyond_single_timeout() {
         let dir = tempfile::tempdir().unwrap();
         let store = std::sync::Arc::new(DocsStore::open(dir.path()).unwrap());
-        store.initialize_chat_outbox("chat", &[]).unwrap();
+        store.initialize_thread_outbox("chat", &[]).unwrap();
         store
             .conn()
             .busy_timeout(Duration::from_millis(50))
@@ -2771,7 +2771,7 @@ mod publication_failure_tests {
         other.execute_batch("BEGIN IMMEDIATE; INSERT INTO chat_outbox(doc_id,batch_id,bytes) VALUES ('other','lock-holder',X'01');").unwrap();
         let writer = {
             let store = store.clone();
-            std::thread::spawn(move || store.enqueue_chat_update("chat", "retried-batch", b"payload"))
+            std::thread::spawn(move || store.enqueue_thread_update("chat", "retried-batch", b"payload"))
         };
         std::thread::sleep(Duration::from_millis(250));
         other.execute_batch("COMMIT;").unwrap();
@@ -2779,7 +2779,7 @@ mod publication_failure_tests {
             .join()
             .unwrap()
             .expect("outbox write must retry across busy lock contention");
-        let pending = store.pending_chat_updates("chat").unwrap();
+        let pending = store.pending_thread_updates("chat").unwrap();
         assert_eq!(pending, vec![("retried-batch".into(), b"payload".to_vec())]);
     }
 }
@@ -3203,30 +3203,30 @@ mod maintenance_tests {
         let dir = tempfile::tempdir().unwrap();
         let store = DocsStore::open(dir.path()).unwrap();
         store
-            .enqueue_chat_update("chat", "ordinary-1", b"small")
+            .enqueue_thread_update("chat", "ordinary-1", b"small")
             .unwrap();
         store
-            .enqueue_rejected_chat_update("chat", "checkpoint-1", b"oversized")
+            .enqueue_rejected_thread_update("chat", "checkpoint-1", b"oversized")
             .unwrap();
 
-        let ordinary = store.pending_non_rejected_chat_updates("chat").unwrap();
+        let ordinary = store.pending_non_rejected_thread_updates("chat").unwrap();
         assert_eq!(ordinary, vec![("ordinary-1".to_string(), b"small".to_vec())]);
 
         store
-            .acknowledge_chat_updates(
+            .acknowledge_thread_updates(
                 "chat",
                 &["ordinary-1".to_string(), "checkpoint-1".to_string()],
             )
             .unwrap();
 
-        assert!(store.pending_non_rejected_chat_updates("chat").unwrap().is_empty());
+        assert!(store.pending_non_rejected_thread_updates("chat").unwrap().is_empty());
         assert_eq!(
-            store.rejected_chat_updates("chat").unwrap(),
+            store.rejected_thread_updates("chat").unwrap(),
             vec![("checkpoint-1".to_string(), b"oversized".to_vec())]
         );
 
-        store.acknowledge_chat_update("chat", "checkpoint-1").unwrap();
-        assert!(store.rejected_chat_updates("chat").unwrap().is_empty());
+        store.acknowledge_thread_update("chat", "checkpoint-1").unwrap();
+        assert!(store.rejected_thread_updates("chat").unwrap().is_empty());
     }
 
     #[test]
@@ -3364,7 +3364,7 @@ mod maintenance_tests {
     }
 
     #[test]
-    fn enqueue_chat_updates_is_atomic_across_multi_chunk_batches() {
+    fn enqueue_thread_updates_is_atomic_across_multi_chunk_batches() {
         let dir = tempfile::tempdir().unwrap();
         let store = DocsStore::open(dir.path()).unwrap();
         let db = Connection::open(dir.path().join("docs.sqlite3")).unwrap();
@@ -3378,58 +3378,58 @@ mod maintenance_tests {
             ("chunk-1".to_string(), b"first".to_vec()),
             ("chunk-2".to_string(), b"second".to_vec()),
         ];
-        assert!(store.enqueue_chat_updates("atomic-chat", &batch).is_err());
+        assert!(store.enqueue_thread_updates("atomic-thread", &batch).is_err());
         assert!(
-            store.pending_chat_updates("atomic-chat").unwrap().is_empty(),
+            store.pending_thread_updates("atomic-thread").unwrap().is_empty(),
             "failed multi-chunk write must roll back earlier chunks"
         );
 
         db.execute_batch("DROP TRIGGER fail_second_chunk;").unwrap();
-        store.enqueue_chat_updates("atomic-chat", &batch).unwrap();
-        assert_eq!(store.pending_chat_updates("atomic-chat").unwrap(), batch);
+        store.enqueue_thread_updates("atomic-thread", &batch).unwrap();
+        assert_eq!(store.pending_thread_updates("atomic-thread").unwrap(), batch);
     }
 
     #[test]
-    fn pending_uploadable_chat_updates_holds_rows_after_earliest_checkpoint_obligation() {
+    fn pending_uploadable_thread_updates_holds_rows_after_earliest_checkpoint_obligation() {
         let dir = tempfile::tempdir().unwrap();
         let store = DocsStore::open(dir.path()).unwrap();
 
         store
-            .enqueue_chat_update("barrier", "before-1", b"b1")
+            .enqueue_thread_update("barrier", "before-1", b"b1")
             .unwrap();
         store
-            .enqueue_rejected_chat_update("barrier", "big-1", b"o1")
+            .enqueue_rejected_thread_update("barrier", "big-1", b"o1")
             .unwrap();
         store
-            .enqueue_chat_update("barrier", "after-1", b"a1")
+            .enqueue_thread_update("barrier", "after-1", b"a1")
             .unwrap();
         store
-            .enqueue_rejected_chat_update("barrier", "big-2", b"o2")
+            .enqueue_rejected_thread_update("barrier", "big-2", b"o2")
             .unwrap();
         store
-            .enqueue_chat_update("barrier", "after-2", b"a2")
+            .enqueue_thread_update("barrier", "after-2", b"a2")
             .unwrap();
 
-        assert!(store.has_rejected_chat_updates("barrier").unwrap());
+        assert!(store.has_rejected_thread_updates("barrier").unwrap());
         assert_eq!(
-            store.pending_uploadable_chat_updates("barrier").unwrap(),
+            store.pending_uploadable_thread_updates("barrier").unwrap(),
             vec![("before-1".to_string(), b"b1".to_vec())]
         );
 
-        store.acknowledge_chat_update("barrier", "big-1").unwrap();
-        assert!(store.has_rejected_chat_updates("barrier").unwrap());
+        store.acknowledge_thread_update("barrier", "big-1").unwrap();
+        assert!(store.has_rejected_thread_updates("barrier").unwrap());
         assert_eq!(
-            store.pending_uploadable_chat_updates("barrier").unwrap(),
+            store.pending_uploadable_thread_updates("barrier").unwrap(),
             vec![
                 ("before-1".to_string(), b"b1".to_vec()),
                 ("after-1".to_string(), b"a1".to_vec()),
             ]
         );
 
-        store.acknowledge_chat_update("barrier", "big-2").unwrap();
-        assert!(!store.has_rejected_chat_updates("barrier").unwrap());
+        store.acknowledge_thread_update("barrier", "big-2").unwrap();
+        assert!(!store.has_rejected_thread_updates("barrier").unwrap());
         assert_eq!(
-            store.pending_uploadable_chat_updates("barrier").unwrap(),
+            store.pending_uploadable_thread_updates("barrier").unwrap(),
             vec![
                 ("before-1".to_string(), b"b1".to_vec()),
                 ("after-1".to_string(), b"a1".to_vec()),
@@ -3474,7 +3474,7 @@ mod maintenance_tests {
             for i in 0..20 {
                 let batch = vec![(format!("b-{legacy}-{i}"), vec![1u8; 256])];
                 store
-                    .enqueue_chat_updates("active-chat", &batch)
+                    .enqueue_thread_updates("active-thread", &batch)
                     .expect("outbox write must not fail with database is locked during reclaim");
                 std::thread::sleep(Duration::from_millis(2));
             }
@@ -3485,7 +3485,7 @@ mod maintenance_tests {
                 elapsed < Duration::from_secs(5),
                 "legacy={legacy}: outbox writes waited too long during reclaim ({elapsed:?})"
             );
-            assert_eq!(store.pending_chat_updates("active-chat").unwrap().len(), 20);
+            assert_eq!(store.pending_thread_updates("active-thread").unwrap().len(), 20);
 
             store.reclaim_free_space();
             assert_eq!(pragma(&store.conn(), "freelist_count"), 0);
@@ -3520,7 +3520,7 @@ mod maintenance_tests {
         for i in 0..10 {
             let batch = vec![(format!("queued-{i}"), b"msg".to_vec())];
             store
-                .enqueue_chat_updates("chat-snap-contention", &batch)
+                .enqueue_thread_updates("thread-snap-contention", &batch)
                 .expect("outbox write must succeed under concurrent snapshot saves");
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -3531,7 +3531,7 @@ mod maintenance_tests {
         assert!(started.elapsed() < Duration::from_secs(10));
         assert_eq!(
             store
-                .pending_chat_updates("chat-snap-contention")
+                .pending_thread_updates("thread-snap-contention")
                 .unwrap()
                 .len(),
             10
@@ -3547,7 +3547,7 @@ mod maintenance_tests {
         fragmented_store(dir.path());
         let store = Arc::new(DocsStore::open(dir.path()).unwrap());
         store
-            .enqueue_chat_update("sleep-chat", "b-before", b"hello")
+            .enqueue_thread_update("sleep-thread", "b-before", b"hello")
             .unwrap();
 
         let (reclaim_entered_tx, reclaim_entered_rx) = std::sync::mpsc::channel();

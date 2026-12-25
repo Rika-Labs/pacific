@@ -17,7 +17,7 @@ function M.target_of(project: unknown, session: unknown): Target?
 	end
 	if type(s) == "table" and s.id then
 		return {
-			chat = s.id,
+			thread = s.id,
 			device = s.device or (if type(p) == "table" then p.device else nil),
 			root = s.cwd or (if type(p) == "table" then p.path else nil),
 		}

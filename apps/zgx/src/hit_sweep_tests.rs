@@ -35,7 +35,7 @@ fn interactive(role: &Role) -> bool {
     )
 }
 
-const EDGES: &[&str] = &["\"Resize sidebar\"", "\"Resize files\""];
+const EDGES: &[&str] = &["\"Resize sidebar\"", "\"Resize sides\""];
 
 #[derive(Debug)]
 struct Covered {
@@ -139,7 +139,7 @@ fn states(w: f32, h: f32) -> Vec<(String, usize, Vec<Covered>)> {
         let (n, covered) = sweep(app, w, h);
         out.push((format!("{state} at {w}×{h}"), n, covered));
     };
-    take(&mut app, "a new chat");
+    take(&mut app, "a new thread");
     if app.find("#shell-sidebar >> role:button \"Fix the build\"").is_some() {
         app.click("#shell-sidebar >> role:button \"Fix the build\"");
     } else {
@@ -148,8 +148,8 @@ fn states(w: f32, h: f32) -> Vec<(String, usize, Vec<Covered>)> {
     assert!(app.wait_until(|app| app.find("#transcript").is_some()), "the session didn't open at {w}×{h}");
     app.frames(20);
     take(&mut app, "a session, its panel closed");
-    assert!(app.find("#titlebar >> role:button \"Panel\"").is_some(), "no Panel toggle in the session at {w}×{h}");
-    app.click("#titlebar >> role:button \"Panel\"");
+    assert!(app.find("#titlebar-split").is_some(), "no Panel toggle in the session at {w}×{h}");
+    app.click("#titlebar-split");
     app.frames(40);
     take(&mut app, "a session, its panel open");
     assert!(app.host.run_command("shell.settings"), "no shell.settings command");

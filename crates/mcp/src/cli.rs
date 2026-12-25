@@ -1744,7 +1744,7 @@ mod tests {
         let factory: ToolsFactory = Arc::new(move |origin: &Origin| {
             let service = pacific_rpc::agent_service(
                 engine.clone(),
-                origin.chat_id.clone().unwrap_or_default(),
+                origin.thread_id.clone().unwrap_or_default(),
             );
             Arc::new(Tools::new(Arc::new(Pacific::with_client(
                 memory_client(service),
@@ -1756,7 +1756,7 @@ mod tests {
             .unwrap();
         let grant = server
             .grant(Origin {
-                chat_id: Some("chat-42".into()),
+                thread_id: Some("thread-42".into()),
                 device_id: Some("dev-1".into()),
                 ..Default::default()
             })
@@ -1845,7 +1845,7 @@ mod tests {
             exec_tool(&ep, &["call".into(), "whoami".into()], Some(""), &mut out, &mut err)
                 .unwrap();
             let whoami_text = String::from_utf8(out).unwrap();
-            assert!(whoami_text.contains("chat-42"), "{whoami_text}");
+            assert!(whoami_text.contains("thread-42"), "{whoami_text}");
         })
         .await
         .unwrap();
@@ -1876,7 +1876,7 @@ mod tests {
         let factory: ToolsFactory = Arc::new(move |origin: &Origin| {
             let service = pacific_rpc::agent_service(
                 engine.clone(),
-                origin.chat_id.clone().unwrap_or_default(),
+                origin.thread_id.clone().unwrap_or_default(),
             );
             Arc::new(Tools::with_pool(
                 Arc::new(Pacific::with_client(
@@ -1891,7 +1891,7 @@ mod tests {
             .unwrap();
         let grant = server
             .grant(Origin {
-                chat_id: Some("chat-99".into()),
+                thread_id: Some("thread-99".into()),
                 device_id: Some("dev-1".into()),
                 compact_bridge: true,
                 ..Default::default()
@@ -1994,7 +1994,7 @@ mod tests {
                 call_whoami["result"]["content"][0]["text"]
                     .as_str()
                     .unwrap()
-                    .contains("chat-99")
+                    .contains("thread-99")
             );
 
             let call_slack = post_mcp(json!({
@@ -2072,7 +2072,7 @@ mod tests {
 
         let restricted = server
             .grant(Origin {
-                chat_id: Some("chat-restricted".into()),
+                thread_id: Some("thread-restricted".into()),
                 device_id: Some("dev-1".into()),
                 compact_bridge: true,
                 access: pacific_proto::AccessMode::Supervised,

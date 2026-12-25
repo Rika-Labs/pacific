@@ -235,7 +235,7 @@ final class RemoteVoiceController {
         hostName = "Fedora"
         activeSince = Date().addingTimeInterval(-83)
         let script: [(VoiceOrb, VoiceCallWork, String, VoiceSpeaker?)] = [
-            (.listening, .idle, "Open a chat on the Mac and ask Claude to fix the failing sync test", .user),
+            (.listening, .idle, "Open a thread on the Mac and ask Claude to fix the failing sync test", .user),
             (.speaking, .idle, "On it. I'm starting a Claude session in the comet project to look at the sync test.", nil),
             (.working, .working, "On it. I'm starting a Claude session in the comet project to look at the sync test.", .assistant),
             (.awaitingInput, .awaitingInput, "Claude wants to know whether to update the fixture or the parser.", .assistant),
@@ -249,7 +249,7 @@ final class RemoteVoiceController {
                 let wave = Float(abs(sin(Double(step) / 2.3)))
                 let words = caption.split(separator: " ")
                 let streamed = words.prefix(1 + (step % 40) / 3).joined(separator: " ")
-                self.state = VoiceCallState(phase: .active, orb: orb, chatId: "voice-orchestrator-preview", work: work, muted: self.muted, speaking: orb == .speaking, caption: streamed, captionSpeaker: speaker, captionItem: "preview-\(turn)", microphone: orb == .listening ? wave : 0, speaker: orb == .speaking ? wave : 0, voices: [])
+                self.state = VoiceCallState(phase: .active, orb: orb, threadId: "voice-orchestrator-preview", work: work, muted: self.muted, speaking: orb == .speaking, caption: streamed, captionSpeaker: speaker, captionItem: "preview-\(turn)", microphone: orb == .listening ? wave : 0, speaker: orb == .speaking ? wave : 0, voices: [])
                 step += 1
                 self.changed()
             }

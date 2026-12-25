@@ -13,7 +13,7 @@ workers can be unavailable to socket I/O, timers and updater requests. A 21 MB
 document exceeds the edge's old 16 MiB checkpoint limit, and unconditional
 startup cursor amnesty repeatedly downloads the uncheckpointed rows.
 
-- A per-chat bounded wake queue coalesces replay changes on a one-second timer.
+- A per-thread bounded wake queue coalesces replay changes on a one-second timer.
   ACK/checkpoint cursor boundaries bypass the timer. The cursor is captured
   before export; snapshot, cursor and a verification marker commit atomically.
   Failed writes remain dirty and retry, including when no more edits arrive.
@@ -31,7 +31,7 @@ startup cursor amnesty repeatedly downloads the uncheckpointed rows.
   recovery. The verification flag is an append-only SQLite migration, defaults
   false for old data, and is invalidated by legacy snapshot/cursor writes.
   One repair per legacy snapshot, never per rejoin: a document's persister
-  counts as verified from its first verified write, so a chat opened cold
+  counts as verified from its first verified write, so a thread opened cold
   (whose born snapshot is unverified) keeps its cursor when it rejoins after
   idle retirement instead of rewinding to the checkpoint
   (docs/regressions/remote-chat-opening-outage.md).

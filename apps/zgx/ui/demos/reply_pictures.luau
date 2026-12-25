@@ -1,7 +1,7 @@
 local Markdown = require("@ds/markdown")
 local Lightbox = require("@ds/lightbox")
 local ReplyPicture = require("@ds/reply_picture")
-local ReplyImages = require("@app/screens/chat/reply_images")
+local ReplyImages = require("@app/screens/thread/reply_images")
 local kit = require("@demos/kit")
 
 local pictures = ReplyImages.for_session(function(): any
@@ -15,7 +15,7 @@ end, function(_target: any, path: string): any
 			elseif string.sub(rel, 1, 7) == "assets/" then
 				ok({ src = rel })
 			else
-				err("No such file in the chat's folder")
+				err("No such file in the thread's folder")
 			end
 		end,
 	}

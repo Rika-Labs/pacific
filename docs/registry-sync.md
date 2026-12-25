@@ -4,7 +4,7 @@
 
 ## Why
 
-The workspace doc (sidebar index: devices, spaces, chats, session status) was a Loro CRDT
+The workspace doc (sidebar index: devices, spaces, threads, session status) was a Loro CRDT
 synced through a Durable Object. Three incidents in one week (2026-07-30, 2026-08-04,
 2026-08-05) traced to the same root: the CRDT keeps *history*, and the DO must replay or
 re-export that history in wasm under a CPU limit. Loro's full-snapshot export deterministically
@@ -166,8 +166,8 @@ Signed-in profiles store section metadata in `sidebarSections` rows and session
 placement in `sidebarLocations` rows in the same per-user registry as pins.
 A session's single `location` field is either a section ID, `pinned`, or empty.
 Concurrent placements converge by field clock; renaming and collapsing a section
-update separate fields. Deletion marks the section deleted without deleting chats.
-Archived chats retain membership. Section IDs are never reused or revived.
+update separate fields. Deletion marks the section deleted without deleting threads.
+Archived threads retain membership. Section IDs are never reused or revived.
 
 Sections and their members keep a placed order through `orderKey` fields, minted
 between the neighbours' keys as pins are. A section's key lives on its own

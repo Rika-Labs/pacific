@@ -136,9 +136,10 @@ function M.title_of(id: string, fallback: string?): string
 	return title_of(id, if page then page.title else (fallback or id))
 end
 
-function M.View(props: { inset: boolean?, collapsed: State<boolean>? }?): Node
+function M.View(props: { inset: boolean?, collapsed: State<boolean>?, top: number? }?): Node
 	local inset = props ~= nil and props.inset == true
 	local collapsed = if props then props.collapsed else nil
+	local top = if props and props.top then props.top else TITLE_H
 	local list_open = ui.use_state(if collapsed and collapsed:peek() then 0 else 1)
 	if collapsed then
 		local was = collapsed:peek()
@@ -205,9 +206,9 @@ function M.View(props: { inset: boolean?, collapsed: State<boolean>? }?): Node
 			shrink = 0,
 			relative = true,
 			rounded = if inset then "$pacific.inset.radius" else nil,
-			bg = if inset then "$pacific.inset.bg" else nil,
+			bg = if inset then "$pacific.sidebar.bg" else nil,
 			border = if inset then 1 else nil,
-			border_color = if inset then "$pacific.inset.edge" else nil,
+			border_color = if inset then "$pacific.sidebar.edge" else nil,
 			overflow = if inset then "hidden" else nil,
 			w = if inset
 				then function(): number
@@ -240,7 +241,7 @@ function M.View(props: { inset: boolean?, collapsed: State<boolean>? }?): Node
 				width = require("@app/screens/shell/sidebar").width,
 				min_w = require("@app/screens/shell/fit").SIDEBAR_MIN,
 				max_w = require("@app/screens/shell/fit").SIDEBAR_MAX,
-				top = if inset then nil else TITLE_H,
+				top = top,
 				lead = { { value = BACK, label = ui.t("settings.shell.back") :: any, icon = "arrow-left" } },
 				items = function(): { any }
 					local out: { any } = {}
@@ -307,23 +308,18 @@ function M.View(props: { inset: boolean?, collapsed: State<boolean>? }?): Node
 					}
 				end)(),
 			},
-			if inset then nil else ui.div { id = "settings-nav-drag", absolute = true, left = 0, right = 0, top = 0, h = TITLE_H, window_drag = true },
+			ui.div { id = "settings-nav-drag", absolute = true, left = 0, right = 0, top = 0, h = top, window_drag = true },
 		},
 		ui.column {
 			grow = 1,
 			min_w = 0,
 			h_full = true,
-			hidden = if inset
-				then function(): boolean
-					return (require("@app/screens/shell/view") :: any).expanded:get() == true
-				end
-				else nil,
 			rounded = if inset then "$pacific.inset.radius" else nil,
 			bg = if inset then "$pacific.inset.bg" else nil,
 			border = if inset then 1 else nil,
 			border_color = if inset then "$pacific.inset.edge" else nil,
 			overflow = if inset then "hidden" else nil,
-			if inset then nil else ui.div { id = "settings-drag", h = TITLE_H, w_full = true, shrink = 0, window_drag = true },
+			ui.div { id = "settings-drag", h = top, w_full = true, shrink = 0, window_drag = true },
 			ui.scroll {
 				w_full = true,
 				grow = 1,

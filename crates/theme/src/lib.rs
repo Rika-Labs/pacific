@@ -426,6 +426,8 @@ pub struct ThemeSource {
 pub struct ThemeColors {
     pub background: Color,
     pub shell: Color,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar: Option<Color>,
     pub raised: Color,
     pub card: Color,
     pub dialog: Color,

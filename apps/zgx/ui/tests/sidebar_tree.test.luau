@@ -332,7 +332,7 @@ test("an inner group with a session in a state, or the session open, shows past 
 	expect(shows(app, "Show 1 more")).to_be(false)
 end)
 
-test("a chat moved to pinned gains its project's tile, and moved back loses it, the row staying itself", function()
+test("a thread moved to pinned gains its project's tile, and moved back loses it, the row staying itself", function()
 	local app = mount("shell_fixture.luau")
 	app:resize(1400, 860)
 	app:frames(30)

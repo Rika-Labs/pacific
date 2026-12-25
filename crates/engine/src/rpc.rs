@@ -1,7 +1,7 @@
 mod agent_gate;
 mod device_stats;
 mod remote_plugins;
-mod voice_chat;
+mod voice_thread;
 mod voice_remote;
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -14,7 +14,7 @@ use tokio::sync::watch;
 
 use pacific_doc::{MessagePart, SessionCommandPayload};
 use pacific_proto::{
-    AgentEvent, ChatConfig, CreateWorktreeOutcome, EngineInfo, HarnessId, HarnessUpdatePolicy,
+    AgentEvent, ThreadConfig, CreateWorktreeOutcome, EngineInfo, HarnessId, HarnessUpdatePolicy,
     ProjectActionDraft, Space, ToolCall, WorkspaceScope,
 };
 use pacific_rpc::{
@@ -40,8 +40,9 @@ const FILE_SEARCH_FEATURED_PATHS: usize = 32;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ChatParams {
-    chat_id: String,
+struct ThreadParams {
+    #[serde(rename = "chatId")]
+    thread_id: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -120,7 +121,8 @@ struct SetHarnessUpdatePolicyParams {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct QueueCommandParams {
-    chat_id: String,
+    #[serde(rename = "chatId")]
+    thread_id: String,
     command: SessionCommandPayload,
     #[serde(default)]
     transfers: Vec<crate::uploads::AttachmentTransfer>,
@@ -129,21 +131,24 @@ struct QueueCommandParams {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RelayCommandParams {
-    chat_id: String,
+    #[serde(rename = "chatId")]
+    thread_id: String,
     entry: pacific_doc::SessionCommandEntry,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct TakeProjectActionSetupParams {
-    chat_id: String,
+    #[serde(rename = "chatId")]
+    thread_id: String,
     command_id: String,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct QueueMessageParams {
-    chat_id: String,
+    #[serde(rename = "chatId")]
+    thread_id: String,
     text: String,
     #[serde(default)]
     attachments: Vec<String>,
@@ -152,13 +157,14 @@ struct QueueMessageParams {
     #[serde(default)]
     transfers: Vec<crate::uploads::AttachmentTransfer>,
     #[serde(default)]
-    config: Option<ChatConfig>,
+    config: Option<ThreadConfig>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct QueuedMessageParams {
-    chat_id: String,
+    #[serde(rename = "chatId")]
+    thread_id: String,
     id: String,
     #[serde(default)]
     text: String,
@@ -169,7 +175,8 @@ struct QueuedMessageParams {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct BeginQueuedMessageEditParams {
-    chat_id: String,
+    #[serde(rename = "chatId")]
+    thread_id: String,
     id: String,
     editor_device_id: String,
     editor_instance_id: String,
@@ -178,7 +185,8 @@ struct BeginQueuedMessageEditParams {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RenewQueuedMessageEditParams {
-    chat_id: String,
+    #[serde(rename = "chatId")]
+    thread_id: String,
     id: String,
     lease_id: String,
 }
@@ -195,7 +203,8 @@ enum FinishQueuedMessageEditAction {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct FinishQueuedMessageEditParams {
-    chat_id: String,
+    #[serde(rename = "chatId")]
+    thread_id: String,
     id: String,
     lease_id: String,
     action: FinishQueuedMessageEditAction,
@@ -251,7 +260,8 @@ struct DeleteWorktreeParams {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct DiscardWorkingTreeParams {
-    chat_id: String,
+    #[serde(rename = "chatId")]
+    thread_id: String,
     checkout_id: String,
     expected_checksum: String,
 }
@@ -281,14 +291,16 @@ struct DeleteProjectActionParams {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct BackgroundTaskParams {
-    chat_id: String,
+    #[serde(rename = "chatId")]
+    thread_id: String,
     task_id: String,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AwaitBackgroundParams {
-    chat_id: String,
+    #[serde(rename = "chatId")]
+    thread_id: String,
     task_ids: Vec<String>,
     #[serde(default)]
     waiting: Option<bool>,
@@ -297,14 +309,17 @@ struct AwaitBackgroundParams {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct StopWaitingParams {
-    chat_id: String,
+    #[serde(rename = "chatId")]
+    thread_id: String,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RegisterDelegatedParams {
-    chat_id: String,
-    child_chat_id: String,
+    #[serde(rename = "chatId")]
+    thread_id: String,
+    #[serde(rename = "childChatId")]
+    child_thread_id: String,
     message_id: String,
     mode: Option<pacific_proto::DelegationMode>,
     completion_wake: Option<pacific_proto::CompletionWake>,
@@ -328,7 +343,8 @@ struct RegisterDelegatedParams {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct UpdateDelegatedParams {
-    chat_id: String,
+    #[serde(rename = "chatId")]
+    thread_id: String,
     task_id: String,
     action: String,
     status: Option<pacific_proto::DelegatedStatus>,
@@ -337,9 +353,11 @@ struct UpdateDelegatedParams {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct NoteHandedParams {
-    chat_id: String,
+    #[serde(rename = "chatId")]
+    thread_id: String,
     index: usize,
-    handed_chat_id: String,
+    #[serde(rename = "handedChatId")]
+    handed_thread_id: String,
     title: Option<String>,
     #[serde(default)]
     message: bool,
@@ -354,7 +372,8 @@ struct AsyncDelegationParams {
 #[serde(rename_all = "camelCase")]
 struct RunProjectActionParams {
     space_id: String,
-    chat_id: String,
+    #[serde(rename = "chatId")]
+    thread_id: String,
     action_id: String,
     cols: u16,
     rows: u16,
@@ -371,8 +390,9 @@ struct ListFoldersParams {
 #[serde(rename_all = "camelCase")]
 struct FileSearchParams {
     query: String,
+    #[serde(rename = "chatId")]
     #[serde(default)]
-    chat_id: Option<String>,
+    thread_id: Option<String>,
     #[serde(default)]
     space_id: Option<String>,
     #[serde(default)]
@@ -398,7 +418,8 @@ fn tool_file_path(call: &ToolCall) -> Option<&str> {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct OpenTerminalParams {
-    chat_id: String,
+    #[serde(rename = "chatId")]
+    thread_id: String,
     cols: u16,
     rows: u16,
     #[serde(default)]
@@ -407,7 +428,7 @@ struct OpenTerminalParams {
 
 const CANVAS_TERMINAL_PREFIX: &str = "space-canvas:";
 
-fn chat_image_folder(
+fn thread_image_folder(
     cwd: Option<&str>,
     scratch_root: &std::path::Path,
     home: &std::path::Path,
@@ -415,17 +436,17 @@ fn chat_image_folder(
 ) -> Result<std::path::PathBuf, &'static str> {
     let cwd = cwd
         .filter(|cwd| !pacific_proto::projectless::is_home_cwd(cwd))
-        .ok_or("the chat has no working folder of its own")?;
+        .ok_or("the thread has no working folder of its own")?;
     let folder = if pacific_proto::projectless::is_scratch_cwd(cwd) {
         scratch_root.join(cwd.trim().rsplit('/').next().unwrap_or_default())
     } else {
         std::path::PathBuf::from(crate::repos::expand_home(cwd)?)
     };
     if !folder.is_absolute() {
-        return Err("the chat's folder is not an absolute path");
+        return Err("the thread's folder is not an absolute path");
     }
     let canonical =
-        std::fs::canonicalize(&folder).map_err(|_| "the chat's folder doesn't exist")?;
+        std::fs::canonicalize(&folder).map_err(|_| "the thread's folder doesn't exist")?;
     let home = std::fs::canonicalize(home).map_err(|_| "this host's home folder is unknown")?;
     if home.starts_with(&canonical)
         || canonical.parent().is_none()
@@ -434,7 +455,7 @@ fn chat_image_folder(
             .filter_map(|dir| std::fs::canonicalize(dir).ok())
             .any(|dir| dir.starts_with(&canonical))
     {
-        return Err("the chat works in the home folder, above it, or around Pacific's data");
+        return Err("the thread works in the home folder, above it, or around Pacific's data");
     }
     Ok(folder)
 }
@@ -446,23 +467,23 @@ fn meaningful_cwd(cwd: Option<String>) -> Option<String> {
     })
 }
 
-fn canvas_space_id(chat_id: &str) -> Option<&str> {
-    chat_id
+fn canvas_space_id(thread_id: &str) -> Option<&str> {
+    thread_id
         .strip_prefix(CANVAS_TERMINAL_PREFIX)
         .filter(|id| !id.is_empty())
 }
 
 fn resolve_open_terminal_cwd(
     explicit: Option<String>,
-    chat_cwd: Option<String>,
+    thread_cwd: Option<String>,
     space_cwd: Option<String>,
     scratch_root: &std::path::Path,
 ) -> Result<String, String> {
     let raw = meaningful_cwd(explicit)
-        .or_else(|| meaningful_cwd(chat_cwd))
+        .or_else(|| meaningful_cwd(thread_cwd))
         .or_else(|| meaningful_cwd(space_cwd))
         .unwrap_or_else(|| "~".to_string());
-    crate::repos::resolve_chat_cwd(&raw, scratch_root)
+    crate::repos::resolve_thread_cwd(&raw, scratch_root)
 }
 
 #[derive(Debug, Deserialize)]
@@ -471,8 +492,9 @@ struct RunCommandParams {
     command: String,
     #[serde(default)]
     cwd: Option<String>,
+    #[serde(rename = "chatId")]
     #[serde(default)]
-    chat_id: Option<String>,
+    thread_id: Option<String>,
     #[serde(default)]
     timeout_ms: Option<u64>,
     #[serde(default)]
@@ -614,7 +636,8 @@ struct ReadAttachmentChunkParams {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ReadToolOutputParams {
-    chat_id: String,
+    #[serde(rename = "chatId")]
+    thread_id: String,
     tool_id: String,
     #[serde(default)]
     execution_key: Option<String>,
@@ -624,8 +647,9 @@ struct ReadToolOutputParams {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ReadChatImageChunkParams {
-    chat_id: String,
+struct ReadThreadImageChunkParams {
+    #[serde(rename = "chatId")]
+    thread_id: String,
     path: String,
     #[serde(default)]
     offset: u64,
@@ -640,8 +664,37 @@ const _: () = assert!(
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct SaveArtifactParams {
+    #[serde(rename = "chatId")]
+    thread_id: String,
+    #[serde(default)]
+    id: Option<String>,
+    title: String,
+    text: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReadArtifactParams {
+    #[serde(rename = "chatId")]
+    thread_id: String,
+    id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ThreadOutcomesParams {
+    #[serde(rename = "chatId")]
+    thread_id: String,
+    #[serde(default)]
+    refresh: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct PublishVisualParams {
-    chat_id: String,
+    #[serde(rename = "chatId")]
+    thread_id: String,
     title: String,
     script: String,
     #[serde(default)]
@@ -651,9 +704,36 @@ struct PublishVisualParams {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PublishImageParams {
-    chat_id: String,
+    #[serde(rename = "chatId")]
+    thread_id: String,
     name: String,
     data: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReplyParams {
+    #[serde(rename = "chatId")]
+    thread_id: String,
+    text: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReactParams {
+    #[serde(rename = "chatId", alias = "threadId")]
+    thread_id: String,
+    #[serde(default, rename = "messageId", alias = "message_id")]
+    message_id: Option<String>,
+    emoji: String,
+    #[serde(default)]
+    remove: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct StaySilentParams {
+    #[serde(rename = "chatId")]
+    thread_id: String,
+    #[serde(default)]
+    reason: Option<String>,
 }
 
 fn no_turn_for_visual() -> RpcError {
@@ -662,7 +742,7 @@ fn no_turn_for_visual() -> RpcError {
 
 fn no_turn_for(tool: &str) -> RpcError {
     RpcError::Failed(format!(
-        "This chat has no running turn on this device; {tool} only works from inside a turn."
+        "This thread has no running turn on this device; {tool} only works from inside a turn."
     ))
 }
 
@@ -721,21 +801,24 @@ struct CloudHost {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 enum MutateParams {
+    #[serde(rename = "createChat")]
     #[serde(rename_all = "camelCase")]
-    CreateChat {
-        chat_id: String,
+    CreateThread {
+        #[serde(rename = "chatId")]
+        thread_id: String,
         #[serde(default)]
         space_id: Option<String>,
         #[serde(default)]
         device_id: Option<String>,
         #[serde(default)]
-        config: Option<ChatConfig>,
+        config: Option<ThreadConfig>,
         #[serde(default)]
         branch: Option<String>,
         #[serde(default)]
         cwd: Option<String>,
+        #[serde(rename = "parentChatId")]
         #[serde(default)]
-        parent_chat_id: Option<String>,
+        parent_thread_id: Option<String>,
         #[serde(default, deserialize_with = "pacific_proto::lenient_child_kind")]
         child_kind: Option<pacific_proto::ChildKind>,
         #[serde(default)]
@@ -756,6 +839,20 @@ enum MutateParams {
         draft: bool,
         #[serde(default)]
         labels: Vec<String>,
+        #[serde(default, deserialize_with = "pacific_proto::lenient_thread_role")]
+        role: Option<pacific_proto::ThreadRole>,
+        #[serde(default)]
+        goal: Option<String>,
+        #[serde(default)]
+        coordinator_id: Option<String>,
+    },
+    #[serde(rename = "setChatGoal")]
+    #[serde(rename_all = "camelCase")]
+    SetThreadGoal {
+        #[serde(rename = "chatId")]
+        thread_id: String,
+        #[serde(default)]
+        goal: Option<String>,
     },
     #[serde(rename_all = "camelCase")]
     CreateSpace {
@@ -783,45 +880,58 @@ enum MutateParams {
     },
     #[serde(rename_all = "camelCase")]
     DeleteSpace { space_id: String },
+    #[serde(rename = "renameChat")]
     #[serde(rename_all = "camelCase")]
-    RenameChat { chat_id: String, title: String },
+    RenameThread { #[serde(rename = "chatId")] thread_id: String, title: String },
+    #[serde(rename = "setChatBranch")]
     #[serde(rename_all = "camelCase")]
-    SetChatBranch { chat_id: String, branch: String },
+    SetThreadBranch { #[serde(rename = "chatId")] thread_id: String, branch: String },
+    #[serde(rename = "setChatCwd")]
     #[serde(rename_all = "camelCase")]
-    SetChatCwd { chat_id: String, cwd: String },
+    SetThreadCwd { #[serde(rename = "chatId")] thread_id: String, cwd: String },
+    #[serde(rename = "setChatActivity")]
     #[serde(rename_all = "camelCase")]
-    SetChatActivity {
-        chat_id: String,
+    SetThreadActivity {
+        #[serde(rename = "chatId")]
+        thread_id: String,
         #[serde(default)]
         last_message_at: Option<i64>,
         #[serde(default)]
         created_at: Option<i64>,
     },
+    #[serde(rename = "setChatHost")]
     #[serde(rename_all = "camelCase")]
-    SetChatHost { chat_id: String, device_id: String },
+    SetThreadHost { #[serde(rename = "chatId")] thread_id: String, device_id: String },
+    #[serde(rename = "setChatArchived")]
     #[serde(rename_all = "camelCase")]
-    SetChatArchived { chat_id: String, archived: bool },
+    SetThreadArchived { #[serde(rename = "chatId")] thread_id: String, archived: bool },
     #[serde(rename_all = "camelCase")]
     ChangeSidebarPin {
         change: pacific_proto::SidebarPinChange,
     },
+    #[serde(rename = "setChatConfig")]
     #[serde(rename_all = "camelCase")]
-    SetChatConfig { chat_id: String, config: ChatConfig },
+    SetThreadConfig { #[serde(rename = "chatId")] thread_id: String, config: ThreadConfig },
+    #[serde(rename = "deleteChat")]
     #[serde(rename_all = "camelCase")]
-    DeleteChat { chat_id: String },
+    DeleteThread { #[serde(rename = "chatId")] thread_id: String },
     #[serde(rename_all = "camelCase")]
     RenameDevice { device_id: String, name: String },
     #[serde(rename_all = "camelCase")]
     RemoveDevice { device_id: String },
+    #[serde(rename = "markChatSeen")]
     #[serde(rename_all = "camelCase")]
-    MarkChatSeen {
-        chat_id: String,
+    MarkThreadSeen {
+        #[serde(rename = "chatId")]
+        thread_id: String,
         #[serde(default)]
         at: Option<i64>,
     },
+    #[serde(rename = "setChatSleep")]
     #[serde(rename_all = "camelCase")]
-    SetChatSleep {
-        chat_id: String,
+    SetThreadSleep {
+        #[serde(rename = "chatId")]
+        thread_id: String,
         #[serde(default)]
         until: Option<i64>,
     },
@@ -976,7 +1086,7 @@ impl EngineRpc {
     #[allow(clippy::too_many_arguments)]
     fn derive_chat_meta_overlay(
         &self,
-        parent_chat_id: Option<&str>,
+        parent_thread_id: Option<&str>,
         root_chat_id: Option<String>,
         depth: Option<u8>,
         tree_path: Option<String>,
@@ -986,10 +1096,10 @@ impl EngineRpc {
         labels: Vec<String>,
     ) -> crate::workspace_host::ChatMetaOverlay {
         let is_agent = matches!(pacific_rpc::caller(), pacific_rpc::Caller::Agent { .. });
-        let parent = parent_chat_id.and_then(|pid| self.workspace.chat(pid).ok().flatten());
+        let parent = parent_thread_id.and_then(|pid| self.workspace.thread(pid).ok().flatten());
         let (derived_root, derived_depth, derived_tree_path) = if let Some(p) = parent.as_ref() {
-            let all_chats = self.workspace.read_chats().unwrap_or_default();
-            let parent_depth = crate::meta_harness_rpc::effective_depth(&all_chats, &p.id);
+            let all_threads = self.workspace.read_threads().unwrap_or_default();
+            let parent_depth = crate::meta_harness_rpc::effective_depth(&all_threads, &p.id);
             // Never let caller-supplied tree metadata override parent-derived values.
             (
                 Some(self.meta_harness.root_id_for_chat(&self.workspace, &p.id)),
@@ -1000,7 +1110,7 @@ impl EngineRpc {
                         .allocate_child_path(&p.id, p.tree_path.as_deref()),
                 ),
             )
-        } else if parent_chat_id.is_some() || is_agent {
+        } else if parent_thread_id.is_some() || is_agent {
             // Do not accept spoofed root/depth/tree_path when parent is missing or caller is an agent.
             (None, None, None)
         } else {
@@ -1017,28 +1127,32 @@ impl EngineRpc {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn authorize_agent_create_chat(
         &self,
-        chat_id: &str,
-        parent_chat_id: Option<&str>,
+        thread_id: &str,
+        parent_thread_id: Option<&str>,
+        coordinator_id: Option<&str>,
+        role: Option<pacific_proto::ThreadRole>,
+        goal: Option<&str>,
         space_id: Option<&str>,
         device_id: Option<&str>,
         cwd: Option<&str>,
-        config: Option<&ChatConfig>,
+        config: Option<&ThreadConfig>,
     ) -> Result<
         (
             Option<String>,
             Option<String>,
             Option<String>,
             Option<String>,
-            Option<ChatConfig>,
+            Option<ThreadConfig>,
         ),
         RpcError,
     > {
-        let pacific_rpc::Caller::Agent { chat } = pacific_rpc::caller() else {
+        let pacific_rpc::Caller::Agent { thread } = pacific_rpc::caller() else {
             return Ok((
-                parent_chat_id
-                    .filter(|parent| !pacific_proto::voice::is_orchestrator_chat(parent))
+                parent_thread_id
+                    .filter(|parent| !pacific_proto::voice::is_orchestrator_thread(parent))
                     .map(str::to_owned),
                 space_id.map(str::to_owned),
                 device_id.map(str::to_owned),
@@ -1046,38 +1160,41 @@ impl EngineRpc {
                 config.cloned(),
             ));
         };
-        let agent_chat = chat
+        let agent_thread = thread
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .ok_or_else(|| {
-                RpcError::Failed("forbidden: agent caller has no authenticated chat id".into())
+                RpcError::Failed("forbidden: agent caller has no authenticated thread id".into())
             })?;
         if self
             .workspace
-            .chat(chat_id)
+            .thread(thread_id)
             .map_err(|e| RpcError::Failed(e.to_string()))?
             .is_some()
         {
-            return Err(RpcError::Failed("forbidden: chat already exists".into()));
+            return Err(RpcError::Failed("forbidden: thread already exists".into()));
         }
-        let effective_parent = parent_chat_id
+        if role.is_some() || goal.is_some() {
+            return Err(RpcError::Failed(
+                "Only the person starts a space, in Pacific".into(),
+            ));
+        }
+        let req_coordinator = coordinator_id.map(str::trim).filter(|s| !s.is_empty());
+        let requested_parent = parent_thread_id
             .map(str::trim)
-            .filter(|s| !s.is_empty() && !pacific_proto::voice::is_orchestrator_chat(s))
-            .unwrap_or(agent_chat)
-            .to_owned();
-        self.assert_agent_owns_or_descendant(agent_chat, &effective_parent)?;
+            .filter(|s| !s.is_empty() && !pacific_proto::voice::is_orchestrator_thread(s));
         let mut cfg = config.cloned().ok_or_else(|| {
             RpcError::Failed(
-                "forbidden: an agent's new chat names its config (harness, sandbox, access)".into(),
+                "forbidden: an agent's new thread names its config (harness, sandbox, access)".into(),
             )
         })?;
-        let caller_chat = if !pacific_proto::voice::is_orchestrator_chat(agent_chat) {
+        let caller_thread = if !pacific_proto::voice::is_orchestrator_thread(agent_thread) {
             let caller = self
                 .workspace
-                .chat(agent_chat)
+                .thread(agent_thread)
                 .map_err(|e| RpcError::Failed(e.to_string()))?
-                .ok_or_else(|| RpcError::Failed("forbidden: calling chat not found".into()))?;
+                .ok_or_else(|| RpcError::Failed("forbidden: calling thread not found".into()))?;
             let ceiling = caller
                 .config
                 .as_ref()
@@ -1089,7 +1206,7 @@ impl EngineRpc {
             let (sandbox, access, capped) =
                 pacific_proto::cap_access((cfg.sandbox, cfg.access), ceiling);
             if capped {
-                tracing::info!(chat = %agent_chat, "agents: createChat access capped at caller ceiling");
+                tracing::info!(thread = %agent_thread, "agents: createChat access capped at caller ceiling");
             }
             cfg.sandbox = sandbox;
             cfg.access = access;
@@ -1097,27 +1214,59 @@ impl EngineRpc {
         } else {
             None
         };
-        let all_chats = self
+        let all_threads = self
             .workspace
-            .read_chats()
+            .read_threads()
             .map_err(|e| RpcError::Failed(e.to_string()))?;
-        let parent_chat = all_chats.iter().find(|c| c.id == effective_parent);
+        if let Some(coord) = req_coordinator {
+            if requested_parent.is_some() {
+                return Err(RpcError::Failed(
+                    "a space and its threads have no parent thread".into(),
+                ));
+            }
+            if !all_threads
+                .iter()
+                .any(|c| c.id == coord && c.is_coordinator() && coord == agent_thread)
+            {
+                return Err(RpcError::Failed(
+                    "Only a space starts threads, and only its own".into(),
+                ));
+            }
+            let contained = self.validate_agent_create_chat_containment(
+                agent_thread,
+                caller_thread.as_ref(),
+                caller_thread.as_ref(),
+                space_id,
+                device_id,
+                cwd,
+            )?;
+            return Ok((
+                None,
+                contained.space_id,
+                contained.device_id,
+                contained.cwd,
+                Some(cfg),
+            ));
+        }
+        let effective_parent = requested_parent.unwrap_or(agent_thread).to_owned();
+        self.assert_agent_owns_or_descendant(agent_thread, &effective_parent)?;
+        let parent_thread = all_threads.iter().find(|c| c.id == effective_parent);
         let contained = self.validate_agent_create_chat_containment(
-            agent_chat,
-            parent_chat,
-            caller_chat.as_ref(),
+            agent_thread,
+            parent_thread,
+            caller_thread.as_ref(),
             space_id,
             device_id,
             cwd,
         )?;
-        if let Some(parent) = parent_chat {
+        if let Some(parent) = parent_thread {
             let root_chat_id = self
                 .meta_harness
                 .root_id_for_chat(&self.workspace, &effective_parent);
             let parent_depth =
-                crate::meta_harness_rpc::effective_depth(&all_chats, &effective_parent);
+                crate::meta_harness_rpc::effective_depth(&all_threads, &effective_parent);
             let ancestry_chain =
-                crate::meta_harness_rpc::build_ancestry_chain(&effective_parent, &all_chats);
+                crate::meta_harness_rpc::build_ancestry_chain(&effective_parent, &all_threads);
             let active_children_of_parent = self
                 .sessions
                 .delegations()
@@ -1125,13 +1274,13 @@ impl EngineRpc {
                 .iter()
                 .filter(|t| t.is_open())
                 .count();
-            let total_tree_spawns = all_chats
+            let total_tree_spawns = all_threads
                 .iter()
                 .filter(|c| {
                     c.id != root_chat_id
                         && (c.root_chat_id.as_deref() == Some(root_chat_id.as_str())
-                            || c.parent_chat_id.as_deref() == Some(root_chat_id.as_str())
-                            || crate::meta_harness_rpc::build_ancestry_chain(&c.id, &all_chats)
+                            || c.parent_thread_id.as_deref() == Some(root_chat_id.as_str())
+                            || crate::meta_harness_rpc::build_ancestry_chain(&c.id, &all_threads)
                                 .iter()
                                 .any(|anc| anc == &root_chat_id))
                 })
@@ -1148,7 +1297,7 @@ impl EngineRpc {
                     total_tree_spawns,
                     hop_count: parent_depth,
                     requested_model: cfg.model.clone(),
-                    child_chat_id: Some(chat_id.to_owned()),
+                    child_chat_id: Some(thread_id.to_owned()),
                 })
                 .map_err(|e| RpcError::Failed(e.to_string()))?;
         }
@@ -1250,13 +1399,13 @@ impl EngineRpc {
         CloudClient::new(edge.url.clone(), org_id, edge.token.clone())
     }
 
-    fn host_switches_providers(&self, chat_id: &str) -> bool {
+    fn host_switches_providers(&self, thread_id: &str) -> bool {
         let Some(device_id) = self
             .workspace
-            .chat(chat_id)
+            .thread(thread_id)
             .ok()
             .flatten()
-            .map(|chat| chat.device_id)
+            .map(|thread| thread.device_id)
         else {
             return true;
         };
@@ -1269,17 +1418,17 @@ impl EngineRpc {
             })
     }
 
-    fn delete_cloud_machines(&self, chat_ids: Vec<String>) {
-        if chat_ids.is_empty() {
+    fn delete_cloud_machines(&self, thread_ids: Vec<String>) {
+        if thread_ids.is_empty() {
             return;
         }
         let cloud = self.cloud();
         tokio::spawn(async move {
-            for chat_id in chat_ids {
-                match cloud.delete_session(&chat_id).await {
-                    Ok(_) => tracing::info!(chat = %chat_id, "deleted chat's Cloud machine"),
+            for thread_id in thread_ids {
+                match cloud.delete_session(&thread_id).await {
+                    Ok(_) => tracing::info!(thread = %thread_id, "deleted thread's Cloud machine"),
                     Err(err) => {
-                        tracing::warn!(chat = %chat_id, error = %err, "Cloud machine not deleted")
+                        tracing::warn!(thread = %thread_id, error = %err, "Cloud machine not deleted")
                     }
                 }
             }
@@ -1489,17 +1638,17 @@ impl EngineRpc {
         RpcReply::value(&refs)
     }
 
-    async fn cloud_chat_host(
+    async fn cloud_thread_host(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         space_id: Option<&str>,
         device_id: Option<&str>,
-        parent_chat_id: Option<&str>,
+        parent_thread_id: Option<&str>,
         child_kind: Option<pacific_proto::ChildKind>,
         branch: Option<&str>,
         cloud: bool,
         reach: Option<pacific_proto::CloudReach>,
-        config: Option<&ChatConfig>,
+        config: Option<&ThreadConfig>,
     ) -> Result<Option<CloudHost>, RpcError> {
         let failed = |e: crate::EngineError| RpcError::Failed(e.to_string());
         let on_cloud = |device_id: &str| device_id.starts_with(pacific_proto::CLOUD_DEVICE_PREFIX);
@@ -1508,8 +1657,8 @@ impl EngineRpc {
                 && device_id.is_some_and(|device| !device.is_empty() && device != parent)
         };
         if !cloud
-            && let Some(parent) = parent_chat_id
-            && let Some(parent) = self.workspace.chat(parent).map_err(failed)?
+            && let Some(parent) = parent_thread_id
+            && let Some(parent) = self.workspace.thread(parent).map_err(failed)?
             && on_cloud(&parent.device_id)
             && !elsewhere(&parent.device_id)
         {
@@ -1522,7 +1671,7 @@ impl EngineRpc {
         if !cloud {
             return Ok(None);
         }
-        if let Some(existing) = self.workspace.chat(chat_id).map_err(failed)?
+        if let Some(existing) = self.workspace.thread(thread_id).map_err(failed)?
             && on_cloud(&existing.device_id)
         {
             return Ok(Some(CloudHost {
@@ -1532,23 +1681,23 @@ impl EngineRpc {
             }));
         }
         if let Some(session) = crate::runner::session() {
-            let parent = parent_chat_id.ok_or_else(|| {
+            let parent = parent_thread_id.ok_or_else(|| {
                 RpcError::Failed(
-                    "A Cloud machine starts Cloud chats only as children of its chat.".into(),
+                    "A Cloud machine starts Cloud threads only as children of its thread.".into(),
                 )
             })?;
-            if parent != session.chat_id {
+            if parent != session.thread_id {
                 return Err(RpcError::Failed(
-                    "A Cloud machine starts Cloud chats only as children of the chat it runs."
+                    "A Cloud machine starts Cloud threads only as children of the thread it runs."
                         .into(),
                 ));
             }
             let started = self
                 .cloud()
-                .create_child_session(chat_id, parent, branch, config, child_kind)
+                .create_child_session(thread_id, parent, branch, config, child_kind)
                 .await
                 .map_err(|e| RpcError::Failed(format!("Couldn't start a Cloud session: {e}")))?;
-            self.await_chat_row(chat_id).await?;
+            self.await_thread_row(thread_id).await?;
             return Ok(Some(CloudHost {
                 device_id: started.device_id,
                 cwd: started.path,
@@ -1578,7 +1727,7 @@ impl EngineRpc {
                 ))
             })?;
         let session = cloud_client
-            .create_session(chat_id, space_id, &repo, branch, reach)
+            .create_session(thread_id, space_id, &repo, branch, reach)
             .await
             .map_err(|e| RpcError::Failed(format!("Couldn't start a Cloud session: {e}")))?;
         Ok(Some(CloudHost {
@@ -1588,15 +1737,15 @@ impl EngineRpc {
         }))
     }
 
-    async fn await_chat_row(&self, chat_id: &str) -> Result<(), RpcError> {
+    async fn await_thread_row(&self, thread_id: &str) -> Result<(), RpcError> {
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
-            if self.workspace.chat(chat_id).ok().flatten().is_some() {
+            if self.workspace.thread(thread_id).ok().flatten().is_some() {
                 return Ok(());
             }
             if tokio::time::Instant::now() >= deadline {
                 return Err(RpcError::Failed(
-                    "The Cloud session started, but its chat hasn't synced here yet; try again shortly.".into(),
+                    "The Cloud session started, but its thread hasn't synced here yet; try again shortly.".into(),
                 ));
             }
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -1639,7 +1788,7 @@ impl EngineRpc {
 
     async fn file_search_root(&self, p: &FileSearchParams) -> Result<std::path::PathBuf, RpcError> {
         let target = pacific_proto::WorkspaceTarget {
-            chat_id: p.chat_id.clone(),
+            thread_id: p.thread_id.clone(),
             space_id: p.space_id.clone(),
             checkout_path: p.path.clone(),
         };
@@ -1652,20 +1801,20 @@ impl EngineRpc {
 
     async fn catalog_root(&self, p: &FileSearchParams) -> Result<std::path::PathBuf, RpcError> {
         if p.space_id.is_none() && p.path.is_none() {
-            let Some(chat_id) = &p.chat_id else {
+            let Some(thread_id) = &p.thread_id else {
                 return session_home_dir().map_err(|error| RpcError::Failed(error.to_string()));
             };
-            let chat = self
+            let thread = self
                 .workspace
-                .chat(chat_id)
+                .thread(thread_id)
                 .map_err(|e| RpcError::Failed(e.to_string()))?
-                .ok_or_else(|| RpcError::BadParams("chat not found".into()))?;
-            if chat.device_id != self.doc_host.device_id() {
-                return Err(RpcError::BadParams("chat belongs to another device".into()));
+                .ok_or_else(|| RpcError::BadParams("thread not found".into()))?;
+            if thread.device_id != self.doc_host.device_id() {
+                return Err(RpcError::BadParams("thread belongs to another device".into()));
             }
-            if chat.space_id.is_none() {
-                let cwd = chat.cwd.as_deref().unwrap_or("~");
-                return crate::repos::resolve_chat_cwd(cwd, &self.repos.scratch_root())
+            if thread.space_id.is_none() {
+                let cwd = thread.cwd.as_deref().unwrap_or("~");
+                return crate::repos::resolve_thread_cwd(cwd, &self.repos.scratch_root())
                     .map(std::path::PathBuf::from)
                     .map_err(RpcError::Failed);
             }
@@ -1673,15 +1822,15 @@ impl EngineRpc {
         self.file_search_root(p).await
     }
 
-    fn chat_image_root(&self, chat_id: &str) -> Result<std::path::PathBuf, RpcError> {
+    fn thread_image_root(&self, thread_id: &str) -> Result<std::path::PathBuf, RpcError> {
         let refused = |why: &str| RpcError::BadParams(why.into());
-        let chat = self
+        let thread = self
             .workspace
-            .chat(chat_id)
+            .thread(thread_id)
             .map_err(|e| RpcError::Failed(e.to_string()))?
-            .ok_or_else(|| refused("chat not found"))?;
-        if chat.device_id != self.doc_host.device_id() {
-            return Err(refused("chat belongs to another device"));
+            .ok_or_else(|| refused("thread not found"))?;
+        if thread.device_id != self.doc_host.device_id() {
+            return Err(refused("thread belongs to another device"));
         }
         let home = session_home_dir().map_err(refused)?;
         let data = [
@@ -1689,8 +1838,8 @@ impl EngineRpc {
             self.uploads.dir().to_path_buf(),
             self.repos.scratch_root(),
         ];
-        chat_image_folder(
-            chat.cwd.as_deref(),
+        thread_image_folder(
+            thread.cwd.as_deref(),
             &self.repos.scratch_root(),
             &home,
             &data,
@@ -1702,15 +1851,15 @@ impl EngineRpc {
         let requested = std::path::PathBuf::from(cwd);
         let unknown = || RpcError::BadParams("cwd is not a known checkout on this device".into());
         let local_device = self.doc_host.device_id();
-        let mut chats_rx = self.workspace.watch_chats();
+        let mut threads_rx = self.workspace.watch_threads();
         let mut spaces_rx = self.workspace.watch_spaces();
         let deadline = tokio::time::Instant::now() + Duration::from_millis(250);
         loop {
-            let chats = chats_rx.borrow_and_update().clone();
-            if chats.iter().any(|chat| {
-                chat.device_id == local_device
-                    && (chat.cwd.as_deref().map(std::path::Path::new) == Some(requested.as_path())
-                        || chat.source_context.as_ref().is_some_and(|source| {
+            let threads = threads_rx.borrow_and_update().clone();
+            if threads.iter().any(|thread| {
+                thread.device_id == local_device
+                    && (thread.cwd.as_deref().map(std::path::Path::new) == Some(requested.as_path())
+                        || thread.source_context.as_ref().is_some_and(|source| {
                             std::path::Path::new(&source.repo_root) == requested.as_path()
                         }))
             }) {
@@ -1743,7 +1892,7 @@ impl EngineRpc {
                 break;
             }
             tokio::select! {
-                _ = chats_rx.changed() => {}
+                _ = threads_rx.changed() => {}
                 _ = spaces_rx.changed() => {}
                 _ = tokio::time::sleep_until(deadline) => break,
             }
@@ -1751,10 +1900,10 @@ impl EngineRpc {
         Err(unknown())
     }
 
-    fn featured_file_paths(&self, chat_id: &str) -> Vec<String> {
+    fn featured_file_paths(&self, thread_id: &str) -> Vec<String> {
         let mut paths = Vec::new();
         let mut seen = HashSet::new();
-        if let Ok(handle) = self.doc_host.open(chat_id)
+        if let Ok(handle) = self.doc_host.open(thread_id)
             && let Ok(entries) = handle.doc().read_entries()
         {
             for entry in entries.into_iter().rev() {
@@ -1776,14 +1925,14 @@ impl EngineRpc {
             }
         }
 
-        if let Ok(Some(chat)) = self.workspace.chat(chat_id) {
+        if let Ok(Some(thread)) = self.workspace.thread(thread_id) {
             let diffs = self.diff_sync.watch_diffs().borrow().clone();
-            let diff = chat
+            let diff = thread
                 .checkout_id
                 .as_deref()
                 .and_then(|id| diffs.iter().find(|diff| diff.checkout_id == id))
                 .or_else(|| {
-                    chat.cwd
+                    thread.cwd
                         .as_deref()
                         .and_then(|cwd| diffs.iter().find(|diff| diff.cwd == cwd))
                 });
@@ -2070,7 +2219,7 @@ impl EngineRpc {
     }
 
     fn show_command(&self, device: Option<&str>, started: &serde_json::Value) {
-        let pacific_rpc::Caller::Agent { chat: Some(chat) } = pacific_rpc::caller() else {
+        let pacific_rpc::Caller::Agent { thread: Some(thread) } = pacific_rpc::caller() else {
             return;
         };
         let Some(id) = started["id"].as_str() else {
@@ -2098,13 +2247,13 @@ impl EngineRpc {
             },
         };
         let follower = self.clone();
-        let (chat_id, device) = (chat.clone(), task.device.clone());
-        self.commands.show(&self.sessions, &chat, task, move || {
-            tokio::spawn(follower.follow_commands(chat_id, device))
+        let (thread_id, device) = (thread.clone(), task.device.clone());
+        self.commands.show(&self.sessions, &thread, task, move || {
+            tokio::spawn(follower.follow_commands(thread_id, device))
         });
     }
 
-    async fn follow_commands(self, chat: String, device: Option<String>) {
+    async fn follow_commands(self, thread: String, device: Option<String>) {
         const COMMANDS_UNREACHABLE: Duration = Duration::from_secs(120);
         const REDIAL: Duration = Duration::from_secs(3);
         let heartbeat_every =
@@ -2114,19 +2263,19 @@ impl EngineRpc {
         let mut lost_since: Option<tokio::time::Instant> = None;
         loop {
             let watched = match &device {
-                None => Ok(self.commands.watch(chat.clone())),
+                None => Ok(self.commands.watch(thread.clone())),
                 Some(target) => match self
                     .forward(
                         target,
                         methods::WATCH_BACKGROUND_COMMANDS,
-                        serde_json::json!({ "chatId": chat }),
+                        serde_json::json!({ "chatId": thread }),
                     )
                     .await
                 {
                     Ok(RpcReply::Stream(stream)) => Ok(stream),
                     Ok(RpcReply::Value(_)) => Err(()),
                     Err(error) => {
-                        tracing::debug!(%chat, %target, %error, "commands' device not followed yet");
+                        tracing::debug!(%thread, %target, %error, "commands' device not followed yet");
                         Err(())
                     }
                 },
@@ -2144,24 +2293,24 @@ impl EngineRpc {
                                 .filter(|c| c["status"] == "running")
                                 .filter_map(|c| c["id"].as_str().map(str::to_owned))
                                 .collect();
-                            self.sessions.retain_commands(&chat, &device, |id| running.contains(id));
-                            if !self.commands.followed(&self.sessions, &chat, &device) {
+                            self.sessions.retain_commands(&thread, &device, |id| running.contains(id));
+                            if !self.commands.followed(&self.sessions, &thread, &device) {
                                 return;
                             }
                         }
-                        _ = heartbeat.tick() => self.sessions.heartbeat(&chat),
+                        _ = heartbeat.tick() => self.sessions.heartbeat(&thread),
                     }
                 }
             }
             let since = *lost_since.get_or_insert_with(tokio::time::Instant::now);
             if since.elapsed() >= COMMANDS_UNREACHABLE {
-                tracing::info!(%chat, ?device, "commands' device out of reach: no longer shown");
-                self.sessions.retain_commands(&chat, &device, |_| false);
+                tracing::info!(%thread, ?device, "commands' device out of reach: no longer shown");
+                self.sessions.retain_commands(&thread, &device, |_| false);
             }
-            if !self.commands.followed(&self.sessions, &chat, &device) {
+            if !self.commands.followed(&self.sessions, &thread, &device) {
                 return;
             }
-            self.sessions.heartbeat(&chat);
+            self.sessions.heartbeat(&thread);
             tokio::time::sleep(REDIAL).await;
         }
     }
@@ -2231,7 +2380,7 @@ impl EngineRpc {
 
     async fn prepare_voice_bridge(
         &self,
-        chat: &str,
+        thread: &str,
     ) -> Result<
         (
             pacific_harness::codex::realtime::RealtimeHandle,
@@ -2250,51 +2399,52 @@ impl EngineRpc {
         }
         let mut request = self
             .doc_host
-            .request_from_chat_row(chat, "")
+            .request_from_thread_row(thread, "")
             .ok_or(VoiceRejection::Unsupported)?;
         if request.cwd.is_empty() {
             request.cwd = "~".into();
         }
         self.sessions
-            .start_idle(chat, request)
+            .start_idle(thread, request)
             .await
             .map_err(|_| VoiceRejection::Unsupported)?;
         self.sessions
-            .take_voice_bridge(chat)
+            .take_voice_bridge(thread)
             .ok_or(VoiceRejection::Unsupported)
     }
 
     fn mutate(&self, params: MutateParams, pre_authorized: bool) -> Result<(), RpcError> {
         let failed = |e: crate::EngineError| RpcError::Failed(e.to_string());
-        if let pacific_rpc::Caller::Agent { chat } = pacific_rpc::caller() {
-            let agent_chat = chat
+        if let pacific_rpc::Caller::Agent { thread } = pacific_rpc::caller() {
+            let agent_thread = thread
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| {
-                    RpcError::Failed("forbidden: agent caller has no authenticated chat id".into())
+                    RpcError::Failed("forbidden: agent caller has no authenticated thread id".into())
                 })?;
             match &params {
-                MutateParams::CreateChat { .. } => {}
-                MutateParams::RenameChat { chat_id, .. }
-                | MutateParams::SetChatArchived { chat_id, .. }
-                | MutateParams::MarkChatSeen { chat_id, .. } => {
-                    self.assert_agent_owns_or_descendant(agent_chat, chat_id)?;
+                MutateParams::CreateThread { .. } => {}
+                MutateParams::RenameThread { thread_id, .. }
+                | MutateParams::SetThreadArchived { thread_id, .. }
+                | MutateParams::MarkThreadSeen { thread_id, .. } => {
+                    self.assert_agent_owns_or_descendant(agent_thread, thread_id)?;
                 }
-                MutateParams::SetChatConfig { .. }
-                | MutateParams::SetChatCwd { .. }
+                MutateParams::SetThreadConfig { .. }
+                | MutateParams::SetThreadCwd { .. }
+                | MutateParams::SetThreadGoal { .. }
                 | MutateParams::CreateSpace { .. }
                 | MutateParams::DeleteSpace { .. }
-                | MutateParams::SetChatHost { .. }
+                | MutateParams::SetThreadHost { .. }
                 | MutateParams::RenameDevice { .. }
                 | MutateParams::RemoveDevice { .. }
                 | MutateParams::RenameSpace { .. }
                 | MutateParams::SetSpaceIcon { .. }
-                | MutateParams::SetChatBranch { .. }
-                | MutateParams::SetChatActivity { .. }
+                | MutateParams::SetThreadBranch { .. }
+                | MutateParams::SetThreadActivity { .. }
                 | MutateParams::ChangeSidebarPin { .. }
-                | MutateParams::DeleteChat { .. }
-                | MutateParams::SetChatSleep { .. } => {
+                | MutateParams::DeleteThread { .. }
+                | MutateParams::SetThreadSleep { .. } => {
                     return Err(RpcError::Failed(
                         "forbidden: agents cannot perform this workspace mutation".into(),
                     ));
@@ -2302,14 +2452,14 @@ impl EngineRpc {
             }
         }
         match params {
-            MutateParams::CreateChat {
-                chat_id,
+            MutateParams::CreateThread {
+                thread_id,
                 space_id,
                 device_id,
                 config,
                 branch,
                 cwd,
-                parent_chat_id,
+                parent_thread_id,
                 child_kind,
                 cloud: _,
                 cloud_reach: _,
@@ -2320,22 +2470,37 @@ impl EngineRpc {
                 stacked_on,
                 draft,
                 labels,
+                role,
+                goal,
+                coordinator_id,
             } => {
-                tracing::debug!(target: "first_word", chat = %chat_id, "create chat");
-                let (parent_chat_id, space_id, device_id, cwd, config) = if pre_authorized {
-                    (parent_chat_id, space_id, device_id, cwd, config)
+                tracing::debug!(target: "first_word", thread = %thread_id, "create thread");
+                let (parent_thread_id, space_id, device_id, cwd, config) = if pre_authorized {
+                    (
+                        parent_thread_id
+                            .filter(|parent| !pacific_proto::voice::is_orchestrator_thread(parent)),
+                        space_id,
+                        device_id,
+                        cwd,
+                        config,
+                    )
                 } else {
                     self.authorize_agent_create_chat(
-                        &chat_id,
-                        parent_chat_id.as_deref(),
+                        &thread_id,
+                        parent_thread_id.as_deref(),
+                        coordinator_id.as_deref(),
+                        role,
+                        goal.as_deref(),
                         space_id.as_deref(),
                         device_id.as_deref(),
                         cwd.as_deref(),
                         config.as_ref(),
                     )?
                 };
+                let coordination =
+                    self.coordination(parent_thread_id.as_deref(), role, goal, coordinator_id)?;
                 let meta = self.derive_chat_meta_overlay(
-                    parent_chat_id.as_deref(),
+                    parent_thread_id.as_deref(),
                     root_chat_id,
                     depth,
                     tree_path,
@@ -2344,22 +2509,43 @@ impl EngineRpc {
                     draft,
                     labels,
                 );
-                self.workspace
-                    .create_chat_hosted_with_meta(
-                        &chat_id,
-                        space_id.as_deref(),
-                        device_id.as_deref(),
-                        None,
-                        config,
-                        cwd,
-                        parent_chat_id,
-                        child_kind,
-                        meta,
-                    )
-                    .map_err(failed)?;
+                if coordination == pacific_proto::Coordination::default() {
+                    self.workspace
+                        .create_thread_hosted_with_meta(
+                            &thread_id,
+                            space_id.as_deref(),
+                            device_id.as_deref(),
+                            None,
+                            config,
+                            cwd,
+                            parent_thread_id,
+                            child_kind,
+                            meta,
+                        )
+                        .map_err(failed)?;
+                } else {
+                    self.workspace
+                        .create_coordinated_thread(
+                            &thread_id,
+                            space_id.as_deref(),
+                            device_id.as_deref(),
+                            None,
+                            config,
+                            cwd,
+                            parent_thread_id,
+                            child_kind,
+                            coordination,
+                        )
+                        .map_err(failed)?;
+                    if !meta.is_empty() {
+                        self.workspace
+                            .set_thread_meta(&thread_id, meta)
+                            .map_err(failed)?;
+                    }
+                }
                 if let Some(branch) = branch.as_deref().filter(|b| !b.is_empty()) {
                     self.workspace
-                        .set_chat_branch(&chat_id, branch)
+                        .set_thread_branch(&thread_id, branch)
                         .map_err(failed)?;
                 }
                 Ok(())
@@ -2398,124 +2584,133 @@ impl EngineRpc {
                 }
             }
             MutateParams::DeleteSpace { space_id } => {
-                let chats = self.workspace.read_chats().unwrap_or_default();
-                let mut cloud_chats: Vec<String> = chats
+                let threads = self.workspace.read_threads().unwrap_or_default();
+                let mut cloud_threads: Vec<String> = threads
                     .iter()
-                    .filter(|chat| {
-                        chat.space_id.as_deref() == Some(space_id.as_str())
-                            && pacific_proto::is_cloud_device(&chat.device_id, "")
+                    .filter(|thread| {
+                        thread.space_id.as_deref() == Some(space_id.as_str())
+                            && pacific_proto::is_cloud_device(&thread.device_id, "")
                     })
-                    .map(|chat| chat.id.clone())
+                    .map(|thread| thread.id.clone())
                     .collect();
-                let orphans: Vec<String> = chats
+                let orphans: Vec<String> = threads
                     .iter()
-                    .filter(|chat| {
-                        chat.space_id.is_none()
-                            && pacific_proto::is_cloud_device(&chat.device_id, "")
-                            && chat
-                                .parent_chat_id
+                    .filter(|thread| {
+                        thread.space_id.is_none()
+                            && pacific_proto::is_cloud_device(&thread.device_id, "")
+                            && thread
+                                .parent_thread_id
                                 .as_ref()
-                                .is_some_and(|parent| cloud_chats.contains(parent))
+                                .is_some_and(|parent| cloud_threads.contains(parent))
                     })
-                    .map(|chat| chat.id.clone())
+                    .map(|thread| thread.id.clone())
                     .collect();
                 let deleted = self.workspace.delete_space(&space_id).map_err(failed)?;
                 for orphan in &orphans {
-                    if let Err(err) = self.workspace.delete_chat(orphan) {
-                        tracing::warn!(chat = %orphan, error = %err, "deleting a Cloud chat's child failed");
+                    if let Err(err) = self.workspace.delete_thread(orphan) {
+                        tracing::warn!(thread = %orphan, error = %err, "deleting a Cloud thread's child failed");
                     }
-                    self.doc_host.purge_chat(orphan);
+                    self.doc_host.purge_thread(orphan);
                 }
-                cloud_chats.extend(orphans);
-                self.delete_cloud_machines(cloud_chats);
+                cloud_threads.extend(orphans);
+                self.delete_cloud_machines(cloud_threads);
                 let sessions = self.sessions.clone();
                 let doc_host = self.doc_host.clone();
-                let chat_ids = deleted.chat_ids;
+                let thread_ids = deleted.thread_ids;
                 tokio::spawn(async move {
-                    for chat_id in chat_ids {
-                        if let Err(err) = sessions.terminate(&chat_id).await {
-                            tracing::debug!(chat = %chat_id, error = %err, "deleteSpace teardown skipped");
+                    for thread_id in thread_ids {
+                        if let Err(err) = sessions.terminate(&thread_id).await {
+                            tracing::debug!(thread = %thread_id, error = %err, "deleteSpace teardown skipped");
                         }
-                        doc_host.purge_chat(&chat_id);
+                        doc_host.purge_thread(&thread_id);
                     }
                 });
                 Ok(())
             }
-            MutateParams::RenameChat { chat_id, title } => self
+            MutateParams::RenameThread { thread_id, title } => self
                 .workspace
-                .rename_chat(&chat_id, &title)
+                .rename_thread(&thread_id, &title)
                 .map_err(failed)
                 .map(drop),
-            MutateParams::SetChatBranch { chat_id, branch } => self
+            MutateParams::SetThreadBranch { thread_id, branch } => self
                 .workspace
-                .set_chat_branch(&chat_id, &branch)
+                .set_thread_branch(&thread_id, &branch)
                 .map_err(failed)
                 .map(drop),
-            MutateParams::SetChatCwd { chat_id, cwd } => {
-                self.voice.retire_chat(&chat_id);
+            MutateParams::SetThreadCwd { thread_id, cwd } => {
+                self.voice.retire_thread(&thread_id);
                 self.workspace
-                    .set_chat_cwd(&chat_id, &cwd)
+                    .set_thread_cwd(&thread_id, &cwd)
                     .map_err(failed)
                     .map(drop)
             }
-            MutateParams::SetChatActivity {
-                chat_id,
+            MutateParams::SetThreadActivity {
+                thread_id,
                 last_message_at,
                 created_at,
             } => self
                 .workspace
-                .set_chat_activity(&chat_id, last_message_at, created_at)
+                .set_thread_activity(&thread_id, last_message_at, created_at)
                 .map_err(failed)
                 .map(drop),
-            MutateParams::SetChatHost { chat_id, device_id } => {
-                self.voice.retire_chat(&chat_id);
+            MutateParams::SetThreadHost { thread_id, device_id } => {
+                self.voice.retire_thread(&thread_id);
                 self.workspace
-                    .set_chat_host(&chat_id, &device_id)
+                    .set_thread_host(&thread_id, &device_id)
                     .map_err(failed)
                     .map(drop)
             }
-            MutateParams::SetChatArchived { chat_id, archived } => self
+            MutateParams::SetThreadGoal { thread_id, goal } => self
                 .workspace
-                .set_chat_archived(&chat_id, archived)
+                .set_thread_goal(&thread_id, goal.as_deref())
                 .map_err(failed)
                 .map(drop),
+            MutateParams::SetThreadArchived { thread_id, archived } => {
+                if archived {
+                    self.archive_threads(&thread_id).map_err(failed)?;
+                }
+                self.workspace
+                    .set_thread_archived(&thread_id, archived)
+                    .map_err(failed)
+                    .map(drop)
+            }
             MutateParams::ChangeSidebarPin { change } => {
                 self.workspace.change_sidebar_pin(&change).map_err(failed)
             }
-            MutateParams::SetChatConfig { chat_id, config } => {
-                tracing::debug!(target: "first_word", chat = %chat_id, "set chat config");
+            MutateParams::SetThreadConfig { thread_id, config } => {
+                tracing::debug!(target: "first_word", thread = %thread_id, "set thread config");
                 let switching = self
                     .workspace
-                    .chat(&chat_id)
+                    .thread(&thread_id)
                     .map_err(failed)?
-                    .and_then(|chat| chat.config)
+                    .and_then(|thread| thread.config)
                     .is_some_and(|current| current.harness != config.harness);
-                if switching && self.sessions.turn_in_flight(&chat_id) {
+                if switching && self.sessions.turn_in_flight(&thread_id) {
                     return Err(RpcError::Failed(
                         "Wait for the current turn to finish before switching provider".into(),
                     ));
                 }
-                if switching && !self.host_switches_providers(&chat_id) {
+                if switching && !self.host_switches_providers(&thread_id) {
                     return Err(RpcError::Failed(
-                        "This chat's computer needs a newer Pacific to switch provider".into(),
+                        "This thread's computer needs a newer Pacific to switch provider".into(),
                     ));
                 }
-                self.voice.retire_chat(&chat_id);
+                self.voice.retire_thread(&thread_id);
                 self.workspace
-                    .set_chat_config(&chat_id, &config)
+                    .set_thread_config(&thread_id, &config)
                     .map_err(failed)
                     .map(drop)
             }
-            MutateParams::DeleteChat { chat_id } => {
+            MutateParams::DeleteThread { thread_id } => {
                 let on_cloud = self
                     .workspace
-                    .chat(&chat_id)
+                    .thread(&thread_id)
                     .ok()
                     .flatten()
-                    .is_some_and(|chat| pacific_proto::is_cloud_device(&chat.device_id, ""));
-                let children = chat_descendants(
-                    &self.workspace.read_chats().unwrap_or_default(),
-                    &chat_id,
+                    .is_some_and(|thread| pacific_proto::is_cloud_device(&thread.device_id, ""));
+                let children = thread_descendants(
+                    &self.workspace.read_threads().unwrap_or_default(),
+                    &thread_id,
                     on_cloud,
                 );
                 let cloud_children: Vec<String> = children
@@ -2524,26 +2719,27 @@ impl EngineRpc {
                     .map(|(id, _)| id.clone())
                     .collect();
                 let children: Vec<String> = children.into_iter().map(|(id, _)| id).collect();
-                self.voice.retire_chat(&chat_id);
-                self.sessions.prune_frozen_context(&chat_id);
-                self.workspace.delete_chat(&chat_id).map_err(failed)?;
-                self.doc_host.purge_chat(&chat_id);
-                if let Err(err) = self.meta_harness.search_index.delete_chat(&chat_id) {
-                    tracing::debug!(chat = %chat_id, error = %err, "search index delete failed");
+                self.voice.retire_thread(&thread_id);
+                self.sessions.prune_frozen_context(&thread_id);
+                self.workspace.delete_thread(&thread_id).map_err(failed)?;
+                self.doc_host.purge_thread(&thread_id);
+                self.artifacts().forget(&thread_id);
+                if let Err(err) = self.meta_harness.search_index.delete_chat(&thread_id) {
+                    tracing::debug!(thread = %thread_id, error = %err, "search index delete failed");
                 }
                 for child in &children {
-                    self.voice.retire_chat(child);
+                    self.voice.retire_thread(child);
                     self.sessions.prune_frozen_context(child);
-                    if let Err(err) = self.workspace.delete_chat(child) {
-                        tracing::warn!(chat = %child, error = %err, "deleting a deleted chat's child failed");
+                    if let Err(err) = self.workspace.delete_thread(child) {
+                        tracing::warn!(thread = %child, error = %err, "deleting a deleted thread's child failed");
                     }
-                    self.doc_host.purge_chat(child);
+                    self.doc_host.purge_thread(child);
                     if let Err(err) = self.meta_harness.search_index.delete_chat(child) {
-                        tracing::debug!(chat = %child, error = %err, "search index delete failed for child");
+                        tracing::debug!(thread = %child, error = %err, "search index delete failed for child");
                     }
                 }
                 if on_cloud {
-                    self.delete_cloud_machines(std::iter::once(chat_id).chain(cloud_children).collect());
+                    self.delete_cloud_machines(std::iter::once(thread_id).chain(cloud_children).collect());
                 }
                 Ok(())
             }
@@ -2580,7 +2776,7 @@ impl EngineRpc {
                     .map_err(failed)
                     .map(drop)
             }
-            MutateParams::SetChatSleep { chat_id, until } => {
+            MutateParams::SetThreadSleep { thread_id, until } => {
                 let until = match until {
                     Some(ms) => Some(
                         chrono::DateTime::<chrono::Utc>::from_timestamp_millis(ms)
@@ -2589,16 +2785,16 @@ impl EngineRpc {
                     None => None,
                 };
                 self.workspace
-                    .set_chat_sleep(&chat_id, until)
+                    .set_thread_sleep(&thread_id, until)
                     .map_err(failed)
                     .map(drop)
             }
-            MutateParams::MarkChatSeen { chat_id, at } => {
+            MutateParams::MarkThreadSeen { thread_id, at } => {
                 let at = at
                     .and_then(chrono::DateTime::<chrono::Utc>::from_timestamp_millis)
                     .unwrap_or_else(chrono::Utc::now);
                 self.workspace
-                    .mark_chat_seen(&chat_id, at)
+                    .mark_thread_seen(&thread_id, at)
                     .map_err(failed)
                     .map(drop)
             }
@@ -2606,8 +2802,112 @@ impl EngineRpc {
     }
 }
 
-fn chat_descendants(
-    chats: &[pacific_proto::Chat],
+impl EngineRpc {
+    fn artifacts(&self) -> crate::coordination::Artifacts {
+        crate::coordination::Artifacts::new(self.uploads.dir())
+    }
+
+    fn speak(&self, thread_id: &str, tool: &str, event: AgentEvent) -> Result<(), RpcError> {
+        if !self.workspace.thread(thread_id).ok().flatten().is_some_and(|thread| thread.is_coordinator()) {
+            return Err(RpcError::BadParams(format!("only a space has {tool}")));
+        }
+        if !self.sessions.turn_in_flight(thread_id) || !self.sessions.inject_event(thread_id, event) {
+            return Err(no_turn_for(tool));
+        }
+        Ok(())
+    }
+
+    fn coordination(
+        &self,
+        parent: Option<&str>,
+        role: Option<pacific_proto::ThreadRole>,
+        goal: Option<String>,
+        coordinator_id: Option<String>,
+    ) -> Result<pacific_proto::Coordination, RpcError> {
+        if (role.is_some() || coordinator_id.is_some()) && parent.is_some() {
+            return Err(RpcError::BadParams("a space and its threads have no parent thread".into()));
+        }
+        if role.is_some() && coordinator_id.is_some() {
+            return Err(RpcError::BadParams("a space isn't another's thread".into()));
+        }
+        if let Some(coordinator) = coordinator_id.as_deref()
+            && !self
+                .workspace
+                .thread(coordinator)
+                .ok()
+                .flatten()
+                .is_some_and(|thread| thread.is_coordinator())
+        {
+            return Err(RpcError::BadParams("coordinatorId isn't a space".into()));
+        }
+        Ok(pacific_proto::Coordination {
+            goal: goal.filter(|_| role.is_some()),
+            role,
+            coordinator_id,
+        })
+    }
+
+    fn archive_threads(&self, thread_id: &str) -> Result<(), crate::EngineError> {
+        if !self.workspace.thread(thread_id)?.is_some_and(|thread| thread.is_coordinator()) {
+            return Ok(());
+        }
+        let sessions = self.workspace.merged_sessions(&self.sessions.watch_sessions());
+        let working = |thread: &str| {
+            sessions.iter().any(|s| {
+                s.thread_id == thread
+                    && (matches!(
+                        s.status,
+                        pacific_proto::SessionStatus::Working | pacific_proto::SessionStatus::AwaitingInput
+                    ) || s.waiting.is_some())
+            })
+        };
+        let threads = self.workspace.threads_of(thread_id)?;
+        for thread in threads.iter().filter(|thread| !thread.archived) {
+            if working(&thread.id) {
+                crate::delegation::interrupt(&self.doc_host, &thread.id);
+            }
+            self.workspace.set_thread_archived(&thread.id, true)?;
+        }
+        if working(thread_id) {
+            crate::delegation::interrupt(&self.doc_host, thread_id);
+        }
+        Ok(())
+    }
+
+    async fn thread_outcomes(
+        &self,
+        p: ThreadOutcomesParams,
+    ) -> Result<Vec<crate::coordination::ThreadOutcome>, RpcError> {
+        let failed = |e: crate::EngineError| RpcError::Failed(e.to_string());
+        let space = self
+            .workspace
+            .thread(&p.thread_id)
+            .map_err(failed)?
+            .filter(pacific_proto::Thread::is_coordinator)
+            .ok_or_else(|| RpcError::BadParams("chatId isn't a space".into()))?;
+        let project = match space.space_id.as_deref() {
+            Some(id) => self.workspace.space(id).map_err(failed)?,
+            None => None,
+        };
+        let Some(project) =
+            project.filter(|p| p.git_detected && p.device_id == self.doc_host.device_id())
+        else {
+            return Ok(Vec::new());
+        };
+        let threads = self.workspace.threads_of(&p.thread_id).map_err(failed)?;
+        Ok(crate::coordination::thread_outcomes(
+            &self.repos,
+            &self.github,
+            std::path::Path::new(&project.path),
+            &threads,
+            p.refresh,
+        )
+        .await)
+    }
+}
+
+fn thread_descendants(
+    threads: &[pacific_proto::Thread],
     root: &str,
     root_on_cloud: bool,
 ) -> Vec<(String, bool)> {
@@ -2615,16 +2915,16 @@ fn chat_descendants(
     let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::from([root]);
     let mut frontier: Vec<(&str, bool)> = vec![(root, root_on_cloud)];
     while let Some((parent, parent_on_cloud)) = frontier.pop() {
-        for chat in chats {
-            if chat.parent_chat_id.as_deref() != Some(parent) {
+        for thread in threads {
+            if thread.parent_thread_id.as_deref() != Some(parent) {
                 continue;
             }
-            let on_cloud = pacific_proto::is_cloud_device(&chat.device_id, "");
-            if (on_cloud && !parent_on_cloud) || !seen.insert(chat.id.as_str()) {
+            let on_cloud = pacific_proto::is_cloud_device(&thread.device_id, "");
+            if (on_cloud && !parent_on_cloud) || !seen.insert(thread.id.as_str()) {
                 continue;
             }
-            out.push((chat.id.clone(), on_cloud));
-            frontier.push((chat.id.as_str(), on_cloud));
+            out.push((thread.id.clone(), on_cloud));
+            frontier.push((thread.id.as_str(), on_cloud));
         }
     }
     out
@@ -2822,7 +3122,7 @@ fn forwardable(method: &str) -> bool {
     }
     matches!(
         method,
-        methods::FORK_SIDE_CHAT
+        methods::FORK_SIDE_THREAD
             | methods::LIST_HARNESSES
             | methods::LIST_ACP_REGISTRY
             | methods::ADD_ACP_AGENT
@@ -2943,8 +3243,10 @@ fn forwardable(method: &str) -> bool {
             | methods::UPLOAD_CHUNK
             | methods::UPLOAD_COMMIT
             | methods::READ_ATTACHMENT_CHUNK
-            | methods::READ_CHAT_IMAGE_CHUNK
+            | methods::READ_THREAD_IMAGE_CHUNK
             | methods::READ_TOOL_OUTPUT
+            | methods::READ_ARTIFACT
+            | methods::THREAD_OUTCOMES
             | methods::UPDATE_STATUS
             | methods::APPLY_UPDATE
             | methods::WATCH_HARNESS_UPDATES
@@ -3145,12 +3447,12 @@ fn doc_messages_stream_from(
 
 async fn windowed_doc_messages_stream(
     host: crate::doc_host::DocHost,
-    chat_id: String,
+    thread_id: String,
     window: pacific_doc::TranscriptWindow,
 ) -> Result<BoxStream<'static, serde_json::Value>, RpcError> {
     use pacific_doc::transcript_delta::{TranscriptFrame, diff_transcript};
     let (rx, doc) = tokio::task::spawn_blocking(move || {
-        let handle = host.open(&chat_id)?;
+        let handle = host.open(&thread_id)?;
         Ok::<_, crate::EngineError>((handle.watch_messages(), handle.doc_arc()))
     })
     .await
@@ -3200,12 +3502,12 @@ const SINCE_TAIL_PARTS: usize = 2_048;
 
 async fn since_doc_messages_stream(
     host: crate::doc_host::DocHost,
-    chat_id: String,
+    thread_id: String,
     options: pacific_doc::DiffOptions,
     known: Vec<(String, u64)>,
 ) -> Result<BoxStream<'static, serde_json::Value>, RpcError> {
     let (preview, handle, known) = match tokio::task::spawn_blocking(move || {
-        let handle = host.open(&chat_id)?;
+        let handle = host.open(&thread_id)?;
         let tail = match handle.transcript_is_long() {
             true => handle.doc().read_newest_entries(SINCE_TAIL_ENTRIES, SINCE_TAIL_PARTS)?,
             false => Vec::new(),
@@ -3248,7 +3550,7 @@ async fn since_doc_messages_stream(
 }
 
 fn since_stream(
-    handle: &crate::doc_host::ChatDocHandle,
+    handle: &crate::doc_host::ThreadDocHandle,
     options: pacific_doc::DiffOptions,
     known: &[(String, u64)],
 ) -> Result<BoxStream<'static, serde_json::Value>, crate::EngineError> {
@@ -3284,11 +3586,11 @@ fn since_stream(
 
 async fn opening_doc_messages_stream(
     host: crate::doc_host::DocHost,
-    chat_id: String,
+    thread_id: String,
     options: pacific_doc::DiffOptions,
 ) -> Result<BoxStream<'static, serde_json::Value>, RpcError> {
     let (handle, preview) = tokio::task::spawn_blocking(move || {
-        let handle = host.open(&chat_id)?;
+        let handle = host.open(&thread_id)?;
         let entries = handle.doc().read_opening_tail(128)?;
         let mut preview = serde_json::to_value(pacific_doc::TranscriptUpdate {
             frame: pacific_doc::TranscriptFrame::reset(&entries),
@@ -3492,37 +3794,40 @@ impl EngineRpc {
                 let p: RegisterDelegatedParams = parse_params(params)?;
                 let child = self
                     .workspace
-                    .chat(&p.child_chat_id)
+                    .thread(&p.child_thread_id)
                     .map_err(|e| RpcError::Failed(e.to_string()))?
-                    .filter(|child| child.parent_chat_id.as_deref() == Some(p.chat_id.as_str()))
-                    .ok_or_else(|| RpcError::Failed("That chat isn't a child of this one".into()))?;
-                let all_chats = self.workspace.read_chats().unwrap_or_default();
-                let parent = all_chats.iter().find(|c| c.id == p.chat_id);
+                    .filter(|child| {
+                        child.parent_thread_id.as_deref() == Some(p.thread_id.as_str())
+                            || child.is_thread_of(&p.thread_id)
+                    })
+                    .ok_or_else(|| RpcError::Failed("That thread isn't a child of this one".into()))?;
+                let all_threads = self.workspace.read_threads().unwrap_or_default();
+                let parent = all_threads.iter().find(|c| c.id == p.thread_id);
                 let is_agent = matches!(pacific_rpc::caller(), pacific_rpc::Caller::Agent { .. });
                 // Always derive root_chat_id and depth from the server-side parent record.
                 let root_chat_id = if parent.is_some() {
-                    self.meta_harness.root_id_for_chat(&self.workspace, &p.chat_id)
+                    self.meta_harness.root_id_for_chat(&self.workspace, &p.thread_id)
                 } else {
-                    p.chat_id.clone()
+                    p.thread_id.clone()
                 };
                 let parent_depth = if parent.is_some() {
-                    crate::meta_harness_rpc::effective_depth(&all_chats, &p.chat_id)
+                    crate::meta_harness_rpc::effective_depth(&all_threads, &p.thread_id)
                 } else {
                     0
                 };
                 let parent_tree_path = parent.and_then(|par| par.tree_path.clone());
                 let ancestry_chain =
-                    crate::meta_harness_rpc::build_ancestry_chain(&p.chat_id, &all_chats);
-                let existing_tasks = self.sessions.delegations().of_parent(&p.chat_id);
+                    crate::meta_harness_rpc::build_ancestry_chain(&p.thread_id, &all_threads);
+                let existing_tasks = self.sessions.delegations().of_parent(&p.thread_id);
                 let active_children_of_parent = existing_tasks.iter().filter(|t| t.is_open()).count();
-                let total_tree_spawns = all_chats
+                let total_tree_spawns = all_threads
                     .iter()
                     .filter(|c| {
                         c.id != root_chat_id
                             && c.id != child.id
                             && (c.root_chat_id.as_deref() == Some(root_chat_id.as_str())
-                                || c.parent_chat_id.as_deref() == Some(root_chat_id.as_str())
-                                || crate::meta_harness_rpc::build_ancestry_chain(&c.id, &all_chats)
+                                || c.parent_thread_id.as_deref() == Some(root_chat_id.as_str())
+                                || crate::meta_harness_rpc::build_ancestry_chain(&c.id, &all_threads)
                                     .iter()
                                     .any(|anc| anc == &root_chat_id))
                     })
@@ -3530,7 +3835,7 @@ impl EngineRpc {
                 let requested_model = child.config.as_ref().and_then(|c| c.model.clone());
                 let spawn_req = crate::tree_governance::SpawnCheckRequest {
                     root_chat_id: root_chat_id.clone(),
-                    parent_chat_id: p.chat_id.clone(),
+                    parent_chat_id: p.thread_id.clone(),
                     parent_depth,
                     parent_tree_path: parent_tree_path.clone(),
                     ancestry_chain,
@@ -3561,11 +3866,11 @@ impl EngineRpc {
                         Some(
                             self.meta_harness
                                 .governance
-                                .allocate_child_path(&p.chat_id, parent_tree_path.as_deref()),
+                                .allocate_child_path(&p.thread_id, parent_tree_path.as_deref()),
                         )
                     });
                 let isolation = p.isolation.or(child.isolation);
-                let _ = self.workspace.set_chat_meta(
+                let _ = self.workspace.set_thread_meta(
                     &child.id,
                     crate::workspace_host::ChatMetaOverlay {
                         root_chat_id: Some(root_chat_id.clone()),
@@ -3582,13 +3887,14 @@ impl EngineRpc {
                     .map(pacific_proto::view::single_line)
                     .find(|t| !t.trim().is_empty())
                     .unwrap_or_else(|| "Subagent".into());
+                let of_space = child.is_thread_of(&p.thread_id);
                 let task = self
                     .sessions
                     .delegations()
                     .register_nested(
                         crate::delegation::NewTask {
-                            parent_turn_id: crate::delegation::current_turn(&self.doc_host, &p.chat_id),
-                            parent_chat_id: p.chat_id.clone(),
+                            parent_turn_id: crate::delegation::current_turn(&self.doc_host, &p.thread_id),
+                            parent_thread_id: p.thread_id.clone(),
                             target_device_id: child.device_id.clone(),
                             message_id: p.message_id,
                             harness: child
@@ -3600,7 +3906,8 @@ impl EngineRpc {
                             mode: p.mode.unwrap_or_default(),
                             completion_wake: p.completion_wake.unwrap_or_default(),
                             baseline: crate::delegation::baseline_of(&sessions, &child),
-                            child_chat_id: child.id.clone(),
+                            of_space,
+                            child_thread_id: child.id.clone(),
                         },
                         crate::delegation::NestedTaskMeta {
                             root_chat_id: Some(root_chat_id.clone()),
@@ -3619,7 +3926,7 @@ impl EngineRpc {
                     pacific_proto::RunTelemetryEventKind::DelegationSpawned,
                     None,
                     serde_json::json!({
-                        "parentChatId": p.chat_id,
+                        "parentChatId": p.thread_id,
                         "taskId": task.task_id,
                         "depth": derived_depth,
                         "treePath": derived_tree_path,
@@ -3631,12 +3938,12 @@ impl EngineRpc {
                 let p: UpdateDelegatedParams = parse_params(params)?;
                 let tasks = self.sessions.delegations();
                 let ok = match p.action.as_str() {
-                    "cancel" => match tasks.cancel(&p.chat_id, &p.task_id) {
+                    "cancel" => match tasks.cancel(&p.thread_id, &p.task_id) {
                         Some(task) => {
-                            let all_chats = self.workspace.read_chats().unwrap_or_default();
-                            let descendants = tasks.stop_tree_cascade(&task.child_chat_id, &all_chats, None);
+                            let all_threads = self.workspace.read_threads().unwrap_or_default();
+                            let descendants = tasks.stop_tree_cascade(&task.child_thread_id, &all_threads, None);
                             if task.is_open() {
-                                crate::delegation::interrupt(&self.doc_host, &task.child_chat_id);
+                                crate::delegation::interrupt(&self.doc_host, &task.child_thread_id);
                             }
                             for desc in &descendants {
                                 crate::delegation::interrupt(&self.doc_host, desc);
@@ -3645,9 +3952,9 @@ impl EngineRpc {
                         }
                         None => false,
                     },
-                    "acknowledge" => tasks.acknowledge(&p.chat_id, &p.task_id, p.status),
-                    "async" => tasks.make_async(&p.chat_id, &p.task_id),
-                    "discard" => tasks.discard(&p.chat_id, &p.task_id),
+                    "acknowledge" => tasks.acknowledge(&p.thread_id, &p.task_id, p.status),
+                    "async" => tasks.make_async(&p.thread_id, &p.task_id),
+                    "discard" => tasks.discard(&p.thread_id, &p.task_id),
                     other => return Err(RpcError::BadParams(format!("unknown action {other:?}"))),
                 };
                 RpcReply::value(&serde_json::json!({ "ok": ok }))
@@ -3655,10 +3962,10 @@ impl EngineRpc {
             methods::NOTE_HANDED => {
                 let p: NoteHandedParams = parse_params(params)?;
                 let ok = self.sessions.note_handed(
-                    &p.chat_id,
+                    &p.thread_id,
                     pacific_proto::AgentEvent::Handed {
                         index: p.index,
-                        chat_id: p.handed_chat_id,
+                        thread_id: p.handed_thread_id,
                         title: p.title,
                         message: p.message,
                     },
@@ -3668,7 +3975,7 @@ impl EngineRpc {
             methods::LIST_DELEGATED_TASKS => {
                 let p: StopWaitingParams = parse_params(params)?;
                 let sessions = self.workspace.merged_sessions(&self.sessions.watch_sessions());
-                RpcReply::value(&self.sessions.delegations().views(&p.chat_id, &sessions))
+                RpcReply::value(&self.sessions.delegations().views(&p.thread_id, &sessions))
             }
             methods::GET_ASYNC_DELEGATION => RpcReply::value(&serde_json::json!({
                 "enabled": true,
@@ -3841,10 +4148,10 @@ impl RpcService for EngineRpc {
             if matches!(
                 method,
                 methods::CLOUD_SESSION_WAKE | methods::CLOUD_SESSION_RETRY
-            ) && let Ok(p) = serde_json::from_value::<ChatParams>(params.clone())
-                && let Err(err) = self.doc_host.restart_waiting_clocks(&p.chat_id)
+            ) && let Ok(p) = serde_json::from_value::<ThreadParams>(params.clone())
+                && let Err(err) = self.doc_host.restart_waiting_clocks(&p.thread_id)
             {
-                tracing::warn!(chat = %p.chat_id, %err, "waiting messages not restarted for a wake");
+                tracing::warn!(thread = %p.thread_id, %err, "waiting messages not restarted for a wake");
             }
             return Box::pin(crate::cloud_client::dispatch(
                 self.cloud(),
@@ -3983,8 +4290,9 @@ impl RpcService for EngineRpc {
                 #[serde(rename_all = "camelCase")]
                 struct Params {
                     harness: HarnessId,
+                    #[serde(rename = "chatId")]
                     #[serde(default)]
-                    chat_id: Option<String>,
+                    thread_id: Option<String>,
                     #[serde(default)]
                     space_id: Option<String>,
                     #[serde(default)]
@@ -3994,7 +4302,7 @@ impl RpcService for EngineRpc {
                 let root = self
                     .catalog_root(&FileSearchParams {
                         query: String::new(),
-                        chat_id: p.chat_id,
+                        thread_id: p.thread_id,
                         space_id: p.space_id,
                         path: p.path,
                     })
@@ -4011,8 +4319,9 @@ impl RpcService for EngineRpc {
                 #[serde(rename_all = "camelCase")]
                 struct Params {
                     harness: HarnessId,
+                    #[serde(rename = "chatId")]
                     #[serde(default)]
-                    chat_id: Option<String>,
+                    thread_id: Option<String>,
                     #[serde(default)]
                     space_id: Option<String>,
                     #[serde(default)]
@@ -4022,7 +4331,7 @@ impl RpcService for EngineRpc {
                 let root = self
                     .catalog_root(&FileSearchParams {
                         query: String::new(),
-                        chat_id: p.chat_id,
+                        thread_id: p.thread_id,
                         space_id: p.space_id,
                         path: p.path,
                     })
@@ -4038,7 +4347,7 @@ impl RpcService for EngineRpc {
                 let p: QueueCommandParams = parse_params(params)?;
                 let command_id = self
                     .doc_host
-                    .queue_command_with_transfers(&p.chat_id, p.command, p.transfers)
+                    .queue_command_with_transfers(&p.thread_id, p.command, p.transfers)
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
                 RpcReply::value(&serde_json::json!({ "commandId": command_id }))
             }
@@ -4046,7 +4355,8 @@ impl RpcService for EngineRpc {
                 #[derive(Deserialize)]
                 #[serde(rename_all = "camelCase")]
                 struct WarmStartParams {
-                    chat_id: String,
+                    #[serde(rename = "chatId")]
+                    thread_id: String,
                     request: pacific_proto::RunRequest,
                     #[serde(default)]
                     typed: bool,
@@ -4060,7 +4370,7 @@ impl RpcService for EngineRpc {
                     harness,
                     |name| std::env::var_os(name).is_some_and(|v| !v.is_empty()),
                 ) {
-                    self.sessions.warm_stop(&p.chat_id).await;
+                    self.sessions.warm_stop(&p.thread_id).await;
                     return RpcReply::value(
                         &serde_json::json!({ "outcome": crate::sessions::WarmOutcome::Unsupported }),
                     );
@@ -4074,21 +4384,21 @@ impl RpcService for EngineRpc {
                 }
                 let outcome = self
                     .sessions
-                    .warm_start(&p.chat_id, harness, p.request, p.typed)
+                    .warm_start(&p.thread_id, harness, p.request, p.typed)
                     .await
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
                 RpcReply::value(&serde_json::json!({ "outcome": outcome }))
             }
             methods::WARM_STOP => {
-                let p: ChatParams = parse_params(params)?;
-                self.sessions.warm_stop(&p.chat_id).await;
+                let p: ThreadParams = parse_params(params)?;
+                self.sessions.warm_stop(&p.thread_id).await;
                 RpcReply::value(&serde_json::json!({}))
             }
             methods::TAKE_PROJECT_ACTION_SETUP => {
                 let p: TakeProjectActionSetupParams = parse_params(params)?;
                 let outcome = self
                     .project_actions
-                    .take_setup_handoff(&p.command_id, &p.chat_id);
+                    .take_setup_handoff(&p.command_id, &p.thread_id);
                 match outcome {
                     Some(outcome) => RpcReply::value(&serde_json::json!({
                         "ready": true,
@@ -4099,9 +4409,9 @@ impl RpcService for EngineRpc {
                 }
             }
             methods::RETRY_DELIVERY => {
-                let p: ChatParams = parse_params(params)?;
+                let p: ThreadParams = parse_params(params)?;
                 self.doc_host
-                    .retry_delivery(&p.chat_id)
+                    .retry_delivery(&p.thread_id)
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
                 RpcReply::value(&serde_json::json!({}))
             }
@@ -4109,32 +4419,35 @@ impl RpcService for EngineRpc {
                 let p: RelayCommandParams = parse_params(params)?;
                 let outcome = self
                     .doc_host
-                    .ingest_relayed_command(&p.chat_id, p.entry)
+                    .ingest_relayed_command(&p.thread_id, p.entry)
                     .await
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
                 RpcReply::value(&serde_json::json!({ "outcome": outcome }))
             }
-            methods::FORK_SIDE_CHAT => {
+            methods::FORK_SIDE_THREAD => {
                 #[derive(Deserialize)]
                 #[serde(rename_all = "camelCase")]
                 struct ForkParams {
-                    chat_id: String,
-                    source_chat_id: String,
+                    #[serde(rename = "chatId")]
+                    thread_id: String,
+                    #[serde(rename = "sourceChatId")]
+                    source_thread_id: String,
+                    #[serde(rename = "parentChatId")]
                     #[serde(default)]
-                    parent_chat_id: Option<String>,
+                    parent_thread_id: Option<String>,
                 }
                 let p: ForkParams = parse_params(params)?;
-                let parent_chat_id = p
-                    .parent_chat_id
+                let parent_thread_id = p
+                    .parent_thread_id
                     .clone()
                     .filter(|id| !id.trim().is_empty())
-                    .unwrap_or_else(|| p.source_chat_id.clone());
+                    .unwrap_or_else(|| p.source_thread_id.clone());
                 let failed = |e: crate::EngineError| RpcError::Failed(e.to_string());
                 let source = self
                     .workspace
-                    .chat(&p.source_chat_id)
+                    .thread(&p.source_thread_id)
                     .map_err(failed)?
-                    .ok_or_else(|| RpcError::Failed("Source chat no longer exists".into()))?;
+                    .ok_or_else(|| RpcError::Failed("Source thread no longer exists".into()))?;
                 if source.device_id != self.doc_host.device_id() {
                     return Err(RpcError::Failed(
                         "Fork must be created on the source device".into(),
@@ -4142,15 +4455,15 @@ impl RpcService for EngineRpc {
                 }
                 if let Some(existing) = self
                     .workspace
-                    .chat(&p.chat_id)
+                    .thread(&p.thread_id)
                     .map_err(|e| RpcError::Failed(e.to_string()))?
                 {
-                    if existing.parent_chat_id.as_deref() == Some(parent_chat_id.as_str()) {
+                    if existing.parent_thread_id.as_deref() == Some(parent_thread_id.as_str()) {
                         return RpcReply::value(&existing);
                     }
-                    return Err(RpcError::Failed("Chat id already exists".into()));
+                    return Err(RpcError::Failed("Thread id already exists".into()));
                 }
-                let source_doc = self.doc_host.open(&p.source_chat_id).map_err(failed)?;
+                let source_doc = self.doc_host.open(&p.source_thread_id).map_err(failed)?;
                 let entries = source_doc
                     .doc()
                     .read_entries()
@@ -4163,22 +4476,23 @@ impl RpcService for EngineRpc {
                     })
                     .ok_or_else(|| {
                         RpcError::Failed(
-                            "Wait for a completed response before starting a side chat".into(),
+                            "Wait for a completed response before starting a side thread".into(),
                         )
                     })?;
-                let mut chat = source.clone();
-                chat.id = p.chat_id;
-                chat.parent_chat_id = Some(parent_chat_id);
-                chat.title = None;
-                chat.archived = false;
-                chat.created_at = chrono::Utc::now();
-                chat.last_message_at = None;
-                chat.last_message_preview = None;
-                chat.last_seen_at = None;
-                chat.harness_session_id = None;
-                chat.harness_session_cwd = None;
-                chat.room_gen = Some(2);
-                let target = self.doc_host.open(&chat.id).map_err(failed)?;
+                let mut thread = source.clone();
+                thread.id = p.thread_id;
+                thread.parent_thread_id = Some(parent_thread_id);
+                thread.title = None;
+                thread.archived = false;
+                thread.opening = false;
+                thread.created_at = chrono::Utc::now();
+                thread.last_message_at = None;
+                thread.last_message_preview = None;
+                thread.last_seen_at = None;
+                thread.harness_session_id = None;
+                thread.harness_session_cwd = None;
+                thread.room_gen = Some(2);
+                let target = self.doc_host.open(&thread.id).map_err(failed)?;
                 let existing = target
                     .doc()
                     .read_entries()
@@ -4211,7 +4525,7 @@ impl RpcService for EngineRpc {
                         .push_message(&entry)
                         .map_err(|e| RpcError::Failed(e.to_string()))?;
                 }
-                let marker_id = format!("fork:{}", chat.id);
+                let marker_id = format!("fork:{}", thread.id);
                 if !existing.iter().any(|e| e.id == marker_id) {
                     let source_title = source
                         .title
@@ -4226,19 +4540,20 @@ impl RpcService for EngineRpc {
                             role: pacific_doc::MessageRole::System,
                             parts: vec![pacific_doc::MessagePart::Fork {
                                 id: marker_id,
-                                source_chat_id: source.id.clone(),
+                                source_thread_id: source.id.clone(),
                                 source_title,
                             }],
                             created_at: chrono::Utc::now().timestamp_millis(),
                             device_id: self.doc_host.device_id().to_owned(),
                             status: Some(pacific_doc::MessageStatus::Complete),
                             continuation_of: None,
+                            reactions: Vec::new(),
                         })
                         .map_err(|e| RpcError::Failed(e.to_string()))?;
                 }
                 self.doc_host.persist_fork(&target).map_err(failed)?;
-                self.workspace.import_chat_row(&chat).map_err(failed)?;
-                RpcReply::value(&chat)
+                self.workspace.import_thread_row(&thread).map_err(failed)?;
+                RpcReply::value(&thread)
             }
             methods::POST_NOTIFICATION => {
                 #[derive(serde::Deserialize)]
@@ -4276,10 +4591,10 @@ impl RpcService for EngineRpc {
                 self.viewport_focus.set(&p.viewport_id, p.focused);
                 RpcReply::value(&serde_json::json!({}))
             }
-            methods::FOCUS_CHAT => {
-                let p: ChatParams = parse_params(params)?;
+            methods::FOCUS_THREAD => {
+                let p: ThreadParams = parse_params(params)?;
                 self.doc_host
-                    .focus_chat(&p.chat_id)
+                    .focus_thread(&p.thread_id)
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
                 RpcReply::value(&serde_json::json!({}))
             }
@@ -4306,11 +4621,11 @@ impl RpcService for EngineRpc {
                     .map(|v| serde_json::from_value::<Vec<(String, u64)>>(v.clone()))
                     .transpose()
                     .map_err(|e| RpcError::BadParams(e.to_string()))?;
-                let p: ChatParams = parse_params(params)?;
+                let p: ThreadParams = parse_params(params)?;
                 let viewer = (!matches!(pacific_rpc::caller(), pacific_rpc::Caller::Agent { .. }))
-                    .then(|| self.sessions.retain_viewer(&p.chat_id));
+                    .then(|| self.sessions.retain_viewer(&p.thread_id));
                 if let Some(window) = window {
-                    return windowed_doc_messages_stream(self.doc_host.clone(), p.chat_id, window)
+                    return windowed_doc_messages_stream(self.doc_host.clone(), p.thread_id, window)
                         .await
                         .map(|stream| {
                             RpcReply::Stream(
@@ -4323,15 +4638,15 @@ impl RpcService for EngineRpc {
                             )
                         });
                 }
-                let interest = self.diff_sync.retain_chat(&p.chat_id);
+                let interest = self.diff_sync.retain_thread(&p.thread_id);
                 let stream = if let Some(known) = known {
-                    since_doc_messages_stream(self.doc_host.clone(), p.chat_id, options, known).await?
+                    since_doc_messages_stream(self.doc_host.clone(), p.thread_id, options, known).await?
                 } else if opening_tail {
-                    opening_doc_messages_stream(self.doc_host.clone(), p.chat_id, options).await?
+                    opening_doc_messages_stream(self.doc_host.clone(), p.thread_id, options).await?
                 } else {
                     let handle = self
                         .doc_host
-                        .open(&p.chat_id)
+                        .open(&p.thread_id)
                         .map_err(|e| RpcError::Failed(e.to_string()))?;
                     doc_messages_stream(handle.watch_messages(), handle.doc_arc(), options)
                 };
@@ -4345,10 +4660,10 @@ impl RpcService for EngineRpc {
                 ))
             }
             methods::WATCH_QUEUE => {
-                let p: ChatParams = parse_params(params)?;
+                let p: ThreadParams = parse_params(params)?;
                 let handle = self
                     .doc_host
-                    .open(&p.chat_id)
+                    .open(&p.thread_id)
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
                 let rx = handle.watch_queue();
                 Ok(RpcReply::Stream(
@@ -4368,20 +4683,20 @@ impl RpcService for EngineRpc {
                 if let Some(cfg) = &p.config {
                     let switching = self
                         .workspace
-                        .chat(&p.chat_id)
+                        .thread(&p.thread_id)
                         .map_err(|e| RpcError::Failed(e.to_string()))?
-                        .and_then(|chat| chat.config)
+                        .and_then(|thread| thread.config)
                         .is_some_and(|current| current.harness != cfg.harness);
-                    if switching && !self.host_switches_providers(&p.chat_id) {
+                    if switching && !self.host_switches_providers(&p.thread_id) {
                         return Err(RpcError::Failed(
-                            "This chat's computer needs a newer Pacific to switch provider".into(),
+                            "This thread's computer needs a newer Pacific to switch provider".into(),
                         ));
                     }
                 }
                 let id = self
                     .doc_host
                     .queue_message_with_config(
-                        &p.chat_id,
+                        &p.thread_id,
                         &p.text,
                         p.attachments,
                         p.hold_for_turn_end,
@@ -4395,7 +4710,7 @@ impl RpcService for EngineRpc {
                 let p: QueuedMessageParams = parse_params(params)?;
                 let changed = self
                     .doc_host
-                    .update_queued_message(&p.chat_id, &p.id, &p.text)
+                    .update_queued_message(&p.thread_id, &p.id, &p.text)
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
                 RpcReply::value(&serde_json::json!({ "changed": changed }))
             }
@@ -4404,7 +4719,7 @@ impl RpcService for EngineRpc {
                 let outcome = self
                     .doc_host
                     .begin_queued_message_edit(
-                        &p.chat_id,
+                        &p.thread_id,
                         &p.id,
                         &p.editor_device_id,
                         &p.editor_instance_id,
@@ -4419,7 +4734,7 @@ impl RpcService for EngineRpc {
                 let p: RenewQueuedMessageEditParams = parse_params(params)?;
                 let outcome = self
                     .doc_host
-                    .renew_queued_message_edit(&p.chat_id, &p.id, &p.lease_id)
+                    .renew_queued_message_edit(&p.thread_id, &p.id, &p.lease_id)
                     .await
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
                 RpcReply::value(
@@ -4445,7 +4760,7 @@ impl RpcService for EngineRpc {
                 let outcome = self
                     .doc_host
                     .finish_queued_message_edit_with_attachments(
-                        &p.chat_id,
+                        &p.thread_id,
                         &p.id,
                         &p.lease_id,
                         action,
@@ -4463,7 +4778,7 @@ impl RpcService for EngineRpc {
                 let p: QueuedMessageParams = parse_params(params)?;
                 let changed = self
                     .doc_host
-                    .move_queued_message(&p.chat_id, &p.id, p.to_index)
+                    .move_queued_message(&p.thread_id, &p.id, p.to_index)
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
                 RpcReply::value(&serde_json::json!({ "changed": changed }))
             }
@@ -4471,7 +4786,7 @@ impl RpcService for EngineRpc {
                 let p: QueuedMessageParams = parse_params(params)?;
                 let removed = self
                     .doc_host
-                    .remove_queued_message(&p.chat_id, &p.id)
+                    .remove_queued_message(&p.thread_id, &p.id)
                     .await
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
                 RpcReply::value(&serde_json::json!({ "removed": removed }))
@@ -4492,10 +4807,10 @@ impl RpcService for EngineRpc {
                             self.commands.stop(&id).await.map_err(RpcError::Failed)?;
                         }
                     }
-                    self.sessions.hide_command(&p.chat_id, &p.task_id);
+                    self.sessions.hide_command(&p.thread_id, &p.task_id);
                     return RpcReply::value(&serde_json::json!({ "stopping": true }));
                 }
-                let stopping = self.sessions.stop_background_task(&p.chat_id, &p.task_id);
+                let stopping = self.sessions.stop_background_task(&p.thread_id, &p.task_id);
                 RpcReply::value(&serde_json::json!({ "stopping": stopping }))
             }
             methods::AWAIT_BACKGROUND => {
@@ -4505,14 +4820,14 @@ impl RpcService for EngineRpc {
                 }
                 match self
                     .sessions
-                    .await_background(&p.chat_id, &p.task_ids, p.waiting.unwrap_or(true))
+                    .await_background(&p.thread_id, &p.task_ids, p.waiting.unwrap_or(true))
                 {
                     Ok(outcome) => RpcReply::value(&serde_json::json!({
                         "matched": outcome.matched,
                         "unmatched": outcome.unmatched,
                     })),
                     Err(crate::sessions::AwaitRefused::NoRun) => Err(RpcError::Failed(
-                        "This chat has no running agent here".into(),
+                        "This thread has no running agent here".into(),
                     )),
                     Err(crate::sessions::AwaitRefused::NoWake) => Err(RpcError::Failed(
                         "This agent's runtime doesn't wake it when background work ends, so it \
@@ -4530,7 +4845,7 @@ impl RpcService for EngineRpc {
             | methods::SET_ASYNC_DELEGATION => self.delegation(method, params),
             methods::STOP_WAITING => {
                 let p: StopWaitingParams = parse_params(params)?;
-                let stopped = self.sessions.stop_waiting(&p.chat_id);
+                let stopped = self.sessions.stop_waiting(&p.thread_id);
                 RpcReply::value(&serde_json::json!({ "stopped": stopped }))
             }
             methods::READ_BACKGROUND_TASK_OUTPUT => {
@@ -4555,7 +4870,7 @@ impl RpcService for EngineRpc {
                 }
                 let output = self
                     .sessions
-                    .background_task_output(&p.chat_id, &p.task_id)
+                    .background_task_output(&p.thread_id, &p.task_id)
                     .await;
                 RpcReply::value(&output)
             }
@@ -4563,7 +4878,7 @@ impl RpcService for EngineRpc {
                 let p: QueuedMessageParams = parse_params(params)?;
                 let sent = self
                     .doc_host
-                    .send_queued_now(&p.chat_id, &p.id)
+                    .send_queued_now(&p.thread_id, &p.id)
                     .await
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
                 RpcReply::value(&serde_json::json!({ "sent": sent }))
@@ -4572,7 +4887,7 @@ impl RpcService for EngineRpc {
                 let p: QueuedMessageParams = parse_params(params)?;
                 let sent = self
                     .doc_host
-                    .steer_queued_now(&p.chat_id, &p.id)
+                    .steer_queued_now(&p.thread_id, &p.id)
                     .await
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
                 RpcReply::value(&serde_json::json!({ "sent": sent }))
@@ -4584,7 +4899,7 @@ impl RpcService for EngineRpc {
                     auth.retry_refresh();
                 }
                 self.workspace.probe();
-                self.doc_host.probe_open_chats();
+                self.doc_host.probe_open_threads();
                 self.doc_host.probe_edge_reachability();
                 RpcReply::value(&serde_json::json!({}))
             }
@@ -4602,7 +4917,7 @@ impl RpcService for EngineRpc {
                         "rejected": s.rejected,
                     })
                 }
-                fn chat2_json(s: &pacific_sync::ChatStatsSnapshot) -> serde_json::Value {
+                fn thread2_json(s: &pacific_sync::ThreadStatsSnapshot) -> serde_json::Value {
                     serde_json::json!({
                         "connected": s.connected,
                         "cursor": s.cursor,
@@ -4620,15 +4935,15 @@ impl RpcService for EngineRpc {
                     })
                 }
                 let workspace = self.workspace.sync_status();
-                let chats: Vec<serde_json::Value> = self
+                let threads: Vec<serde_json::Value> = self
                     .doc_host
                     .sync_statuses()
                     .iter()
-                    .map(|(chat_id, room)| {
+                    .map(|(thread_id, room)| {
                         serde_json::json!({
-                            "chatId": chat_id,
-                            "room": room.as_ref().map(chat2_json),
-                            "state": self.doc_host.chat_sync_state(chat_id),
+                            "chatId": thread_id,
+                            "room": room.as_ref().map(thread2_json),
+                            "state": self.doc_host.thread_sync_state(thread_id),
                         })
                     })
                     .collect();
@@ -4636,7 +4951,7 @@ impl RpcService for EngineRpc {
                     "deviceId": self.doc_host.device_id(),
                     "nowMs": crate::now_ms(),
                     "workspace": workspace.as_ref().map(room_json),
-                    "chats": chats,
+                    "chats": threads,
                     "resources": self.doc_host.sync_resources(),
                 }))
             }
@@ -4653,30 +4968,31 @@ impl RpcService for EngineRpc {
                 #[derive(Deserialize)]
                 #[serde(rename_all = "camelCase")]
                 struct RemoveHeldSendParams {
-                    chat_id: String,
+                    #[serde(rename = "chatId")]
+                    thread_id: String,
                     id: String,
                 }
                 let p: RemoveHeldSendParams = parse_params(params)?;
                 let removed = self
                     .doc_host
-                    .remove_held_send(&p.chat_id, &p.id)
+                    .remove_held_send(&p.thread_id, &p.id)
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
                 RpcReply::value(&serde_json::json!({ "removed": removed }))
             }
             methods::WATCH_WAITING_MESSAGES => {
-                let p: ChatParams = parse_params(params)?;
+                let p: ThreadParams = parse_params(params)?;
                 let (changes, held) = self
                     .doc_host
-                    .watch_waiting_messages(&p.chat_id)
+                    .watch_waiting_messages(&p.thread_id)
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
                 let host = self.doc_host.clone();
-                let chat = p.chat_id;
+                let thread = p.thread_id;
                 Ok(RpcReply::Stream(
                     futures::stream::unfold(
                         (changes, held, true),
                         move |(mut changes, mut held, first)| {
                             let host = host.clone();
-                            let chat = chat.clone();
+                            let thread = thread.clone();
                             async move {
                                 if !first {
                                     tokio::select! {
@@ -4687,7 +5003,7 @@ impl RpcService for EngineRpc {
                                 changes.borrow_and_update();
                                 held.borrow_and_update();
                                 let items = tokio::task::spawn_blocking(move || {
-                                    host.waiting_messages(&chat).unwrap_or_default()
+                                    host.waiting_messages(&thread).unwrap_or_default()
                                 })
                                 .await
                                 .unwrap_or_default();
@@ -4703,7 +5019,7 @@ impl RpcService for EngineRpc {
                 let p: pacific_proto::WatchPreviewsParams = parse_params(params)?;
                 if self
                     .workspace
-                    .chat(&p.chat_id)
+                    .thread(&p.thread_id)
                     .map_err(|e| RpcError::Failed(e.to_string()))?
                     .is_none()
                 {
@@ -4715,26 +5031,26 @@ impl RpcService for EngineRpc {
                     .ok_or_else(|| RpcError::Failed("Preview discovery unavailable".into()))?;
                 let catalog = previews.catalog().clone();
                 let changes = catalog.subscribe();
-                let chats = self.workspace.watch_chats();
+                let threads = self.workspace.watch_threads();
                 let workspace = self.workspace.clone();
                 let stream = futures::stream::unfold(
-                    (changes, chats, true, workspace, catalog, p.chat_id),
-                    |(mut changes, mut chats, first, workspace, catalog, chat_id)| async move {
+                    (changes, threads, true, workspace, catalog, p.thread_id),
+                    |(mut changes, mut threads, first, workspace, catalog, thread_id)| async move {
                         if !first {
                             tokio::select! {
                                 result = changes.changed() => { if result.is_err() { return None; } }
-                                result = chats.changed() => { if result.is_err() { return None; } }
+                                result = threads.changed() => { if result.is_err() { return None; } }
                             }
                         }
                         let mut snapshot = changes.borrow_and_update().clone();
-                        chats.borrow_and_update();
-                        let chat = workspace.chat(&chat_id).ok().flatten();
-                        let device = chat
+                        threads.borrow_and_update();
+                        let thread = workspace.thread(&thread_id).ok().flatten();
+                        let device = thread
                             .as_ref()
                             .map(|c| c.device_id.clone())
                             .unwrap_or_default();
                         snapshot.remote = device != catalog.device_id();
-                        let cwd = chat.and_then(|c| c.cwd);
+                        let cwd = thread.and_then(|c| c.cwd);
                         let cwd = cwd.map(|cwd| {
                             if snapshot.remote {
                                 std::path::PathBuf::from(cwd)
@@ -4751,22 +5067,22 @@ impl RpcService for EngineRpc {
                         snapshot.services.retain(|service| {
                             service.device_id == device
                                 && service.pacific_owned
-                                && (service.chat_id.as_deref() == Some(chat_id.as_str())
+                                && (service.thread_id.as_deref() == Some(thread_id.as_str())
                                     || cwd.as_ref().is_some_and(|cwd| {
                                         cwd == std::path::Path::new(&service.project_cwd)
                                     }))
                         });
                         let value = serde_json::to_value(snapshot).ok()?;
-                        Some((value, (changes, chats, false, workspace, catalog, chat_id)))
+                        Some((value, (changes, threads, false, workspace, catalog, thread_id)))
                     },
                 );
                 Ok(RpcReply::Stream(Box::pin(stream)))
             }
-            methods::WATCH_CHATS if wants_changes(&params) => Ok(RpcReply::Stream(
-                keyed_changes_stream(self.workspace.watch_chats(), "id"),
+            methods::WATCH_THREADS if wants_changes(&params) => Ok(RpcReply::Stream(
+                keyed_changes_stream(self.workspace.watch_threads(), "id"),
             )),
-            methods::WATCH_CHATS => {
-                Ok(RpcReply::Stream(watch_stream(self.workspace.watch_chats())))
+            methods::WATCH_THREADS => {
+                Ok(RpcReply::Stream(watch_stream(self.workspace.watch_threads())))
             }
             methods::WATCH_SIDEBAR_PREFERENCES => Ok(RpcReply::Stream(watch_stream(
                 self.workspace.watch_sidebar_preferences(),
@@ -4891,9 +5207,12 @@ impl RpcService for EngineRpc {
             }
             methods::MUTATE => {
                 let mut p: MutateParams = parse_params(params)?;
-                if let MutateParams::CreateChat {
-                    chat_id,
-                    parent_chat_id,
+                if let MutateParams::CreateThread {
+                    thread_id,
+                    parent_thread_id,
+                    coordinator_id,
+                    role,
+                    goal,
                     space_id,
                     device_id,
                     cwd,
@@ -4903,27 +5222,30 @@ impl RpcService for EngineRpc {
                 {
                     let (eff_parent, eff_space, eff_device, eff_cwd, eff_config) = self
                         .authorize_agent_create_chat(
-                            chat_id,
-                            parent_chat_id.as_deref(),
+                            thread_id,
+                            parent_thread_id.as_deref(),
+                            coordinator_id.as_deref(),
+                            *role,
+                            goal.as_deref(),
                             space_id.as_deref(),
                             device_id.as_deref(),
                             cwd.as_deref(),
                             config.as_ref(),
                         )?;
-                    *parent_chat_id = eff_parent;
+                    *parent_thread_id = eff_parent;
                     *space_id = eff_space;
                     *device_id = eff_device;
                     *cwd = eff_cwd;
                     *config = eff_config;
                 }
-                if let MutateParams::CreateChat {
-                    chat_id,
+                if let MutateParams::CreateThread {
+                    thread_id,
                     space_id,
                     device_id,
                     config,
                     branch,
                     cwd,
-                    parent_chat_id,
+                    parent_thread_id,
                     child_kind,
                     cloud,
                     cloud_reach,
@@ -4934,12 +5256,15 @@ impl RpcService for EngineRpc {
                     stacked_on,
                     draft,
                     labels,
+                    role,
+                    goal,
+                    coordinator_id,
                 } = &p
-                    && let Some(host) = Box::pin(self.cloud_chat_host(
-                        chat_id,
+                    && let Some(host) = Box::pin(self.cloud_thread_host(
+                        thread_id,
                         space_id.as_deref(),
                         device_id.as_deref(),
-                        parent_chat_id.as_deref(),
+                        parent_thread_id.as_deref(),
                         *child_kind,
                         branch.as_deref().filter(|b| !b.is_empty()),
                         *cloud,
@@ -4949,7 +5274,7 @@ impl RpcService for EngineRpc {
                     .await?
                 {
                     let meta = self.derive_chat_meta_overlay(
-                        parent_chat_id.as_deref(),
+                        parent_thread_id.as_deref(),
                         root_chat_id.clone(),
                         *depth,
                         tree_path.clone(),
@@ -4959,29 +5284,58 @@ impl RpcService for EngineRpc {
                         labels.clone(),
                     );
                     if host.row_written {
-                        let _ = self.workspace.set_chat_meta(chat_id, meta);
+                        if !meta.is_empty() {
+                            let _ = self.workspace.set_thread_meta(thread_id, meta);
+                        }
                         return RpcReply::value(&serde_json::json!({
                             "ok": true, "deviceId": host.device_id, "cwd": host.cwd,
                         }));
                     }
                     let failed = |e: crate::EngineError| RpcError::Failed(e.to_string());
                     let cwd = host.cwd.clone().or_else(|| cwd.clone());
-                    self.workspace
-                        .create_chat_hosted_with_meta(
-                            chat_id,
-                            space_id.as_deref(),
-                            device_id.as_deref(),
-                            Some(&host.device_id),
-                            config.clone(),
-                            cwd.clone(),
-                            parent_chat_id.clone(),
-                            *child_kind,
-                            meta,
-                        )
-                        .map_err(failed)?;
+                    let coordination = self.coordination(
+                        parent_thread_id.as_deref(),
+                        *role,
+                        goal.clone(),
+                        coordinator_id.clone(),
+                    )?;
+                    if coordination == pacific_proto::Coordination::default() {
+                        self.workspace
+                            .create_thread_hosted_with_meta(
+                                thread_id,
+                                space_id.as_deref(),
+                                device_id.as_deref(),
+                                Some(&host.device_id),
+                                config.clone(),
+                                cwd.clone(),
+                                parent_thread_id.clone(),
+                                *child_kind,
+                                meta,
+                            )
+                            .map_err(failed)?;
+                    } else {
+                        self.workspace
+                            .create_coordinated_thread(
+                                thread_id,
+                                space_id.as_deref(),
+                                device_id.as_deref(),
+                                Some(&host.device_id),
+                                config.clone(),
+                                cwd.clone(),
+                                parent_thread_id.clone(),
+                                *child_kind,
+                                coordination,
+                            )
+                            .map_err(failed)?;
+                        if !meta.is_empty() {
+                            self.workspace
+                                .set_thread_meta(thread_id, meta)
+                                .map_err(failed)?;
+                        }
+                    }
                     if let Some(branch) = branch.as_deref().filter(|b| !b.is_empty()) {
                         self.workspace
-                            .set_chat_branch(chat_id, branch)
+                            .set_thread_branch(thread_id, branch)
                             .map_err(failed)?;
                     }
                     return RpcReply::value(&serde_json::json!({
@@ -4990,17 +5344,17 @@ impl RpcService for EngineRpc {
                 }
                 let sidebar_pins = matches!(&p, MutateParams::ChangeSidebarPin { .. });
                 let created = match &p {
-                    MutateParams::CreateChat { chat_id, .. } => Some(chat_id.clone()),
+                    MutateParams::CreateThread { thread_id, .. } => Some(thread_id.clone()),
                     _ => None,
                 };
                 self.mutate(p, true)?;
-                if let Some(chat_id) = created
-                    && let Ok(Some(chat)) = self.workspace.chat(&chat_id)
+                if let Some(thread_id) = created
+                    && let Ok(Some(thread)) = self.workspace.thread(&thread_id)
                 {
-                    // The caller's first send needs the host before the chat list
+                    // The caller's first send needs the host before the thread list
                     // catches up, or its files are uploaded to the wrong device.
                     return RpcReply::value(&serde_json::json!({
-                        "ok": true, "deviceId": chat.device_id, "cwd": chat.cwd,
+                        "ok": true, "deviceId": thread.device_id, "cwd": thread.cwd,
                     }));
                 }
                 if sidebar_pins {
@@ -5013,8 +5367,8 @@ impl RpcService for EngineRpc {
             methods::WATCH_CHECKOUT_DIFFS => {
                 let interest = params
                     .get("chatId")
-                    .and_then(|chat_id| chat_id.as_str())
-                    .map(|chat_id| self.diff_sync.retain_chat(chat_id));
+                    .and_then(|thread_id| thread_id.as_str())
+                    .map(|thread_id| self.diff_sync.retain_thread(thread_id));
                 Ok(RpcReply::Stream(
                     watch_stream(self.diff_sync.watch_diffs())
                         .map(move |frame| {
@@ -5027,8 +5381,8 @@ impl RpcService for EngineRpc {
             methods::WATCH_WORKSPACE_GIT_STATUS => {
                 let request: pacific_proto::WatchWorkspaceFilesRequest = parse_params(params)?;
                 let workspace = self.workspace_files.resolve_target(&request.target).await?;
-                let interest = match request.target.chat_id.as_deref() {
-                    Some(chat_id) => vec![self.diff_sync.retain_chat(chat_id)],
+                let interest = match request.target.thread_id.as_deref() {
+                    Some(thread_id) => vec![self.diff_sync.retain_thread(thread_id)],
                     None => self.diff_sync.retain_checkout(&workspace.root),
                 };
                 let rx = self.diff_sync.watch_git_statuses();
@@ -5162,14 +5516,15 @@ impl RpcService for EngineRpc {
                 #[derive(Deserialize)]
                 struct P {
                     url: String,
-                    thread: String,
+                    #[serde(rename = "thread")]
+                    review_thread: String,
                     #[serde(default)]
                     body: String,
                     #[serde(default)]
                     resolved: Option<bool>,
                 }
                 let p: P = parse_params(params)?;
-                if !crate::source_control::valid_node_id(&p.thread) {
+                if !crate::source_control::valid_node_id(&p.review_thread) {
                     return Err(RpcError::BadParams("Which review thread: its id".into()));
                 }
                 if method == methods::REPLY_CHANGE_REQUEST_THREAD {
@@ -5178,7 +5533,7 @@ impl RpcService for EngineRpc {
                     }
                     let comment = self
                         .github
-                        .reply_to_thread(&p.url, &p.thread, &p.body)
+                        .reply_to_thread(&p.url, &p.review_thread, &p.body)
                         .await
                         .map_err(change_request_rpc_error)?;
                     return RpcReply::value(&comment);
@@ -5186,7 +5541,7 @@ impl RpcService for EngineRpc {
                 let resolved = p.resolved.ok_or_else(|| RpcError::BadParams("resolved: true or false".into()))?;
                 let now = self
                     .github
-                    .set_thread_resolved(&p.url, &p.thread, resolved)
+                    .set_thread_resolved(&p.url, &p.review_thread, resolved)
                     .await
                     .map_err(change_request_rpc_error)?;
                 RpcReply::value(&serde_json::json!({ "resolved": now }))
@@ -5245,7 +5600,8 @@ impl RpcService for EngineRpc {
                         #[serde(default)]
                         mode: String,
                         base_ref: Option<String>,
-                        chat_id: Option<String>,
+                        #[serde(rename = "chatId")]
+                        thread_id: Option<String>,
                         commit_sha: Option<String>,
                     }
                     let p: P = parse_params(params)?;
@@ -5275,13 +5631,13 @@ impl RpcService for EngineRpc {
                             crate::diff_sync::capture_commit_diff(&self.repos, root, sha).await
                         }
                         "turn" => {
-                            let chat_id = p
-                                .chat_id
+                            let thread_id = p
+                                .thread_id
                                 .as_deref()
                                 .ok_or_else(|| RpcError::Failed("chatId required".into()))?;
                             let snapshot = self
                                 .diff_sync
-                                .turn_snapshot(chat_id)
+                                .turn_snapshot(thread_id)
                                 .filter(|s| s.root == identity.root)
                                 .ok_or_else(|| RpcError::Failed("no turn recorded".into()))?;
                             crate::diff_sync::capture_turn_diff(&self.repos, root, &snapshot.tree)
@@ -5308,18 +5664,18 @@ impl RpcService for EngineRpc {
             methods::DISCARD_WORKING_TREE => {
                 Box::pin(async move {
                     let p: DiscardWorkingTreeParams = parse_params(params)?;
-                    let chat = self
+                    let thread = self
                         .workspace
-                        .chat(&p.chat_id)
+                        .thread(&p.thread_id)
                         .map_err(|e| RpcError::Failed(e.to_string()))?
-                        .ok_or_else(|| RpcError::Failed("chat not found".into()))?;
-                    if chat.device_id != self.doc_host.device_id() {
-                        return Err(RpcError::Failed("chat is not hosted by this device".into()));
+                        .ok_or_else(|| RpcError::Failed("thread not found".into()))?;
+                    if thread.device_id != self.doc_host.device_id() {
+                        return Err(RpcError::Failed("thread is not hosted by this device".into()));
                     }
-                    let cwd = chat
+                    let cwd = thread
                         .cwd
                         .as_deref()
-                        .ok_or_else(|| RpcError::Failed("chat has no checkout".into()))?;
+                        .ok_or_else(|| RpcError::Failed("thread has no checkout".into()))?;
                     let identity = self
                         .repos
                         .checkout_identity(std::path::Path::new(cwd))
@@ -5327,12 +5683,12 @@ impl RpcService for EngineRpc {
                         .map_err(|e| RpcError::Failed(e.to_string()))?;
                     if identity.id != p.checkout_id {
                         return Err(RpcError::Failed(
-                            "chat checkout changed since the confirmation was opened".into(),
+                            "thread checkout changed since the confirmation was opened".into(),
                         ));
                     }
 
-                    let chats = self.workspace.watch_chats().borrow().clone();
-                    for candidate in chats {
+                    let threads = self.workspace.watch_threads().borrow().clone();
+                    for candidate in threads {
                         if candidate.device_id != self.doc_host.device_id() {
                             continue;
                         }
@@ -5426,13 +5782,13 @@ impl RpcService for EngineRpc {
                             (snapshot, base, Some(sha.to_string()))
                         }
                         "turn" => {
-                            let chat_id = p
-                                .chat_id
+                            let thread_id = p
+                                .thread_id
                                 .as_deref()
                                 .ok_or_else(|| RpcError::Failed("chatId required".into()))?;
                             let turn = self
                                 .diff_sync
-                                .turn_snapshot(chat_id)
+                                .turn_snapshot(thread_id)
                                 .filter(|snapshot| snapshot.root == identity.root)
                                 .ok_or_else(|| RpcError::Failed("no turn recorded".into()))?;
                             let snapshot = Box::pin(crate::diff_sync::capture_turn_diff(
@@ -5794,10 +6150,10 @@ impl RpcService for EngineRpc {
                 let matches = tokio::time::timeout(FILE_SEARCH_RPC_TIMEOUT, async {
                     let root = self.file_search_root(&p).await?;
                     let featured_paths = p
-                        .chat_id
+                        .thread_id
                         .as_deref()
                         .filter(|_| p.query.is_empty())
-                        .map(|chat_id| self.featured_file_paths(chat_id))
+                        .map(|thread_id| self.featured_file_paths(thread_id))
                         .unwrap_or_default();
                     self.repos
                         .search_files(root, p.query, featured_paths)
@@ -6051,31 +6407,31 @@ impl RpcService for EngineRpc {
             methods::RUN_PROJECT_ACTION => {
                 let p: RunProjectActionParams = parse_params(params)?;
                 let space = self.local_project_action_space(&p.space_id)?;
-                let chat = self
+                let thread = self
                     .workspace
-                    .chat(&p.chat_id)
+                    .thread(&p.thread_id)
                     .map_err(|err| RpcError::Failed(err.to_string()))?
-                    .ok_or_else(|| RpcError::Failed("Project chat not found".into()))?;
-                if chat.device_id != self.doc_host.device_id() {
+                    .ok_or_else(|| RpcError::Failed("Project thread not found".into()))?;
+                if thread.device_id != self.doc_host.device_id() {
                     return Err(RpcError::Failed(
-                        "Project chat belongs to another device".into(),
+                        "Project thread belongs to another device".into(),
                     ));
                 }
-                if chat.space_id.as_deref() != Some(space.id.as_str()) {
+                if thread.space_id.as_deref() != Some(space.id.as_str()) {
                     return Err(RpcError::Failed(
-                        "Project chat belongs to another space".into(),
+                        "Project thread belongs to another space".into(),
                     ));
                 }
-                let cwd = chat
+                let cwd = thread
                     .cwd
                     .map(std::path::PathBuf::from)
-                    .ok_or_else(|| RpcError::Failed("Project chat has no checkout".into()))?;
+                    .ok_or_else(|| RpcError::Failed("Project thread has no checkout".into()))?;
                 let checkout = self
                     .repos
                     .workspace_checkout(std::path::Path::new(&space.path), &cwd)
                     .await
                     .ok_or_else(|| {
-                        RpcError::Failed("Project chat checkout is unavailable".into())
+                        RpcError::Failed("Project thread checkout is unavailable".into())
                     })?;
                 let project_root = std::fs::canonicalize(&space.path)
                     .map_err(|_| RpcError::Failed("Project root is unavailable".into()))?;
@@ -6094,7 +6450,7 @@ impl RpcService for EngineRpc {
                 )
                 .map_err(|err| RpcError::Failed(err.to_string()))?;
                 self.terminals
-                    .associate_chat(&run.terminal.id, &p.chat_id)
+                    .associate_thread(&run.terminal.id, &p.thread_id)
                     .map_err(|err| RpcError::Failed(err.to_string()))?;
                 RpcReply::value(&run)
             }
@@ -6102,12 +6458,12 @@ impl RpcService for EngineRpc {
                 let p: OpenTerminalParams = parse_params(params)?;
                 let hosted = self
                     .workspace
-                    .chat(&p.chat_id)
+                    .thread(&p.thread_id)
                     .ok()
                     .flatten()
-                    .filter(|chat| chat.device_id == self.doc_host.device_id());
-                let chat_cwd = hosted.as_ref().and_then(|chat| chat.cwd.clone());
-                let space_cwd = canvas_space_id(&p.chat_id).and_then(|space_id| {
+                    .filter(|thread| thread.device_id == self.doc_host.device_id());
+                let thread_cwd = hosted.as_ref().and_then(|thread| thread.cwd.clone());
+                let space_cwd = canvas_space_id(&p.thread_id).and_then(|space_id| {
                     self.workspace
                         .space(space_id)
                         .ok()
@@ -6117,7 +6473,7 @@ impl RpcService for EngineRpc {
                 });
                 let cwd = resolve_open_terminal_cwd(
                     p.cwd,
-                    chat_cwd,
+                    thread_cwd,
                     space_cwd,
                     &self.repos.scratch_root(),
                 )
@@ -6128,7 +6484,7 @@ impl RpcService for EngineRpc {
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
                 if hosted.is_some() {
                     self.terminals
-                        .associate_chat(&session.id, &p.chat_id)
+                        .associate_thread(&session.id, &p.thread_id)
                         .map_err(|e| RpcError::Failed(e.to_string()))?;
                 }
                 RpcReply::value(&session)
@@ -6178,19 +6534,19 @@ impl RpcService for EngineRpc {
             }
             methods::RUN_COMMAND => {
                 let p: RunCommandParams = parse_params(params)?;
-                let chat_cwd = p
-                    .chat_id
+                let thread_cwd = p
+                    .thread_id
                     .as_deref()
-                    .and_then(|chat| self.workspace.chat(chat).ok().flatten())
-                    .filter(|chat| chat.device_id == self.doc_host.device_id())
-                    .and_then(|chat| chat.cwd);
+                    .and_then(|thread| self.workspace.thread(thread).ok().flatten())
+                    .filter(|thread| thread.device_id == self.doc_host.device_id())
+                    .and_then(|thread| thread.cwd);
                 let cwd =
-                    resolve_open_terminal_cwd(p.cwd, chat_cwd, None, &self.repos.scratch_root())
+                    resolve_open_terminal_cwd(p.cwd, thread_cwd, None, &self.repos.scratch_root())
                         .map_err(RpcError::Failed)?;
                 if p.background {
                     let started = self
                         .commands
-                        .start(&cwd, &p.command, p.chat_id.as_deref())
+                        .start(&cwd, &p.command, p.thread_id.as_deref())
                         .map_err(RpcError::Failed)?;
                     if let Ok(value) = serde_json::to_value(&started) {
                         self.show_command(None, &value);
@@ -6220,15 +6576,15 @@ impl RpcService for EngineRpc {
                 RpcReply::value(&self.commands.stop(&p.id).await.map_err(RpcError::Failed)?)
             }
             methods::LIST_BACKGROUND_COMMANDS => {
-                let chat = params.get("chatId").and_then(|c| c.as_str());
-                RpcReply::value(&self.commands.list(chat))
+                let thread = params.get("chatId").and_then(|c| c.as_str());
+                RpcReply::value(&self.commands.list(thread))
             }
             methods::WATCH_BACKGROUND_COMMANDS => {
-                let chat = params
+                let thread = params
                     .get("chatId")
                     .and_then(|c| c.as_str())
                     .unwrap_or_default();
-                Ok(RpcReply::Stream(self.commands.watch(chat.to_owned())))
+                Ok(RpcReply::Stream(self.commands.watch(thread.to_owned())))
             }
             methods::TERMINAL_STATUS => {
                 let p: TerminalIdParams = parse_params(params)?;
@@ -6383,10 +6739,10 @@ impl RpcService for EngineRpc {
                 let p: ReadAttachmentChunkParams = parse_params(params)?;
                 let roots: Vec<std::path::PathBuf> = self
                     .workspace
-                    .read_chats()
+                    .read_threads()
                     .unwrap_or_default()
                     .into_iter()
-                    .filter_map(|chat| chat.cwd)
+                    .filter_map(|thread| thread.cwd)
                     .map(std::path::PathBuf::from)
                     .collect();
                 let uploads = self.uploads.clone();
@@ -6398,11 +6754,11 @@ impl RpcService for EngineRpc {
                 .map_err(|e| RpcError::Failed(e.to_string()))?;
                 RpcReply::value(&chunk)
             }
-            methods::READ_CHAT_IMAGE_CHUNK => {
-                let p: ReadChatImageChunkParams = parse_params(params)?;
-                let root = self.chat_image_root(&p.chat_id)?;
+            methods::READ_THREAD_IMAGE_CHUNK => {
+                let p: ReadThreadImageChunkParams = parse_params(params)?;
+                let root = self.thread_image_root(&p.thread_id)?;
                 let chunk = tokio::task::spawn_blocking(move || {
-                    crate::uploads::read_chat_image_chunk(&p.path, p.offset, &root)
+                    crate::uploads::read_thread_image_chunk(&p.path, p.offset, &root)
                 })
                 .await
                 .map_err(|e| RpcError::Failed(e.to_string()))?
@@ -6411,19 +6767,19 @@ impl RpcService for EngineRpc {
             }
             methods::READ_TOOL_OUTPUT => {
                 let p: ReadToolOutputParams = parse_params(params)?;
-                let chat_id = crate::tool_output::journal_chat(&p.chat_id);
-                let chat = self
+                let thread_id = crate::tool_output::journal_thread(&p.thread_id);
+                let thread = self
                     .workspace
-                    .chat(chat_id)
+                    .thread(thread_id)
                     .map_err(|e| RpcError::Failed(e.to_string()))?
-                    .ok_or_else(|| RpcError::BadParams("chat not found".into()))?;
-                if chat.device_id != self.doc_host.device_id() {
-                    return Err(RpcError::BadParams("chat belongs to another device".into()));
+                    .ok_or_else(|| RpcError::BadParams("thread not found".into()))?;
+                if thread.device_id != self.doc_host.device_id() {
+                    return Err(RpcError::BadParams("thread belongs to another device".into()));
                 }
                 use crate::tool_output::ToolOutputError as E;
                 let chunk = self
                     .sessions
-                    .read_tool_output(&p.chat_id, &p.tool_id, p.execution_key.as_deref(), p.offset)
+                    .read_tool_output(&p.thread_id, &p.tool_id, p.execution_key.as_deref(), p.offset)
                     .await
                     .map_err(|e| match e {
                         E::NotACommand | E::BadOffset => RpcError::BadParams(e.to_string()),
@@ -6436,6 +6792,30 @@ impl RpcService for EngineRpc {
                         E::Journal(err) => RpcError::Failed(err.to_string()),
                     })?;
                 RpcReply::value(&chunk)
+            }
+            methods::SAVE_ARTIFACT => {
+                let p: SaveArtifactParams = parse_params(params)?;
+                let (artifacts, workspace) = (self.artifacts(), self.workspace.clone());
+                let saved = tokio::task::spawn_blocking(move || {
+                    artifacts.save(&workspace, &p.thread_id, p.id.as_deref(), &p.title, &p.text)
+                })
+                .await
+                .map_err(|e| RpcError::Failed(e.to_string()))?
+                .map_err(|e| RpcError::Failed(e.to_string()))?;
+                RpcReply::value(&saved)
+            }
+            methods::READ_ARTIFACT => {
+                let p: ReadArtifactParams = parse_params(params)?;
+                let (artifacts, workspace) = (self.artifacts(), self.workspace.clone());
+                let read = tokio::task::spawn_blocking(move || artifacts.read(&workspace, &p.thread_id, &p.id))
+                    .await
+                    .map_err(|e| RpcError::Failed(e.to_string()))?
+                    .map_err(|e| RpcError::Failed(e.to_string()))?;
+                RpcReply::value(&read)
+            }
+            methods::THREAD_OUTCOMES => {
+                let p: ThreadOutcomesParams = parse_params(params)?;
+                RpcReply::value(&self.thread_outcomes(p).await?)
             }
             methods::PUBLISH_VISUAL => {
                 let p: PublishVisualParams = parse_params(params)?;
@@ -6454,7 +6834,7 @@ impl RpcService for EngineRpc {
                         pacific_proto::VISUAL_MAX_BYTES
                     )));
                 }
-                if !self.sessions.has_run(&p.chat_id) {
+                if !self.sessions.has_run(&p.thread_id) {
                     return Err(no_turn_for_visual());
                 }
                 let id = format!("v:{}", crate::new_id());
@@ -6491,7 +6871,7 @@ impl RpcService for EngineRpc {
                     path: path.clone(),
                     title: title.clone(),
                 };
-                if !self.sessions.inject_event(&p.chat_id, event) {
+                if !self.sessions.inject_event(&p.thread_id, event) {
                     self.uploads.remove_visual(&id);
                     return Err(no_turn_for_visual());
                 }
@@ -6505,7 +6885,7 @@ impl RpcService for EngineRpc {
             methods::PUBLISH_IMAGE => {
                 use base64::Engine as _;
                 let p: PublishImageParams = parse_params(params)?;
-                if !self.sessions.has_run(&p.chat_id) {
+                if !self.sessions.has_run(&p.thread_id) {
                     return Err(no_turn_for("show_image"));
                 }
                 if p.data.len() > pacific_proto::IMAGE_MAX_BYTES.div_ceil(3) * 4 {
@@ -6532,7 +6912,7 @@ impl RpcService for EngineRpc {
                     name: image.name.clone(),
                     mime_type: image.mime_type.clone(),
                 };
-                if !self.sessions.inject_event(&p.chat_id, event) {
+                if !self.sessions.inject_event(&p.thread_id, event) {
                     let _ = std::fs::remove_file(&image.path);
                     return Err(no_turn_for("show_image"));
                 }
@@ -6542,6 +6922,85 @@ impl RpcService for EngineRpc {
                     "mimeType": image.mime_type,
                     "bytes": image.size,
                 }))
+            }
+            methods::REPLY => {
+                let p: ReplyParams = parse_params(params)?;
+                let text = p.text.trim();
+                if text.is_empty() {
+                    return Err(RpcError::BadParams("a reply needs text".into()));
+                }
+                if text.len() > pacific_proto::delegation::REPLY_MAX_BYTES {
+                    return Err(RpcError::BadParams(format!(
+                        "a reply is at most {} KB; keep a longer document with save_artifact",
+                        pacific_proto::delegation::REPLY_MAX_BYTES / 1000
+                    )));
+                }
+                let id = format!("{}{}", pacific_proto::delegation::REPLY_PART, crate::new_id());
+                self.speak(&p.thread_id, "reply", AgentEvent::Reply { id: id.clone(), text: text.to_owned() })?;
+                RpcReply::value(&serde_json::json!({ "id": id }))
+            }
+            methods::REACT => {
+                let p: ReactParams = parse_params(params)?;
+                if !self
+                    .workspace
+                    .thread(&p.thread_id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|thread| thread.is_coordinator())
+                {
+                    return Err(RpcError::BadParams("only a space has react".into()));
+                }
+                let emoji = p.emoji.trim();
+                if emoji.is_empty() || emoji.len() > 32 || emoji.chars().any(char::is_control) {
+                    return Err(RpcError::BadParams(
+                        "a reaction needs a single Unicode emoji".into(),
+                    ));
+                }
+                let target_id = p
+                    .message_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let handle = self
+                    .doc_host
+                    .open(&p.thread_id)
+                    .map_err(|e| RpcError::Failed(e.to_string()))?;
+                let resolved = handle
+                    .doc()
+                    .set_message_reaction(target_id, emoji, p.remove)
+                    .map_err(|e| RpcError::Failed(e.to_string()))?
+                    .ok_or_else(|| {
+                        RpcError::BadParams(match target_id {
+                            Some(id) => format!("message {id} not found"),
+                            None => "no user message to react to yet".into(),
+                        })
+                    })?;
+                if self.sessions.turn_in_flight(&p.thread_id) {
+                    let _ = self.sessions.inject_event(
+                        &p.thread_id,
+                        AgentEvent::React {
+                            message_id: resolved.clone(),
+                            emoji: emoji.to_owned(),
+                            remove: p.remove,
+                        },
+                    );
+                }
+                RpcReply::value(&serde_json::json!({
+                    "reacted": !p.remove,
+                    "removed": p.remove,
+                    "messageId": resolved,
+                    "emoji": emoji,
+                }))
+            }
+            methods::STAY_SILENT => {
+                let p: StaySilentParams = parse_params(params)?;
+                let reason = p.reason.map(|reason| reason.trim().chars().take(500).collect::<String>());
+                self.speak(
+                    &p.thread_id,
+                    "stay_silent",
+                    AgentEvent::StaySilent { reason: reason.filter(|reason| !reason.is_empty()) },
+                )?;
+                RpcReply::value(&serde_json::json!({ "silent": true }))
             }
             methods::FETCH_TOOL_BLOB => {
                 let p: FetchToolBlobParams = parse_params(params)?;
@@ -6565,7 +7024,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_new_chat_starts_early_only_for_an_agent_not_known_signed_out() {
+    fn a_new_thread_starts_early_only_for_an_agent_not_known_signed_out() {
         use pacific_proto::HarnessId;
         let snapshot = |accounts: serde_json::Value| -> pacific_proto::AgentAccountsSnapshot {
             serde_json::from_value(serde_json::json!({ "accounts": accounts, "warnings": [] }))
@@ -6660,19 +7119,19 @@ mod tests {
         let first = core.rpc_service();
         let second = core.rpc_service();
         let lease = first.voice.reserve("chat").unwrap();
-        assert!(second.voice.owns_chat("chat"));
+        assert!(second.voice.owns_thread("chat"));
         assert_eq!(
             second.voice.reserve("other").unwrap_err(),
             pacific_proto::voice::VoiceRejection::Busy
         );
         let owner = second.voice.own(lease).unwrap();
         core.sessions.shutdown().await;
-        assert!(!first.voice.owns_chat("chat"));
+        assert!(!first.voice.owns_thread("chat"));
         drop(owner);
     }
 
     #[tokio::test]
-    async fn chats_created_by_a_voice_orchestrator_are_top_level() {
+    async fn threads_created_by_a_voice_orchestrator_are_top_level() {
         let temp = tempfile::tempdir().unwrap();
         let core = crate::EngineCore::assemble_with_profile(
             crate::EngineProfile::local(temp.path()).unwrap(),
@@ -6682,21 +7141,21 @@ mod tests {
         )
         .unwrap();
         let rpc = core.rpc_service();
-        let orchestrator = format!("{}1", pacific_proto::voice::ORCHESTRATOR_CHAT_PREFIX);
-        for (chat, parent, expected) in [
+        let orchestrator = format!("{}1", pacific_proto::voice::ORCHESTRATOR_THREAD_PREFIX);
+        for (thread, parent, expected) in [
             ("worker", orchestrator.as_str(), None),
             ("side", "ordinary", Some("ordinary")),
         ] {
             rpc.handle(
                 methods::MUTATE,
-                serde_json::json!({"op":"createChat", "chatId":chat,
+                serde_json::json!({"op":"createChat", "chatId":thread,
                     "parentChatId":parent, "deviceId":core.device_id,
                     "config":{"harness":"codex","sandbox":"workspace-write"}}),
             )
             .await
             .unwrap();
-            let row = core.workspace.chat(chat).unwrap().unwrap();
-            assert_eq!(row.parent_chat_id.as_deref(), expected);
+            let row = core.workspace.thread(thread).unwrap().unwrap();
+            assert_eq!(row.parent_thread_id.as_deref(), expected);
         }
         core.sessions.shutdown().await;
     }
@@ -6713,14 +7172,14 @@ mod tests {
         .unwrap();
         let rpc = core.rpc_service();
         use pacific_proto::ChildKind;
-        for (chat, parent, kind, expected) in [
+        for (thread, parent, kind, expected) in [
             ("sub", Some("main"), Some("subagent"), Some(ChildKind::Subagent)),
             ("side", Some("main"), Some("side"), Some(ChildKind::Side)),
             ("plain-side", Some("main"), None, None),
             ("future", Some("main"), Some("orbit"), None),
             ("top", None, Some("subagent"), None),
         ] {
-            let mut params = serde_json::json!({"op":"createChat", "chatId":chat,
+            let mut params = serde_json::json!({"op":"createChat", "chatId":thread,
                 "deviceId":core.device_id,
                 "config":{"harness":"codex","sandbox":"workspace-write"}});
             if let Some(parent) = parent {
@@ -6730,8 +7189,8 @@ mod tests {
                 params["childKind"] = kind.into();
             }
             rpc.handle(methods::MUTATE, params).await.unwrap();
-            let row = core.workspace.chat(chat).unwrap().unwrap();
-            assert_eq!(row.child_kind, expected, "{chat}");
+            let row = core.workspace.thread(thread).unwrap().unwrap();
+            assert_eq!(row.child_kind, expected, "{thread}");
         }
         core.sessions.shutdown().await;
     }
@@ -6766,9 +7225,9 @@ mod tests {
         )
         .await
         .unwrap();
-        let chat = core.workspace.chat("remote-grok").unwrap().unwrap();
-        assert_eq!(chat.device_id, "remote");
-        assert_eq!(chat.config.unwrap().harness, HarnessId::Grok);
+        let thread = core.workspace.thread("remote-grok").unwrap().unwrap();
+        assert_eq!(thread.device_id, "remote");
+        assert_eq!(thread.config.unwrap().harness, HarnessId::Grok);
         drop(owner);
         core.sessions.shutdown().await;
     }
@@ -7112,6 +7571,7 @@ mod tests {
                 status: None,
                 continuation_of: None,
                 duration_ms: None,
+                reactions: Vec::new(),
             })
             .unwrap();
         let held = handle.clone();
@@ -7293,20 +7753,20 @@ mod tests {
     fn sidebar_preferences_mutation_accepts_desktop_wire_shape() {
         let p: MutateParams = parse_params(serde_json::json!({
             "op": "changeSidebarPin",
-            "change": {"action":"move","sessionId":"chat-b","before":"chat-a","after":null},
+            "change": {"action":"move","sessionId":"thread-b","before":"thread-a","after":null},
         }))
         .expect("sidebar preferences params");
         assert!(matches!(
             p,
             MutateParams::ChangeSidebarPin { change: pacific_proto::SidebarPinChange::Move { session_id, before, .. } }
-                if session_id == "chat-b" && before.as_deref() == Some("chat-a")
+                if session_id == "thread-b" && before.as_deref() == Some("thread-a")
         ));
     }
 
     #[test]
     fn local_device_is_not_forwardable() {
         assert!(!forwardable(methods::LOCAL_DEVICE));
-        assert!(!forwardable(methods::FOCUS_CHAT));
+        assert!(!forwardable(methods::FOCUS_THREAD));
         assert!(!forwardable(methods::ENGINE_INFO));
         assert!(!forwardable(methods::ENGINE_READY));
         assert!(!forwardable(methods::ACCESS_TOKEN));
@@ -7451,7 +7911,7 @@ mod tests {
     }
 
     #[test]
-    fn chat_image_folders_fail_closed() {
+    fn thread_image_folders_fail_closed() {
         let home = tempfile::tempdir().unwrap();
         let project = home.path().join("code").join("app");
         let data = home.path().join(".pacific");
@@ -7464,7 +7924,7 @@ mod tests {
             scratch_root.clone(),
         ];
         let folder =
-            |cwd: Option<&str>| chat_image_folder(cwd, &scratch_root, home.path(), &data_dirs);
+            |cwd: Option<&str>| thread_image_folder(cwd, &scratch_root, home.path(), &data_dirs);
         assert_eq!(
             folder(Some(&project.to_string_lossy())),
             Ok(project.clone())
@@ -7505,7 +7965,7 @@ mod tests {
     }
 
     #[test]
-    fn open_terminal_cwd_prefers_explicit_then_chat_then_space_then_home() {
+    fn open_terminal_cwd_prefers_explicit_then_thread_then_space_then_home() {
         let home = crate::repos::session_home_dir()
             .unwrap()
             .to_string_lossy()
@@ -7577,7 +8037,7 @@ mod tests {
         );
         assert_eq!(canvas_space_id("space-canvas:s1"), Some("s1"));
         assert_eq!(canvas_space_id("space-canvas:"), None);
-        assert_eq!(canvas_space_id("chat-1"), None);
+        assert_eq!(canvas_space_id("thread-1"), None);
     }
 
     #[test]
@@ -7608,7 +8068,7 @@ mod context_usage_tests {
     #[tokio::test]
     async fn replay_cutoff_travels_with_coalesced_backfill_and_live_content() {
         use crate::doc_host::{DocHost, DocHostConfig};
-        use pacific_sync::chat_client::ChatDocSink;
+        use pacific_sync::thread_client::ThreadDocSink;
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(pacific_sync::DocsStore::open(dir.path()).unwrap());
         let host = DocHost::new(
@@ -7619,15 +8079,15 @@ mod context_usage_tests {
                 edge: None,
             },
         );
-        let handle = host.open("replay-chat").unwrap();
-        let sink = crate::chat2_host::EngineChatSink::new(&handle.doc_arc(), store, "replay-chat")
+        let handle = host.open("replay-thread").unwrap();
+        let sink = crate::thread2_host::EngineThreadSink::new(&handle.doc_arc(), store, "replay-thread")
             .with_handle(Arc::downgrade(&handle));
         let mut stream = doc_messages_stream(handle.watch_messages(), handle.doc_arc(), Default::default());
         let first: pacific_doc::TranscriptUpdate =
             serde_json::from_value(stream.next().await.unwrap()).unwrap();
         assert!(first.replay_baseline.unwrap().entries.is_empty());
 
-        let source = pacific_doc::SessionDoc::init("replay-chat").unwrap();
+        let source = pacific_doc::SessionDoc::init("replay-thread").unwrap();
         let append = |id: &str| {
             source
                 .push_message(&pacific_doc::SessionMessageEntry {
@@ -7642,6 +8102,7 @@ mod context_usage_tests {
                     status: Some(pacific_doc::MessageStatus::Streaming),
                     continuation_of: None,
                     duration_ms: None,
+                    reactions: Vec::new(),
                 })
                 .unwrap()
         };
@@ -7730,7 +8191,7 @@ mod context_usage_tests {
     #[tokio::test]
     async fn replay_metadata_and_backfill_leave_interleaved_local_content_live() {
         use crate::doc_host::{DocHost, DocHostConfig};
-        use pacific_sync::chat_client::ChatDocSink;
+        use pacific_sync::thread_client::ThreadDocSink;
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(pacific_sync::DocsStore::open(dir.path()).unwrap());
         let host = DocHost::new(
@@ -7742,7 +8203,7 @@ mod context_usage_tests {
             },
         );
         let handle = host.open("interleaved").unwrap();
-        let sink = crate::chat2_host::EngineChatSink::new(&handle.doc_arc(), store, "interleaved")
+        let sink = crate::thread2_host::EngineThreadSink::new(&handle.doc_arc(), store, "interleaved")
             .with_handle(Arc::downgrade(&handle));
         let mut stream = doc_messages_stream(handle.watch_messages(), handle.doc_arc(), Default::default());
         stream.next().await.unwrap();
@@ -7761,6 +8222,7 @@ mod context_usage_tests {
             status: Some(pacific_doc::MessageStatus::Streaming),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         };
         handle.doc().push_message(&entry("local-before")).unwrap();
         source.update_context_usage(Some(10), Some(100)).unwrap();
@@ -7808,7 +8270,7 @@ mod context_usage_tests {
     #[tokio::test]
     async fn replay_preserves_each_watchers_opening_cutoff_without_consuming_live_text() {
         use crate::doc_host::{DocHost, DocHostConfig};
-        use pacific_sync::chat_client::ChatDocSink;
+        use pacific_sync::thread_client::ThreadDocSink;
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(pacific_sync::DocsStore::open(dir.path()).unwrap());
         let host = DocHost::new(
@@ -7821,7 +8283,7 @@ mod context_usage_tests {
         );
         let handle = host.open("cached-replay").unwrap();
         let sink =
-            crate::chat2_host::EngineChatSink::new(&handle.doc_arc(), store, "cached-replay")
+            crate::thread2_host::EngineThreadSink::new(&handle.doc_arc(), store, "cached-replay")
                 .with_handle(Arc::downgrade(&handle));
         let source = pacific_doc::SessionDoc::init("cached-replay").unwrap();
         let mut writer = pacific_doc::SegmentWriter::begin(&source, "reply", "host", 0).unwrap();
@@ -7896,7 +8358,7 @@ mod context_usage_tests {
     #[tokio::test]
     async fn reopening_rearms_history_for_previously_live_text() {
         use crate::doc_host::{DocHost, DocHostConfig};
-        use pacific_sync::chat_client::ChatDocSink;
+        use pacific_sync::thread_client::ThreadDocSink;
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(pacific_sync::DocsStore::open(dir.path()).unwrap());
         let host = DocHost::new(
@@ -7908,7 +8370,7 @@ mod context_usage_tests {
             },
         );
         let handle = host.open("reopen").unwrap();
-        let sink = crate::chat2_host::EngineChatSink::new(&handle.doc_arc(), store, "reopen")
+        let sink = crate::thread2_host::EngineThreadSink::new(&handle.doc_arc(), store, "reopen")
             .with_handle(Arc::downgrade(&handle));
         let source = pacific_doc::SessionDoc::init("reopen").unwrap();
         let mut writer = pacific_doc::SegmentWriter::begin(&source, "reply", "host", 0).unwrap();
@@ -7947,7 +8409,7 @@ mod context_usage_tests {
     #[tokio::test]
     async fn part_patches_carry_a_reply_s_changed_calls_alone_when_asked_for() {
         use crate::doc_host::{DocHost, DocHostConfig};
-        use pacific_sync::chat_client::ChatDocSink;
+        use pacific_sync::thread_client::ThreadDocSink;
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(pacific_sync::DocsStore::open(dir.path()).unwrap());
         let host = DocHost::new(
@@ -7959,7 +8421,7 @@ mod context_usage_tests {
             },
         );
         let handle = host.open("parts").unwrap();
-        let sink = crate::chat2_host::EngineChatSink::new(&handle.doc_arc(), store, "parts")
+        let sink = crate::thread2_host::EngineThreadSink::new(&handle.doc_arc(), store, "parts")
             .with_handle(Arc::downgrade(&handle));
         let source = pacific_doc::SessionDoc::init("parts").unwrap();
         let mut writer = pacific_doc::SegmentWriter::begin(&source, "reply", "host", 0).unwrap();
@@ -8008,7 +8470,7 @@ mod context_usage_tests {
 
     #[tokio::test]
     async fn context_only_commits_reach_remote_watch_and_reconnect() {
-        let host = pacific_doc::SessionDoc::init("context-chat").unwrap();
+        let host = pacific_doc::SessionDoc::init("context-thread").unwrap();
         host.update_context_usage(Some(42000), Some(200000))
             .unwrap();
         let remote = Arc::new(pacific_doc::SessionDoc::from_doc(loro::LoroDoc::new()));
@@ -8101,6 +8563,7 @@ mod cold_open_tests {
                 status: Some(MessageStatus::Complete),
                 continuation_of: None,
                 duration_ms: None,
+                reactions: Vec::new(),
             };
         }
         let mut parts = vec![MessagePart::Reasoning { id: format!("{id}-r"), text: words.text(900) }];
@@ -8127,18 +8590,19 @@ mod cold_open_tests {
             status: Some(MessageStatus::Complete),
             continuation_of: None,
             duration_ms: Some(1_000),
+            reactions: Vec::new(),
         }
     }
 
-    fn store_synthetic_chat(store: &pacific_sync::DocsStore, chat_id: &str, entries: usize) -> usize {
-        let doc = SessionDoc::init(chat_id).unwrap();
+    fn store_synthetic_thread(store: &pacific_sync::DocsStore, thread_id: &str, entries: usize) -> usize {
+        let doc = SessionDoc::init(thread_id).unwrap();
         let mut words = Words(0x9e37_79b9_7f4a_7c15);
         for i in 0..entries {
             doc.push_message(&synthetic_entry(i, &mut words)).unwrap();
         }
         let bytes = doc.export_snapshot().unwrap();
         store
-            .save_snapshot_with_cursor(chat_id, &bytes, 0, crate::chat2_host::CHAT2_DOC_EPOCH)
+            .save_snapshot_with_cursor(thread_id, &bytes, 0, crate::thread2_host::THREAD2_DOC_EPOCH)
             .unwrap();
         bytes.len()
     }
@@ -8161,9 +8625,9 @@ mod cold_open_tests {
             .collect()
     }
 
-    async fn whole_transcript(store: &Arc<pacific_sync::DocsStore>, chat: &str) -> Vec<serde_json::Value> {
+    async fn whole_transcript(store: &Arc<pacific_sync::DocsStore>, thread: &str) -> Vec<serde_json::Value> {
         let host = new_host(store);
-        let handle = host.open(chat).unwrap();
+        let handle = host.open(thread).unwrap();
         let rx = handle.watch_messages();
         let entries = rx.borrow().entries.clone();
         drop(rx);
@@ -8173,12 +8637,12 @@ mod cold_open_tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn a_reader_holding_rows_gets_a_cold_chats_newest_changes_first() {
+    async fn a_reader_holding_rows_gets_a_cold_threads_newest_changes_first() {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(pacific_sync::DocsStore::open(dir.path()).unwrap());
-        let chat = "long";
-        assert!(store_synthetic_chat(&store, chat, 400) > 1 << 20);
-        let whole: Vec<SessionMessageEntry> = whole_transcript(&store, chat)
+        let thread = "long";
+        assert!(store_synthetic_thread(&store, thread, 400) > 1 << 20);
+        let whole: Vec<SessionMessageEntry> = whole_transcript(&store, thread)
             .await
             .into_iter()
             .map(|e| serde_json::from_value(e).unwrap())
@@ -8193,7 +8657,7 @@ mod cold_open_tests {
             held.iter().map(|e| (e.id.clone(), pacific_doc::entry_sum_of(e))).collect();
 
         let host = new_host(&store);
-        let handle = host.open(chat).unwrap();
+        let handle = host.open(thread).unwrap();
         let blocked = handle.clone();
         let (locked_tx, locked_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
@@ -8207,7 +8671,7 @@ mod cold_open_tests {
         let options = pacific_doc::DiffOptions { part_patches: true };
         let mut stream = tokio::time::timeout(
             Duration::from_secs(5),
-            since_doc_messages_stream(host.clone(), chat.into(), options, known.clone()),
+            since_doc_messages_stream(host.clone(), thread.into(), options, known.clone()),
         )
         .await
         .expect("the first frame mustn't wait on the whole read")
@@ -8253,7 +8717,7 @@ mod cold_open_tests {
         let mut known: Vec<(String, u64)> =
             rows.iter().map(|e| (e.id.clone(), pacific_doc::entry_sum_of(e))).collect();
         known[11].1 = 0;
-        let mut again = since_doc_messages_stream(host.clone(), chat.into(), options, known).await.unwrap();
+        let mut again = since_doc_messages_stream(host.clone(), thread.into(), options, known).await.unwrap();
         let first = again.next().await.unwrap();
         assert_eq!(first["since"], true);
         assert!(first.get("historyPending").is_none());
@@ -8269,7 +8733,7 @@ mod cold_open_tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    #[ignore = "benchmark: builds tens of MB of chat"]
+    #[ignore = "benchmark: builds tens of MB of thread"]
     async fn cold_open_first_frame_bench() {
         const RUNS: usize = 7;
         let sizes: Vec<usize> = std::env::var("PACIFIC_COLD_OPEN_ENTRIES")
@@ -8279,10 +8743,10 @@ mod cold_open_tests {
         for entries in sizes {
             let dir = tempfile::tempdir().unwrap();
             let store = Arc::new(pacific_sync::DocsStore::open(dir.path()).unwrap());
-            let chat = "bench";
+            let thread = "bench";
             let built = Instant::now();
-            let snapshot = store_synthetic_chat(&store, chat, entries);
-            let whole = whole_transcript(&store, chat).await;
+            let snapshot = store_synthetic_thread(&store, thread, entries);
+            let whole = whole_transcript(&store, thread).await;
             let json_bytes: usize = whole.iter().map(|e| e.to_string().len()).sum();
             let known = known_of(&whole[..whole.len() - 3]);
             eprintln!(
@@ -8297,7 +8761,7 @@ mod cold_open_tests {
                 let start = Instant::now();
                 let handle = tokio::task::spawn_blocking({
                     let host = host.clone();
-                    move || host.open(chat).unwrap()
+                    move || host.open(thread).unwrap()
                 })
                 .await
                 .unwrap();
@@ -8314,7 +8778,7 @@ mod cold_open_tests {
                     let options = pacific_doc::DiffOptions { part_patches: true };
                     if scenario.ends_with("warm") {
                         let mut viewed =
-                            since_doc_messages_stream(host.clone(), chat.into(), options, known.clone())
+                            since_doc_messages_stream(host.clone(), thread.into(), options, known.clone())
                                 .await
                                 .unwrap();
                         while let Some(frame) = viewed.next().await {
@@ -8325,9 +8789,9 @@ mod cold_open_tests {
                     }
                     let start = Instant::now();
                     let mut stream = if scenario.starts_with("(a)") {
-                        opening_doc_messages_stream(host.clone(), chat.into(), options).await.unwrap()
+                        opening_doc_messages_stream(host.clone(), thread.into(), options).await.unwrap()
                     } else {
-                        since_doc_messages_stream(host.clone(), chat.into(), options, known.clone())
+                        since_doc_messages_stream(host.clone(), thread.into(), options, known.clone())
                             .await
                             .unwrap()
                     };

@@ -53,7 +53,7 @@ ui.effect(function()
 	for _, p in sessions.projects:get() do
 		if p.id == id then
 			arriving:set(nil)
-			route.new_chat(id)
+			route.new_thread(id)
 			return
 		end
 	end
@@ -63,7 +63,7 @@ function M.add(device: string, path: string, git: boolean, repo: string?)
 	for _, p in sessions.now:peek().projects do
 		local same_repo = repo ~= nil and p.github ~= nil and string.lower(p.github :: string) == string.lower(repo :: string)
 		if p.device == device and (p.path == path or same_repo) then
-			route.new_chat(p.id)
+			route.new_thread(p.id)
 			return
 		end
 	end

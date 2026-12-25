@@ -5,11 +5,14 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use pacific_doc::{MessagePart, MessageRole, MessageStatus, SessionCommandPayload};
+use pacific_doc::{
+    MessagePart, MessageRole, MessageStatus, SessionCommandEntry, SessionCommandPayload, SessionCommandStatus,
+};
 use pacific_proto::{
-    Chat, CohortDisposition, CompletionWake, DelegatedInput, DelegatedStatus, DelegatedTask, DelegatedTaskView,
-    DelegationBaseline, DelegationMode, DeliveryState, DoneStatus, HarnessId, Session, SessionStatus,
-    ThreadIsolation, WaitingKind, WaitingOn, WakeItem, WakeKind, WakeNotice, delegation,
+    CohortDisposition, CompletionWake, DelegatedInput, DelegatedStatus, DelegatedTask,
+    DelegatedTaskView, DelegationBaseline, DelegationMode, DeliveryState, DoneStatus, HarnessId,
+    Session, SessionStatus, Thread, ThreadIsolation, WaitingKind, WaitingOn, WakeItem, WakeKind,
+    WakeNotice, delegation,
 };
 
 use crate::doc_host::DocHost;
@@ -57,9 +60,9 @@ pub struct NestedTaskMeta {
 
 #[derive(Debug, Clone)]
 pub struct NewTask {
-    pub parent_chat_id: String,
+    pub parent_thread_id: String,
     pub parent_turn_id: String,
-    pub child_chat_id: String,
+    pub child_thread_id: String,
     pub target_device_id: String,
     pub message_id: String,
     pub harness: HarnessId,
@@ -68,6 +71,13 @@ pub struct NewTask {
     pub mode: DelegationMode,
     pub completion_wake: CompletionWake,
     pub baseline: DelegationBaseline,
+    pub of_space: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stopping {
+    Turn,
+    Everything,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -289,17 +299,17 @@ impl Delegations {
             let now = Utc::now();
             if state
                 .stopped_chats
-                .get(&new.parent_chat_id)
+                .get(&new.parent_thread_id)
                 .is_some_and(|at| now - *at < STOPPED_CHAT_WINDOW)
             {
                 return Err("This chat was stopped: it starts no more work".to_owned());
             }
-            let turn = (new.parent_chat_id.clone(), new.parent_turn_id.clone());
+            let turn = (new.parent_thread_id.clone(), new.parent_turn_id.clone());
             if state.stopped.contains(&turn) {
                 return Err("This turn was stopped: it starts no more work".to_owned());
             }
             for old in state.tasks.iter_mut().filter(|t| {
-                t.parent_chat_id == new.parent_chat_id && t.child_chat_id == new.child_chat_id && t.holds_parent()
+                t.parent_thread_id == new.parent_thread_id && t.child_thread_id == new.child_thread_id && t.holds_parent()
             }) {
                 old.delivery_state = DeliveryState::Disposed;
                 old.updated_at = now;
@@ -310,9 +320,9 @@ impl Delegations {
             }
             let task = DelegatedTask {
                 task_id: uuid::Uuid::new_v4().to_string(),
-                parent_chat_id: new.parent_chat_id,
+                parent_thread_id: new.parent_thread_id,
                 parent_turn_id: new.parent_turn_id,
-                child_chat_id: new.child_chat_id,
+                child_thread_id: new.child_thread_id,
                 target_device_id: new.target_device_id,
                 message_id: new.message_id,
                 harness: new.harness,
@@ -330,6 +340,7 @@ impl Delegations {
                 settled_at: None,
                 result: None,
                 input: None,
+                of_space: new.of_space,
                 root_chat_id: meta.root_chat_id,
                 depth: meta.depth,
                 tree_path: meta.tree_path,
@@ -346,7 +357,7 @@ impl Delegations {
         lock(&self.inner.state)
             .tasks
             .iter()
-            .filter(|t| t.parent_chat_id == parent)
+            .filter(|t| t.parent_thread_id == parent)
             .cloned()
             .collect()
     }
@@ -357,7 +368,9 @@ impl Delegations {
         self.of_parent(parent)
             .into_iter()
             .map(|task| DelegatedTaskView {
-                cohort: if stopped.contains(&(task.parent_chat_id.clone(), task.parent_turn_id.clone())) {
+                cohort: if !task.of_space
+                    && stopped.contains(&(task.parent_thread_id.clone(), task.parent_turn_id.clone()))
+                {
                     CohortDisposition::Stopped
                 } else {
                     CohortDisposition::Open
@@ -419,12 +432,16 @@ impl Delegations {
                 .is_some()
     }
 
-    pub fn stop_parent(&self, parent: &str, current_turn: Option<&str>) -> Vec<DelegatedTask> {
-        let held = current_turn.is_some()
-            || lock(&self.inner.state)
-                .tasks
-                .iter()
-                .any(|t| t.parent_chat_id == parent && t.holds_parent());
+    pub fn stop_parent(
+        &self,
+        parent: &str,
+        current_turn: Option<&str>,
+        stopping: Stopping,
+    ) -> Vec<DelegatedTask> {
+        let stops = |t: &DelegatedTask| {
+            t.parent_thread_id == parent && t.holds_parent() && (stopping == Stopping::Everything || !t.of_space)
+        };
+        let held = current_turn.is_some() || lock(&self.inner.state).tasks.iter().any(stops);
         if !held {
             return Vec::new();
         }
@@ -432,11 +449,7 @@ impl Delegations {
             let now = Utc::now();
             let mut turns: HashSet<String> = current_turn.map(str::to_owned).into_iter().collect();
             let mut open = Vec::new();
-            for task in state
-                .tasks
-                .iter_mut()
-                .filter(|t| t.parent_chat_id == parent && t.holds_parent())
-            {
+            for task in state.tasks.iter_mut().filter(|t| stops(t)) {
                 turns.insert(task.parent_turn_id.clone());
                 if task.is_open() {
                     open.push(task.clone());
@@ -457,12 +470,12 @@ impl Delegations {
     }
 
     /// Performs a cycle-safe breadth-first walk starting at `root_or_parent` across both
-    /// `all_chats` (`parent_chat_id`) and tracked delegation tasks, cancels every open
-    /// cohort/task in the subtree, and returns every descendant `chat_id` to interrupt.
+    /// `all_threads` (`parent_thread_id`) and tracked delegation tasks, cancels every open
+    /// cohort/task in the subtree, and returns every descendant `thread_id` to interrupt.
     pub fn stop_tree_cascade(
         &self,
         root_or_parent: &str,
-        all_chats: &[Chat],
+        all_threads: &[Thread],
         current_turn: Option<&str>,
     ) -> Vec<String> {
         let (descendants, dirty) = {
@@ -477,21 +490,21 @@ impl Delegations {
             queue.push_back(root_or_parent.to_owned());
 
             while let Some(node) = queue.pop_front() {
-                for chat in all_chats {
-                    if chat.parent_chat_id.as_deref() == Some(node.as_str())
-                        && visited.insert(chat.id.clone())
+                for thread in all_threads {
+                    if thread.parent_thread_id.as_deref() == Some(node.as_str())
+                        && visited.insert(thread.id.clone())
                     {
-                        descendants.push(chat.id.clone());
-                        queue.push_back(chat.id.clone());
+                        descendants.push(thread.id.clone());
+                        queue.push_back(thread.id.clone());
                     }
                 }
                 for task in &state.tasks {
                     if task.delivery_state != DeliveryState::Disposed
-                        && task.parent_chat_id == node
-                        && visited.insert(task.child_chat_id.clone())
+                        && task.parent_thread_id == node
+                        && visited.insert(task.child_thread_id.clone())
                     {
-                        descendants.push(task.child_chat_id.clone());
-                        queue.push_back(task.child_chat_id.clone());
+                        descendants.push(task.child_thread_id.clone());
+                        queue.push_back(task.child_thread_id.clone());
                     }
                 }
             }
@@ -509,11 +522,11 @@ impl Delegations {
                 for task in state
                     .tasks
                     .iter_mut()
-                    .filter(|t| t.parent_chat_id == node && t.holds_parent())
+                    .filter(|t| t.parent_thread_id == node && t.holds_parent())
                 {
                     turns.insert(task.parent_turn_id.clone());
                     // Prevent a cancelled descendant from spawning grandchildren mid-turn.
-                    extra_stopped.push((task.child_chat_id.clone(), task.message_id.clone()));
+                    extra_stopped.push((task.child_thread_id.clone(), task.message_id.clone()));
                     if task.is_open() {
                         task.status = DelegatedStatus::Cancelled;
                         task.settled_at = Some(now);
@@ -568,7 +581,7 @@ impl Delegations {
                 .tasks
                 .iter_mut()
                 .rev()
-                .find(|t| t.child_chat_id == child_chat_id && t.holds_parent())
+                .find(|t| t.child_thread_id == child_chat_id && t.holds_parent())
             else {
                 return false;
             };
@@ -579,7 +592,7 @@ impl Delegations {
     }
 
     /// Returns all tasks belonging to `root_chat_id`'s delegation subtree (via `root_chat_id`
-    /// or cycle-safe BFS over `parent_chat_id -> child_chat_id`).
+    /// or cycle-safe BFS over `parent_thread_id -> child_thread_id`).
     pub fn subtree_tasks(&self, root_chat_id: &str) -> Vec<DelegatedTask> {
         let state = lock(&self.inner.state);
         let mut reachable: HashSet<String> = HashSet::new();
@@ -588,8 +601,8 @@ impl Delegations {
         queue.push_back(root_chat_id.to_owned());
         while let Some(node) = queue.pop_front() {
             for task in &state.tasks {
-                if task.parent_chat_id == node && reachable.insert(task.child_chat_id.clone()) {
-                    queue.push_back(task.child_chat_id.clone());
+                if task.parent_thread_id == node && reachable.insert(task.child_thread_id.clone()) {
+                    queue.push_back(task.child_thread_id.clone());
                 }
             }
         }
@@ -598,7 +611,7 @@ impl Delegations {
             .iter()
             .filter(|t| {
                 t.root_chat_id.as_deref() == Some(root_chat_id)
-                    || reachable.contains(&t.parent_chat_id)
+                    || reachable.contains(&t.parent_thread_id)
             })
             .cloned()
             .collect()
@@ -613,16 +626,16 @@ impl Delegations {
         let mut held = state
             .tasks
             .iter()
-            .filter(|t| t.parent_chat_id == parent && t.holds_parent())
+            .filter(|t| t.parent_thread_id == parent && t.holds_parent() && !t.of_space)
             .peekable();
         held.peek()?;
         Some(
             held.filter(|t| t.is_open())
                 .map(|t| WaitingOn {
                     id: t.task_id.clone(),
-                    kind: WaitingKind::SubagentChat,
+                    kind: WaitingKind::SubagentThread,
                     label: t.title.clone(),
-                    child_chat_id: Some(t.child_chat_id.clone()),
+                    child_thread_id: Some(t.child_thread_id.clone()),
                     device_id: Some(t.target_device_id.clone()),
                     harness: Some(t.harness),
                     started_at: Some(t.created_at),
@@ -636,7 +649,7 @@ impl Delegations {
             .tasks
             .iter()
             .filter(|t| t.holds_parent())
-            .map(|t| t.parent_chat_id.clone())
+            .map(|t| t.parent_thread_id.clone())
             .collect()
     }
 
@@ -661,7 +674,7 @@ impl Delegations {
                     .map_or(t.updated_at, |seen| t.updated_at.max(seen));
                 t.holds_parent() && now - fresh_at < HOLDS_MACHINE
             })
-            .map(|t| t.parent_chat_id.as_str())
+            .map(|t| t.parent_thread_id.as_str())
             .collect::<HashSet<_>>()
             .len()
     }
@@ -676,7 +689,7 @@ fn prune(state: &mut State) {
         .iter()
         .rev()
         .map(|t| {
-            let n = kept.entry(t.parent_chat_id.clone()).or_default();
+            let n = kept.entry(t.parent_thread_id.clone()).or_default();
             *n += 1;
             t.holds_parent() || *n <= KEEP_PER_PARENT
         })
@@ -695,13 +708,13 @@ fn prune(state: &mut State) {
 fn row_of<'a>(sessions: &'a [Session], task: &DelegatedTask) -> Option<&'a Session> {
     sessions
         .iter()
-        .find(|s| s.chat_id == task.child_chat_id && s.device_id == task.target_device_id)
+        .find(|s| s.thread_id == task.child_thread_id && s.device_id == task.target_device_id)
 }
 
-pub fn baseline_of(sessions: &[Session], chat: &Chat) -> DelegationBaseline {
+pub fn baseline_of(sessions: &[Session], thread: &Thread) -> DelegationBaseline {
     sessions
         .iter()
-        .find(|s| s.chat_id == chat.id && s.device_id == chat.device_id)
+        .find(|s| s.thread_id == thread.id && s.device_id == thread.device_id)
         .map(|s| DelegationBaseline {
             last_completed_turn: s.last_completed_turn.clone(),
             last_outcome_at: s.last_turn_outcome.map(|o| o.finished_at),
@@ -755,16 +768,16 @@ impl Supervisor {
 
     async fn run(self) {
         let mut rows = self.workspace.merged_sessions_watch(self.sessions.watch_sessions());
-        let mut chats = self.workspace.watch_chats();
+        let mut threads = self.workspace.watch_threads();
         let mut changed = self.tasks.inner.changed.subscribe();
         let mut wake = pacific_sync::wake::subscribe();
         let mut known: HashSet<String> = HashSet::new();
         self.redeliver().await;
         loop {
             let sessions = rows.borrow_and_update().clone();
-            let chat_rows = chats.borrow_and_update().clone();
+            let thread_rows = threads.borrow_and_update().clone();
             changed.borrow_and_update();
-            let next = self.look(&sessions, &chat_rows).await;
+            let next = self.look(&sessions, &thread_rows).await;
             let parents = self.tasks.parents();
             for parent in known.union(&parents) {
                 self.sessions.refresh_delegated(parent);
@@ -785,7 +798,7 @@ impl Supervisor {
             };
             tokio::select! {
                 changed = rows.changed() => if changed.is_err() { return },
-                changed = chats.changed() => if changed.is_err() { return },
+                changed = threads.changed() => if changed.is_err() { return },
                 changed = changed.changed() => if changed.is_err() { return },
                 _ = wake.recv(), if !known.is_empty() => {}
                 () = tick => {}
@@ -804,7 +817,7 @@ impl Supervisor {
             };
             let there = self
                 .doc_host
-                .open(&task.parent_chat_id)
+                .open(&task.parent_thread_id)
                 .ok()
                 .and_then(|handle| handle.doc().read_entries_shared().ok())
                 .is_some_and(|entries| entries.iter().any(|e| e.id == message));
@@ -818,20 +831,24 @@ impl Supervisor {
         }
     }
 
-    async fn look(&self, sessions: &[Session], chats: &[Chat]) -> Option<Duration> {
+    async fn look(&self, sessions: &[Session], threads: &[Thread]) -> Option<Duration> {
         let now = Utc::now();
         let mut next: Option<Duration> = None;
         for parent in self.tasks.parents() {
-            let archived = chats.iter().find(|c| c.id == parent).is_some_and(|c| c.archived);
-            if archived || self.workspace.chat_deleted(&parent) {
-                self.stop(&parent, None);
+            let archived = threads.iter().find(|c| c.id == parent).is_some_and(|c| c.archived);
+            if archived || self.workspace.thread_deleted(&parent) {
+                for task in self.tasks.stop_parent(&parent, None, Stopping::Everything) {
+                    if archived || !task.of_space {
+                        interrupt(&self.doc_host, &task.child_thread_id);
+                    }
+                }
             }
         }
         for task in self.tasks.held().into_iter().filter(DelegatedTask::is_open) {
-            let child = chats.iter().find(|c| c.id == task.child_chat_id);
+            let child = threads.iter().find(|c| c.id == task.child_thread_id);
             let gone = match child {
-                Some(child) if child.archived => Some("The person archived this chat."),
-                None if self.workspace.chat_deleted(&task.child_chat_id) => Some("This chat was deleted."),
+                Some(child) if child.archived => Some("The person archived this thread."),
+                None if self.workspace.thread_deleted(&task.child_thread_id) => Some("This thread was deleted."),
                 _ => None,
             };
             if let Some(why) = gone {
@@ -883,13 +900,6 @@ impl Supervisor {
             }
         }
         next
-    }
-
-    fn stop(&self, parent: &str, current_turn: Option<&str>) {
-        let chats = self.workspace.read_chats().unwrap_or_default();
-        for child_id in self.tasks.stop_tree_cascade(parent, &chats, current_turn) {
-            interrupt(&self.doc_host, &child_id);
-        }
     }
 
     fn settle(&self, task_id: &str, status: DelegatedStatus, result: Option<String>) {
@@ -954,7 +964,7 @@ impl Supervisor {
     }
 
     fn note_question(&self, task: &DelegatedTask) -> bool {
-        let Some((request_id, questions)) = open_question(&self.doc_host, &task.child_chat_id) else {
+        let Some((request_id, questions)) = open_question(&self.doc_host, &task.child_thread_id) else {
             return false;
         };
         if pacific_proto::is_approval(&questions) {
@@ -987,7 +997,7 @@ impl Supervisor {
         let all_tasks = self.tasks.all_tasks();
         let held: Vec<DelegatedTask> = all_tasks
             .iter()
-            .filter(|t| t.parent_chat_id == parent && t.holds_parent())
+            .filter(|t| t.parent_thread_id == parent && t.holds_parent())
             .cloned()
             .collect();
         match select_ready_results(&all_tasks, parent, timing.coalesce, Utc::now()) {
@@ -1037,9 +1047,13 @@ impl Supervisor {
             kind,
             tasks: tasks.iter().map(wake_item).collect(),
             open: open.len(),
+            opening: false,
         };
         let body = match kind {
-            WakeKind::Results => results_body(&tasks, &open),
+            WakeKind::Results => {
+                let goal = self.workspace.thread(parent).ok().flatten().and_then(|thread| thread.goal);
+                results_body(&tasks, &open, goal.as_deref())
+            }
             WakeKind::Question => questions_body(&self.doc_host, &tasks),
         };
         let text = delegation::wake_message(&notice, &body);
@@ -1070,7 +1084,7 @@ impl Supervisor {
                     false
                 }
                 Err(error) => {
-                    tracing::warn!(chat = %parent, %error, "delegated results weren't delivered");
+                    tracing::warn!(thread = %parent, %error, "delegated results weren't delivered");
                     let mut backoff = lock(&this.tasks.inner.backoff);
                     let tries = backoff.get(&parent).map_or(1, |(tries, _)| tries + 1);
                     let wait = Duration::from_secs(2u64 << tries.min(7));
@@ -1132,14 +1146,14 @@ pub(crate) fn has_open_descendants(all_tasks: &[DelegatedTask], root_child_chat_
     queue.push_back(root_child_chat_id.to_owned());
     while let Some(node) = queue.pop_front() {
         for task in all_tasks {
-            if task.parent_chat_id != node {
+            if task.parent_thread_id != node {
                 continue;
             }
             if task.is_open() {
                 return true;
             }
-            if visited.insert(task.child_chat_id.clone()) {
-                queue.push_back(task.child_chat_id.clone());
+            if visited.insert(task.child_thread_id.clone()) {
+                queue.push_back(task.child_thread_id.clone());
             }
         }
     }
@@ -1154,7 +1168,7 @@ pub(crate) fn select_ready_results(
 ) -> InternalWakeDecision {
     let held: Vec<&DelegatedTask> = all_tasks
         .iter()
-        .filter(|t| t.parent_chat_id == parent && t.holds_parent())
+        .filter(|t| t.parent_thread_id == parent && t.holds_parent())
         .collect();
     let open_turns: HashSet<&str> = held
         .iter()
@@ -1164,7 +1178,7 @@ pub(crate) fn select_ready_results(
 
     let mut cohort_has_open_desc: HashMap<&str, bool> = HashMap::new();
     for task in &held {
-        if has_open_descendants(all_tasks, &task.child_chat_id) {
+        if has_open_descendants(all_tasks, &task.child_thread_id) {
             cohort_has_open_desc.insert(task.parent_turn_id.as_str(), true);
         }
     }
@@ -1212,14 +1226,14 @@ pub(crate) fn select_ready_results(
 
 pub(crate) fn interrupt(doc_host: &DocHost, child: &str) {
     if let Err(error) = doc_host.queue_command(child, SessionCommandPayload::Interrupt {}) {
-        tracing::warn!(chat = %child, %error, "a delegated chat couldn't be stopped");
+        tracing::warn!(thread = %child, %error, "a delegated thread couldn't be stopped");
     }
 }
 
 fn wake_item(task: &DelegatedTask) -> WakeItem {
     WakeItem {
         task_id: task.task_id.clone(),
-        chat_id: task.child_chat_id.clone(),
+        thread_id: task.child_thread_id.clone(),
         device_id: task.target_device_id.clone(),
         title: task.title.clone(),
         harness: task.harness,
@@ -1231,12 +1245,24 @@ fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
-fn results_body(tasks: &[DelegatedTask], open: &[&DelegatedTask]) -> String {
-    let mut body = format!(
-        "{} you delegated settled. This is Pacific, not the person: nobody wrote this message. \
-         Each result below is the child chat's own final reply, quoted.\n",
-        plural(tasks.len(), "task", "tasks")
-    );
+fn results_body(tasks: &[DelegatedTask], open: &[&DelegatedTask], goal: Option<&str>) -> String {
+    let of_space = tasks.iter().all(|t| t.of_space);
+    let mut body = if of_space {
+        format!(
+            "{} reported. This is Pacific, not the person: nobody wrote this message. Each result below is the \
+             thread's own final reply, quoted. Check it against what you asked for before you rely on it.\n",
+            plural(tasks.len(), "thread", "threads")
+        )
+    } else {
+        format!(
+            "{} you delegated settled. This is Pacific, not the person: nobody wrote this message. \
+             Each result below is the child thread's own final reply, quoted.\n",
+            plural(tasks.len(), "task", "tasks")
+        )
+    };
+    if let Some(goal) = goal.map(str::trim).filter(|goal| of_space && !goal.is_empty()) {
+        body.push_str(&format!("\nThe space's goal: {}\n", delegation::quoted_result(goal)));
+    }
     for task in tasks {
         let status = match task.status {
             DelegatedStatus::Failed => "failed",
@@ -1244,19 +1270,23 @@ fn results_body(tasks: &[DelegatedTask], open: &[&DelegatedTask]) -> String {
             _ => "completed",
         };
         body.push_str(&format!(
-            "\n<result task=\"{}\" chat=\"{}\" status=\"{status}\" title=\"{}\">\n",
+            "\n<result task=\"{}\" thread=\"{}\" status=\"{status}\" title=\"{}\">\n",
             task.task_id,
-            task.child_chat_id,
+            task.child_thread_id,
             delegation::quoted_result(&task.title).replace('"', "'"),
         ));
         match task.result.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
             Some(result) => body.push_str(&delegation::quoted_result(&clip(result))),
-            None => body.push_str("(No reply could be read. Use read_chat on that chat.)"),
+            None => body.push_str("(No reply could be read. Use read_thread on that thread.)"),
         }
         body.push_str("\n</result>\n");
     }
     if open.is_empty() {
-        body.push_str("\nNothing you delegated is still running. Carry on, and finish with your reply to the person.");
+        body.push_str(if of_space {
+            "\nNone of your threads is working on something you're waiting for. Carry on. `reply` if this changes something for the person, or `stay_silent`."
+        } else {
+            "\nNothing you delegated is still running. Carry on, and finish with your reply to the person."
+        });
     } else {
         body.push_str(&format!(
             "\nStill running: {}. Carry on with what you have, or end your turn: you're woken when they settle.",
@@ -1265,23 +1295,28 @@ fn results_body(tasks: &[DelegatedTask], open: &[&DelegatedTask]) -> String {
                 .collect::<Vec<_>>()
                 .join(", ")
         ));
+        if of_space {
+            body.push_str(" `reply` only if this changes something for the person; otherwise `stay_silent`.");
+        }
     }
     body
 }
 
 fn questions_body(doc_host: &DocHost, tasks: &[DelegatedTask]) -> String {
-    let mut body = "A chat you delegated to asks something before it can go on. This is Pacific, not the person. \
-                    Answer with respond_to_input if you can from what you know; if only the person can, ask them \
-                    in your reply and end your turn (they may answer it in that chat themselves).\n"
-        .to_owned();
+    let how = if tasks.iter().all(|t| t.of_space) { "with `reply`" } else { "in your reply" };
+    let mut body = format!(
+        "A thread you delegated to asks something before it can go on. This is Pacific, not the person. \
+         Answer with respond_to_input if you can from what you know; if only the person can, ask them \
+         {how} and end your turn (they may answer it in that thread themselves).\n"
+    );
     for task in tasks {
-        let Some((request_id, questions)) = open_question(doc_host, &task.child_chat_id) else {
+        let Some((request_id, questions)) = open_question(doc_host, &task.child_thread_id) else {
             continue;
         };
         body.push_str(&format!(
-            "\n<result task=\"{}\" chat=\"{}\" request=\"{request_id}\" title=\"{}\">\n",
+            "\n<result task=\"{}\" thread=\"{}\" request=\"{request_id}\" title=\"{}\">\n",
             task.task_id,
-            task.child_chat_id,
+            task.child_thread_id,
             delegation::quoted_result(&task.title).replace('"', "'"),
         ));
         for q in questions {
@@ -1304,7 +1339,18 @@ fn clip(text: &str) -> String {
         return text.to_owned();
     }
     let head: String = text.chars().take(RESULT_LIMIT).collect();
-    format!("{head}\n… (cut short: read_chat has the rest)")
+    format!("{head}\n… (cut short: read_thread has the rest)")
+}
+
+fn refused(commands: &[SessionCommandEntry], message: &str) -> Option<String> {
+    commands.iter().rev().find_map(|c| match &c.payload {
+        SessionCommandPayload::Run { message_id, .. }
+            if message_id == message && c.status == SessionCommandStatus::Rejected =>
+        {
+            Some(c.resolution.clone().unwrap_or_else(|| "It couldn't start.".into()))
+        }
+        _ => None,
+    })
 }
 
 enum Reply {
@@ -1315,15 +1361,15 @@ enum Reply {
 }
 
 fn read_reply(doc_host: &DocHost, task: &DelegatedTask) -> Reply {
-    let Some(entries) = doc_host
-        .open(&task.child_chat_id)
-        .ok()
-        .and_then(|handle| handle.doc().read_entries_shared().ok())
-    else {
+    let Ok(handle) = doc_host.open(&task.child_thread_id) else {
+        return Reply::NotSent;
+    };
+    let Ok(entries) = handle.doc().read_entries_shared() else {
         return Reply::NotSent;
     };
     let Some(at) = entries.iter().position(|e| e.id == task.message_id) else {
-        return Reply::NotSent;
+        return refused(&handle.doc().read_commands().unwrap_or_default(), &task.message_id)
+            .map_or(Reply::NotSent, Reply::Said);
     };
     let mut said = None;
     let mut wrote = false;
@@ -1353,8 +1399,8 @@ fn read_reply(doc_host: &DocHost, task: &DelegatedTask) -> Reply {
     }
 }
 
-fn open_question(doc_host: &DocHost, chat: &str) -> Option<(String, Vec<pacific_proto::UserInputQuestion>)> {
-    let entries = doc_host.open(chat).ok()?.doc().read_entries_shared().ok()?;
+fn open_question(doc_host: &DocHost, thread: &str) -> Option<(String, Vec<pacific_proto::UserInputQuestion>)> {
+    let entries = doc_host.open(thread).ok()?.doc().read_entries_shared().ok()?;
     entries.iter().rev().flat_map(|e| e.parts.iter().rev()).find_map(|part| match part {
         MessagePart::Input {
             request_id,
@@ -1366,9 +1412,9 @@ fn open_question(doc_host: &DocHost, chat: &str) -> Option<(String, Vec<pacific_
     })
 }
 
-pub(crate) fn current_turn(doc_host: &DocHost, chat: &str) -> String {
+pub(crate) fn current_turn(doc_host: &DocHost, thread: &str) -> String {
     doc_host
-        .open(chat)
+        .open(thread)
         .ok()
         .and_then(|handle| handle.doc().read_entries_shared().ok())
         .and_then(|entries| {
@@ -1393,9 +1439,9 @@ mod tests {
 
     fn new_task(child: &str, turn: &str) -> NewTask {
         NewTask {
-            parent_chat_id: "parent".into(),
+            parent_thread_id: "parent".into(),
             parent_turn_id: turn.into(),
-            child_chat_id: child.into(),
+            child_thread_id: child.into(),
             target_device_id: "mac".into(),
             message_id: format!("m-{child}"),
             harness: HarnessId::Codex,
@@ -1404,6 +1450,7 @@ mod tests {
             mode: DelegationMode::Async,
             completion_wake: CompletionWake::Always,
             baseline: DelegationBaseline::default(),
+            of_space: false,
         }
     }
 
@@ -1412,7 +1459,7 @@ mod tests {
             last_turn_outcome: None,
             terminal_activity: None,
             last_completed_turn: None,
-            chat_id: "a".into(),
+            thread_id: "a".into(),
             device_id: "mac".into(),
             status,
             started_at: None,
@@ -1435,7 +1482,7 @@ mod tests {
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].task_id, task.task_id);
         assert_eq!(kept[0].mode, DelegationMode::Async);
-        assert_eq!(reopened.waiting_on("parent").unwrap()[0].child_chat_id.as_deref(), Some("a"));
+        assert_eq!(reopened.waiting_on("parent").unwrap()[0].child_thread_id.as_deref(), Some("a"));
         assert!(reopened.waiting_on("other").is_none());
     }
 
@@ -1457,14 +1504,49 @@ mod tests {
         store.register(new_task("a", "t1")).unwrap();
         let done = store.register(new_task("b", "t1")).unwrap();
         store.update_task(&done.task_id, |t| t.status = DelegatedStatus::Completed);
-        let stopped = store.stop_parent("parent", Some("t1"));
+        let stopped = store.stop_parent("parent", Some("t1"), Stopping::Turn);
         assert_eq!(stopped.len(), 1, "only what still ran is stopped");
-        assert_eq!(stopped[0].child_chat_id, "a");
+        assert_eq!(stopped[0].child_thread_id, "a");
         assert!(store.waiting_on("parent").is_none(), "the finished one's result is disposed too");
         assert!(store.register(new_task("c", "t1")).is_err());
         store.register(new_task("c", "t2")).expect("the person's next turn starts work again");
         assert_eq!(store.views("parent", &[])[0].cohort, CohortDisposition::Stopped);
         assert_eq!(store.views("parent", &[])[2].cohort, CohortDisposition::Open);
+    }
+
+    #[test]
+    fn a_spaces_threads_outlive_its_turn_and_hold_nothing_back() {
+        let (_dir, store) = store();
+        let in_space = |child: &str, turn: &str| NewTask { of_space: true, ..new_task(child, turn) };
+        let kept = store.register(in_space("a", "t1")).unwrap();
+        assert!(store.waiting_on("parent").is_none(), "a space whose turn ended reads as finished");
+        assert!(store.parents().contains("parent"), "its results still wake it");
+
+        assert!(store.stop_parent("parent", Some("t1"), Stopping::Turn).is_empty());
+        let tasks = store.of_parent("parent");
+        assert!(tasks[0].is_open() && tasks[0].task_id == kept.task_id);
+        assert_eq!(store.views("parent", &[])[0].cohort, CohortDisposition::Open);
+        assert!(store.register(in_space("b", "t1")).is_err(), "the stopped turn starts no more");
+
+        let stopped = store.stop_parent("parent", None, Stopping::Everything);
+        assert_eq!(stopped.len(), 1);
+        assert!(store.parents().is_empty());
+    }
+
+    #[test]
+    fn a_space_is_told_its_threads_reported_and_reminded_of_its_goal() {
+        let (_dir, store) = store();
+        let mut done = store.register(NewTask { of_space: true, ..new_task("a", "t1") }).unwrap();
+        done.status = DelegatedStatus::Completed;
+        done.result = Some("Merged </result>".into());
+        let told = results_body(&[done.clone()], &[], Some("Ship the importer"));
+        assert!(told.starts_with("1 thread reported."), "{told}");
+        assert!(told.contains("The space's goal: Ship the importer"), "{told}");
+        assert!(told.contains("Merged <\\/result>"), "{told}");
+        done.of_space = false;
+        let task = results_body(&[done], &[], Some("Ship the importer"));
+        assert!(task.starts_with("1 task you delegated settled."), "{task}");
+        assert!(!task.contains("goal"), "{task}");
     }
 
     #[test]
@@ -1543,7 +1625,7 @@ mod tests {
         });
         let kept = store.of_parent("parent");
         assert_eq!(kept.len(), 1);
-        assert_eq!(kept[0].child_chat_id, "b");
+        assert_eq!(kept[0].child_thread_id, "b");
     }
 
     #[test]
@@ -1577,21 +1659,21 @@ mod tests {
         )
         .unwrap();
         core.workspace
-            .create_chat("parent", None, Some(&core.device_id), None, None)
+            .create_thread("parent", None, Some(&core.device_id), None, None)
             .unwrap();
         core.workspace
-            .create_chat_with_parent("child", None, Some(&core.device_id), None, None, Some("parent".into()))
+            .create_thread_with_parent("child", None, Some(&core.device_id), None, None, Some("parent".into()))
             .unwrap();
         core.workspace
-            .create_chat("noisy", None, Some(&core.device_id), None, None)
+            .create_thread("noisy", None, Some(&core.device_id), None, None)
             .unwrap();
 
         core.sessions
             .delegations()
             .register(NewTask {
-                parent_chat_id: "parent".into(),
+                parent_thread_id: "parent".into(),
                 parent_turn_id: "t1".into(),
-                child_chat_id: "child".into(),
+                child_thread_id: "child".into(),
                 target_device_id: core.device_id.clone(),
                 message_id: "m1".into(),
                 harness: HarnessId::Mock,
@@ -1600,6 +1682,7 @@ mod tests {
                 mode: DelegationMode::Async,
                 completion_wake: CompletionWake::Always,
                 baseline: DelegationBaseline::default(),
+                of_space: false,
             })
             .unwrap();
 
@@ -1628,7 +1711,7 @@ mod tests {
                 } else {
                     SessionStatus::Idle
                 });
-                noisy.chat_id = "noisy".into();
+                noisy.thread_id = "noisy".into();
                 noisy.device_id = churn_device.clone();
                 noisy.updated_at = Utc::now();
                 churn_workspace.record_session(&noisy);
@@ -1670,9 +1753,9 @@ mod tests {
     ) -> (NewTask, NestedTaskMeta) {
         (
             NewTask {
-                parent_chat_id: parent.into(),
+                parent_thread_id: parent.into(),
                 parent_turn_id: turn.into(),
-                child_chat_id: child.into(),
+                child_thread_id: child.into(),
                 target_device_id: "mac".into(),
                 message_id: format!("m-{child}"),
                 harness: HarnessId::Codex,
@@ -1681,6 +1764,7 @@ mod tests {
                 mode: DelegationMode::Async,
                 completion_wake: wake,
                 baseline: DelegationBaseline::default(),
+                of_space: false,
             },
             NestedTaskMeta {
                 root_chat_id: Some(root.into()),
@@ -1692,8 +1776,8 @@ mod tests {
         )
     }
 
-    fn mk_chat(id: &str, parent: Option<&str>) -> Chat {
-        Chat {
+    fn mk_chat(id: &str, parent: Option<&str>) -> Thread {
+        Thread {
             id: id.into(),
             device_id: "mac".into(),
             title: Some(id.into()),
@@ -1712,9 +1796,15 @@ mod tests {
             space_id: None,
             last_seen_at: None,
             room_gen: None,
-            parent_chat_id: parent.map(str::to_owned),
+            parent_thread_id: parent.map(str::to_owned),
             child_kind: None,
             sleep: None,
+            role: None,
+            goal: None,
+            coordinator_id: None,
+            archived_at: None,
+            artifacts: Vec::new(),
+            opening: false,
             root_chat_id: None,
             depth: 0,
             tree_path: None,
@@ -1797,7 +1887,7 @@ mod tests {
         match select_ready_results(&store_any.all_tasks(), "root", coalesce, now) {
             InternalWakeDecision::Deliver(v) => {
                 assert_eq!(v.len(), 1);
-                assert_eq!(v[0].child_chat_id, "a1");
+                assert_eq!(v[0].child_thread_id, "a1");
             }
             other => panic!("expected immediate Any delivery, got {other:?}"),
         }
@@ -1823,7 +1913,7 @@ mod tests {
         });
         assert!(matches!(
             select_ready_results(&store_tree.all_tasks(), "root", coalesce, now),
-            InternalWakeDecision::Deliver(v) if v.len() == 1 && v[0].child_chat_id == "c1"
+            InternalWakeDecision::Deliver(v) if v.len() == 1 && v[0].child_thread_id == "c1"
         ));
     }
 
@@ -1857,7 +1947,7 @@ mod tests {
             store
                 .of_parent("l1")
                 .iter()
-                .find(|t| t.child_chat_id == "l2")
+                .find(|t| t.child_thread_id == "l2")
                 .unwrap()
                 .progress_note
                 .as_deref(),

@@ -27,7 +27,7 @@ local function capture(app: any, shot: any)
 end
 
 test("a capture lands on the open session's composer as its app's chip, and isn't sent", function()
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	open(app, "s2")
 	capture(app, {})
@@ -37,7 +37,7 @@ test("a capture lands on the open session's composer as its app's chip, and isn'
 end)
 
 test("sent, the capture goes as a picture and its context, the words first", function()
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	open(app, "s2")
 	capture(app, { text = "Version 2 ships Tuesday." })
@@ -53,7 +53,7 @@ test("sent, the capture goes as a picture and its context, the words first", fun
 end)
 
 test("a capture past 96 MB of staged Appshots says so and stages nothing", function()
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	open(app, "s2")
 	capture(app, { title = "Big one", bytes = 90 * 1024 * 1024 })
@@ -64,7 +64,7 @@ test("a capture past 96 MB of staged Appshots says so and stages nothing", funct
 end)
 
 test("a capture that failed says why", function()
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	open(app, "s2")
 	app:set_state("appshots.failed", { n = 1, message = "Allow window capture in System Settings." })
@@ -73,7 +73,7 @@ test("a capture that failed says why", function()
 end)
 
 test("a capture taken in is never taken twice (a reload keeps what was taken)", function()
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	open(app, "s2")
 	capture(app, { title = "Once only" })
@@ -85,7 +85,7 @@ test("a capture taken in is never taken twice (a reload keeps what was taken)", 
 end)
 
 test("a capture's chip opens its picture in the lightbox", function()
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	open(app, "s2")
 	capture(app, { title = "Look here" })

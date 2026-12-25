@@ -8,12 +8,12 @@ const PAGE: u64 = 4096;
 fn store_with_data(dir: &Path) {
     let store = DocsStore::open(dir).unwrap();
     for i in 0..5 {
-        store.save_snapshot(&format!("chat-{i}"), &[i as u8; 300]).unwrap();
+        store.save_snapshot(&format!("thread-{i}"), &[i as u8; 300]).unwrap();
         store.mark_processed(&format!("cmd-{i}")).unwrap();
     }
     for i in 0..400 {
         store
-            .enqueue_chat_update("filler", &format!("batch-{i}"), &[7u8; 900])
+            .enqueue_thread_update("filler", &format!("batch-{i}"), &[7u8; 900])
             .unwrap();
     }
     store.flush_for_sleep();
@@ -53,7 +53,7 @@ fn a_healthy_store_opens_as_it_is() {
     store_with_data(dir.path());
     let store = DocsStore::open(dir.path()).unwrap();
     assert!(store.recovery().is_none());
-    assert_eq!(store.load_snapshot("chat-3").unwrap(), Some(vec![3u8; 300]));
+    assert_eq!(store.load_snapshot("thread-3").unwrap(), Some(vec![3u8; 300]));
     assert!(kept_copies(dir.path()).is_empty());
 }
 
@@ -73,11 +73,11 @@ fn a_damaged_page_is_found_and_the_rest_is_kept() {
     assert_eq!(kept_copies(dir.path()).len(), 1);
     assert!(recovery.salvaged_rows > 5, "{recovery:?}");
     for i in 0..5 {
-        assert_eq!(store.load_snapshot(&format!("chat-{i}")).unwrap(), Some(vec![i as u8; 300]));
+        assert_eq!(store.load_snapshot(&format!("thread-{i}")).unwrap(), Some(vec![i as u8; 300]));
         assert!(store.is_processed(&format!("cmd-{i}")).unwrap(), "cmd-{i}");
     }
-    store.save_snapshot("chat-new", b"after").unwrap();
-    assert_eq!(store.load_snapshot("chat-new").unwrap(), Some(b"after".to_vec()));
+    store.save_snapshot("thread-new", b"after").unwrap();
+    assert_eq!(store.load_snapshot("thread-new").unwrap(), Some(b"after".to_vec()));
     drop(store);
     let again = DocsStore::open(dir.path()).unwrap();
     assert!(again.recovery().is_none(), "the rebuilt store checks clean");
@@ -94,8 +94,8 @@ fn a_file_that_isnt_a_database_any_more_starts_fresh() {
     let store = DocsStore::open(dir.path()).unwrap();
     let recovery = store.recovery().expect("recovered");
     assert_eq!(recovery.salvaged_rows, 0);
-    assert_eq!(store.load_snapshot("chat-1").unwrap(), None, "back from the rooms instead");
-    store.save_snapshot("chat-1", b"fresh").unwrap();
+    assert_eq!(store.load_snapshot("thread-1").unwrap(), None, "back from the rooms instead");
+    store.save_snapshot("thread-1", b"fresh").unwrap();
 }
 
 #[test]
@@ -137,9 +137,9 @@ fn a_read_that_hits_damage_while_running_is_noticed() {
     }
     let mut failed = false;
     for i in 0..5 {
-        failed |= store.load_snapshot(&format!("chat-{i}")).is_err();
+        failed |= store.load_snapshot(&format!("thread-{i}")).is_err();
     }
-    failed |= store.pending_chat_updates("filler").is_err();
+    failed |= store.pending_thread_updates("filler").is_err();
     assert!(failed, "the damage was read");
     assert!(pacific_sync::corruption_seen());
 }
@@ -149,7 +149,7 @@ fn a_sleep_leaves_the_database_file_whole_and_the_wal_empty() {
     let dir = tempfile::tempdir().unwrap();
     let store = DocsStore::open(dir.path()).unwrap();
     for i in 0..50 {
-        store.save_snapshot(&format!("chat-{i}"), &[1u8; 2000]).unwrap();
+        store.save_snapshot(&format!("thread-{i}"), &[1u8; 2000]).unwrap();
     }
     let wal = dir.path().join("docs.sqlite3-wal");
     assert!(std::fs::metadata(&wal).map(|m| m.len()).unwrap_or(0) > 0, "writes are in the WAL");
@@ -159,5 +159,5 @@ fn a_sleep_leaves_the_database_file_whole_and_the_wal_empty() {
     std::fs::copy(dir.path().join("docs.sqlite3"), copy.path().join("docs.sqlite3")).unwrap();
     let alone = DocsStore::open(copy.path()).unwrap();
     assert!(alone.recovery().is_none());
-    assert_eq!(alone.load_snapshot("chat-49").unwrap(), Some(vec![1u8; 2000]));
+    assert_eq!(alone.load_snapshot("thread-49").unwrap(), Some(vec![1u8; 2000]));
 }

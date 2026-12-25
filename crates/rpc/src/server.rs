@@ -196,18 +196,22 @@ pub async fn serve_ws_listener_scoped(listener: TcpListener, service: Arc<dyn Rp
 
 pub(crate) struct AgentGuard {
     pub(crate) inner: Arc<dyn RpcService>,
-    pub(crate) chat: Option<String>,
+    pub(crate) thread: Option<String>,
 }
 
-/// Methods whose `chatId` parameter must match the calling agent's bound chat.
-pub const CALLING_CHAT_METHODS: &[&str] = &[
+/// Methods whose `chatId` parameter must match the calling agent's bound thread.
+pub const CALLING_THREAD_METHODS: &[&str] = &[
     crate::methods::PUBLISH_VISUAL,
     crate::methods::PUBLISH_IMAGE,
+    crate::methods::REPLY,
+    crate::methods::REACT,
+    crate::methods::STAY_SILENT,
     crate::methods::AWAIT_BACKGROUND,
     crate::methods::REGISTER_DELEGATED_TASK,
     crate::methods::UPDATE_DELEGATED_TASK,
     crate::methods::NOTE_HANDED,
     crate::methods::LIST_DELEGATED_TASKS,
+    crate::methods::SAVE_ARTIFACT,
     crate::methods::RECORD_PROGRESS_NOTE,
     crate::methods::INBOX_READ,
     crate::methods::INBOX_COUNT,
@@ -232,10 +236,10 @@ pub const CALLING_CHAT_METHODS: &[&str] = &[
     crate::methods::CODEMODE_EXEC,
 ];
 
-pub fn agent_service(inner: Arc<dyn RpcService>, chat: String) -> Arc<dyn RpcService> {
+pub fn agent_service(inner: Arc<dyn RpcService>, thread: String) -> Arc<dyn RpcService> {
     Arc::new(AgentGuard {
         inner,
-        chat: Some(chat),
+        thread: Some(thread),
     })
 }
 
@@ -243,31 +247,31 @@ pub fn agent_service(inner: Arc<dyn RpcService>, chat: String) -> Arc<dyn RpcSer
 impl RpcService for AgentGuard {
     async fn handle(&self, method: &str, params: serde_json::Value) -> Result<crate::RpcReply, RpcError> {
         if !crate::agent_allowed(method) {
-            tracing::warn!(method, chat = ?self.chat, "rpc: refused an agent's call outside its scope");
+            tracing::warn!(method, thread = ?self.thread, "rpc: refused an agent's call outside its scope");
             return Err(RpcError::Failed(format!(
                 "{method} isn't open to agents: only the person can do that, in Pacific"
             )));
         }
-        if CALLING_CHAT_METHODS.contains(&method) {
-            let bound = self.chat.as_deref();
+        if CALLING_THREAD_METHODS.contains(&method) {
+            let bound = self.thread.as_deref();
             if bound.is_none() {
                 tracing::warn!(
                     method,
-                    "rpc: refused an unbound agent call to a calling-chat method"
+                    "rpc: refused an unbound agent call to a calling-thread method"
                 );
                 return Err(RpcError::Failed(format!(
-                    "{method} requires a bound calling chat"
+                    "{method} requires a bound calling thread"
                 )));
             }
             let requested = params.get("chatId").and_then(serde_json::Value::as_str);
             if requested != bound {
-                tracing::warn!(method, chat = ?self.chat, "rpc: refused an agent's call on another chat");
+                tracing::warn!(method, thread = ?self.thread, "rpc: refused an agent's call on another thread");
                 return Err(RpcError::Failed(format!(
-                    "{method} acts on the calling chat only"
+                    "{method} acts on the calling thread only"
                 )));
             }
         }
-        let caller = crate::Caller::Agent { chat: self.chat.clone() };
+        let caller = crate::Caller::Agent { thread: self.thread.clone() };
         crate::with_caller(caller, self.inner.handle(method, params)).await
     }
 }
@@ -301,14 +305,14 @@ async fn serve_ws_socket(stream: TcpStream, service: Arc<dyn RpcService>, tokens
             return Err(err);
         };
         if agent {
-            let chat = req
+            let thread = req
                 .headers()
-                .get(crate::ipc_auth::CHAT_HEADER)
+                .get(crate::ipc_auth::THREAD_HEADER)
                 .and_then(|value| value.to_str().ok())
                 .map(str::trim)
-                .filter(|chat| !chat.is_empty())
-                .map(|chat| chat.chars().take(128).collect::<String>());
-            *scope.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(chat);
+                .filter(|thread| !thread.is_empty())
+                .map(|thread| thread.chars().take(128).collect::<String>());
+            *scope.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(thread);
         }
         Ok(resp)
     };
@@ -336,7 +340,7 @@ async fn serve_ws_socket(stream: TcpStream, service: Arc<dyn RpcService>, tokens
     });
 
     let service: Arc<dyn RpcService> = match scope.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner) {
-        Some(chat) => Arc::new(AgentGuard { inner: service, chat }),
+        Some(thread) => Arc::new(AgentGuard { inner: service, thread }),
         None => service,
     };
     serve_connection(service, out_tx, in_rx).await;
@@ -449,11 +453,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn pinned_agent_guard_scopes_meta_harness_calling_chat_methods() {
+    async fn pinned_agent_guard_scopes_meta_harness_calling_thread_methods() {
         let recorder = Arc::new(Recorder(Mutex::new(Vec::new())));
-        let guarded = agent_service(recorder, "chat-self".into());
+        let guarded = agent_service(recorder, "thread-self".into());
 
         for method in [
+            crate::methods::SAVE_ARTIFACT,
             crate::methods::RECORD_PROGRESS_NOTE,
             crate::methods::INBOX_READ,
             crate::methods::BOARD_CLAIM,
@@ -462,66 +467,74 @@ mod tests {
             crate::methods::CODEMODE_EXEC,
         ] {
             let err = guarded
-                .handle(method, serde_json::json!({ "chatId": "chat-other" }))
+                .handle(method, serde_json::json!({ "chatId": "thread-other" }))
                 .await
                 .err()
-                .expect("cross-chat call must be rejected");
+                .expect("cross-thread call must be rejected");
             assert!(
-                err.to_string().contains("calling chat only"),
+                err.to_string().contains("calling thread only"),
                 "{method}: {err}"
             );
             guarded
-                .handle(method, serde_json::json!({ "chatId": "chat-self" }))
+                .handle(method, serde_json::json!({ "chatId": "thread-self" }))
                 .await
-                .expect("self-chat call must be allowed");
+                .expect("self-thread call must be allowed");
             let missing_err = guarded
                 .handle(method, serde_json::json!({}))
                 .await
                 .err()
                 .expect("missing chatId must be rejected");
-            assert!(missing_err.to_string().contains("calling chat only"), "{method}: {missing_err}");
+            assert!(missing_err.to_string().contains("calling thread only"), "{method}: {missing_err}");
             let null_err = guarded
                 .handle(method, serde_json::json!({ "chatId": serde_json::Value::Null }))
                 .await
                 .err()
                 .expect("null chatId must be rejected");
-            assert!(null_err.to_string().contains("calling chat only"), "{method}: {null_err}");
+            assert!(null_err.to_string().contains("calling thread only"), "{method}: {null_err}");
         }
     }
 
     #[tokio::test]
-    async fn ws_agent_guard_enforces_binding_when_present_and_fails_closed_for_all_calling_chat_methods() {
+    async fn ws_agent_guard_enforces_binding_when_present_and_fails_closed_for_all_calling_thread_methods() {
         let bound = Arc::new(AgentGuard {
             inner: Arc::new(Recorder(Mutex::new(Vec::new()))),
-            chat: Some("ws-chat".into()),
+            thread: Some("ws-thread".into()),
         });
-        assert_eq!(CALLING_CHAT_METHODS.len(), 29);
-        assert!(!CALLING_CHAT_METHODS.contains(&crate::methods::REFINE_ROLLBACK));
-        for &method in CALLING_CHAT_METHODS {
+        assert_eq!(CALLING_THREAD_METHODS.len(), 33);
+        assert!(!CALLING_THREAD_METHODS.contains(&crate::methods::TREE_POLICY_SET));
+        assert!(!CALLING_THREAD_METHODS.contains(&crate::methods::REFINE_ROLLBACK));
+        for &method in CALLING_THREAD_METHODS {
+            assert!(crate::agent_allowed(method), "expected {method} to be agent_allowed");
             let err = bound
-                .handle(method, serde_json::json!({ "chatId": "other-chat" }))
+                .handle(method, serde_json::json!({ "chatId": "other-thread" }))
                 .await
                 .err()
-                .expect("ws bound agent cross-chat call must fail");
-            assert!(err.to_string().contains("calling chat only"), "{method}: {err}");
+                .expect("ws bound agent cross-thread call must fail");
+            assert!(err.to_string().contains("calling thread only"), "{method}: {err}");
             bound
-                .handle(method, serde_json::json!({ "chatId": "ws-chat" }))
+                .handle(method, serde_json::json!({ "chatId": "ws-thread" }))
                 .await
-                .expect("ws bound agent self-chat call must succeed");
+                .expect("ws bound agent self-thread call must succeed");
         }
 
         let unbound = Arc::new(AgentGuard {
             inner: Arc::new(Recorder(Mutex::new(Vec::new()))),
-            chat: None,
+            thread: None,
         });
-        for &method in CALLING_CHAT_METHODS {
+        for &method in CALLING_THREAD_METHODS {
             let err = unbound
                 .handle(method, serde_json::json!({ "chatId": "any" }))
                 .await
                 .err()
-                .expect("unbound ws agent must fail closed on every calling-chat method");
-            assert!(err.to_string().contains("bound calling chat"), "{method}: {err}");
+                .expect("unbound ws agent must fail closed on every calling-thread method");
+            assert!(err.to_string().contains("bound calling thread"), "{method}: {err}");
         }
+        let policy_err = unbound
+            .handle(crate::methods::TREE_POLICY_SET, serde_json::json!({ "chatId": "any" }))
+            .await
+            .err()
+            .expect("agent must be refused TREE_POLICY_SET");
+        assert!(policy_err.to_string().contains("isn't open to agents"), "{policy_err}");
         let rollback_err = unbound
             .handle(crate::methods::REFINE_ROLLBACK, serde_json::json!({ "chatId": "any" }))
             .await
@@ -531,7 +544,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ws_handshake_treats_blank_chat_header_as_unbound() {
+    async fn ws_handshake_treats_blank_thread_header_as_unbound() {
         use futures::{SinkExt, StreamExt};
         use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 
@@ -554,7 +567,7 @@ mod tests {
             );
             req.headers_mut().insert(
                 tokio_tungstenite::tungstenite::http::HeaderName::from_bytes(
-                    crate::ipc_auth::CHAT_HEADER.as_bytes(),
+                    crate::ipc_auth::THREAD_HEADER.as_bytes(),
                 )
                 .unwrap(),
                 blank.parse().unwrap(),
@@ -563,6 +576,7 @@ mod tests {
             for (idx, method) in [
                 crate::methods::PUBLISH_VISUAL,
                 crate::methods::PUBLISH_IMAGE,
+                crate::methods::SAVE_ARTIFACT,
                 crate::methods::INBOX_READ,
             ]
             .into_iter()
@@ -585,7 +599,7 @@ mod tests {
                     server_frame
                         .err
                         .as_deref()
-                        .is_some_and(|e| e.contains("bound calling chat")),
+                        .is_some_and(|e| e.contains("bound calling thread")),
                     "blank={blank:?} method={method}: {server_frame:?}"
                 );
             }

@@ -1,6 +1,6 @@
 # Sync capacity calibration after the scheduler audit
 
-Status: the working branch now applies **28 clients per profile and 32 process-wide chat sockets**, retaining four dials, eight HTTP requests and 50 ms dial spacing. The measurements below predate active-writer rotation and recommend a workload of **20 independent main agent chats plus eight additional viewed chats**. They do not measure 20 main agents plus arbitrary subagent trees.
+Status: the working branch now applies **28 clients per profile and 32 process-wide thread sockets**, retaining four dials, eight HTTP requests and 50 ms dial spacing. The measurements below predate active-writer rotation and recommend a workload of **20 independent main agent threads plus eight additional viewed threads**. They do not measure 20 main agents plus arbitrary subagent trees.
 
 The target is for the whole desktop process, not 20 agents per profile. The client cap is not an agent-launch limiter: exceeding the recommended agent count can still exhaust resources before sync admission can protect the process.
 
@@ -8,17 +8,17 @@ The target is for the whole desktop process, not 20 agents per profile. The clie
 
 Measured locally on an Apple M4 Pro, 14 logical CPUs and 48 GiB RAM, using a debug build. Only temporary profiles and loopback servers were used. The benchmark lowered its own soft file-descriptor limit to 256 and padded its initial descriptor use to 48. It did not change the desktop process or the OS limit.
 
-The fixture assembles EngineCore, creates chats through RPC, and dispatches actual SessionsEngine runs. Each synthetic harness has a child process with three pipes and its own WebSocket connection using the real MCP Pacific client. Text crosses the session journal, event folding, the 120 ms document coalescer, the durable outbox and ChatClient. Eight additional transcript subscriptions remain open. This exercises the real engine path with synthetic agents; it does not run paid model providers, render the desktop UI or reproduce every external tool workload.
+The fixture assembles EngineCore, creates threads through RPC, and dispatches actual SessionsEngine runs. Each synthetic harness has a child process with three pipes and its own WebSocket connection using the real MCP Pacific client. Text crosses the session journal, event folding, the 120 ms document coalescer, the durable outbox and ThreadClient. Eight additional transcript subscriptions remain open. This exercises the real engine path with synthetic agents; it does not run paid model providers, render the desktop UI or reproduce every external tool workload.
 
-Each chat starts with 1 MiB of transcript text (approximately 2.14 MiB serialized checkpoint); each active agent has a 1 MiB historical journal. The relay runs in another process, imposes 20 ms response delays and sends checkpoint bodies in 16 KiB chunks with 2 ms spacing. Each round emits approximately 1 KiB per agent; every fifth round also reads transcripts through MCP, renews wakes and launches Git. Measurements verify that all round markers reach SessionDoc and that the outbox drains. All chat sockets are then dropped together to measure recovery. A separate 128-job cold backlog checks document materialization at saturation.
+Each thread starts with 1 MiB of transcript text (approximately 2.14 MiB serialized checkpoint); each active agent has a 1 MiB historical journal. The relay runs in another process, imposes 20 ms response delays and sends checkpoint bodies in 16 KiB chunks with 2 ms spacing. Each round emits approximately 1 KiB per agent; every fifth round also reads transcripts through MCP, renews wakes and launches Git. Measurements verify that all round markers reach SessionDoc and that the outbox drains. All thread sockets are then dropped together to measure recovery. A separate 128-job cold backlog checks document materialization at saturation.
 
 The short matrix is closed-loop: rounds target a 200 ms interval but wait for the cohort to reach the document and drain its outbox. Its latency includes MCP, journal, coalescing, observation and acknowledgement time; it is not a pure network RTT or a promise of 5 Hz at every tested size. A separate sustained open-loop run sends every 200 ms independently of confirmations. Descriptor peaks are sampled and can miss very short transients; observed EMFILE spawn failures remain decisive even if the sampled peak is below 256.
 
 ## Capacity matrix
 
-Every row includes eight additional viewed chats. Successful rows had no steady reconnects, no queued active documents, no missing generated markers, no acknowledgement timeouts, no Git failures and complete recovery after the deliberate disconnect.
+Every row includes eight additional viewed threads. Successful rows had no steady reconnects, no queued active documents, no missing generated markers, no acknowledgement timeouts, no Git failures and complete recovery after the deliberate disconnect.
 
-| Agent chats | Runs | Sampled peak descriptors | Cohort completion p95 | Assessment |
+| Agent threads | Runs | Sampled peak descriptors | Cohort completion p95 | Assessment |
 | --- | --- | --- | --- | --- |
 | 16 | 1 | 171 | 404 ms | Ample margin |
 | 20 | 3 | 190–194 | 435–450 ms | Recommended target |
@@ -37,7 +37,7 @@ The benchmark deliberately records overload instead of failing its test executab
 - Two profiles, 20 agents total and eight views, using the proposed 28-per-profile / 32-global limits: peak 198 descriptors, cohort p95 436 ms, no missing agents or markers, no queued active documents, all sockets released at shutdown. Cold jobs can materialize in spare per-profile slots; the global socket budget still remains bounded.
 - Four times larger transcript histories and journals: peak 192 descriptors, approximately 1.85 GiB engine RSS, cohort p95 1.71 s, cold-start p95 11.5 s and reconnect p95 1.25 s. No missing generated markers, acknowledgement timeouts or Git failures. Larger histories affect latency and memory even when the descriptor budget is healthy.
 - At a fully protected single-profile cap, adding 128 cold jobs caused zero additional document loads. The jobs intentionally stayed durable until capacity became available; this does not claim that a fully occupied host can drain unlimited background work.
-- MCP reads released their quiet subscriptions: after each run only the eight intentional views remained. Shutdown released every chat socket permit.
+- MCP reads released their quiet subscriptions: after each run only the eight intentional views remained. Shutdown released every thread socket permit.
 
 ## Interpretation
 

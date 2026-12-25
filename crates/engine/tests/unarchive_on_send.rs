@@ -13,7 +13,7 @@ use pacific_proto::{
     SteeringMode,
 };
 
-const CHAT: &str = "chat-unarchive";
+const THREAD: &str = "thread-unarchive";
 
 struct AckHarness;
 
@@ -82,7 +82,7 @@ where
 fn complete_assistant_count(core: &EngineCore) -> usize {
     let entries: Vec<SessionMessageEntry> = core
         .doc_host
-        .open(CHAT)
+        .open(THREAD)
         .ok()
         .and_then(|h| h.doc().read_entries().ok())
         .unwrap_or_default();
@@ -122,14 +122,14 @@ fn run_payload(message_id: &str) -> SessionCommandPayload {
 
 fn archived(core: &EngineCore) -> bool {
     core.workspace
-        .chat(CHAT)
-        .expect("read chat row")
-        .expect("chat row exists")
+        .thread(THREAD)
+        .expect("read thread row")
+        .expect("thread row exists")
         .archived
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn sending_a_message_unarchives_the_chat() {
+async fn sending_a_message_unarchives_the_thread() {
     let tmp = tempfile::tempdir().unwrap();
     let registry = HarnessRegistry::new();
     registry.register(Arc::new(AckHarness));
@@ -147,35 +147,35 @@ async fn sending_a_message_unarchives_the_chat() {
             pacific_rpc::methods::MUTATE,
             serde_json::json!({
                 "op": "createChat",
-                "chatId": CHAT,
+                "chatId": THREAD,
                 "deviceId": core.device_id,
             }),
         )
         .await
         .expect("createChat");
     core.workspace
-        .rename_chat(CHAT, "Pre-titled")
-        .expect("rename chat");
+        .rename_thread(THREAD, "Pre-titled")
+        .expect("rename thread");
 
     core.workspace
-        .set_chat_archived(CHAT, true)
-        .expect("archive chat");
-    assert!(archived(&core), "precondition: chat is archived");
+        .set_thread_archived(THREAD, true)
+        .expect("archive thread");
+    assert!(archived(&core), "precondition: thread is archived");
 
     core.doc_host
-        .queue_command(CHAT, run_payload("msg-ua-1"))
+        .queue_command(THREAD, run_payload("msg-ua-1"))
         .expect("queue run command");
     assert!(
         !archived(&core),
-        "sending a message must unarchive the chat"
+        "sending a message must unarchive the thread"
     );
     wait_for(|| complete_assistant_count(&core) == 1, "turn to complete").await;
 
     core.workspace
-        .set_chat_archived(CHAT, true)
-        .expect("re-archive chat");
+        .set_thread_archived(THREAD, true)
+        .expect("re-archive thread");
     core.doc_host
-        .queue_command(CHAT, SessionCommandPayload::Interrupt {})
+        .queue_command(THREAD, SessionCommandPayload::Interrupt {})
         .expect("queue interrupt");
     assert!(
         archived(&core),

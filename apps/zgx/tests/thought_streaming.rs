@@ -42,7 +42,7 @@ fn settles(app: &mut TestApp, words: &str, ink: Color) -> bool {
 
 #[test]
 fn a_thought_being_written_fades_its_words_in() {
-    let mut app = TestApp::new(|runtime| ScriptHost::new(runtime, ui_dir().join("chat_fixture.luau")));
+    let mut app = TestApp::new(|runtime| ScriptHost::new(runtime, ui_dir().join("thread_fixture.luau")));
     app.ui.scene.borrow_mut().resize(900., 700.);
     app.frames(2);
     assert!(app.host.run_command("go_s2"), "the fixture opens s2");

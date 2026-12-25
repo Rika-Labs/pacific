@@ -122,7 +122,7 @@ local PLUGINS: { [string]: any } = {
 		allowed = {},
 		ask = { "ui.change", "tools" },
 		ui = { change = { "#chat-composer", ".session-row" } },
-		tools = { { name = "summarize", description = "Summarize the open chat for the agent." } },
+		tools = { { name = "summarize", description = "Summarize the open thread for the agent." } },
 	},
 	grown = {
 		id = "grown",

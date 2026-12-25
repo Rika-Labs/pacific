@@ -21,7 +21,7 @@ export type Row = {
 	state: Standing,
 	detail: string?,
 	wordless: boolean?,
-	chat: string?,
+	thread: string?,
 	depth: number?,
 	tree_path: string?,
 	isolation: Isolation?,
@@ -35,7 +35,7 @@ export type Props = {
 	said: () -> string,
 	note: (() -> string?)?,
 	rows: () -> { Row },
-	on_open: ((chat: string, title: string) -> ())?,
+	on_open: ((thread: string, title: string) -> ())?,
 }
 
 local T = tree_line.TREE
@@ -64,7 +64,7 @@ local function depth_of(r: Row): number
 end
 
 local function row_key(r: Row): string
-	return `{r.id}:{r.chat or ""}:{depth_of(r)}`
+	return `{r.id}:{r.thread or ""}:{depth_of(r)}`
 end
 
 local function has_below(all: { Row }, idx: number, level: number): boolean
@@ -125,7 +125,7 @@ local function mark(now: () -> Row): Node
 				local name = string.sub(kind, 4)
 				inside = ui.div {
 					color = "$text.secondary",
-					if name ~= "" then Mark { name = name :: any, size = GLYPH, bare = true } else Icon { name = "side-chat", size = GLYPH },
+					if name ~= "" then Mark { name = name :: any, size = GLYPH, bare = true } else Icon { name = "side-thread", size = GLYPH },
 				}
 			else
 				inside = status.StatusIcon { kind = kind :: any, size = GLYPH }
@@ -138,11 +138,11 @@ local function mark(now: () -> Row): Node
 	}
 end
 
-local function row(now: () -> Row, below_at: (level: number) -> boolean, on_open: ((chat: string, title: string) -> ())?): Node
+local function row(now: () -> Row, below_at: (level: number) -> boolean, on_open: ((thread: string, title: string) -> ())?): Node
 	local r = now()
 	local depth = depth_of(r)
 	local indent = depth * INDENT
-	local opens = r.chat ~= nil and on_open ~= nil
+	local opens = r.thread ~= nil and on_open ~= nil
 	local inside: { [any]: any } = {
 		ml = ui.raw(PRESS + indent, "past the tree's branch"),
 		grow = 1,
@@ -264,7 +264,7 @@ local function row(now: () -> Row, below_at: (level: number) -> boolean, on_open
 	}
 	if opens then
 		inside.label = function(): string
-			return locale.s("ds.transcript.delegated.open_chat", { title = now().title })
+			return locale.s("ds.transcript.delegated.open_thread", { title = now().title })
 		end
 		inside.hover = { bg = "$hover" }
 		inside.active = { bg = "$pressed" }
@@ -272,8 +272,8 @@ local function row(now: () -> Row, below_at: (level: number) -> boolean, on_open
 		inside.cursor = "pointer"
 		inside.on_click = function()
 			local n = now()
-			if n.chat and on_open then
-				on_open(n.chat, n.title)
+			if n.thread and on_open then
+				on_open(n.thread, n.title)
 			end
 		end
 	end

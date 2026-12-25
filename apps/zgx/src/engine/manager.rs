@@ -372,7 +372,7 @@ mod tests {
     }
 
     #[test]
-    fn keeping_chats_local_holds_a_signed_in_engine_local() {
+    fn keeping_threads_local_holds_a_signed_in_engine_local() {
         assert!(!needs_restart(Some("local"), true, true));
         assert!(needs_restart(Some("synced"), true, true));
         assert!(!needs_restart(Some("local"), false, true));

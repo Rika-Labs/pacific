@@ -828,7 +828,7 @@ async fn a_refused_steer_gets_no_delivery_receipt() {
 }
 
 #[tokio::test]
-async fn a_refused_prompt_on_a_parked_chat_is_confirmed_then_errors_the_turn() {
+async fn a_refused_prompt_on_a_parked_thread_is_confirmed_then_errors_the_turn() {
     let dir = tempfile::tempdir().unwrap();
     let (c, tx, _) = controls();
     let mut stream = harness()

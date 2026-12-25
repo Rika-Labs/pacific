@@ -7,9 +7,9 @@ use pacific_engine::{EngineCore, HarnessRegistry};
 use pacific_harness::{
     AcpHarness, ClaudeHarness, CodexHarness, CursorHarness, Harness, OpencodeHarness,
 };
-use pacific_proto::{ChatConfig, McpServer, RunRequest, SandboxLevel, SessionStatus};
+use pacific_proto::{ThreadConfig, McpServer, RunRequest, SandboxLevel, SessionStatus};
 
-const CHAT: &str = "steer-tool";
+const THREAD: &str = "steer-tool";
 
 const SLOW_MCP: &str = r#"
 import json, os, sys, time
@@ -95,15 +95,15 @@ async fn steering_never_aborts_a_running_tool() {
         EngineCore::assemble(&dir.path().join("engine"), Arc::new(registry), id, None).unwrap();
     let cwd = dir.path().to_str().unwrap().to_owned();
     core.workspace
-        .create_space(CHAT, &core.device_id, &cwd, None, false)
+        .create_space(THREAD, &core.device_id, &cwd, None, false)
         .unwrap();
     core.workspace
-        .create_chat(CHAT, Some(CHAT), None, None, None)
+        .create_thread(THREAD, Some(THREAD), None, None, None)
         .unwrap();
     core.workspace
-        .set_chat_config(
-            CHAT,
-            &ChatConfig {
+        .set_thread_config(
+            THREAD,
+            &ThreadConfig {
                 harness: id,
                 model: model.clone(),
                 reasoning: None,
@@ -118,16 +118,16 @@ async fn steering_never_aborts_a_running_tool() {
         .unwrap();
     let entries = || {
         core.doc_host
-            .open(CHAT)
+            .open(THREAD)
             .unwrap()
             .doc()
             .read_entries()
             .unwrap()
     };
-    let status = || core.sessions.session_status(CHAT).map(|s| s.status);
+    let status = || core.sessions.session_status(THREAD).map(|s| s.status);
     core.doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Run {
                 message_id: "call".into(),
                 request: RunRequest {
@@ -178,12 +178,12 @@ async fn steering_never_aborts_a_running_tool() {
     let row = core
         .doc_host
         .queue_message(
-            CHAT,
+            THREAD,
             "Thanks! When you answer, also include the word PINEAPPLE.",
             vec![],
         )
         .unwrap();
-    assert!(core.doc_host.steer_queued_now(CHAT, &row).await.unwrap());
+    assert!(core.doc_host.steer_queued_now(THREAD, &row).await.unwrap());
     let deadline = Instant::now() + Duration::from_secs(300);
     loop {
         let all: String = entries()

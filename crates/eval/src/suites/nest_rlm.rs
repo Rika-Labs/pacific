@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
-use pacific_engine::delegation::{Delegations, NestedTaskMeta, NewTask, Timing, WakeDecision};
+use pacific_engine::delegation::{Delegations, NestedTaskMeta, NewTask, Stopping, Timing, WakeDecision};
 use pacific_engine::telemetry::{ExpectedTopology, TelemetryStore, compute_adherence};
 use pacific_engine::tree_governance::{
     GovernanceRefusalCode, InboxFilter, InboxStore, MessageRoute, SpawnCheckRequest,
@@ -22,9 +22,10 @@ use pacific_engine::worktree_isolation::{
     resolve_isolation_checked, retire_worktree, validate_git_ref, validate_thread_id,
 };
 use pacific_proto::{
-    AdherenceReport, AdherenceVerdict, Chat, CompletionWake, DelegatedStatus, DelegationBaseline,
+    AdherenceReport, AdherenceVerdict, CompletionWake, DelegatedStatus, DelegationBaseline,
     DelegationMode, DelegationPolicy, DeliveryState, FailureClass, HarnessId, InboxClass,
-    InboxMessage, RunTelemetryEvent, RunTelemetryEventKind, ThreadIsolation, TokenUsageBreakdown,
+    InboxMessage, RunTelemetryEvent, RunTelemetryEventKind, Thread, ThreadIsolation,
+    TokenUsageBreakdown,
 };
 use serde_json::{Value, json};
 
@@ -259,9 +260,9 @@ fn mk_chat(
     root: Option<&str>,
     depth: u8,
     tree_path: Option<&str>,
-) -> Chat {
+) -> Thread {
     let now = seed_time();
-    Chat {
+    Thread {
         id: id.to_owned(),
         device_id: "eval-mac".to_owned(),
         title: Some(id.to_owned()),
@@ -280,9 +281,15 @@ fn mk_chat(
         space_id: Some("space-1".to_owned()),
         last_seen_at: Some(now),
         room_gen: None,
-        parent_chat_id: parent.map(str::to_owned),
+        parent_thread_id: parent.map(str::to_owned),
         child_kind: None,
         sleep: None,
+        role: None,
+        goal: None,
+        coordinator_id: None,
+        archived_at: None,
+        artifacts: Vec::new(),
+        opening: false,
         root_chat_id: root.map(str::to_owned),
         depth,
         tree_path: tree_path.map(str::to_owned),
@@ -306,9 +313,9 @@ fn mk_task(
 ) -> (NewTask, NestedTaskMeta) {
     (
         NewTask {
-            parent_chat_id: parent.to_owned(),
+            parent_thread_id: parent.to_owned(),
             parent_turn_id: turn.to_owned(),
-            child_chat_id: child.to_owned(),
+            child_thread_id: child.to_owned(),
             target_device_id: "eval-mac".to_owned(),
             message_id: format!("msg-{child}"),
             harness: HarnessId::Codex,
@@ -317,6 +324,7 @@ fn mk_task(
             mode: DelegationMode::Async,
             completion_wake: wake,
             baseline: DelegationBaseline::default(),
+            of_space: false,
         },
         NestedTaskMeta {
             root_chat_id: Some(root.to_owned()),
@@ -1829,14 +1837,14 @@ fn run_cascade_cancel_tasks(
             base_s.register_nested(n.clone(), m.clone()).map_err(anyhow::Error::msg)?;
             upg_s.register_nested(n, m).map_err(anyhow::Error::msg)?;
         }
-        let stopped_base = base_s.stop_parent(&root, Some("turn"));
+        let stopped_base = base_s.stop_parent(&root, Some("turn"), Stopping::Everything);
         let parents = [root.clone(), c1.clone(), c2.clone()];
         let base_orphans = count_open_after(&base_s, &parents);
         let interrupted = upg_s.stop_tree_cascade(&root, &chats, Some("turn"));
         let upg_orphans = count_open_after(&upg_s, &parents);
         let base_bytes = estimate_json_bytes(&json!({
-            "stopped": stopped_base.iter().map(|t| &t.child_chat_id).collect::<Vec<_>>(),
-            "orphanedOpen": parents.iter().flat_map(|p| base_s.of_parent(p)).filter(|t| t.is_open()).map(|t| t.child_chat_id).collect::<Vec<_>>(),
+            "stopped": stopped_base.iter().map(|t| &t.child_thread_id).collect::<Vec<_>>(),
+            "orphanedOpen": parents.iter().flat_map(|p| base_s.of_parent(p)).filter(|t| t.is_open()).map(|t| t.child_thread_id).collect::<Vec<_>>(),
         }));
         let upg_bytes = estimate_json_bytes(&json!({ "interrupted": interrupted, "orphans": upg_orphans }));
         let ms = t0.elapsed().as_millis() as u64;
@@ -1902,14 +1910,14 @@ fn run_cascade_cancel_tasks(
             base_s.register_nested(n.clone(), m.clone()).map_err(anyhow::Error::msg)?;
             upg_s.register_nested(n, m).map_err(anyhow::Error::msg)?;
         }
-        let stopped_base = base_s.stop_parent(&root, Some("turn"));
+        let stopped_base = base_s.stop_parent(&root, Some("turn"), Stopping::Everything);
         let parents = [root.clone(), l1.clone(), l2.clone()];
         let base_orphans = count_open_after(&base_s, &parents);
         let interrupted = upg_s.stop_tree_cascade(&root, &chats, Some("turn"));
         let upg_orphans = count_open_after(&upg_s, &parents);
         let base_bytes = estimate_json_bytes(&json!({
-            "stopped": stopped_base.iter().map(|t| &t.child_chat_id).collect::<Vec<_>>(),
-            "orphanedOpen": parents.iter().flat_map(|p| base_s.of_parent(p)).filter(|t| t.is_open()).map(|t| t.child_chat_id).collect::<Vec<_>>(),
+            "stopped": stopped_base.iter().map(|t| &t.child_thread_id).collect::<Vec<_>>(),
+            "orphanedOpen": parents.iter().flat_map(|p| base_s.of_parent(p)).filter(|t| t.is_open()).map(|t| t.child_thread_id).collect::<Vec<_>>(),
         }));
         let upg_bytes = estimate_json_bytes(&json!({ "interrupted": interrupted, "orphans": upg_orphans }));
         let ms = t0.elapsed().as_millis() as u64;
@@ -1973,14 +1981,14 @@ fn run_cascade_cancel_tasks(
             mk_chat(&l4, Some(&l3), Some(&root), 4, Some("1.1.1.1")),
         ];
         rng.shuffle(&mut chats);
-        let stopped_base = base_s.stop_parent(&root, Some("turn"));
+        let stopped_base = base_s.stop_parent(&root, Some("turn"), Stopping::Everything);
         let parents = [root.clone(), l1.clone(), l2.clone()];
         let base_orphans = count_open_after(&base_s, &parents) + 1;
         let interrupted = upg_s.stop_tree_cascade(&root, &chats, Some("turn"));
         let upg_orphans = count_open_after(&upg_s, &parents);
         let found_l4 = interrupted.iter().any(|id| id == &l4);
         let base_bytes = estimate_json_bytes(&json!({
-            "stopped": stopped_base.iter().map(|t| &t.child_chat_id).collect::<Vec<_>>(),
+            "stopped": stopped_base.iter().map(|t| &t.child_thread_id).collect::<Vec<_>>(),
             "missedChatOnly": l4,
             "orphanCount": base_orphans,
         }));
@@ -2045,13 +2053,13 @@ fn run_cascade_cancel_tasks(
             mk_chat(&l3, Some(&l2), Some(&root), 3, Some("1.1.1")),
         ];
         rng.shuffle(&mut chats);
-        let stopped_base = base_s.stop_parent(&root, Some("turn"));
+        let stopped_base = base_s.stop_parent(&root, Some("turn"), Stopping::Everything);
         let parents = [root.clone(), l1.clone(), l2.clone(), l3.clone()];
         let base_orphans = count_open_after(&base_s, &parents);
         let interrupted = upg_s.stop_tree_cascade(&root, &chats, Some("turn"));
         let upg_orphans = count_open_after(&upg_s, &parents);
         let base_bytes = estimate_json_bytes(&json!({
-            "stopped": stopped_base.iter().map(|t| &t.child_chat_id).collect::<Vec<_>>(),
+            "stopped": stopped_base.iter().map(|t| &t.child_thread_id).collect::<Vec<_>>(),
             "orphanCount": base_orphans,
         }));
         let upg_bytes = estimate_json_bytes(&json!({ "interrupted": interrupted, "orphans": upg_orphans }));

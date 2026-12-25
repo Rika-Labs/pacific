@@ -56,7 +56,7 @@ pub struct QuitCheck {
 }
 
 pub fn pending(sessions: &crate::sessions::SessionsEngine) -> usize {
-    sessions.chats_with_work().len()
+    sessions.threads_with_work().len()
 }
 
 #[derive(Clone)]

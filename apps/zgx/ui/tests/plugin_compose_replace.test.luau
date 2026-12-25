@@ -31,7 +31,7 @@ test("a plugin's words replace the draft's, or follow them on a line of their ow
 	expect(app:state("calls")).never.to_contain("send:a1")
 end)
 
-test("a plugin's words go in another chat's draft, which shows them when it's opened", function()
+test("a plugin's words go in another thread's draft, which shows them when it's opened", function()
 	local app = open()
 	app:type(BOX, "here, untouched")
 	app:frames(5)

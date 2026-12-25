@@ -3,7 +3,7 @@ use std::future::Future;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Caller {
     Local,
-    Agent { chat: Option<String> },
+    Agent { thread: Option<String> },
     Peer { device: Option<String> },
 }
 
@@ -15,7 +15,7 @@ impl Caller {
     pub fn record(&self) -> Option<serde_json::Value> {
         match self {
             Caller::Local => None,
-            Caller::Agent { chat } => Some(serde_json::json!({ "agent": true, "chat": chat })),
+            Caller::Agent { thread } => Some(serde_json::json!({ "agent": true, "chat": thread })),
             Caller::Peer { device } => Some(serde_json::json!({ "peer": true, "device": device })),
         }
     }

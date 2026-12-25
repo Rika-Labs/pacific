@@ -42,9 +42,9 @@ export const runnerOpRefusal = (
     const keys = [...Object.keys(op.set ?? {}), ...Object.keys(op.clocks ?? {})];
     if (reach === "isolated") {
       if (!child) return "hosted by another device";
-      return keys.every((key) => CHILD_FIELDS.has(key)) ? null : "a parent may only rename, archive or delete its child chats";
+      return keys.every((key) => CHILD_FIELDS.has(key)) ? null : "a parent may only rename, archive or delete its child threads";
     }
-    return keys.includes(HOST_FIELD) ? "a chat on another device stays hosted there" : null;
+    return keys.includes(HOST_FIELD) ? "a thread on another device stays hosted there" : null;
   }
   if (op.op === "delete") return live ? null : "no row of this runner's to delete";
   if (before?.deleted) return "a runner cannot revive a deleted row";
@@ -72,5 +72,5 @@ export const parentOf = (row: Row | undefined): string | undefined => {
   return typeof parent === "string" && parent !== "" ? parent : undefined;
 };
 
-export const chatHost = (row: Row | undefined): string | undefined =>
+export const threadHost = (row: Row | undefined): string | undefined =>
   row?.kind === "chats" ? hostOf(row) : undefined;

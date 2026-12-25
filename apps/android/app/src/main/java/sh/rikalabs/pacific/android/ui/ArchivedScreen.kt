@@ -55,7 +55,7 @@ fun ArchivedScreen(model: AppModel, onBack: () -> Unit, onOpen: (String) -> Unit
                     Row(Modifier.padding(start = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         TonalCircleButton(ZIcons.Back, "Back", onClick = onBack)
                     }
-                    ScreenHeader("Archived", if (rows.isEmpty()) null else "${rows.size} sessions")
+                    ScreenHeader("Archived", if (rows.isEmpty()) null else "${rows.size} archived")
                 }
             }
             if (rows.isEmpty()) {

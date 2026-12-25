@@ -161,7 +161,7 @@ impl Drop for Scope {
 pub async fn run(
     control: Arc<dyn VoiceControlTransport>,
     media: Arc<dyn VoiceMediaEndpoint>,
-    config: pacific_proto::ChatConfig,
+    config: pacific_proto::ThreadConfig,
     voice: Option<String>,
     cancel: CancellationToken,
     events: mpsc::Sender<VoiceEvent>,
@@ -453,7 +453,7 @@ mod tests {
                 }),
                 methods::PREPARE_VOICE_V2 => json!(wire::Prepared {
                     lease: self.lease.clone(),
-                    chat_id: "voice-orchestrator-full-id".into(),
+                    thread_id: "voice-orchestrator-full-id".into(),
                     voices: vec![],
                     heartbeat_seconds: 5,
                     lease_seconds: 15
@@ -465,7 +465,7 @@ mod tests {
                 methods::REPORT_VOICE_MEDIA_V2 => json!({"sequence":p["sequence"]}),
                 methods::CONFIRM_VOICE_MEDIA_V2 => json!(VoiceSnapshot {
                     session_id: self.lease.voice.session_id.clone(),
-                    chat_id: "voice-orchestrator-full-id".into(),
+                    thread_id: "voice-orchestrator-full-id".into(),
                     generation: 1,
                     phase: VoicePhase::Active,
                     muted: false,
@@ -501,7 +501,7 @@ mod tests {
             },
         })
     }
-    fn config() -> pacific_proto::ChatConfig {
+    fn config() -> pacific_proto::ThreadConfig {
         serde_json::from_value(json!({"harness":"codex","sandbox":"danger-full-access"})).unwrap()
     }
     #[tokio::test]

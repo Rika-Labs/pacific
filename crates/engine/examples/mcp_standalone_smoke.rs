@@ -24,12 +24,12 @@ async fn main() -> anyhow::Result<()> {
         false,
     )?;
     core.workspace
-        .create_chat("smoke-origin", Some("smoke-project"), None, None, None)?;
-    core.workspace.rename_chat("smoke-origin", "Coordinator")?;
+        .create_thread("smoke-origin", Some("smoke-project"), None, None, None)?;
+    core.workspace.rename_thread("smoke-origin", "Coordinator")?;
     let tools = Tools::new(Arc::new(Pacific::with_client(
         pacific_rpc::memory_client(core.rpc_service()),
         Origin {
-            chat_id: Some("smoke-origin".into()),
+            thread_id: Some("smoke-origin".into()),
             device_id: Some("smoke-device".into()),
             ..Default::default()
         },

@@ -84,7 +84,7 @@ impl RpcService for ManagedRpc {
             }
             methods::QUIT_CHECK => {
                 let working = match self.sessions().await {
-                    Some(sessions) => sessions.chats_with_work().len(),
+                    Some(sessions) => sessions.threads_with_work().len(),
                     None => 0,
                 };
                 RpcReply::value(&keep::QuitCheck {
@@ -101,13 +101,13 @@ impl RpcService for ManagedRpc {
                 if stop_work
                     && let (Some(sessions), Some(doc_host)) = (self.sessions().await, self.doc_host().await)
                 {
-                    for chat in sessions.chats_with_work() {
+                    for thread in sessions.threads_with_work() {
                         match doc_host.queue_command(
-                            &chat,
+                            &thread,
                             pacific_doc::SessionCommandPayload::Interrupt {},
                         ) {
                             Ok(_) => stopped += 1,
-                            Err(err) => tracing::warn!(chat, error = %err, "couldn't stop a chat as the app quit"),
+                            Err(err) => tracing::warn!(thread, error = %err, "couldn't stop a thread as the app quit"),
                         }
                     }
                 }

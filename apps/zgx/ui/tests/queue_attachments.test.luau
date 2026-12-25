@@ -22,7 +22,7 @@ local function editing(app: any): any
 end
 
 test("a queued message's files show as chips while it's edited, and saving keeps them", function()
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	open(app, "s1")
 	editing(app)
@@ -38,7 +38,7 @@ test("a queued message's files show as chips while it's edited, and saving keeps
 end)
 
 test("a file taken off while editing goes, and the draft's own chips come back", function()
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	open(app, "s1")
 	app:command("drop_pictures")
@@ -59,7 +59,7 @@ test("a file taken off while editing goes, and the draft's own chips come back",
 end)
 
 test("a file added while editing goes with the message, sent up as new", function()
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	open(app, "s1")
 	editing(app)
@@ -75,7 +75,7 @@ test("a file added while editing goes with the message, sent up as new", functio
 end)
 
 test("a cancelled edit leaves its files as they were and the draft's chips back", function()
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	open(app, "s1")
 	app:command("drop_pictures")
@@ -90,7 +90,7 @@ test("a cancelled edit leaves its files as they were and the draft's chips back"
 end)
 
 test("a queued message that doesn't go when steered says so", function()
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	open(app, "s1")
 	app:command("start_reply")
@@ -113,14 +113,14 @@ test("a queued message that doesn't go when steered says so", function()
 end)
 
 test("an agent that reads only between turns offers Send now, not a Steer it would hold", function()
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	open(app, "s1")
 	app:command("start_reply")
 	app:command("queue_one")
 	settle(app)
-	local s = table.clone(app:state("chat.session") or {})
-	app:set_state("chat.session", (function()
+	local s = table.clone(app:state("thread.session") or {})
+	app:set_state("thread.session", (function()
 		s.steers = false
 		return s
 	end)())
@@ -136,7 +136,7 @@ test("an agent that reads only between turns offers Send now, not a Steer it wou
 end)
 
 test("a message that doesn't go while a turn runs keeps its files on the draft", function()
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	open(app, "s1")
 	app:command("start_reply")

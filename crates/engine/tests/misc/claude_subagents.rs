@@ -7,7 +7,7 @@ use pacific_engine::{EngineCore, EngineProfile, HarnessRegistry, SteerOutcome};
 use pacific_harness::ClaudeHarness;
 use pacific_proto::{HarnessId, RunRequest, SandboxLevel, SessionStatus};
 
-const CHAT: &str = "claude-subagents";
+const THREAD: &str = "claude-subagents";
 const CHIP: &str = "forked-command-fanout-a4d8fe55a62c09757";
 
 fn request(dir: &Path, scenario: &str) -> RunRequest {
@@ -61,7 +61,7 @@ fn entries(core: &EngineCore, doc: &str) -> Vec<SessionMessageEntry> {
 }
 
 fn rows(core: &EngineCore) -> Vec<(String, Option<String>, Option<SubagentStatus>)> {
-    entries(core, CHAT)
+    entries(core, THREAD)
         .iter()
         .flat_map(|e| &e.parts)
         .filter_map(|p| match p {
@@ -81,7 +81,7 @@ fn rows(core: &EngineCore) -> Vec<(String, Option<String>, Option<SubagentStatus
 
 fn badge(core: &EngineCore) -> Option<u32> {
     core.sessions
-        .session_status(CHAT)
+        .session_status(THREAD)
         .map(|s| s.running_subagents)
 }
 
@@ -113,14 +113,14 @@ async fn a_typed_fork_is_a_running_row_until_its_replayed_transcript_lands() {
     let (core, profile) = assemble(dir.path());
     core.sessions
         .dispatch(
-            CHAT,
+            THREAD,
             HarnessId::ClaudeCode,
             request(dir.path(), "scenario:typed-fork-replay"),
             Some("user-prompt".into()),
         )
         .await
         .unwrap();
-    let sub = format!("{CHAT}--sub--{CHIP}");
+    let sub = format!("{THREAD}--sub--{CHIP}");
     let running = (
         CHIP.to_owned(),
         Some(sub.clone()),
@@ -140,16 +140,16 @@ async fn a_typed_fork_is_a_running_row_until_its_replayed_transcript_lands() {
         "{prompt}"
     );
     assert_eq!(
-        core.sessions.session_status(CHAT).map(|s| s.status),
+        core.sessions.session_status(THREAD).map(|s| s.status),
         Some(SessionStatus::Working)
     );
 
     std::fs::write(dir.path().join("release"), "").unwrap();
     until("the turn's end", || {
         core.sessions
-            .session_status(CHAT)
+            .session_status(THREAD)
             .is_some_and(|s| s.status == SessionStatus::Idle)
-            && entries(&core, CHAT).iter().any(|e| {
+            && entries(&core, THREAD).iter().any(|e| {
                 e.role == MessageRole::Assistant && e.status == Some(MessageStatus::Complete)
             })
     })
@@ -215,7 +215,7 @@ async fn a_typed_fork_sent_to_a_parked_session_keeps_its_chip() {
     let (core, _profile) = assemble(dir.path());
     core.sessions
         .dispatch(
-            CHAT,
+            THREAD,
             HarnessId::ClaudeCode,
             request(dir.path(), "scenario:typed-fork-parked-steer"),
             Some("user-prompt".into()),
@@ -224,22 +224,22 @@ async fn a_typed_fork_sent_to_a_parked_session_keeps_its_chip() {
         .unwrap();
     let idle = || {
         core.sessions
-            .session_status(CHAT)
+            .session_status(THREAD)
             .is_some_and(|s| s.status == SessionStatus::Idle)
     };
     until("the first turn's end", || {
         idle()
-            && entries(&core, CHAT).iter().any(|e| {
+            && entries(&core, THREAD).iter().any(|e| {
                 e.role == MessageRole::Assistant && e.status == Some(MessageStatus::Complete)
             })
     })
     .await;
 
     assert_eq!(
-        core.sessions.steer(CHAT, "/probe", None).await.unwrap(),
+        core.sessions.steer(THREAD, "/probe", None).await.unwrap(),
         SteerOutcome::Accepted
     );
-    let sub = format!("{CHAT}--sub--{PROBE}");
+    let sub = format!("{THREAD}--sub--{PROBE}");
     let row = |status| (PROBE.to_owned(), Some(sub.clone()), Some(status));
     until("the fork's running row", || {
         rows(&core) == [row(SubagentStatus::Running)] && badge(&core) == Some(1)
@@ -268,14 +268,14 @@ async fn a_typed_forks_tab_fills_from_its_transcript_on_disk_while_the_cli_holds
     let (core, _profile) = assemble(dir.path());
     core.sessions
         .dispatch(
-            CHAT,
+            THREAD,
             HarnessId::ClaudeCode,
             request(dir.path(), "scenario:typed-fork-on-disk"),
             Some("user-prompt".into()),
         )
         .await
         .unwrap();
-    let sub = format!("{CHAT}--sub--{SLOW_CHIP}");
+    let sub = format!("{THREAD}--sub--{SLOW_CHIP}");
     let steps = |tab: &[SessionMessageEntry]| -> Vec<&'static str> {
         tab.iter()
             .filter(|e| e.role == MessageRole::Assistant)
@@ -309,7 +309,7 @@ async fn a_typed_forks_tab_fills_from_its_transcript_on_disk_while_the_cli_holds
     std::fs::write(dir.path().join("release"), "").unwrap();
     until("the turn's end", || {
         core.sessions
-            .session_status(CHAT)
+            .session_status(THREAD)
             .is_some_and(|s| s.status == SessionStatus::Idle)
             && badge(&core) == Some(0)
     })

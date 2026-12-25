@@ -11,9 +11,9 @@ local function signed_in(): boolean
 end
 
 local GIVES = {
-	{ "On every device", "Pick up a chat on your phone or another computer, right where you left it." },
+	{ "On every device", "Pick up a thread on your phone or another computer, right where you left it." },
 	{ "Run agents anywhere", "Start work on any of your machines from whichever one you're at." },
-	{ "Pacific Cloud", "Hand chats to cloud machines that keep going while your computer sleeps." },
+	{ "Pacific Cloud", "Hand threads to cloud machines that keep going while your computer sleeps." },
 }
 
 local DEVICES: { { name: string, system: string, here: boolean?, online: boolean?, seen: string? } } = {
@@ -128,8 +128,8 @@ return {
 					title = "Sync your work",
 					body = function()
 						return if signed_in()
-							then "Your chats, projects and settings stay in step on all of these."
-							else "Log in to keep chats, projects and settings in step everywhere."
+							then "Your threads, projects and settings stay in step on all of these."
+							else "Log in to keep threads, projects and settings in step everywhere."
 					end,
 					ui.column {
 						w_full = true,

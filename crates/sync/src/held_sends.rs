@@ -20,11 +20,11 @@ fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawRow> {
     ))
 }
 
-fn decode((id, chat_id, payload, created_at, failure): RawRow) -> Option<HeldSend> {
+fn decode((id, thread_id, payload, created_at, failure): RawRow) -> Option<HeldSend> {
     match serde_json::from_str(&payload) {
         Ok(payload) => Some(HeldSend {
             id,
-            chat_id,
+            thread_id,
             payload,
             created_at,
             failure,
@@ -40,7 +40,7 @@ impl DocsStore {
     pub fn hold_send(
         &self,
         id: &str,
-        chat_id: &str,
+        thread_id: &str,
         payload: &HeldPayload,
         created_at: i64,
     ) -> Result<(), StoreError> {
@@ -49,7 +49,7 @@ impl DocsStore {
             self.retry_conn(|conn| {
                 conn.execute(
                     "INSERT OR IGNORE INTO held_sends(id,chat_id,payload,created_at) VALUES (?1,?2,?3,?4)",
-                    params![id, chat_id, payload, created_at],
+                    params![id, thread_id, payload, created_at],
                 )
             })?;
             Ok(())
@@ -69,7 +69,7 @@ impl DocsStore {
         })
     }
 
-    pub fn held_sends_for(&self, chat_id: &str) -> Result<Vec<HeldSend>, StoreError> {
+    pub fn held_sends_for(&self, thread_id: &str) -> Result<Vec<HeldSend>, StoreError> {
         store_blocking(|| {
             let conn = self.conn();
             let mut stmt = conn.prepare(
@@ -77,20 +77,20 @@ impl DocsStore {
                  WHERE chat_id=?1 ORDER BY ordinal",
             )?;
             let rows = stmt
-                .query_map(params![chat_id], read_row)?
+                .query_map(params![thread_id], read_row)?
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(rows.into_iter().filter_map(decode).collect())
         })
     }
 
-    pub fn next_held_send(&self, chat_id: &str) -> Result<Option<HeldSend>, StoreError> {
+    pub fn next_held_send(&self, thread_id: &str) -> Result<Option<HeldSend>, StoreError> {
         store_blocking(|| {
             let row = self
                 .conn()
                 .query_row(
                     "SELECT id,chat_id,payload,created_at,failure FROM held_sends
                      WHERE chat_id=?1 AND failure IS NULL ORDER BY ordinal LIMIT 1",
-                    params![chat_id],
+                    params![thread_id],
                     read_row,
                 )
                 .optional()?;
@@ -98,11 +98,11 @@ impl DocsStore {
         })
     }
 
-    pub fn has_active_held_send(&self, chat_id: &str) -> Result<bool, StoreError> {
+    pub fn has_active_held_send(&self, thread_id: &str) -> Result<bool, StoreError> {
         store_blocking(|| {
             Ok(self.conn().query_row(
                 "SELECT EXISTS(SELECT 1 FROM held_sends WHERE chat_id=?1 AND failure IS NULL)",
-                params![chat_id],
+                params![thread_id],
                 |row| row.get(0),
             )?)
         })
@@ -120,13 +120,13 @@ impl DocsStore {
         })
     }
 
-    pub fn retry_held_sends(&self, chat_id: &str, now: i64) -> Result<usize, StoreError> {
+    pub fn retry_held_sends(&self, thread_id: &str, now: i64) -> Result<usize, StoreError> {
         store_blocking(|| {
             self.retry_conn(|conn| {
                 conn.execute(
                     "UPDATE held_sends SET failure=NULL, created_at=?2
                      WHERE chat_id=?1 AND failure IS NOT NULL",
-                    params![chat_id, now],
+                    params![thread_id, now],
                 )
             })
         })
@@ -200,13 +200,13 @@ mod tests {
             .map(|s| s.id)
             .collect();
         assert_eq!(ids, ["a", "b", "x"]);
-        let chat: Vec<_> = store
+        let thread: Vec<_> = store
             .held_sends_for("c1")
             .unwrap()
             .into_iter()
             .map(|s| s.id)
             .collect();
-        assert_eq!(chat, ["a", "b"]);
+        assert_eq!(thread, ["a", "b"]);
         assert_eq!(store.next_held_send("c1").unwrap().unwrap().id, "a");
     }
 

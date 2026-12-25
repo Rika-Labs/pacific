@@ -5,7 +5,7 @@ use pacific_doc::{MessagePart, MessageRole, MessageStatus, SessionDoc, SessionMe
 use pacific_engine::{EngineCore, HarnessRegistry};
 use pacific_proto::HarnessId;
 
-const CHAT: &str = "chat-salvage";
+const THREAD: &str = "thread-salvage";
 
 fn assemble(dir: &std::path::Path) -> EngineCore {
     EngineCore::assemble(dir, Arc::new(HarnessRegistry::new()), HarnessId::Mock, None)
@@ -30,11 +30,12 @@ fn entry(
         status,
         continuation_of: None,
         duration_ms: None,
+        reactions: Vec::new(),
     }
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn blank_journaled_chat_recovers_entries_from_fat_rollback() {
+async fn blank_journaled_thread_recovers_entries_from_fat_rollback() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("data");
 
@@ -46,7 +47,7 @@ async fn blank_journaled_chat_recovers_entries_from_fat_rollback() {
                 pacific_rpc::methods::MUTATE,
                 serde_json::json!({
                     "op": "createChat",
-                    "chatId": CHAT,
+                    "chatId": THREAD,
                     "deviceId": core.device_id,
                 }),
             )
@@ -59,11 +60,11 @@ async fn blank_journaled_chat_recovers_entries_from_fat_rollback() {
     let journals = org_dir.join("journals");
     std::fs::create_dir_all(&journals).unwrap();
     std::fs::write(
-        journals.join(format!("{CHAT}.jsonl")),
+        journals.join(format!("{THREAD}.jsonl")),
         "{\"seq\":1,\"event\":{\"type\":\"sessionStarted\"}}\n",
     )
     .unwrap();
-    let fat = SessionDoc::init(CHAT).unwrap();
+    let fat = SessionDoc::init(THREAD).unwrap();
     fat.push_message(&entry(
         "u-1",
         MessageRole::User,
@@ -82,7 +83,7 @@ async fn blank_journaled_chat_recovers_entries_from_fat_rollback() {
     {
         let store = pacific_sync::DocsStore::open(&org_dir).unwrap();
         store
-            .save_snapshot(&format!("{CHAT}.pre-chat2"), &fat_bytes)
+            .save_snapshot(&format!("{THREAD}.pre-chat2"), &fat_bytes)
             .unwrap();
     }
 
@@ -91,7 +92,7 @@ async fn blank_journaled_chat_recovers_entries_from_fat_rollback() {
     let entries = loop {
         let entries = core
             .doc_host
-            .open(CHAT)
+            .open(THREAD)
             .ok()
             .and_then(|h| h.doc().read_entries().ok())
             .unwrap_or_default();
@@ -115,7 +116,7 @@ async fn blank_journaled_chat_recovers_entries_from_fat_rollback() {
     tokio::time::sleep(Duration::from_secs(7)).await;
     let after = core
         .doc_host
-        .open(CHAT)
+        .open(THREAD)
         .ok()
         .and_then(|h| h.doc().read_entries().ok())
         .unwrap_or_default();

@@ -341,7 +341,7 @@ private fun AppearancePage(model: AppModel) {
             }
         }
     }
-    Group("New chat wallpaper") {
+    Group("New thread wallpaper") {
         AnimatedVisibility(wallpaper.set) {
             val dark = LocalDarkTheme.current
             val render by produceState<WallpaperStore.Render?>(null, wallpaper, dark) { value = store.render(dark) }
@@ -353,7 +353,7 @@ private fun AppearancePage(model: AppModel) {
         CloudRow(
             0, rows,
             if (wallpaper.set) wallpaper.name ?: "Wallpaper" else "No wallpaper",
-            "Shows behind every new chat.",
+            "Shows behind every new thread.",
             leading = { IconTile(ZIcons.Image) },
             trailing = {
                 RowButton(if (wallpaper.set) "Change" else "Choose image", prominent = !wallpaper.set) {
@@ -385,12 +385,12 @@ private fun AppearancePage(model: AppModel) {
 
 @Composable
 private fun SyncPage(model: AppModel) {
-    Heading("Sync your work", "Log in to keep your chats, projects and settings in step everywhere you use Pacific.")
+    Heading("Sync your work", "Log in to keep your threads, projects and settings in step everywhere you use Pacific.")
     InfoRows(
         listOf(
-            Triple(ZIcons.Phone, "On every device", "Pick up a chat on your phone or another computer, right where you left it."),
+            Triple(ZIcons.Phone, "On every device", "Pick up a thread on your phone or another computer, right where you left it."),
             Triple(ZIcons.Laptop, "Run agents anywhere", "Start work on any of your machines from whichever one you're at."),
-            Triple(ZIcons.Cloud, "Pacific Cloud", "Hand chats to cloud machines that keep going while your computer sleeps."),
+            Triple(ZIcons.Cloud, "Pacific Cloud", "Hand threads to cloud machines that keep going while your computer sleeps."),
         ),
     )
     val email = model.credentials.profile.email
@@ -518,7 +518,7 @@ private fun NotificationsPage() {
     InfoRows(
         listOf(
             Triple(ZIcons.Check, "Finished", "A session is done"),
-            Triple(ZIcons.Chat, "Needs you", "An agent is waiting on an answer"),
+            Triple(ZIcons.Thread, "Needs you", "An agent is waiting on an answer"),
             Triple(ZIcons.Warning, "Something went wrong", "A run failed"),
         ),
     )

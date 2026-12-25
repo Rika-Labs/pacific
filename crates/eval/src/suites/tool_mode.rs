@@ -34,7 +34,8 @@ use pacific_mcp::hygiene::{
 };
 use pacific_mcp::{Origin, Pacific, ToolDef, Tools};
 use pacific_proto::{
-    AccessMode, Chat, ChatConfig, FailureClass, HarnessId, MemoryKind, MemoryScope, SandboxLevel,
+    AccessMode, FailureClass, HarnessId, MemoryKind, MemoryScope, SandboxLevel, Thread,
+    ThreadConfig,
 };
 use pacific_rpc::{Caller, RpcError, RpcReply, RpcService, memory_client, methods, with_caller};
 use serde_json::{Value, json};
@@ -141,7 +142,7 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
             SandboxLevel::WorkspaceWrite,
             AccessMode::Auto,
         )?;
-        let _ = engine.workspace.set_chat_meta(
+        let _ = engine.workspace.set_thread_meta(
             topic_id,
             ChatMetaOverlay {
                 labels: Some(vec![label.to_owned(), "wave-eval".to_owned()]),
@@ -165,6 +166,7 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
             status: None,
             continuation_of: None,
             duration_ms: Some(120 + idx as i64 * 10),
+            reactions: Vec::new(),
         };
         engine
             .doc_host
@@ -226,7 +228,7 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
         )?;
 
         let caller = Caller::Agent {
-            chat: Some(author_id.clone()),
+            thread: Some(author_id.clone()),
         };
 
         // Fully isolated MetaHarnessServices + EngineRpc per arm (zero cross-contamination!).
@@ -488,7 +490,7 @@ fn register_eval_chat(
     sandbox: SandboxLevel,
     access: AccessMode,
 ) -> anyhow::Result<()> {
-    let config = Some(ChatConfig {
+    let config = Some(ThreadConfig {
         harness: HarnessId::ClaudeCode,
         model: Some("claude-sonnet-4".to_owned()),
         reasoning: None,
@@ -501,7 +503,7 @@ fn register_eval_chat(
     });
     engine
         .workspace
-        .create_chat_hosted_with_meta(
+        .create_thread_hosted_with_meta(
             chat_id,
             Some(SPACE_ID),
             Some(device_id),
@@ -676,9 +678,9 @@ fn build_real_tool_catalog() -> Vec<ToolDef> {
     tools.list()
 }
 
-fn make_chat(id: &str, root_id: &str, title: &str, branch: &str, depth: u8, labels: &[&str]) -> Chat {
+fn make_chat(id: &str, root_id: &str, title: &str, branch: &str, depth: u8, labels: &[&str]) -> Thread {
     let ts = DateTime::from_timestamp_millis(SEED_TS_MS).expect("valid seed timestamp");
-    Chat {
+    Thread {
         id: id.to_owned(),
         device_id: "eval-dev".to_owned(),
         title: Some(title.to_owned()),
@@ -697,9 +699,15 @@ fn make_chat(id: &str, root_id: &str, title: &str, branch: &str, depth: u8, labe
         space_id: Some(SPACE_ID.to_owned()),
         last_seen_at: Some(ts),
         room_gen: None,
-        parent_chat_id: (depth > 0).then(|| root_id.to_owned()),
+        parent_thread_id: (depth > 0).then(|| root_id.to_owned()),
         child_kind: None,
         sleep: None,
+        role: None,
+        goal: None,
+        coordinator_id: None,
+        archived_at: None,
+        artifacts: Vec::new(),
+        opening: false,
         root_chat_id: Some(root_id.to_owned()),
         depth,
         tree_path: (depth > 0).then(|| format!("1.{id}")),
@@ -738,6 +746,7 @@ fn seed_services(
             status: None,
             continuation_of: None,
             duration_ms: Some(120 + idx as i64 * 10),
+            reactions: Vec::new(),
         };
         services.search_index.index_chat(
             &chat,
@@ -1557,7 +1566,7 @@ fn hygiene_task_specs() -> Vec<HygieneTaskSpec> {
             id: "hygiene_09_schema_invalid_enum",
             split: Split::Test,
             kind: HygieneKind::SchemaRecovery {
-                tool: "create_chat",
+                tool: "create_thread",
                 bad_args: json!({ "isolation": "worktre" }),
                 expected_issue_kind: "enum_mismatch",
                 expected_hint_substr: "worktree",

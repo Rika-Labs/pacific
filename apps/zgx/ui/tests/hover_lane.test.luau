@@ -42,7 +42,7 @@ local function one_lane(app: any)
 end
 
 test("hover lane: it goes with the pointer as the list scrolls under it, one at a time", function()
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	app:command("go_s1")
 	settle(app)
@@ -70,7 +70,7 @@ test("hover lane: it goes with the pointer as the list scrolls under it, one at 
 end)
 
 test("hover lane: a pointer crossing into a message mid-scroll shows its lane at once", function()
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	app:command("go_s1")
 	settle(app)
@@ -86,7 +86,7 @@ test("hover lane: a pointer crossing into a message mid-scroll shows its lane at
 end)
 
 test("hover lane: under a reply written into its runway, hovered and scrolled as it lands", function()
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	app:command("go_s1")
 	settle(app)
@@ -94,17 +94,17 @@ test("hover lane: under a reply written into its runway, hovered and scrolled as
 	app:key("Enter")
 	wait(app, 700)
 	settle(app)
-	local ms = table.clone(app:state("chat.messages"))
+	local ms = table.clone(app:state("thread.messages"))
 	ms[#ms] = table.clone(ms[#ms])
 	ms[#ms].waiting = nil
 	table.insert(ms, { id = "rr", role = "assistant", text = "", model = "Opus", streaming = true, started = 0, blocks = { { id = "t0", kind = "text", text = "" } } })
-	app:set_state("chat.messages", ms)
+	app:set_state("thread.messages", ms)
 	app:frames(5)
 	local n = 0
 	for k = 12, #TEXT, 12 do
 		n += 1
 		local part = string.sub(TEXT, 1, k)
-		app:set_state("chat.draft", { id = "rr", text = part, part = "t0", part_text = part })
+		app:set_state("thread.draft", { id = "rr", text = part, part = "t0", part_text = part })
 		app:frames(2)
 		if n % 3 == 0 then
 			app:scroll("#transcript", if n % 2 == 0 then -120 else 120)
@@ -112,8 +112,8 @@ test("hover lane: under a reply written into its runway, hovered and scrolled as
 	end
 	local done = table.clone(ms)
 	done[#done] = { id = "rr", role = "assistant", text = TEXT, model = "Opus", at = "Nov 2, 3:36 AM", copy = TEXT, blocks = { { id = "t0", kind = "text", text = TEXT } } }
-	app:set_state("chat.messages", done)
-	app:set_state("chat.draft", { id = "", text = "" })
+	app:set_state("thread.messages", done)
+	app:set_state("thread.draft", { id = "", text = "" })
 	for k = 1, 8 do
 		app:scroll("#transcript", if k % 2 == 0 then -200 else 220)
 		app:frames(2)

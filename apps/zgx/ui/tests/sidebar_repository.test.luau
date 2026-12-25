@@ -22,13 +22,13 @@ test("a repository's clones are one project, with the sessions of them all", fun
 	expect(app:error()).to_be_nil()
 end)
 
-test("a new chat in it starts in the clone on this device", function()
+test("a new thread in it starts in the clone on this device", function()
 	local app = open()
 	app:hover(`{SIDE} >> role:button "Atlas"`)
 	app:frames(20)
-	app:click(`{SIDE} >> role:button "New chat in Atlas"`)
+	app:click(`{SIDE} >> role:button "New thread in Atlas"`)
 	app:frames(40)
-	expect(app:state("chat_project")).to_be("atlas")
+	expect(app:state("thread_project")).to_be("atlas")
 	expect(app:error()).to_be_nil()
 end)
 

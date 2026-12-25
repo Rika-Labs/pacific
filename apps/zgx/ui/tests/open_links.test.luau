@@ -1,5 +1,5 @@
 test("a web link in a reply goes to the app's opener once one is set", function()
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	app:command("go_s2")
 	app:frames(30)

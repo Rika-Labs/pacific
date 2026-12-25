@@ -4,8 +4,8 @@ pub const PREVIEW_PROXY_PORT: u16 = 7331;
 
 pub const ORIGIN_ENV: &str = "PACIFIC_ORIGIN";
 
-pub fn chat_origin(chat_id: &str) -> String {
-    format!("chat:{chat_id}")
+pub fn thread_origin(thread_id: &str) -> String {
+    format!("chat:{thread_id}")
 }
 
 pub fn terminal_origin(terminal_id: &str) -> String {
@@ -29,8 +29,9 @@ pub struct PreviewService {
     pub started_at: u64,
     #[serde(alias = "zeronOwned")]
     pub pacific_owned: bool,
+    #[serde(rename = "chatId")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub chat_id: Option<String>,
+    pub thread_id: Option<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub process: String,
 }
@@ -68,5 +69,6 @@ impl Default for PreviewSnapshot {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WatchPreviewsParams {
-    pub chat_id: String,
+    #[serde(rename = "chatId")]
+    pub thread_id: String,
 }

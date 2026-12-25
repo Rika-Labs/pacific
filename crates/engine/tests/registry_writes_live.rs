@@ -21,7 +21,7 @@ use pacific_rpc::methods;
 
 const HOST: &str = "reg-host";
 const VIEWER: &str = "reg-viewer";
-const CHAT: &str = "chat-registry-writes";
+const THREAD: &str = "thread-registry-writes";
 const PROMPT: &str = "stream for a while";
 
 struct FeedHarness {
@@ -266,16 +266,16 @@ async fn registry_writes_per_turn_and_parked_minute() {
     )
     .await
     .expect("create space");
-    rpc.call(methods::MUTATE, json!({"op": "createChat", "chatId": CHAT, "spaceId": "space-w"}))
+    rpc.call(methods::MUTATE, json!({"op": "createChat", "chatId": THREAD, "spaceId": "space-w"}))
         .await
-        .expect("create chat");
-    wait_for(|| viewer.workspace.chat(CHAT).ok().flatten().is_some(), "chat on the viewer").await;
+        .expect("create thread");
+    wait_for(|| viewer.workspace.thread(THREAD).ok().flatten().is_some(), "thread on the viewer").await;
     tokio::time::sleep(Duration::from_secs(3)).await;
 
     let tally = || observed.lock().unwrap().tally.clone();
     let (s0, t0) = (seq(&http, &org, &token).await, tally());
 
-    let handle = host.doc_host.open(CHAT).expect("open chat");
+    let handle = host.doc_host.open(THREAD).expect("open thread");
     handle
         .doc()
         .queue_command(&SessionCommandEntry {
@@ -290,7 +290,7 @@ async fn registry_writes_per_turn_and_parked_minute() {
         })
         .expect("queue run");
     wait_for(
-        || host.sessions.session_status(CHAT).is_some_and(|s| s.status == SessionStatus::Working),
+        || host.sessions.session_status(THREAD).is_some_and(|s| s.status == SessionStatus::Working),
         "Working",
     )
     .await;
@@ -317,7 +317,7 @@ async fn registry_writes_per_turn_and_parked_minute() {
     })
     .unwrap();
     wait_for(
-        || host.sessions.session_status(CHAT).is_some_and(|s| s.status == SessionStatus::Idle),
+        || host.sessions.session_status(THREAD).is_some_and(|s| s.status == SessionStatus::Idle),
         "parked Idle",
     )
     .await;

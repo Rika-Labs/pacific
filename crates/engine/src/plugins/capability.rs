@@ -285,8 +285,8 @@ mod tests {
         let mut raw = base.raw.clone();
         raw["ui"]["change"] = json!(["#composer", "#shell"]);
         assert_eq!(digest(&before), digest(&record(&Manifest::from_value(raw).unwrap())));
-        let d = grows(json!({ "ui": { "change": ["#composer"], "replace": ["@app/screens/sidebar", "@app/screens/chat"] } }));
-        assert!(d.grew() && d.ui_replace_added == ["@app/screens/chat"]);
+        let d = grows(json!({ "ui": { "change": ["#composer"], "replace": ["@app/screens/sidebar", "@app/screens/thread"] } }));
+        assert!(d.grew() && d.ui_replace_added == ["@app/screens/thread"]);
         let d = grows(json!({ "service": "other.luau" }));
         assert!(!d.grew() && d.service_changed.is_some());
         let d = grows(json!({ "entry": "other.luau" }));

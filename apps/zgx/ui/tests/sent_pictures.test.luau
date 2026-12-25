@@ -1,4 +1,4 @@
-local function chat(remote: boolean): any
+local function thread(remote: boolean): any
 	local app = mount("sent_pictures_fixture.luau")
 	app:resize(900, 700)
 	app:set_state("test_sent_remote", remote)
@@ -16,7 +16,7 @@ local function reads(app: any): { string }
 end
 
 test("on another device, a sent picture is read from there once and opens from the file kept here", function()
-	local app = chat(true)
+	local app = thread(true)
 	local got = reads(app)
 	table.sort(got)
 	expect(table.concat(got, ",")).to_be("/host/uploads/missing.png,/host/uploads/shot.png")
@@ -28,8 +28,8 @@ test("on another device, a sent picture is read from there once and opens from t
 	expect(#reads(app)).to_be(2)
 end)
 
-test("a picture sent from here to another device shows from its file on the way, then from the chat's copy once it lands, before its reply begins too", function()
-	local app = chat(true)
+test("a picture sent from here to another device shows from its file on the way, then from the thread's copy once it lands, before its reply begins too", function()
+	local app = thread(true)
 	app:set_state("test_sent_reads", "")
 	app:set_state("test_sent_pending", "sending")
 	app:frames(20)
@@ -60,7 +60,7 @@ test("a picture sent from here to another device shows from its file on the way,
 end)
 
 test("on this device, a sent picture shows from its path, nothing read", function()
-	local app = chat(false)
+	local app = thread(false)
 	app:set_state("test_sent_reads", "")
 	app:frames(20)
 	expect(#reads(app)).to_be(0)
@@ -71,7 +71,7 @@ test("on this device, a sent picture shows from its path, nothing read", functio
 end)
 
 test("a sent picture that can't be read keeps its frame, nothing failing; made again, nothing is read again", function()
-	local app = chat(true)
+	local app = thread(true)
 	expect(app:has('"Open gone.png"')).to_be(true)
 	expect(app:error()).to_be_nil()
 	expect(#reads(app)).to_be(2)

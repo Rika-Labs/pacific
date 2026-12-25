@@ -525,15 +525,16 @@ async fn handle_host_frame(
         #[derive(Deserialize, Serialize)]
         #[serde(rename_all = "camelCase")]
         struct Nudge {
-            chat_id: String,
+            #[serde(rename = "chatId")]
+            thread_id: String,
             #[serde(default)]
             token: Option<String>,
         }
         match serde_json::from_slice::<Nudge>(&payload) {
             Ok(nudge) => {
-                if on_nudge(nudge.chat_id.clone()) && nudge.token.is_some() {
+                if on_nudge(nudge.thread_id.clone()) && nudge.token.is_some() {
                     if let Ok(frame) = encode_device_frame(
-                        &DeviceFrameHeader::new(&nudge.chat_id, "nudgeAck"),
+                        &DeviceFrameHeader::new(&nudge.thread_id, "nudgeAck"),
                         &payload,
                     ) {
                         let _ = out_tx.send(frame).await;

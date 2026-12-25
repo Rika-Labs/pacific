@@ -2252,7 +2252,7 @@ return ui.component(function(props: Props): Node
 				on_press = to_draft,
 			},
 			ui.row {
-				hook = "chat.composer.toolbar.start",
+				hook = "thread.composer.toolbar.start",
 				pointer_events = "none",
 				gap = "$space.1",
 				items = "center",
@@ -2262,7 +2262,7 @@ return ui.component(function(props: Props): Node
 				table.unpack(left),
 			},
 			ui.row {
-				hook = "chat.composer.toolbar.end",
+				hook = "thread.composer.toolbar.end",
 				pointer_events = "none",
 				on_resize = measure(right_w, "w"),
 				items = "center",

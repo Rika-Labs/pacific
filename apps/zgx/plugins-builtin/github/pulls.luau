@@ -32,19 +32,6 @@ query($owner: String!, $name: String!, $number: Int!) {
   }
 }]]
 
-local LIST = [[
-query($q: String!, $after: String) {
-  search(query: $q, type: ISSUE, first: 30, after: $after) {
-    issueCount
-    pageInfo { hasNextPage endCursor }
-    nodes { ... on PullRequest {
-      number title url isDraft reviewDecision mergeable additions deletions
-      repository { nameWithOwner } author { login avatarUrl(size: 96) }
-      commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
-    } }
-  }
-}]]
-
 local FILE_STATUS: { [string]: string } = { ADDED = "added", DELETED = "deleted", RENAMED = "renamed", COPIED = "added" }
 
 local function ci_of(state: string?): string?
@@ -141,27 +128,6 @@ local function shape(pr: any, viewer: string?, repository: any?): any
 		viewerDidAuthor = pr.viewerDidAuthor,
 		commitCount = pr.allCommits and pr.allCommits.totalCount,
 		repo = repo,
-	}
-end
-
-local function item(pr: any): any
-	local state = nil
-	for _, n in nodes(pr.commits) do
-		state = n.commit and n.commit.statusCheckRollup and n.commit.statusCheckRollup.state
-	end
-	local review = string.upper(pr.reviewDecision or "")
-	return {
-		number = pr.number,
-		title = pr.title,
-		url = pr.url,
-		repository = pr.repository and pr.repository.nameWithOwner,
-		author = pr.author,
-		isDraft = pr.isDraft,
-		reviewDecision = if review == "APPROVED" then "approved" elseif review == "CHANGES_REQUESTED" then "changesRequested" else "unknown",
-		mergeability = if pr.mergeable == "CONFLICTING" then "conflicting" else "mergeable",
-		ci = { state = ci_of(state) },
-		additions = pr.additions,
-		deletions = pr.deletions,
 	}
 end
 
@@ -409,61 +375,6 @@ return function(pacific: any)
 			return nil
 		end
 		return `https://github.com/{owner}/{name}/blob/{commit}/{encoded(path)}`
-	end
-
-	function M.list(repository: string, opts: { filter: string?, after: string?, refresh: boolean?, cached: boolean? }?): Gh.Task
-		local o = opts or {}
-		local filter = o.filter or "authored"
-		local q = `repo:{repository} is:pr is:open sort:updated-desc`
-		if filter == "authored" then
-			q ..= " author:@me"
-		elseif filter == "reviewing" then
-			q ..= " review-requested:@me"
-		end
-		local key = `list:{repository}:{filter}`
-		return gh.task(function(resolve, reject)
-			local function ask()
-				gh.graphql(LIST, { q = q, after = o.after }):after(function(data: any)
-					local search = data.search or {}
-					local items: { any } = {}
-					for _, pr in nodes(search) do
-						if pr.number then
-							table.insert(items, item(pr))
-						end
-					end
-					local info = search.pageInfo or {}
-					local page = {
-						items = items,
-						nextCursor = if info.hasNextPage then info.endCursor else nil,
-						totalCount = search.issueCount,
-						fetchedAt = os.date("!%Y-%m-%dT%H:%M:%SZ"),
-					}
-					if not o.after then
-						gh.keep(key, page)
-					end
-					resolve(page)
-				end, reject)
-			end
-			if o.cached and not o.after and not o.refresh then
-				gh.cached(key, function(value: any?)
-					if type(value) == "table" then
-						resolve(value)
-					else
-						ask()
-					end
-				end)
-			elseif o.refresh and not o.after then
-				gh.cached(key, function(value: any?, at: number?)
-					if type(value) == "table" and at and os.time() - at < 15 then
-						resolve(value)
-					else
-						ask()
-					end
-				end)
-			else
-				ask()
-			end
-		end)
 	end
 
 	function M.repository(path: string?): Gh.Task

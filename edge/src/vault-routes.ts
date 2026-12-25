@@ -264,7 +264,7 @@ export const handleVaultRoute = async (
           ? await callDurableObjectRpc(getCloudStub, (s) => s.repoOfDevice(owner, deviceId), { safeToRetry: true })
           : undefined;
       if (!own || typeof repo !== "string" || repo.toLowerCase() !== own.toLowerCase()) {
-        return json({ error: "forbidden", message: "A Cloud machine may only get GitHub access to its own chat's repository." }, 403);
+        return json({ error: "forbidden", message: "A Cloud machine may only get GitHub access to its own thread's repository." }, 403);
       }
       inheritFrom =
         cloudAccounts && cloudOrgId

@@ -19,3 +19,12 @@
 - **Recommended surface treatment** — A theme variant's authored recommendation for whether its surfaces are frosted or opaque. It is used only when the user keeps the surface preference at theme default.
 - **Surface preference** — A device-local choice of theme default, frosted, or opaque that is independent of appearance, theme, and accent selections.
 - **Resolved surface treatment** — The effective frosted or opaque treatment produced by applying the surface preference to the active variant's recommendation.
+
+## Thread and space vocabulary
+
+- **Space** — In the interface, a thread that runs other threads towards a goal. Code calls it a *coordinator* (`ThreadRole::Coordinator`, `coordinatorId`).
+- **Project** — In the interface, a folder threads work in. Code calls it a `Space` (`spaceId`), an older name the interface no longer uses.
+- **Thread** — One conversation with an agent. What is stored, synced or already public still says *chat*, the older name (`chatId`, `createChat`, `/chat2/`, `pacific-chat:`): those names never change, so older devices keep reading them.
+- **Thread in a space** — A thread a space started (`coordinatorId`). It is a full thread, not a subagent.
+- **Artifact** — A Markdown document a space or one of its threads saved for the space to keep.
+- **Shipped** — Said of a thread whose work reached the default branch.

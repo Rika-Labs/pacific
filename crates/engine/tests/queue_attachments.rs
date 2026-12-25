@@ -17,7 +17,7 @@ use pacific_proto::{
     SessionStatus, SteeringMode,
 };
 
-const CHAT: &str = "chat-queue-attachments";
+const THREAD: &str = "thread-queue-attachments";
 
 #[derive(Default)]
 struct Ledger {
@@ -187,7 +187,7 @@ fn request(prompt: &str) -> RunRequest {
 }
 
 fn status(core: &EngineCore) -> Option<SessionStatus> {
-    core.sessions.session_status(CHAT).map(|s| s.status)
+    core.sessions.session_status(THREAD).map(|s| s.status)
 }
 
 async fn wait_for(mut predicate: impl FnMut() -> bool, what: &str) {
@@ -227,7 +227,7 @@ fn files(rig: &Rig) -> Vec<String> {
 async fn running(rig: &Rig) {
     rig.core
         .sessions
-        .dispatch(CHAT, HarnessId::Mock, request("hold: working"), None)
+        .dispatch(THREAD, HarnessId::Mock, request("hold: working"), None)
         .await
         .unwrap();
     wait_for(
@@ -240,14 +240,14 @@ async fn running(rig: &Rig) {
 fn queue(rig: &Rig, text: &str, attachments: Vec<String>) -> String {
     rig.core
         .doc_host
-        .queue_message_with_behavior(CHAT, text, attachments, true)
+        .queue_message_with_behavior(THREAD, text, attachments, true)
         .unwrap()
 }
 
 fn queued(rig: &Rig) -> usize {
     rig.core
         .doc_host
-        .open(CHAT)
+        .open(THREAD)
         .unwrap()
         .doc()
         .read_queue()
@@ -262,7 +262,7 @@ async fn a_queued_row_with_files_steers_with_them_as_attachments() {
     let files = files(&rig);
     let id = queue(&rig, "look at these", files.clone());
     assert!(
-        rig.core.doc_host.steer_queued_now(CHAT, &id).await.unwrap(),
+        rig.core.doc_host.steer_queued_now(THREAD, &id).await.unwrap(),
         "the row steers"
     );
     wait_for(|| read_for(&rig, "look at these").is_some(), "the steer").await;
@@ -278,7 +278,7 @@ async fn a_row_from_another_device_steers_once_its_bytes_land() {
     running(&rig).await;
     let reference = "pending://up-1/shot.png";
     let id = queue(&rig, "from my phone", vec![reference.to_string()]);
-    let early = rig.core.doc_host.steer_queued_now(CHAT, &id).await;
+    let early = rig.core.doc_host.steer_queued_now(THREAD, &id).await;
     assert!(
         early
             .as_ref()
@@ -289,7 +289,7 @@ async fn a_row_from_another_device_steers_once_its_bytes_land() {
     let png = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\n");
     rig.core.uploads.append("up-1", &png, Some(0)).unwrap();
     let landed = rig.core.uploads.commit("up-1", "shot.png").unwrap();
-    assert!(rig.core.doc_host.steer_queued_now(CHAT, &id).await.unwrap());
+    assert!(rig.core.doc_host.steer_queued_now(THREAD, &id).await.unwrap());
     wait_for(|| read_for(&rig, "from my phone").is_some(), "the steer").await;
     let (prompt, got) = read_for(&rig, "from my phone").unwrap();
     assert_eq!(got, vec![landed.clone()], "by this device's path");
@@ -306,7 +306,7 @@ async fn a_row_with_files_sent_now_or_drained_keeps_them() {
     running(&rig).await;
     let files = files(&rig);
     let now = queue(&rig, "send this now", files.clone());
-    assert!(rig.core.doc_host.send_queued_now(CHAT, &now).await.unwrap());
+    assert!(rig.core.doc_host.send_queued_now(THREAD, &now).await.unwrap());
     wait_for(|| read_for(&rig, "send this now").is_some(), "the send").await;
     assert_eq!(read_for(&rig, "send this now").unwrap().1, files);
     wait_for(
@@ -317,7 +317,7 @@ async fn a_row_with_files_sent_now_or_drained_keeps_them() {
 
     rig.core
         .sessions
-        .dispatch(CHAT, HarnessId::Mock, request("hold: again"), None)
+        .dispatch(THREAD, HarnessId::Mock, request("hold: again"), None)
         .await
         .unwrap();
     wait_for(
@@ -347,7 +347,7 @@ async fn files_with_no_words_queue_and_reach_the_agent() {
         .call(
             pacific_rpc::methods::QUEUE_MESSAGE,
             serde_json::json!({
-                "chatId": CHAT,
+                "chatId": THREAD,
                 "text": "",
                 "attachments": files,
                 "holdForTurnEnd": true,
@@ -375,7 +375,7 @@ async fn a_message_with_no_words_and_no_files_is_refused() {
     assert!(
         rig.core
             .doc_host
-            .queue_message_with_behavior(CHAT, "  ", Vec::new(), true)
+            .queue_message_with_behavior(THREAD, "  ", Vec::new(), true)
             .is_err()
     );
     rig.core.sessions.shutdown().await;
@@ -389,7 +389,7 @@ async fn edit_lease(rig: &Rig, id: &str) -> (String, String) {
     } = rig
         .core
         .doc_host
-        .begin_queued_message_edit(CHAT, id, "phone", "view-1")
+        .begin_queued_message_edit(THREAD, id, "phone", "view-1")
         .await
         .unwrap()
     else {
@@ -409,7 +409,7 @@ async fn clearing_the_words_of_a_row_with_files_keeps_it() {
         rig.core
             .doc_host
             .finish_queued_message_edit_with_attachments(
-                CHAT,
+                THREAD,
                 &id,
                 &lease,
                 FinishQueueEditAction::Commit,
@@ -424,7 +424,7 @@ async fn clearing_the_words_of_a_row_with_files_keeps_it() {
     let rows = rig
         .core
         .doc_host
-        .open(CHAT)
+        .open(THREAD)
         .unwrap()
         .doc()
         .read_queue()
@@ -437,7 +437,7 @@ async fn clearing_the_words_of_a_row_with_files_keeps_it() {
     rig.core
         .doc_host
         .finish_queued_message_edit_with_attachments(
-            CHAT,
+            THREAD,
             &id,
             &lease,
             FinishQueueEditAction::Commit,
@@ -482,7 +482,7 @@ async fn a_row_naming_another_users_path_reaches_the_agent_by_this_devices_copy(
     running(&rig).await;
     let here = committed_here(&rig).await;
     let id = queue(&rig, "steered with it", vec![THEIRS.into()]);
-    assert!(rig.core.doc_host.steer_queued_now(CHAT, &id).await.unwrap());
+    assert!(rig.core.doc_host.steer_queued_now(THREAD, &id).await.unwrap());
     wait_for(|| read_for(&rig, "steered with it").is_some(), "the steer").await;
     let (prompt, got) = read_for(&rig, "steered with it").unwrap();
     assert_eq!(got, vec![here.clone()]);
@@ -507,7 +507,7 @@ async fn a_path_this_device_cant_place_goes_as_it_was() {
     let rig = rig();
     running(&rig).await;
     let id = queue(&rig, "nothing here", vec![THEIRS.into()]);
-    assert!(rig.core.doc_host.steer_queued_now(CHAT, &id).await.unwrap());
+    assert!(rig.core.doc_host.steer_queued_now(THREAD, &id).await.unwrap());
     wait_for(|| read_for(&rig, "nothing here").is_some(), "the steer").await;
     assert_eq!(
         read_for(&rig, "nothing here").unwrap().1,

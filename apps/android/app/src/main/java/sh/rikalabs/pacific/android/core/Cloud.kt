@@ -72,8 +72,8 @@ class CloudStore(private val scope: CoroutineScope, private val client: () -> Co
             return null
         }
 
-    fun sessionError(chatId: String, device: String?): String? {
-        val s = sessions.firstOrNull { it.chatId == chatId } ?: sessions.firstOrNull { it.deviceId == device } ?: return null
+    fun sessionError(threadId: String, device: String?): String? {
+        val s = sessions.firstOrNull { it.threadId == threadId } ?: sessions.firstOrNull { it.deviceId == device } ?: return null
         return if (s.state == "error") s.error ?: "Its machine failed to start." else null
     }
 

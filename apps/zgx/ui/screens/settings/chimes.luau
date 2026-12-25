@@ -1,7 +1,8 @@
--- The sessions' chimes, as the shipping app plays them (crates/ui shell.rs, its one session detector; crates/engine desktop_notify's `ping_since`): a chat waiting
+-- The sessions' chimes, as the shipping app plays them (crates/ui shell.rs, its one session detector; crates/engine desktop_notify's `ping_since`): a thread waiting
 
 local host = require("@app/screens/settings/host")
 local sessions = require("@account/sessions")
+local spaces = require("@account/spaces")
 local prefs = require("@app/screens/settings/prefs")
 
 local M = {}
@@ -46,7 +47,7 @@ ui.effect(function()
 	local waits = table.clone(settling:peek())
 	local moved = false
 	local ring: string? = nil
-	for _, c in now.chats do
+	for _, c in now.threads do
 		local status = c.status or ""
 		local was = before[c.id]
 		after[c.id] = { status = status, turn = c.turn or (was and was.turn) }
@@ -55,10 +56,10 @@ ui.effect(function()
 			moved = true
 		end
 		if was ~= nil then
-			if was.status ~= status and SOUND[status] then
+			if was.status ~= status and SOUND[status] and (spaces.of(c) == nil or spaces.status(c) == "approval") then
 				ring = louder(ring, SOUND[status])
 			end
-			if c.turn ~= nil and c.turn ~= was.turn and c.turn_fresh ~= false and not busy(status) then
+			if c.turn ~= nil and c.turn ~= was.turn and c.turn_fresh ~= false and not busy(status) and spaces.of(c) == nil then
 				waits[c.id] = { turn = c.turn, at = ui.now() + SETTLE }
 				moved = true
 			end

@@ -6,8 +6,9 @@ use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use pacific_doc::{SessionCommandPayload, TranscriptWindow};
+use pacific_proto::delegation::current_tool_name;
 use pacific_proto::{
-    AccessMode, Chat, ChatConfig, HarnessId, ReasoningLevel, RunRequest, SandboxLevel, Session, SessionStatus,
+    AccessMode, Thread, ThreadConfig, HarnessId, ReasoningLevel, RunRequest, SandboxLevel, Session, SessionStatus,
     Space, UserInputAnswer,
 };
 
@@ -15,11 +16,13 @@ use crate::transcript::{RenderOptions, RenderedMessage, render_entries};
 use crate::pacific::{Delegation, HarnessInfo, TranscriptFollow, TurnOutcome, Pacific, session_for, short};
 
 mod commands;
+mod artifacts;
 mod delegation;
 mod mcp_servers;
 mod meta_harness;
 pub(crate) use meta_harness::CODEMODE_SDK_TYPES;
 mod plugins;
+mod speaking;
 mod themes;
 pub use plugins::ListedTool;
 pub(crate) use plugins::is_plugin_tool_name;
@@ -75,14 +78,14 @@ static NEXT_WAIT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64
 
 struct BlockingWaitGuard {
     observer: Option<BlockingWaitObserver>,
-    chat_id: String,
+    thread_id: String,
     wait_id: u64,
 }
 
 impl Drop for BlockingWaitGuard {
     fn drop(&mut self) {
         if let Some(obs) = &self.observer {
-            obs(&self.chat_id, self.wait_id, false);
+            obs(&self.thread_id, self.wait_id, false);
         }
     }
 }
@@ -112,11 +115,31 @@ pub struct Tools {
     blobs_dir: Option<std::path::PathBuf>,
 }
 
-fn chat_key_schema(extra: Value) -> Value {
+fn in_the_old_words(value: Value) -> Value {
+    match value {
+        Value::Object(fields) => fields
+            .into_iter()
+            .map(|(key, value)| {
+                let key = match key.as_str() {
+                    "thread" => "chat".to_owned(),
+                    "threads" => "chats".to_owned(),
+                    "threadId" => "chatId".to_owned(),
+                    "parentThreadId" => "parentChatId".to_owned(),
+                    _ => key,
+                };
+                (key, in_the_old_words(value))
+            })
+            .collect(),
+        Value::Array(items) => items.into_iter().map(in_the_old_words).collect(),
+        value => value,
+    }
+}
+
+fn thread_key_schema(extra: Value) -> Value {
     let mut properties = json!({
-        "chat": {
+        "thread": {
             "type": "string",
-            "description": "Chat id, unique id prefix, or exact title."
+            "description": "Thread id, unique id prefix, or exact title."
         }
     });
     if let (Some(base), Some(more)) = (properties.as_object_mut(), extra.as_object()) {
@@ -124,7 +147,7 @@ fn chat_key_schema(extra: Value) -> Value {
             base.insert(k.clone(), v.clone());
         }
     }
-    json!({ "type": "object", "properties": properties, "required": ["chat"] })
+    json!({ "type": "object", "properties": properties, "required": ["thread"] })
 }
 
 const DEVICE_STATS: &str = "device_stats";
@@ -137,12 +160,12 @@ fn catalog() -> Vec<ToolDef> {
     let mut tools = vec![
         ToolDef {
             name: "whoami",
-            description: "Which chat and device this server speaks for, plus the engine's workspace mode. Call this first when you need to know your own chat id.",
+            description: "Which thread and device this server speaks for, plus the engine's workspace mode. Call this first when you need to know your own thread id.",
             input_schema: json!({ "type": "object", "properties": {} }),
         },
         ToolDef {
             name: "list_devices",
-            description: "Devices in this workspace (the local engine's device is flagged). Chats and projects are hosted on a device. `online`: seen in the last 70 s (always true for this one); run_command reaches any online device.",
+            description: "Devices in this workspace (the local engine's device is flagged). Threads and projects are hosted on a device. `online`: seen in the last 70 s (always true for this one); run_command reaches any online device.",
             input_schema: json!({ "type": "object", "properties": {} }),
         },
         ToolDef {
@@ -162,7 +185,7 @@ fn catalog() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "list_models",
-            description: "Models a harness offers on the chosen device (local engine when omitted). Model ids are harness-specific strings; pass one to create_chat.",
+            description: "Models a harness offers on the chosen device (local engine when omitted). Model ids are harness-specific strings; pass one to create_thread.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -173,31 +196,31 @@ fn catalog() -> Vec<ToolDef> {
             }),
         },
         ToolDef {
-            name: "list_chats",
-            description: "Chats with project, device, harness/model, sidebar status, and last activity. Status is working, waiting (its turn ended into waiting on work that wakes it: waitingOn says what), awaitingInput (needs input), completed (unseen result), errored, or idle. statusStale marks expired live reports; terminalActivity explains OSC 7501 reports. sessionStatus is native execution state. Newest activity first.",
+            name: "list_threads",
+            description: "Threads with project, device, harness/model, sidebar status, and last activity. Status is working, waiting (its turn ended into waiting on work that wakes it: waitingOn says what), awaitingInput (needs input), completed (unseen result), errored, or idle. statusStale marks expired live reports; terminalActivity explains OSC 7501 reports. sessionStatus is native execution state. Newest activity first.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "project": { "type": "string", "description": "Only chats in this project (id, path, or name)." },
-                    "device": { "type": "string", "description": "Only chats hosted on this device (id or name)." },
+                    "project": { "type": "string", "description": "Only threads in this project (id, path, or name)." },
+                    "device": { "type": "string", "description": "Only threads hosted on this device (id or name)." },
                     "include_archived": { "type": "boolean", "default": false },
-                    "parent": { "type": "string", "description": "Only chats created by this chat (id, prefix, or title) — e.g. your own id to list the chats you spawned." },
+                    "parent": { "type": "string", "description": "Only threads created by this thread (id, prefix, or title) — e.g. your own id to list the threads you spawned." },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 500, "default": 50 }
                 }
             }),
         },
         ToolDef {
-            name: "get_chat",
-            description: "One chat's metadata, live status, and any question its agent is currently blocked on.",
-            input_schema: chat_key_schema(json!({})),
+            name: "get_thread",
+            description: "One thread's metadata, live status, and any question its agent is currently blocked on.",
+            input_schema: thread_key_schema(json!({})),
         },
         ToolDef {
-            name: "create_chat",
-            description: "Create a child chat (kind subagent, default with parent/origin), side chat (kind side), or standalone chat (kind chat). Subagents nest up to the tree's depth limit (default 3) and report vertically. Supports isolation (shared|worktree|cloud), stacked_on, draft, labels, and wake.",
+            name: "create_thread",
+            description: "Create a child thread (kind subagent, default with parent/origin), side thread (kind side), or standalone thread (kind standalone). Subagents nest up to the tree's depth limit (default 3) and report vertically. Supports isolation (shared|worktree|cloud), stacked_on, draft, labels, and wake.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "kind": { "type": "string", "enum": ["subagent", "side", "chat"] },
+                    "kind": { "type": "string", "enum": ["subagent", "side", "standalone"] },
                     "project": { "type": "string" },
                     "device": { "type": "string" },
                     "parent": { "type": "string" },
@@ -223,9 +246,9 @@ fn catalog() -> Vec<ToolDef> {
             }),
         },
         ToolDef {
-            name: "read_chat",
-            description: "Read a chat's transcript (supports compact, slice, search, and extract modes).",
-            input_schema: chat_key_schema(json!({
+            name: "read_thread",
+            description: "Read a thread's transcript (supports compact, slice, search, and extract modes).",
+            input_schema: thread_key_schema(json!({
                 "limit": { "type": "integer", "minimum": 1, "maximum": 500, "default": 40 },
                 "offset": { "type": "integer", "minimum": 0, "default": 0 },
                 "include_reasoning": { "type": "boolean", "default": false },
@@ -240,8 +263,8 @@ fn catalog() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "send_message",
-            description: "Send a message to a chat. Supports mode (auto|run|steer|queue), delivery (steer|followup|inject), no_reply, and urgent.",
-            input_schema: chat_key_schema(json!({
+            description: "Send a message to a thread. Supports mode (auto|run|steer|queue), delivery (steer|followup|inject), no_reply, and urgent.",
+            input_schema: thread_key_schema(json!({
                 "text": { "type": "string" },
                 "mode": { "type": "string", "enum": ["auto", "run", "steer", "queue"], "default": "auto" },
                 "delivery": { "type": "string", "enum": ["steer", "followup", "inject"] },
@@ -254,20 +277,20 @@ fn catalog() -> Vec<ToolDef> {
         ToolDef {
             name: "wait_for_turn",
             description: "Wait for completed, awaitingInput, interrupted, errored, or timedOut. Native pendingInput can be answered with respond_to_input; terminalActivity input must be handled in its terminal. Stale/offline activity is not completion. Returns assistant replies when available.",
-            input_schema: chat_key_schema(json!({
+            input_schema: thread_key_schema(json!({
                 "timeout_secs": { "type": "integer", "minimum": 1, "maximum": 3600, "default": 600 }
             })),
         },
         ToolDef {
-            name: "interrupt_chat",
-            description: "Stop the chat's running turn.",
-            input_schema: chat_key_schema(json!({})),
+            name: "interrupt_thread",
+            description: "Stop the thread's running turn.",
+            input_schema: thread_key_schema(json!({})),
         },
         ToolDef {
             name: "respond_to_input",
-            description: "Answer a question the chat's agent is blocked on (see get_chat / wait_for_turn pendingInput). Labels are the option strings, or free text for open questions.",
-            input_schema: chat_key_schema(json!({
-                "request_id": { "type": "string", "description": "The pending request id. Defaults to the chat's current pending question." },
+            description: "Answer a question the thread's agent is blocked on (see get_thread / wait_for_turn pendingInput). Labels are the option strings, or free text for open questions.",
+            input_schema: thread_key_schema(json!({
+                "request_id": { "type": "string", "description": "The pending request id. Defaults to the thread's current pending question." },
                 "answers": {
                     "type": "array",
                     "items": {
@@ -282,23 +305,23 @@ fn catalog() -> Vec<ToolDef> {
             })),
         },
         ToolDef {
-            name: "archive_chat",
-            description: "Archive a chat (hide it from the active sidebar list); pass archived=false to restore. Use it to tidy up chats you created.",
-            input_schema: chat_key_schema(json!({
+            name: "archive_thread",
+            description: "Archive a thread (hide it from the active sidebar list); pass archived=false to restore. Use it to tidy up threads you created.",
+            input_schema: thread_key_schema(json!({
                 "archived": { "type": "boolean", "default": true }
             })),
         },
     ];
     for (name, single, description) in [
         (
-            "create_chats",
-            "create_chat",
-            "Create multiple chats concurrently: subagents of your chat by default, or side/standalone chats (kind per request, as create_chat). Put each chat's prompt in its request to start all work together. Prefer this for parallel delegation, including harnesses that execute tool calls sequentially. Each request has create_chat arguments; wait defaults to false. Results preserve request order and include per-request errors; successful requests are not rolled back.",
+            "create_threads",
+            "create_thread",
+            "Create multiple threads concurrently: subagents of your thread by default, or side/standalone threads (kind per request, as create_thread). Put each thread's prompt in its request to start all work together. Prefer this for parallel delegation, including harnesses that execute tool calls sequentially. Each request has create_thread arguments; wait defaults to false. Results preserve request order and include per-request errors; successful requests are not rolled back.",
         ),
         (
             "send_messages",
             "send_message",
-            "Send messages to multiple independent chats concurrently. Prefer this to delegate parallel work to existing chats. Each request has send_message arguments; wait defaults to false. If wait=true, requests still run concurrently. Results preserve request order and include per-request errors; successful sends are not rolled back. Do not include dependent messages to the same chat.",
+            "Send messages to multiple independent threads concurrently. Prefer this to delegate parallel work to existing threads. Each request has send_message arguments; wait defaults to false. If wait=true, requests still run concurrently. Results preserve request order and include per-request errors; successful sends are not rolled back. Do not include dependent messages to the same thread.",
         ),
     ] {
         let mut item_schema = tools
@@ -401,7 +424,7 @@ fn compact_bridge_catalog() -> Vec<ToolDef> {
     vec![
         ToolDef {
             name: PACIFIC_DISCOVER,
-            description: "Discover Pacific or external MCP tools (BM25 + fuzzy search) with compact TS signatures, or fetch full inputSchema via `tool`.",
+            description: "Discover Pacific tools (threads, devices, commands, visuals, themes, plugins, board, artifacts, discovery, verification) or external MCP tools (BM25 + fuzzy search) with compact TS signatures, or fetch full inputSchema via `tool` (plus `server` for external MCP).",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -465,32 +488,32 @@ const SHOW_IMAGE: &str = "show_image";
 const WAIT_ON_BACKGROUND: &str = "wait_on_background";
 
 const WAIT_ON_BACKGROUND_DESCRIPTION: &str = "\
-Say that you'll wait on background work you started, so this chat reads as waiting (not finished) \
+Say that you'll wait on background work you started, so this thread reads as waiting (not finished) \
 after your turn ends, until that work ends and you're woken to carry on. Pass the ids your tools \
 gave the background tasks (a background command says the id it runs under). Use it for work you'll \
 come back to: a test run, a build, a long check. Never for something you leave running on purpose \
-(a dev server, a file watcher): nothing is coming, and the chat would look busy. Background agents \
+(a dev server, a file watcher): nothing is coming, and the thread would look busy. Background agents \
 you started are waited on already. `waiting: false` takes a mark back. It doesn't stop or change \
 the work. Refused where your runtime doesn't wake you when background work ends: wait for the work \
 inside your turn instead.";
 
 const SHOW_IMAGE_DESCRIPTION: &str = "\
-Show an image file (a screenshot, a rendered chart or diagram, a photo) inline in this chat, above \
+Show an image file (a screenshot, a rendered chart or diagram, a photo) inline in this thread, above \
 your final text reply; call it before writing that reply, once per image, in the order they should \
 appear. PNG, JPEG, WebP, or GIF, at most 10 MB and 4096 pixels on a side. Pacific copies the file \
-into the chat, so it stays visible after the file changes or is deleted. The reader \
+into the thread, so it stays visible after the file changes or is deleted. The reader \
 already sees the image, so the reply should not announce or describe it: add only what the image \
 doesn't show.";
 
 const SHOW_VISUAL_DESCRIPTION: &str = "\
 Show an interactive Luau visual (chart, table, dashboard, diagram, 2D canvas, 3D scene, or GPU shader) \
-inline in this chat above your final reply; call before writing that reply and don't restate it there. \
+inline in this thread above your final reply; call before writing that reply and don't restate it there. \
 For a plain image file use show_image. Call with `guide: true` (or run `pacific tool schema show_visual`) \
 on first use to read the full Luau API, theme tokens, and style rules; otherwise pass `script` and `title`.";
 
 pub(crate) const SHOW_VISUAL_GUIDE: &str = "\
 Show an interactive visual (chart, table, dashboard, diagram, simulation, 3D view) inline in this \
-chat, above your final text reply; call it before writing that reply. Use it when a visual says more \
+thread, above your final text reply; call it before writing that reply. Use it when a visual says more \
 than prose. The reader already sees it, so the reply should not announce, locate, or restate it: add \
 only what the visual doesn't say. To show an image file as it is (a screenshot, a photo), use \
 show_image instead.\n\
@@ -535,7 +558,7 @@ are strings, numbers, or nodes.\n\
 Scatter series take points = { { x, y }, ... } (x_unit, x_decimals). Axes, gridlines, the legend, and a \
 hover readout are built in.\n\
 - ui.rule {} is a hairline divider; ui.space { size = 16 }; ui.link { label, url = \"https://...\" } \
-opens like a chat link.\n\
+opens like a thread link.\n\
 - Controls: ui.tabs { options = { ... }, value, on_change = function(option) end }, ui.toggle { label, \
 value = bool, on_change = function(on) end }, ui.slider { label, value, min, max, step, unit, on_change \
 = function(n) end }, ui.button { label, on_click = function() end, primary = bool }.\n\
@@ -586,7 +609,7 @@ it), every inputs name as a float (bind them to state so sliders and toggles dri
 iNoise (a tiling 256x256 random RGBA texture), and iChannel0-iChannel3 with iChannelResolution: \
 buffers run first, in order, each into a float texture that every pass reads as iChannel<i> (an \
 earlier buffer's current frame; a buffer's own previous frame), for multi-pass work like blur, \
-trails, accumulation, and simulation. The shader sits on the chat, never in a box: don't paint a \
+trails, accumulation, and simulation. The shader sits on the thread, never in a box: don't paint a \
 background, vignette, or floor color. By default (blend = \"light\") the output is emitted light: \
 brightness is opacity and black is clear, right for beams, glows, sparks, and light through glass. \
 For solid shaded objects (fractals, SDF bodies) set blend = \"alpha\" and write alpha 0 where the ray \
@@ -616,7 +639,7 @@ Don't add or remove nodes, or lengthen text onto another line, on hover. ui.char
 never changes the chart's height.\n\
 \n\
 Style, enforced: layout nodes have no fill, border, shadow, padding, or font props. A visual is part \
-of the reply, not a widget, so lay content directly on the chat with type, spacing, and alignment: no \
+of the reply, not a widget, so lay content directly on the thread with type, spacing, and alignment: no \
 cards, tiles, boxed panels, banners, or canvas backgrounds. Stats are a row of plain ui.stat figures; \
 a chart is a plain heading, then the chart; separate sections with gap or one ui.rule. Text renders \
 in Pacific's interface font at the reader's text size: body for most text, sm and xs for labels and \
@@ -779,8 +802,9 @@ struct BatchArgs {
 }
 
 #[derive(Deserialize)]
-struct ChatArgs {
-    chat: String,
+struct ThreadArgs {
+    #[serde(alias = "chat")]
+    thread: String,
 }
 
 #[derive(Deserialize)]
@@ -790,7 +814,7 @@ struct ListModelsArgs {
 }
 
 #[derive(Deserialize, Default)]
-struct ListChatsArgs {
+struct ListThreadsArgs {
     project: Option<String>,
     device: Option<String>,
     #[serde(default)]
@@ -801,10 +825,13 @@ struct ListChatsArgs {
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-enum ChatKind {
-    Chat,
+enum ThreadKind {
+    #[serde(alias = "chat")]
+    Standalone,
     Side,
     Subagent,
+    #[serde(rename = "thread")]
+    OfSpace,
 }
 
 #[derive(Deserialize, Default)]
@@ -841,8 +868,8 @@ struct PendingTurn {
 }
 
 #[derive(Deserialize, Default)]
-struct CreateChatArgs {
-    kind: Option<ChatKind>,
+struct CreateThreadArgs {
+    kind: Option<ThreadKind>,
     project: Option<String>,
     device: Option<String>,
     parent: Option<String>,
@@ -856,6 +883,8 @@ struct CreateChatArgs {
     title: Option<String>,
     branch: Option<String>,
     cwd: Option<String>,
+    worktree: Option<bool>,
+    base: Option<String>,
     #[serde(default)]
     cloud: bool,
     isolation: Option<String>,
@@ -874,8 +903,9 @@ struct CreateChatArgs {
 }
 
 #[derive(Deserialize)]
-struct ReadChatArgs {
-    chat: String,
+struct ReadThreadArgs {
+    #[serde(alias = "chat")]
+    thread: String,
     limit: Option<usize>,
     #[serde(default)]
     offset: usize,
@@ -892,7 +922,8 @@ struct ReadChatArgs {
 
 #[derive(Deserialize)]
 struct SendArgs {
-    chat: String,
+    #[serde(alias = "chat")]
+    thread: String,
     #[serde(alias = "message", alias = "prompt")]
     text: String,
     mode: Option<String>,
@@ -912,20 +943,23 @@ struct SendArgs {
 
 #[derive(Deserialize)]
 struct WaitArgs {
-    chat: String,
+    #[serde(alias = "chat")]
+    thread: String,
     timeout_secs: Option<u64>,
 }
 
 #[derive(Deserialize)]
 struct ActArgs {
-    chat: String,
+    #[serde(alias = "chat")]
+    thread: String,
     #[serde(default)]
     peer: bool,
 }
 
 #[derive(Deserialize)]
 struct ArchiveArgs {
-    chat: String,
+    #[serde(alias = "chat")]
+    thread: String,
     archived: Option<bool>,
     #[serde(default)]
     peer: bool,
@@ -933,7 +967,8 @@ struct ArchiveArgs {
 
 #[derive(Deserialize)]
 struct RespondArgs {
-    chat: String,
+    #[serde(alias = "chat")]
+    thread: String,
     request_id: Option<String>,
     #[serde(default)]
     answers: Vec<AnswerArg>,
@@ -984,32 +1019,32 @@ fn status_of(session: Option<&Session>) -> (String, Option<i64>) {
     (label.into(), Some(age.num_seconds().max(0)))
 }
 
-fn summarize_chat(chat: &Chat, spaces: &[Space], sessions: &[Session]) -> Value {
-    let space = chat
+fn summarize_thread(thread: &Thread, spaces: &[Space], sessions: &[Session]) -> Value {
+    let space = thread
         .space_id
         .as_deref()
         .and_then(|id| spaces.iter().find(|s| s.id == id));
-    let session = session_for(sessions, chat);
+    let session = session_for(sessions, thread);
     let (_, status_age) = status_of(session.as_ref());
     let now = chrono::Utc::now();
-    let status = pacific_proto::view::display_status(chat, session.as_ref(), now);
-    json!({
-        "id": chat.id,
-        "title": chat.title,
+    let status = pacific_proto::view::display_status(thread, session.as_ref(), now);
+    let mut summary = json!({
+        "id": thread.id,
+        "title": thread.title,
         "project": space.map(|s| json!({
             "id": s.id,
             "name": s.display_name(),
             "path": s.path,
         })),
-        "deviceId": chat.device_id,
-        "cwd": chat.cwd.clone().or_else(|| space.map(|s| s.path.clone())),
-        "branch": chat.branch,
-        "harness": chat.config.as_ref().map(|c| c.harness),
-        "model": chat.config.as_ref().and_then(|c| c.model.clone()),
-        "reasoning": chat.config.as_ref().and_then(|c| c.reasoning),
-        "archived": chat.archived,
-        "parentChatId": chat.parent_chat_id,
-        "childKind": chat.child_kind,
+        "deviceId": thread.device_id,
+        "cwd": thread.cwd.clone().or_else(|| space.map(|s| s.path.clone())),
+        "branch": thread.branch,
+        "harness": thread.config.as_ref().map(|c| c.harness),
+        "model": thread.config.as_ref().and_then(|c| c.model.clone()),
+        "reasoning": thread.config.as_ref().and_then(|c| c.reasoning),
+        "archived": thread.archived,
+        "parentThreadId": thread.parent_thread_id,
+        "childKind": thread.child_kind,
         "status": status,
         "sessionStatus": session.as_ref().map(|s| s.status),
         "statusStale": session.as_ref().is_some_and(|s| pacific_proto::view::session_stale(s, now)),
@@ -1017,10 +1052,21 @@ fn summarize_chat(chat: &Chat, spaces: &[Space], sessions: &[Session]) -> Value 
         "terminalActivity": session.as_ref().and_then(|s| s.terminal_activity.as_ref()),
         "waitingOn": pacific_proto::view::waiting(session.as_ref(), now).map(|w| &w.on),
         "statusAgeSecs": status_age,
-        "lastMessageAt": chat.last_message_at,
-        "lastMessagePreview": chat.last_message_preview,
-        "createdAt": chat.created_at,
-    })
+        "lastMessageAt": thread.last_message_at,
+        "lastMessagePreview": thread.last_message_preview,
+        "createdAt": thread.created_at,
+    });
+    if let Some(role) = thread.role {
+        summary["role"] = json!(role);
+        summary["goal"] = json!(thread.goal);
+    }
+    if let Some(coordinator) = &thread.coordinator_id {
+        summary["coordinatorId"] = json!(coordinator);
+    }
+    if !thread.artifacts.is_empty() {
+        summary["artifacts"] = json!(thread.artifacts);
+    }
+    summary
 }
 
 impl Tools {
@@ -1104,7 +1150,7 @@ impl Tools {
         peer_pid: Option<u32>,
     ) -> bool {
         let emit = || {
-            if let Some(chat_id) = self.pacific.origin().chat_id.as_deref()
+            if let Some(thread_id) = self.pacific.origin().thread_id.as_deref()
                 && let Some(obs) = &self.dispatch_observer
             {
                 let (exec_doc_id, execution_key) = match self.exec_target.get() {
@@ -1112,7 +1158,7 @@ impl Tools {
                     None => (None, None),
                 };
                 obs(
-                    chat_id,
+                    thread_id,
                     AuthenticatedToolDispatch {
                         server: server.to_owned(),
                         tool: tool.to_owned(),
@@ -1147,13 +1193,13 @@ impl Tools {
     }
 
     fn enter_blocking_wait(&self) -> Option<BlockingWaitGuard> {
-        let chat_id = self.pacific.origin().chat_id.as_deref()?;
+        let thread_id = self.pacific.origin().thread_id.as_deref()?;
         let obs = self.wait_observer.as_ref()?.clone();
         let wait_id = NEXT_WAIT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        obs(chat_id, wait_id, true);
+        obs(thread_id, wait_id, true);
         Some(BlockingWaitGuard {
             observer: Some(obs),
-            chat_id: chat_id.to_owned(),
+            thread_id: thread_id.to_owned(),
             wait_id,
         })
     }
@@ -1169,13 +1215,13 @@ impl Tools {
             .unwrap_or_default()
     }
 
-    pub fn side_chats_only(&self) -> bool {
-        self.pacific.origin().side_chats_only
+    pub fn side_threads_only(&self) -> bool {
+        self.pacific.origin().side_threads_only
     }
 
     pub fn delegation(&self) -> Delegation {
         let origin = self.pacific.origin();
-        match origin.chat_id {
+        match origin.thread_id {
             Some(_) => origin.delegation,
             None => Delegation::Off,
         }
@@ -1183,19 +1229,21 @@ impl Tools {
 
     pub fn waits_on_background(&self) -> bool {
         let origin = self.pacific.origin();
-        origin.chat_id.is_some() && origin.waits_on_background
+        origin.thread_id.is_some() && origin.waits_on_background
     }
 
     pub fn list(&self) -> Vec<ToolDef> {
-        let in_chat = self.pacific.origin().chat_id.is_some();
+        let in_thread = self.pacific.origin().thread_id.is_some();
         let waits = self.waits_on_background();
         let has_pool = self.pool.is_some() && self.allows_external_pool_calls();
         let mut tools = catalog();
         delegation::adapt(&mut tools, self.delegation());
+        artifacts::add(&mut tools, self.delegation());
+        speaking::add(&mut tools, self.delegation());
         tools
             .into_iter()
             .filter(|tool| match tool.name {
-                SHOW_VISUAL | SHOW_IMAGE => in_chat,
+                SHOW_VISUAL | SHOW_IMAGE => in_thread,
                 WAIT_ON_BACKGROUND => waits,
                 mcp_servers::MCP_TOOLS | mcp_servers::MCP_CALL => has_pool,
                 _ => true,
@@ -1233,6 +1281,7 @@ impl Tools {
     }
 
     pub fn has(&self, name: &str) -> bool {
+        let name = current_tool_name(name);
         matches!(name, PACIFIC_DISCOVER | PACIFIC_CALL | PACIFIC_EXEC)
             || self.list().iter().any(|t| t.name == name)
     }
@@ -1284,11 +1333,12 @@ impl Tools {
     }
 
     fn validate_tool_args(&self, name: &str, args: &Value) -> Result<(), String> {
+        let name = current_tool_name(name);
         if matches!(
             name,
             PACIFIC_DISCOVER
                 | PACIFIC_CALL
-                | "create_chats"
+                | "create_threads"
                 | "send_messages"
                 | plugins::EXPORT_PLUGIN
                 | plugins::EXPORT_TEMPLATE
@@ -1306,15 +1356,59 @@ impl Tools {
             return Ok(());
         };
         let mut normalized = if args.is_null() { json!({}) } else { args.clone() };
-        // Normalize legacy `message`/`prompt` aliases for `send_message` before validating.
-        if name == "send_message"
-            && let Some(obj) = normalized.as_object_mut()
-            && !obj.contains_key("text")
-        {
-            if let Some(msg) = obj.remove("message") {
-                obj.insert("text".into(), msg);
-            } else if let Some(prompt) = obj.remove("prompt") {
-                obj.insert("text".into(), prompt);
+        // Normalize legacy serde aliases before strict schema validation.
+        if let Some(obj) = normalized.as_object_mut() {
+            if matches!(
+                name,
+                "get_thread"
+                    | "read_thread"
+                    | "send_message"
+                    | "wait_for_turn"
+                    | "interrupt_thread"
+                    | "respond_to_input"
+                    | "archive_thread"
+            ) && !obj.contains_key("thread")
+                && let Some(chat) = obj.remove("chat")
+            {
+                obj.insert("thread".into(), chat);
+            }
+            if name == "create_thread"
+                && obj.get("kind").and_then(Value::as_str) == Some("chat")
+            {
+                obj.insert("kind".into(), json!("standalone"));
+            }
+            if name == "send_message" && !obj.contains_key("text") {
+                if let Some(msg) = obj.remove("message") {
+                    obj.insert("text".into(), msg);
+                } else if let Some(prompt) = obj.remove("prompt") {
+                    obj.insert("text".into(), prompt);
+                }
+            }
+            if name == speaking::REPLY && !obj.contains_key("text") {
+                if let Some(msg) = obj.remove("message") {
+                    obj.insert("text".into(), msg);
+                } else if let Some(md) = obj.remove("markdown") {
+                    obj.insert("text".into(), md);
+                }
+            }
+            if name == speaking::REACT
+                && !obj.contains_key("messageId")
+                && let Some(mid) = obj.remove("message_id")
+            {
+                obj.insert("messageId".into(), mid);
+            }
+            if name == artifacts::SAVE_ARTIFACT && !obj.contains_key("text") {
+                if let Some(content) = obj.remove("content") {
+                    obj.insert("text".into(), content);
+                } else if let Some(md) = obj.remove("markdown") {
+                    obj.insert("text".into(), md);
+                }
+            }
+            if name == artifacts::READ_ARTIFACT
+                && !obj.contains_key("artifact")
+                && let Some(id) = obj.remove("id")
+            {
+                obj.insert("artifact".into(), id);
             }
         }
         // Also validate top-level schema strictly.
@@ -1325,19 +1419,34 @@ impl Tools {
         let mut schema = def.input_schema.clone();
         if matches!(
             name,
-            "send_message" | "interrupt_chat" | "respond_to_input" | "archive_chat"
+            "send_message" | "interrupt_thread" | "respond_to_input" | "archive_thread"
         ) && let Some(props) = schema.get_mut("properties").and_then(Value::as_object_mut)
         {
             props
                 .entry("peer".to_owned())
                 .or_insert_with(|| json!({ "type": "boolean" }));
         }
-        if name == "create_chat"
+        if name == "create_thread"
             && let Some(props) = schema.get_mut("properties").and_then(Value::as_object_mut)
         {
             props
                 .entry("mode".to_owned())
                 .or_insert_with(|| json!({ "type": "string", "enum": ["async", "wait"] }));
+            props
+                .entry("worktree".to_owned())
+                .or_insert_with(|| json!({ "type": "boolean" }));
+            props
+                .entry("base".to_owned())
+                .or_insert_with(|| json!({ "type": "string" }));
+            if self.delegation() == Delegation::Coordinator
+                && let Some(kind_enum) = props
+                    .get_mut("kind")
+                    .and_then(|k| k.get_mut("enum"))
+                    .and_then(Value::as_array_mut)
+                && !kind_enum.iter().any(|v| v == "subagent")
+            {
+                kind_enum.push(json!("subagent"));
+            }
         }
         // Check `additionalProperties` / required / enum / types cleanly.
         crate::hygiene::validate_args_with_hints(name, &schema, &normalized)
@@ -1347,7 +1456,7 @@ impl Tools {
     fn post_process_output(&self, name: &str, args: &Value, mut value: Value) -> Value {
         let should_guard = !matches!(name, PACIFIC_DISCOVER | PACIFIC_CALL);
         let warning = if should_guard {
-            let session_id = self.pacific.origin().chat_id.as_deref().unwrap_or("default");
+            let session_id = self.pacific.origin().thread_id.as_deref().unwrap_or("default");
             self.doom_loop
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1394,7 +1503,7 @@ impl Tools {
         args: &Value,
         mut result: crate::pool::PooledCallResult,
     ) -> crate::pool::PooledCallResult {
-        let session_id = self.pacific.origin().chat_id.as_deref().unwrap_or("default");
+        let session_id = self.pacific.origin().thread_id.as_deref().unwrap_or("default");
         let warning = self
             .doom_loop
             .lock()
@@ -1470,6 +1579,10 @@ impl Tools {
     }
 
     pub async fn call(&self, name: &str, args: Value) -> Result<Value, String> {
+        let current = current_tool_name(name);
+        if current != name {
+            return Box::pin(self.call(current, args)).await.map(in_the_old_words);
+        }
         let raw_args = args.clone();
         self.validate_tool_args(name, &raw_args)?;
         let result = match name {
@@ -1485,19 +1598,24 @@ impl Tools {
             "list_projects" => self.list_projects(parse(args)?).await,
             "list_harnesses" => self.list_harnesses(parse(args)?).await,
             "list_models" => self.list_models(parse(args)?).await,
-            "list_chats" => Box::pin(self.list_chats(parse(args)?)).await,
-            "get_chat" => Box::pin(self.get_chat(parse(args)?)).await,
-            "create_chat" => Box::pin(self.create_chat(parse(args)?, 0)).await,
-            "create_chats" => Box::pin(self.batch(parse(args)?, true)).await,
+            "list_threads" => Box::pin(self.list_threads(parse(args)?)).await,
+            "get_thread" => Box::pin(self.get_thread(parse(args)?)).await,
+            "create_thread" => Box::pin(self.create_thread(parse(args)?, 0)).await,
+            "create_threads" => Box::pin(self.batch(parse(args)?, true)).await,
             "send_messages" => Box::pin(self.batch(parse(args)?, false)).await,
-            "read_chat" => self.read_chat(parse(args)?).await,
+            "read_thread" => self.read_thread(parse(args)?).await,
             "send_message" => Box::pin(self.send_message(parse(args)?, 0)).await,
             "wait_for_turn" => Box::pin(self.wait_for_turn(parse(args)?)).await,
-            "interrupt_chat" => self.interrupt_chat(parse(args)?).await,
+            "interrupt_thread" => self.interrupt_thread(parse(args)?).await,
             "respond_to_input" => self.respond_to_input(parse(args)?).await,
-            "archive_chat" => self.archive_chat(parse(args)?).await,
+            "archive_thread" => self.archive_thread(parse(args)?).await,
             delegation::TASK_STATUS if self.has(name) => self.task_status(parse(args)?).await,
             delegation::CANCEL_TASK if self.has(name) => self.cancel_task(parse(args)?).await,
+            artifacts::SAVE_ARTIFACT if self.has(name) => self.save_artifact(parse(args)?).await,
+            speaking::REPLY if self.has(name) => self.reply(parse(args)?).await,
+            speaking::REACT if self.has(name) => self.react(parse(args)?).await,
+            speaking::STAY_SILENT if self.has(name) => self.stay_silent(parse(args)?).await,
+            artifacts::READ_ARTIFACT if self.has(name) => Box::pin(self.read_artifact(parse(args)?)).await,
             SHOW_VISUAL => self.show_visual(parse(args)?).await,
             SHOW_IMAGE => self.show_image(parse(args)?).await,
             WAIT_ON_BACKGROUND => self.wait_on_background(parse(args)?).await,
@@ -1574,6 +1692,7 @@ impl Tools {
         }
         let all = self.list_all().await;
         if let Some(target) = args.tool.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+            let target = current_tool_name(target);
             let found = all
                 .iter()
                 .find(|t| t.name == target)
@@ -1734,7 +1853,7 @@ impl Tools {
             |(index, args)| async move {
                 let result = if create {
                     match serde_json::from_value(args) {
-                        Ok(args) => Box::pin(self.create_chat(args, index)).await,
+                        Ok(args) => Box::pin(self.create_thread(args, index)).await,
                         Err(error) => Err(error.into()),
                     }
                 } else {
@@ -1759,26 +1878,26 @@ impl Tools {
         let origin = self.pacific.origin().clone();
         let local_device = self.pacific.local_device_id().await?;
         let engine = self.pacific.engine_info().await.unwrap_or(Value::Null);
-        let chat = match origin.chat_id.as_deref() {
-            Some(id) => match self.pacific.resolve_chat(id).await {
-                Ok(chat) => {
+        let thread = match origin.thread_id.as_deref() {
+            Some(id) => match self.pacific.resolve_thread(id).await {
+                Ok(thread) => {
                     let (spaces, sessions) =
                         tokio::try_join!(self.pacific.spaces(), self.pacific.sessions())?;
-                    summarize_chat(&chat, &spaces, &sessions)
+                    summarize_thread(&thread, &spaces, &sessions)
                 }
                 Err(_) => json!({ "id": id }),
             },
             None => Value::Null,
         };
         Ok(json!({
-            "chat": chat,
+            "thread": thread,
             "originDeviceId": origin.device_id,
             "localDeviceId": local_device,
             "workspaceScope": engine.get("workspaceScope").cloned().unwrap_or(Value::Null),
-            "note": if origin.chat_id.is_some() {
-                "Messages you send are attributed to this chat; it cannot message itself."
+            "note": if origin.thread_id.is_some() {
+                "Messages you send are attributed to this thread; it cannot message itself."
             } else {
-                "Not running inside a chat: messages are sent without attribution."
+                "Not running inside a thread: messages are sent without attribution."
             },
         }))
     }
@@ -1887,9 +2006,9 @@ impl Tools {
         }))
     }
 
-    async fn list_chats(&self, args: ListChatsArgs) -> anyhow::Result<Value> {
-        let (mut chats, spaces, sessions) = tokio::try_join!(
-            self.pacific.chats(),
+    async fn list_threads(&self, args: ListThreadsArgs) -> anyhow::Result<Value> {
+        let (mut threads, spaces, sessions) = tokio::try_join!(
+            self.pacific.threads(),
             self.pacific.spaces(),
             self.pacific.sessions()
         )?;
@@ -1899,41 +2018,43 @@ impl Tools {
                 .resolve_target(Some(project), args.device.as_deref())
                 .await?;
             let space = space.expect("project provided");
-            chats.retain(|c| c.space_id.as_deref() == Some(space.id.as_str()));
+            threads.retain(|c| c.space_id.as_deref() == Some(space.id.as_str()));
         }
         if args.device.is_some() {
             let device = self.pacific.resolve_device_id(args.device.as_deref()).await?;
-            chats.retain(|c| c.device_id == device);
+            threads.retain(|c| c.device_id == device);
         }
         if !args.include_archived {
-            chats.retain(|c| !c.archived);
+            threads.retain(|c| !c.archived);
         }
         if let Some(parent) = args.parent.as_deref() {
-            let parent = self.pacific.resolve_chat(parent).await?;
-            chats.retain(|c| c.parent_chat_id.as_deref() == Some(parent.id.as_str()));
+            let parent = self.pacific.resolve_thread(parent).await?;
+            threads.retain(|c| {
+                c.parent_thread_id.as_deref() == Some(parent.id.as_str()) || c.is_thread_of(&parent.id)
+            });
         }
-        chats.sort_by(|a, b| {
+        threads.sort_by(|a, b| {
             let a_at = a.last_message_at.unwrap_or(a.created_at);
             let b_at = b.last_message_at.unwrap_or(b.created_at);
             b_at.cmp(&a_at)
         });
-        let total = chats.len();
+        let total = threads.len();
         let limit = args.limit.unwrap_or(50).clamp(1, 500);
         Ok(json!({
             "total": total,
-            "chats": chats.iter().take(limit)
-                .map(|c| summarize_chat(c, &spaces, &sessions))
+            "threads": threads.iter().take(limit)
+                .map(|c| summarize_thread(c, &spaces, &sessions))
                 .collect::<Vec<_>>()
         }))
     }
 
-    async fn get_chat(&self, args: ChatArgs) -> anyhow::Result<Value> {
-        let chat = self.pacific.resolve_chat(&args.chat).await?;
+    async fn get_thread(&self, args: ThreadArgs) -> anyhow::Result<Value> {
+        let thread = self.pacific.resolve_thread(&args.thread).await?;
         let (spaces, sessions) = tokio::try_join!(self.pacific.spaces(), self.pacific.sessions())?;
-        let mut summary = summarize_chat(&chat, &spaces, &sessions);
+        let mut summary = summarize_thread(&thread, &spaces, &sessions);
         match self
             .pacific
-            .window_of(&chat, TranscriptWindow::tail(1))
+            .window_of(&thread, TranscriptWindow::tail(1))
             .await
         {
             Ok(view) => {
@@ -1951,34 +2072,50 @@ impl Tools {
         Ok(summary)
     }
 
-    async fn create_chat(&self, args: CreateChatArgs, index: usize) -> anyhow::Result<Value> {
+    async fn create_thread(&self, args: CreateThreadArgs, index: usize) -> anyhow::Result<Value> {
         let explicit_parent = args
             .parent
             .as_deref()
             .map(str::trim)
             .filter(|p| !p.is_empty());
         anyhow::ensure!(
-            args.kind != Some(ChatKind::Chat) || explicit_parent.is_none(),
-            "kind chat cannot have a parent"
+            args.kind != Some(ThreadKind::Standalone) || explicit_parent.is_none(),
+            "kind thread cannot have a parent"
         );
-        let parent_chat_id = if args.kind == Some(ChatKind::Chat) {
+        let coordinating = self.delegation() == Delegation::Coordinator;
+        anyhow::ensure!(
+            args.kind != Some(ThreadKind::OfSpace) || coordinating,
+            "only a space starts kind thread: use subagent, side or standalone"
+        );
+        let coordinator_id = self.pacific.origin().thread_id.clone().filter(|_| {
+            coordinating && matches!(args.kind, None | Some(ThreadKind::OfSpace | ThreadKind::Subagent))
+        });
+        let threading = coordinator_id.is_some();
+        anyhow::ensure!(
+            !threading || args.prompt.as_deref().is_some_and(|p| !p.trim().is_empty()),
+            "give the thread its whole brief in `prompt`"
+        );
+        let parent_thread_id = if threading || args.kind == Some(ThreadKind::Standalone) {
             None
         } else {
             match explicit_parent {
-                Some(key) => Some(self.pacific.resolve_chat(key).await?.id),
-                None => self.pacific.origin().chat_id.clone(),
+                Some(key) => Some(self.pacific.resolve_thread(key).await?.id),
+                None => self.pacific.origin().thread_id.clone(),
             }
-            .filter(|parent| !pacific_proto::voice::is_orchestrator_chat(parent))
+            .filter(|parent| !pacific_proto::voice::is_orchestrator_thread(parent))
         };
         anyhow::ensure!(
-            !matches!(args.kind, Some(ChatKind::Side | ChatKind::Subagent)) || parent_chat_id.is_some(),
-            "kind {} requires a parent or origin chat",
-            if args.kind == Some(ChatKind::Side) { "side" } else { "subagent" }
+            threading
+                || !matches!(args.kind, Some(ThreadKind::Side | ThreadKind::Subagent))
+                || parent_thread_id.is_some(),
+            "kind {} requires a parent or origin thread",
+            if args.kind == Some(ThreadKind::Side) { "side" } else { "subagent" }
         );
-        let kind = match (args.kind, parent_chat_id.is_some()) {
-            (_, false) => ChatKind::Chat,
-            (Some(ChatKind::Side), true) => ChatKind::Side,
-            (_, true) => ChatKind::Subagent,
+        let kind = match (args.kind, parent_thread_id.is_some()) {
+            _ if threading => ThreadKind::OfSpace,
+            (_, false) => ThreadKind::Standalone,
+            (Some(ThreadKind::Side), true) => ThreadKind::Side,
+            (_, true) => ThreadKind::Subagent,
         };
 
         let isolation = match args.isolation.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -2005,25 +2142,25 @@ impl Tools {
 
         let mut ceiling = AccessMode::FullAccess;
         let mut sandbox_ceiling = SandboxLevel::DangerFullAccess;
-        let mut own: Option<Chat> = None;
-        let all_chats = if self.pacific.origin().chat_id.is_some() || parent_chat_id.is_some() {
-            self.pacific.chats().await?
+        let mut own: Option<Thread> = None;
+        let all_threads = if self.pacific.origin().thread_id.is_some() || parent_thread_id.is_some() {
+            self.pacific.threads().await?
         } else {
             Vec::new()
         };
         let mut root_chat_id: Option<String> = None;
         let mut child_depth: u8 = 0;
 
-        if let Some(origin) = self.pacific.origin().chat_id.as_deref()
-            && !pacific_proto::voice::is_orchestrator_chat(origin)
+        if let Some(origin) = self.pacific.origin().thread_id.as_deref()
+            && !pacific_proto::voice::is_orchestrator_thread(origin)
         {
-            let origin = self.pacific.resolve_chat(origin).await?;
-            let origin_depth = meta_harness::effective_depth(&origin, &all_chats);
-            let origin_root = meta_harness::effective_root_id(&origin, &all_chats);
+            let origin = self.pacific.resolve_thread(origin).await?;
+            let origin_depth = meta_harness::effective_depth(&origin, &all_threads);
+            let origin_root = meta_harness::effective_root_id(&origin, &all_threads);
             let policy = self.tree_policy(Some(&origin_root)).await;
             anyhow::ensure!(
                 origin_depth < policy.max_depth,
-                "Delegation depth limit reached ({origin_depth} / max_depth {}): this chat cannot spawn further children. Do the work here or report vertically to your parent.",
+                "Delegation depth limit reached ({origin_depth} / max_depth {}): this thread cannot spawn further children. Do the work here or report vertically to your parent.",
                 policy.max_depth
             );
             if let Some(config) = &origin.config {
@@ -2032,10 +2169,10 @@ impl Tools {
             }
             own = Some(origin);
         }
-        if let Some(parent_id) = parent_chat_id.as_deref() {
-            let parent = self.pacific.resolve_chat(parent_id).await?;
-            let parent_depth = meta_harness::effective_depth(&parent, &all_chats);
-            let parent_root = meta_harness::effective_root_id(&parent, &all_chats);
+        if let Some(parent_id) = parent_thread_id.as_deref() {
+            let parent = self.pacific.resolve_thread(parent_id).await?;
+            let parent_depth = meta_harness::effective_depth(&parent, &all_threads);
+            let parent_root = meta_harness::effective_root_id(&parent, &all_threads);
             let policy = self.tree_policy(Some(&parent_root)).await;
             let next_depth = parent_depth.saturating_add(1);
             anyhow::ensure!(
@@ -2051,14 +2188,15 @@ impl Tools {
             .pacific
             .resolve_target(args.project.as_deref(), args.device.as_deref())
             .await?;
-        let own_model = own
-            .as_ref()
-            .and_then(|own| own.config.as_ref())
-            .map(|c| (c.harness, c.model.clone()));
+        let own_config = own.as_ref().and_then(|own| own.config.clone());
+        let own_model = own_config.as_ref().map(|c| (c.harness, c.model.clone()));
         let inherited = own
-            .filter(|_| kind == ChatKind::Subagent && self.delegation() != Delegation::Off)
+            .filter(|_| threading || kind == ThreadKind::Subagent && self.delegation().hands_out_work())
             .filter(|own| {
-                args.project.is_none() && !is_cloud && own.device_id == device_id && parent_chat_id.as_deref() == Some(own.id.as_str())
+                args.project.is_none()
+                    && (threading || !is_cloud)
+                    && own.device_id == device_id
+                    && (threading || parent_thread_id.as_deref() == Some(own.id.as_str()))
             });
         let space = match inherited.as_ref().and_then(|own| own.space_id.as_deref()) {
             Some(id) if space.is_none() => self.pacific.spaces().await?.into_iter().find(|s| s.id == id),
@@ -2074,7 +2212,18 @@ impl Tools {
                 );
                 id
             }
-            None if is_cloud => CLOUD_HARNESSES[0],
+            None if is_cloud => own_config
+                .as_ref()
+                .map(|own| own.harness)
+                .filter(|own| threading && CLOUD_HARNESSES.contains(own))
+                .unwrap_or(CLOUD_HARNESSES[0]),
+            None if let Some(own) = own_config
+                .as_ref()
+                .map(|own| own.harness)
+                .filter(|own| threading && harnesses.iter().any(|h| h.id == *own && h.available())) =>
+            {
+                own
+            }
             Some(raw) => {
                 let id: HarnessId = parse_enum("harness", raw).map_err(anyhow::Error::msg)?;
                 anyhow::ensure!(
@@ -2099,7 +2248,9 @@ impl Tools {
         }
         let model = match args.model.clone() {
             Some(model) => Some(model),
-            None if is_cloud => None,
+            None if is_cloud => own_model
+                .filter(|(own_harness, _)| threading && *own_harness == harness)
+                .and_then(|(_, model)| model),
             None => match own_model
                 .filter(|(own_harness, _)| *own_harness == harness)
                 .and_then(|(_, model)| model)
@@ -2114,9 +2265,11 @@ impl Tools {
                 None => None,
             },
         };
+        let same_model = own_config
+            .filter(|own| threading && own.harness == harness && own.model == model);
         let reasoning: Option<ReasoningLevel> = match args.reasoning.as_deref() {
             Some(raw) => Some(parse_enum("reasoning level", raw).map_err(anyhow::Error::msg)?),
-            None => None,
+            None => same_model.as_ref().and_then(|own| own.reasoning),
         };
         let asked_sandbox: SandboxLevel = match args.sandbox.as_deref() {
             Some(raw) => parse_enum("sandbox", raw).map_err(anyhow::Error::msg)?,
@@ -2136,7 +2289,7 @@ impl Tools {
             pacific_proto::cap_access((asked_sandbox, asked_access), (sandbox_ceiling, ceiling));
         let capped = capped.then(|| {
             format!(
-                "This chat runs {} in a {} sandbox, so the new chat runs with no more: {}, {} sandbox (asked {}, {}).",
+                "This thread runs {} in a {} sandbox, so the new thread runs with no more: {}, {} sandbox (asked {}, {}).",
                 ceiling.label(),
                 sandbox_ceiling.label(),
                 access.label(),
@@ -2158,32 +2311,58 @@ impl Tools {
                 "{harness:?} on device {device_id} has no plan mode"
             );
         }
-        let config = ChatConfig {
+        let config = ThreadConfig {
             harness,
             model: model.clone(),
             reasoning,
             unrecognized_reasoning: None,
             unrecognized_sandbox: None,
-            model_options: Default::default(),
+            model_options: same_model
+                .filter(|_| args.reasoning.is_none())
+                .map(|own| own.model_options)
+                .unwrap_or_default(),
             sandbox,
             access,
             plan: args.plan,
         };
+        let given_cwd = args.cwd.as_deref().map(str::trim).filter(|c| !c.is_empty()).map(str::to_owned);
+        let git_project = space.as_ref().filter(|s| s.git_detected && !args.cloud && given_cwd.is_none());
+        anyhow::ensure!(
+            args.worktree != Some(true) || git_project.is_some(),
+            "worktree needs a Git project on a device, and no cwd of its own"
+        );
+        let worktree = git_project
+            .filter(|_| args.worktree.unwrap_or(threading))
+            .map(|project| pacific_proto::WorktreeSpec {
+                repo_path: project.path.clone(),
+                base: args
+                    .base
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|base| !base.is_empty())
+                    .unwrap_or("HEAD")
+                    .to_owned(),
+                branch: args.branch.as_deref().map(str::trim).filter(|b| !b.is_empty()).map(str::to_owned),
+                space_id: Some(project.id.clone()),
+            });
 
-        let chat_id = uuid::Uuid::new_v4().to_string();
+        let thread_id = uuid::Uuid::new_v4().to_string();
         let mut mutate = json!({
             "op": "createChat",
-            "chatId": chat_id,
+            "chatId": thread_id,
             "deviceId": device_id,
             "config": config,
         });
         if let Some(space) = &space {
             mutate["spaceId"] = json!(space.id);
         }
-        if let Some(parent) = &parent_chat_id {
+        if let Some(coordinator) = &coordinator_id {
+            mutate["coordinatorId"] = json!(coordinator);
+        }
+        if let Some(parent) = &parent_thread_id {
             mutate["parentChatId"] = json!(parent);
             mutate["childKind"] = json!(match kind {
-                ChatKind::Side => pacific_proto::ChildKind::Side,
+                ThreadKind::Side => pacific_proto::ChildKind::Side,
                 _ => pacific_proto::ChildKind::Subagent,
             });
             mutate["depth"] = json!(child_depth);
@@ -2211,13 +2390,11 @@ impl Tools {
         {
             mutate["branch"] = json!(branch);
         }
-        let mut cwd = args
-            .cwd
-            .as_deref()
-            .map(str::trim)
-            .filter(|c| !c.is_empty())
-            .map(str::to_owned)
-            .or_else(|| inherited.as_ref().and_then(|own| own.cwd.clone()));
+        let mut cwd = match &worktree {
+            Some(spec) => Some(spec.repo_path.clone()),
+            None => given_cwd
+                .or_else(|| inherited.as_ref().filter(|_| !args.cloud).and_then(|own| own.cwd.clone())),
+        };
         if space.is_none()
             && cwd.is_none()
             && !is_cloud
@@ -2229,7 +2406,7 @@ impl Tools {
             })
         {
             cwd = Some(pacific_proto::projectless::scratch_cwd(
-                &chat_id,
+                &thread_id,
                 chrono::Utc::now(),
             ));
         }
@@ -2258,18 +2435,18 @@ impl Tools {
             .filter(|t| !t.is_empty())
         {
             self.pacific
-                .mutate(json!({ "op": "renameChat", "chatId": chat_id, "title": title }))
+                .mutate(json!({ "op": "renameChat", "chatId": thread_id, "title": title }))
                 .await?;
         }
 
-        Box::pin(self.note_handed(index, &chat_id, args.title.as_deref(), false)).await;
+        Box::pin(self.note_handed(index, &thread_id, args.title.as_deref(), false)).await;
 
         let signed_out = harnesses
             .iter()
             .find(|h| h.id == harness)
             .is_some_and(|h| h.signed_in == Some(false));
         let mut result = json!({
-            "chatId": chat_id,
+            "threadId": thread_id,
             "kind": kind,
             "deviceId": device_id,
             "project": space.as_ref().map(|s| json!({ "id": s.id, "name": s.display_name(), "path": s.path })),
@@ -2277,7 +2454,7 @@ impl Tools {
             "model": model,
             "reasoning": reasoning,
             "title": args.title,
-            "parentChatId": parent_chat_id,
+            "parentThreadId": parent_thread_id,
             "rootChatId": root_chat_id,
             "depth": child_depth,
             "isolation": isolation.map(|i| i.as_str()),
@@ -2287,6 +2464,12 @@ impl Tools {
         });
         if args.draft {
             result["status"] = json!("draft");
+        }
+        if let Some(coordinator) = &coordinator_id {
+            result["coordinatorId"] = json!(coordinator);
+        }
+        if let Some(worktree) = &worktree {
+            result["worktree"] = json!({ "base": worktree.base });
         }
         if let Some(capped) = &capped {
             result["accessCapped"] = json!(capped);
@@ -2299,8 +2482,8 @@ impl Tools {
         if !args.draft
             && let Some(prompt) = args.prompt.filter(|p| !p.trim().is_empty())
         {
-            let chat = Chat {
-                id: chat_id.clone(),
+            let thread = Thread {
+                id: thread_id.clone(),
                 device_id: device_id.clone(),
                 title: args.title.clone(),
                 archived: false,
@@ -2315,11 +2498,11 @@ impl Tools {
                 harness_session_id: None,
                 harness_session_cwd: None,
                 harness_session_harness: None,
-                parent_chat_id: parent_chat_id.clone(),
+                parent_thread_id: parent_thread_id.clone(),
                 child_kind: match kind {
-                    ChatKind::Side => Some(pacific_proto::ChildKind::Side),
-                    ChatKind::Subagent => Some(pacific_proto::ChildKind::Subagent),
-                    ChatKind::Chat => None,
+                    ThreadKind::Side => Some(pacific_proto::ChildKind::Side),
+                    ThreadKind::Subagent => Some(pacific_proto::ChildKind::Subagent),
+                    ThreadKind::Standalone | ThreadKind::OfSpace => None,
                 },
                 space_id: space.as_ref().map(|s| s.id.clone()),
                 last_seen_at: None,
@@ -2332,13 +2515,20 @@ impl Tools {
                 stacked_on,
                 draft: false,
                 labels,
+                role: None,
+                goal: None,
+                coordinator_id: coordinator_id.clone(),
+                archived_at: None,
+                artifacts: Vec::new(),
+                opening: false,
             };
             let wait = args.wait || args.mode == Some(delegation::Mode::Wait);
             let message_id = uuid::Uuid::new_v4().to_string();
             let task =
-                Box::pin(self.delegate(&chat, &message_id, wait, args.wake, args.title.as_deref(), false)).await?;
+                Box::pin(self.delegate(&thread, &message_id, wait, args.wake, args.title.as_deref(), false)).await?;
             let delivered =
-                Box::pin(self.deliver(&chat, space.as_ref(), &harnesses, None, prompt, "run", message_id)).await;
+                Box::pin(self.deliver(&thread, space.as_ref(), &harnesses, None, prompt, "run", message_id, worktree))
+                    .await;
             let delivered = self.sent_or_discard(task.as_ref(), delivered).await?;
             result["sent"] = delivered.receipt;
             if let Some(task) = &task {
@@ -2353,10 +2543,10 @@ impl Tools {
             self.pending_turns
                 .lock()
                 .await
-                .insert(chat.id.clone(), pending.clone());
+                .insert(thread.id.clone(), pending.clone());
             if wait {
                 let turn = self
-                    .await_pending_turn(&chat, pending, wait_duration(args.timeout_secs))
+                    .await_pending_turn(&thread, pending, wait_duration(args.timeout_secs))
                     .await;
                 if let Some(task) = &task {
                     self.after_wait(task, turn.as_ref().ok(), &mut result).await;
@@ -2367,9 +2557,9 @@ impl Tools {
         Ok(result)
     }
 
-    async fn read_chat(&self, args: ReadChatArgs) -> anyhow::Result<Value> {
-        self.read_chat_view(meta_harness::ReadViewParams {
-            chat_key: &args.chat,
+    async fn read_thread(&self, args: ReadThreadArgs) -> anyhow::Result<Value> {
+        self.read_thread_view(meta_harness::ReadViewParams {
+            chat_key: &args.thread,
             mode: args.mode.as_deref(),
             question: args.question.as_deref(),
             start: args.start,
@@ -2389,25 +2579,25 @@ impl Tools {
         if text.is_empty() {
             anyhow::bail!("text is empty");
         }
-        let chat = self.pacific.resolve_chat(&args.chat).await?;
-        if self.pacific.origin().chat_id.as_deref() == Some(chat.id.as_str()) {
+        let thread = self.pacific.resolve_thread(&args.thread).await?;
+        if self.pacific.origin().thread_id.as_deref() == Some(thread.id.as_str()) {
             anyhow::bail!(
-                "refusing to send a message to your own chat ({})",
-                short(&chat.id)
+                "refusing to send a message to your own thread ({})",
+                short(&thread.id)
             );
         }
         let (spaces, sessions) = tokio::try_join!(self.pacific.spaces(), self.pacific.sessions())?;
-        let harnesses = if chat.config.is_some() {
+        let harnesses = if thread.config.is_some() {
             Vec::new()
         } else {
-            self.pacific.harnesses_on(Some(&chat.device_id)).await?
+            self.pacific.harnesses_on(Some(&thread.device_id)).await?
         };
-        let space = chat
+        let space = thread
             .space_id
             .as_deref()
             .and_then(|id| spaces.iter().find(|s| s.id == id));
-        let baseline = session_for(&sessions, &chat);
-        self.ensure_within_reach(&chat, args.peer).await?;
+        let baseline = session_for(&sessions, &thread);
+        self.ensure_within_reach(&thread, args.peer).await?;
         let delivery_mode = args.delivery.as_deref().map(str::trim).filter(|s| !s.is_empty());
         let (mode, wait) = match args.mode.as_deref() {
             Some("async") => ("auto", false),
@@ -2419,20 +2609,20 @@ impl Tools {
             },
             Some(mode) => (mode, args.wait),
         };
-        let body = self.attribute(&chat, text).await;
+        let body = self.attribute(&thread, text).await;
         let mut result = json!({
-            "chatId": chat.id,
-            "title": chat.title,
+            "threadId": thread.id,
+            "title": thread.title,
         });
         let message_id = uuid::Uuid::new_v4().to_string();
-        let child = self.is_delegate(&chat);
+        let child = self.is_delegate(&thread);
         let mut task = if child && mode != "queue" && !args.no_reply {
             self.delegate(
-                &chat,
+                &thread,
                 &message_id,
                 wait,
                 args.wake,
-                chat.title.as_deref(),
+                thread.title.as_deref(),
                 args.urgent,
             )
             .await?
@@ -2440,22 +2630,22 @@ impl Tools {
             None
         };
         let delivered = self
-            .deliver(&chat, space, &harnesses, baseline.as_ref(), body, mode, message_id)
+            .deliver(&thread, space, &harnesses, baseline.as_ref(), body, mode, message_id, None)
             .await;
         let delivered = self.sent_or_discard(task.as_ref(), delivered).await?;
         if child && task.is_none() && !args.no_reply {
             task = self
                 .delegate(
-                    &chat,
+                    &thread,
                     &delivered.message_id,
                     wait,
                     args.wake,
-                    chat.title.as_deref(),
+                    thread.title.as_deref(),
                     args.urgent,
                 )
                 .await?;
         }
-        Box::pin(self.note_handed(index, &chat.id, None, true)).await;
+        Box::pin(self.note_handed(index, &thread.id, None, true)).await;
         let mut receipt = delivered.receipt;
         if let Some(d) = delivery_mode {
             receipt["deliverySemantics"] = json!(d);
@@ -2479,10 +2669,10 @@ impl Tools {
         self.pending_turns
             .lock()
             .await
-            .insert(chat.id.clone(), pending.clone());
+            .insert(thread.id.clone(), pending.clone());
         if wait {
             let turn = self
-                .await_pending_turn(&chat, pending, wait_duration(args.timeout_secs))
+                .await_pending_turn(&thread, pending, wait_duration(args.timeout_secs))
                 .await;
             if let Some(task) = &task {
                 self.after_wait(task, turn.as_ref().ok(), &mut result).await;
@@ -2499,16 +2689,16 @@ impl Tools {
     }
 
     async fn wait_for_turn(&self, args: WaitArgs) -> anyhow::Result<Value> {
-        let chat = self.pacific.resolve_chat(&args.chat).await?;
-        let pending = self.pending_turns.lock().await.get(&chat.id).cloned();
+        let thread = self.pacific.resolve_thread(&args.thread).await?;
+        let pending = self.pending_turns.lock().await.get(&thread.id).cloned();
         let turn = match pending {
             Some(pending) => {
-                self.await_pending_turn(&chat, pending, wait_duration(args.timeout_secs))
+                self.await_pending_turn(&thread, pending, wait_duration(args.timeout_secs))
                     .await?
             }
             None => {
                 self.await_turn(
-                    &chat,
+                    &thread,
                     None,
                     false,
                     wait_duration(args.timeout_secs),
@@ -2517,30 +2707,30 @@ impl Tools {
                 .await?
             }
         };
-        self.acknowledge_turn(&chat, &turn).await;
-        Ok(json!({ "chatId": chat.id, "title": chat.title, "turn": turn }))
+        self.acknowledge_turn(&thread, &turn).await;
+        Ok(json!({ "threadId": thread.id, "title": thread.title, "turn": turn }))
     }
 
-    async fn archive_chat(&self, args: ArchiveArgs) -> anyhow::Result<Value> {
-        let chat = self.pacific.resolve_chat(&args.chat).await?;
-        self.ensure_within_reach(&chat, args.peer).await?;
+    async fn archive_thread(&self, args: ArchiveArgs) -> anyhow::Result<Value> {
+        let thread = self.pacific.resolve_thread(&args.thread).await?;
+        self.ensure_within_reach(&thread, args.peer).await?;
         let archived = args.archived.unwrap_or(true);
         if archived {
-            self.acknowledge_turn(&chat, &json!({ "outcome": "interrupted" })).await;
+            self.acknowledge_turn(&thread, &json!({ "outcome": "interrupted" })).await;
         }
         self.pacific
-            .mutate(json!({ "op": "setChatArchived", "chatId": chat.id, "archived": archived }))
+            .mutate(json!({ "op": "setChatArchived", "chatId": thread.id, "archived": archived }))
             .await?;
-        Ok(json!({ "chatId": chat.id, "title": chat.title, "archived": archived }))
+        Ok(json!({ "threadId": thread.id, "title": thread.title, "archived": archived }))
     }
 
     async fn show_visual(&self, args: ShowVisualArgs) -> anyhow::Result<Value> {
-        let chat_id = self
+        let thread_id = self
             .pacific
             .origin()
-            .chat_id
+            .thread_id
             .clone()
-            .context("show_visual only works from an agent Pacific launched in a chat")?;
+            .context("show_visual only works from an agent Pacific launched in a thread")?;
         if args.guide {
             return Ok(json!({ "guide": SHOW_VISUAL_GUIDE }));
         }
@@ -2557,7 +2747,7 @@ impl Tools {
             .call(
                 pacific_rpc::methods::PUBLISH_VISUAL,
                 json!({
-                    "chatId": chat_id,
+                    "chatId": thread_id,
                     "title": args.title,
                     "script": args.script,
                     "assets": assets,
@@ -2573,12 +2763,12 @@ impl Tools {
     async fn show_image(&self, args: ShowImageArgs) -> anyhow::Result<Value> {
         use base64::Engine as _;
         use pacific_proto::IMAGE_MAX_BYTES;
-        let chat_id = self
+        let thread_id = self
             .pacific
             .origin()
-            .chat_id
+            .thread_id
             .clone()
-            .context("show_image only works from an agent Pacific launched in a chat")?;
+            .context("show_image only works from an agent Pacific launched in a thread")?;
         let cwd = self.pacific.origin().cwd.as_deref();
         let prepared = read_image(&args.path, cwd).await?;
         anyhow::ensure!(
@@ -2613,7 +2803,7 @@ impl Tools {
             .call(
                 pacific_rpc::methods::PUBLISH_IMAGE,
                 json!({
-                    "chatId": chat_id,
+                    "chatId": thread_id,
                     "name": name,
                     "data": base64::engine::general_purpose::STANDARD.encode(bytes),
                 }),
@@ -2630,25 +2820,25 @@ impl Tools {
     }
 
     async fn wait_on_background(&self, args: WaitOnBackgroundArgs) -> anyhow::Result<Value> {
-        let chat_id = self
+        let thread_id = self
             .pacific
             .origin()
-            .chat_id
+            .thread_id
             .clone()
-            .context("wait_on_background only works from an agent Pacific launched in a chat")?;
+            .context("wait_on_background only works from an agent Pacific launched in a thread")?;
         let waiting = args.waiting.unwrap_or(true);
         let marked = self
             .pacific
             .call(
                 pacific_rpc::methods::AWAIT_BACKGROUND,
-                json!({ "chatId": chat_id, "taskIds": args.task_ids, "waiting": waiting }),
+                json!({ "chatId": thread_id, "taskIds": args.task_ids, "waiting": waiting }),
             )
             .await?;
         let none_matched = marked["matched"].as_array().is_none_or(Vec::is_empty);
         let message = if none_matched {
             "None of those are running background tasks of yours now (they may have ended): nothing is waited on."
         } else if waiting {
-            "This chat reads as waiting on that work after your turn, until it ends and you're woken."
+            "This thread reads as waiting on that work after your turn, until it ends and you're woken."
         } else {
             "No longer waited on."
         };
@@ -2659,31 +2849,31 @@ impl Tools {
         }))
     }
 
-    async fn interrupt_chat(&self, args: ActArgs) -> anyhow::Result<Value> {
-        let chat = self.pacific.resolve_chat(&args.chat).await?;
-        self.ensure_within_reach(&chat, args.peer).await?;
+    async fn interrupt_thread(&self, args: ActArgs) -> anyhow::Result<Value> {
+        let thread = self.pacific.resolve_thread(&args.thread).await?;
+        self.ensure_within_reach(&thread, args.peer).await?;
         let command_id = self
             .pacific
-            .queue_command(&chat.id, &SessionCommandPayload::Interrupt {})
+            .queue_command(&thread.id, &SessionCommandPayload::Interrupt {})
             .await?;
-        self.acknowledge_turn(&chat, &json!({ "outcome": "interrupted" })).await;
-        Ok(json!({ "chatId": chat.id, "commandId": command_id }))
+        self.acknowledge_turn(&thread, &json!({ "outcome": "interrupted" })).await;
+        Ok(json!({ "threadId": thread.id, "commandId": command_id }))
     }
 
     async fn respond_to_input(&self, args: RespondArgs) -> anyhow::Result<Value> {
-        let chat = self.pacific.resolve_chat(&args.chat).await?;
-        self.ensure_within_reach(&chat, args.peer).await?;
+        let thread = self.pacific.resolve_thread(&args.thread).await?;
+        self.ensure_within_reach(&thread, args.peer).await?;
         let request_id = match args.request_id {
             Some(id) => id,
             None => self
                 .pacific
-                .window_of(&chat, TranscriptWindow::tail(1))
+                .window_of(&thread, TranscriptWindow::tail(1))
                 .await?
                 .info
                 .pending_input
                 .map(|p| p.request_id)
                 .ok_or_else(|| {
-                    anyhow::anyhow!("chat {} has no pending question", short(&chat.id))
+                    anyhow::anyhow!("thread {} has no pending question", short(&thread.id))
                 })?,
         };
         if args.answers.is_empty() {
@@ -2700,25 +2890,25 @@ impl Tools {
         let command_id = self
             .pacific
             .queue_command(
-                &chat.id,
+                &thread.id,
                 &SessionCommandPayload::RespondInput {
                     request_id: request_id.clone(),
                     answers,
                 },
             )
             .await?;
-        Ok(json!({ "chatId": chat.id, "requestId": request_id, "commandId": command_id }))
+        Ok(json!({ "threadId": thread.id, "requestId": request_id, "commandId": command_id }))
     }
 
-    async fn attribute(&self, target: &Chat, text: &str) -> String {
-        let Some(origin_id) = self.pacific.origin().chat_id.as_deref() else {
+    async fn attribute(&self, target: &Thread, text: &str) -> String {
+        let Some(origin_id) = self.pacific.origin().thread_id.as_deref() else {
             return text.to_owned();
         };
         if origin_id == target.id {
             return text.to_owned();
         }
-        let title = match self.pacific.resolve_chat(origin_id).await {
-            Ok(chat) => chat.title,
+        let title = match self.pacific.resolve_thread(origin_id).await {
+            Ok(thread) => thread.title,
             Err(_) => None,
         };
         let label = match title {
@@ -2733,15 +2923,16 @@ impl Tools {
     #[allow(clippy::too_many_arguments)]
     async fn deliver(
         &self,
-        chat: &Chat,
+        thread: &Thread,
         space: Option<&Space>,
         harnesses: &[HarnessInfo],
         session: Option<&Session>,
         text: String,
         mode: &str,
         new_message_id: String,
+        worktree: Option<pacific_proto::WorktreeSpec>,
     ) -> anyhow::Result<Delivered> {
-        let harness = chat
+        let harness = thread
             .config
             .as_ref()
             .map(|c| c.harness)
@@ -2753,8 +2944,8 @@ impl Tools {
                 SessionStatus::Idle | SessionStatus::Errored => "run",
                 SessionStatus::Working => "steer",
                 SessionStatus::AwaitingInput => anyhow::bail!(
-                    "chat {} is waiting for an answer; use respond_to_input (or mode 'queue' to hold this message for after the turn)",
-                    short(&chat.id)
+                    "thread {} is waiting for an answer; use respond_to_input (or mode 'queue' to hold this message for after the turn)",
+                    short(&thread.id)
                 ),
             },
             "run" | "steer" | "queue" => mode,
@@ -2762,8 +2953,8 @@ impl Tools {
         };
         let (id, message_id) = match chosen {
             "run" => {
-                let config = chat.config.clone();
-                let cwd = chat
+                let config = thread.config.clone();
+                let cwd = thread
                     .cwd
                     .clone()
                     .or_else(|| space.map(|s| s.path.clone()))
@@ -2790,7 +2981,7 @@ impl Tools {
                     pacific_mcp_only: false,
                     resume: None,
                     attachments: Vec::new(),
-                    worktree: None,
+                    worktree,
                     env: Default::default(),
                     extra_mcp: Vec::new(),
                     system_instructions: None,
@@ -2799,7 +2990,7 @@ impl Tools {
                 let id = self
                     .pacific
                     .queue_command(
-                        &chat.id,
+                        &thread.id,
                         &SessionCommandPayload::Run {
                             request,
                             message_id: new_message_id.clone(),
@@ -2812,7 +3003,7 @@ impl Tools {
                 let id = self
                     .pacific
                     .queue_command(
-                        &chat.id,
+                        &thread.id,
                         &SessionCommandPayload::Steer {
                             prompt: text,
                             message_id: Some(new_message_id.clone()),
@@ -2822,7 +3013,7 @@ impl Tools {
                 (id, new_message_id)
             }
             _ => {
-                let id = self.pacific.queue_message(&chat.id, &text).await?;
+                let id = self.pacific.queue_message(&thread.id, &text).await?;
                 (id.clone(), id)
             }
         };
@@ -2838,13 +3029,13 @@ impl Tools {
 
     async fn await_pending_turn(
         &self,
-        chat: &Chat,
+        thread: &Thread,
         pending: Arc<PendingTurn>,
         timeout: Duration,
     ) -> anyhow::Result<Value> {
         let turn = self
             .await_turn(
-                chat,
+                thread,
                 pending.baseline.as_ref(),
                 true,
                 timeout,
@@ -2854,10 +3045,10 @@ impl Tools {
         if turn["timedOut"] == false {
             let mut turns = self.pending_turns.lock().await;
             if turns
-                .get(&chat.id)
+                .get(&thread.id)
                 .is_some_and(|p| Arc::ptr_eq(p, &pending))
             {
-                turns.remove(&chat.id);
+                turns.remove(&thread.id);
             }
         }
         Ok(turn)
@@ -2865,7 +3056,7 @@ impl Tools {
 
     async fn await_turn(
         &self,
-        chat: &Chat,
+        thread: &Thread,
         baseline: Option<&Session>,
         expect_turn: bool,
         timeout: Duration,
@@ -2875,7 +3066,7 @@ impl Tools {
         let deadline = Instant::now() + timeout;
         let (mut outcome, session) = self
             .pacific
-            .wait_for_turn(chat, baseline, expect_turn, timeout)
+            .wait_for_turn(thread, baseline, expect_turn, timeout)
             .await?;
         let mut pending_input = None;
         let mut replies: Vec<RenderedMessage> = Vec::new();
@@ -2894,7 +3085,7 @@ impl Tools {
                 if follow.is_none() {
                     follow = Some(
                         self.pacific
-                            .follow_transcript(&chat.id, Some(&chat.device_id), start.window())
+                            .follow_transcript(&thread.id, Some(&thread.device_id), start.window())
                             .await?,
                     );
                 }
@@ -2945,7 +3136,7 @@ impl Tools {
             }
         }
         let now = chrono::Utc::now();
-        let status = pacific_proto::view::display_status(chat, session.as_ref(), now);
+        let status = pacific_proto::view::display_status(thread, session.as_ref(), now);
         let stale = session
             .as_ref()
             .is_some_and(|s| pacific_proto::view::session_stale(s, now));
@@ -3009,7 +3200,7 @@ mod tests {
         remote_accounts: Option<Value>,
         beta_remote: bool,
         remote_dark: bool,
-        extra_chats: Vec<Value>,
+        extra_threads: Vec<Value>,
         catalog_error: Option<&'static str>,
         reads: Mutex<Vec<(String, Value)>>,
         stats: Option<Value>,
@@ -3063,16 +3254,16 @@ mod tests {
                     "id": "space-unique", "deviceId": "dev-remote", "path": "/repo/unique",
                     "gitDetected": true, "createdAt": "2026-09-01T00:00:00Z"
                 }])),
-                methods::WATCH_CHATS => {
-                    let mut chats = json!([
+                methods::WATCH_THREADS => {
+                    let mut threads = json!([
                     {
-                        "id": "chat-alpha-1", "deviceId": "dev-local", "title": "Alpha",
+                        "id": "thread-alpha-1", "deviceId": "dev-local", "title": "Alpha",
                         "archived": false, "spaceId": "space-1",
                         "config": { "harness": "claude-code", "model": "opus", "reasoning": null, "sandbox": "workspace-write" },
                         "createdAt": "2026-09-01T00:00:00Z"
                     },
                     {
-                        "id": "chat-beta-2", "deviceId": if self.beta_remote { "dev-remote" } else { "dev-local" }, "title": "Beta",
+                        "id": "thread-beta-2", "deviceId": if self.beta_remote { "dev-remote" } else { "dev-local" }, "title": "Beta",
                         "parentChatId": self.beta_parent,
                         "archived": false, "spaceId": "space-1",
                         "createdAt": "2026-09-02T00:00:00Z"
@@ -3080,21 +3271,21 @@ mod tests {
                     ]);
                     if self.deep {
                         for (id, title, parent) in [
-                            ("chat-gamma-3", "Gamma", "chat-beta-2"),
-                            ("chat-delta-4", "Delta", "chat-gamma-3"),
+                            ("thread-gamma-3", "Gamma", "thread-beta-2"),
+                            ("thread-delta-4", "Delta", "thread-gamma-3"),
                         ] {
-                            chats.as_array_mut().unwrap().push(json!({
+                            threads.as_array_mut().unwrap().push(json!({
                                 "id": id, "deviceId": "dev-local", "title": title,
                                 "parentChatId": parent, "archived": false, "spaceId": "space-1",
                                 "createdAt": "2026-09-03T00:00:00Z"
                             }));
                         }
                     }
-                    chats
+                    threads
                         .as_array_mut()
                         .unwrap()
-                        .extend(self.extra_chats.clone());
-                    stream(chats)
+                        .extend(self.extra_threads.clone());
+                    stream(threads)
                 }
                 methods::LIST_AGENT_ACCOUNTS if remote && self.remote_accounts.is_some() => {
                     RpcReply::Value(self.remote_accounts.clone().unwrap())
@@ -3123,8 +3314,8 @@ mod tests {
                     RpcReply::Value(json!({ "ok": params["taskId"] != "nope" }))
                 }
                 methods::LIST_DELEGATED_TASKS => RpcReply::Value(json!([{
-                    "taskId": "t1", "parentChatId": "chat-alpha-1", "parentTurnId": "turn",
-                    "childChatId": "chat-beta-2", "targetDeviceId": "dev-remote", "messageId": "m",
+                    "taskId": "t1", "parentChatId": "thread-alpha-1", "parentTurnId": "turn",
+                    "childChatId": "thread-beta-2", "targetDeviceId": "dev-remote", "messageId": "m",
                     "harness": "codex", "title": "Beta", "mode": "async", "status": "running",
                     "createdAt": "2026-09-01T00:00:00Z", "updatedAt": "2026-09-01T00:00:00Z",
                     "cohort": "open", "unreachable": true,
@@ -3186,6 +3377,18 @@ mod tests {
                         barrier.wait().await;
                     }
                     RpcReply::Value(json!({ "commandId": "cmd-1", "id": "q-1" }))
+                }
+                methods::REPLY | methods::STAY_SILENT => {
+                    self.writes.lock().unwrap().push((method.to_owned(), params));
+                    RpcReply::Value(json!({ "id": "reply:1" }))
+                }
+                methods::REACT => {
+                    self.writes.lock().unwrap().push((method.to_owned(), params));
+                    RpcReply::Value(json!({ "reacted": true, "messageId": "m-1", "emoji": "🙌" }))
+                }
+                methods::SAVE_ARTIFACT | methods::READ_ARTIFACT => {
+                    self.writes.lock().unwrap().push((method.to_owned(), params));
+                    RpcReply::Value(json!({ "id": "dddd4444", "title": "T", "text": "# T" }))
                 }
                 methods::DEVICE_STATS if self.stats.is_some() => {
                     self.reads
@@ -3276,7 +3479,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn show_visual_is_offered_only_inside_a_chat() {
+    async fn show_visual_is_offered_only_inside_a_thread() {
         let world = Arc::new(World::default());
         let outside = tools(world.clone(), Origin::default());
         assert!(!outside.has("show_visual"));
@@ -3293,7 +3496,7 @@ mod tests {
         let inside = tools(
             world.clone(),
             Origin {
-                chat_id: Some("chat-alpha-1".into()),
+                thread_id: Some("thread-alpha-1".into()),
                 device_id: Some("dev-local".into()),
                 ..Default::default()
             },
@@ -3323,12 +3526,12 @@ mod tests {
         let writes = world.writes.lock().unwrap();
         let (method, params) = writes.last().unwrap();
         assert_eq!(method, methods::PUBLISH_VISUAL);
-        assert_eq!(params["chatId"], "chat-alpha-1");
+        assert_eq!(params["chatId"], "thread-alpha-1");
         assert_eq!(params["script"], "return ui.text 'chart'");
     }
 
     #[tokio::test]
-    async fn show_image_sends_the_file_only_from_inside_a_chat() {
+    async fn show_image_sends_the_file_only_from_inside_a_thread() {
         use base64::Engine as _;
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("before.png");
@@ -3346,7 +3549,7 @@ mod tests {
         let world = Arc::new(World::default());
         let outside = tools(world.clone(), Origin::default());
         assert!(!outside.has("show_image"));
-        assert!(!outside.has("wait_on_background"), "a wait is a chat's agent's to say");
+        assert!(!outside.has("wait_on_background"), "a wait is a thread's agent's to say");
         assert!(
             outside
                 .call("show_image", json!({ "path": path }))
@@ -3357,7 +3560,7 @@ mod tests {
         let inside = tools(
             world.clone(),
             Origin {
-                chat_id: Some("chat-alpha-1".into()),
+                thread_id: Some("thread-alpha-1".into()),
                 device_id: Some("dev-local".into()),
                 ..Default::default()
             },
@@ -3373,7 +3576,7 @@ mod tests {
             let writes = world.writes.lock().unwrap();
             let (method, params) = writes.last().unwrap();
             assert_eq!(method, methods::PUBLISH_IMAGE);
-            assert_eq!(params["chatId"], "chat-alpha-1");
+            assert_eq!(params["chatId"], "thread-alpha-1");
             let data = base64::engine::general_purpose::STANDARD
                 .decode(params["data"].as_str().unwrap())
                 .unwrap();
@@ -3406,24 +3609,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn list_and_read_chats() {
+    async fn list_and_read_threads() {
         let world = Arc::new(World::default());
         let tools = tools(world, Origin::default());
-        let listed = tools.call("list_chats", json!({})).await.unwrap();
+        let listed = tools.call("list_threads", json!({})).await.unwrap();
         assert_eq!(listed["total"], 2);
-        assert_eq!(listed["chats"][0]["title"], "Beta");
-        assert_eq!(listed["chats"][1]["project"]["name"], "comet");
-        assert_eq!(listed["chats"][1]["status"], "idle");
+        assert_eq!(listed["threads"][0]["title"], "Beta");
+        assert_eq!(listed["threads"][1]["project"]["name"], "comet");
+        assert_eq!(listed["threads"][1]["status"], "idle");
 
         let read = tools
-            .call("read_chat", json!({ "chat": "alpha" }))
+            .call("read_thread", json!({ "thread": "alpha" }))
             .await
             .unwrap();
         assert_eq!(read["total"], 2);
         assert_eq!(read["messages"][1]["text"], "hello back");
 
         let read = tools
-            .call("read_chat", json!({ "chat": "chat-alpha", "limit": 1 }))
+            .call("read_thread", json!({ "thread": "thread-alpha", "limit": 1 }))
             .await
             .unwrap();
         assert_eq!(read["returned"], 1);
@@ -3432,26 +3635,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_tool_called_by_its_name_from_before_threads_answers_as_it_did() {
+        let tools = tools(Arc::new(World::default()), Origin::default());
+        let listed = tools.call("list_chats", json!({})).await.unwrap();
+        let now = tools.call("list_threads", json!({})).await.unwrap();
+        assert_eq!(listed["chats"].as_array().unwrap().len(), now["threads"].as_array().unwrap().len());
+        assert_eq!(listed["chats"][0]["id"], now["threads"][0]["id"]);
+        assert!(listed.get("threads").is_none() && now.get("chats").is_none());
+        let one = tools.call("get_chat", json!({ "chat": "Beta" })).await.unwrap();
+        assert_eq!(one["id"], tools.call("get_thread", json!({ "thread": "Beta" })).await.unwrap()["id"]);
+        assert!(tools.list().iter().all(|t| !t.name.contains("chat")));
+    }
+
+    #[tokio::test]
     async fn send_attributes_and_refuses_self() {
         let world = Arc::new(World::default());
         let tools = tools(
             world.clone(),
             Origin {
-                chat_id: Some("chat-beta-2".into()),
+                thread_id: Some("thread-beta-2".into()),
                 device_id: Some("dev-local".into()),
                 ..Default::default()
             },
         );
         let err = tools
-            .call("send_message", json!({ "chat": "beta", "text": "loop" }))
+            .call("send_message", json!({ "thread": "beta", "text": "loop" }))
             .await
             .unwrap_err();
-        assert!(err.contains("own chat"), "{err}");
+        assert!(err.contains("own thread"), "{err}");
 
         let sent = tools
             .call(
                 "send_message",
-                json!({ "chat": "alpha", "text": "please review" }),
+                json!({ "thread": "alpha", "text": "please review" }),
             )
             .await
             .unwrap();
@@ -3459,15 +3675,15 @@ mod tests {
         let writes = world.writes.lock().unwrap();
         let (method, params) = writes.last().expect("a queued command");
         assert_eq!(method, methods::QUEUE_COMMAND);
-        assert_eq!(params["chatId"], "chat-alpha-1");
+        assert_eq!(params["chatId"], "thread-alpha-1");
         assert_eq!(params["command"]["kind"], "run");
         let prompt = params["command"]["request"]["prompt"].as_str().unwrap();
         assert!(
-            prompt.starts_with("[Message from Pacific chat Beta (chat-bet)"),
+            prompt.starts_with("[Message from Pacific chat Beta (thread-b)"),
             "{prompt}"
         );
         assert!(prompt.ends_with("please review"));
-        assert!(prompt.contains("tool, chat chat-beta-2.]"), "{prompt}");
+        assert!(prompt.contains("tool, chat thread-beta-2.]"), "{prompt}");
         assert_eq!(params["command"]["request"]["cwd"], "/repo/comet");
         assert_eq!(params["command"]["request"]["harness"], "claude-code");
         assert_eq!(params["command"]["request"]["model"], "opus");
@@ -3478,7 +3694,7 @@ mod tests {
         let first = "voice-orchestrator-11111111-1111-4111-8111-111111111111";
         let second = "voice-orchestrator-22222222-2222-4222-8222-222222222222";
         let world = Arc::new(World {
-            extra_chats: [first, second]
+            extra_threads: [first, second]
                 .into_iter()
                 .map(|id| {
                     json!({
@@ -3492,22 +3708,22 @@ mod tests {
         let orchestrator = tools(
             world.clone(),
             Origin {
-                chat_id: Some(second.into()),
+                thread_id: Some(second.into()),
                 device_id: None,
                 ..Default::default()
             },
         );
         let error = orchestrator
             .pacific
-            .resolve_chat("voice-or")
+            .resolve_thread("voice-or")
             .await
             .unwrap_err();
-        assert!(error.to_string().contains("2 chats start with"), "{error}");
+        assert!(error.to_string().contains("2 threads start with"), "{error}");
         orchestrator
             .call(
                 "send_message",
                 json!({
-                    "chat": "alpha", "text": "please review"
+                    "thread": "alpha", "text": "please review"
                 }),
             )
             .await
@@ -3530,7 +3746,7 @@ mod tests {
         let worker = tools(
             world.clone(),
             Origin {
-                chat_id: Some("chat-alpha-1".into()),
+                thread_id: Some("thread-alpha-1".into()),
                 device_id: None,
                 ..Default::default()
             },
@@ -3539,7 +3755,7 @@ mod tests {
             .call(
                 "send_message",
                 json!({
-                    "chat": reply_id, "text": "review complete"
+                    "thread": reply_id, "text": "review complete"
                 }),
             )
             .await
@@ -3549,12 +3765,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn auto_steers_busy_chats_even_at_turn_boundaries_or_after_long_quiet_tools() {
+    async fn auto_steers_busy_threads_even_at_turn_boundaries_or_after_long_quiet_tools() {
         let world = Arc::new(World::default());
         let tools = tools(world.clone(), Origin::default());
-        let chats = tools.pacific.chats().await.unwrap();
+        let threads = tools.pacific.threads().await.unwrap();
         let session = Session {
-            chat_id: chats[0].id.clone(),
+            thread_id: threads[0].id.clone(),
             device_id: "dev-local".into(),
             status: SessionStatus::Working,
             started_at: None,
@@ -3569,13 +3785,14 @@ mod tests {
         };
         let sent = tools
             .deliver(
-                &chats[0],
+                &threads[0],
                 None,
                 &[],
                 Some(&session),
                 "follow up".into(),
                 "auto",
                 "m1".into(),
+                None,
             )
             .await
             .unwrap();
@@ -3587,12 +3804,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn create_chat_writes_the_row_and_validates_model() {
+    async fn create_thread_writes_the_row_and_validates_model() {
         let world = Arc::new(World::default());
         let tools = tools(world.clone(), Origin::default());
         let err = tools
             .call(
-                "create_chat",
+                "create_thread",
                 json!({ "project": "space-1", "model": "nope" }),
             )
             .await
@@ -3601,16 +3818,16 @@ mod tests {
 
         let created = tools
             .call(
-                "create_chat",
+                "create_thread",
                 json!({ "project": "space-1", "model": "sonnet", "title": "Review", "prompt": "go" }),
             )
             .await
             .unwrap();
-        let chat_id = created["chatId"].as_str().unwrap().to_owned();
+        let thread_id = created["threadId"].as_str().unwrap().to_owned();
         let writes = world.writes.lock().unwrap();
         assert_eq!(writes.len(), 3, "createChat, renameChat, run");
         assert_eq!(writes[0].1["op"], "createChat");
-        assert_eq!(writes[0].1["chatId"], chat_id);
+        assert_eq!(writes[0].1["chatId"], thread_id);
         assert_eq!(writes[0].1["spaceId"], "space-1");
         assert!(
             writes[0].1.get("parentChatId").is_none(),
@@ -3624,49 +3841,49 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn create_chat_records_the_origin_as_parent() {
+    async fn create_thread_records_the_origin_as_parent() {
         let world = Arc::new(World::default());
         let tools = tools(
             world.clone(),
             Origin {
-                chat_id: Some("chat-beta-2".into()),
+                thread_id: Some("thread-beta-2".into()),
                 device_id: None,
                 ..Default::default()
             },
         );
         let created = tools
-            .call("create_chat", json!({ "project": "space-1" }))
+            .call("create_thread", json!({ "project": "space-1" }))
             .await
             .unwrap();
-        assert_eq!(created["parentChatId"], "chat-beta-2");
+        assert_eq!(created["parentThreadId"], "thread-beta-2");
         assert_eq!(
             world.writes.lock().unwrap()[0].1["parentChatId"],
-            "chat-beta-2"
+            "thread-beta-2"
         );
 
         let created = tools
             .call(
-                "create_chat",
+                "create_thread",
                 json!({ "project": "space-1", "parent": "Alpha" }),
             )
             .await
             .unwrap();
-        assert_eq!(created["parentChatId"], "chat-alpha-1");
+        assert_eq!(created["parentThreadId"], "thread-alpha-1");
         let err = tools
             .call(
-                "create_chat",
+                "create_thread",
                 json!({ "project": "space-1", "parent": "nope" }),
             )
             .await
             .unwrap_err();
-        assert!(err.contains("no chat matches"), "{err}");
+        assert!(err.contains("no thread matches"), "{err}");
     }
 
-    fn parent_tools(world: &Arc<World>, chat: &str) -> Tools {
+    fn parent_tools(world: &Arc<World>, thread: &str) -> Tools {
         tools(
             world.clone(),
             Origin {
-                chat_id: Some(chat.into()),
+                thread_id: Some(thread.into()),
                 device_id: Some("dev-local".into()),
                 delegation: Delegation::Parent,
                 ..Default::default()
@@ -3679,14 +3896,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_delegated_chat_returns_at_once_and_is_recorded_before_its_prompt_goes() {
+    async fn a_delegated_thread_returns_at_once_and_is_recorded_before_its_prompt_goes() {
         let world = Arc::new(World::default());
-        let tools = parent_tools(&world, "chat-alpha-1");
+        let tools = parent_tools(&world, "thread-alpha-1");
         let made = tools
-            .call("create_chat", json!({ "prompt": "do it", "title": "Parser", "wake": "all" }))
+            .call("create_thread", json!({ "prompt": "do it", "title": "Parser", "wake": "all" }))
             .await
             .unwrap();
-        let child = made["chatId"].as_str().unwrap();
+        let child = made["threadId"].as_str().unwrap();
         assert_eq!(made["taskId"], format!("task-{child}"));
         assert_eq!(made["status"], "running");
         assert!(made.get("turn").is_none());
@@ -3695,7 +3912,7 @@ mod tests {
         assert!(at(methods::REGISTER_DELEGATED_TASK) < at(methods::QUEUE_COMMAND));
         let (_, registered) = &writes[at(methods::REGISTER_DELEGATED_TASK)];
         let (_, sent) = &writes[at(methods::QUEUE_COMMAND)];
-        assert_eq!(registered["chatId"], "chat-alpha-1");
+        assert_eq!(registered["chatId"], "thread-alpha-1");
         assert_eq!(registered["mode"], "async");
         assert_eq!(registered["completionWake"], "settledOnly");
         assert_eq!(registered["messageId"], sent["command"]["messageId"]);
@@ -3704,18 +3921,18 @@ mod tests {
     #[tokio::test]
     async fn a_delegate_works_in_its_parents_folder_unless_told_where() {
         let world = Arc::new(World {
-            extra_chats: vec![json!({
-                "id": "chat-tree-7", "deviceId": "dev-local", "title": "Tree", "archived": false,
+            extra_threads: vec![json!({
+                "id": "thread-tree-7", "deviceId": "dev-local", "title": "Tree", "archived": false,
                 "spaceId": "space-1", "cwd": "/repo/comet-worktree", "createdAt": "2026-09-01T00:00:00Z",
                 "config": { "harness": "claude-code", "model": null, "reasoning": null, "sandbox": "workspace-write" },
             })],
             ..Default::default()
         });
-        let tools = parent_tools(&world, "chat-tree-7");
+        let tools = parent_tools(&world, "thread-tree-7");
         let made = |args: Value| {
             let (tools, world) = (&tools, world.clone());
             async move {
-                tools.call("create_chat", args).await.unwrap();
+                tools.call("create_thread", args).await.unwrap();
                 let writes = world.writes.lock().unwrap();
                 writes
                     .iter()
@@ -3732,16 +3949,208 @@ mod tests {
         assert_eq!(elsewhere["cwd"], "/tmp/y");
         let remote = made(json!({ "title": "x", "device": "dev-remote", "harness": "codex" })).await;
         assert!(remote.get("spaceId").is_none() && remote["cwd"] != "/repo/comet-worktree", "{remote}");
-        let alone = made(json!({ "title": "x", "kind": "chat" })).await;
+        let alone = made(json!({ "title": "x", "kind": "standalone" })).await;
         assert!(alone.get("spaceId").is_none(), "{alone}");
     }
 
+    fn space_world() -> Arc<World> {
+        let config = json!({ "harness": "claude-code", "model": "opus", "reasoning": "high", "sandbox": "workspace-write" });
+        Arc::new(World {
+            extra_threads: vec![
+                json!({ "id": "space-thread", "deviceId": "dev-local", "title": "Importer", "archived": false,
+                    "spaceId": "space-1", "cwd": "/repo/comet", "createdAt": "2026-09-01T00:00:00Z", "config": config,
+                    "role": "coordinator", "goal": "Ship it",
+                    "artifacts": [{ "id": "aaaa1111", "title": "Plan", "at": "2026-09-02T00:00:00Z" }] }),
+                json!({ "id": "thread-one", "deviceId": "dev-remote", "title": "Parser", "archived": false,
+                    "spaceId": "space-remote", "createdAt": "2026-09-01T00:00:00Z", "config": config,
+                    "coordinatorId": "space-thread",
+                    "artifacts": [{ "id": "bbbb2222", "title": "Findings", "at": "2026-09-03T00:00:00Z" }] }),
+                json!({ "id": "stranger", "deviceId": "dev-local", "title": "Stranger", "archived": false,
+                    "createdAt": "2026-09-01T00:00:00Z", "config": config,
+                    "artifacts": [{ "id": "cccc3333", "title": "Private", "at": "2026-09-04T00:00:00Z" }] }),
+            ],
+            ..Default::default()
+        })
+    }
+
+    fn space_tools(world: &Arc<World>, thread: &str, delegation: Delegation) -> Tools {
+        tools(
+            world.clone(),
+            Origin {
+                thread_id: Some(thread.into()),
+                device_id: Some("dev-local".into()),
+                delegation,
+                ..Default::default()
+            },
+        )
+    }
+
+    fn last_created(world: &World) -> (Value, Value) {
+        let writes = world.writes.lock().unwrap();
+        let find = |wanted: &dyn Fn(&str, &Value) -> bool| {
+            writes.iter().rev().find(|(m, p)| wanted(m, p)).map(|(_, p)| p.clone()).unwrap_or_default()
+        };
+        (
+            find(&|m, p| m == methods::MUTATE && p["op"] == "createChat"),
+            find(&|m, _| m == methods::QUEUE_COMMAND),
+        )
+    }
+
     #[tokio::test]
-    async fn a_batch_says_which_chat_each_request_became() {
+    async fn a_space_starts_threads_like_itself_each_in_its_own_worktree() {
+        let world = space_world();
+        let space = space_tools(&world, "space-thread", Delegation::Coordinator);
+        let made = space.call("create_thread", json!({ "title": "Lexer", "prompt": "Write the lexer" })).await.unwrap();
+        assert_eq!(made["kind"], "thread");
+        assert_eq!(made["coordinatorId"], "space-thread");
+        assert_eq!(made["status"], "running");
+        let (row, run) = last_created(&world);
+        assert_eq!(row["coordinatorId"], "space-thread");
+        assert!(row.get("parentChatId").is_none() && row.get("childKind").is_none(), "{row}");
+        assert_eq!(row["spaceId"], "space-1");
+        assert_eq!(
+            (&row["config"]["harness"], &row["config"]["model"], &row["config"]["reasoning"]),
+            (&json!("claude-code"), &json!("opus"), &json!("high"))
+        );
+        assert_eq!(
+            run["command"]["request"]["worktree"],
+            json!({ "repoPath": "/repo/comet", "base": "HEAD", "spaceId": "space-1" })
+        );
+        assert!(methods_written(&world).contains(&methods::REGISTER_DELEGATED_TASK.to_owned()));
+
+        space
+            .call("create_thread", json!({ "title": "x", "prompt": "Look", "worktree": false, "model": "sonnet" }))
+            .await
+            .unwrap();
+        let (row, run) = last_created(&world);
+        assert_eq!((&row["cwd"], &row["config"]["model"]), (&json!("/repo/comet"), &json!("sonnet")));
+        assert!(row["config"]["reasoning"].is_null(), "another model picks its own reasoning");
+        assert!(run["command"]["request"].get("worktree").is_none_or(Value::is_null));
+
+        space
+            .call("create_thread", json!({ "title": "x", "prompt": "Go", "kind": "subagent", "base": "origin/main", "branch": "lexer" }))
+            .await
+            .unwrap();
+        let (row, run) = last_created(&world);
+        assert_eq!(row["coordinatorId"], "space-thread", "whatever it calls it, a space starts threads");
+        assert_eq!(run["command"]["request"]["worktree"]["base"], "origin/main");
+        assert_eq!(run["command"]["request"]["worktree"]["branch"], "lexer");
+
+        space.call("create_thread", json!({ "title": "x", "prompt": "Go", "cloud": true })).await.unwrap();
+        let (row, run) = last_created(&world);
+        assert_eq!((&row["cloud"], &row["spaceId"], &row["coordinatorId"]), (&json!(true), &json!("space-1"), &json!("space-thread")));
+        assert_eq!(row["config"]["model"], "opus");
+        assert!(run["command"]["request"].get("worktree").is_none_or(Value::is_null));
+
+        let blank = space.call("create_thread", json!({ "title": "x" })).await.unwrap_err();
+        assert!(blank.contains("brief"), "{blank}");
+        space.call("create_thread", json!({ "title": "x", "kind": "standalone" })).await.unwrap();
+        assert!(last_created(&world).0.get("coordinatorId").is_none());
+
+        let ordinary = parent_tools(&world, "stranger");
+        assert!(ordinary.call("create_thread", json!({ "kind": "thread", "prompt": "x" })).await.is_err());
+        let none = ordinary
+            .call("create_thread", json!({ "kind": "standalone", "prompt": "x", "worktree": true }))
+            .await
+            .unwrap_err();
+        assert!(none.contains("Git project"), "{none}");
+    }
+
+    #[tokio::test]
+    async fn a_space_reaches_its_threads_and_a_thread_answers_by_finishing() {
+        let world = space_world();
+        let space = space_tools(&world, "space-thread", Delegation::Coordinator);
+        let sent = space.call("send_message", json!({ "thread": "Parser", "text": "more" })).await.unwrap();
+        assert_eq!(sent["taskId"], "task-thread-one");
+        assert!(space.call("archive_thread", json!({ "thread": "Stranger" })).await.is_err());
+        space.call("archive_thread", json!({ "thread": "Parser" })).await.unwrap();
+        let listed = space.call("list_threads", json!({ "parent": "space-thread" })).await.unwrap();
+        assert_eq!(listed["total"], 1);
+        assert_eq!(listed["threads"][0]["coordinatorId"], "space-thread");
+        let own = space.call("whoami", json!({})).await.unwrap();
+        assert_eq!((&own["thread"]["role"], &own["thread"]["goal"]), (&json!("coordinator"), &json!("Ship it")));
+
+        let thread = space_tools(&world, "thread-one", Delegation::SpaceThread);
+        let refused = thread.call("send_message", json!({ "thread": "Importer", "text": "done" })).await.unwrap_err();
+        assert!(refused.contains("final reply goes back"), "{refused}");
+        let helper = thread.call("create_thread", json!({ "prompt": "help" })).await.unwrap();
+        assert_eq!((&helper["kind"], &helper["parentThreadId"]), (&json!("subagent"), &json!("thread-one")));
+    }
+
+    #[tokio::test]
+    async fn artifacts_belong_to_a_space_and_its_threads() {
+        let world = space_world();
+        let thread = space_tools(&world, "thread-one", Delegation::SpaceThread);
+        let all = thread.call("read_artifact", json!({})).await.unwrap();
+        let ids: Vec<&str> = all["artifacts"].as_array().unwrap().iter().map(|a| a["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["bbbb2222", "aaaa1111"], "newest first, and only this space's");
+        thread.call("read_artifact", json!({ "artifact": "plan" })).await.unwrap();
+        assert!(thread.call("read_artifact", json!({ "artifact": "cccc3333" })).await.is_err());
+        thread.call("save_artifact", json!({ "title": "Notes", "text": "# Notes" })).await.unwrap();
+        let writes = world.writes.lock().unwrap().clone();
+        assert_eq!(writes[0].1, json!({ "chatId": "space-thread", "id": "aaaa1111", "targetDeviceId": "dev-local" }));
+        assert_eq!(writes[1].0, methods::SAVE_ARTIFACT);
+        assert_eq!(writes[1].1["chatId"], "thread-one");
+
+        let ordinary = parent_tools(&world, "stranger");
+        assert!(!ordinary.has("save_artifact") && !ordinary.has("read_artifact"));
+        assert!(ordinary.call("save_artifact", json!({ "title": "x", "text": "x" })).await.is_err());
+        let space = space_tools(&world, "space-thread", Delegation::Coordinator);
+        let create = space.list().into_iter().find(|t| t.name == "create_thread").unwrap();
+        assert_eq!(create.input_schema["properties"]["kind"]["enum"], json!(["thread", "standalone"]));
+        assert!(create.input_schema["properties"].get("parent").is_none());
+    }
+
+    #[tokio::test]
+    async fn only_a_space_speaks_through_tools() {
+        let world = space_world();
+        let space = space_tools(&world, "space-thread", Delegation::Coordinator);
+        space.call("reply", json!({ "text": "It **shipped**." })).await.unwrap();
+        space.call("react", json!({ "emoji": "🙌" })).await.unwrap();
+        space.call("stay_silent", json!({ "reason": "still running" })).await.unwrap();
+        space.call("stay_silent", json!({})).await.unwrap();
+        let blank = space.call("reply", json!({ "text": " " })).await.unwrap_err();
+        assert!(blank.contains("stay_silent"), "{blank}");
+        let blank_react = space.call("react", json!({ "emoji": " " })).await.unwrap_err();
+        assert!(blank_react.contains("emoji"), "{blank_react}");
+        let writes = world.writes.lock().unwrap().clone();
+        assert_eq!(
+            writes,
+            [
+                (methods::REPLY.to_owned(), json!({ "chatId": "space-thread", "text": "It **shipped**." })),
+                (
+                    methods::REACT.to_owned(),
+                    json!({ "chatId": "space-thread", "messageId": null, "emoji": "🙌", "remove": false }),
+                ),
+                (methods::STAY_SILENT.to_owned(), json!({ "chatId": "space-thread", "reason": "still running" })),
+                (methods::STAY_SILENT.to_owned(), json!({ "chatId": "space-thread", "reason": null })),
+            ]
+        );
+        for (thread, delegation) in [
+            ("thread-one", Delegation::SpaceThread),
+            ("stranger", Delegation::Parent),
+            ("stranger", Delegation::Child),
+            ("stranger", Delegation::Off),
+        ] {
+            let tools = space_tools(&world, thread, delegation);
+            for (name, args) in [
+                ("reply", json!({ "text": "x" })),
+                ("react", json!({ "emoji": "👍" })),
+                ("stay_silent", json!({})),
+            ] {
+                assert!(!tools.has(name), "{delegation:?} has {name}");
+                assert!(tools.call(name, args).await.is_err());
+            }
+        }
+        assert_eq!(world.writes.lock().unwrap().len(), 4);
+    }
+
+    #[tokio::test]
+    async fn a_batch_says_which_thread_each_request_became() {
         let world = Arc::new(World::default());
-        let tools = parent_tools(&world, "chat-alpha-1");
+        let tools = parent_tools(&world, "thread-alpha-1");
         let made = tools
-            .call("create_chats", json!({ "requests": [{ "title": "A" }, { "title": "B", "model": "nope" }, { "title": "C" }] }))
+            .call("create_threads", json!({ "requests": [{ "title": "A" }, { "title": "B", "model": "nope" }, { "title": "C" }] }))
             .await
             .unwrap();
         let mut noted: Vec<(u64, Value, Value)> = world
@@ -3755,31 +4164,31 @@ mod tests {
         assert_eq!(noted.len(), 2, "the one refused became nothing");
         assert_eq!((noted[0].0, &noted[0].1), (0, &json!("A")));
         assert_eq!((noted[1].0, &noted[1].1), (2, &json!("C")));
-        assert_eq!(noted[1].2, made["results"][2]["result"]["chatId"]);
+        assert_eq!(noted[1].2, made["results"][2]["result"]["threadId"]);
     }
 
     #[tokio::test]
     async fn only_a_subagent_with_a_prompt_is_a_task_and_only_where_its_on() {
         let world = Arc::new(World::default());
-        let tools = parent_tools(&world, "chat-alpha-1");
+        let tools = parent_tools(&world, "thread-alpha-1");
         for args in [
             json!({ "title": "no prompt" }),
-            json!({ "kind": "side", "prompt": "chat with them" }),
-            json!({ "kind": "chat", "prompt": "on its own" }),
+            json!({ "kind": "side", "prompt": "thread with them" }),
+            json!({ "kind": "standalone", "prompt": "on its own" }),
         ] {
-            let made = tools.call("create_chat", args).await.unwrap();
+            let made = tools.call("create_thread", args).await.unwrap();
             assert!(made.get("taskId").is_none(), "{made}");
         }
         let off = self::tools(
             world.clone(),
-            Origin { chat_id: Some("chat-alpha-1".into()), ..Default::default() },
+            Origin { thread_id: Some("thread-alpha-1".into()), ..Default::default() },
         );
-        let made = off.call("create_chat", json!({ "prompt": "as before" })).await.unwrap();
+        let made = off.call("create_thread", json!({ "prompt": "as before" })).await.unwrap();
         assert!(made.get("taskId").is_none());
         assert!(!methods_written(&world).contains(&methods::REGISTER_DELEGATED_TASK.to_owned()));
         assert!(!off.has("task_status") && !off.has("cancel_task"));
         let schema = |tools: &Tools| {
-            tools.list().into_iter().find(|t| t.name == "create_chat").unwrap().input_schema["properties"].clone()
+            tools.list().into_iter().find(|t| t.name == "create_thread").unwrap().input_schema["properties"].clone()
         };
         assert!(schema(&off).get("mode").is_none() && schema(&off).get("wait").is_some());
         assert!(schema(&tools).get("mode").is_some() && schema(&tools).get("wait").is_none());
@@ -3788,19 +4197,19 @@ mod tests {
     #[tokio::test]
     async fn an_agent_works_with_its_own_children_unless_it_says_why_not() {
         let world = Arc::new(World {
-            beta_parent: Some("chat-alpha-1".into()),
-            extra_chats: vec![json!({
-                "id": "chat-other-9", "deviceId": "dev-remote", "title": "Other", "archived": false,
+            beta_parent: Some("thread-alpha-1".into()),
+            extra_threads: vec![json!({
+                "id": "thread-other-9", "deviceId": "dev-remote", "title": "Other", "archived": false,
                 "spaceId": "space-remote", "createdAt": "2026-09-01T00:00:00Z",
                 "config": { "harness": "codex", "model": null, "reasoning": null, "sandbox": "workspace-write" },
             })],
             ..Default::default()
         });
-        let parent = parent_tools(&world, "chat-alpha-1");
+        let parent = parent_tools(&world, "thread-alpha-1");
         for (tool, args) in [
-            ("send_message", json!({ "chat": "Other", "text": "hi" })),
-            ("interrupt_chat", json!({ "chat": "Other" })),
-            ("archive_chat", json!({ "chat": "Other" })),
+            ("send_message", json!({ "thread": "Other", "text": "hi" })),
+            ("interrupt_thread", json!({ "thread": "Other" })),
+            ("archive_thread", json!({ "thread": "Other" })),
         ] {
             let refused = parent.call(tool, args.clone()).await.unwrap_err();
             assert!(refused.contains("isn't your child"), "{tool}: {refused}");
@@ -3810,33 +4219,33 @@ mod tests {
         }
         assert!(
             !methods_written(&world).contains(&methods::REGISTER_DELEGATED_TASK.to_owned()),
-            "another chat's turn wakes nobody here"
+            "another thread's turn wakes nobody here"
         );
-        parent.call("get_chat", json!({ "chat": "Other" })).await.unwrap();
-        parent.call("send_message", json!({ "chat": "Beta", "text": "more" })).await.unwrap();
+        parent.call("get_thread", json!({ "thread": "Other" })).await.unwrap();
+        parent.call("send_message", json!({ "thread": "Beta", "text": "more" })).await.unwrap();
         let child = tools(
             world.clone(),
             Origin {
-                chat_id: Some("chat-beta-2".into()),
+                thread_id: Some("thread-beta-2".into()),
                 delegation: Delegation::Child,
                 ..Default::default()
             },
         );
-        let told = child.call("send_message", json!({ "chat": "Alpha", "text": "done: 3" })).await.unwrap_err();
+        let told = child.call("send_message", json!({ "thread": "Alpha", "text": "done: 3" })).await.unwrap_err();
         assert!(told.contains("final reply goes back"), "{told}");
         child
-            .call("send_message", json!({ "chat": "Alpha", "text": "stuck", "peer": true }))
+            .call("send_message", json!({ "thread": "Alpha", "text": "stuck", "peer": true }))
             .await
             .unwrap();
-        child.call("send_message", json!({ "chat": "Other", "text": "hi" })).await.unwrap_err();
+        child.call("send_message", json!({ "thread": "Other", "text": "hi" })).await.unwrap_err();
     }
 
     #[tokio::test]
     async fn a_wait_that_gives_up_goes_on_in_the_background() {
         let world = Arc::new(World::default());
-        let tools = parent_tools(&world, "chat-alpha-1");
+        let tools = parent_tools(&world, "thread-alpha-1");
         let made = tools
-            .call("create_chat", json!({ "prompt": "slow", "mode": "wait", "timeout_secs": 1 }))
+            .call("create_thread", json!({ "prompt": "slow", "mode": "wait", "timeout_secs": 1 }))
             .await
             .unwrap();
         assert_eq!(made["turn"]["outcome"], "timedOut");
@@ -3849,7 +4258,7 @@ mod tests {
     #[tokio::test]
     async fn tasks_are_listed_and_cancelled_by_id() {
         let world = Arc::new(World::default());
-        let tools = parent_tools(&world, "chat-alpha-1");
+        let tools = parent_tools(&world, "thread-alpha-1");
         let listed = tools.call("task_status", json!({})).await.unwrap();
         assert_eq!(listed["tasks"][0]["taskId"], "t1");
         assert_eq!(listed["tasks"][0]["unreachable"], true);
@@ -3860,13 +4269,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn wait_on_an_idle_chat_returns_immediately() {
+    async fn wait_on_an_idle_thread_returns_immediately() {
         let world = Arc::new(World::default());
         let tools = tools(world, Origin::default());
         let waited = tools
             .call(
                 "wait_for_turn",
-                json!({ "chat": "alpha", "timeout_secs": 5 }),
+                json!({ "thread": "alpha", "timeout_secs": 5 }),
             )
             .await
             .unwrap();
@@ -3882,7 +4291,7 @@ mod tests {
         let sent = tools
             .call(
                 "send_message",
-                json!({ "chat": "alpha", "text": "hi", "wait": true, "timeout_secs": 1 }),
+                json!({ "thread": "alpha", "text": "hi", "wait": true, "timeout_secs": 1 }),
             )
             .await
             .unwrap();
@@ -3891,10 +4300,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn batches_dispatch_all_chats_before_waiting_and_keep_partial_results() {
+    async fn batches_dispatch_all_threads_before_waiting_and_keep_partial_results() {
         for (name, requests) in [
             (
-                "create_chats",
+                "create_threads",
                 json!([
                     {"prompt": "first", "wait": true, "timeout_secs": 1},
                     {"harness": "not-a-harness"},
@@ -3904,9 +4313,9 @@ mod tests {
             (
                 "send_messages",
                 json!([
-                    {"chat": "alpha", "text": "first", "wait": true, "timeout_secs": 1},
-                    {"chat": "missing", "text": "invalid"},
-                    {"chat": "beta", "text": "second", "wait": true, "timeout_secs": 1},
+                    {"thread": "alpha", "text": "first", "wait": true, "timeout_secs": 1},
+                    {"thread": "missing", "text": "invalid"},
+                    {"thread": "beta", "text": "second", "wait": true, "timeout_secs": 1},
                 ]),
             ),
         ] {
@@ -3949,7 +4358,7 @@ mod tests {
     async fn invalid_batch_sizes_have_no_side_effects() {
         let world = Arc::new(World::default());
         let tools = tools(world.clone(), Origin::default());
-        for name in ["create_chats", "send_messages"] {
+        for name in ["create_threads", "send_messages"] {
             for requests in [vec![], vec![json!({"prompt": "hello"}); MAX_BATCH + 1]] {
                 assert!(
                     tools
@@ -3965,24 +4374,24 @@ mod tests {
     #[tokio::test]
     async fn wait_on_background_is_offered_only_where_the_runtime_wakes_its_agent() {
         let world = Arc::new(World::default());
-        let offered = |chat: Option<&str>, waits: bool| {
+        let offered = |thread: Option<&str>, waits: bool| {
             let tools = tools(
                 world.clone(),
                 Origin {
-                    chat_id: chat.map(str::to_owned),
+                    thread_id: thread.map(str::to_owned),
                     waits_on_background: waits,
                     ..Default::default()
                 },
             );
             (tools.has("wait_on_background"), tools.waits_on_background())
         };
-        assert_eq!(offered(Some("chat-alpha-1"), true), (true, true));
-        assert_eq!(offered(Some("chat-alpha-1"), false), (false, false));
+        assert_eq!(offered(Some("thread-alpha-1"), true), (true, true));
+        assert_eq!(offered(Some("thread-alpha-1"), false), (false, false));
         assert_eq!(offered(None, true), (false, false));
         let codex = tools(
             world.clone(),
             Origin {
-                chat_id: Some("chat-alpha-1".into()),
+                thread_id: Some("thread-alpha-1".into()),
                 ..Default::default()
             },
         );
@@ -3996,38 +4405,38 @@ mod tests {
         assert!(call["error"]["message"].as_str().unwrap().contains("unknown tool"), "{call}");
     }
 
-    fn origin(chat: &str) -> Origin {
+    fn origin(thread: &str) -> Origin {
         Origin {
-            chat_id: Some(chat.into()),
+            thread_id: Some(thread.into()),
             device_id: None,
             ..Default::default()
         }
     }
 
-    fn tools_from(world: &Arc<World>, chat: &str) -> Tools {
-        tools(world.clone(), origin(chat))
+    fn tools_from(world: &Arc<World>, thread: &str) -> Tools {
+        tools(world.clone(), origin(thread))
     }
 
     #[tokio::test]
-    async fn a_chat_creates_chats_with_no_more_access_than_its_own() {
+    async fn a_thread_creates_threads_with_no_more_access_than_its_own() {
         let supervised = json!({
-            "id": "chat-careful", "deviceId": "dev-local", "title": "Careful",
+            "id": "thread-careful", "deviceId": "dev-local", "title": "Careful",
             "archived": false, "spaceId": "space-1",
             "config": { "harness": "claude-code", "sandbox": "workspace-write", "access": "supervised" },
             "createdAt": "2026-09-01T00:00:00Z"
         });
         let world = Arc::new(World {
-            extra_chats: vec![supervised],
+            extra_threads: vec![supervised],
             ..Default::default()
         });
-        let tools = tools_from(&world, "chat-careful");
-        tools.call("create_chat", json!({})).await.unwrap();
+        let tools = tools_from(&world, "thread-careful");
+        tools.call("create_thread", json!({})).await.unwrap();
         tools
-            .call("create_chat", json!({"access": "supervised", "plan": true}))
+            .call("create_thread", json!({"access": "supervised", "plan": true}))
             .await
             .unwrap();
         let capped = tools
-            .call("create_chat", json!({"access": "full-access", "sandbox": "danger-full-access"}))
+            .call("create_thread", json!({"access": "full-access", "sandbox": "danger-full-access"}))
             .await
             .unwrap();
         assert!(capped["accessCapped"].as_str().unwrap().contains("no more"), "{capped}");
@@ -4043,8 +4452,8 @@ mod tests {
         assert_eq!(created[2]["config"]["access"], "supervised", "capped");
         assert_eq!(created[2]["config"]["sandbox"], "workspace-write", "capped");
         drop(writes);
-        tools_from(&world, "chat-alpha-1")
-            .call("create_chat", json!({}))
+        tools_from(&world, "thread-alpha-1")
+            .call("create_thread", json!({}))
             .await
             .unwrap();
         let writes = world.writes.lock().unwrap();
@@ -4057,28 +4466,28 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_chat_created_without_a_model_runs_its_creators() {
+    async fn a_thread_created_without_a_model_runs_its_creators() {
         let world = Arc::new(World::default());
-        let alpha = tools_from(&world, "chat-alpha-1");
-        let created = alpha.call("create_chat", json!({})).await.unwrap();
+        let alpha = tools_from(&world, "thread-alpha-1");
+        let created = alpha.call("create_thread", json!({})).await.unwrap();
         assert_eq!(created["model"], "opus", "inherited");
         let picked = alpha
-            .call("create_chat", json!({"model": "sonnet"}))
+            .call("create_thread", json!({"model": "sonnet"}))
             .await
             .unwrap();
         assert_eq!(picked["model"], "sonnet", "an explicit pick wins");
         let off_catalog = json!({
-            "id": "chat-custom", "deviceId": "dev-local", "title": "Custom",
+            "id": "thread-custom", "deviceId": "dev-local", "title": "Custom",
             "archived": false, "spaceId": "space-1",
             "config": { "harness": "claude-code", "model": "gateway/x", "sandbox": "workspace-write" },
             "createdAt": "2026-09-01T00:00:00Z"
         });
         let world = Arc::new(World {
-            extra_chats: vec![off_catalog],
+            extra_threads: vec![off_catalog],
             ..Default::default()
         });
-        let created = tools_from(&world, "chat-custom")
-            .call("create_chat", json!({}))
+        let created = tools_from(&world, "thread-custom")
+            .call("create_thread", json!({}))
             .await
             .unwrap();
         assert!(created["model"].is_null(), "{created}");
@@ -4089,50 +4498,50 @@ mod tests {
     #[tokio::test]
     async fn delegation_enforces_max_depth_and_vertical_sibling_rule() {
         let world = Arc::new(World {
-            beta_parent: Some("chat-alpha-1".into()),
+            beta_parent: Some("thread-alpha-1".into()),
             deep: true,
-            extra_chats: vec![json!({
-                "id": "chat-sibling-2", "deviceId": "dev-local", "title": "Sibling",
-                "parentChatId": "chat-alpha-1", "archived": false, "spaceId": "space-1",
+            extra_threads: vec![json!({
+                "id": "thread-sibling-2", "deviceId": "dev-local", "title": "Sibling",
+                "parentChatId": "thread-alpha-1", "archived": false, "spaceId": "space-1",
                 "createdAt": "2026-09-02T00:00:00Z"
             })],
             ..Default::default()
         });
         // depth 0 -> depth 1 allowed
-        let created = tools(world.clone(), origin("chat-alpha-1"))
-            .call("create_chat", json!({}))
+        let created = tools(world.clone(), origin("thread-alpha-1"))
+            .call("create_thread", json!({}))
             .await
             .unwrap();
-        assert_eq!(created["parentChatId"], "chat-alpha-1");
-        assert_eq!(created["rootChatId"], "chat-alpha-1");
+        assert_eq!(created["parentThreadId"], "thread-alpha-1");
+        assert_eq!(created["rootChatId"], "thread-alpha-1");
         assert_eq!(created["depth"], 1);
 
         // depth 1 -> depth 2 allowed
-        let nested = tools(world.clone(), origin("chat-beta-2"))
-            .call("create_chat", json!({}))
+        let nested = tools(world.clone(), origin("thread-beta-2"))
+            .call("create_thread", json!({}))
             .await
             .unwrap();
-        assert_eq!(nested["parentChatId"], "chat-beta-2");
-        assert_eq!(nested["rootChatId"], "chat-alpha-1");
+        assert_eq!(nested["parentThreadId"], "thread-beta-2");
+        assert_eq!(nested["rootChatId"], "thread-alpha-1");
         assert_eq!(nested["depth"], 2);
 
         // depth 2 -> depth 3 allowed
-        let nested3 = tools(world.clone(), origin("chat-gamma-3"))
-            .call("create_chat", json!({}))
+        let nested3 = tools(world.clone(), origin("thread-gamma-3"))
+            .call("create_thread", json!({}))
             .await
             .unwrap();
-        assert_eq!(nested3["parentChatId"], "chat-gamma-3");
-        assert_eq!(nested3["rootChatId"], "chat-alpha-1");
+        assert_eq!(nested3["parentThreadId"], "thread-gamma-3");
+        assert_eq!(nested3["rootChatId"], "thread-alpha-1");
         assert_eq!(nested3["depth"], 3);
 
         // depth 3 -> depth 4 refused (default max_depth = 3)
         for (from, args) in [
-            ("chat-delta-4", json!({})),
-            ("chat-delta-4", json!({"kind":"chat"})),
-            ("chat-delta-4", json!({"parent":"Alpha"})),
+            ("thread-delta-4", json!({})),
+            ("thread-delta-4", json!({"kind":"standalone"})),
+            ("thread-delta-4", json!({"parent":"Alpha"})),
         ] {
             let refused = tools(world.clone(), origin(from))
-                .call("create_chat", args)
+                .call("create_thread", args)
                 .await
                 .unwrap_err();
             assert!(
@@ -4143,14 +4552,14 @@ mod tests {
 
         let root = tools(world.clone(), Origin::default());
         assert!(
-            root.call("create_chat", json!({"parent":"Delta"}))
+            root.call("create_thread", json!({"parent":"Delta"}))
                 .await
                 .unwrap_err()
                 .contains("exceeds max_depth")
         );
         let batch = root
             .call(
-                "create_chats",
+                "create_threads",
                 json!({"requests":[{"parent":"Delta"}, {"parent":"Beta"}]}),
             )
             .await
@@ -4158,19 +4567,27 @@ mod tests {
         let results = batch["results"].as_array().unwrap();
         assert_eq!(results[0]["isError"], true);
         assert_ne!(results[1]["isError"], true);
+        assert!(
+            world
+                .writes
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|(_, w)| w["parentChatId"] != "thread-delta-4")
+        );
 
         // Capy vertical-tree communication: sibling messaging blocked without peer: true
         let sib_sender = tools(
             world.clone(),
             Origin {
-                chat_id: Some("chat-beta-2".into()),
+                thread_id: Some("thread-beta-2".into()),
                 device_id: Some("dev-local".into()),
                 delegation: Delegation::Child,
                 ..Default::default()
             },
         );
         let sib_err = sib_sender
-            .call("send_message", json!({ "chat": "Sibling", "text": "hey" }))
+            .call("send_message", json!({ "thread": "Sibling", "text": "hey" }))
             .await
             .unwrap_err();
         assert!(sib_err.contains("Sibling messaging is disabled"), "{sib_err}");
@@ -4178,7 +4595,7 @@ mod tests {
         sib_sender
             .call(
                 "send_message",
-                json!({ "chat": "Sibling", "text": "urgent handoff", "peer": true, "no_reply": true, "urgent": true, "delivery": "inject" }),
+                json!({ "thread": "Sibling", "text": "urgent handoff", "peer": true, "no_reply": true, "urgent": true, "delivery": "inject" }),
             )
             .await
             .unwrap();
@@ -4187,9 +4604,9 @@ mod tests {
     #[tokio::test]
     async fn a_cloud_child_runs_on_its_own_machine_with_clouds_agents() {
         let world = Arc::new(World::default());
-        let alpha = tools(world.clone(), origin("chat-alpha-1"));
+        let alpha = tools(world.clone(), origin("thread-alpha-1"));
         let created = alpha
-            .call("create_chat", json!({"cloud": true}))
+            .call("create_thread", json!({"cloud": true}))
             .await
             .unwrap();
         assert_eq!(created["deviceId"], "cloud-child");
@@ -4206,9 +4623,9 @@ mod tests {
             .map(|(_, w)| w.clone())
             .unwrap();
         assert_eq!(sent["cloud"], true);
-        assert_eq!(sent["parentChatId"], "chat-alpha-1");
+        assert_eq!(sent["parentChatId"], "thread-alpha-1");
         let refused = alpha
-            .call("create_chat", json!({"cloud": true, "harness": "acp.gemini"}))
+            .call("create_thread", json!({"cloud": true, "harness": "acp.gemini"}))
             .await
             .unwrap_err();
         assert!(refused.contains("built-in agents only"), "{refused}");
@@ -4239,7 +4656,7 @@ mod tests {
         assert_eq!(listed["harnesses"][0]["connected"], false);
         assert_eq!(listed["harnesses"][0]["available"], true);
         let created = tools_out
-            .call("create_chat", json!({"harness": "claude-code"}))
+            .call("create_thread", json!({"harness": "claude-code"}))
             .await
             .unwrap();
         assert!(
@@ -4258,14 +4675,14 @@ mod tests {
         let listed = tools_in.call("list_harnesses", json!({})).await.unwrap();
         assert_eq!(listed["harnesses"][0]["signedIn"], true);
         assert_eq!(listed["harnesses"][0]["connected"], true);
-        let created = tools_in.call("create_chat", json!({})).await.unwrap();
+        let created = tools_in.call("create_thread", json!({})).await.unwrap();
         assert!(created.get("warning").is_none());
     }
 
     #[tokio::test]
     async fn remote_login_state_and_nested_kinds_use_the_selected_host() {
         let world = Arc::new(World {
-            beta_parent: Some("chat-alpha-1".into()),
+            beta_parent: Some("thread-alpha-1".into()),
             deep: true,
             accounts: Some(json!({"accounts": [], "warnings": []})),
             remote_accounts: Some(json!({"accounts": [{
@@ -4274,7 +4691,7 @@ mod tests {
             }], "warnings": []})),
             ..Default::default()
         });
-        let top = tools(world.clone(), origin("chat-alpha-1"));
+        let top = tools(world.clone(), origin("thread-alpha-1"));
         let listed = top
             .call("list_harnesses", json!({"device":"Worker"}))
             .await
@@ -4283,21 +4700,21 @@ mod tests {
         assert_eq!(listed["harnesses"][0]["connected"], true);
         assert_eq!(listed["harnesses"][1]["connected"], false);
         let created = top
-            .call("create_chat", json!({"kind":"side", "device":"Worker"}))
+            .call("create_thread", json!({"kind":"side", "device":"Worker"}))
             .await
             .unwrap();
         assert_eq!(created["kind"], "side");
-        assert_eq!(created["parentChatId"], "chat-alpha-1");
+        assert_eq!(created["parentThreadId"], "thread-alpha-1");
         assert_eq!(created["deviceId"], "dev-remote");
         assert_eq!(created["harness"], "codex");
         assert!(created.get("warning").is_none(), "{created}");
-        // chat-beta-2 (depth 1) may spawn children on remote host within max_depth 3.
-        let beta_batch = tools(world.clone(), origin("chat-beta-2"))
+        // thread-beta-2 (depth 1) may spawn children on remote host within max_depth 3.
+        let beta_batch = tools(world.clone(), origin("thread-beta-2"))
             .call(
-                "create_chats",
+                "create_threads",
                 json!({"requests":[
                     {"kind":"side", "device":"Worker"},
-                    {"kind":"chat", "device":"Worker"},
+                    {"kind":"standalone", "device":"Worker"},
                     {"parent":"Alpha", "device":"Worker"}
                 ]}),
             )
@@ -4306,13 +4723,13 @@ mod tests {
         for result in beta_batch["results"].as_array().unwrap() {
             assert_eq!(result["isError"], false, "{result}");
         }
-        // chat-delta-4 (depth 3) is at max_depth and refused.
-        let delta_batch = tools(world.clone(), origin("chat-delta-4"))
+        // thread-delta-4 (depth 3) is at max_depth and refused.
+        let delta_batch = tools(world.clone(), origin("thread-delta-4"))
             .call(
-                "create_chats",
+                "create_threads",
                 json!({"requests":[
                     {"kind":"side", "device":"Worker"},
-                    {"kind":"chat", "device":"Worker"},
+                    {"kind":"standalone", "device":"Worker"},
                     {"parent":"Alpha", "device":"Worker"}
                 ]}),
             )
@@ -4350,34 +4767,34 @@ mod tests {
             json!({"kind":"side"}),
             json!({"kind":"subagent"}),
             json!({"kind":"unknown"}),
-            json!({"kind":"chat", "parent":"Alpha", "title":"must not write"}),
+            json!({"kind":"standalone", "parent":"Alpha", "title":"must not write"}),
         ] {
-            assert!(root.call("create_chat", args).await.is_err());
+            assert!(root.call("create_thread", args).await.is_err());
         }
         assert!(world.writes.lock().unwrap().is_empty());
-        let from_chat = tools(
+        let from_thread = tools(
             world.clone(),
             Origin {
-                chat_id: Some("chat-alpha-1".into()),
+                thread_id: Some("thread-alpha-1".into()),
                 device_id: None,
                 ..Default::default()
             },
         );
         for (args, kind, parent) in [
-            (json!({"kind":"chat"}), "chat", Value::Null),
-            (json!({"kind":"chat", "parent":"  "}), "chat", Value::Null),
-            (json!({"kind":"side"}), "side", json!("chat-alpha-1")),
-            (json!({"kind":"subagent"}), "subagent", json!("chat-alpha-1")),
-            (json!({}), "subagent", json!("chat-alpha-1")),
-            (json!({"parent":"Beta"}), "subagent", json!("chat-beta-2")),
-            (json!({"kind":"side", "parent":"Beta"}), "side", json!("chat-beta-2")),
+            (json!({"kind":"standalone"}), "standalone", Value::Null),
+            (json!({"kind":"standalone", "parent":"  "}), "standalone", Value::Null),
+            (json!({"kind":"side"}), "side", json!("thread-alpha-1")),
+            (json!({"kind":"subagent"}), "subagent", json!("thread-alpha-1")),
+            (json!({}), "subagent", json!("thread-alpha-1")),
+            (json!({"parent":"Beta"}), "subagent", json!("thread-beta-2")),
+            (json!({"kind":"side", "parent":"Beta"}), "side", json!("thread-beta-2")),
         ] {
-            let created = from_chat.call("create_chat", args).await.unwrap();
+            let created = from_thread.call("create_thread", args).await.unwrap();
             assert_eq!(created["kind"], kind);
-            assert_eq!(created["parentChatId"], parent);
+            assert_eq!(created["parentThreadId"], parent);
             let writes = world.writes.lock().unwrap();
             let row = &writes.last().unwrap().1;
-            if kind == "chat" {
+            if kind == "standalone" {
                 assert!(row.get("parentChatId").is_none());
                 assert!(row.get("childKind").is_none());
             } else {
@@ -4386,17 +4803,17 @@ mod tests {
             }
         }
         assert_eq!(
-            root.call("create_chat", json!({})).await.unwrap()["kind"],
-            "chat"
+            root.call("create_thread", json!({})).await.unwrap()["kind"],
+            "standalone"
         );
         assert_eq!(
-            root.call("create_chat", json!({"kind":"side", "parent":"Alpha"}))
+            root.call("create_thread", json!({"kind":"side", "parent":"Alpha"}))
                 .await
                 .unwrap()["kind"],
             "side"
         );
         assert_eq!(
-            root.call("create_chat", json!({"parent":"Alpha"})).await.unwrap()["kind"],
+            root.call("create_thread", json!({"parent":"Alpha"})).await.unwrap()["kind"],
             "subagent"
         );
     }
@@ -4412,11 +4829,11 @@ mod tests {
             json!({"project":"missing", "device":"Worker"}),
             json!({"device":"missing"}),
         ] {
-            let error = tools.call("create_chat", args).await.unwrap_err();
+            let error = tools.call("create_thread", args).await.unwrap_err();
             assert!(world.writes.lock().unwrap().is_empty(), "{error}");
         }
         let error = tools
-            .call("create_chat", json!({"project":"/repo/comet"}))
+            .call("create_thread", json!({"project":"/repo/comet"}))
             .await
             .unwrap_err();
         for candidate in ["space-1", "space-remote", "dev-local", "dev-remote"] {
@@ -4424,7 +4841,7 @@ mod tests {
         }
         for project in ["comet", "/repo/comet", "space-remote"] {
             let created = tools
-                .call("create_chat", json!({"project":project,"device":"Worker"}))
+                .call("create_thread", json!({"project":project,"device":"Worker"}))
                 .await
                 .unwrap();
             assert_eq!(created["deviceId"], "dev-remote");
@@ -4432,17 +4849,17 @@ mod tests {
             assert_eq!(created["harness"], "codex");
         }
         let created = tools
-            .call("create_chat", json!({"project":"unique"}))
+            .call("create_thread", json!({"project":"unique"}))
             .await
             .unwrap();
         assert_eq!(created["deviceId"], "dev-remote");
         let created = tools
-            .call("create_chat", json!({"device":"dev-remote"}))
+            .call("create_thread", json!({"device":"dev-remote"}))
             .await
             .unwrap();
         assert!(created["project"].is_null());
         assert_eq!(created["deviceId"], "dev-remote");
-        let created = tools.call("create_chat", json!({})).await.unwrap();
+        let created = tools.call("create_thread", json!({})).await.unwrap();
         assert_eq!(created["deviceId"], "dev-local");
     }
 
@@ -4501,12 +4918,12 @@ mod tests {
             json!({"device":"Laptop", "harness":"mock"}),
             json!({"device":"Worker", "harness":"codex", "model":"opus"}),
         ] {
-            assert!(tools.call("create_chat", args).await.is_err());
+            assert!(tools.call("create_thread", args).await.is_err());
             assert!(world.writes.lock().unwrap().is_empty());
         }
         let created = tools
             .call(
-                "create_chat",
+                "create_thread",
                 json!({"device":"Worker", "harness":"codex", "model":"remote-model"}),
             )
             .await
@@ -4521,7 +4938,7 @@ mod tests {
             let tools = self::tools(broken.clone(), Origin::default());
             let error = tools
                 .call(
-                    "create_chat",
+                    "create_thread",
                     json!({"device":"Worker", "model":"remote-model"}),
                 )
                 .await
@@ -4542,7 +4959,7 @@ mod tests {
         });
         let tools = tools(world.clone(), Origin::default());
         tools
-            .call("send_message", json!({"chat":"Beta", "text":"go"}))
+            .call("send_message", json!({"thread": "Beta", "text":"go"}))
             .await
             .unwrap();
         assert_eq!(
@@ -4561,17 +4978,17 @@ mod tests {
         let tools = tools(
             world.clone(),
             Origin {
-                chat_id: Some("chat-alpha-1".into()),
+                thread_id: Some("thread-alpha-1".into()),
                 device_id: None,
                 ..Default::default()
             },
         );
         let result = tools
             .call(
-                "create_chats",
+                "create_threads",
                 json!({"requests":[
-                    {"kind":"chat", "device":"Worker", "project":"comet"},
-                    {"kind":"chat", "parent":"Alpha"},
+                    {"kind":"standalone", "device":"Worker", "project":"comet"},
+                    {"kind":"standalone", "parent":"Alpha"},
                     {"kind":"side", "project":"space-1"},
                     {"kind":"bogus"}
                 ]}),
@@ -4579,11 +4996,11 @@ mod tests {
             .await
             .unwrap();
         let results = &result["results"];
-        assert_eq!(results[0]["result"]["kind"], "chat");
+        assert_eq!(results[0]["result"]["kind"], "standalone");
         assert_eq!(results[0]["result"]["deviceId"], "dev-remote");
         assert_eq!(results[1]["isError"], true);
         assert_eq!(results[2]["result"]["kind"], "side");
-        assert_eq!(results[2]["result"]["parentChatId"], "chat-alpha-1");
+        assert_eq!(results[2]["result"]["parentThreadId"], "thread-alpha-1");
         assert_eq!(results[3]["isError"], true);
         for i in 0..4 {
             assert_eq!(results[i]["index"], i);
@@ -4605,17 +5022,17 @@ mod tests {
     impl RpcService for DelayedTurn {
         async fn handle(&self, method: &str, params: Value) -> Result<RpcReply, RpcError> {
             match method {
-                methods::WATCH_CHATS => {
+                methods::WATCH_THREADS => {
                     let reply = self.world.handle(method, params).await?;
                     let RpcReply::Stream(mut rows) = reply else {
                         unreachable!()
                     };
                     let mut rows = rows.next().await.unwrap();
-                    if let Some((_, _, chat)) = self.sent.lock().unwrap().as_ref()
-                        && chat != "chat-beta-2"
+                    if let Some((_, _, thread)) = self.sent.lock().unwrap().as_ref()
+                        && thread != "thread-beta-2"
                     {
                         rows.as_array_mut().unwrap().push(json!({
-                            "id": chat, "deviceId":"dev-remote", "archived":false,
+                            "id": thread, "deviceId":"dev-remote", "archived":false,
                             "createdAt":chrono::Utc::now(), "config":{"harness":"codex", "sandbox":"workspace-write"}
                         }));
                     }
@@ -4635,14 +5052,14 @@ mod tests {
                 }
                 methods::WATCH_SESSIONS => {
                     let sent = self.sent.lock().unwrap().clone();
-                    let Some((_, _, chat)) = sent else {
+                    let Some((_, _, thread)) = sent else {
                         return Ok(stream(json!([])));
                     };
                     Ok(RpcReply::Stream(
                         futures::stream::once(async { json!([]) })
                             .chain(futures::stream::once(async move {
                                 tokio::time::sleep(Duration::from_millis(50)).await;
-                                json!([{"chatId":chat, "deviceId":"dev-remote", "status":"idle",
+                                json!([{"chatId":thread, "deviceId":"dev-remote", "status":"idle",
                                 "updatedAt":chrono::Utc::now(), "lastCompletedTurn":"new-turn"}])
                             }))
                             .boxed(),
@@ -4651,7 +5068,7 @@ mod tests {
                 methods::WATCH_DOC_MESSAGES => {
                     let sent = self.sent.lock().unwrap().clone();
                     let mut messages = json!([]);
-                    if params["chatId"] == "chat-beta-2" {
+                    if params["chatId"] == "thread-beta-2" {
                         let created_at = sent.as_ref().map_or_else(now_millis, |(t, _, _)| *t);
                         messages.as_array_mut().unwrap().push(json!({
                             "id":"previous-reply", "role":"assistant", "createdAt":created_at,
@@ -4692,7 +5109,7 @@ mod tests {
         });
         let tools = tools(world.clone(), Origin::default());
         let result = tools
-            .call("send_message", json!({"chat":"Beta", "text":"go"}))
+            .call("send_message", json!({"thread": "Beta", "text":"go"}))
             .await
             .unwrap();
         assert_eq!(result["sent"]["delivery"], "run");
@@ -4703,11 +5120,11 @@ mod tests {
             assert!(params.get("targetDeviceId").is_none(), "a local doc write, which wakes the host");
         }
         let read = tools
-            .call("read_chat", json!({"chat":"Beta"}))
+            .call("read_thread", json!({"thread": "Beta"}))
             .await
             .unwrap();
         assert!(read["total"].as_u64().unwrap() > 0);
-        let info = tools.call("get_chat", json!({"chat":"Beta"})).await.unwrap();
+        let info = tools.call("get_thread", json!({"thread": "Beta"})).await.unwrap();
         assert!(info["messageCount"].as_u64().unwrap() > 0);
     }
 
@@ -4732,13 +5149,13 @@ mod tests {
             )));
             let (name, args) = if create {
                 (
-                    "create_chat",
-                    json!({"kind":"chat", "device":"Worker", "prompt":"go", "wait":true, "timeout_secs":2}),
+                    "create_thread",
+                    json!({"kind":"standalone", "device":"Worker", "prompt":"go", "wait":true, "timeout_secs":2}),
                 )
             } else {
                 (
                     "send_message",
-                    json!({"chat":"Beta", "text":"go", "wait":true, "timeout_secs":2}),
+                    json!({"thread": "Beta", "text":"go", "wait":true, "timeout_secs":2}),
                 )
             };
             let result = tools.call(name, args).await.unwrap();
@@ -4774,8 +5191,8 @@ mod tests {
             let sent = if create {
                 tools
                     .call(
-                        "create_chat",
-                        json!({"kind":"chat", "device":"Worker", "prompt":"go", "wait":false}),
+                        "create_thread",
+                        json!({"kind":"standalone", "device":"Worker", "prompt":"go", "wait":false}),
                     )
                     .await
                     .unwrap()
@@ -4783,7 +5200,7 @@ mod tests {
                 tools
                     .call(
                         "send_message",
-                        json!({"chat":"Beta", "text":"go", "wait":false}),
+                        json!({"thread": "Beta", "text":"go", "wait":false}),
                     )
                     .await
                     .unwrap()
@@ -4791,7 +5208,7 @@ mod tests {
             let result = tools
                 .call(
                     "wait_for_turn",
-                    json!({"chat":sent["chatId"], "timeout_secs":2}),
+                    json!({"chat":sent["threadId"], "timeout_secs":2}),
                 )
                 .await
                 .unwrap();
@@ -4820,7 +5237,7 @@ mod tests {
             Origin::default(),
         )));
         let sent = tools
-            .call("send_message", json!({"chat":"Beta", "text":"go"}))
+            .call("send_message", json!({"thread": "Beta", "text":"go"}))
             .await
             .expect("delivery reads nothing");
         assert_eq!(sent["sent"]["delivery"], "run");
@@ -4829,7 +5246,7 @@ mod tests {
         let waited = tools
             .call(
                 "send_message",
-                json!({"chat":"Beta", "text":"go", "wait":true, "timeout_secs":1}),
+                json!({"thread": "Beta", "text":"go", "wait":true, "timeout_secs":1}),
             )
             .await
             .expect("a wait that can't follow the turn doesn't undo the send");
@@ -4842,12 +5259,12 @@ mod tests {
         );
         assert_eq!(waited["turn"]["replies"], json!([]));
 
-        let chat = tools
-            .call("get_chat", json!({"chat":"Beta"}))
+        let thread = tools
+            .call("get_thread", json!({"thread": "Beta"}))
             .await
             .unwrap();
-        assert!(chat["transcriptError"].is_string(), "{chat}");
-        assert_eq!(chat["id"], "chat-beta-2");
+        assert!(thread["transcriptError"].is_string(), "{thread}");
+        assert_eq!(thread["id"], "thread-beta-2");
     }
 
     #[tokio::test]
@@ -4855,7 +5272,7 @@ mod tests {
         let world = Arc::new(World::default());
         let tools = tools(world, Origin::default());
         let read = tools
-            .call("read_chat", json!({"chat":"Beta", "limit":1}))
+            .call("read_thread", json!({"thread": "Beta", "limit":1}))
             .await
             .unwrap();
         assert_eq!(read["total"], 2);
@@ -4885,13 +5302,13 @@ mod tests {
             )));
             let (name, args) = if create {
                 (
-                    "create_chat",
-                    json!({"kind":"chat", "device":"Worker", "prompt":"go", "wait":true, "timeout_secs":2}),
+                    "create_thread",
+                    json!({"kind":"standalone", "device":"Worker", "prompt":"go", "wait":true, "timeout_secs":2}),
                 )
             } else {
                 (
                     "send_message",
-                    json!({"chat":"Beta", "text":"go", "wait":true, "timeout_secs":2}),
+                    json!({"thread": "Beta", "text":"go", "wait":true, "timeout_secs":2}),
                 )
             };
             let result = tools.call(name, args).await.unwrap();
@@ -4922,7 +5339,7 @@ mod tests {
         let result = tools
             .call(
                 "send_message",
-                json!({"chat":"Beta", "text":"go", "wait":true, "timeout_secs":1}),
+                json!({"thread": "Beta", "text":"go", "wait":true, "timeout_secs":1}),
             )
             .await
             .unwrap();
@@ -4954,7 +5371,7 @@ mod tests {
                     .call(
                         "send_message",
                         json!({
-                            "chat":"Beta", "text":"go", "wait":wait, "timeout_secs":2
+                            "thread": "Beta", "text":"go", "wait":wait, "timeout_secs":2
                         }),
                     )
                     .await
@@ -4966,7 +5383,7 @@ mod tests {
                         .call(
                             "wait_for_turn",
                             json!({
-                                "chat":sent["chatId"], "timeout_secs":2
+                                "chat":sent["threadId"], "timeout_secs":2
                             }),
                         )
                         .await
@@ -4989,10 +5406,10 @@ mod tests {
     #[tokio::test]
     async fn initialize_and_list_over_jsonrpc() {
         let world = Arc::new(World::default());
-        let rule = "with `create_chats` (or `create_chat`).";
-        for side_chats_only in [true, false] {
+        let rule = "with `create_threads` (or `create_thread`).";
+        for side_threads_only in [true, false] {
             let origin = Origin {
-                side_chats_only,
+                side_threads_only,
                 ..Default::default()
             };
             let init = crate::jsonrpc::handle_request(
@@ -5003,7 +5420,7 @@ mod tests {
             )
             .await;
             let instructions = init["result"]["instructions"].as_str().unwrap();
-            assert_eq!(instructions.ends_with(rule), side_chats_only);
+            assert_eq!(instructions.ends_with(rule), side_threads_only);
         }
         let tools = tools(world, Origin::default());
         let init = crate::jsonrpc::handle_request(
@@ -5309,16 +5726,16 @@ mod tests {
 
         // 1. Graceful fallbacks on older engine without SEARCH_THREADS / DISCOVER_SPACES / READ_THREAD_VIEW.
         let fallback_world = Arc::new(World {
-            beta_parent: Some("chat-alpha-1".into()),
-            extra_chats: vec![json!({
-                "id": "chat-draft-9", "deviceId": "dev-local", "title": "Draft Task",
-                "parentChatId": "chat-alpha-1", "archived": false, "spaceId": "space-1",
+            beta_parent: Some("thread-alpha-1".into()),
+            extra_threads: vec![json!({
+                "id": "thread-draft-9", "deviceId": "dev-local", "title": "Draft Task",
+                "parentChatId": "thread-alpha-1", "archived": false, "spaceId": "space-1",
                 "draft": true, "labels": ["wave-3"], "cwd": "/repo/comet-wt",
                 "createdAt": "2026-09-05T00:00:00Z"
             })],
             ..Default::default()
         });
-        let fb = tools(fallback_world.clone(), origin("chat-alpha-1"));
+        let fb = tools(fallback_world.clone(), origin("thread-alpha-1"));
 
         let spaces = fb
             .call("discover_spaces", json!({ "query": "comet", "include_worktrees": true }))
@@ -5334,32 +5751,32 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(found["total"], 1, "{found}");
-        assert_eq!(found["hits"][0]["chatId"], "chat-draft-9");
+        assert_eq!(found["hits"][0]["chatId"], "thread-draft-9");
 
-        // read_chat compact / slice / search / extract fallback modes.
+        // read_thread compact / slice / search / extract fallback modes.
         let compact = fb
-            .call("read_chat", json!({ "chat": "alpha", "mode": "compact", "max_chars_per_message": 5 }))
+            .call("read_thread", json!({ "thread": "alpha", "mode": "compact", "max_chars_per_message": 5 }))
             .await
             .unwrap();
         assert_eq!(compact["mode"], "compact");
         assert!(compact["messages"][1]["text"].as_str().unwrap().starts_with("hello"));
 
         let searched = fb
-            .call("read_chat", json!({ "chat": "alpha", "mode": "search", "pattern": "back" }))
+            .call("read_thread", json!({ "thread": "alpha", "mode": "search", "pattern": "back" }))
             .await
             .unwrap();
         assert_eq!(searched["returned"], 1);
         assert_eq!(searched["messages"][0]["id"], "a1");
 
         let extracted = fb
-            .call("read_chat", json!({ "chat": "alpha", "mode": "extract", "question": "hello back" }))
+            .call("read_thread", json!({ "thread": "alpha", "mode": "extract", "question": "hello back" }))
             .await
             .unwrap();
         assert_eq!(extracted["mode"], "extract");
         assert!(extracted["returned"].as_u64().unwrap() >= 1);
 
         let sliced = fb
-            .call("read_chat", json!({ "chat": "alpha", "mode": "slice", "start": 0, "limit": 1, "role_glob": "user*" }))
+            .call("read_thread", json!({ "thread": "alpha", "mode": "slice", "start": 0, "limit": 1, "role_glob": "user*" }))
             .await
             .unwrap();
         assert_eq!(sliced["returned"], 1);
@@ -5367,23 +5784,23 @@ mod tests {
 
         // 2. Self-correcting schema validation error.
         let bad = fb
-            .call("create_chat", json!({ "isolaton": "worktree" }))
+            .call("create_thread", json!({ "isolaton": "worktree" }))
             .await
             .unwrap_err();
         assert!(bad.contains("did you mean 'isolation'"), "{bad}");
         assert!(bad.contains("Minimal valid example:"), "{bad}");
 
-        // 3. New create_chat params: isolation, stacked_on, draft (does not start), labels.
+        // 3. New create_thread params: isolation, stacked_on, draft (does not start), labels.
         //    Removed no-op fork_context must be rejected by schema validation.
         let fork_err = fb
-            .call("create_chat", json!({ "fork_context": true }))
+            .call("create_thread", json!({ "fork_context": true }))
             .await
             .unwrap_err();
         assert!(fork_err.contains("unknown_field"), "{fork_err}");
 
         let draft = fb
             .call(
-                "create_chat",
+                "create_thread",
                 json!({
                     "isolation": "worktree",
                     "stacked_on": "feat/base",
@@ -5419,11 +5836,11 @@ mod tests {
         // 5. Disk-spill truncation when blobs_dir is configured.
         let spill_dir = tempfile::tempdir().unwrap();
         let big_world = Arc::new(World {
-            extra_chats: (0..40)
+            extra_threads: (0..40)
                 .map(|i| {
                     json!({
-                        "id": format!("chat-big-{i}"), "deviceId": "dev-local",
-                        "title": format!("Long Chat Title {i} {}", "x".repeat(80)),
+                        "id": format!("thread-big-{i}"), "deviceId": "dev-local",
+                        "title": format!("Long Thread Title {i} {}", "x".repeat(80)),
                         "archived": false, "spaceId": "space-1",
                         "createdAt": "2026-09-01T00:00:00Z"
                     })
@@ -5436,7 +5853,7 @@ mod tests {
             Origin::default(),
         )))
         .with_blobs_dir(spill_dir.path().to_path_buf());
-        let spilled = spilling.call("list_chats", json!({ "limit": 50 })).await.unwrap();
+        let spilled = spilling.call("list_threads", json!({ "limit": 50 })).await.unwrap();
         assert_eq!(spilled["truncated"], true, "{spilled}");
         let spill_path = spilled["spillPath"].as_str().unwrap();
         assert!(std::path::Path::new(spill_path).exists());
@@ -5461,19 +5878,19 @@ mod tests {
 
         // 7. All meta-harness RPC-backed tools + pacific_exec + dynamic TREE_POLICY_GET.
         let meta_world = Arc::new(MetaWorld {
-            base: World { beta_parent: Some("chat-alpha-1".into()), deep: true, ..Default::default() },
+            base: World { beta_parent: Some("thread-alpha-1".into()), deep: true, ..Default::default() },
             recorded: Mutex::new(Vec::new()),
             allow_siblings: true,
             max_depth: 2,
         });
         let mt = Tools::new(Arc::new(Pacific::with_client(
             memory_client(meta_world.clone()),
-            origin("chat-alpha-1"),
+            origin("thread-alpha-1"),
         )));
 
         // Custom max_depth=2 enforced via TREE_POLICY_GET.
-        assert!(tools_from_arc(meta_world.clone(), "chat-gamma-3")
-            .call("create_chat", json!({}))
+        assert!(tools_from_arc(meta_world.clone(), "thread-gamma-3")
+            .call("create_thread", json!({}))
             .await
             .unwrap_err()
             .contains("depth limit reached (2 / max_depth 2)"));
@@ -5524,7 +5941,7 @@ mod tests {
 
             let mem_upsert = find(methods::MEMORY_UPSERT).unwrap();
             assert_eq!(mem_upsert["scope"], "thread");
-            assert_eq!(mem_upsert["scopeId"], "chat-alpha-1");
+            assert_eq!(mem_upsert["scopeId"], "thread-alpha-1");
 
             let export = find(methods::ARTIFACT_EXPORT).unwrap();
             assert_eq!(export["destination"], "/tmp/a.md");
@@ -5532,7 +5949,7 @@ mod tests {
             assert!(export.get("destRelPath").is_none());
 
             let goal = find(methods::COORDINATOR_GOAL).unwrap();
-            assert_eq!(goal["chatId"], "chat-alpha-1");
+            assert_eq!(goal["chatId"], "thread-alpha-1");
             assert!(goal.get("coordinatorChatId").is_none());
         }
 
@@ -5557,7 +5974,7 @@ mod tests {
         });
         let disc_tools = Tools::new(Arc::new(Pacific::with_client(
             memory_client(disc_world.clone()),
-            origin("chat-alpha-1"),
+            origin("thread-alpha-1"),
         )));
         disc_tools.call("discover_spaces", json!({})).await.unwrap();
         {
@@ -5567,23 +5984,23 @@ mod tests {
             assert!(rec[0].1.get("includeWorktrees").is_none(), "{:?}", rec[0].1);
         }
 
-        // 8. Wrap MetaWorld in pacific_rpc::agent_service to verify ALL calling-chat tools pass AgentGuard.
+        // 8. Wrap MetaWorld in pacific_rpc::agent_service to verify ALL calling-thread tools pass AgentGuard.
         let guarded_world = Arc::new(MetaWorld {
-            base: World { beta_parent: Some("chat-alpha-1".into()), deep: true, ..Default::default() },
+            base: World { beta_parent: Some("thread-alpha-1".into()), deep: true, ..Default::default() },
             recorded: Mutex::new(Vec::new()),
             allow_siblings: true,
             max_depth: 3,
         });
-        let guarded_svc = pacific_rpc::agent_service(guarded_world.clone(), "chat-alpha-1".to_owned());
+        let guarded_svc = pacific_rpc::agent_service(guarded_world.clone(), "thread-alpha-1".to_owned());
         let guarded_tools = Tools::new(Arc::new(Pacific::with_client(
             memory_client(guarded_svc),
-            origin("chat-alpha-1"),
+            origin("thread-alpha-1"),
         )));
 
         for (tool, args) in [
             ("pacific_exec", json!({ "code": "return 42;", "run_id": "r1" })),
             ("start_draft_threads", json!({ "chat_ids": ["c1"] })),
-            ("stop_tree", json!({ "chat": "chat-beta-2", "reason": "done" })),
+            ("stop_tree", json!({ "chat": "thread-beta-2", "reason": "done" })),
             ("progress_note", json!({ "message": "50%" })),
             ("inbox_read", json!({ "limit": 10 })),
             ("inbox_count", json!({})),
@@ -5615,35 +6032,35 @@ mod tests {
             let find = |m: &str| rec.iter().find(|(name, _)| name == m).map(|(_, p)| p);
 
             let stop = find(methods::STOP_TREE_CASCADE).unwrap();
-            assert_eq!(stop["chatId"], "chat-alpha-1");
-            assert_eq!(stop["targetChatId"], "chat-beta-2");
+            assert_eq!(stop["chatId"], "thread-alpha-1");
+            assert_eq!(stop["targetChatId"], "thread-beta-2");
 
             let verify = find(methods::VERIFY_THREAD).unwrap();
-            assert_eq!(verify["chatId"], "chat-alpha-1");
-            assert_eq!(verify["targetChatId"], "chat-beta-2");
+            assert_eq!(verify["chatId"], "thread-alpha-1");
+            assert_eq!(verify["targetChatId"], "thread-beta-2");
 
             let refine = find(methods::REFINE_RECORD).unwrap();
-            assert_eq!(refine["chatId"], "chat-alpha-1");
+            assert_eq!(refine["chatId"], "thread-alpha-1");
             assert_eq!(refine["changes"], json!(["adjusted prompt"]));
             assert!(refine.get("ops").is_none());
 
             let wake = find(methods::EVENT_WAKE_POLICY).unwrap();
-            assert_eq!(wake["chatId"], "chat-alpha-1");
-            assert_eq!(wake["threadId"], "chat-beta-2");
+            assert_eq!(wake["chatId"], "thread-alpha-1");
+            assert_eq!(wake["threadId"], "thread-beta-2");
 
             let goal = find(methods::COORDINATOR_GOAL).unwrap();
-            assert_eq!(goal["chatId"], "chat-alpha-1");
+            assert_eq!(goal["chatId"], "thread-alpha-1");
             assert!(goal.get("coordinatorChatId").is_none());
 
             let drafts = find(methods::START_DRAFT_THREADS).unwrap();
-            assert_eq!(drafts["chatId"], "chat-alpha-1");
+            assert_eq!(drafts["chatId"], "thread-alpha-1");
             assert_eq!(drafts["chatIds"], json!(["c1"]));
         }
 
         // 9. Direct mcp_call routes through post_process_raw_output (spill + doom-loop).
         let mcp_spill_dir = tempfile::tempdir().unwrap();
         let pooled_for_direct = Tools::with_pool(
-            Arc::new(Pacific::with_client(memory_client(fallback_world.clone()), origin("chat-alpha-1"))),
+            Arc::new(Pacific::with_client(memory_client(fallback_world.clone()), origin("thread-alpha-1"))),
             Some(Arc::new(FakeHugePool)),
         )
         .with_blobs_dir(mcp_spill_dir.path().to_path_buf());

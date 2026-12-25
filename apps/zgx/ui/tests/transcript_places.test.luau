@@ -29,14 +29,14 @@ local function away_and_back(app: any)
 end
 
 local function open(): any
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(960, 700)
 	app:frames(40)
 	settle(app)
 	return app
 end
 
-test("a long chat left at its end opens at its end again", function()
+test("a long thread left at its end opens at its end again", function()
 	local app = open()
 	local before = shown(app)
 	expect(table.find(before, "u30") ~= nil).to_be(true)
@@ -45,7 +45,7 @@ test("a long chat left at its end opens at its end again", function()
 	expect(`{table.concat(after, ",")}: {table.find(after, "u30") ~= nil}`).to_be(`{table.concat(after, ",")}: true`)
 end)
 
-test("a long chat scrolled up opens at the same message again", function()
+test("a long thread scrolled up opens at the same message again", function()
 	local app = open()
 	app:scroll("#transcript", -2400)
 	app:frames(20)

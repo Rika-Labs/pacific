@@ -58,7 +58,7 @@ impl RegistryDoc {
             return Err(DocError::Schema("You can pin up to 200 sessions".into()));
         }
         if matches!(change, SidebarPinChange::Pin { .. })
-            && self.overlay_row(KIND_CHATS, id).is_none()
+            && self.overlay_row(KIND_THREADS, id).is_none()
         {
             return Err(DocError::Schema("Session no longer exists".into()));
         }

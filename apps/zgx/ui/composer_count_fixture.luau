@@ -1,4 +1,4 @@
-local shared = require("@app/screens/chat/shared")
+local shared = require("@app/screens/thread/shared")
 
 local said: { string } = {}
 local calls = ui.state("calls", "")

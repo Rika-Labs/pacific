@@ -349,7 +349,7 @@ mod tests {
         async fn prepare(
             &self,
             _harness: HarnessId,
-            _chat_id: Option<&str>,
+            _thread_id: Option<&str>,
             request: &mut RunRequest,
         ) -> Result<(), String> {
             let key = lock(&self.0).clone();
@@ -357,7 +357,7 @@ mod tests {
             request.env.insert(pacific_proto::ORIGIN_ENV.into(), "chat".into());
             Ok(())
         }
-        async fn credential(&self, _harness: HarnessId, _chat_id: Option<&str>) -> Option<String> {
+        async fn credential(&self, _harness: HarnessId, _thread_id: Option<&str>) -> Option<String> {
             Some(format!("meta-key:{}", lock(&self.0)))
         }
     }

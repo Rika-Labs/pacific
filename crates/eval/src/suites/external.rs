@@ -14,9 +14,9 @@
 //! - `coordinator_and_wake`: `AGENTS.md`/`CREW.md`/`NOTES.md` isolation, strict goal transitions
 //!   (`Proposed -> Rejected` refusing re-approval + `Proposed -> Approved -> Completed`),
 //!   directional metric auto-completion, `EventWakeRule` precedence, and OTLP redaction.
-//! - `wire_auth_and_harbor`: exhaustive 29/29 `CALLING_CHAT_METHODS` pinning, real `EngineCore` +
-//!   `Caller::Agent` refusals, `WorkspaceDoc` & `RegistryDoc` 7-field persistence + `set_chat_meta`
-//!   and `set_chat_draft`, `pacific_codemode::sdk_type_definitions()` byte-exact parity with
+//! - `wire_auth_and_harbor`: exhaustive 33/33 `CALLING_THREAD_METHODS` pinning, real `EngineCore` +
+//!   `Caller::Agent` refusals, `WorkspaceDoc` & `RegistryDoc` 7-field persistence + `set_thread_meta`
+//!   and `set_thread_draft`, `pacific_codemode::sdk_type_definitions()` byte-exact parity with
 //!   `pacific_exec({ sdk_types: true })`, exec flag mapping, and `pacific_proto` schema round-trip.
 
 use std::collections::BTreeMap;
@@ -43,14 +43,14 @@ use pacific_mcp::hygiene::{
 use pacific_mcp::{Delegation, Origin, Pacific, Tools, cli_instructions};
 use pacific_proto::{
     AccessMode, AdherenceReport, AdherenceVerdict, ApprovalStatus, BoardClaim, BoardPost,
-    BoardVoteTally, Chat, ChatConfig, ChildKind, CoordinatorGoal, DelegationPolicy, EventWakeRule,
-    FailureClass, GoalKind, HarnessId, InboxClass, InboxMessage, MemoryKind, MemoryScope,
-    ProgressNote, RunTelemetryEvent, RunTelemetryEventKind, SandboxLevel, SwarmShape,
+    BoardVoteTally, ChildKind, CoordinatorGoal, DelegationPolicy, EventWakeRule, FailureClass,
+    GoalKind, HarnessId, InboxClass, InboxMessage, MemoryKind, MemoryScope, ProgressNote,
+    RunTelemetryEvent, RunTelemetryEventKind, SandboxLevel, SwarmShape, Thread, ThreadConfig,
     ThreadIsolation, TokenUsageBreakdown, VerifyCheckResult, VerifyFinding, VerifyVerdict,
     VerifyVerdictKind, WakeAction, WakeEventKind,
 };
 use pacific_rpc::{
-    CALLING_CHAT_METHODS, RpcError, RpcReply, RpcService, agent_allowed, agent_service,
+    CALLING_THREAD_METHODS, RpcError, RpcReply, RpcService, agent_allowed, agent_service,
     memory_client, methods,
 };
 use serde_json::{Value, json};
@@ -161,7 +161,7 @@ async fn measure_real_catalogs() -> CatalogStats {
     let full_tools = Tools::new(Arc::new(Pacific::with_client(
         memory_client(Arc::new(StubRpc)),
         Origin {
-            chat_id: Some("eval-chat".to_owned()),
+            thread_id: Some("eval-chat".to_owned()),
             compact_bridge: false,
             ..Default::default()
         },
@@ -169,7 +169,7 @@ async fn measure_real_catalogs() -> CatalogStats {
     let bridge_tools = Tools::new(Arc::new(Pacific::with_client(
         memory_client(Arc::new(StubRpc)),
         Origin {
-            chat_id: Some("eval-chat".to_owned()),
+            thread_id: Some("eval-chat".to_owned()),
             compact_bridge: true,
             delegation: Delegation::Parent,
             ..Default::default()
@@ -178,7 +178,7 @@ async fn measure_real_catalogs() -> CatalogStats {
     let bridge_child_tools = Tools::new(Arc::new(Pacific::with_client(
         memory_client(Arc::new(StubRpc)),
         Origin {
-            chat_id: Some("eval-chat-child".to_owned()),
+            thread_id: Some("eval-chat-child".to_owned()),
             compact_bridge: true,
             delegation: Delegation::Child,
             ..Default::default()
@@ -241,9 +241,9 @@ fn make_test_image(width: u32, height: u32, format: ImageFormat) -> anyhow::Resu
     Ok(buf.into_inner())
 }
 
-fn make_doc_chat(id: &str, device_id: &str) -> Chat {
+fn make_doc_chat(id: &str, device_id: &str) -> Thread {
     let ts = DateTime::from_timestamp_millis(1_766_600_000_000).unwrap_or_else(Utc::now);
-    Chat {
+    Thread {
         id: id.to_owned(),
         device_id: device_id.to_owned(),
         title: Some(format!("Eval {id}")),
@@ -252,7 +252,7 @@ fn make_doc_chat(id: &str, device_id: &str) -> Chat {
         branch: Some("main".to_owned()),
         checkout_id: None,
         source_context: None,
-        config: Some(ChatConfig {
+        config: Some(ThreadConfig {
             harness: HarnessId::Mock,
             model: Some("mock-1".to_owned()),
             reasoning: None,
@@ -269,12 +269,18 @@ fn make_doc_chat(id: &str, device_id: &str) -> Chat {
         harness_session_id: None,
         harness_session_cwd: None,
         harness_session_harness: None,
-        parent_chat_id: None,
+        parent_thread_id: None,
         child_kind: None,
         space_id: Some("space-eval".to_owned()),
         last_seen_at: None,
         room_gen: None,
         sleep: None,
+        role: None,
+        goal: None,
+        coordinator_id: None,
+        archived_at: None,
+        artifacts: Vec::new(),
+        opening: false,
         root_chat_id: None,
         depth: 0,
         tree_path: None,
@@ -1523,12 +1529,12 @@ async fn assemble_eval_engine(
         Some("Eval Space".to_owned()),
         false,
     )?;
-    core.workspace.create_chat_hosted_with_meta(
+    core.workspace.create_thread_hosted_with_meta(
         "root-owner",
         Some("sp-eval"),
         Some(&core.device_id),
         None,
-        Some(ChatConfig {
+        Some(ThreadConfig {
             harness: HarnessId::Mock,
             model: Some("mock-1".to_owned()),
             reasoning: None,
@@ -1549,12 +1555,12 @@ async fn assemble_eval_engine(
             ..Default::default()
         },
     )?;
-    core.workspace.create_chat_hosted_with_meta(
+    core.workspace.create_thread_hosted_with_meta(
         "child-draft",
         Some("sp-eval"),
         Some(&core.device_id),
         None,
-        Some(ChatConfig {
+        Some(ThreadConfig {
             harness: HarnessId::Mock,
             model: Some("mock-1".to_owned()),
             reasoning: None,
@@ -1576,12 +1582,12 @@ async fn assemble_eval_engine(
             ..Default::default()
         },
     )?;
-    core.workspace.create_chat_hosted_with_meta(
+    core.workspace.create_thread_hosted_with_meta(
         "stranger-draft",
         Some("sp-eval"),
         Some(&core.device_id),
         None,
-        Some(ChatConfig {
+        Some(ThreadConfig {
             harness: HarnessId::Mock,
             model: Some("mock-1".to_owned()),
             reasoning: None,
@@ -1614,7 +1620,7 @@ async fn eval_wire_auth_and_harbor(
     let t0 = Instant::now();
     let task_id = format!("ext-wire-{:02}", idx + 1);
     let (baseline, upgraded) = match idx {
-        // Exhaustive 29/29 `CALLING_CHAT_METHODS` pinning + all 33 meta-harness `agent_allowed` checks.
+        // Exhaustive 33/33 `CALLING_THREAD_METHODS` pinning + all 33 meta-harness `agent_allowed` checks.
         0 => {
             let svc = agent_service(Arc::new(StubRpc), "chat-owner".to_owned());
             let all_33_allowed = AGENT_META_HARNESS_RPCS.iter().all(|m| agent_allowed(m));
@@ -1647,13 +1653,13 @@ async fn eval_wire_auth_and_harbor(
                 .await
                 .is_ok();
 
-            // Exhaustive check across ALL 29 exported `CALLING_CHAT_METHODS`.
-            let calling_count = CALLING_CHAT_METHODS.len();
+            // Exhaustive check across ALL 33 exported `CALLING_THREAD_METHODS`.
+            let calling_count = CALLING_THREAD_METHODS.len();
             let mut cross_denied = 0usize;
             let mut missing_denied = 0usize;
             let mut null_denied = 0usize;
             let mut own_pinned_ok = 0usize;
-            for &m in CALLING_CHAT_METHODS {
+            for &m in CALLING_THREAD_METHODS {
                 if svc.handle(m, json!({"chatId": "chat-owner"})).await.is_ok() {
                     own_pinned_ok += 1;
                 }
@@ -1667,15 +1673,15 @@ async fn eval_wire_auth_and_harbor(
                     null_denied += 1;
                 }
             }
-            let all_29_pinned = calling_count == 29
+            let all_33_pinned = calling_count == 33
                 && own_pinned_ok == calling_count
                 && cross_denied == calling_count
                 && missing_denied == calling_count
                 && null_denied == calling_count;
-            let passed = all_33_allowed && denied_ok && own_chat_ok && stop_tree_target_ok && all_29_pinned;
+            let passed = all_33_allowed && denied_ok && own_chat_ok && stop_tree_target_ok && all_33_pinned;
             let ms = t0.elapsed().as_millis() as u64;
             let base_bytes = estimate_json_bytes(&json!({
-                "callingChatMethods": CALLING_CHAT_METHODS,
+                "callingThreadMethods": CALLING_THREAD_METHODS,
                 "enforced": false,
             }));
             let upg_bytes = estimate_json_bytes(&json!({
@@ -1689,7 +1695,7 @@ async fn eval_wire_auth_and_harbor(
                 ArmOutcome::fail(0.0, 1.0, base_bytes, ms, FailureClass::Verify, "unguarded RPC surface permitted TREE_POLICY_SET, REFINE_ROLLBACK, and cross-chat calls"),
                 if passed {
                     ArmOutcome::pass(1.0, 1.0, upg_bytes, ms)
-                        .with_metric("calling_chat_methods_verified", calling_count as f64)
+                        .with_metric("calling_thread_methods_verified", calling_count as f64)
                 } else {
                     ArmOutcome::fail(
                         0.0,
@@ -1931,11 +1937,11 @@ async fn eval_wire_auth_and_harbor(
             rich.stacked_on = Some("parent-branch".to_owned());
             rich.draft = true;
             rich.labels = vec!["wave-4".to_owned(), "eval".to_owned()];
-            ws.upsert_chat(&rich)?;
+            ws.upsert_thread(&rich)?;
             let snap = ws.export_snapshot()?;
             let ws2 = WorkspaceDoc::new();
             ws2.doc().import(&snap).map_err(|e| anyhow::anyhow!("import snapshot: {e}"))?;
-            let rt_ok = ws2.chat(&rich.id)? == Some(rich.clone());
+            let rt_ok = ws2.thread(&rich.id)? == Some(rich.clone());
             rich.root_chat_id = None;
             rich.depth = 0;
             rich.tree_path = None;
@@ -1943,11 +1949,11 @@ async fn eval_wire_auth_and_harbor(
             rich.stacked_on = None;
             rich.draft = false;
             rich.labels.clear();
-            ws2.upsert_chat(&rich)?;
-            let clear_ok = ws2.chat(&rich.id)? == Some(rich);
+            ws2.upsert_thread(&rich)?;
+            let clear_ok = ws2.thread(&rich.id)? == Some(rich);
             let ms = t0.elapsed().as_millis() as u64;
             (
-                ArmOutcome::fail(0.0, 1.0, 512, ms, FailureClass::Verify, "legacy schema dropped meta-harness Chat fields"),
+                ArmOutcome::fail(0.0, 1.0, 512, ms, FailureClass::Verify, "legacy schema dropped meta-harness Thread fields"),
                 if rt_ok && clear_ok {
                     ArmOutcome::pass(1.0, 1.0, snap.len() as u64, ms)
                 } else {
@@ -1957,7 +1963,7 @@ async fn eval_wire_auth_and_harbor(
         }
         // WorkspaceDoc legacy JSON row compatibility + unknown future isolation enum degradation.
         5 => {
-            let legacy: Chat = serde_json::from_value(json!({
+            let legacy: Thread = serde_json::from_value(json!({
                 "id": "legacy-row",
                 "deviceId": "dev-a",
                 "archived": false,
@@ -1990,7 +1996,7 @@ async fn eval_wire_auth_and_harbor(
             root.root_chat_id = Some("lineage-root".to_owned());
             root.labels = vec!["coord".to_owned(), "priority:p0".to_owned()];
             let mut child = make_doc_chat("lineage-child", "dev-b");
-            child.parent_chat_id = Some("lineage-root".to_owned());
+            child.parent_thread_id = Some("lineage-root".to_owned());
             child.root_chat_id = Some("lineage-root".to_owned());
             child.depth = 2;
             child.tree_path = Some("1.4".to_owned());
@@ -1998,12 +2004,12 @@ async fn eval_wire_auth_and_harbor(
             child.stacked_on = Some("feat/base-v2".to_owned());
             child.draft = true;
             child.labels = vec!["sub/agent".to_owned(), "utf8-✓".to_owned()];
-            ws.upsert_chat(&root)?;
-            ws.upsert_chat(&child)?;
+            ws.upsert_thread(&root)?;
+            ws.upsert_thread(&child)?;
             let snap = ws.export_snapshot()?;
             let ws2 = WorkspaceDoc::new();
             ws2.doc().import(&snap).map_err(|e| anyhow::anyhow!("import: {e}"))?;
-            let ok = ws2.chat("lineage-root")? == Some(root) && ws2.chat("lineage-child")? == Some(child);
+            let ok = ws2.thread("lineage-root")? == Some(root) && ws2.thread("lineage-child")? == Some(child);
             let ms = t0.elapsed().as_millis() as u64;
             (
                 ArmOutcome::fail(0.0, 1.0, 512, ms, FailureClass::Verify, "legacy WorkspaceDoc dropped multi-chat lineage and utf8 labels"),
@@ -2014,8 +2020,8 @@ async fn eval_wire_auth_and_harbor(
                 },
             )
         }
-        // Real `RegistryDoc` round-trip persistence + reopen of ALL 7 new `Chat` fields +
-        // `set_chat_meta` + `set_chat_draft`!
+        // Real `RegistryDoc` round-trip persistence + reopen of ALL 7 new `Thread` fields +
+        // `set_thread_meta` + `set_thread_draft`!
         7 => {
             let mut reg = RegistryDoc::new("dev-reg");
             let mut rich = make_doc_chat("reg-chat-1", "dev-reg");
@@ -2026,16 +2032,16 @@ async fn eval_wire_auth_and_harbor(
             rich.stacked_on = Some("feat/parent".to_owned());
             rich.draft = true;
             rich.labels = vec!["eval".to_owned(), "registry".to_owned()];
-            reg.upsert_chat(&rich)?;
+            reg.upsert_thread(&rich)?;
 
             let bytes1 = reg.to_bytes()?;
             let mut reopened = RegistryDoc::from_bytes(&bytes1, "dev-reg")?;
-            let loaded1 = reopened.chat("reg-chat-1")?;
+            let loaded1 = reopened.thread("reg-chat-1")?;
             let upsert_ok = loaded1 == Some(rich.clone());
 
-            // Partial update via `set_chat_meta` + draft flip via `set_chat_draft`.
+            // Partial update via `set_thread_meta` + draft flip via `set_thread_draft`.
             let new_labels = vec!["updated".to_owned(), "verified".to_owned()];
-            reopened.set_chat_meta(
+            reopened.set_thread_meta(
                 "reg-chat-1",
                 Some(Some("reg-root-2")),
                 Some(4),
@@ -2045,10 +2051,10 @@ async fn eval_wire_auth_and_harbor(
                 None,
                 Some(&new_labels),
             )?;
-            reopened.set_chat_draft("reg-chat-1", false)?;
+            reopened.set_thread_draft("reg-chat-1", false)?;
             let bytes2 = reopened.to_bytes()?;
             let reopened2 = RegistryDoc::from_bytes(&bytes2, "dev-reg")?;
-            let loaded2 = reopened2.chat("reg-chat-1")?;
+            let loaded2 = reopened2.thread("reg-chat-1")?;
             let meta_ok = loaded2.as_ref().is_some_and(|c| {
                 c.root_chat_id.as_deref() == Some("reg-root-2")
                     && c.depth == 4
@@ -2059,12 +2065,12 @@ async fn eval_wire_auth_and_harbor(
                     && c.labels == new_labels
             });
 
-            // Re-enable draft via `set_chat_draft` and confirm persistence.
+            // Re-enable draft via `set_thread_draft` and confirm persistence.
             let mut reopened3 = reopened2;
-            reopened3.set_chat_draft("reg-chat-1", true)?;
+            reopened3.set_thread_draft("reg-chat-1", true)?;
             let bytes3 = reopened3.to_bytes()?;
             let reopened4 = RegistryDoc::from_bytes(&bytes3, "dev-reg")?;
-            let draft_on_ok = reopened4.chat("reg-chat-1")?.is_some_and(|c| c.draft);
+            let draft_on_ok = reopened4.thread("reg-chat-1")?.is_some_and(|c| c.draft);
             let passed = upsert_ok && meta_ok && draft_on_ok;
             let ms = t0.elapsed().as_millis() as u64;
             (
@@ -2089,7 +2095,7 @@ async fn eval_wire_auth_and_harbor(
             let tools = Tools::new(Arc::new(Pacific::with_client(
                 memory_client(Arc::new(StubRpc)),
                 Origin {
-                    chat_id: Some("eval-sdk".to_owned()),
+                    thread_id: Some("eval-sdk".to_owned()),
                     compact_bridge: true,
                     ..Default::default()
                 },
@@ -2146,7 +2152,7 @@ async fn eval_wire_auth_and_harbor(
             let tools = Tools::new(Arc::new(Pacific::with_client(
                 memory_client(capture.clone()),
                 Origin {
-                    chat_id: Some("eval-exec-flags".to_owned()),
+                    thread_id: Some("eval-exec-flags".to_owned()),
                     compact_bridge: true,
                     ..Default::default()
                 },
@@ -2524,7 +2530,7 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
     Ok(SuiteEvaluation {
         suite_id: SUITE_ID.to_owned(),
         suite_name: SUITE_NAME.to_owned(),
-        description: "Symmetric harness-tax (startup context overhead) & prompt-cache stability, hygiene protection (binary pixels excluded from text tokens), cross-harness continual memory, strict goal transitions, exhaustive 29/29 CALLING_CHAT_METHODS & EngineRpc agent refusals, RegistryDoc/WorkspaceDoc round-trip, Code Mode SDK parity, and proto round-trip".to_owned(),
+        description: "Symmetric harness-tax (startup context overhead) & prompt-cache stability, hygiene protection (binary pixels excluded from text tokens), cross-harness continual memory, strict goal transitions, exhaustive 33/33 CALLING_THREAD_METHODS & EngineRpc agent refusals, RegistryDoc/WorkspaceDoc round-trip, Code Mode SDK parity, and proto round-trip".to_owned(),
         results,
         stats,
         gates,

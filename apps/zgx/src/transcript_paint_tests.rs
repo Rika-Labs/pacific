@@ -19,7 +19,7 @@ fn drawn_against_whole_then(command: &str, then: Option<&str>, back: bool) -> Ve
     let _gpu = GPU.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let clock = zgx::clock::VirtualClock::new();
     let mut at = std::time::Duration::ZERO;
-    let fixture = ui().join("chat_fixture.luau");
+    let fixture = ui().join("thread_fixture.luau");
     let mut apps: Vec<TestApp> = (0..2)
         .map(|_| {
             let fixture = fixture.clone();
@@ -116,28 +116,28 @@ fn drawn_against_whole_then(command: &str, then: Option<&str>, back: bool) -> Ve
 }
 
 #[test]
-fn a_long_chat_opened_and_scrolled_draws_what_a_whole_repaint_draws() {
-    let misses = drawn_against_whole("long_chat");
-    assert!(misses.is_empty(), "{}", misses.join("\n"));
-}
-
-#[test]
-fn a_long_chat_come_back_to_mid_scroll_draws_what_a_whole_repaint_draws() {
-    for command in ["long_chat", "long_chat_cross"] {
-        let misses = drawn_against_whole_then(command, None, true);
-        assert!(misses.is_empty(), "{command}: {}", misses.join("\n"));
-    }
-}
-
-#[test]
 fn a_long_thread_opened_and_scrolled_draws_what_a_whole_repaint_draws() {
     let misses = drawn_against_whole("long_thread");
     assert!(misses.is_empty(), "{}", misses.join("\n"));
 }
 
 #[test]
-fn a_long_chat_of_other_chats_messages_opened_and_scrolled_draws_what_a_whole_repaint_draws() {
-    let misses = drawn_against_whole("long_chat_cross");
+fn a_long_thread_come_back_to_mid_scroll_draws_what_a_whole_repaint_draws() {
+    for command in ["long_thread", "long_thread_cross"] {
+        let misses = drawn_against_whole_then(command, None, true);
+        assert!(misses.is_empty(), "{command}: {}", misses.join("\n"));
+    }
+}
+
+#[test]
+fn a_thread_of_a_thousand_steps_opened_and_scrolled_draws_what_a_whole_repaint_draws() {
+    let misses = drawn_against_whole("thousand_steps");
+    assert!(misses.is_empty(), "{}", misses.join("\n"));
+}
+
+#[test]
+fn a_long_thread_of_other_threads_messages_opened_and_scrolled_draws_what_a_whole_repaint_draws() {
+    let misses = drawn_against_whole("long_thread_cross");
     assert!(misses.is_empty(), "{}", misses.join("\n"));
 }
 
@@ -185,7 +185,7 @@ fn rows_kept_apart(command: &str) {
     rows_kept_apart_then(command, None)
 }
 fn rows_kept_apart_then(command: &str, then: Option<&str>) {
-    let fixture = ui().join("chat_fixture.luau");
+    let fixture = ui().join("thread_fixture.luau");
     let mut app = TestApp::with_spare_time(move |runtime| ScriptHost::new(runtime, fixture));
     app.ui.scene.borrow_mut().resize(W as f32, H as f32);
     app.frames(20);
@@ -231,14 +231,14 @@ fn rows_kept_apart_then(command: &str, then: Option<&str>) {
 }
 
 #[test]
-fn a_long_chat_of_other_chats_messages_keeps_its_rows_apart() {
-    rows_kept_apart("long_chat_cross");
+fn a_long_thread_of_other_threads_messages_keeps_its_rows_apart() {
+    rows_kept_apart("long_thread_cross");
 }
 
 #[test]
 fn rows_that_come_whole_after_they_show_stay_apart_and_drawn() {
-    rows_kept_apart_then("long_chat_cross_late", Some("long_chat_cross_fill"));
+    rows_kept_apart_then("long_thread_cross_late", Some("long_thread_cross_fill"));
     let misses =
-        drawn_against_whole_then("long_chat_cross_late", Some("long_chat_cross_fill"), false);
+        drawn_against_whole_then("long_thread_cross_late", Some("long_thread_cross_fill"), false);
     assert!(misses.is_empty(), "{}", misses.join("\n"));
 }

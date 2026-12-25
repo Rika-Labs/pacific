@@ -68,7 +68,7 @@ describe("session notifications on a real RegistryRoom", () => {
     ]);
   });
 
-  it("stays silent for side chats and before anyone registers", async () => {
+  it("stays silent for side threads and before anyone registers", async () => {
     const stub = room();
     await push(stub, [
       { kind: "chats", id: "c1", op: "upsert", hlc: hlc(), set: { title: "Side", parentChatId: "p" } },

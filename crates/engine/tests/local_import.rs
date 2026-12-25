@@ -27,18 +27,18 @@ async fn seed_local(data_dir: &std::path::Path) -> (String, String, String) {
         .expect("create space");
     local
         .workspace
-        .create_chat("chat-doc", Some("space-1"), None, None, None)
-        .expect("create chat with doc");
+        .create_thread("thread-doc", Some("space-1"), None, None, None)
+        .expect("create thread with doc");
     local
         .workspace
-        .rename_chat("chat-doc", "Fix the flaky test")
+        .rename_thread("thread-doc", "Fix the flaky test")
         .expect("title");
     local
         .workspace
-        .create_chat("chat-bare", Some("space-1"), None, None, None)
-        .expect("create bare chat");
+        .create_thread("thread-bare", Some("space-1"), None, None, None)
+        .expect("create bare thread");
 
-    let doc = SessionDoc::init("chat-doc").expect("init doc");
+    let doc = SessionDoc::init("thread-doc").expect("init doc");
     doc.push_message(&SessionMessageEntry {
         id: "m1".into(),
         role: MessageRole::User,
@@ -51,19 +51,20 @@ async fn seed_local(data_dir: &std::path::Path) -> (String, String, String) {
         status: None,
         continuation_of: None,
         duration_ms: None,
+        reactions: Vec::new(),
     })
     .expect("push message");
     let bytes = doc.export_snapshot().expect("snapshot");
     let store = pacific_sync::DocsStore::open(data_dir.join("profiles").join("local"))
         .expect("open local store");
     store
-        .save_snapshot_with_cursor("chat-doc", &bytes, 0, 2)
+        .save_snapshot_with_cursor("thread-doc", &bytes, 0, 2)
         .expect("save doc");
     drop(store);
 
     let journals = data_dir.join("profiles").join("local").join("journals");
     std::fs::create_dir_all(&journals).expect("journals dir");
-    let files = journal_paths(&journals, "chat-doc").expect("journal paths");
+    let files = journal_paths(&journals, "thread-doc").expect("journal paths");
     std::fs::write(&files.events, "{\"seq\":1,\"event\":{}}\n").expect("journal");
     std::fs::write(&files.resume, "1").expect("resume");
     std::fs::write(
@@ -77,7 +78,7 @@ async fn seed_local(data_dir: &std::path::Path) -> (String, String, String) {
     std::fs::write(uploads.join("ab12cd34-shot.png"), b"png").expect("attachment");
 
     local.shutdown().await;
-    (device, "chat-doc".into(), "chat-bare".into())
+    (device, "thread-doc".into(), "thread-bare".into())
 }
 
 fn run_import(core: &EngineCore) -> Vec<ImportEvent> {
@@ -90,18 +91,18 @@ fn run_import(core: &EngineCore) -> Vec<ImportEvent> {
 fn summary(events: &[ImportEvent]) -> (usize, usize, usize, usize) {
     match events.last().expect("summary event") {
         ImportEvent::Summary {
-            imported_chats,
+            imported_threads,
             imported_spaces,
-            skipped_chats,
+            skipped_threads,
             skipped_spaces,
             errors,
             ..
         } => {
             assert!(errors.is_empty(), "import errors: {errors:?}");
             (
-                *imported_chats,
+                *imported_threads,
                 *imported_spaces,
-                *skipped_chats,
+                *skipped_threads,
                 *skipped_spaces,
             )
         }
@@ -112,7 +113,7 @@ fn summary(events: &[ImportEvent]) -> (usize, usize, usize, usize) {
 #[tokio::test]
 async fn local_work_imports_into_synced_profile_once() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let (_device, chat_doc, chat_bare) = seed_local(dir.path()).await;
+    let (_device, thread_doc, thread_bare) = seed_local(dir.path()).await;
 
     let synced = assemble(EngineProfile::synced(dir.path(), "org1", "user1"));
 
@@ -122,30 +123,30 @@ async fn local_work_imports_into_synced_profile_once() {
         .expect("importer")
         .status()
         .expect("status");
-    assert_eq!(status.available_chats, 2);
+    assert_eq!(status.available_threads, 2);
     assert_eq!(status.available_spaces, 1);
     assert!(!status.imported_before);
 
     let events = run_import(&synced);
-    let (imported_chats, imported_spaces, skipped_chats, skipped_spaces) = summary(&events);
-    assert_eq!((imported_chats, imported_spaces), (2, 1));
-    assert_eq!((skipped_chats, skipped_spaces), (0, 0));
+    let (imported_threads, imported_spaces, skipped_threads, skipped_spaces) = summary(&events);
+    assert_eq!((imported_threads, imported_spaces), (2, 1));
+    assert_eq!((skipped_threads, skipped_spaces), (0, 0));
 
     let row = synced
         .workspace
-        .chat(&chat_doc)
-        .expect("read chat")
-        .expect("imported chat row");
+        .thread(&thread_doc)
+        .expect("read thread")
+        .expect("imported thread row");
     assert_eq!(row.title.as_deref(), Some("Fix the flaky test"));
-    assert_eq!(row.room_gen, Some(2), "imported chats must be chat2-born");
+    assert_eq!(row.room_gen, Some(2), "imported threads must be chat2-born");
     assert_eq!(row.space_id.as_deref(), Some("space-1"));
     assert!(
         synced
             .workspace
-            .chat(&chat_bare)
+            .thread(&thread_bare)
             .expect("read bare")
             .is_some(),
-        "row-only chats import too"
+        "row-only threads import too"
     );
     assert!(
         synced
@@ -158,7 +159,7 @@ async fn local_work_imports_into_synced_profile_once() {
     let store = pacific_sync::DocsStore::open(dir.path().join("orgs").join("org1").join("user1"))
         .expect("open synced store");
     let (bytes, cursor, epoch) = store
-        .load_snapshot_with_cursor(&chat_doc)
+        .load_snapshot_with_cursor(&thread_doc)
         .expect("load")
         .expect("imported doc row");
     assert_eq!((cursor, epoch), (0, 2));
@@ -166,7 +167,7 @@ async fn local_work_imports_into_synced_profile_once() {
         .expect("open source store");
     assert_eq!(
         source_store
-            .load_snapshot(&chat_doc)
+            .load_snapshot(&thread_doc)
             .expect("source load")
             .expect("source doc bytes"),
         bytes,
@@ -180,7 +181,7 @@ async fn local_work_imports_into_synced_profile_once() {
             .join("org1")
             .join("user1")
             .join("journals"),
-        &chat_doc,
+        &thread_doc,
     )
     .expect("imported journal paths");
     assert!(imported_files.events.is_file(), "journal copied");
@@ -199,13 +200,13 @@ async fn local_work_imports_into_synced_profile_once() {
     .expect("open imported journal");
     assert_eq!(
         imported_journal
-            .tool_output_decision(&chat_doc, "ek-1")
+            .tool_output_decision(&thread_doc, "ek-1")
             .expect("read imported policy"),
         Some(pacific_engine::run_journal::ToolOutputDecision::Allowed)
     );
     assert_eq!(
         imported_journal
-            .tool_output_decision(&chat_bare, "ek-legacy")
+            .tool_output_decision(&thread_bare, "ek-legacy")
             .expect("read legacy policy"),
         None
     );
@@ -227,12 +228,12 @@ async fn local_work_imports_into_synced_profile_once() {
         .expect("importer")
         .status()
         .expect("status");
-    assert_eq!(status.available_chats, 0);
+    assert_eq!(status.available_threads, 0);
     assert!(status.imported_before);
     let events = run_import(&synced);
-    let (imported_chats, imported_spaces, skipped_chats, skipped_spaces) = summary(&events);
-    assert_eq!((imported_chats, imported_spaces), (0, 0));
-    assert_eq!((skipped_chats, skipped_spaces), (2, 1));
+    let (imported_threads, imported_spaces, skipped_threads, skipped_spaces) = summary(&events);
+    assert_eq!((imported_threads, imported_spaces), (0, 0));
+    assert_eq!((skipped_threads, skipped_spaces), (2, 1));
 
     synced.shutdown().await;
 }
@@ -248,11 +249,11 @@ async fn import_without_local_profile_is_a_clean_no_op() {
         .expect("importer")
         .status()
         .expect("status");
-    assert_eq!((status.available_chats, status.available_spaces), (0, 0));
+    assert_eq!((status.available_threads, status.available_spaces), (0, 0));
 
     let events = run_import(&synced);
-    let (imported_chats, imported_spaces, ..) = summary(&events);
-    assert_eq!((imported_chats, imported_spaces), (0, 0));
+    let (imported_threads, imported_spaces, ..) = summary(&events);
+    assert_eq!((imported_threads, imported_spaces), (0, 0));
 
     synced.shutdown().await;
 }
@@ -260,11 +261,11 @@ async fn import_without_local_profile_is_a_clean_no_op() {
 fn raw_summary(events: &[ImportEvent]) -> (usize, usize, Vec<String>) {
     match events.last().expect("summary event") {
         ImportEvent::Summary {
-            imported_chats,
-            skipped_chats,
+            imported_threads,
+            skipped_threads,
             errors,
             ..
-        } => (*imported_chats, *skipped_chats, errors.clone()),
+        } => (*imported_threads, *skipped_threads, errors.clone()),
         other => panic!("last event must be a summary, got {other:?}"),
     }
 }
@@ -272,7 +273,7 @@ fn raw_summary(events: &[ImportEvent]) -> (usize, usize, Vec<String>) {
 #[tokio::test]
 async fn per_item_failures_surface_in_the_summary_and_leave_the_row_retryable() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let (_device, chat_doc, chat_bare) = seed_local(dir.path()).await;
+    let (_device, thread_doc, thread_bare) = seed_local(dir.path()).await;
 
     let synced = assemble(EngineProfile::synced(dir.path(), "org1", "user1"));
 
@@ -287,27 +288,27 @@ async fn per_item_failures_surface_in_the_summary_and_leave_the_row_retryable() 
 
     let events = run_import(&synced);
     let (imported, _skipped, errors) = raw_summary(&events);
-    assert_eq!(imported, 1, "the healthy chat still imports");
+    assert_eq!(imported, 1, "the healthy thread still imports");
     assert_eq!(
         errors.len(),
         1,
         "the failure is reported, not swallowed: {errors:?}"
     );
-    assert!(errors[0].contains(&chat_doc), "{errors:?}");
+    assert!(errors[0].contains(&thread_doc), "{errors:?}");
 
     assert!(
         synced
             .workspace
-            .chat(&chat_doc)
-            .expect("read chat")
+            .thread(&thread_doc)
+            .expect("read thread")
             .is_none(),
-        "failed chat must stay pending for retry"
+        "failed thread must stay pending for retry"
     );
     assert!(
         synced
             .workspace
-            .chat(&chat_bare)
-            .expect("read chat")
+            .thread(&thread_bare)
+            .expect("read thread")
             .is_some()
     );
 
@@ -389,7 +390,7 @@ async fn spaces_only_profile_imports_its_spaces() {
         .expect("importer")
         .status()
         .expect("status");
-    assert_eq!((status.available_chats, status.available_spaces), (0, 1));
+    assert_eq!((status.available_threads, status.available_spaces), (0, 1));
 
     let events = run_import(&synced);
     match events.last().expect("summary") {
@@ -445,8 +446,8 @@ async fn later_local_work_imports_as_a_delta() {
     let local = assemble(EngineProfile::local(dir.path()).expect("local profile"));
     local
         .workspace
-        .create_chat("chat-later", None, Some(&device), None, Some("/tmp".into()))
-        .expect("create later chat");
+        .create_thread("thread-later", None, Some(&device), None, Some("/tmp".into()))
+        .expect("create later thread");
     local.shutdown().await;
     drop(local);
 
@@ -457,12 +458,12 @@ async fn later_local_work_imports_as_a_delta() {
         .expect("importer")
         .status()
         .expect("status");
-    assert_eq!(status.available_chats, 1);
+    assert_eq!(status.available_threads, 1);
     assert!(status.imported_before);
     let events = run_import(&synced);
-    let (imported_chats, _, skipped_chats, _) = summary(&events);
-    assert_eq!(imported_chats, 1);
-    assert_eq!(skipped_chats, 2);
+    let (imported_threads, _, skipped_threads, _) = summary(&events);
+    assert_eq!(imported_threads, 1);
+    assert_eq!(skipped_threads, 2);
     synced.shutdown().await;
 }
 
@@ -472,21 +473,21 @@ async fn interrupted_tool_policy_copy_never_publishes_partial_file_and_recovers_
     use std::os::unix::fs::PermissionsExt as _;
 
     let dir = tempfile::tempdir().expect("tempdir");
-    let (_device, chat_doc, _chat_bare) = seed_local(dir.path()).await;
+    let (_device, thread_doc, _thread_bare) = seed_local(dir.path()).await;
 
     let src_policy = dir
         .path()
         .join("profiles")
         .join("local")
         .join("journals")
-        .join(format!("{chat_doc}.tool-policy"));
+        .join(format!("{thread_doc}.tool-policy"));
     let dst_journals = dir
         .path()
         .join("orgs")
         .join("org1")
         .join("user1")
         .join("journals");
-    let dst_policy = dst_journals.join(format!("{chat_doc}.tool-policy"));
+    let dst_policy = dst_journals.join(format!("{thread_doc}.tool-policy"));
     assert!(src_policy.is_file());
 
     std::fs::set_permissions(&src_policy, std::fs::Permissions::from_mode(0o000))
@@ -496,16 +497,16 @@ async fn interrupted_tool_policy_copy_never_publishes_partial_file_and_recovers_
     let events = run_import(&synced);
     let (_imported, _skipped, errors) = raw_summary(&events);
     assert!(
-        errors.iter().any(|e| e.contains(&chat_doc)),
-        "policy copy failure must surface as an import error for {chat_doc}: {errors:?}"
+        errors.iter().any(|e| e.contains(&thread_doc)),
+        "policy copy failure must surface as an import error for {thread_doc}: {errors:?}"
     );
     assert!(
         !dst_policy.exists(),
         "failed policy copy must NEVER leave a partial file at final destination"
     );
     assert!(
-        synced.workspace.chat(&chat_doc).expect("chat lookup").is_none(),
-        "failed policy copy must leave the chat row unpublished and retryable"
+        synced.workspace.thread(&thread_doc).expect("thread lookup").is_none(),
+        "failed policy copy must leave the thread row unpublished and retryable"
     );
     let leftover_tmps: Vec<_> = std::fs::read_dir(&dst_journals)
         .expect("read dst_journals")
@@ -524,12 +525,12 @@ async fn interrupted_tool_policy_copy_never_publishes_partial_file_and_recovers_
     assert!(retry_errors.is_empty(), "retry must succeed cleanly: {retry_errors:?}");
     assert_eq!(retry_imported, 1);
     assert!(dst_policy.is_file());
-    assert!(synced.workspace.chat(&chat_doc).expect("chat lookup").is_some());
+    assert!(synced.workspace.thread(&thread_doc).expect("thread lookup").is_some());
 
     let imported_journal = pacific_engine::RunJournal::open(&dst_journals).expect("open journal");
     assert_eq!(
         imported_journal
-            .tool_output_decision(&chat_doc, "ek-1")
+            .tool_output_decision(&thread_doc, "ek-1")
             .expect("read imported policy"),
         Some(pacific_engine::run_journal::ToolOutputDecision::Allowed)
     );

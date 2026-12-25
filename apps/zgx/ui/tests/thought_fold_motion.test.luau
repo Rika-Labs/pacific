@@ -16,7 +16,7 @@ local function gap(app: any): number
 end
 
 test("Show all and Show fewer move the button and what follows together, frame for frame", function()
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	app:command("go_s6")
 	app:frames(30)

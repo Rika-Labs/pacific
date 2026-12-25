@@ -98,7 +98,7 @@ fun terminalBackground(): Color = if (LocalDarkTheme.current) Color(0xFF090909) 
 @Composable
 fun TerminalScreen(
     model: AppModel,
-    chatId: String,
+    threadId: String,
     terminalId: String? = null,
     onBack: () -> Unit,
     script: List<String> = emptyList(),
@@ -110,12 +110,12 @@ fun TerminalScreen(
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current.density
     val store = model.terminals
-    RequestLocalNetworkOnce(model, wanted = model.row(chatId)?.isCloud == false)
+    RequestLocalNetworkOnce(model, wanted = model.row(threadId)?.isCloud == false)
     var storeRevision by remember { mutableIntStateOf(0) }
-    LaunchedEffect(chatId) { store.changes.collect { if (it == chatId) storeRevision++ } }
-    val tabs = remember(storeRevision, client) { store.tabs(chatId) }
+    LaunchedEffect(threadId) { store.changes.collect { if (it == threadId) storeRevision++ } }
+    val tabs = remember(storeRevision, client) { store.tabs(threadId) }
     var current by remember {
-        mutableStateOf(store.tabs(chatId).let { all -> all.firstOrNull { it.ref.id == terminalId } ?: if (terminalId == null) all.firstOrNull { it.isLive } else null })
+        mutableStateOf(store.tabs(threadId).let { all -> all.firstOrNull { it.ref.id == terminalId } ?: if (terminalId == null) all.firstOrNull { it.isLive } else null })
     }
     var opening by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<String?>(null) }
@@ -127,7 +127,7 @@ fun TerminalScreen(
     var terminal by remember { mutableStateOf<TerminalView?>(null) }
     var pendingScript by remember { mutableStateOf(script) }
 
-    LaunchedEffect(chatId) { client?.warmDirect(chatId) }
+    LaunchedEffect(threadId) { client?.warmDirect(threadId) }
 
     fun show(tab: TerminalTab) {
         val wasFocused = terminal?.hasFocus() == true
@@ -144,7 +144,7 @@ fun TerminalScreen(
         val (cols, rows) = terminal?.grid ?: TerminalView.guessGrid(view.width, view.height, density)
         scope.launch {
             try {
-                val tab = store.open(chatId, cols, rows)
+                val tab = store.open(threadId, cols, rows)
                 view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
                 show(tab)
                 if (raiseKeyboard) view.post { terminal?.showKeyboard() }
@@ -174,7 +174,7 @@ fun TerminalScreen(
     fun addToMessage(text: String) {
         val trimmed = text.trim('\n')
         if (trimmed.isEmpty()) return
-        model.appendToComposer(chatId, "```\n$trimmed\n```\n")
+        model.appendToComposer(threadId, "```\n$trimmed\n```\n")
         view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
         model.toast("Added to message")
     }
@@ -182,7 +182,7 @@ fun TerminalScreen(
     fun closeCurrent() {
         val tab = current ?: return
         store.close(tab)
-        val next = store.tabs(chatId).firstOrNull()
+        val next = store.tabs(threadId).firstOrNull()
         if (next != null) show(next) else onBack()
     }
 
@@ -241,7 +241,7 @@ fun TerminalScreen(
                             MenuAction("Reset text size", ZIcons.Text) { terminal?.setFontSize(TerminalView.DEFAULT_SIZE) },
                         ),
                         listOfNotNull(
-                            tab?.let { t -> MenuAction("Add output to message", ZIcons.Chat) { addToMessage(t.session.text(false)) } },
+                            tab?.let { t -> MenuAction("Add output to message", ZIcons.Thread) { addToMessage(t.session.text(false)) } },
                             tab?.let { t ->
                                 MenuAction("Copy all output", ZIcons.Copy) {
                                     context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Terminal", t.session.text(true)))

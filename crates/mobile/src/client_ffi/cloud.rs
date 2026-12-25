@@ -1,7 +1,7 @@
 use pacific_client as zc;
 use pacific_proto::VaultProvider;
 
-use super::{ChatConfig, CoreClient, CoreError, CoreResult, on_runtime};
+use super::{ThreadConfig, CoreClient, CoreError, CoreResult, on_runtime};
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct CloudInfo {
@@ -37,7 +37,7 @@ fn cloud_state(state: pacific_proto::CloudState) -> String {
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct CloudSessionInfo {
-    pub chat_id: String,
+    pub thread_id: String,
     pub device_id: String,
     pub state: String,
     pub repo: Option<String>,
@@ -47,7 +47,7 @@ pub struct CloudSessionInfo {
 impl From<pacific_proto::CloudSession> for CloudSessionInfo {
     fn from(s: pacific_proto::CloudSession) -> Self {
         Self {
-            chat_id: s.chat_id,
+            thread_id: s.thread_id,
             device_id: s.device_id,
             state: cloud_state(s.state),
             repo: s.repo,
@@ -264,11 +264,11 @@ impl CoreClient {
 
     pub async fn cloud_session_action(
         &self,
-        chat_id: String,
+        thread_id: String,
         wake: bool,
     ) -> CoreResult<CloudSessionInfo> {
         let client = self.client.clone();
-        on_runtime(async move { client.cloud_session_action(&chat_id, wake).await })
+        on_runtime(async move { client.cloud_session_action(&thread_id, wake).await })
             .await
             .map(Into::into)
     }
@@ -414,12 +414,12 @@ impl CoreClient {
     pub async fn create_cloud_session(
         &self,
         space_id: String,
-        config: Option<ChatConfig>,
+        config: Option<ThreadConfig>,
         branch: Option<String>,
         title: Option<String>,
     ) -> CoreResult<String> {
         let client = self.client.clone();
-        let config: Option<zc::ChatConfig> = config.map(TryInto::try_into).transpose()?;
+        let config: Option<zc::ThreadConfig> = config.map(TryInto::try_into).transpose()?;
         on_runtime(async move {
             client
                 .create_cloud_session(&space_id, config, branch, title)

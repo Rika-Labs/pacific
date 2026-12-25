@@ -1,10 +1,10 @@
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let root = args.next().expect("store root");
-    let chat_id = args.next().expect("chat id");
+    let thread_id = args.next().expect("thread id");
     let store = pacific_sync::DocsStore::open(std::path::PathBuf::from(root))?;
-    let Some(bytes) = store.load_snapshot(&chat_id)? else {
-        println!("NO SNAPSHOT for {chat_id}");
+    let Some(bytes) = store.load_snapshot(&thread_id)? else {
+        println!("NO SNAPSHOT for {thread_id}");
         return Ok(());
     };
     let raw = loro::LoroDoc::new();

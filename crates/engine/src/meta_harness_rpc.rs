@@ -11,7 +11,7 @@ use chrono::{DateTime, Utc};
 use pacific_codemode::{CodeModeHost, CodeModeRuntime, ExecLimits, ExecRequest, WorkflowCache};
 use pacific_doc::SessionMessageEntry;
 use pacific_proto::{
-    Chat, ChatConfig, ChildKind, CompletionWake, DelegationMode, DelegationPolicy, DeliveryMode,
+    Thread, ThreadConfig, ChildKind, CompletionWake, DelegationMode, DelegationPolicy, DeliveryMode,
     EventWakeRule, FailureClass, GoalKind, HarnessId, InboxClass, MemoryKind, MemoryScope,
     ReadThreadMode, RunTelemetryEvent, RunTelemetryEventKind, SwarmShape, ThreadIsolation,
     VerifyFinding, WakeAction, WakeEventKind,
@@ -191,7 +191,7 @@ impl MetaHarnessServices {
     pub fn record_event(
         &self,
         run_id: &str,
-        chat: Option<&Chat>,
+        chat: Option<&Thread>,
         chat_id: &str,
         kind: RunTelemetryEventKind,
         failure_class: Option<FailureClass>,
@@ -205,7 +205,7 @@ impl MetaHarnessServices {
     pub(crate) fn record_event_at(
         &self,
         run_id: &str,
-        chat: Option<&Chat>,
+        chat: Option<&Thread>,
         chat_id: &str,
         kind: RunTelemetryEventKind,
         failure_class: Option<FailureClass>,
@@ -216,7 +216,7 @@ impl MetaHarnessServices {
             .map(|c| c.root_chat_id.clone().unwrap_or_else(|| c.id.clone()))
             .or_else(|| Some(chat_id.to_owned()));
         let depth = chat.map_or(0, |c| c.depth);
-        let role = if chat.and_then(|c| c.parent_chat_id.as_deref()).is_some() {
+        let role = if chat.and_then(|c| c.parent_thread_id.as_deref()).is_some() {
             "subagent".to_owned()
         } else {
             "coordinator".to_owned()
@@ -249,14 +249,14 @@ impl MetaHarnessServices {
 
     /// Resolves the tree root ID for a chat, falling back to `chat_id` itself.
     pub fn root_id_for_chat(&self, workspace: &WorkspaceHost, chat_id: &str) -> String {
-        if let Ok(Some(chat)) = workspace.chat(chat_id) {
+        if let Ok(Some(chat)) = workspace.thread(chat_id) {
             if let Some(root) = chat.root_chat_id.filter(|s| !s.trim().is_empty()) {
                 return root;
             }
-            if let Some(parent) = chat.parent_chat_id.filter(|s| !s.trim().is_empty()) {
+            if let Some(parent) = chat.parent_thread_id.filter(|s| !s.trim().is_empty()) {
                 // Walk up defensively in case an intermediate chat lacked root_chat_id.
-                if let Ok(chats) = workspace.read_chats() {
-                    let by_id: HashMap<&str, &Chat> =
+                if let Ok(chats) = workspace.read_threads() {
+                    let by_id: HashMap<&str, &Thread> =
                         chats.iter().map(|c| (c.id.as_str(), c)).collect();
                     let mut cur = parent;
                     let mut seen = HashSet::new();
@@ -268,7 +268,7 @@ impl MetaHarnessServices {
                                 return r.to_owned();
                             }
                             if let Some(p) =
-                                c.parent_chat_id.as_deref().filter(|s| !s.trim().is_empty())
+                                c.parent_thread_id.as_deref().filter(|s| !s.trim().is_empty())
                             {
                                 cur = p.to_owned();
                                 continue;
@@ -941,7 +941,7 @@ fn event_belongs_to_tree(event: &RunTelemetryEvent, root_chat_id: &str) -> bool 
     event.root_chat_id.as_deref() == Some(root_chat_id) || event.chat_id == root_chat_id
 }
 
-fn chat_sender_label(chat: &Chat) -> String {
+fn chat_sender_label(chat: &Thread) -> String {
     let short: String = chat.id.chars().take(8).collect();
     match chat
         .title
@@ -1019,8 +1019,8 @@ fn summarize_events(
     }
 }
 
-fn resolve_root_in_chats(chat_id: &str, all_chats: &[Chat]) -> String {
-    let by_id: HashMap<&str, &Chat> = all_chats.iter().map(|c| (c.id.as_str(), c)).collect();
+fn resolve_root_in_chats(chat_id: &str, all_chats: &[Thread]) -> String {
+    let by_id: HashMap<&str, &Thread> = all_chats.iter().map(|c| (c.id.as_str(), c)).collect();
     let mut cur = chat_id;
     let mut seen = HashSet::new();
     seen.insert(cur);
@@ -1028,7 +1028,7 @@ fn resolve_root_in_chats(chat_id: &str, all_chats: &[Chat]) -> String {
         if let Some(r) = c.root_chat_id.as_deref().filter(|s| !s.trim().is_empty()) {
             return r.to_owned();
         }
-        if let Some(p) = c.parent_chat_id.as_deref().filter(|s| !s.trim().is_empty())
+        if let Some(p) = c.parent_thread_id.as_deref().filter(|s| !s.trim().is_empty())
             && seen.insert(p)
         {
             cur = p;
@@ -1041,15 +1041,15 @@ fn resolve_root_in_chats(chat_id: &str, all_chats: &[Chat]) -> String {
 
 /// Computes the effective tree depth for `chat_id`, taking the max of stored
 /// `chat.depth` and the cycle-safe walked parent chain length.
-pub(crate) fn effective_depth(all_chats: &[Chat], chat_id: &str) -> u8 {
-    let by_id: HashMap<&str, &Chat> = all_chats.iter().map(|c| (c.id.as_str(), c)).collect();
+pub(crate) fn effective_depth(all_chats: &[Thread], chat_id: &str) -> u8 {
+    let by_id: HashMap<&str, &Thread> = all_chats.iter().map(|c| (c.id.as_str(), c)).collect();
     let stored = by_id.get(chat_id).map_or(0, |c| c.depth);
     let mut walked = 0u8;
     let mut seen = HashSet::new();
     seen.insert(chat_id);
     let mut cursor = by_id
         .get(chat_id)
-        .and_then(|c| c.parent_chat_id.as_deref());
+        .and_then(|c| c.parent_thread_id.as_deref());
     while let Some(parent_id) = cursor {
         if !seen.insert(parent_id) {
             break;
@@ -1057,7 +1057,7 @@ pub(crate) fn effective_depth(all_chats: &[Chat], chat_id: &str) -> u8 {
         walked = walked.saturating_add(1);
         cursor = by_id
             .get(parent_id)
-            .and_then(|c| c.parent_chat_id.as_deref());
+            .and_then(|c| c.parent_thread_id.as_deref());
     }
     stored.max(walked)
 }
@@ -1101,7 +1101,7 @@ impl EngineRpc {
             pacific_rpc::Caller::Peer { .. } => Err(RpcError::Failed(
                 "forbidden: peer callers cannot invoke meta-harness RPCs directly".to_owned(),
             )),
-            pacific_rpc::Caller::Agent { chat: Some(chat) } => {
+            pacific_rpc::Caller::Agent { thread: Some(chat) } => {
                 let trimmed = chat.trim();
                 if trimmed.is_empty() {
                     Err(RpcError::Failed(
@@ -1111,7 +1111,7 @@ impl EngineRpc {
                     Ok(Some(trimmed.to_owned()))
                 }
             }
-            pacific_rpc::Caller::Agent { chat: None } => Err(RpcError::Failed(
+            pacific_rpc::Caller::Agent { thread: None } => Err(RpcError::Failed(
                 "forbidden: agent caller has no authenticated chat id".to_owned(),
             )),
         }
@@ -1122,7 +1122,7 @@ impl EngineRpc {
         chat_id: &str,
     ) -> (pacific_proto::SandboxLevel, pacific_proto::AccessMode) {
         self.workspace()
-            .chat(chat_id)
+            .thread(chat_id)
             .ok()
             .flatten()
             .and_then(|c| c.config)
@@ -1163,7 +1163,7 @@ impl EngineRpc {
         }
         let all_chats = self
             .workspace()
-            .read_chats()
+            .read_threads()
             .map_err(|e| RpcError::Failed(e.to_string()))?;
         Ok(build_ancestry_chain(target_id, &all_chats)
             .iter()
@@ -1217,7 +1217,7 @@ impl EngineRpc {
                     })?;
                 let caller_space = self
                     .workspace()
-                    .chat(agent_chat)
+                    .thread(agent_chat)
                     .map_err(|e| RpcError::Failed(e.to_string()))?
                     .and_then(|c| c.space_id);
                 if caller_space.as_deref() != Some(target) {
@@ -1278,10 +1278,10 @@ impl EngineRpc {
     fn agent_read_context(
         &self,
         agent_chat: &str,
-    ) -> Result<(Option<String>, String, HashSet<String>, Vec<Chat>), RpcError> {
+    ) -> Result<(Option<String>, String, HashSet<String>, Vec<Thread>), RpcError> {
         let all_chats = self
             .workspace()
-            .read_chats()
+            .read_threads()
             .map_err(|e| RpcError::Failed(e.to_string()))?;
         let caller_space = all_chats
             .iter()
@@ -1316,10 +1316,10 @@ impl EngineRpc {
 
     fn agent_can_read_chat(
         agent_chat: &str,
-        target: &Chat,
+        target: &Thread,
         caller_space: Option<&str>,
         caller_root: &str,
-        all_chats: &[Chat],
+        all_chats: &[Thread],
     ) -> bool {
         if target.id == agent_chat {
             return true;
@@ -1365,7 +1365,7 @@ impl EngineRpc {
         }
     }
 
-    pub(crate) fn allowed_workspace_roots(&self, chat: Option<&Chat>) -> Vec<PathBuf> {
+    pub(crate) fn allowed_workspace_roots(&self, chat: Option<&Thread>) -> Vec<PathBuf> {
         let mut roots = Vec::new();
         let Some(chat) = chat else {
             return roots;
@@ -1413,7 +1413,7 @@ impl EngineRpc {
 
     fn assert_path_in_allowed_roots(
         &self,
-        chat: Option<&Chat>,
+        chat: Option<&Thread>,
         path: &Path,
     ) -> Result<PathBuf, RpcError> {
         let canon = std::fs::canonicalize(path).map_err(|e| {
@@ -1434,15 +1434,15 @@ impl EngineRpc {
         path: &Path,
     ) -> Result<PathBuf, RpcError> {
         self.assert_agent_writable_sandbox(chat_id)?;
-        let chat = self.workspace().chat(chat_id).ok().flatten();
+        let chat = self.workspace().thread(chat_id).ok().flatten();
         self.assert_path_in_allowed_roots(chat.as_ref(), path)
     }
 
-    pub(crate) fn lazy_index_chats(&self, chats: &[Chat]) {
+    pub(crate) fn lazy_index_chats(&self, chats: &[Thread]) {
         let mh = self.meta_harness();
         let sessions = self.workspace().merged_sessions(&self.sessions().watch_sessions());
         let session_by_chat: HashMap<&str, &pacific_proto::Session> =
-            sessions.iter().map(|s| (s.chat_id.as_str(), s)).collect();
+            sessions.iter().map(|s| (s.thread_id.as_str(), s)).collect();
         let spaces = self.workspace().read_spaces().unwrap_or_default();
         let space_name_by_id: HashMap<&str, &str> = spaces
             .iter()
@@ -1450,7 +1450,7 @@ impl EngineRpc {
             .collect();
         let mut child_counts: HashMap<&str, usize> = HashMap::new();
         for c in chats {
-            if let Some(p) = c.parent_chat_id.as_deref() {
+            if let Some(p) = c.parent_thread_id.as_deref() {
                 *child_counts.entry(p).or_insert(0) += 1;
             }
         }
@@ -1527,7 +1527,7 @@ impl EngineRpc {
                 project_name: project_name.map(str::to_owned),
                 repo_id: repo_id.map(str::to_owned),
                 child_count,
-                parent_chat_id: chat.parent_chat_id.clone(),
+                parent_chat_id: chat.parent_thread_id.clone(),
                 root_chat_id: chat.root_chat_id.clone(),
                 depth: chat.depth,
                 tree_path: chat.tree_path.clone(),
@@ -1587,7 +1587,7 @@ impl EngineRpc {
                 let p: SearchThreadsParams = parse_params(params)?;
                 let chats = self
                     .workspace()
-                    .read_chats()
+                    .read_threads()
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
                 self.lazy_index_chats(&chats);
                 let mut query = p.q;
@@ -1607,7 +1607,7 @@ impl EngineRpc {
                 if let Some(agent_chat) = caller_agent.as_deref() {
                     let (caller_space, caller_root, _, all_chats) =
                         self.agent_read_context(agent_chat)?;
-                    let chat_by_id: HashMap<&str, &Chat> =
+                    let chat_by_id: HashMap<&str, &Thread> =
                         all_chats.iter().map(|c| (c.id.as_str(), c)).collect();
                     hits.retain(|hit| {
                         chat_by_id.get(hit.chat_id.as_str()).is_some_and(|target| {
@@ -1633,7 +1633,7 @@ impl EngineRpc {
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
                 let chats = self
                     .workspace()
-                    .read_chats()
+                    .read_threads()
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
                 let sessions = self.workspace().merged_sessions(&self.sessions().watch_sessions());
                 let items = mh.search_index.discover_spaces(
@@ -1701,7 +1701,7 @@ impl EngineRpc {
                 }
                 let tree_path = p.tree_path.or_else(|| {
                     self.workspace()
-                        .chat(&p.chat_id)
+                        .thread(&p.chat_id)
                         .ok()
                         .flatten()
                         .and_then(|c| c.tree_path)
@@ -1758,10 +1758,10 @@ impl EngineRpc {
                     .collect();
                 let sender_chat = caller_agent
                     .as_deref()
-                    .and_then(|cid| self.workspace().chat(cid).ok().flatten());
+                    .and_then(|cid| self.workspace().thread(cid).ok().flatten());
                 let all_chats = self
                     .workspace()
-                    .read_chats()
+                    .read_threads()
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
                 if let Some(agent_chat) = caller_agent.as_deref() {
                     let sender = sender_chat.as_ref().ok_or_else(|| {
@@ -1812,7 +1812,7 @@ impl EngineRpc {
                     }
                     if self
                         .workspace()
-                        .set_chat_draft(&chat_id, false)
+                        .set_thread_draft(&chat_id, false)
                         .map_err(|e| RpcError::Failed(e.to_string()))?
                     {
                         if let Some(prompt) = p
@@ -1825,7 +1825,7 @@ impl EngineRpc {
                         {
                             let body = if let Some(agent_chat) = caller_agent.as_deref() {
                                 let delegated = target.child_kind == Some(ChildKind::Subagent)
-                                    && target.parent_chat_id.as_deref() == Some(agent_chat);
+                                    && target.parent_thread_id.as_deref() == Some(agent_chat);
                                 let lbl = sender_label.as_deref().unwrap_or(agent_chat);
                                 pacific_proto::agent_messages::attributed(
                                     Some((agent_chat, lbl)),
@@ -1877,7 +1877,7 @@ impl EngineRpc {
                 }
                 let all_chats = self
                     .workspace()
-                    .read_chats()
+                    .read_threads()
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
                 let descendants = self.sessions().delegations().stop_tree_cascade(
                     target_chat_id,
@@ -1908,7 +1908,7 @@ impl EngineRpc {
                     }
                     let chat = self
                         .workspace()
-                        .chat(agent_chat)
+                        .thread(agent_chat)
                         .map_err(|e| RpcError::Failed(e.to_string()))?
                         .ok_or_else(|| {
                             RpcError::Failed(format!("forbidden: caller chat '{agent_chat}' not found"))
@@ -2032,7 +2032,7 @@ impl EngineRpc {
                         p.content_type.as_deref(),
                     )
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
-                let chat = self.workspace().chat(&author).ok().flatten();
+                let chat = self.workspace().thread(&author).ok().flatten();
                 mh.record_event(
                     &scope_id,
                     chat.as_ref(),
@@ -2061,7 +2061,7 @@ impl EngineRpc {
                         p.expected_revision,
                     )
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
-                let chat = self.workspace().chat(&author).ok().flatten();
+                let chat = self.workspace().thread(&author).ok().flatten();
                 mh.record_event(
                     &scope_id,
                     chat.as_ref(),
@@ -2107,7 +2107,7 @@ impl EngineRpc {
                     .artifacts
                     .copy(&from_scope, &p.from_path, &to_scope, &p.to_path, &author)
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
-                let chat = self.workspace().chat(&author).ok().flatten();
+                let chat = self.workspace().thread(&author).ok().flatten();
                 mh.record_event(
                     &to_scope,
                     chat.as_ref(),
@@ -2125,7 +2125,7 @@ impl EngineRpc {
                     p.scope_id.as_deref(),
                     p.chat_id.as_deref(),
                 )?;
-                let chat = self.workspace().chat(&author).ok().flatten();
+                let chat = self.workspace().thread(&author).ok().flatten();
                 let (export_root, dest_rel) = match (
                     p.workspace_root
                         .as_deref()
@@ -2269,7 +2269,7 @@ impl EngineRpc {
                     .tree_board
                     .post(&root_id, &p.topic, &author, &p.body, p.key.as_deref(), p.metadata)
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
-                let chat = self.workspace().chat(&author).ok().flatten();
+                let chat = self.workspace().thread(&author).ok().flatten();
                 mh.record_event(
                     &root_id,
                     chat.as_ref(),
@@ -2323,7 +2323,7 @@ impl EngineRpc {
                         strict_write_scopes: p.strict_write_scopes,
                     })
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
-                let chat = self.workspace().chat(&owner).ok().flatten();
+                let chat = self.workspace().thread(&owner).ok().flatten();
                 mh.record_event(
                     &root_id,
                     chat.as_ref(),
@@ -2345,7 +2345,7 @@ impl EngineRpc {
                     .tree_board
                     .release(&root_id, &p.key, &owner, p.mark_completed)
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
-                let chat = self.workspace().chat(&owner).ok().flatten();
+                let chat = self.workspace().thread(&owner).ok().flatten();
                 mh.record_event(
                     &root_id,
                     chat.as_ref(),
@@ -2367,7 +2367,7 @@ impl EngineRpc {
                     .tree_board
                     .vote(&root_id, &p.proposal_id, &voter, &p.choice, &p.rationale)
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
-                let chat = self.workspace().chat(&voter).ok().flatten();
+                let chat = self.workspace().thread(&voter).ok().flatten();
                 mh.record_event(
                     &root_id,
                     chat.as_ref(),
@@ -2665,7 +2665,7 @@ impl EngineRpc {
                 let (space_id, project_id) = if let Some(agent_chat) = caller_agent.as_deref() {
                     let caller_space = self
                         .workspace()
-                        .chat(agent_chat)
+                        .thread(agent_chat)
                         .map_err(|e| RpcError::Failed(e.to_string()))?
                         .and_then(|c| c.space_id);
                     if let Some(sid) = req_space_id
@@ -2911,7 +2911,7 @@ impl EngineRpc {
         let mh = self.meta_harness();
         let chat = self
             .workspace()
-            .chat(&p.chat_id)
+            .thread(&p.chat_id)
             .map_err(|e| RpcError::Failed(e.to_string()))?;
         let agent_ctx = if let Some(agent_chat) = caller_agent {
             let target = chat.as_ref().ok_or_else(|| {
@@ -2936,7 +2936,7 @@ impl EngineRpc {
         };
         let sessions = self.workspace().merged_sessions(&self.sessions().watch_sessions());
         let session_by_chat: HashMap<&str, &pacific_proto::Session> =
-            sessions.iter().map(|s| (s.chat_id.as_str(), s)).collect();
+            sessions.iter().map(|s| (s.thread_id.as_str(), s)).collect();
         let status = session_by_chat
             .get(p.chat_id.as_str())
             .map(|s| format!("{:?}", s.status).to_ascii_lowercase())
@@ -2952,7 +2952,7 @@ impl EngineRpc {
                 harness: c.config.as_ref().map(|cfg| cfg.harness.as_str().to_owned()),
                 model: c.config.as_ref().and_then(|cfg| cfg.model.clone()),
                 branch: c.branch.clone(),
-                parent_chat_id: c.parent_chat_id.clone(),
+                parent_chat_id: c.parent_thread_id.clone(),
                 root_chat_id: c.root_chat_id.clone(),
                 depth: c.depth,
                 tree_path: c.tree_path.clone(),
@@ -2969,11 +2969,11 @@ impl EngineRpc {
 
         let all_chats = match &agent_ctx {
             Some((_, _, _, chats)) => chats.clone(),
-            None => self.workspace().read_chats().unwrap_or_default(),
+            None => self.workspace().read_threads().unwrap_or_default(),
         };
         let children_summary: Vec<ThreadChildSummary> = all_chats
             .iter()
-            .filter(|c| c.parent_chat_id.as_deref() == Some(p.chat_id.as_str()))
+            .filter(|c| c.parent_thread_id.as_deref() == Some(p.chat_id.as_str()))
             .filter(|c| {
                 agent_ctx.as_ref().is_none_or(|(agent, sp, root, chats)| {
                     Self::agent_can_read_chat(agent, c, sp.as_deref(), root, chats)
@@ -3041,7 +3041,7 @@ impl EngineRpc {
         let mh = self.meta_harness();
         let target_chat = self
             .workspace()
-            .chat(&p.target_chat_id)
+            .thread(&p.target_chat_id)
             .map_err(|e| RpcError::Failed(e.to_string()))?;
         if let Some(agent_chat) = caller_agent {
             if target_chat.is_none() {
@@ -3420,7 +3420,7 @@ impl EngineRpc {
         let assert_agent_space = |agent_chat: &str, space_id: &str| -> Result<(), RpcError> {
             let caller_space = self
                 .workspace()
-                .chat(agent_chat)
+                .thread(agent_chat)
                 .ok()
                 .flatten()
                 .and_then(|c| c.space_id);
@@ -3593,9 +3593,9 @@ impl EngineCodeModeHost {
         }
     }
 
-    fn caller_chat(&self) -> Option<Chat> {
+    fn caller_chat(&self) -> Option<Thread> {
         let cid = self.caller_chat_id.as_deref()?;
-        self.rpc.workspace().chat(cid).ok().flatten()
+        self.rpc.workspace().thread(cid).ok().flatten()
     }
 
     fn caller_root_id(&self) -> String {
@@ -3660,7 +3660,7 @@ impl EngineCodeModeHost {
     fn check_and_prepare_spawn(
         &self,
         spec: &Value,
-    ) -> Result<(String, Chat, SpawnCheckRequest), String> {
+    ) -> Result<(String, Thread, SpawnCheckRequest), String> {
         let prompt = spec
             .get("prompt")
             .and_then(Value::as_str)
@@ -3674,7 +3674,7 @@ impl EngineCodeModeHost {
         let all_chats = self
             .rpc
             .workspace()
-            .read_chats()
+            .read_threads()
             .map_err(|e| e.to_string())?;
         let parent = all_chats
             .iter()
@@ -3699,7 +3699,7 @@ impl EngineCodeModeHost {
             .filter(|c| {
                 c.id != root_id
                     && (c.root_chat_id.as_deref() == Some(root_id.as_str())
-                        || c.parent_chat_id.as_deref() == Some(root_id.as_str())
+                        || c.parent_thread_id.as_deref() == Some(root_id.as_str())
                         || build_ancestry_chain(&c.id, &all_chats)
                             .iter()
                             .any(|anc| anc == &root_id))
@@ -3787,7 +3787,7 @@ impl EngineCodeModeHost {
             .unwrap_or(max_access);
         let (sandbox, access, _) =
             pacific_proto::cap_access((asked_sandbox, asked_access), (max_sandbox, max_access));
-        let config = Some(ChatConfig {
+        let config = Some(ThreadConfig {
             harness,
             model: model.clone(),
             reasoning: None,
@@ -3815,7 +3815,7 @@ impl EngineCodeModeHost {
 
         self.rpc
             .workspace()
-            .create_chat_hosted_with_meta(
+            .create_thread_hosted_with_meta(
                 &child_id,
                 parent.space_id.as_deref(),
                 Some(&parent.device_id),
@@ -3836,7 +3836,7 @@ impl EngineCodeModeHost {
             )
             .map_err(|e| e.to_string())?;
         if let Some(ref t) = title
-            && let Err(err) = self.rpc.workspace().rename_chat(&child_id, t)
+            && let Err(err) = self.rpc.workspace().rename_thread(&child_id, t)
         {
             tracing::warn!(child = %child_id, error = %err, "failed to rename spawned child chat");
         }
@@ -3845,7 +3845,7 @@ impl EngineCodeModeHost {
             .rpc
             .workspace()
             .merged_sessions(&self.rpc.sessions().watch_sessions());
-        let child_chat = self.rpc.workspace().chat(&child_id).ok().flatten();
+        let child_chat = self.rpc.workspace().thread(&child_id).ok().flatten();
         let baseline = child_chat
             .as_ref()
             .map(|c| crate::delegation::baseline_of(&sessions, c))
@@ -3876,9 +3876,9 @@ impl EngineCodeModeHost {
 
         let task = match self.rpc.sessions().delegations().register_nested(
             crate::delegation::NewTask {
-                parent_chat_id: parent.id.clone(),
+                parent_thread_id: parent.id.clone(),
                 parent_turn_id,
-                child_chat_id: child_id.clone(),
+                child_thread_id: child_id.clone(),
                 target_device_id: parent.device_id.clone(),
                 message_id,
                 harness,
@@ -3887,6 +3887,7 @@ impl EngineCodeModeHost {
                 mode: DelegationMode::Async,
                 completion_wake: wake,
                 baseline,
+                of_space: false,
             },
             crate::delegation::NestedTaskMeta {
                 root_chat_id: Some(grant.root_chat_id.clone()),
@@ -3900,7 +3901,7 @@ impl EngineCodeModeHost {
             Err(err) => {
                 crate::delegation::interrupt(self.rpc.doc_host(), &child_id);
                 let _ = self.rpc.sessions().interrupt(&child_id).await;
-                let _ = self.rpc.workspace().set_chat_archived(&child_id, true);
+                let _ = self.rpc.workspace().set_thread_archived(&child_id, true);
                 return Err(err);
             }
         };
@@ -3949,7 +3950,7 @@ impl EngineCodeModeHost {
                 let chat = self
                     .rpc
                     .workspace()
-                    .chat(id)
+                    .thread(id)
                     .map_err(|e| e.to_string())?;
                 if matches!(self.caller, pacific_rpc::Caller::Agent { .. }) {
                     let agent_chat = self
@@ -4032,7 +4033,7 @@ impl EngineCodeModeHost {
                     .merged_sessions(&self.rpc.sessions().watch_sessions());
                 let mut items = Vec::with_capacity(ids.len());
                 for id in ids {
-                    let chat = self.rpc.workspace().chat(&id).ok().flatten();
+                    let chat = self.rpc.workspace().thread(&id).ok().flatten();
                     if let Some((agent_chat, caller_space, caller_root, all_chats)) = &agent_ctx {
                         let Some(ref target) = chat else {
                             return Err(format!("forbidden: target chat '{id}' not found"));
@@ -4052,7 +4053,7 @@ impl EngineCodeModeHost {
                     }
                     let status = sessions
                         .iter()
-                        .find(|s| s.chat_id == id)
+                        .find(|s| s.thread_id == id)
                         .map(|s| format!("{:?}", s.status).to_ascii_lowercase())
                         .unwrap_or_else(|| "idle".to_owned());
                     let note = mh.governance.get_progress_note(&id);
@@ -4089,19 +4090,19 @@ impl EngineCodeModeHost {
                 let target_chat = self
                     .rpc
                     .workspace()
-                    .chat(target_id)
+                    .thread(target_id)
                     .map_err(|e| e.to_string())?
                     .ok_or_else(|| format!("target chat '{target_id}' not found"))?;
                 let all_chats = self
                     .rpc
                     .workspace()
-                    .read_chats()
+                    .read_threads()
                     .map_err(|e| e.to_string())?;
                 mh.governance
                     .check_message_allowed(sender_chat, &target_chat, &all_chats, peer)
                     .map_err(|e| e.to_string())?;
                 let delegated = target_chat.child_kind == Some(ChildKind::Subagent)
-                    && target_chat.parent_chat_id.as_deref() == Some(sender_chat.id.as_str());
+                    && target_chat.parent_thread_id.as_deref() == Some(sender_chat.id.as_str());
                 let label = chat_sender_label(sender_chat);
                 let attributed = pacific_proto::agent_messages::attributed(
                     Some((sender_chat.id.as_str(), label.as_str())),
@@ -4235,7 +4236,7 @@ impl EngineCodeModeHost {
                     .ok_or_else(|| "MCP server pool unavailable".to_owned())?
                     .external_pool();
                 let scope = pacific_mcp::pool::SessionScope {
-                    chat_id: self.caller_chat_id.clone(),
+                    thread_id: self.caller_chat_id.clone(),
                     cwd: caller.as_ref().and_then(|c| c.cwd.clone()),
                     revocation: None,
                 };
@@ -4260,7 +4261,7 @@ impl EngineCodeModeHost {
                     .ok_or_else(|| "MCP server pool unavailable".to_owned())?
                     .external_pool();
                 let scope = pacific_mcp::pool::SessionScope {
-                    chat_id: self.caller_chat_id.clone(),
+                    thread_id: self.caller_chat_id.clone(),
                     cwd: caller.as_ref().and_then(|c| c.cwd.clone()),
                     revocation: None,
                 };
@@ -4293,7 +4294,7 @@ impl EngineCodeModeHost {
                     .ok_or_else(|| "MCP server pool unavailable".to_owned())?
                     .external_pool();
                 let scope = pacific_mcp::pool::SessionScope {
-                    chat_id: self.caller_chat_id.clone(),
+                    thread_id: self.caller_chat_id.clone(),
                     cwd: caller.as_ref().and_then(|c| c.cwd.clone()),
                     revocation: None,
                 };
@@ -4323,7 +4324,7 @@ impl EngineCodeModeHost {
                 }
                 let inner_args = args.get("args").cloned().unwrap_or_else(|| json!({}));
                 let reply = match &self.caller {
-                    pacific_rpc::Caller::Agent { chat: Some(chat_id) } => {
+                    pacific_rpc::Caller::Agent { thread: Some(chat_id) } => {
                         let trimmed = chat_id.trim();
                         if trimmed.is_empty() {
                             return Err("forbidden: missing authenticated agent chat id".to_owned());
@@ -4334,7 +4335,7 @@ impl EngineCodeModeHost {
                         );
                         svc.handle(name, inner_args).await
                     }
-                    pacific_rpc::Caller::Agent { chat: None } => {
+                    pacific_rpc::Caller::Agent { thread: None } => {
                         return Err("forbidden: agent caller has no authenticated chat id".to_owned());
                     }
                     pacific_rpc::Caller::Peer { .. } => {
@@ -4370,14 +4371,14 @@ impl EngineCodeModeHost {
     }
 }
 
-pub(crate) fn build_ancestry_chain(chat_id: &str, all_chats: &[Chat]) -> Vec<String> {
-    let by_id: HashMap<&str, &Chat> = all_chats.iter().map(|c| (c.id.as_str(), c)).collect();
+pub(crate) fn build_ancestry_chain(chat_id: &str, all_chats: &[Thread]) -> Vec<String> {
+    let by_id: HashMap<&str, &Thread> = all_chats.iter().map(|c| (c.id.as_str(), c)).collect();
     let mut chain = Vec::new();
     let mut seen = HashSet::new();
     seen.insert(chat_id.to_owned());
     let mut cur = by_id
         .get(chat_id)
-        .and_then(|c| c.parent_chat_id.as_deref());
+        .and_then(|c| c.parent_thread_id.as_deref());
     while let Some(parent_id) = cur {
         if !seen.insert(parent_id.to_owned()) {
             break;
@@ -4385,7 +4386,7 @@ pub(crate) fn build_ancestry_chain(chat_id: &str, all_chats: &[Chat]) -> Vec<Str
         chain.push(parent_id.to_owned());
         cur = by_id
             .get(parent_id)
-            .and_then(|c| c.parent_chat_id.as_deref());
+            .and_then(|c| c.parent_thread_id.as_deref());
     }
     chain
 }
@@ -4496,12 +4497,12 @@ mod tests {
         let _ = env
             .rpc
             .workspace()
-            .create_chat_hosted_with_meta(
+            .create_thread_hosted_with_meta(
                 "root-1",
                 Some("sp-1"),
                 Some("dev-1"),
                 None,
-                Some(ChatConfig {
+                Some(ThreadConfig {
                     harness: HarnessId::ClaudeCode,
                     model: Some("claude-sonnet-4".into()),
                     reasoning: None,
@@ -4522,7 +4523,7 @@ mod tests {
                     ..Default::default()
                 },
             );
-        let _ = env.rpc.workspace().rename_chat("root-1", "Meta Harness Coordinator");
+        let _ = env.rpc.workspace().rename_thread("root-1", "Meta Harness Coordinator");
 
         let script = r##"
             const [spaces, claim, artifact, found, mem] = await Promise.all([
@@ -4640,7 +4641,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let child = env.rpc.workspace().chat("child-1").unwrap().unwrap();
+        let child = env.rpc.workspace().thread("child-1").unwrap().unwrap();
         assert_eq!(child.root_chat_id.as_deref(), Some("root-1"));
         assert_eq!(child.depth, 1);
         assert_eq!(child.tree_path.as_deref(), Some("1"));
@@ -4663,7 +4664,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let gc = env.rpc.workspace().chat("grandchild-1").unwrap().unwrap();
+        let gc = env.rpc.workspace().thread("grandchild-1").unwrap().unwrap();
         assert_eq!(gc.root_chat_id.as_deref(), Some("root-1"));
         assert_eq!(gc.depth, 2);
         assert_eq!(gc.tree_path.as_deref(), Some("1.1"));
@@ -4734,7 +4735,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(started["started"], json!(["child-1"]));
-        assert!(!env.rpc.workspace().chat("child-1").unwrap().unwrap().draft);
+        assert!(!env.rpc.workspace().thread("child-1").unwrap().unwrap().draft);
 
         // 10: Stop tree cascade
         let stopped = env
@@ -4921,8 +4922,8 @@ mod tests {
             )
             .await
             .unwrap();
-        let root_chat = env.rpc.workspace().chat("root-1").unwrap().unwrap();
-        let child_chat = env.rpc.workspace().chat("child-1").unwrap().unwrap();
+        let root_chat = env.rpc.workspace().thread("root-1").unwrap().unwrap();
+        let child_chat = env.rpc.workspace().thread("child-1").unwrap().unwrap();
         let child_ctx = env.rpc.sessions().build_frozen_session_context(&child_chat).unwrap();
         assert!(child_ctx.contains("SHARED CREW RULE"));
         assert!(!child_ctx.contains("SECRET COORDINATOR ONLY"));
@@ -5008,21 +5009,21 @@ mod tests {
             .unwrap();
         env.rpc
             .call_meta_policy_set("root-gov", DelegationPolicy { max_depth: 1, allow_sibling_messaging: false, ..Default::default() });
-        env.rpc.workspace().create_chat_hosted_with_meta(
+        env.rpc.workspace().create_thread_hosted_with_meta(
             "root-gov", Some("sp-1"), Some("dev-1"), None, None, None, None, None,
             ChatMetaOverlay { root_chat_id: Some("root-gov".into()), depth: Some(0), tree_path: Some("0".into()), ..Default::default() },
         ).unwrap();
-        env.rpc.workspace().create_chat_hosted_with_meta(
+        env.rpc.workspace().create_thread_hosted_with_meta(
             "sib-a", Some("sp-1"), Some("dev-1"), None, None, None, Some("root-gov".into()), Some(ChildKind::Subagent),
             ChatMetaOverlay { root_chat_id: Some("root-gov".into()), depth: Some(1), tree_path: Some("1".into()), ..Default::default() },
         ).unwrap();
-        env.rpc.workspace().create_chat_hosted_with_meta(
+        env.rpc.workspace().create_thread_hosted_with_meta(
             "sib-b", Some("sp-1"), Some("dev-1"), None, None, None, Some("root-gov".into()), Some(ChildKind::Subagent),
             ChatMetaOverlay { root_chat_id: Some("root-gov".into()), depth: Some(1), tree_path: Some("2".into()), ..Default::default() },
         ).unwrap();
 
         // Sibling spawn past maxDepth=1 refused via REGISTER_DELEGATED_TASK
-        env.rpc.workspace().create_chat_hosted_with_meta(
+        env.rpc.workspace().create_thread_hosted_with_meta(
             "too-deep", Some("sp-1"), Some("dev-1"), None, None, None, Some("sib-a".into()), Some(ChildKind::Subagent),
             ChatMetaOverlay { root_chat_id: Some("root-gov".into()), depth: Some(2), tree_path: Some("1.1".into()), ..Default::default() },
         ).unwrap();
@@ -5043,8 +5044,7 @@ mod tests {
             env.rpc.clone(),
             Some("sib-a".into()),
             "gov-run".into(),
-            pacific_rpc::Caller::Agent {
-                chat: Some("sib-a".into()),
+            pacific_rpc::Caller::Agent { thread: Some("sib-a".into()),
             },
         );
         let msg_err = host
@@ -5062,7 +5062,7 @@ mod tests {
             .workspace()
             .create_space("sp-a", "dev-1", ws_dir.to_str().unwrap(), Some("A".into()), false)
             .unwrap();
-        let supervised_cfg = Some(ChatConfig {
+        let supervised_cfg = Some(ThreadConfig {
             harness: HarnessId::ClaudeCode,
             model: None,
             reasoning: None,
@@ -5075,7 +5075,7 @@ mod tests {
         });
         env.rpc
             .workspace()
-            .create_chat_hosted_with_meta(
+            .create_thread_hosted_with_meta(
                 "root-a",
                 Some("sp-a"),
                 Some("dev-1"),
@@ -5094,7 +5094,7 @@ mod tests {
             .unwrap();
         env.rpc
             .workspace()
-            .create_chat_hosted_with_meta(
+            .create_thread_hosted_with_meta(
                 "root-b",
                 Some("sp-a"),
                 Some("dev-1"),
@@ -5112,8 +5112,7 @@ mod tests {
             )
             .unwrap();
 
-        let agent_a = pacific_rpc::Caller::Agent {
-            chat: Some("root-a".into()),
+        let agent_a = pacific_rpc::Caller::Agent { thread: Some("root-a".into()),
         };
 
         // 1. tool.call refuses TreePolicySet, RunCommand, and CodemodeExec for Caller::Agent
@@ -5281,12 +5280,12 @@ mod tests {
             .unwrap();
         env.rpc
             .workspace()
-            .create_chat_hosted_with_meta(
+            .create_thread_hosted_with_meta(
                 "parent-ro",
                 Some("sp-cap"),
                 Some("dev-1"),
                 None,
-                Some(ChatConfig {
+                Some(ThreadConfig {
                     harness: HarnessId::ClaudeCode,
                     model: Some("claude-sonnet-4".into()),
                     reasoning: None,
@@ -5312,8 +5311,7 @@ mod tests {
             env.rpc.clone(),
             Some("parent-ro".into()),
             "cap-run".into(),
-            pacific_rpc::Caller::Agent {
-                chat: Some("parent-ro".into()),
+            pacific_rpc::Caller::Agent { thread: Some("parent-ro".into()),
             },
         );
         let spawned = host
@@ -5333,7 +5331,7 @@ mod tests {
         let child_cfg = env
             .rpc
             .workspace()
-            .chat(child_id)
+            .thread(child_id)
             .unwrap()
             .unwrap()
             .config
@@ -5356,12 +5354,12 @@ mod tests {
             .unwrap();
         env.rpc
             .workspace()
-            .create_chat_hosted_with_meta(
+            .create_thread_hosted_with_meta(
                 "agent-1",
                 Some("sp-mut"),
                 Some("dev-1"),
                 None,
-                Some(ChatConfig {
+                Some(ThreadConfig {
                     harness: HarnessId::ClaudeCode,
                     model: None,
                     reasoning: None,
@@ -5385,7 +5383,7 @@ mod tests {
             .unwrap();
         env.rpc
             .workspace()
-            .create_chat_hosted_with_meta(
+            .create_thread_hosted_with_meta(
                 "other-root",
                 Some("sp-mut"),
                 Some("dev-1"),
@@ -5403,8 +5401,7 @@ mod tests {
             )
             .unwrap();
 
-        let caller = pacific_rpc::Caller::Agent {
-            chat: Some("agent-1".into()),
+        let caller = pacific_rpc::Caller::Agent { thread: Some("agent-1".into()),
         };
         let host = EngineCodeModeHost::new(
             env.rpc.clone(),
@@ -5456,7 +5453,7 @@ mod tests {
             .unwrap();
         env.rpc
             .workspace()
-            .create_chat_hosted_with_meta(
+            .create_thread_hosted_with_meta(
                 "agent-ref",
                 Some("sp-ref"),
                 Some("dev-1"),
@@ -5487,8 +5484,7 @@ mod tests {
             .unwrap();
         let global_id = global["id"].as_str().unwrap().to_owned();
 
-        let caller = pacific_rpc::Caller::Agent {
-            chat: Some("agent-ref".into()),
+        let caller = pacific_rpc::Caller::Agent { thread: Some("agent-ref".into()),
         };
         let res = pacific_rpc::with_caller(
             caller,
@@ -5537,12 +5533,12 @@ mod tests {
             .unwrap();
         env.rpc
             .workspace()
-            .create_chat_hosted_with_meta(
+            .create_thread_hosted_with_meta(
                 "ver-chat",
                 Some("sp-ver"),
                 Some("dev-1"),
                 None,
-                Some(ChatConfig {
+                Some(ThreadConfig {
                     harness: HarnessId::ClaudeCode,
                     model: None,
                     reasoning: None,
@@ -5615,7 +5611,7 @@ mod tests {
             .unwrap();
         env.rpc
             .workspace()
-            .create_chat_hosted_with_meta(
+            .create_thread_hosted_with_meta(
                 "parent-s",
                 Some("sp-stop"),
                 Some("dev-1"),
@@ -5634,7 +5630,7 @@ mod tests {
             .unwrap();
         env.rpc
             .workspace()
-            .create_chat_hosted_with_meta(
+            .create_thread_hosted_with_meta(
                 "child-s",
                 Some("sp-stop"),
                 Some("dev-1"),
@@ -5653,7 +5649,7 @@ mod tests {
             .unwrap();
         env.rpc
             .workspace()
-            .create_chat_hosted_with_meta(
+            .create_thread_hosted_with_meta(
                 "grandchild-s",
                 Some("sp-stop"),
                 Some("dev-1"),
@@ -5709,12 +5705,12 @@ mod tests {
             .unwrap();
         env.rpc
             .workspace()
-            .create_chat_hosted_with_meta(
+            .create_thread_hosted_with_meta(
                 "parent-a",
                 Some("space-a"),
                 Some("dev-1"),
                 None,
-                Some(ChatConfig {
+                Some(ThreadConfig {
                     harness: HarnessId::ClaudeCode,
                     model: None,
                     reasoning: None,
@@ -5802,7 +5798,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let child = env.rpc.workspace().chat("good-child").unwrap().unwrap();
+        let child = env.rpc.workspace().thread("good-child").unwrap().unwrap();
         assert_eq!(child.space_id.as_deref(), Some("space-a"));
         assert_eq!(child.device_id, "dev-1");
         assert_eq!(
@@ -5822,12 +5818,12 @@ mod tests {
             .unwrap();
         env.rpc
             .workspace()
-            .create_chat_hosted_with_meta(
+            .create_thread_hosted_with_meta(
                 "ro-chat",
                 Some("sp-g"),
                 Some("dev-1"),
                 None,
-                Some(ChatConfig {
+                Some(ThreadConfig {
                     harness: HarnessId::ClaudeCode,
                     model: None,
                     reasoning: None,
@@ -5850,8 +5846,7 @@ mod tests {
             )
             .unwrap();
 
-        let ro_caller = pacific_rpc::Caller::Agent {
-            chat: Some("ro-chat".into()),
+        let ro_caller = pacific_rpc::Caller::Agent { thread: Some("ro-chat".into()),
         };
         pacific_rpc::with_caller(ro_caller, async {
             assert!(
@@ -5884,7 +5879,7 @@ mod tests {
         // START_DRAFT_THREADS deduplicates IDs and skips non-draft already-started chats.
         env.rpc
             .workspace()
-            .create_chat_hosted_with_meta(
+            .create_thread_hosted_with_meta(
                 "draft-c",
                 Some("sp-g"),
                 Some("dev-1"),
@@ -5904,7 +5899,7 @@ mod tests {
             .unwrap();
         env.rpc
             .workspace()
-            .create_chat_hosted_with_meta(
+            .create_thread_hosted_with_meta(
                 "live-c",
                 Some("sp-g"),
                 Some("dev-1"),
@@ -5944,21 +5939,23 @@ mod tests {
         assert!(live_entries.is_empty(), "non-draft chat must not receive prompt");
 
         // Stopped chat is refused in spawn_child before creating any child chat.
-        env.rpc.sessions().delegations().stop_parent("ro-chat", Some("start"));
-        let before_count = env.rpc.workspace().read_chats().unwrap().len();
+        env.rpc
+            .sessions()
+            .delegations()
+            .stop_parent("ro-chat", Some("start"), crate::delegation::Stopping::Everything);
+        let before_count = env.rpc.workspace().read_threads().unwrap().len();
         let host = EngineCodeModeHost::new(
             env.rpc.clone(),
             Some("ro-chat".into()),
             "stop-run".into(),
-            pacific_rpc::Caller::Agent {
-                chat: Some("ro-chat".into()),
+            pacific_rpc::Caller::Agent { thread: Some("ro-chat".into()),
             },
         );
         let err = host
             .invoke("threads.spawn", json!({ "prompt": "should not spawn" }))
             .await;
         assert!(err.is_err());
-        assert_eq!(env.rpc.workspace().read_chats().unwrap().len(), before_count);
+        assert_eq!(env.rpc.workspace().read_threads().unwrap().len(), before_count);
     }
 }
 

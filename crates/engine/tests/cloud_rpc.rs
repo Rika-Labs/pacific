@@ -185,7 +185,7 @@ async fn waking_on_a_size_and_the_default_size_reach_the_edge() {
         if request.contains("/retry") {
             return (
                 200,
-                r#"{"chatId":"chat-1","deviceId":"cloud-s1","spaceId":"sp","state":"provisioning","createdAt":1}"#
+                r#"{"chatId":"thread-1","deviceId":"cloud-s1","spaceId":"sp","state":"provisioning","createdAt":1}"#
                     .to_string(),
             );
         }
@@ -199,7 +199,7 @@ async fn waking_on_a_size_and_the_default_size_reach_the_edge() {
             }
             return (
                 200,
-                r#"{"chatId":"chat-1","deviceId":"cloud-s1","spaceId":"sp","state":"starting","createdAt":1,"machine":"xlarge"}"#
+                r#"{"chatId":"thread-1","deviceId":"cloud-s1","spaceId":"sp","state":"starting","createdAt":1,"machine":"xlarge"}"#
                     .to_string(),
             );
         }
@@ -227,7 +227,7 @@ async fn waking_on_a_size_and_the_default_size_reach_the_edge() {
     let woke: pacific_proto::CloudSession = client
         .call_as(
             methods::CLOUD_SESSION_WAKE,
-            serde_json::json!({ "chatId": "chat-1", "machine": "xlarge" }),
+            serde_json::json!({ "chatId": "thread-1", "machine": "xlarge" }),
         )
         .await
         .unwrap();
@@ -236,14 +236,14 @@ async fn waking_on_a_size_and_the_default_size_reach_the_edge() {
     let _: pacific_proto::CloudSession = client
         .call_as(
             methods::CLOUD_SESSION_WAKE,
-            serde_json::json!({ "chatId": "chat-1" }),
+            serde_json::json!({ "chatId": "thread-1" }),
         )
         .await
         .unwrap();
     let fresh: pacific_proto::CloudSession = client
         .call_as(
             methods::CLOUD_SESSION_RETRY,
-            serde_json::json!({ "chatId": "chat-1", "machine": "large" }),
+            serde_json::json!({ "chatId": "thread-1", "machine": "large" }),
         )
         .await
         .unwrap();
@@ -251,7 +251,7 @@ async fn waking_on_a_size_and_the_default_size_reach_the_edge() {
     let refused = client
         .call_as::<pacific_proto::CloudSession>(
             methods::CLOUD_SESSION_WAKE,
-            serde_json::json!({ "chatId": "chat-1", "machine": "small" }),
+            serde_json::json!({ "chatId": "thread-1", "machine": "small" }),
         )
         .await
         .unwrap_err();
@@ -269,7 +269,7 @@ async fn waking_on_a_size_and_the_default_size_reach_the_edge() {
     assert_eq!(status.machine.as_deref(), Some("large"));
 
     let seen = seen.lock().unwrap().clone();
-    let wake = format!("POST /cloud/{org}/sessions/chat-1/wake");
+    let wake = format!("POST /cloud/{org}/sessions/thread-1/wake");
     let wakes: Vec<serde_json::Value> = seen
         .iter()
         .filter(|(request, _)| *request == wake)
@@ -283,7 +283,7 @@ async fn waking_on_a_size_and_the_default_size_reach_the_edge() {
             serde_json::json!({ "machine": "small" }),
         ]
     );
-    let retry = format!("POST /cloud/{org}/sessions/chat-1/retry");
+    let retry = format!("POST /cloud/{org}/sessions/thread-1/retry");
     let (_, body) = seen
         .iter()
         .find(|(request, _)| *request == retry)
@@ -412,8 +412,8 @@ fn cloud_edge(request: &str, body: &str) -> (u16, String) {
         return (200, r#"{"branches":["dev","main","feature/x"]}"#.into());
     }
     if request.starts_with("POST ") && request.ends_with("/sessions") {
-        let chat_id = json["chatId"].as_str().unwrap_or_default();
-        if chat_id == "chat-fail" {
+        let thread_id = json["chatId"].as_str().unwrap_or_default();
+        if thread_id == "thread-fail" {
             return (
                 503,
                 r#"{"error":"unavailable","message":"Cloud is down"}"#.into(),
@@ -424,7 +424,7 @@ fn cloud_edge(request: &str, body: &str) -> (u16, String) {
             .and_then(|full| full.split('/').nth(1))
             .unwrap_or_default();
         let session = serde_json::json!({
-            "chatId": chat_id, "deviceId": format!("cloud-s-{chat_id}"),
+            "chatId": thread_id, "deviceId": format!("cloud-s-{thread_id}"),
             "spaceId": json["spaceId"], "repo": json["repo"]["fullName"],
             "path": format!("/home/user/{name}"), "state": "provisioning", "createdAt": 1
         });
@@ -476,7 +476,7 @@ async fn local_project(
 }
 
 #[tokio::test]
-async fn chats_run_on_cloud_get_their_own_session_machines() {
+async fn threads_run_on_cloud_get_their_own_session_machines() {
     let (edge_url, seen) = scripted_edge(cloud_edge).await;
     let dir = tempfile::tempdir().unwrap();
     let core = EngineCore::assemble(
@@ -494,52 +494,52 @@ async fn chats_run_on_cloud_get_their_own_session_machines() {
     let created = create(
         &client,
         serde_json::json!({
-        "chatId": "chat-1", "spaceId": "sp-app", "cloud": true }),
+        "chatId": "thread-1", "spaceId": "sp-app", "cloud": true }),
     )
     .await
     .unwrap();
-    assert_eq!(created["deviceId"], "cloud-s-chat-1");
+    assert_eq!(created["deviceId"], "cloud-s-thread-1");
     assert_eq!(created["cwd"], "/home/user/app");
-    let chat = core.workspace.chat("chat-1").unwrap().unwrap();
-    assert_eq!(chat.device_id, "cloud-s-chat-1");
-    assert_eq!(chat.space_id.as_deref(), Some("sp-app"));
-    assert_eq!(chat.cwd.as_deref(), Some("/home/user/app"));
+    let thread = core.workspace.thread("thread-1").unwrap().unwrap();
+    assert_eq!(thread.device_id, "cloud-s-thread-1");
+    assert_eq!(thread.space_id.as_deref(), Some("sp-app"));
+    assert_eq!(thread.cwd.as_deref(), Some("/home/user/app"));
 
     create(
         &client,
         serde_json::json!({
-        "chatId": "chat-2", "spaceId": "sp-app", "cloud": true, "branch": "dev" }),
+        "chatId": "thread-2", "spaceId": "sp-app", "cloud": true, "branch": "dev" }),
     )
     .await
     .unwrap();
     assert_eq!(
-        core.workspace.chat("chat-2").unwrap().unwrap().device_id,
-        "cloud-s-chat-2"
+        core.workspace.thread("thread-2").unwrap().unwrap().device_id,
+        "cloud-s-thread-2"
     );
 
     create(
         &client,
         serde_json::json!({
-        "chatId": "side-1", "spaceId": "sp-app", "parentChatId": "chat-1" }),
+        "chatId": "side-1", "spaceId": "sp-app", "parentChatId": "thread-1" }),
     )
     .await
     .unwrap();
-    let side = core.workspace.chat("side-1").unwrap().unwrap();
-    assert_eq!(side.device_id, "cloud-s-chat-1");
+    let side = core.workspace.thread("side-1").unwrap().unwrap();
+    assert_eq!(side.device_id, "cloud-s-thread-1");
     assert_eq!(side.cwd.as_deref(), Some("/home/user/app"));
 
     use pacific_rpc::RpcService as _;
     let rpc = core.rpc_service();
-    let agent_creates = |chat_id: &str, device: Option<String>| {
+    let agent_creates = |thread_id: &str, device: Option<String>| {
         let mut op = serde_json::json!({
-            "op": "createChat", "chatId": chat_id, "spaceId": "sp-app", "parentChatId": "chat-1",
+            "op": "createChat", "chatId": thread_id, "spaceId": "sp-app", "parentChatId": "thread-1",
             "config": { "harness": "mock", "sandbox": "workspace-write", "access": "full-access" },
         });
         if let Some(device) = device {
             op["deviceId"] = serde_json::json!(device);
         }
         pacific_rpc::with_caller(
-            pacific_rpc::Caller::Agent { chat: None },
+            pacific_rpc::Caller::Agent { thread: None },
             rpc.handle(methods::MUTATE, op),
         )
     };
@@ -547,54 +547,54 @@ async fn chats_run_on_cloud_get_their_own_session_machines() {
         .await
         .unwrap();
     assert_eq!(
-        core.workspace.chat("side-here").unwrap().unwrap().device_id,
+        core.workspace.thread("side-here").unwrap().unwrap().device_id,
         core.workspace.device_id()
     );
-    agent_creates("side-there", Some("cloud-s-chat-1".into()))
+    agent_creates("side-there", Some("cloud-s-thread-1".into()))
         .await
         .unwrap();
     assert_eq!(
         core.workspace
-            .chat("side-there")
+            .thread("side-there")
             .unwrap()
             .unwrap()
             .device_id,
-        "cloud-s-chat-1"
+        "cloud-s-thread-1"
     );
     agent_creates("side-unnamed", None).await.unwrap();
     assert_eq!(
         core.workspace
-            .chat("side-unnamed")
+            .thread("side-unnamed")
             .unwrap()
             .unwrap()
             .device_id,
-        "cloud-s-chat-1"
+        "cloud-s-thread-1"
     );
 
-    let session_bodies = |chat_id: &str| -> Vec<serde_json::Value> {
+    let session_bodies = |thread_id: &str| -> Vec<serde_json::Value> {
         seen.lock()
             .unwrap()
             .iter()
             .filter(|(request, _)| request.starts_with("POST ") && request.ends_with("/sessions"))
             .filter_map(|(_, body)| serde_json::from_str::<serde_json::Value>(body).ok())
-            .filter(|body| body["chatId"] == chat_id)
+            .filter(|body| body["chatId"] == thread_id)
             .collect()
     };
-    assert!(session_bodies("chat-1")[0].get("reach").is_none());
+    assert!(session_bodies("thread-1")[0].get("reach").is_none());
     create(
         &client,
         serde_json::json!({
-        "chatId": "chat-isolated", "spaceId": "sp-app", "cloud": true, "cloudReach": "isolated" }),
+        "chatId": "thread-isolated", "spaceId": "sp-app", "cloud": true, "cloudReach": "isolated" }),
     )
     .await
     .unwrap();
-    assert_eq!(session_bodies("chat-isolated")[0]["reach"], "isolated");
+    assert_eq!(session_bodies("thread-isolated")[0]["reach"], "isolated");
     pacific_rpc::with_caller(
-        pacific_rpc::Caller::Agent { chat: None },
+        pacific_rpc::Caller::Agent { thread: None },
         rpc.handle(
             methods::MUTATE,
             serde_json::json!({
-                "op": "createChat", "chatId": "chat-by-agent", "spaceId": "sp-app",
+                "op": "createChat", "chatId": "thread-by-agent", "spaceId": "sp-app",
                 "cloud": true, "cloudReach": "devices",
                 "config": { "harness": "mock", "sandbox": "workspace-write", "access": "full-access" },
             }),
@@ -602,28 +602,28 @@ async fn chats_run_on_cloud_get_their_own_session_machines() {
     )
     .await
     .unwrap();
-    assert!(session_bodies("chat-by-agent")[0].get("reach").is_none());
+    assert!(session_bodies("thread-by-agent")[0].get("reach").is_none());
 
     create(
         &client,
-        serde_json::json!({ "chatId": "chat-local", "spaceId": "sp-app" }),
+        serde_json::json!({ "chatId": "thread-local", "spaceId": "sp-app" }),
     )
     .await
     .unwrap();
     assert_eq!(
         core.workspace
-            .chat("chat-local")
+            .thread("thread-local")
             .unwrap()
             .unwrap()
             .device_id,
         core.workspace.device_id()
     );
 
-    for (chat_id, space_id, message) in [
-        ("chat-plain", "sp-plain", "no GitHub repository"),
-        ("chat-other", "sp-other", "Cloud can't reach someone/else"),
+    for (thread_id, space_id, message) in [
+        ("thread-plain", "sp-plain", "no GitHub repository"),
+        ("thread-other", "sp-other", "Cloud can't reach someone/else"),
         (
-            "chat-fail",
+            "thread-fail",
             "sp-app",
             "Couldn't start a Cloud session: Cloud is down",
         ),
@@ -631,12 +631,12 @@ async fn chats_run_on_cloud_get_their_own_session_machines() {
         let failed = create(
             &client,
             serde_json::json!({
-            "chatId": chat_id, "spaceId": space_id, "cloud": true }),
+            "chatId": thread_id, "spaceId": space_id, "cloud": true }),
         )
         .await
         .unwrap_err();
         assert!(failed.to_string().contains(message), "{failed}");
-        assert!(core.workspace.chat(chat_id).unwrap().is_none());
+        assert!(core.workspace.thread(thread_id).unwrap().is_none());
     }
 
     let sessions: Vec<serde_json::Value> = seen
@@ -660,27 +660,27 @@ async fn chats_run_on_cloud_get_their_own_session_machines() {
     assert_eq!(
         summary,
         [
-            ("chat-1", "sp-app", "https://github.com/acme/app.git", None),
+            ("thread-1", "sp-app", "https://github.com/acme/app.git", None),
             (
-                "chat-2",
+                "thread-2",
                 "sp-app",
                 "https://github.com/acme/app.git",
                 Some("dev")
             ),
             (
-                "chat-isolated",
+                "thread-isolated",
                 "sp-app",
                 "https://github.com/acme/app.git",
                 None
             ),
             (
-                "chat-by-agent",
+                "thread-by-agent",
                 "sp-app",
                 "https://github.com/acme/app.git",
                 None
             ),
             (
-                "chat-fail",
+                "thread-fail",
                 "sp-app",
                 "https://github.com/acme/app.git",
                 None
@@ -746,7 +746,7 @@ async fn catalogs_for_cloud_devices_are_answered_here() {
     });
     let client = memory_client(core.rpc_service());
 
-    for target in ["cloud-acct", "cloud-s-chat-1"] {
+    for target in ["cloud-acct", "cloud-s-thread-1"] {
         let harnesses: Vec<serde_json::Value> = client
             .call_as(
                 methods::LIST_HARNESSES,
@@ -773,7 +773,7 @@ async fn catalogs_for_cloud_devices_are_answered_here() {
         "{refused}"
     );
 
-    for target in ["cloud-s-chat-1", "cloud"] {
+    for target in ["cloud-s-thread-1", "cloud"] {
         let snapshot: serde_json::Value = client
             .call_as(
                 methods::LIST_AGENT_ACCOUNTS,
@@ -793,8 +793,8 @@ async fn catalogs_for_cloud_devices_are_answered_here() {
     }
 
     for (target, harness, id) in [
-        ("cloud-s-chat-1", "codex", "cloud-codex"),
-        ("cloud-s-chat-1", "claude-code", "cloud-opus"),
+        ("cloud-s-thread-1", "codex", "cloud-codex"),
+        ("cloud-s-thread-1", "claude-code", "cloud-opus"),
         ("cloud-acct", "claude-code", "cloud-opus"),
     ] {
         let models: Vec<serde_json::Value> = client
@@ -811,7 +811,7 @@ async fn catalogs_for_cloud_devices_are_answered_here() {
     let kept: Vec<serde_json::Value> = client
         .call_as(
             methods::LIST_MODELS,
-            serde_json::json!({ "targetDeviceId": "cloud-s-chat-1", "harness": "codex" }),
+            serde_json::json!({ "targetDeviceId": "cloud-s-thread-1", "harness": "codex" }),
         )
         .await
         .unwrap();
@@ -821,7 +821,7 @@ async fn catalogs_for_cloud_devices_are_answered_here() {
         seen.lock()
             .unwrap()
             .iter()
-            .all(|(r, _)| !r.contains("cloud-s-chat-1")),
+            .all(|(r, _)| !r.contains("cloud-s-thread-1")),
         "no request names the machine"
     );
 
@@ -875,7 +875,7 @@ async fn cloud_agent_settings_are_the_accounts_and_answered_here() {
     let _: serde_json::Value = client
         .call_as(
             methods::SET_NATIVE_SUBAGENTS,
-            serde_json::json!({ "targetDeviceId": "cloud-s-chat-1", "harness": "claude-code", "enabled": false }),
+            serde_json::json!({ "targetDeviceId": "cloud-s-thread-1", "harness": "claude-code", "enabled": false }),
         )
         .await
         .unwrap();
@@ -900,7 +900,7 @@ async fn cloud_agent_settings_are_the_accounts_and_answered_here() {
 
     for caller in [
         pacific_rpc::Caller::Peer { device: None },
-        pacific_rpc::Caller::Agent { chat: None },
+        pacific_rpc::Caller::Agent { thread: None },
     ] {
         let service = core.rpc_service();
         let (set, got) = pacific_rpc::with_caller(caller.clone(), async move {
@@ -925,7 +925,7 @@ async fn cloud_agent_settings_are_the_accounts_and_answered_here() {
 }
 
 #[tokio::test]
-async fn deleting_a_cloud_chat_deletes_its_machine() {
+async fn deleting_a_cloud_thread_deletes_its_machine() {
     let (edge_url, seen) = mock_edge().await;
     let dir = tempfile::tempdir().unwrap();
     let core = EngineCore::assemble(
@@ -937,12 +937,12 @@ async fn deleting_a_cloud_chat_deletes_its_machine() {
     .unwrap();
     let client = memory_client(core.rpc_service());
     let cwd = dir.path().display().to_string();
-    for (chat, device) in [
-        ("cloud-chat", "cloud-session-1".to_string()),
-        ("mac-chat", core.workspace.device_id().to_string()),
+    for (thread, device) in [
+        ("cloud-thread", "cloud-session-1".to_string()),
+        ("mac-thread", core.workspace.device_id().to_string()),
     ] {
         core.workspace
-            .create_chat(chat, None, Some(&device), None, Some(cwd.clone()))
+            .create_thread(thread, None, Some(&device), None, Some(cwd.clone()))
             .unwrap();
     }
     let org = core.workspace.org_id().to_string();
@@ -955,16 +955,16 @@ async fn deleting_a_cloud_chat_deletes_its_machine() {
             .collect::<Vec<_>>()
     };
 
-    for chat in ["mac-chat", "cloud-chat"] {
+    for thread in ["mac-thread", "cloud-thread"] {
         client
             .call_as::<serde_json::Value>(
                 methods::MUTATE,
-                serde_json::json!({ "op": "deleteChat", "chatId": chat }),
+                serde_json::json!({ "op": "deleteChat", "chatId": thread }),
             )
             .await
             .unwrap();
     }
-    let expected = format!("DELETE /cloud/{org}/sessions/cloud-chat");
+    let expected = format!("DELETE /cloud/{org}/sessions/cloud-thread");
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         while !deletes(&seen).contains(&expected) {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
@@ -975,7 +975,7 @@ async fn deleting_a_cloud_chat_deletes_its_machine() {
     assert_eq!(
         deletes(&seen),
         vec![expected],
-        "only the Cloud chat's machine"
+        "only the Cloud thread's machine"
     );
     core.shutdown().await;
 }
@@ -994,13 +994,13 @@ async fn provider_switch_is_refused_for_a_host_that_cannot_switch() {
     let config =
         |harness: &str| serde_json::json!({ "harness": harness, "sandbox": "workspace-write" });
     let cwd = dir.path().display().to_string();
-    for (chat, device) in [
-        ("old-host-chat", "cloud-old-machine".to_string()),
-        ("own-chat", core.workspace.device_id().to_string()),
+    for (thread, device) in [
+        ("old-host-thread", "cloud-old-machine".to_string()),
+        ("own-thread", core.workspace.device_id().to_string()),
     ] {
         core.workspace
-            .create_chat(
-                chat,
+            .create_thread(
+                thread,
                 None,
                 Some(&device),
                 Some(serde_json::from_value(config("claude-code")).unwrap()),
@@ -1008,19 +1008,19 @@ async fn provider_switch_is_refused_for_a_host_that_cannot_switch() {
             )
             .unwrap();
     }
-    let switch = |chat: &str, harness: &str| {
+    let switch = |thread: &str, harness: &str| {
         client.call_as::<serde_json::Value>(
             methods::MUTATE,
-            serde_json::json!({ "op": "setChatConfig", "chatId": chat, "config": config(harness) }),
+            serde_json::json!({ "op": "setChatConfig", "chatId": thread, "config": config(harness) }),
         )
     };
-    let refused = switch("old-host-chat", "codex")
+    let refused = switch("old-host-thread", "codex")
         .await
         .unwrap_err()
         .to_string();
     assert!(refused.contains("newer Pacific"), "{refused}");
-    switch("old-host-chat", "claude-code").await.unwrap();
-    switch("own-chat", "codex").await.unwrap();
+    switch("old-host-thread", "claude-code").await.unwrap();
+    switch("own-thread", "codex").await.unwrap();
     core.shutdown().await;
 }
 
@@ -1187,7 +1187,7 @@ async fn a_message_that_waited_days_for_its_machine_goes_once_when_woken() {
         if request.contains("/wake") {
             return (
                 200,
-                r#"{"chatId":"cloud-chat","deviceId":"cloud-s1","spaceId":"sp","state":"starting","createdAt":1,"machine":"xlarge"}"#
+                r#"{"chatId":"cloud-thread","deviceId":"cloud-s1","spaceId":"sp","state":"starting","createdAt":1,"machine":"xlarge"}"#
                     .to_string(),
             );
         }
@@ -1205,9 +1205,9 @@ async fn a_message_that_waited_days_for_its_machine_goes_once_when_woken() {
     let client = memory_client(core.rpc_service());
     let cwd = dir.path().display().to_string();
     core.workspace
-        .create_chat("cloud-chat", None, Some("cloud-session-1"), None, Some(cwd))
+        .create_thread("cloud-thread", None, Some("cloud-session-1"), None, Some(cwd))
         .unwrap();
-    let handle = core.doc_host.open("cloud-chat").unwrap();
+    let handle = core.doc_host.open("cloud-thread").unwrap();
     const DAY: i64 = 24 * 60 * 60 * 1000;
     let now = chrono::Utc::now().timestamp_millis();
     let run = |prompt: &str, message: &str| SessionCommandPayload::Run {
@@ -1270,7 +1270,7 @@ async fn a_message_that_waited_days_for_its_machine_goes_once_when_woken() {
         let _: pacific_proto::CloudSession = client
             .call_as(
                 methods::CLOUD_SESSION_WAKE,
-                serde_json::json!({ "chatId": "cloud-chat", "machine": "xlarge" }),
+                serde_json::json!({ "chatId": "cloud-thread", "machine": "xlarge" }),
             )
             .await
             .unwrap();
@@ -1304,7 +1304,7 @@ async fn a_message_that_waited_days_for_its_machine_goes_once_when_woken() {
         .lock()
         .unwrap()
         .iter()
-        .filter(|(request, _)| request.ends_with("/sessions/cloud-chat/wake"))
+        .filter(|(request, _)| request.ends_with("/sessions/cloud-thread/wake"))
         .count();
     assert_eq!(wakes, 2, "both wakes reached the edge");
     core.shutdown().await;

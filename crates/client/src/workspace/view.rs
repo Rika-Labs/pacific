@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use pacific_doc::WorkspaceState;
 use pacific_proto::view::{attention_rank, display_status, project_key, representative_space};
 use pacific_proto::{
-    ChangeRequestState, ChangeRequestSummary, Chat, ChatIndicator, CheckoutChangeRequestStatus,
+    ChangeRequestState, ChangeRequestSummary, Thread, ThreadIndicator, CheckoutChangeRequestStatus,
     Device, Session, SidebarPreferences, SleepState, Space, WaitingKind,
 };
 
@@ -58,8 +58,8 @@ pub struct SessionRow {
     pub reasoning: Option<String>,
     pub branch: Option<String>,
     pub cwd: Option<String>,
-    pub indicator: ChatIndicator,
-    pub host_indicator: ChatIndicator,
+    pub indicator: ThreadIndicator,
+    pub host_indicator: ThreadIndicator,
     pub working_since_ms: Option<i64>,
     pub last_activity_ms: i64,
     pub time_label: String,
@@ -70,7 +70,7 @@ pub struct SessionRow {
     pub section_id: Option<String>,
     pub pull_request: Option<ChangeRequestSummary>,
     pub send_state: Option<SendState>,
-    pub parent_chat_id: Option<String>,
+    pub parent_thread_id: Option<String>,
     pub delegated: bool,
     pub waiting_on: Vec<String>,
     pub waiting_since_ms: Option<i64>,
@@ -79,6 +79,10 @@ pub struct SessionRow {
     pub sleep_until_ms: Option<i64>,
     pub woke_at_ms: Option<i64>,
     pub waits_on_process: bool,
+    pub is_space: bool,
+    pub goal: Option<String>,
+    pub coordinator_id: Option<String>,
+    pub space_thread_count: u32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -91,6 +95,7 @@ pub struct SectionView {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct FrontPage {
+    pub spaces: Vec<Arc<SessionRow>>,
     pub pinned: Vec<Arc<SessionRow>>,
     pub sections: Vec<SectionView>,
     pub recent: Vec<Arc<SessionRow>>,
@@ -111,7 +116,7 @@ pub struct ProjectView {
     pub created_at_ms: i64,
     pub group_key: String,
     pub group_name: String,
-    pub indicator: ChatIndicator,
+    pub indicator: ThreadIndicator,
     pub unseen_count: u32,
     pub sessions: Vec<Arc<SessionRow>>,
 }
@@ -167,12 +172,13 @@ pub struct WorkspaceSnapshot {
     cloud_machines: Vec<DeviceView>,
     pub sessions: HashMap<String, Arc<SessionRow>>,
     children: HashMap<String, Vec<Arc<SessionRow>>>,
+    space_threads: HashMap<String, Vec<Arc<SessionRow>>>,
     content_hash: u64,
 }
 
 impl WorkspaceSnapshot {
-    pub fn session(&self, chat_id: &str) -> Option<&Arc<SessionRow>> {
-        self.sessions.get(chat_id)
+    pub fn session(&self, thread_id: &str) -> Option<&Arc<SessionRow>> {
+        self.sessions.get(thread_id)
     }
 
     pub fn project(&self, space_id: &str) -> Option<&ProjectView> {
@@ -198,6 +204,10 @@ impl WorkspaceSnapshot {
         self.children.get(parent_id).map_or(&[], Vec::as_slice)
     }
 
+    pub fn space_threads(&self, space_id: &str) -> &[Arc<SessionRow>] {
+        self.space_threads.get(space_id).map_or(&[], Vec::as_slice)
+    }
+
     pub(crate) fn content_hash(&self) -> u64 {
         self.content_hash
     }
@@ -210,7 +220,7 @@ impl WorkspaceSnapshot {
         let mut hits: Vec<SearchHit> = self
             .sessions
             .values()
-            .filter(|row| row.parent_chat_id.is_none())
+            .filter(|row| row.parent_thread_id.is_none())
             .filter_map(|row| score_row(row, &terms).map(|(score, field)| (row, score, field)))
             .map(|(row, score, field)| SearchHit {
                 session: row.clone(),
@@ -308,19 +318,19 @@ pub(crate) fn device_online(
             .is_some_and(|at| now_ms - at < PRESENCE_FRESH_MS)
 }
 
-fn sort_key(chat: &Chat) -> DateTime<Utc> {
-    chat.last_message_at.unwrap_or(chat.created_at)
+fn sort_key(thread: &Thread) -> DateTime<Utc> {
+    thread.last_message_at.unwrap_or(thread.created_at)
 }
 
-fn sort_recency(rows: &mut [&Chat]) {
+fn sort_recency(rows: &mut [&Thread]) {
     rows.sort_by(|a, b| sort_key(b).cmp(&sort_key(a)).then_with(|| a.id.cmp(&b.id)));
 }
 
-pub(crate) fn change_request_for_chat<'a>(
-    chat: &Chat,
+pub(crate) fn change_request_for_thread<'a>(
+    thread: &Thread,
     statuses: &'a [CheckoutChangeRequestStatus],
 ) -> Option<&'a ChangeRequestSummary> {
-    let source = chat.source_context.as_ref()?;
+    let source = thread.source_context.as_ref()?;
     let branch = source.branch.trim();
     if branch.is_empty() {
         return None;
@@ -328,7 +338,7 @@ pub(crate) fn change_request_for_chat<'a>(
     statuses
         .iter()
         .find(|status| {
-            status.device_id == chat.device_id
+            status.device_id == thread.device_id
                 && status.cwd == source.repo_root
                 && status.branch == branch
                 && !status.checkout_id.is_empty()
@@ -370,11 +380,15 @@ fn hash_row(row: &SessionRow) -> u64 {
         (pr.state as u8).hash(&mut h);
     }
     row.send_state.hash(&mut h);
-    row.parent_chat_id.hash(&mut h);
+    row.parent_thread_id.hash(&mut h);
     row.room_gen.hash(&mut h);
     row.sleep_until_ms.hash(&mut h);
     row.woke_at_ms.hash(&mut h);
     row.waits_on_process.hash(&mut h);
+    row.is_space.hash(&mut h);
+    row.goal.hash(&mut h);
+    row.coordinator_id.hash(&mut h);
+    row.space_thread_count.hash(&mut h);
     row.delegated.hash(&mut h);
     row.waiting_on.hash(&mut h);
     row.waiting_since_ms.hash(&mut h);
@@ -390,16 +404,18 @@ struct RowContext<'a> {
     pinned: HashSet<&'a str>,
     section_of: HashMap<&'a str, &'a str>,
     asking_under: HashSet<&'a str>,
+    working_under_space: HashSet<&'a str>,
+    space_thread_counts: HashMap<&'a str, u32>,
 }
 
-fn waiting_line(on: &pacific_proto::WaitingOn, chat: &Chat, rc: &RowContext<'_>) -> String {
+fn waiting_line(on: &pacific_proto::WaitingOn, thread: &Thread, rc: &RowContext<'_>) -> String {
     let mut parts: Vec<String> = Vec::new();
-    if on.kind == WaitingKind::SubagentChat {
+    if on.kind == WaitingKind::SubagentThread {
         parts.extend(on.harness.map(|h| catalog::harness_label(h.as_str())));
         parts.extend(
             on.device_id
                 .as_deref()
-                .filter(|device| *device != chat.device_id)
+                .filter(|device| *device != thread.device_id)
                 .and_then(|device| rc.devices.get(device))
                 .and_then(|device| device_display_name(device)),
         );
@@ -408,42 +424,48 @@ fn waiting_line(on: &pacific_proto::WaitingOn, chat: &Chat, rc: &RowContext<'_>)
     parts.join(" · ")
 }
 
-fn build_row(chat: &Chat, rc: &RowContext<'_>, cx: &DeriveContext<'_>) -> Arc<SessionRow> {
+fn build_row(thread: &Thread, rc: &RowContext<'_>, cx: &DeriveContext<'_>) -> Arc<SessionRow> {
     let now_ms = cx.now.timestamp_millis();
-    let session = rc.sessions.get(chat.id.as_str()).copied();
-    let send_state = cx.send_states.get(&chat.id).copied();
-    let host_indicator = pacific_proto::view::native_display_status(chat, session, cx.now);
-    let child_asks = rc.asking_under.contains(chat.id.as_str());
-    let own = display_status(chat, session, cx.now);
+    let session = rc.sessions.get(thread.id.as_str()).copied();
+    let send_state = cx.send_states.get(&thread.id).copied();
+    let is_space = thread.is_coordinator();
+    let host_indicator = pacific_proto::view::native_display_status(thread, session, cx.now);
+    let child_asks = rc.asking_under.contains(thread.id.as_str());
+    let own = display_status(thread, session, cx.now);
     let indicator = match own {
-        ChatIndicator::Waiting | ChatIndicator::Completed | ChatIndicator::Idle if child_asks => {
-            ChatIndicator::AwaitingInput
+        ThreadIndicator::Waiting | ThreadIndicator::Completed | ThreadIndicator::Idle if child_asks => {
+            ThreadIndicator::AwaitingInput
+        }
+        ThreadIndicator::Completed | ThreadIndicator::Idle
+            if is_space && rc.working_under_space.contains(thread.id.as_str()) =>
+        {
+            ThreadIndicator::Working
         }
         own => own,
     };
-    let (sleep_until_ms, woke_at_ms) = match chat.sleep_state(cx.now) {
+    let (sleep_until_ms, woke_at_ms) = match thread.sleep_state(cx.now) {
         SleepState::Awake => (None, None),
         SleepState::Asleep { until } => (Some(until.timestamp_millis()), None),
         SleepState::Woke { at } => (None, Some(at.timestamp_millis())),
     };
-    let waits_on_process = indicator == ChatIndicator::Waiting
+    let waits_on_process = indicator == ThreadIndicator::Waiting
         && pacific_proto::view::waiting(session, cx.now)
             .is_some_and(|w| w.on.iter().any(|on| on.kind == WaitingKind::Process));
-    let waiting = session.filter(|_| own == ChatIndicator::Waiting);
+    let waiting = session.filter(|_| own == ThreadIndicator::Waiting);
     let waiting_on = waiting
         .and_then(|s| pacific_proto::view::waiting(Some(s), cx.now))
-        .map(|w| w.on.iter().map(|on| waiting_line(on, chat, rc)).collect())
+        .map(|w| w.on.iter().map(|on| waiting_line(on, thread, rc)).collect())
         .unwrap_or_default();
     let waiting_since_ms = waiting
         .and_then(|s| s.waiting.as_ref().map(|w| w.since).or(s.started_at))
         .map(|since| since.timestamp_millis());
     let working_since_ms = match host_indicator {
-        ChatIndicator::Working | ChatIndicator::AwaitingInput => session
+        ThreadIndicator::Working | ThreadIndicator::AwaitingInput => session
             .and_then(|s| s.started_at)
             .map(|t| t.timestamp_millis()),
         _ => None,
     };
-    let project = chat
+    let project = thread
         .space_id
         .as_deref()
         .and_then(|id| rc.spaces.get(id))
@@ -452,8 +474,8 @@ fn build_row(chat: &Chat, rc: &RowContext<'_>, cx: &DeriveContext<'_>) -> Arc<Se
             name: space.display_name().to_owned(),
             color_index: project_color_index(&representative_space(rc.all_spaces, space).path),
         });
-    let device = rc.devices.get(chat.device_id.as_str());
-    let config = chat.config.as_ref();
+    let device = rc.devices.get(thread.device_id.as_str());
+    let config = thread.config.as_ref();
     let harness = config.and_then(|c| {
         serde_json::to_value(c.harness)
             .ok()?
@@ -462,31 +484,31 @@ fn build_row(chat: &Chat, rc: &RowContext<'_>, cx: &DeriveContext<'_>) -> Arc<Se
     });
     let model = config.and_then(|c| c.model.clone());
     let reasoning = config.and_then(|c| c.reasoning_wire());
-    let title = chat
+    let title = thread
         .title
         .as_deref()
         .map(str::trim)
         .filter(|t| !t.is_empty());
     let mut row = SessionRow {
-        id: chat.id.clone(),
+        id: thread.id.clone(),
         revision: 0,
-        title: title.unwrap_or("New session").to_owned(),
+        title: title.unwrap_or(if is_space { "Space" } else { "New thread" }).to_owned(),
         has_title: title.is_some(),
-        preview: chat
+        preview: thread
             .last_message_preview
             .as_deref()
             .map(pacific_proto::view::single_line)
             .filter(|p| !p.is_empty()),
         project,
-        device_id: chat.device_id.clone(),
-        device_name: if is_cloud_device(&chat.device_id) {
+        device_id: thread.device_id.clone(),
+        device_name: if is_cloud_device(&thread.device_id) {
             Some(CLOUD_NAME.to_owned())
         } else {
             device.and_then(|d| device_display_name(d))
         },
-        device_online: is_cloud_device(&chat.device_id)
-            || device_online(&chat.device_id, cx.presence, cx.self_device_id, now_ms),
-        is_cloud: is_cloud_device(&chat.device_id),
+        device_online: is_cloud_device(&thread.device_id)
+            || device_online(&thread.device_id, cx.presence, cx.self_device_id, now_ms),
+        is_cloud: is_cloud_device(&thread.device_id),
         harness_label: harness.as_deref().map(catalog::harness_label),
         model_label: match (harness.as_deref(), model.as_deref()) {
             (Some(h), Some(m)) => Some(catalog::model_label(h, m)),
@@ -496,37 +518,41 @@ fn build_row(chat: &Chat, rc: &RowContext<'_>, cx: &DeriveContext<'_>) -> Arc<Se
         harness,
         model,
         reasoning,
-        branch: chat
+        branch: thread
             .source_context
             .as_ref()
             .map(|s| s.branch.clone())
-            .or_else(|| chat.branch.clone())
+            .or_else(|| thread.branch.clone())
             .filter(|b| !b.trim().is_empty()),
-        cwd: chat.cwd.clone(),
+        cwd: thread.cwd.clone(),
         indicator,
         host_indicator,
         working_since_ms,
-        last_activity_ms: sort_key(chat).timestamp_millis(),
-        time_label: relative_time_label(sort_key(chat).timestamp_millis(), now_ms),
-        created_at_ms: chat.created_at.timestamp_millis(),
-        unseen: pacific_proto::view::has_unseen_activity(chat, session),
-        archived: chat.archived,
-        pinned: rc.pinned.contains(chat.id.as_str()),
-        section_id: rc.section_of.get(chat.id.as_str()).map(|s| (*s).to_owned()),
-        pull_request: change_request_for_chat(chat, cx.change_requests).cloned(),
+        last_activity_ms: sort_key(thread).timestamp_millis(),
+        time_label: relative_time_label(sort_key(thread).timestamp_millis(), now_ms),
+        created_at_ms: thread.created_at.timestamp_millis(),
+        unseen: pacific_proto::view::has_unseen_activity(thread, session),
+        archived: thread.archived,
+        pinned: rc.pinned.contains(thread.id.as_str()),
+        section_id: rc.section_of.get(thread.id.as_str()).map(|s| (*s).to_owned()),
+        pull_request: change_request_for_thread(thread, cx.change_requests).cloned(),
         send_state,
-        parent_chat_id: chat.parent_chat_id.clone(),
-        delegated: chat.child_kind == Some(pacific_proto::ChildKind::Subagent),
+        parent_thread_id: thread.parent_thread_id.clone(),
+        delegated: thread.child_kind == Some(pacific_proto::ChildKind::Subagent),
         waiting_on,
         waiting_since_ms,
         child_asks,
-        room_gen: chat.room_gen.unwrap_or(1),
+        room_gen: thread.room_gen.unwrap_or(1),
         sleep_until_ms,
         woke_at_ms,
         waits_on_process,
+        is_space,
+        goal: thread.goal.clone(),
+        coordinator_id: thread.coordinator_id.clone(),
+        space_thread_count: rc.space_thread_counts.get(thread.id.as_str()).copied().unwrap_or(0),
     };
     row.revision = hash_row(&row);
-    if let Some(previous) = cx.previous.and_then(|p| p.sessions.get(&chat.id))
+    if let Some(previous) = cx.previous.and_then(|p| p.sessions.get(&thread.id))
         && previous.revision == row.revision
         && **previous == row
     {
@@ -556,34 +582,56 @@ pub(crate) fn derive(
         sessions: state
             .sessions
             .iter()
-            .map(|s| (s.chat_id.as_str(), s))
+            .map(|s| (s.thread_id.as_str(), s))
             .collect(),
         pinned: pinned_order.iter().map(String::as_str).collect(),
         section_of,
         asking_under: HashSet::new(),
+        working_under_space: HashSet::new(),
+        space_thread_counts: HashMap::new(),
     };
+    let mut asking_under: HashSet<&str> = state
+        .threads
+        .iter()
+        .filter(|c| c.child_kind == Some(pacific_proto::ChildKind::Subagent) && !c.archived)
+        .filter(|c| {
+            let session = rc.sessions.get(c.id.as_str()).copied();
+            pacific_proto::view::native_display_status(c, session, cx.now) == ThreadIndicator::AwaitingInput
+        })
+        .filter_map(|c| c.parent_thread_id.as_deref())
+        .collect();
+    let mut working_under_space: HashSet<&str> = HashSet::new();
+    let mut space_thread_counts: HashMap<&str, u32> = HashMap::new();
+    for c in state.threads.iter().filter(|c| !c.archived) {
+        if let Some(coord) = c.coordinator_id.as_deref() {
+            *space_thread_counts.entry(coord).or_default() += 1;
+            let session = rc.sessions.get(c.id.as_str()).copied();
+            match pacific_proto::view::native_display_status(c, session, cx.now) {
+                ThreadIndicator::AwaitingInput => {
+                    asking_under.insert(coord);
+                }
+                ThreadIndicator::Working | ThreadIndicator::Waiting => {
+                    working_under_space.insert(coord);
+                }
+                _ => {}
+            }
+        }
+    }
     let rc = RowContext {
-        asking_under: state
-            .chats
-            .iter()
-            .filter(|c| c.child_kind == Some(pacific_proto::ChildKind::Subagent) && !c.archived)
-            .filter(|c| {
-                let session = rc.sessions.get(c.id.as_str()).copied();
-                pacific_proto::view::native_display_status(c, session, cx.now) == ChatIndicator::AwaitingInput
-            })
-            .filter_map(|c| c.parent_chat_id.as_deref())
-            .collect(),
+        asking_under,
+        working_under_space,
+        space_thread_counts,
         ..rc
     };
 
     let rows: HashMap<String, Arc<SessionRow>> = state
-        .chats
+        .threads
         .iter()
-        .map(|chat| (chat.id.clone(), build_row(chat, &rc, cx)))
+        .map(|thread| (thread.id.clone(), build_row(thread, &rc, cx)))
         .collect();
 
-    let mut active: Vec<&Chat> = state
-        .chats
+    let mut active: Vec<&Thread> = state
+        .threads
         .iter()
         .filter(|c| !c.archived && c.is_top_level())
         .filter(|c| {
@@ -593,13 +641,31 @@ pub(crate) fn derive(
         })
         .collect();
     sort_recency(&mut active);
-    let row = |chat: &Chat| rows[&chat.id].clone();
+    let row = |thread: &Thread| rows[&thread.id].clone();
 
-    let active_ids: HashSet<&str> = active.iter().map(|c| c.id.as_str()).collect();
+    let all_space_ids: HashSet<&str> = state
+        .threads
+        .iter()
+        .filter(|c| c.is_coordinator())
+        .map(|c| c.id.as_str())
+        .collect();
+    let front_spaces: Vec<Arc<SessionRow>> = active
+        .iter()
+        .filter(|c| c.is_coordinator())
+        .map(|c| row(c))
+        .collect();
+    let live_space_ids: HashSet<&str> = front_spaces.iter().map(|r| r.id.as_str()).collect();
+    let active_threads: Vec<&Thread> = active
+        .iter()
+        .copied()
+        .filter(|c| !c.is_coordinator())
+        .collect();
+
+    let active_thread_ids: HashSet<&str> = active_threads.iter().map(|c| c.id.as_str()).collect();
     let mut seen: HashSet<&str> = HashSet::new();
     let pinned: Vec<Arc<SessionRow>> = pinned_order
         .iter()
-        .filter(|id| active_ids.contains(id.as_str()) && seen.insert(id.as_str()))
+        .filter(|id| active_thread_ids.contains(id.as_str()) && seen.insert(id.as_str()))
         .map(|id| rows[id].clone())
         .collect();
     let section_views: Vec<SectionView> = sections
@@ -611,14 +677,25 @@ pub(crate) fn derive(
             sessions: section
                 .session_ids
                 .iter()
-                .filter(|id| active_ids.contains(id.as_str()) && !rc.pinned.contains(id.as_str()))
+                .filter(|id| {
+                    active_thread_ids.contains(id.as_str()) && !rc.pinned.contains(id.as_str())
+                })
                 .filter(|id| rc.section_of.get(id.as_str()) == Some(&section.id.as_str()))
                 .filter(|id| seen.insert(id.as_str()))
                 .map(|id| rows[id].clone())
                 .collect(),
         })
         .collect();
-    let recent: Vec<Arc<SessionRow>> = active
+    let standalone_threads: Vec<&Thread> = active_threads
+        .iter()
+        .copied()
+        .filter(|c| {
+            c.coordinator_id
+                .as_deref()
+                .is_none_or(|coord| !live_space_ids.contains(coord))
+        })
+        .collect();
+    let recent: Vec<Arc<SessionRow>> = standalone_threads
         .iter()
         .filter(|c| {
             !rc.pinned.contains(c.id.as_str()) && !rc.section_of.contains_key(c.id.as_str())
@@ -635,7 +712,7 @@ pub(crate) fn derive(
     let projects: Vec<ProjectView> = spaces
         .iter()
         .map(|space| {
-            let sessions: Vec<Arc<SessionRow>> = active
+            let sessions: Vec<Arc<SessionRow>> = standalone_threads
                 .iter()
                 .filter(|c| c.space_id.as_deref() == Some(space.id.as_str()))
                 .map(|c| row(c))
@@ -644,7 +721,7 @@ pub(crate) fn derive(
                 .iter()
                 .map(|r| r.indicator)
                 .min_by_key(|i| attention_rank(*i))
-                .unwrap_or(ChatIndicator::Idle);
+                .unwrap_or(ThreadIndicator::Idle);
             let representative = representative_space(&state.spaces, space);
             ProjectView {
                 id: space.id.clone(),
@@ -673,15 +750,15 @@ pub(crate) fn derive(
             }
         })
         .collect();
-    let projectless: Vec<Arc<SessionRow>> = active
+    let projectless: Vec<Arc<SessionRow>> = standalone_threads
         .iter()
         .filter(|c| c.space_id.is_none())
         .map(|c| row(c))
         .collect();
 
     let mut pull_requests = PullRequestGroups::default();
-    for chat in &active {
-        let row = row(chat);
+    for thread in &standalone_threads {
+        let row = row(thread);
         match row.pull_request.as_ref().map(|pr| pr.state) {
             Some(ChangeRequestState::Open) => pull_requests.open.push(row),
             Some(ChangeRequestState::Merged) => pull_requests.merged.push(row),
@@ -690,24 +767,45 @@ pub(crate) fn derive(
         }
     }
 
-    let mut archived_chats: Vec<&Chat> = state
-        .chats
+    let mut archived_threads: Vec<&Thread> = state
+        .threads
         .iter()
         .filter(|c| c.archived && c.is_top_level())
+        .filter(|c| {
+            c.coordinator_id
+                .as_deref()
+                .is_none_or(|coord| !all_space_ids.contains(coord))
+        })
         .collect();
-    sort_recency(&mut archived_chats);
-    let archived: Vec<Arc<SessionRow>> = archived_chats.iter().map(|c| row(c)).collect();
+    sort_recency(&mut archived_threads);
+    let archived: Vec<Arc<SessionRow>> = archived_threads.iter().map(|c| row(c)).collect();
 
     let mut children: HashMap<String, Vec<Arc<SessionRow>>> = HashMap::new();
-    let mut child_chats: Vec<&Chat> = state
-        .chats
+    let mut child_threads: Vec<&Thread> = state
+        .threads
         .iter()
-        .filter(|c| c.parent_chat_id.is_some())
+        .filter(|c| c.parent_thread_id.is_some())
         .collect();
-    sort_recency(&mut child_chats);
-    for chat in child_chats {
-        if let Some(parent) = &chat.parent_chat_id {
-            children.entry(parent.clone()).or_default().push(row(chat));
+    sort_recency(&mut child_threads);
+    for thread in child_threads {
+        if let Some(parent) = &thread.parent_thread_id {
+            children.entry(parent.clone()).or_default().push(row(thread));
+        }
+    }
+
+    let mut space_threads: HashMap<String, Vec<Arc<SessionRow>>> = HashMap::new();
+    let mut owned_threads: Vec<&Thread> = state
+        .threads
+        .iter()
+        .filter(|c| c.coordinator_id.is_some())
+        .collect();
+    sort_recency(&mut owned_threads);
+    for thread in owned_threads {
+        if let Some(coord) = &thread.coordinator_id {
+            space_threads
+                .entry(coord.clone())
+                .or_default()
+                .push(row(thread));
         }
     }
 
@@ -749,6 +847,7 @@ pub(crate) fn derive(
         pins_ready: prefs.is_some(),
         synced: cx.synced,
         front: FrontPage {
+            spaces: front_spaces,
             pinned,
             sections: section_views,
             recent,
@@ -761,6 +860,7 @@ pub(crate) fn derive(
         cloud_machines,
         sessions: rows,
         children,
+        space_threads,
         content_hash: 0,
     };
     snapshot.content_hash = snapshot_hash(&snapshot);
@@ -777,6 +877,7 @@ fn snapshot_hash(s: &WorkspaceSnapshot) -> u64 {
     };
     s.pins_ready.hash(&mut h);
     s.synced.hash(&mut h);
+    ids(&mut h, &s.front.spaces);
     ids(&mut h, &s.front.pinned);
     for section in &s.front.sections {
         section.id.hash(&mut h);
@@ -887,9 +988,9 @@ mod tests {
     }
 
     #[test]
-    fn rows_show_the_chats_own_model_and_level_even_ones_this_build_does_not_know() {
+    fn rows_show_the_threads_own_model_and_level_even_ones_this_build_does_not_know() {
         let now = chrono::Utc::now();
-        let chat = |id: &str, reasoning: &str| -> pacific_proto::Chat {
+        let thread = |id: &str, reasoning: &str| -> pacific_proto::Thread {
             serde_json::from_value(serde_json::json!({
                 "id": id, "deviceId": "mac", "title": id, "archived": false, "createdAt": now,
                 "config": { "harness": "codex", "model": "gpt-6.3-astra", "reasoning": reasoning, "sandbox": "workspace-write" },
@@ -897,9 +998,9 @@ mod tests {
             .unwrap()
         };
         let state = WorkspaceState {
-            chats: vec![
-                chat("persistent", "persistent"),
-                chat("future", "hyperfocus"),
+            threads: vec![
+                thread("persistent", "persistent"),
+                thread("future", "hyperfocus"),
             ],
             devices: Vec::new(),
             sessions: Vec::new(),
@@ -926,13 +1027,13 @@ mod tests {
         }
         assert_eq!(crate::catalog::reasoning_label("hyperfocus"), "Hyperfocus");
 
-        let nova: pacific_proto::Chat = serde_json::from_value(serde_json::json!({
+        let nova: pacific_proto::Thread = serde_json::from_value(serde_json::json!({
             "id": "nova", "deviceId": "mac", "title": "nova", "archived": false, "createdAt": now,
             "config": { "harness": "nova-code", "model": "nova-2", "reasoning": "high", "sandbox": "network-jail" },
         }))
         .unwrap();
         let state = WorkspaceState {
-            chats: vec![nova],
+            threads: vec![nova],
             devices: Vec::new(),
             sessions: Vec::new(),
             spaces: Vec::new(),
@@ -958,11 +1059,11 @@ mod tests {
     }
 
     #[test]
-    fn delegated_chats_join_the_spawns_with_where_and_what_they_run_on() {
+    fn delegated_threads_join_the_spawns_with_where_and_what_they_run_on() {
         use crate::subagents::{SubagentOrigin, SubagentState, all_subagents};
         use pacific_proto::{ChildKind, Session, SessionStatus, SessionWaiting, WaitingKind, WaitingOn};
         let now = chrono::Utc::now();
-        let chat = |id: &str, device: &str, parent: Option<&str>, kind: Option<ChildKind>| -> pacific_proto::Chat {
+        let thread = |id: &str, device: &str, parent: Option<&str>, kind: Option<ChildKind>| -> pacific_proto::Thread {
             serde_json::from_value(serde_json::json!({
                 "id": id, "deviceId": device, "title": id, "archived": false,
                 "parentChatId": parent, "childKind": kind, "createdAt": now,
@@ -974,7 +1075,7 @@ mod tests {
             last_turn_outcome: None,
             terminal_activity: None,
             last_completed_turn: None,
-            chat_id: id.into(),
+            thread_id: id.into(),
             device_id: device.into(),
             status,
             started_at: Some(now),
@@ -987,14 +1088,14 @@ mod tests {
         let device = |id: &str, name: &str| -> pacific_proto::Device {
             serde_json::from_value(serde_json::json!({ "id": id, "name": name, "platform": "macos" })).unwrap()
         };
-        let mut waits_on = WaitingOn::runtime("t1", WaitingKind::SubagentChat, "Fix the parser");
+        let mut waits_on = WaitingOn::runtime("t1", WaitingKind::SubagentThread, "Fix the parser");
         waits_on.device_id = Some("mini".into());
         waits_on.harness = Some(pacific_proto::HarnessId::Codex);
         let state = WorkspaceState {
-            chats: vec![
-                chat("parent", "mac", None, None),
-                chat("work", "mini", Some("parent"), Some(ChildKind::Subagent)),
-                chat("side", "mac", Some("parent"), Some(ChildKind::Side)),
+            threads: vec![
+                thread("parent", "mac", None, None),
+                thread("work", "mini", Some("parent"), Some(ChildKind::Subagent)),
+                thread("side", "mac", Some("parent"), Some(ChildKind::Side)),
             ],
             devices: vec![device("mac", "MacBook"), device("mini", "Mac mini")],
             sessions: vec![
@@ -1025,15 +1126,15 @@ mod tests {
         };
         let snapshot = derive(&state);
         let row = snapshot.session("parent").unwrap();
-        assert_eq!(row.indicator, ChatIndicator::Waiting);
+        assert_eq!(row.indicator, ThreadIndicator::Waiting);
         assert_eq!(row.waiting_on, ["Codex · Mac mini · Fix the parser"]);
         let listed = all_subagents(&[], "parent", &snapshot);
-        assert_eq!(listed.len(), 1, "the person's side chat isn't one");
+        assert_eq!(listed.len(), 1, "the person's side thread isn't one");
         assert_eq!(listed[0].state, SubagentState::Running);
         assert_eq!(
             listed[0].origin,
             SubagentOrigin::Delegated {
-                chat_id: "work".into(),
+                thread_id: "work".into(),
                 device_id: "mini".into(),
                 device_name: Some("Mac mini".into()),
                 harness: Some("codex".into()),
@@ -1043,16 +1144,84 @@ mod tests {
         let mut state = state;
         state.sessions[1].status = SessionStatus::AwaitingInput;
         let snapshot = derive(&state);
-        assert_eq!(snapshot.session("parent").unwrap().indicator, ChatIndicator::AwaitingInput);
+        assert_eq!(snapshot.session("parent").unwrap().indicator, ThreadIndicator::AwaitingInput);
         state.sessions[0].status = SessionStatus::Working;
         state.sessions[0].waiting = None;
         let snapshot = derive(&state);
-        assert_eq!(snapshot.session("parent").unwrap().indicator, ChatIndicator::Working);
+        assert_eq!(snapshot.session("parent").unwrap().indicator, ThreadIndicator::Working);
         state.sessions[0].blocked_on_wait = true;
         state.sessions[1].status = SessionStatus::Working;
         let snapshot = derive(&state);
         let row = snapshot.session("parent").unwrap();
-        assert_eq!(row.indicator, ChatIndicator::Waiting);
+        assert_eq!(row.indicator, ThreadIndicator::Waiting);
         assert!(row.waiting_on.is_empty() && row.waiting_since_ms.is_some());
+    }
+
+    #[test]
+    fn spaces_and_their_threads_are_separated_from_regular_threads() {
+        use pacific_proto::{Session, SessionStatus, ThreadRole};
+        let now = chrono::Utc::now();
+        let make = |id: &str, role: Option<ThreadRole>, coord: Option<&str>, space_id: Option<&str>| -> pacific_proto::Thread {
+            serde_json::from_value(serde_json::json!({
+                "id": id,
+                "deviceId": "mac",
+                "title": id,
+                "spaceId": space_id,
+                "archived": false,
+                "role": role,
+                "goal": role.map(|_| "Ship mobile cleanly"),
+                "coordinatorId": coord,
+                "createdAt": now,
+            }))
+            .unwrap()
+        };
+        let state = WorkspaceState {
+            threads: vec![
+                make("sp-1", Some(ThreadRole::Coordinator), None, Some("proj")),
+                make("sp-1-child", None, Some("sp-1"), Some("proj")),
+                make("ordinary", None, None, Some("proj")),
+            ],
+            devices: vec![serde_json::from_value(serde_json::json!({ "id": "mac", "name": "Mac", "platform": "macos" })).unwrap()],
+            sessions: vec![Session {
+                last_turn_outcome: None,
+                terminal_activity: None,
+                last_completed_turn: None,
+                thread_id: "sp-1-child".into(),
+                device_id: "mac".into(),
+                status: SessionStatus::Working,
+                started_at: Some(now),
+                updated_at: now,
+                running_subagents: 0,
+                background_tasks: Vec::new(),
+                waiting: None,
+                blocked_on_wait: false,
+            }],
+            spaces: vec![serde_json::from_value(serde_json::json!({
+                "id": "proj", "deviceId": "mac", "path": "/repo", "gitDetected": true, "createdAt": now
+            })).unwrap()],
+        };
+        let snapshot = super::derive(
+            &state,
+            None,
+            &DeriveContext {
+                self_device_id: "phone",
+                now,
+                presence: &HashMap::new(),
+                change_requests: &[],
+                send_states: &HashMap::new(),
+                synced: true,
+                previous: None,
+            },
+        );
+        let space_ids: Vec<&str> = snapshot.front.spaces.iter().map(|r| r.id.as_str()).collect();
+        let recent_ids: Vec<&str> = snapshot.front.recent.iter().map(|r| r.id.as_str()).collect();
+        let proj_ids: Vec<&str> = snapshot.projects[0].sessions.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(space_ids, ["sp-1"]);
+        assert_eq!(recent_ids, ["ordinary"], "spaces and space-owned threads stay out of recent threads");
+        assert_eq!(proj_ids, ["ordinary"], "spaces and space-owned threads stay out of project thread groups");
+        assert_eq!(snapshot.space_threads("sp-1").len(), 1);
+        assert_eq!(snapshot.front.spaces[0].space_thread_count, 1);
+        assert_eq!(snapshot.front.spaces[0].indicator, ThreadIndicator::Working);
+        assert_eq!(snapshot.front.spaces[0].goal.as_deref(), Some("Ship mobile cleanly"));
     }
 }

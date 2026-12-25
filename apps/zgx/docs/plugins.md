@@ -9,7 +9,7 @@ A plugin is a folder: `pacific-plugin.json` (its manifest), `init.luau` (its cod
   "id": "focus-timer",
   "name": "Focus timer",
   "version": "1.0.0",
-  "description": "A timer in a chat's header.",
+  "description": "A timer in a thread's header.",
   "icon": "icon.svg",
   "entry": "init.luau",
   "permissions": ["ui.add", "sessions.read"],
@@ -43,17 +43,17 @@ Your own plugins are signed as yours, and re-signed and reloaded each time you s
 | `ui.change` | replace the elements listed in `ui.change` |
 | `ui.replace` | replace the screens listed in `ui.replace` |
 | `sessions.read` | read sessions' title, status, project, device, times, branch, worktree |
-| `messages.read` | read the open chat's messages (role, text) |
+| `messages.read` | read the open thread's messages (role, text) |
 | `profile.read` | read your id, name, username, avatar |
 | `account.email` | read your email (unless you hide email addresses) |
 | `files.read` | read file paths, and folders: a session's (`cwd`) and a project's (`path`) (without it a file is an id of the plugin's own) |
-| `panel.tabs` | open tabs of its own in a chat's panel |
+| `panel.tabs` | open tabs of its own beside a thread's |
 | `pages.add` | add pages of its own to the sidebar |
-| `navigate` | open chats and pages (`pacific.open`) |
+| `navigate` | open threads and pages (`pacific.open`) |
 | `links.open` | open http(s) links (`pacific.open_url`), where you open links (Settings → Links) |
 | `notifications` | send you notifications (`pacific.notify`), as Pacific's own: Settings → Notifications decides whether they show, a few a minute at most |
 | `compose` | put text in the message box, after what's there or in place of its words (`pacific.compose`), or a review comment on it (`pacific.compose_comment`); you still send it |
-| `draft` | read the message box's draft as you type it (`pacific.draft`), or any chat's (`pacific.draft_of`), and take it whole, put it back, swap it or let it go (`pacific.take_draft`, `put_draft`, `swap_draft`, `drop_draft`). See [The composer's draft](#the-composers-draft) |
+| `draft` | read the message box's draft as you type it (`pacific.draft`), or any thread's (`pacific.draft_of`), and take it whole, put it back, swap it or let it go (`pacific.take_draft`, `put_draft`, `swap_draft`, `drop_draft`). See [The composer's draft](#the-composers-draft) |
 | `github`, `github.write` | read (and write) GitHub through Pacific's engine (older calls; prefer `commands` with `gh`) |
 | `network` | the internet: `ui.fetch`, and remote images (`ui.image { src = "https://…" }`). See [Reaching the network](#reaching-the-network) |
 | `clipboard`, `files`, `web`, `windows` | zgx's clipboard, file dialogs, web views, windows |
@@ -65,10 +65,10 @@ Your own plugins are signed as yours, and re-signed and reloaded each time you s
 | `usage.read` | read each agent account's usage: its windows (session, week, …), how much is used, when each resets, its plan. Not who the account is. See [Your agents](#your-agents-usage-accounts-and-models) |
 | `accounts.read` | read the saved agent accounts: which is active, which can be switched to, each one's email and name |
 | `accounts.switch` | make another saved account the active one for a provider, on this device or one it names. Always asked, even for your own plugins |
-| `accounts.pin` | run one chat on a saved account of its own, beside the active one (which stays as it is), and decide the account a new chat starts on. Always asked, even for your own plugins. See [Pinning chats](#pinning-chats-to-accounts) |
-| `models.read` | read each harness's models, efforts and options, and a chat's model |
-| `models.set` | set a chat's model, effort and options, and what new chats start with. Always asked, even for your own plugins |
-| `messages.send` | send a chat a message, start a chat, answer a chat's question, as you would from the composer. Always asked, even for your own plugins. See [Sending messages](#sending-messages) |
+| `accounts.pin` | run one thread on a saved account of its own, beside the active one (which stays as it is), and decide the account a new thread starts on. Always asked, even for your own plugins. See [Pinning threads](#pinning-threads-to-accounts) |
+| `models.read` | read each harness's models, efforts and options, and a thread's model |
+| `models.set` | set a thread's model, effort and options, and what new threads start with. Always asked, even for your own plugins |
+| `messages.send` | send a thread a message, start a thread, answer a thread's question, as you would from the composer. Always asked, even for your own plugins. See [Sending messages](#sending-messages) |
 
 ## Reaching the network
 
@@ -118,18 +118,18 @@ end }
 |---|---|---|
 | `#sidebar` | the sidebar's list | `sessions` |
 | `.session-row` | a sidebar row (place inside: `.session-title`) | `session` |
-| `.project-icon` | a project's icon, wherever it shows: the sidebar's group headers and rows, tabs, the composer's project, project pickers, the panel, the palette, archived chats. Replace it (`ui.change`) to draw each project's own | `project` |
-| `#session-header` | a chat's header (title: `#page-title`) | |
+| `.project-icon` | a project's icon, wherever it shows: the sidebar's group headers and rows, tabs, the composer's project, project pickers, the panel, the palette, archived threads. Replace it (`ui.change`) to draw each project's own | `project` |
+| `#session-header` | a thread's header (title: `#page-title`) | |
 | `.message` | a message (`.message-user`, `.message-assistant`) | `message` |
 | `#chat-composer` | the message box | |
-| `#new-chat-background` | behind a new chat, under Pacific's effect: replace it (`ui.change`) to offer a wallpaper (see below) | `pointer` |
+| `#new-chat-background` | behind a new thread, under Pacific's effect: replace it (`ui.change`) to offer a wallpaper (see below) | `pointer` |
 | `.file-row`, `.file-tab` | a file's row in the tree, its tab | `file` |
-| `.panel-tab` | a tab of the side panel | `panel` |
+| `.panel-tab` | a tab beside a thread's own: Files, a terminal, a page, one of a plugin's | `panel` |
 | `.md-code` (+ `.lang-<language>`) | a reply's fenced code block | `code` = `{ lang, source }` |
 | `.md-math` | a reply's display formula | `tex` |
 | `.md-table`, `.md-image`, `.md-quote`, `.md-heading` | a reply's table, picture, quote, heading | |
 
-Everything in the window also has `profile`, `appearance` and `route`. A chat's page and all in it has `session`.
+Everything in the window also has `profile`, `appearance` and `route`. A thread's page and all in it has `session`.
 
 ### Slots: places a plugin offers other plugins
 
@@ -198,31 +198,31 @@ Records hold only what you were allowed. A field you weren't allowed is absent, 
 | `route` | `{ name, session?, page? }` |
 | `pointer` | `{ x, y }`: where the pointer is over the page, 0 to 1 (0.5 at rest). Read it with `pacific.live("pointer")` |
 
-### A new chat's background
+### A new thread's background
 
-A plugin can offer a new chat's wallpaper. Replace `#new-chat-background` (list it in your manifest's `ui.change`) and declare a `wallpaper` setting:
+A plugin can offer a new thread's wallpaper. Replace `#new-chat-background` (list it in your manifest's `ui.change`) and declare a `wallpaper` setting:
 
 ```json
 "ui": { "change": ["#new-chat-background"] },
 "settings": [ { "kind": "wallpaper", "section": "Wallpaper" }, … ]
 ```
 
-Pacific draws that row on your settings page: "Use as wallpaper", and while it's on, Pacific's effect (dither, ASCII, halftone, scanlines) to draw over your wallpaper. Only the person turns it on, there. While it's on, a new chat opens on what you build at `#new-chat-background` and Settings → Appearance says the wallpaper is from your plugin, with a way to your page; choosing None or Image there takes it back. One plugin's wallpaper at a time: turning yours on replaces another's. Turned off or removed, Pacific goes back to Appearance's choice. Pacific fades what you draw from the top and lays the effect over it, so draw it plain: fill the box (`absolute`, every edge 0) and keep your pictures in your plugin's folder. The row has no value of yours. Pacific's own Parallax scenes plugin (`plugins-builtin/parallax-scenes`) is this whole.
+Pacific draws that row on your settings page: "Use as wallpaper", and while it's on, Pacific's effect (dither, ASCII, halftone, scanlines) to draw over your wallpaper. Only the person turns it on, there. While it's on, a new thread opens on what you build at `#new-chat-background` and Settings → Appearance says the wallpaper is from your plugin, with a way to your page; choosing None or Image there takes it back. One plugin's wallpaper at a time: turning yours on replaces another's. Turned off or removed, Pacific goes back to Appearance's choice. Pacific fades what you draw from the top and lays the effect over it, so draw it plain: fill the box (`absolute`, every edge 0) and keep your pictures in your plugin's folder. The row has no value of yours. Pacific's own Parallax scenes plugin (`plugins-builtin/parallax-scenes`) is this whole.
 
 ## Doing things
 
 | call | what | needs |
 |---|---|---|
 | `pacific.open("home" \| { session = id } \| { settings = page })` | open a page | `navigate` |
-| `pacific.compose(text, { replace?, session? })` | text into a chat's draft: after what's there (on a line of its own), or in place of its words (`replace = true`, its chips kept); the chat shown's draft, or `session`'s ([below](#the-composers-draft)) | `compose` |
-| `pacific.compose_comment { file, line, note, to?, side?, snippet?, key?, session? }` | a review comment on a file or a diff, as a chip on a chat's draft (below) | `compose` |
+| `pacific.compose(text, { replace?, session? })` | text into a thread's draft: after what's there (on a line of its own), or in place of its words (`replace = true`, its chips kept); the thread shown's draft, or `session`'s ([below](#the-composers-draft)) | `compose` |
+| `pacific.compose_comment { file, line, note, to?, side?, snippet?, key?, session? }` | a review comment on a file or a diff, as a chip on a thread's draft (below) | `compose` |
 | `pacific.composed()` | in a build: your comments still on a draft, by `key`: `{ session, hovered }` | `compose` |
 | `pacific.draft()` | in a build: the message box's draft, `{ session?, text, attachments = { { kind, name } } }` (below) | `draft` |
 | `pacific.take_draft(key)`, `pacific.put_draft(key)`, `pacific.swap_draft(key)`, `pacific.drop_draft(key)` | the draft taken whole and kept by Pacific under your key; put back; traded with what the key keeps; let go (below) | `draft` |
 | `pacific.drafts()` | in a build: what Pacific keeps for you, by key: `{ session?, text, attachments, at }` | `draft` |
-| `pacific.draft_of(session)` | a promise of chat `session`'s draft as it is now, as `pacific.draft()` says it (`""`: a new chat's) | `draft` |
+| `pacific.draft_of(session)` | a promise of thread `session`'s draft as it is now, as `pacific.draft()` says it (`""`: a new thread's) | `draft` |
 | `pacific.toast(text)` | a short note at the window's foot | (always) |
-| `pacific.need("panel").open_tab { kind, title, icon?, data? }` | a tab of yours in the chat's panel; asked again, the one there is brought forward (found by `data.key` when you give one, else by its title) | `panel.tabs` |
+| `pacific.need("panel").open_tab { kind, title, icon?, data? }` | a tab of yours beside the thread's; asked again, the one there is brought forward (found by `data.key` when you give one, else by its title) | `panel.tabs` |
 | `pacific.tab(kind, function(tab) return node end)` | how a kind of your tabs draws (`tab` = `{ kind, title, data }`) | `panel.tabs` |
 | `pacific.page { id, title, icon?, build = function(page) … end }` | a page of yours, in the sidebar (`title` may be `pacific.t("…")`, following the language) | `pages.add` |
 | `pacific.menu { kind = "session" \| "file" \| "<plugin>.<menu>", id, label, run }` | an item in a row's menu (`run` gets `{ id }` or `{ path, session }`), or in a menu another plugin offers (its context) | `ui.add` |
@@ -259,11 +259,11 @@ pacific.tool { name = "count_words", run = function(args, call)
 end }
 ```
 
-`run` returns the answer, or `error()` fails the call. It runs as a task, so it can await (`ui.fetch`). `call.chat` is the chat that called. Tools run while Pacific is open on this device; a plugin with a [service](#services) can answer them there instead, with no window open.
+`run` returns the answer, or `error()` fails the call. It runs as a task, so it can await (`ui.fetch`). `call.thread` is the thread that called. Tools run while Pacific is open on this device; a plugin with a [service](#services) can answer them there instead, with no window open.
 
 ### Review comments on the composer
 
-`pacific.compose_comment` leaves a review comment on a file or a diff on a chat's draft (`session`; without one, the draft shown), as the files pane leaves its own: a chip in the composer naming the file and lines (`graph.rs:10–12`), its note under it. Nothing goes until the person sends. Then, after their words, every comment goes in Pacific's review comments block, as production's composer writes it (crates/ui `comments.rs`), so the agent reads each as its file, its lines, its side and its note, with the code under it:
+`pacific.compose_comment` leaves a review comment on a file or a diff on a thread's draft (`session`; without one, the draft shown), as the files pane leaves its own: a chip in the composer naming the file and lines (`graph.rs:10–12`), its note under it. Nothing goes until the person sends. Then, after their words, every comment goes in Pacific's review comments block, as production's composer writes it (crates/ui `comments.rs`), so the agent reads each as its file, its lines, its side and its note, with the code under it:
 
 ~~~
 Comments on the diff (each cites the file and line it belongs to; L = line number in the original file, R = in the changed file):
@@ -281,17 +281,17 @@ Give each a `key` of your own: `pacific.composed()` lists yours still on a draft
 
 ### The composer's draft
 
-With `draft`, a plugin reads what you're typing and can set it aside and bring it back: a stash for a prompt written in the wrong chat, a counter of its length, a bar that says what it carries.
+With `draft`, a plugin reads what you're typing and can set it aside and bring it back: a stash for a prompt written in the wrong thread, a counter of its length, a bar that says what it carries.
 
-- **`pacific.draft()`**, read in a build or an effect, is the draft shown as it changes: `session` (the chat it's for; nil on a new chat), `text` (the words as typed) and `attachments`, each chip's `kind` (`"file"`, `"image"`, `"chat"`, `"comment"`, …) and `name`. A file's path is never in it.
+- **`pacific.draft()`**, read in a build or an effect, is the draft shown as it changes: `session` (the thread it's for; nil on a new thread), `text` (the words as typed) and `attachments`, each chip's `kind` (`"file"`, `"image"`, `"chat"`, `"comment"`, …) and `name`. A file's path is never in it.
 - **`pacific.take_draft(key)`** takes the draft shown whole (its words, its chips, the passages quoted in it) and clears the composer. Pacific keeps it, under your `key` (1 to 64 characters), so your plugin never holds a file's path. An empty draft isn't taken; taking under a key that's kept replaces what it kept. Up to 16 at once.
-- **`pacific.put_draft(key)`** puts what `key` kept back on the draft shown, in whichever chat is open, and lets it go. Onto an empty composer it's as it was taken; onto words already there, its words follow after a blank line and its chips after theirs.
+- **`pacific.put_draft(key)`** puts what `key` kept back on the draft shown, in whichever thread is open, and lets it go. Onto an empty composer it's as it was taken; onto words already there, its words follow after a blank line and its chips after theirs.
 - **`pacific.swap_draft(key)`** trades the draft shown with what `key` keeps. Either may be empty, so one call sets the draft aside (nothing kept), brings it back (an empty composer), or swaps the two.
 - **`pacific.drop_draft(key)`** lets what `key` kept go.
-- **`pacific.drafts()`**, read in a build, is what Pacific keeps for you, by key: `{ session?, text, attachments, at }` (`at` as `os.time()`). Drafts are kept while Pacific runs, as chats' own drafts are.
-- **`pacific.draft_of(session)`** reads another chat's draft once, shown or not: a promise of `{ session?, text, attachments }`, as `pacific.draft()` says it (`""` for a new chat's, with no session).
+- **`pacific.drafts()`**, read in a build, is what Pacific keeps for you, by key: `{ session?, text, attachments, at }` (`at` as `os.time()`). Drafts are kept while Pacific runs, as threads' own drafts are.
+- **`pacific.draft_of(session)`** reads another thread's draft once, shown or not: a promise of `{ session?, text, attachments }`, as `pacific.draft()` says it (`""` for a new thread's, with no session).
 
-With `compose` too, a plugin can change the words in place: **`pacific.compose(text, { replace = true })`** puts `text` in place of the draft's words, leaving its chips where they are, and `session` names another chat's draft. A rewrite or a snippet that expands is a read and a replace:
+With `compose` too, a plugin can change the words in place: **`pacific.compose(text, { replace = true })`** puts `text` in place of the draft's words, leaving its chips where they are, and `session` names another thread's draft. A rewrite or a snippet that expands is a read and a replace:
 
 ```lua
 -- ("ui.add", "draft", "compose"): /bug alone in the box becomes the template.
@@ -341,7 +341,7 @@ end)
 - Each runs as you, on this device, with your login shell's PATH and your sign-ins (gh's GitHub login, git's credentials). The consent sheet names the programs and says so. Most programs can run others or write any file, so the sheet says a plugin that names one (git, gh, a shell, an interpreter, or anything not known to be harmless) can do anything you can, and asks every time.
 - No shell: `args` reach the program exactly as given, so nothing in them is expanded or split. `stdin` is written to it; `cwd` (an absolute folder) is where it runs.
 - `env` sets harmless variables over yours: `LANG`, `LC_…`, `TZ`, `TERM`, `NO_COLOR`, `FORCE_COLOR`, `COLUMNS`, `CI`, git's identity (`GIT_AUTHOR_…`, `GIT_COMMITTER_…`), `GIT_TERMINAL_PROMPT`, `GIT_OPTIONAL_LOCKS`, `GIT_INDEX_FILE` (a `.index` file in a repository's git folder), gh's quiet switches (`GH_PROMPT_DISABLED`, …, `GH_REPO`), and your own `PACIFIC_PLUGIN_…` names. Nothing that changes what runs or what loads into it (`PATH`, `GIT_SSH_COMMAND`, `BASH_ENV`, `NODE_OPTIONS`, `PYTHON…`, `DYLD_…`, …).
-- git runs as git's own commands only (no aliases, no `git-<x>` from the PATH), with `-c` only for how it prints (`core.quotepath`, `color.…`, `core.pager=cat`, `user.name`, …), never `--upload-pack`, `--exec`, `--output`, `--template` or `--config`, `-C` inside the run's `cwd`, and `git config` read only. Every run has a repository's own fsmonitor turned off, no `ext::` transport, no pager, editor or prompt. Hooks run only where git would run yours and Pacific knows the checkout: a commit, merge, pull, push, rebase or branch switch from a service, in one of this device's chats' or projects' folders. Reading, anything elsewhere, and runs from a window run none. gh runs its own commands only: never `alias`, `extension`, `codespace`, `auth` except `auth status` (without the token), or `config` except reading.
+- git runs as git's own commands only (no aliases, no `git-<x>` from the PATH), with `-c` only for how it prints (`core.quotepath`, `color.…`, `core.pager=cat`, `user.name`, …), never `--upload-pack`, `--exec`, `--output`, `--template` or `--config`, `-C` inside the run's `cwd`, and `git config` read only. Every run has a repository's own fsmonitor turned off, no `ext::` transport, no pager, editor or prompt. Hooks run only where git would run yours and Pacific knows the checkout: a commit, merge, pull, push, rebase or branch switch from a service, in one of this device's threads' or projects' folders. Reading, anything elsewhere, and runs from a window run none. gh runs its own commands only: never `alias`, `extension`, `codespace`, `auth` except `auth status` (without the token), or `config` except reading.
 - A run waits `timeout` seconds at most (60 unless you say, 300 at most), then is stopped (`status` -1). What it prints is kept up to 16 MB.
 - Only the programs you named run; anything else is refused.
 
@@ -361,7 +361,7 @@ Pacific's GitHub plugin is built this way: it asks GitHub's own API through `gh`
 
 ## Services
 
-A service is your plugin's headless half: `service.luau`, run by Pacific's engine on each device, with no window open. Your windows call it on this device or on another of yours, and agents' tools can be answered by it. It's how a plugin does real work where the work is: a Git plugin runs `git` on the device a chat's checkout is on, whether that's your laptop or a devbox.
+A service is your plugin's headless half: `service.luau`, run by Pacific's engine on each device, with no window open. Your windows call it on this device or on another of yours, and agents' tools can be answered by it. It's how a plugin does real work where the work is: a Git plugin runs `git` on the device a thread's checkout is on, whether that's your laptop or a devbox.
 
 ```json
 "service": "service.luau",
@@ -404,7 +404,7 @@ end)
 | `pacific.watch(folders, fn, { quiet? })` | changes under whole paths on this device, each all the way down: `fn(changed)` once a burst has been quiet `quiet` ms (250), `changed` by folder: its changed paths (relative, `/`-separated), or `true` when anything may have (as it starts, too many, events lost). Reads aren't changes. Returns a stop function; it lasts while the service runs. Pair it with `emit` to tell windows, instead of their polling | `files.read` |
 | `pacific.run(program, args, { cwd, stdin, timeout, env })` | a promise of `{ status, stdout, stderr }`, as the window's | `commands` |
 | `pacific.fetch(url, { method, headers, body, timeout })` | a promise of `{ status, headers, body }` (http and https; public addresses, or the manifest's `network.hosts`) | `network` |
-| `pacific.folders()` | a promise of this device's chats' and projects' folders (whole paths) | `sessions.read` |
+| `pacific.folders()` | a promise of this device's threads' and projects' folders (whole paths) | `sessions.read` |
 | `pacific.notify { title, body?, session? }` | as the window's | `notifications` |
 | `pacific.store(key, default)` | `:get()`, `:set(v)`: kept on this device between runs (1 MB), the service's own (not the window's store) | |
 | `pacific.sleep(seconds)`, `pacific.task(fn)` | a promise done later; run `fn` as a task of its own | |
@@ -437,11 +437,11 @@ The one exception: when the service stops during a call (it ran out of memory, o
 
 A service has `pacific.on(event, fn, opts)` and the agent calls of [Your agents](#your-agents-usage-accounts-and-models) too: register listeners at the top level, in the same order each time (they're known by their place, as timers are), and Pacific starts the service to tell it, with no window open.
 
-Pacific's Git plugin (`plugins-builtin/git`) is built this way: its service does every piece of git work on the device a chat's checkout is on (status, what changed through an index of its own via `GIT_INDEX_FILE`, diffs, staging, commits, pushes, branches, history), and its window says each refusal in its own words. `plugins-dev/checkout-status` is the small version, whole: a session row's menu asks the service on that session's device for the checkout's branch and changes, and agents get the same through a tool.
+Pacific's Git plugin (`plugins-builtin/git`) is built this way: its service does every piece of git work on the device a thread's checkout is on (status, what changed through an index of its own via `GIT_INDEX_FILE`, diffs, staging, commits, pushes, branches, history), and its window says each refusal in its own words. `plugins-dev/checkout-status` is the small version, whole: a session row's menu asks the service on that session's device for the checkout's branch and changes, and agents get the same through a tool.
 
 ## Your agents: usage, accounts and models
 
-A plugin can watch how much of your agents' plans you've used, switch which saved account a provider uses (as Settings → Providers' switcher does), and choose a chat's model, and hear each of those change. The same calls work in a window and in `service.luau`; each is a promise, and a refusal fails it with `"<reason>: <words>"` (`pacific.reason(err)`).
+A plugin can watch how much of your agents' plans you've used, switch which saved account a provider uses (as Settings → Providers' switcher does), and choose a thread's model, and hear each of those change. The same calls work in a window and in `service.luau`; each is a promise, and a refusal fails it with `"<reason>: <words>"` (`pacific.reason(err)`).
 
 | call | what | needs |
 |---|---|---|
@@ -449,46 +449,46 @@ A plugin can watch how much of your agents' plans you've used, switch which save
 | `pacific.usage_refresh { device? }` | read usage again now: once every 5 minutes per plugin (`paced` otherwise) | `usage.read` |
 | `pacific.accounts { provider?, device? }` | the saved accounts: `{ { provider, account, active, switchable, email?, name?, organization?, plan? } }` | `accounts.read` |
 | `pacific.switch_account { provider, account, when_idle?, device? }` | make a saved account the active one: a promise of `{ status = "switched" }`, or `"waiting"` with `when_idle` | `accounts.switch` |
-| `pacific.pin_account { provider, chat, account?, device? }` | run a chat on a saved account of its own, from its next run, while the active account stays as it is; no `account` takes the pin back: a promise of `{ provider, chat, account? }`, or `already` when nothing changes | `accounts.pin` |
-| `pacific.pins { provider?, device? }` | the chats pinned to an account: `{ { provider, account, since, chat? } }` (`chat` with `sessions.read`) | `accounts.read` |
+| `pacific.pin_account { provider, thread, account?, device? }` | run a thread on a saved account of its own, from its next run, while the active account stays as it is; no `account` takes the pin back: a promise of `{ provider, thread, account? }`, or `already` when nothing changes | `accounts.pin` |
+| `pacific.pins { provider?, device? }` | the threads pinned to an account: `{ { provider, account, since, thread? } }` (`thread` with `sessions.read`) | `accounts.read` |
 | `pacific.models(harness, { device? })` | a harness's models: `{ { id, label, efforts, options = { { id, label, default, choices } } } }` | `models.read` |
-| `pacific.chat_model(chat)` | a chat's `{ provider, model, effort, options }` | `models.read` |
-| `pacific.set_model { chat, model?, effort?, options? }` | a chat's model, effort or options, for its next turn, on the provider it has | `models.set` |
-| `pacific.set_default_model { harness, model, effort? }` | what a new chat starts with in this window (a window's call only) | `models.set` |
+| `pacific.thread_model(thread)` | a thread's `{ provider, model, effort, options }` | `models.read` |
+| `pacific.set_model { thread, model?, effort?, options? }` | a thread's model, effort or options, for its next turn, on the provider it has | `models.set` |
+| `pacific.set_default_model { harness, model, effort? }` | what a new thread starts with in this window (a window's call only) | `models.set` |
 | `pacific.on(event, fn, opts?)` | `fn(data, event)` for each event below; returns a function that stops it | the event's |
 
 `provider` and `harness` are a harness's id (`"claude-code"`, `"codex"`, …); `account` is an account's id from `pacific.accounts` or `pacific.usage`.
 
 **What it never gets.** No sign-in, token or password; it can't add or remove an account, or read another plugin's grants. A read never makes Pacific ask a provider again (that can spend a saved login's one-time refresh); only `usage_refresh` does, paced.
 
-**Switching.** A switch happens at once, chats running or not; pass `when_idle = true` to switch once that provider's chats on that device have finished (within 30 minutes). Switching to the account that's active already is refused (`already`). Each change says which plugin made it: in its event (`by = { plugin, name }`), and in `plugin_status` (`agents.actions`).
+**Switching.** A switch happens at once, threads running or not; pass `when_idle = true` to switch once that provider's threads on that device have finished (within 30 minutes). Switching to the account that's active already is refused (`already`). Each change says which plugin made it: in its event (`by = { plugin, name }`), and in `plugin_status` (`agents.actions`).
 
 **Another device.** Name it per call (`device = id`, a session's or project's `device`): that device decides with what it allowed your plugin there (installed, on, the same version by the same author, and the permission), as a service call does. A service acts on its own device; to act on another, call your service there.
 
 ### Events
 
-They're told as Pacific learns of a change, never by polling: when Settings, the composer's usage ring or a plugin reads accounts, a provider reports usage, a chat's status or config changes, or a catalog is listed. A window hears them while it's open; a service's `pacific.on` hears them with no window open.
+They're told as Pacific learns of a change, never by polling: when Settings, the composer's usage ring or a plugin reads accounts, a provider reports usage, a thread's status or config changes, or a catalog is listed. A window hears them while it's open; a service's `pacific.on` hears them with no window open.
 
 | event | data | needs |
 |---|---|---|
 | `usage.changed` | an account's usage, as `pacific.usage` gives it | `usage.read` |
 | `usage.threshold` | `{ provider, account, window, remaining, below, resets_at }`, once as remaining crosses under `opts.below` (percent), again only after it's back over | `usage.read` |
 | `usage.reset` | `{ provider, account, window, next_reset_at }`: a window reset | `usage.read` |
-| `limit.hit` | `{ provider, account?, window? }`, or `{ provider, blocked_turn = true, chat? }` when a turn was stopped by a limit | `usage.read` |
+| `limit.hit` | `{ provider, account?, window? }`, or `{ provider, blocked_turn = true, thread? }` when a turn was stopped by a limit | `usage.read` |
 | `account.switched` | `{ provider, account, from?, by? }` | `accounts.read` |
-| `account.pinned` | `{ provider, account, from?, by?, chat? }`: a chat now runs on `account` | `accounts.read` |
-| `account.unpinned` | `{ provider, account, by?, reason?, chat? }`: a pin was taken back, or (`reason = "removed"`) its account is gone | `accounts.read` |
-| `run.preparing` | `{ provider, chat? }`, asked of a service right before a chat's first run: what its listener returns is the answer. See [Pinning chats](#pinning-chats-to-accounts) | `accounts.pin` |
-| `account.signed_out`, `login.expired` | `{ provider, account?, chat? }` | `accounts.read` |
-| `model.changed` | `{ chat, provider, model, effort, options, by? }`, or `{ default = true, provider, model, effort, by }` | `models.read` |
+| `account.pinned` | `{ provider, account, from?, by?, thread? }`: a thread now runs on `account` | `accounts.read` |
+| `account.unpinned` | `{ provider, account, by?, reason?, thread? }`: a pin was taken back, or (`reason = "removed"`) its account is gone | `accounts.read` |
+| `run.preparing` | `{ provider, thread? }`, asked of a service right before a thread's first run: what its listener returns is the answer. See [Pinning threads](#pinning-threads-to-accounts) | `accounts.pin` |
+| `account.signed_out`, `login.expired` | `{ provider, account?, thread? }` | `accounts.read` |
+| `model.changed` | `{ thread, provider, model, effort, options, by? }`, or `{ default = true, provider, model, effort, by }` | `models.read` |
 | `models.updated` | `{ provider, models }`: a catalog changed | `models.read` |
-| `turn.started` | `{ chat, by? }` (`by`: the plugin whose message set it off) | `sessions.read` |
-| `turn.finished`, `turn.errored` | `{ chat, outcome, by?, reply? }`: `completed`, `errored`, `interrupted` or `limited`; `reply`, its final words (the last 16 KB), with `messages.read` | `sessions.read` |
-| `chat.awaiting_input`, `chat.input_answered` | `{ chat, by? }`: an agent asked a question or needs approval, and was answered | `sessions.read` |
+| `turn.started` | `{ thread, by? }` (`by`: the plugin whose message set it off) | `sessions.read` |
+| `turn.finished`, `turn.errored` | `{ thread, outcome, by?, reply? }`: `completed`, `errored`, `interrupted` or `limited`; `reply`, its final words (the last 16 KB), with `messages.read` | `sessions.read` |
+| `thread.awaiting_input`, `thread.input_answered` | `{ thread, by? }`: an agent asked a question or needs approval, and was answered | `sessions.read` |
 
-- **Narrowing.** `opts.provider`, `opts.account`, `opts.window` and `opts.chat` let only matching events through. A threshold watches the active account unless `opts.account` names one.
+- **Narrowing.** `opts.provider`, `opts.account`, `opts.window` and `opts.thread` let only matching events through. A threshold watches the active account unless `opts.account` names one.
 - **A threshold starts from what it sees.** The first reading only learns which side of the line each window is on, so read `pacific.usage()` as you start to act on how things stand now.
-- **Only what you were allowed.** A field your plugin wasn't allowed is left out, never blanked: `email` is there with `accounts.read`, `chat` with `sessions.read`, a turn's `provider` with `models.read`.
+- **Only what you were allowed.** A field your plugin wasn't allowed is left out, never blanked: `email` is there with `accounts.read`, `thread` with `sessions.read`, a turn's `provider` with `models.read`.
 - **A handler can't hold Pacific up.** Events are told after the change, never before it. A listener that fails (or takes past its time) stays on and hears the next event; your row in Settings → Plugins and `plugin_status` (`agents.notices`) say the latest failure and how many in a row.
 - **A loop is stopped.** A plugin told of its own change (`by` is it) that answers with another change, and so on 16 times in a row, has that next change refused (`loop`), and your row says so. A message counts as a change: a turn your message set off is told with your `by`, so sending again on its `turn.finished` is counted. What you heard last decides: answering anyone else's change starts the count over. How often you change things never counts, only your changes setting off your own.
 
@@ -504,16 +504,16 @@ pacific.on("usage.threshold", function(e)
 end, { below = 10, provider = "claude-code" })
 ```
 
-`plugins-dev/account-rotate` is this whole: its service switches Claude Code to the next saved account with more left when the active one drops below 10%, once its chats finish, and its window says so in a toast.
+`plugins-dev/account-rotate` is this whole: its service switches Claude Code to the next saved account with more left when the active one drops below 10%, once its threads finish, and its window says so in a toast.
 
-### Pinning chats to accounts
+### Pinning threads to accounts
 
-Switching moves everything on the device to another account at once. Pinning moves one chat: `pacific.pin_account` makes a chat run on a saved account of its own while the active account stays as it is, so your other chats and your own terminals keep running on it. Pacific holds the pins and delivers the credential; **which account a chat gets is the plugin's to decide.**
+Switching moves everything on the device to another account at once. Pinning moves one thread: `pacific.pin_account` makes a thread run on a saved account of its own while the active account stays as it is, so your other threads and your own terminals keep running on it. Pacific holds the pins and delivers the credential; **which account a thread gets is the plugin's to decide.**
 
-- **A pin lasts the chat's life.** From its next run, until a plugin (or the same one) takes it back. Resume and prompt caching assume stable credentials, so a pin changes only when you or a plugin change it. A chat parked on the old account is replaced, and resumed, before its next turn.
-- **What can be pinned.** Each row of `pacific.accounts` says `pinnable` and `mechanism`: Claude Code logins (`"env"`: the saved login's token goes to that chat's process alone) and Muse's kept accounts (`"root"`). Other providers say `pinnable = false` for now, and an API key never can (it bills per token). A pinned Claude Code chat can't use features that need the account's profile (Remote Control). Rows also say `signed_out`; `pacific.usage` rows say `limited_until` while a full window hasn't reset.
-- **The first run.** A service listening for `run.preparing` is asked right before a chat that has no pin runs for the first time, one chat at a time. What its listener returns is the answer: `{ account = "…" }` pins the chat there, anything else leaves it on the active account. It has 3 seconds; a listener that's late, fails or names an account that can't be pinned is passed over (its row says so), and each chat is asked once.
-- **Pins follow accounts.** An account that's removed takes its pins with it (`account.unpinned` with `reason = "removed"`), and its chats run on the active account.
+- **A pin lasts the thread's life.** From its next run, until a plugin (or the same one) takes it back. Resume and prompt caching assume stable credentials, so a pin changes only when you or a plugin change it. A thread parked on the old account is replaced, and resumed, before its next turn.
+- **What can be pinned.** Each row of `pacific.accounts` says `pinnable` and `mechanism`: Claude Code logins (`"env"`: the saved login's token goes to that thread's process alone) and Muse's kept accounts (`"root"`). Other providers say `pinnable = false` for now, and an API key never can (it bills per token). A pinned Claude Code thread can't use features that need the account's profile (Remote Control). Rows also say `signed_out`; `pacific.usage` rows say `limited_until` while a full window hasn't reset.
+- **The first run.** A service listening for `run.preparing` is asked right before a thread that has no pin runs for the first time, one thread at a time. What its listener returns is the answer: `{ account = "…" }` pins the thread there, anything else leaves it on the active account. It has 3 seconds; a listener that's late, fails or names an account that can't be pinned is passed over (its row says so), and each thread is asked once.
+- **Pins follow accounts.** An account that's removed takes its pins with it (`account.unpinned` with `reason = "removed"`), and its threads run on the active account.
 - **Attributed and stopped like a switch.** Each pin is recorded as the plugin's (`by`, `plugin_status`), and the loop guard counts it.
 
 ```lua
@@ -527,35 +527,35 @@ pacific.on("run.preparing", function(e)
 end, { provider = "claude-code" })
 ```
 
-`plugins-dev/account-pin` is the whole of it: it answers with the saved account that has the fewest chats (counted from `pacific.pins()`), so new chats take turns.
+`plugins-dev/account-pin` is the whole of it: it answers with the saved account that has the fewest threads (counted from `pacific.pins()`), so new threads take turns.
 
 
 ## Sending messages
 
-With `messages.send`, a plugin talks to your agents as you do: it sends a chat a message, starts a chat, and answers a chat's question or approval. The same calls work in a window and in `service.luau`, and each goes the way the composer's would, so a chat behaves exactly as if you'd sent it: queued behind a running turn, steering it, or a turn of its own, wherever the chat runs (its host may be another of your devices).
+With `messages.send`, a plugin talks to your agents as you do: it sends a thread a message, starts a thread, and answers a thread's question or approval. The same calls work in a window and in `service.luau`, and each goes the way the composer's would, so a thread behaves exactly as if you'd sent it: queued behind a running turn, steering it, or a turn of its own, wherever the thread runs (its host may be another of your devices).
 
 | call | what | needs |
 |---|---|---|
-| `pacific.send_message { chat, text, attachments?, mode? }` | a message into `chat`: a turn of its own when nothing runs; while a turn runs, queued for its end (`mode = "queue"`, the default) or steering it (`"steer"`). A promise of `{ status = "sent", chat, delivery = "run" \| "queue" \| "steer", id }` | `messages.send`; `attachments` (files' paths on the chat's device) also `files.read` |
-| `pacific.new_chat { prompt, device?, project?, harness?, model?, effort?, cwd? }` | a new chat, sent `prompt` as its first message: on `device` or in `project` (a project's id), with `harness` (else this device's default) and `model` and `effort` from its catalog. A promise of `{ status, chat, id }`: `chat` is the new chat's id | `messages.send` |
-| `pacific.answer { chat, answers, request? }` | the question (or approval) `chat` waits on, answered as you would: `answers = { [question] = label }` (or `{ labels }`, or a list of `{ question, labels }`); `request` names one, else the latest. A promise of `{ status = "answered", chat, request }` | `messages.send` |
+| `pacific.send_message { thread, text, attachments?, mode? }` | a message into `thread`: a turn of its own when nothing runs; while a turn runs, queued for its end (`mode = "queue"`, the default) or steering it (`"steer"`). A promise of `{ status = "sent", thread, delivery = "run" \| "queue" \| "steer", id }` | `messages.send`; `attachments` (files' paths on the thread's device) also `files.read` |
+| `pacific.new_thread { prompt, device?, project?, harness?, model?, effort?, cwd? }` | a new thread, sent `prompt` as its first message: on `device` or in `project` (a project's id), with `harness` (else this device's default) and `model` and `effort` from its catalog. A promise of `{ status, thread, id }`: `chat` is the new thread's id | `messages.send` |
+| `pacific.answer { thread, answers, request? }` | the question (or approval) `thread` waits on, answered as you would: `answers = { [question] = label }` (or `{ labels }`, or a list of `{ question, labels }`); `request` names one, else the latest. A promise of `{ status = "answered", thread, request }` | `messages.send` |
 
 - **What it sends is yours.** Your agents read it as your message, and do what it says, so `messages.send` is always asked, even for your own plugins, and the consent sheet says so plainly.
-- **Who sent it is kept.** Each message a plugin sends is recorded as its (`{ plugin, name }`) beside the chat's transcript, synced with the chat, and in `plugin_status` (`agents.actions`). The transcript shows it as any message.
-- **Its turns say so.** The turn your message sets off (or, queued, the next one) is told with your `by`: `turn.started`, `chat.awaiting_input`, `turn.finished`, `turn.errored`.
+- **Who sent it is kept.** Each message a plugin sends is recorded as its (`{ plugin, name }`) beside the thread's transcript, synced with the thread, and in `plugin_status` (`agents.actions`). The transcript shows it as any message.
+- **Its turns say so.** The turn your message sets off (or, queued, the next one) is told with your `by`: `turn.started`, `thread.awaiting_input`, `turn.finished`, `turn.errored`.
 - **A loop is stopped**, as with switches: sending on your own message's `turn.finished`, 16 times in a row, has the next send refused (`loop`), and your row in Settings → Plugins says so. A send on something else (your own turn ending, say) starts the count over. How often you send never counts.
-- **Refusals.** `not_allowed` (the permission, or `files.read` for files), `not_found` (no such chat, model, effort or question waiting), `bad_call` (no text; `"steer"` while a chat waits for an answer: answer it, or queue), `loop`.
+- **Refusals.** `not_allowed` (the permission, or `files.read` for files), `not_found` (no such thread, model, effort or question waiting), `bad_call` (no text; `"steer"` while a thread waits for an answer: answer it, or queue), `loop`.
 
 ```lua
 -- service.luau ("service", "sessions.read", "messages.read", "messages.send")
 pacific.on("turn.finished", function(e)
 	if e.outcome == "completed" and e.reply and string.find(e.reply, "%[continue%]%s*$") then
-		pacific.send_message({ chat = e.chat, text = "continue" }):await()
+		pacific.send_message({ thread = e.thread, text = "continue" }):await()
 	end
 end)
 ```
 
-`plugins-dev/keep-going` is this whole: its service sends "continue" to a chat whose turn ends with the line `[continue]`, with no window open, and its window says so in a toast.
+`plugins-dev/keep-going` is this whole: its service sends "continue" to a thread whose turn ends with the line `[continue]`, with no window open, and its window says so in a toast.
 
 ## Settings
 
@@ -563,7 +563,7 @@ Declare settings in the manifest; Pacific draws their page. While your plugin is
 
 ```json
 "settings": [
-  { "id": "show", "kind": "switch", "label": "Show the timer", "description": "In each chat's header.", "default": true },
+  { "id": "show", "kind": "switch", "label": "Show the timer", "description": "In each thread's header.", "default": true },
   { "id": "length", "kind": "number", "label": "Length", "min": 5, "max": 90, "unit": "minutes", "default": 25 },
   { "id": "sound", "kind": "choice", "style": "segmented", "label": "Sound",
     "options": [ { "value": "bell", "label": "Bell" }, { "value": "none", "label": "None" } ], "default": "bell" }
@@ -580,7 +580,7 @@ Each setting has an `id` (letters, digits, `- _ .`), a `kind`, a `label`, and op
 | `number` | a number, kept within `min` and `max` | `min`, `max`, `step`, `unit` |
 | `shortcut` | `"ctrl+alt+space"` (with `ctrl`, `alt` or `cmd` held), or `""` | |
 | `folder` | the absolute path of a folder the person chose, or `""` | |
-| `wallpaper` | none of yours: Pacific's "Use as wallpaper" row, for a plugin that replaces `#new-chat-background` ([above](#a-new-chats-background)) | |
+| `wallpaper` | none of yours: Pacific's "Use as wallpaper" row, for a plugin that replaces `#new-chat-background` ([above](#a-new-threads-background)) | |
 
 Read them in your code (no permission):
 
@@ -632,7 +632,7 @@ pacific.toast(pacific.s("timer.done"))
 - Language files are part of the plugin: signed and shipped with it like any other file, up to 1 MB together. Pacific reads them as the plugin loads, so after editing one, save `init.luau` (or turn the plugin off and on) to see it.
 - `ui.t` is Pacific's own catalog, not the plugin's: use `pacific.t` for the plugin's words.
 
-`plugins-dev/session-words` is a working example: session-status's word in a chat's header, in English and Chinese.
+`plugins-dev/session-words` is a working example: session-status's word in a thread's header, in English and Chinese.
 
 ## The loop
 
@@ -725,7 +725,7 @@ pacific.place {
 }
 ```
 
-### A widget in a chat's header
+### A widget in a thread's header
 
 ```json
 { "id": "focus-timer", "name": "Focus timer", "version": "1.0.0", "entry": "init.luau",
@@ -738,7 +738,7 @@ local pacific = require("./pacific")("focus-timer")
 pacific.place {
 	at = "#page-title",              -- in #session-header, which has the session
 	after = function(): Node
-		pacific.need("session")        -- only on a chat's page
+		pacific.need("session")        -- only on a thread's page
 		local left = ui.use_state(25 * 60)
 		-- (A timer belongs to the node it's made in: it stops with it.)
 		ui.every(1000, function()
@@ -809,10 +809,10 @@ end)
 - **Use them before drawing your own.** Text (`@ds/text`), buttons and icon buttons, fields, selects, tabs, badges, callouts, empty states, settings cards and rows, markdown, comments and threads (`@ds/comment`, `@ds/inline_block`), and the git pieces (`@ds/git`, `@ds/git_changes`). They hold the theme's spacing, corners, focus rings and motion, which is what makes a plugin look like part of Pacific rather than beside it. `ui/ds/*.luau` is their source, each with its usage at the top, and the gallery (`pacific-zgx gallery`) shows each one.
 - **In your plugin's own VM.** The modules load in your sandbox, with state of their own; nothing is shared with Pacific's copy or another plugin's. They lend no authority: what they do is limited by your permissions, as your own code is. Set a markdown link's destination with `require("@ds/links").opener = function(url) pacific.open_url(url) return true end` (`links.open`).
 - **Require a module, not `@ds` itself.** `@ds` loads every component Pacific has; `@ds/button` loads one.
-- **A tab or a page fills its room.** What `pacific.tab` and `pacific.page` build is given the room the panel or page has: `h_full` on it, then scroll inside (`ui.scroll`) or keep to the height and scroll in parts.
+- **A tab or a page fills its room.** What `pacific.tab` and `pacific.page` build is given the room the tab or page has: `h_full` on it, then scroll inside (`ui.scroll`) or keep to the height and scroll in parts.
 
 - **Faces take a picture from anywhere you can reach.** A person (`{ id, name, src }`) shows `src` over their gradient, which shows until it arrives or if it never does; `src` may be a remote address with `network`.
-- **The lightbox works in a plugin.** Put one `require("@ds/lightbox").Host()` in what you build (a tab's, a page's); a markdown picture then opens whole over the window on a click, as a chat's does. (Pacific tells your plugin the window's size for it, as `ui.shared("pacific.window")`, since `ui.window` isn't a plugin's.)
+- **The lightbox works in a plugin.** Put one `require("@ds/lightbox").Host()` in what you build (a tab's, a page's); a markdown picture then opens whole over the window on a click, as a thread's does. (Pacific tells your plugin the window's size for it, as `ui.shared("pacific.window")`, since `ui.window` isn't a plugin's.)
 
 Pacific's GitHub plugin (`plugins-builtin/github`) is built this way throughout, with nothing of Pacific's made for it: its pull request viewer and board are the gallery's review design on `@ds/git`, its sidebar badge is `@ds/badge`'s, people's faces are their GitHub pictures (loaded with `network`), and everything it knows comes from GitHub through `gh` (`commands`), kept in its database. Its words are in `locales/en.json` (`pacific.t`, `pacific.s`), so it follows the language like the rest of Pacific.
 

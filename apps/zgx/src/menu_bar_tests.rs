@@ -259,7 +259,7 @@ ui.command { id = "keys/nameless", title = "Nameless", menu = "", key = "cmd+shi
     let lost = dropped(&w);
     let why = |title: &str| lost.iter().find(|d| d.title == title).map(|d| d.why.clone());
     assert_eq!(why("Mine"), Some(Why::Pacifics("Search".into())), "{lost:?}");
-    assert_eq!(why("Also new"), Some(Why::Pacifics("New chat".into())), "{lost:?}");
+    assert_eq!(why("Also new"), Some(Why::Pacifics("New thread".into())), "{lost:?}");
     assert_eq!(why("Odd"), Some(Why::NoKey), "{lost:?}");
     assert_eq!(why("Accent"), Some(Why::NoKey), "{lost:?}");
     assert_eq!(lost.len(), 4, "{lost:?}");

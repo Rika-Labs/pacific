@@ -64,16 +64,18 @@ function M.unseen(lane: { id: string, status: string?, at: number? }): boolean
 	return at == nil or at < (lane.at or 0)
 end
 
+local beside: (key: string) -> { string } = (state :: any).beside or function(key: string): { string }
+	return { state.of(key).active }
+end
+
 local front: { [string]: boolean } = {}
 ui.effect(function()
 	local now: { [string]: boolean } = {}
-	for _, s in state.sessions:get() do
-		local active = s.active
-		if active then
-			for _, t in s.tabs do
-				if t.id == active and (t.kind == "side_chat" or t.kind == "subagent") and t.chat then
-					now[t.chat] = true
-				end
+	for key, s in state.sessions:get() do
+		local shown = beside(key)
+		for _, t in s.tabs do
+			if (t.kind == "side_thread" or t.kind == "subagent") and t.thread and table.find(shown, t.id) then
+				now[t.thread] = true
 			end
 		end
 	end

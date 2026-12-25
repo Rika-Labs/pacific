@@ -258,7 +258,7 @@ mod tests {
             );
         }
         assert!(rpc.handle(methods::ENGINE_INFO, serde_json::json!({})).await.is_ok());
-        for method in [methods::WATCH_CHATS, methods::LIST_HARNESSES, methods::MUTATE, methods::QUEUE_MESSAGE] {
+        for method in [methods::WATCH_THREADS, methods::LIST_HARNESSES, methods::MUTATE, methods::QUEUE_MESSAGE] {
             let waiting = tokio::time::timeout(Duration::from_millis(100), rpc.handle(method, serde_json::json!({}))).await;
             assert!(waiting.is_err(), "{method} waits for the workspace");
         }

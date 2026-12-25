@@ -30,7 +30,7 @@ pub const MAX_VSCODE_BYTES: usize = 1024 * 1024;
 const REQUIRED: [&str; 9] = [
     "background", "raised", "text", "muted", "faint", "accent", "danger", "warning", "success",
 ];
-const OPTIONAL: [&str; 3] = ["shell", "card", "terminal"];
+const OPTIONAL: [&str; 4] = ["sidebar", "shell", "card", "terminal"];
 const LABELS: [&str; 4] = ["id", "name", "kind", "entry"];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -45,6 +45,7 @@ pub struct Palette {
     pub warning: Color,
     pub success: Color,
     pub syntax: [Color; 12],
+    pub sidebar: Option<Color>,
     pub shell: Option<Color>,
     pub card: Option<Color>,
     pub terminal: Option<Color>,
@@ -65,6 +66,7 @@ impl Palette {
             warning: c.warning,
             success: c.success,
             syntax: SYNTAX.map(|name| variant.syntax.get(name).copied().unwrap_or(c.text)),
+            sidebar: c.sidebar,
             shell: Some(c.shell),
             card: Some(c.card),
             terminal: Some(variant.terminal.background),
@@ -112,6 +114,7 @@ impl Palette {
             }
         };
         let required: Vec<Option<Color>> = REQUIRED.iter().map(|k| colour(k, map.get(*k), true)).collect();
+        let sidebar = colour("sidebar", map.get("sidebar"), false);
         let shell = colour("shell", map.get("shell"), false);
         let card = colour("card", map.get("card"), false);
         let terminal = colour("terminal", map.get("terminal"), false);
@@ -155,6 +158,7 @@ impl Palette {
             warning: c(7),
             success: c(8),
             syntax: syntax.expect("checked").try_into().expect("12 colours"),
+            sidebar,
             shell,
             card,
             terminal,
@@ -177,7 +181,7 @@ impl Palette {
             out.insert((*key).into(), hex(c));
         }
         out.insert("syntax".into(), json!(self.syntax.map(|c| c.to_string())));
-        for (key, c) in OPTIONAL.iter().zip([self.shell, self.card, self.terminal]) {
+        for (key, c) in OPTIONAL.iter().zip([self.sidebar, self.shell, self.card, self.terminal]) {
             if let Some(c) = c {
                 out.insert((*key).into(), hex(c));
             }
@@ -196,6 +200,7 @@ impl Palette {
         let colors = ThemeColors {
             background: bg,
             shell,
+            sidebar: self.sidebar,
             raised: self.raised,
             card,
             dialog: card,
@@ -348,7 +353,8 @@ pub fn legibility(palette: &Palette, scheme: &str) -> Vec<Fix> {
     let shell = palette.shell.map(hex).unwrap_or_else(|| bg.clone());
     let card = palette.card.map(hex).unwrap_or_else(|| bg.clone());
     let menu = Ink::parse(&card).mix(Ink::of(palette.raised), if dark { 0.34 } else { 0.02 });
-    let surfaces = [bg.clone(), shell, card.clone(), menu];
+    let sidebar = palette.sidebar.map(hex).unwrap_or_else(|| bg.clone());
+    let surfaces = [bg.clone(), shell, card.clone(), menu, sidebar];
     let code = [bg.clone(), card];
     let window = [bg.clone()];
     fix("text.primary", &hex(palette.text), &surfaces, 4.5);
@@ -1084,7 +1090,13 @@ mod tests {
         let back = Palette::of(&p.variant("custom-x", "custom-x-dark", "X", Appearance::Dark));
         assert_eq!(back.background, p.background);
         assert_eq!(back.shell, Some(p.background));
+        assert_eq!(back.sidebar, None, "the window's background, until a theme says otherwise");
         assert_eq!(Palette::of(&back.variant("custom-x", "custom-x-dark", "X", Appearance::Dark)), back);
+        least["sidebar"] = json!("#112233");
+        let p = Palette::from_json(&least, "dark").unwrap();
+        let v = p.variant("custom-x", "custom-x-dark", "X", Appearance::Dark);
+        let kept: ThemeVariant = serde_json::from_value(serde_json::to_value(&v).unwrap()).unwrap();
+        assert_eq!(Palette::of(&kept).to_json(None)["sidebar"], json!("#112233"), "its own sidebar colour, kept");
     }
 
     #[test]

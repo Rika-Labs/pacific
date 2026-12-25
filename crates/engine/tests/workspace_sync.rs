@@ -9,7 +9,7 @@ use pacific_doc::{CommandBasedOn, SessionCommandEntry, SessionCommandPayload, Se
 use pacific_engine::{EngineCore, HarnessRegistry};
 use pacific_harness::{Harness, HarnessError, RunControls};
 use pacific_proto::{
-    AgentEvent, ChatConfig, DoneStatus, HarnessId, Model, ReasoningLevel, RunRequest, SandboxLevel,
+    AgentEvent, ThreadConfig, DoneStatus, HarnessId, Model, ReasoningLevel, RunRequest, SandboxLevel,
     SessionStatus, SteeringMode,
 };
 use pacific_rpc::methods;
@@ -153,10 +153,10 @@ fn run_request(prompt: &str) -> RunRequest {
     }
 }
 
-fn queue_run(core: &EngineCore, chat_id: &str, command_id: &str, message_id: &str) {
+fn queue_run(core: &EngineCore, thread_id: &str, command_id: &str, message_id: &str) {
     queue_run_with(
         core,
-        chat_id,
+        thread_id,
         command_id,
         message_id,
         run_request("go do it"),
@@ -165,12 +165,12 @@ fn queue_run(core: &EngineCore, chat_id: &str, command_id: &str, message_id: &st
 
 fn queue_run_with(
     core: &EngineCore,
-    chat_id: &str,
+    thread_id: &str,
     command_id: &str,
     message_id: &str,
     request: RunRequest,
 ) {
-    let handle = core.doc_host.open(chat_id).expect("open chat");
+    let handle = core.doc_host.open(thread_id).expect("open thread");
     let now = chrono::Utc::now().timestamp_millis();
     handle
         .doc()
@@ -230,11 +230,11 @@ async fn two_engines_share_a_workspace() {
         .call(
             methods::MUTATE,
             serde_json::json!({
-                "op": "createChat", "chatId": "chat-1", "spaceId": "space-1"
+                "op": "createChat", "chatId": "thread-1", "spaceId": "space-1"
             }),
         )
         .await
-        .expect("create chat");
+        .expect("create thread");
     wait_for(
         || {
             b.workspace
@@ -247,19 +247,19 @@ async fn two_engines_share_a_workspace() {
     )
     .await;
     wait_for(
-        || b.workspace.chat("chat-1").ok().flatten().is_some(),
-        "chat row on B",
+        || b.workspace.thread("thread-1").ok().flatten().is_some(),
+        "thread row on B",
     )
     .await;
 
-    queue_run(&a, "chat-1", "cmd-run-1", "m-1");
+    queue_run(&a, "thread-1", "cmd-run-1", "m-1");
     let b_status = |wanted: SessionStatus| {
         let ws = b.workspace.clone();
         move || {
             ws.read_sessions()
                 .unwrap_or_default()
                 .iter()
-                .any(|s| s.chat_id == "chat-1" && s.device_id == "dev-a" && s.status == wanted)
+                .any(|s| s.thread_id == "thread-1" && s.device_id == "dev-a" && s.status == wanted)
         }
     };
     wait_for(b_status(SessionStatus::Working), "Working on B").await;
@@ -268,7 +268,7 @@ async fn two_engines_share_a_workspace() {
     wait_for(
         || {
             b.workspace
-                .chat("chat-1")
+                .thread("thread-1")
                 .ok()
                 .flatten()
                 .and_then(|c| c.last_message_preview)
@@ -282,21 +282,21 @@ async fn two_engines_share_a_workspace() {
     client_b
         .call(
             methods::MUTATE,
-            serde_json::json!({ "op": "renameChat", "chatId": "chat-1", "title": "Renamed from B" }),
+            serde_json::json!({ "op": "renameChat", "chatId": "thread-1", "title": "Renamed from B" }),
         )
         .await
-        .expect("rename chat");
+        .expect("rename thread");
     client_b
         .call(
             methods::MUTATE,
-            serde_json::json!({ "op": "setChatArchived", "chatId": "chat-1", "archived": true }),
+            serde_json::json!({ "op": "setChatArchived", "chatId": "thread-1", "archived": true }),
         )
         .await
-        .expect("archive chat");
+        .expect("archive thread");
     wait_for(
         || {
             a.workspace
-                .chat("chat-1")
+                .thread("thread-1")
                 .ok()
                 .flatten()
                 .is_some_and(|c| c.title.as_deref() == Some("Renamed from B") && c.archived)
@@ -361,23 +361,23 @@ async fn two_engines_share_a_workspace() {
 }
 
 #[tokio::test]
-async fn claim_on_first_command_creates_the_chat_row() {
+async fn claim_on_first_command_creates_the_thread_row() {
     let dir_a = tempfile::tempdir().unwrap();
     let dir_b = tempfile::tempdir().unwrap();
     let a = assemble(dir_a.path(), "dev-a");
     let b = assemble(dir_b.path(), "dev-b");
     let link = bridge(&a, &b).await;
 
-    queue_run(&a, "chat-claimed", "cmd-claim-1", "m-1");
+    queue_run(&a, "thread-claimed", "cmd-claim-1", "m-1");
     wait_for(
         || {
             b.workspace
-                .chat("chat-claimed")
+                .thread("thread-claimed")
                 .ok()
                 .flatten()
                 .is_some_and(|c| c.device_id == "dev-a" && c.cwd.as_deref() == Some("/tmp"))
         },
-        "claimed chat row on B",
+        "claimed thread row on B",
     )
     .await;
 
@@ -404,17 +404,17 @@ async fn projectless_claim_syncs_after_offline_creation_and_survives_viewer_rest
         )
         .unwrap();
     wait_for(
-        || a.workspace.chat("projectless-offline").unwrap().is_some(),
+        || a.workspace.thread("projectless-offline").unwrap().is_some(),
         "offline claim",
     )
     .await;
     let link = bridge(&a, &b).await;
     wait_for(
-        || b.workspace.chat("projectless-offline").unwrap().is_some(),
+        || b.workspace.thread("projectless-offline").unwrap().is_some(),
         "projectless sync",
     )
     .await;
-    let row = b.workspace.chat("projectless-offline").unwrap().unwrap();
+    let row = b.workspace.thread("projectless-offline").unwrap().unwrap();
     assert_eq!(row.device_id, "dev-a");
     assert_eq!(row.space_id, None);
     assert!(pacific_proto::projectless::is_scratch_cwd(
@@ -425,10 +425,10 @@ async fn projectless_claim_syncs_after_offline_creation_and_survives_viewer_rest
     b.shutdown().await;
     drop(b);
     let b = assemble(dir_b.path(), "dev-b");
-    let row = b.workspace.chat("projectless-offline").unwrap().unwrap();
+    let row = b.workspace.thread("projectless-offline").unwrap().unwrap();
     assert_eq!(row.space_id, None);
     assert_eq!(row.device_id, "dev-a");
-    assert_eq!(b.workspace.read_chats().unwrap().len(), 1);
+    assert_eq!(b.workspace.read_threads().unwrap().len(), 1);
     assert!(b.workspace.read_spaces().unwrap().is_empty());
     drop(link);
     a.shutdown().await;
@@ -470,16 +470,16 @@ async fn claim_resolves_a_worktree_cwd_to_the_repo_root_space() {
         cwd: wt.to_string_lossy().into_owned(),
         ..run_request("go do it")
     };
-    queue_run_with(&core, "chat-wt", "cmd-wt-1", "m-1", request);
+    queue_run_with(&core, "thread-wt", "cmd-wt-1", "m-1", request);
     wait_for(
         || {
             core.workspace
-                .chat("chat-wt")
+                .thread("thread-wt")
                 .ok()
                 .flatten()
                 .is_some_and(|c| c.space_id.as_deref() == Some("space-proj"))
         },
-        "worktree chat attributed to the project space",
+        "worktree thread attributed to the project space",
     )
     .await;
     let spaces = core.workspace.read_spaces().unwrap_or_default();
@@ -492,7 +492,7 @@ async fn claim_resolves_a_worktree_cwd_to_the_repo_root_space() {
 }
 
 #[tokio::test]
-async fn claimed_chat_row_records_the_run_harness() {
+async fn claimed_thread_row_records_the_run_harness() {
     let dir = tempfile::tempdir().unwrap();
     let core = assemble(dir.path(), "dev-a");
 
@@ -500,11 +500,11 @@ async fn claimed_chat_row_records_the_run_harness() {
         harness: Some(HarnessId::Cursor),
         ..run_request("go do it")
     };
-    queue_run_with(&core, "chat-glyph", "cmd-glyph-1", "m-1", request);
+    queue_run_with(&core, "thread-glyph", "cmd-glyph-1", "m-1", request);
     wait_for(
         || {
             core.workspace
-                .chat("chat-glyph")
+                .thread("thread-glyph")
                 .ok()
                 .flatten()
                 .and_then(|c| c.config)
@@ -517,7 +517,7 @@ async fn claimed_chat_row_records_the_run_harness() {
 }
 
 #[tokio::test]
-async fn non_host_engine_leaves_remote_chats_commands_alone() {
+async fn non_host_engine_leaves_remote_threads_commands_alone() {
     let dir_a = tempfile::tempdir().unwrap();
     let a = assemble(dir_a.path(), "dev-a");
 
@@ -525,12 +525,12 @@ async fn non_host_engine_leaves_remote_chats_commands_alone() {
         .create_space("space-remote", "dev-b", "/tmp/remote", None, false)
         .expect("create remote space row");
     a.workspace
-        .create_chat("chat-remote", Some("space-remote"), None, None, None)
-        .expect("create remote-hosted chat row");
-    queue_run(&a, "chat-remote", "cmd-remote-1", "m-1");
+        .create_thread("thread-remote", Some("space-remote"), None, None, None)
+        .expect("create remote-hosted thread row");
+    queue_run(&a, "thread-remote", "cmd-remote-1", "m-1");
 
     tokio::time::sleep(Duration::from_millis(400)).await;
-    let handle = a.doc_host.open("chat-remote").expect("open chat");
+    let handle = a.doc_host.open("thread-remote").expect("open thread");
     let commands = handle.doc().read_commands().expect("read commands");
     assert_eq!(commands.len(), 1);
     assert_eq!(
@@ -543,13 +543,13 @@ async fn non_host_engine_leaves_remote_chats_commands_alone() {
         entries.is_empty(),
         "non-host must not write entries: {entries:#?}"
     );
-    assert!(a.sessions.session_status("chat-remote").is_none());
+    assert!(a.sessions.session_status("thread-remote").is_none());
 
     a.shutdown().await;
 }
 
 #[tokio::test]
-async fn chat_config_selects_the_run_harness() {
+async fn thread_config_selects_the_run_harness() {
     let dir_a = tempfile::tempdir().unwrap();
     let a = assemble(dir_a.path(), "dev-a");
 
@@ -557,11 +557,11 @@ async fn chat_config_selects_the_run_harness() {
         .create_space("space-cfg", "dev-a", "/tmp/cfg", None, false)
         .expect("create space");
     a.workspace
-        .create_chat(
-            "chat-cfg",
+        .create_thread(
+            "thread-cfg",
             Some("space-cfg"),
             None,
-            Some(ChatConfig {
+            Some(ThreadConfig {
                 harness: HarnessId::Cursor,
                 model: None,
                 reasoning: None,
@@ -574,10 +574,10 @@ async fn chat_config_selects_the_run_harness() {
             }),
             None,
         )
-        .expect("create configured chat");
-    queue_run(&a, "chat-cfg", "cmd-cfg-1", "m-1");
+        .expect("create configured thread");
+    queue_run(&a, "thread-cfg", "cmd-cfg-1", "m-1");
 
-    let handle = a.doc_host.open("chat-cfg").expect("open chat");
+    let handle = a.doc_host.open("thread-cfg").expect("open thread");
     wait_for(
         || {
             handle.doc().read_entries().unwrap_or_default().iter().any(|e| {
@@ -656,7 +656,7 @@ async fn two_engines_converge_through_a_real_workspace_room() {
 
 #[tokio::test]
 async fn legacy_workspace_doc_migrates_instantly_on_first_boot() {
-    use pacific_proto::{Chat, Device, Session, Space};
+    use pacific_proto::{Thread, Device, Session, Space};
 
     let dir_a = tempfile::tempdir().unwrap();
     let org_dir = dir_a.path().join("orgs").join("dev-org").join("dev-user");
@@ -692,10 +692,10 @@ async fn legacy_workspace_doc_migrates_instantly_on_first_boot() {
             })
             .unwrap();
         legacy
-            .upsert_chat(&Chat {
-                id: "chat-legacy".into(),
+            .upsert_thread(&Thread {
+                id: "thread-legacy".into(),
                 device_id: "dev-a".into(),
-                title: Some("Migrated chat".into()),
+                title: Some("Migrated thread".into()),
                 archived: false,
                 cwd: Some("/tmp/legacy".into()),
                 branch: Some("main".into()),
@@ -707,13 +707,19 @@ async fn legacy_workspace_doc_migrates_instantly_on_first_boot() {
                 created_at: now,
                 harness_session_id: Some("hs-9".into()),
                 room_gen: None,
-                parent_chat_id: None,
+                parent_thread_id: None,
                 child_kind: None,
                 harness_session_cwd: Some("/tmp/legacy".into()),
                 harness_session_harness: None,
                 space_id: Some("space-legacy".into()),
                 last_seen_at: Some(now),
                 sleep: None,
+                role: None,
+                goal: None,
+                coordinator_id: None,
+                archived_at: None,
+                artifacts: Vec::new(),
+                opening: false,
                 root_chat_id: None,
                 depth: 0,
                 tree_path: None,
@@ -730,7 +736,7 @@ async fn legacy_workspace_doc_migrates_instantly_on_first_boot() {
                 terminal_activity: None,
                 running_subagents: 0,
                 background_tasks: Vec::new(),
-                chat_id: "chat-legacy".into(),
+                thread_id: "thread-legacy".into(),
                 device_id: "dev-a".into(),
                 status: SessionStatus::Idle,
                 started_at: Some(now),
@@ -745,11 +751,11 @@ async fn legacy_workspace_doc_migrates_instantly_on_first_boot() {
     }
 
     let a = assemble(dir_a.path(), "dev-a");
-    let chats = a.workspace.read_chats().expect("chats");
-    assert_eq!(chats.len(), 1);
-    assert_eq!(chats[0].title.as_deref(), Some("Migrated chat"));
-    assert_eq!(chats[0].harness_session_id.as_deref(), Some("hs-9"));
-    assert_eq!(chats[0].space_id.as_deref(), Some("space-legacy"));
+    let threads = a.workspace.read_threads().expect("chats");
+    assert_eq!(threads.len(), 1);
+    assert_eq!(threads[0].title.as_deref(), Some("Migrated thread"));
+    assert_eq!(threads[0].harness_session_id.as_deref(), Some("hs-9"));
+    assert_eq!(threads[0].space_id.as_deref(), Some("space-legacy"));
     let spaces = a.workspace.read_spaces().expect("spaces");
     assert_eq!(spaces.len(), 1);
     assert!(spaces[0].git_detected);
@@ -763,22 +769,22 @@ async fn legacy_workspace_doc_migrates_instantly_on_first_boot() {
     wait_for(
         || {
             b.workspace
-                .chat("chat-legacy")
+                .thread("thread-legacy")
                 .ok()
                 .flatten()
-                .is_some_and(|c| c.title.as_deref() == Some("Migrated chat"))
+                .is_some_and(|c| c.title.as_deref() == Some("Migrated thread"))
         },
-        "migrated chat on B",
+        "migrated thread on B",
     )
     .await;
 
     b.workspace
-        .rename_chat("chat-legacy", "renamed live")
+        .rename_thread("thread-legacy", "renamed live")
         .expect("rename");
     wait_for(
         || {
             a.workspace
-                .chat("chat-legacy")
+                .thread("thread-legacy")
                 .ok()
                 .flatten()
                 .is_some_and(|c| c.title.as_deref() == Some("renamed live"))
@@ -1040,16 +1046,16 @@ async fn remove_device_retires_an_away_device_everywhere_and_refuses_the_rest() 
     client_b
         .call(
             methods::MUTATE,
-            serde_json::json!({ "op": "createChat", "chatId": "old-chat", "deviceId": "dev-old" }),
+            serde_json::json!({ "op": "createChat", "chatId": "old-thread", "deviceId": "dev-old" }),
         )
         .await
-        .expect("a chat hosted on the old computer");
+        .expect("a thread hosted on the old computer");
     wait_for(
         || {
             let devices = a.workspace.read_devices().unwrap_or_default();
-            devices.iter().any(|d| d.id == "dev-old") && a.workspace.chat("old-chat").ok().flatten().is_some()
+            devices.iter().any(|d| d.id == "dev-old") && a.workspace.thread("old-thread").ok().flatten().is_some()
         },
-        "the old computer and its chat on A",
+        "the old computer and its thread on A",
     )
     .await;
 
@@ -1081,7 +1087,7 @@ async fn remove_device_retires_an_away_device_everywhere_and_refuses_the_rest() 
     assert!(!ids(&b).contains(&"dev-old".to_string()));
     for core in [&a, &b] {
         assert_eq!(core.workspace.peer_liveness("dev-old"), pacific_rpc::PeerLiveness::Dark);
-        assert!(core.workspace.chat("old-chat").ok().flatten().is_some());
+        assert!(core.workspace.thread("old-thread").ok().flatten().is_some());
     }
     remove("dev-old").await.expect("removing it again is a no-op");
 

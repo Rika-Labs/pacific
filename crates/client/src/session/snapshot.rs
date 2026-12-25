@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use pacific_doc::{MessagePart, MessageRole, MessageStatus, SessionMessageEntry};
-use pacific_proto::{ChatIndicator, ContextUsage, UserInputQuestion};
+use pacific_proto::{ThreadIndicator, ContextUsage, UserInputQuestion};
 
 use crate::connectivity::SendState;
 
@@ -56,7 +56,7 @@ impl SnapshotDelta {
 
 #[derive(Debug, Clone, Default)]
 pub struct SessionSnapshot {
-    pub chat_id: String,
+    pub thread_id: String,
     pub revision: u64,
     pub entries: Vec<Arc<Entry>>,
     pub transcript_len: usize,
@@ -92,7 +92,7 @@ impl SessionSnapshot {
     }
 
     pub fn changes_since(&self, older: &SessionSnapshot) -> SnapshotDelta {
-        if older.chat_id != self.chat_id || older.revision == 0 {
+        if older.thread_id != self.thread_id || older.revision == 0 {
             return SnapshotDelta {
                 reset: true,
                 changed: self.entries.iter().map(|e| e.id.clone()).collect(),
@@ -197,7 +197,7 @@ pub struct HostInfo {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LiveStatus {
-    pub indicator: ChatIndicator,
+    pub indicator: ThreadIndicator,
     pub turn_running: bool,
     pub working_since_ms: Option<i64>,
     pub streaming: bool,
@@ -254,7 +254,7 @@ pub(crate) fn transcript_load(i: LoadInputs) -> TranscriptLoad {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ComposerState {
-    pub chat_id: String,
+    pub thread_id: String,
     pub revision: u64,
     pub title: String,
     pub host: HostInfo,
@@ -296,7 +296,7 @@ mod load_tests {
     }
 
     #[test]
-    fn a_chat_with_no_messages_is_really_empty() {
+    fn a_thread_with_no_messages_is_really_empty() {
         let empty = LoadInputs { has_messages: false, host_online: false, ..relayed() };
         assert_eq!(transcript_load(empty), TranscriptLoad::Ready);
     }
@@ -310,7 +310,7 @@ mod load_tests {
     }
 
     #[test]
-    fn a_relayed_chat_waits_on_its_host_and_never_forever() {
+    fn a_relayed_thread_waits_on_its_host_and_never_forever() {
         assert_eq!(transcript_load(relayed()), TranscriptLoad::Syncing);
         let away = LoadInputs { host_online: false, ..relayed() };
         assert_eq!(transcript_load(away), TranscriptLoad::HostAway);
@@ -319,7 +319,7 @@ mod load_tests {
     }
 
     #[test]
-    fn a_stored_chat_believes_its_room() {
+    fn a_stored_thread_believes_its_room() {
         let stored = LoadInputs { generation: 2, host_online: false, ..relayed() };
         assert_eq!(transcript_load(stored), TranscriptLoad::Ready);
     }

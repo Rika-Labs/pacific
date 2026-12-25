@@ -45,9 +45,9 @@ const world = async () => {
   const u: TestUser = newUser("att");
   const cloud = `cloud-${rand()}`;
   const other = `cloud-${rand()}`;
-  const chat = `chat-${rand()}`;
+  const thread = `chat-${rand()}`;
   const user = userBearer(u);
-  await push(user, [upsert("chats", chat, { deviceId: cloud, title: "cloud work" }, "laptop")], "laptop");
+  await push(user, [upsert("chats", thread, { deviceId: cloud, title: "cloud work" }, "laptop")], "laptop");
   return {
     u,
     user,
@@ -55,13 +55,13 @@ const world = async () => {
     otherMachine: `Bearer runner:${u.userId}@org1:${other}`,
     cloud,
     other,
-    chat,
-    path: `/blob/${chat}/attachments/up-${rand()}`
+    chat: thread,
+    path: `/blob/${thread}/attachments/up-${rand()}`
   };
 };
 
 describe("attachment bytes", () => {
-  it("a sender stores them, the chat's machine reads and then deletes them", async () => {
+  it("a sender stores them, the thread's machine reads and then deletes them", async () => {
     const { user, host, path } = await world();
     const stored = await put(user, path, PNG, { [SHA256_HEADER]: await sha256(PNG) });
     expect(stored.status, await stored.clone().text()).toBe(200);
@@ -86,11 +86,11 @@ describe("attachment bytes", () => {
   });
 
   it("is stored under its own prefix, apart from tool outputs, for the lifecycle rule", async () => {
-    const { u, user, chat } = await world();
-    const stored = await put(user, `/blob/${chat}/attachments/keyed`, PNG);
+    const { u, user, chat: thread } = await world();
+    const stored = await put(user, `/blob/${thread}/attachments/keyed`, PNG);
     expect(stored.status).toBe(200);
     await stored.body?.cancel();
-    const key = attachmentKey(u.userId, chat, "keyed");
+    const key = attachmentKey(u.userId, thread, "keyed");
     expect(key.startsWith("attachments/")).toBe(true);
     const object = await env.BLOBS.head(key);
     expect(object?.size).toBe(PNG.length);
@@ -112,7 +112,7 @@ describe("attachment bytes", () => {
   });
 
   it("another user's bearer cannot read, overwrite or delete them", async () => {
-    const { user, path, u, chat } = await world();
+    const { user, path, u, chat: thread } = await world();
     await (await put(user, path, PNG)).body?.cancel();
     const stranger = userBearer(newUser("stranger"));
 
@@ -123,11 +123,11 @@ describe("attachment bytes", () => {
     await (await put(stranger, path, new TextEncoder().encode("overwritten"))).body?.cancel();
     await (await call("DELETE", path, stranger)).body?.cancel();
     const uploadId = path.split("/").at(-1)!;
-    const mine = await env.BLOBS.get(attachmentKey(u.userId, chat, uploadId));
+    const mine = await env.BLOBS.get(attachmentKey(u.userId, thread, uploadId));
     expect(new Uint8Array(await mine!.arrayBuffer())).toEqual(PNG);
   });
 
-  it("any of the person's machines may reach them, whichever hosts the chat", async () => {
+  it("any of the person's machines may reach them, whichever hosts the thread", async () => {
     const { user, otherMachine, path } = await world();
     await (await put(user, path, PNG)).body?.cancel();
     const read = await call("GET", path, otherMachine);
@@ -136,11 +136,11 @@ describe("attachment bytes", () => {
   });
 
   it("refuses anything over the engine's upload cap before storing it", async () => {
-    const { user, path, u, chat } = await world();
+    const { user, path, u, chat: thread } = await world();
     const over = await put(user, path, new Uint8Array(MAX_ATTACHMENT_BYTES + 1));
     expect(over.status).toBe(413);
     await over.body?.cancel();
-    expect(await env.BLOBS.head(attachmentKey(u.userId, chat, path.split("/").at(-1)!))).toBeNull();
+    expect(await env.BLOBS.head(attachmentKey(u.userId, thread, path.split("/").at(-1)!))).toBeNull();
   });
 
   it("wants the length up front", async () => {
@@ -160,11 +160,11 @@ describe("attachment bytes", () => {
   });
 
   it("stores nothing when the bytes don't match their checksum", async () => {
-    const { user, path, u, chat } = await world();
+    const { user, path, u, chat: thread } = await world();
     const reply = await put(user, path, PNG, { [SHA256_HEADER]: "0".repeat(64) });
     expect(reply.status).toBe(503);
     await reply.body?.cancel();
-    expect(await env.BLOBS.head(attachmentKey(u.userId, chat, path.split("/").at(-1)!))).toBeNull();
+    expect(await env.BLOBS.head(attachmentKey(u.userId, thread, path.split("/").at(-1)!))).toBeNull();
 
     const malformed = await put(user, path, PNG, { [SHA256_HEADER]: "nope" });
     expect(malformed.status).toBe(400);
@@ -172,47 +172,47 @@ describe("attachment bytes", () => {
   });
 
   it("leaves the tool-output sidecar route as it was", async () => {
-    const { user, chat } = await world();
-    const stored = await SELF.fetch(`https://edge.test/blob/${chat}/part1`, {
+    const { user, chat: thread } = await world();
+    const stored = await SELF.fetch(`https://edge.test/blob/${thread}/part1`, {
       method: "PUT",
       headers: { authorization: user, "content-type": "text/plain" },
       body: "output"
     });
     expect(stored.status).toBe(200);
     await stored.body?.cancel();
-    const read = await call("GET", `/blob/${chat}/part1`, user);
+    const read = await call("GET", `/blob/${thread}/part1`, user);
     expect(await read.text()).toBe("output");
-    const rev2 = await SELF.fetch(`https://edge.test/blob/${chat}/part1`, {
+    const rev2 = await SELF.fetch(`https://edge.test/blob/${thread}/part1`, {
       method: "PUT",
       headers: { authorization: user, "content-type": "text/plain", "x-pacific-blob-rev": "2" },
       body: "redacted-v2"
     });
     expect(rev2.status).toBe(200);
     await rev2.body?.cancel();
-    const staleRev1 = await SELF.fetch(`https://edge.test/blob/${chat}/part1`, {
+    const staleRev1 = await SELF.fetch(`https://edge.test/blob/${thread}/part1`, {
       method: "PUT",
       headers: { authorization: user, "content-type": "text/plain", "x-pacific-blob-rev": "1" },
       body: "stale-unredacted"
     });
     expect(staleRev1.status).toBe(409);
     await staleRev1.body?.cancel();
-    const dupRev2 = await SELF.fetch(`https://edge.test/blob/${chat}/part1`, {
+    const dupRev2 = await SELF.fetch(`https://edge.test/blob/${thread}/part1`, {
       method: "PUT",
       headers: { authorization: user, "content-type": "text/plain", "x-pacific-blob-rev": "2" },
       body: "duplicate-v2"
     });
     expect(dupRev2.status).toBe(409);
     await dupRev2.body?.cancel();
-    const badRev = await SELF.fetch(`https://edge.test/blob/${chat}/part1`, {
+    const badRev = await SELF.fetch(`https://edge.test/blob/${thread}/part1`, {
       method: "PUT",
       headers: { authorization: user, "content-type": "text/plain", "x-pacific-blob-rev": "0" },
       body: "invalid"
     });
     expect(badRev.status).toBe(400);
     await badRev.body?.cancel();
-    const afterStale = await call("GET", `/blob/${chat}/part1`, user);
+    const afterStale = await call("GET", `/blob/${thread}/part1`, user);
     expect(await afterStale.text()).toBe("redacted-v2");
-    const bad = await call("GET", `/blob/${chat}/attachments/a.b`, user);
+    const bad = await call("GET", `/blob/${thread}/attachments/a.b`, user);
     expect(bad.status).toBe(404);
     await bad.body?.cancel();
   });
@@ -220,11 +220,11 @@ describe("attachment bytes", () => {
   it("gives identical payload bytes distinct R2 ETags across revisions and returns 503 on CAS contention", async () => {
     const owner = newUser("etag-owner");
     const user = userBearer(owner);
-    const chat = `chat-${rand()}`;
-    const key = `blob/${owner.userId}/${chat}/same-bytes`;
+    const thread = `chat-${rand()}`;
+    const key = `blob/${owner.userId}/${thread}/same-bytes`;
     const payload = "identical-content";
 
-    const r1 = await SELF.fetch(`https://edge.test/blob/${chat}/same-bytes`, {
+    const r1 = await SELF.fetch(`https://edge.test/blob/${thread}/same-bytes`, {
       method: "PUT",
       headers: { authorization: user, "content-type": "text/plain", "x-pacific-blob-rev": "1" },
       body: payload
@@ -235,7 +235,7 @@ describe("attachment bytes", () => {
     expect(head1).not.toBeNull();
     const etag1 = head1!.etag;
 
-    const r2 = await SELF.fetch(`https://edge.test/blob/${chat}/same-bytes`, {
+    const r2 = await SELF.fetch(`https://edge.test/blob/${thread}/same-bytes`, {
       method: "PUT",
       headers: { authorization: user, "content-type": "text/plain", "x-pacific-blob-rev": "2" },
       body: payload
@@ -252,10 +252,10 @@ describe("attachment bytes", () => {
     });
     expect(staleOverwrite).toBeNull();
 
-    const got = await call("GET", `/blob/${chat}/same-bytes`, user);
+    const got = await call("GET", `/blob/${thread}/same-bytes`, user);
     expect(got.status).toBe(200);
     expect(await got.text()).toBe(payload);
-    const headResp = await call("HEAD", `/blob/${chat}/same-bytes`, user);
+    const headResp = await call("HEAD", `/blob/${thread}/same-bytes`, user);
     expect(headResp.status).toBe(200);
     expect(headResp.headers.get("content-length")).toBe(String(payload.length));
     await headResp.body?.cancel();
@@ -267,7 +267,7 @@ describe("attachment bytes", () => {
         put: async () => null
       } as unknown as R2Bucket
     };
-    const req = new Request(`https://edge.test/blob/${chat}/contended`, {
+    const req = new Request(`https://edge.test/blob/${thread}/contended`, {
       method: "PUT",
       headers: { "content-type": "text/plain", "x-pacific-blob-rev": "1" },
       body: "redacted"
@@ -276,7 +276,7 @@ describe("attachment bytes", () => {
       req,
       contendedEnv,
       { userId: owner.userId, orgId: "org1", kind: "user" },
-      chat,
+      thread,
       "contended",
       1024 * 1024
     );
@@ -292,13 +292,13 @@ describe("the per-user quota", () => {
       ATTACHMENT_QUOTA_BYTES: String(bytes),
       ATTACHMENT_QUOTA_OBJECTS: String(objects)
     };
-    return async (method: string, userId: string, chat: string, upload: string, body?: Uint8Array) => {
-      const request = new Request(`https://edge.test/blob/${chat}/attachments/${upload}`, {
+    return async (method: string, userId: string, thread: string, upload: string, body?: Uint8Array) => {
+      const request = new Request(`https://edge.test/blob/${thread}/attachments/${upload}`, {
         method,
         body,
         headers: body ? { "content-length": String(body.length) } : {}
       });
-      const reply = await handleAttachmentBlob(request, quotaEnv, { userId, orgId: "org1", kind: "user" }, chat, upload);
+      const reply = await handleAttachmentBlob(request, quotaEnv, { userId, orgId: "org1", kind: "user" }, thread, upload);
       return { status: reply.status, body: (await reply.json().catch(() => ({}))) as Record<string, unknown> };
     };
   };
@@ -317,38 +317,38 @@ describe("the per-user quota", () => {
   it("refuses a file past the count, and a collected one frees its place", async () => {
     const call = limited(1024 * 1024, 2);
     const user = `q-${rand()}`;
-    const chat = `chat-${rand()}`;
-    expect((await call("PUT", user, chat, "a", PNG)).status).toBe(200);
-    expect((await call("PUT", user, chat, "b", PNG)).status).toBe(200);
-    const over = await call("PUT", user, chat, "c", PNG);
+    const thread = `chat-${rand()}`;
+    expect((await call("PUT", user, thread, "a", PNG)).status).toBe(200);
+    expect((await call("PUT", user, thread, "b", PNG)).status).toBe(200);
+    const over = await call("PUT", user, thread, "c", PNG);
     expect(over.status).toBe(507);
     expect(over.body).toMatchObject({ error: "quota_exceeded", usedObjects: 2, limitObjects: 2 });
-    expect(await env.BLOBS.head(attachmentKey(user, chat, "c"))).toBeNull();
+    expect(await env.BLOBS.head(attachmentKey(user, thread, "c"))).toBeNull();
 
-    expect((await call("PUT", user, chat, "b", PNG)).status).toBe(200);
+    expect((await call("PUT", user, thread, "b", PNG)).status).toBe(200);
 
-    expect((await call("DELETE", user, chat, "a")).status).toBe(200);
-    expect((await call("PUT", user, chat, "c", PNG)).status).toBe(200);
+    expect((await call("DELETE", user, thread, "a")).status).toBe(200);
+    expect((await call("PUT", user, thread, "c", PNG)).status).toBe(200);
   });
 
   it("refuses a file past the bytes", async () => {
     const call = limited(100, 50);
     const user = `q-${rand()}`;
-    const chat = `chat-${rand()}`;
-    expect((await call("PUT", user, chat, "a", new Uint8Array(60))).status).toBe(200);
-    const over = await call("PUT", user, chat, "b", new Uint8Array(41));
+    const thread = `chat-${rand()}`;
+    expect((await call("PUT", user, thread, "a", new Uint8Array(60))).status).toBe(200);
+    const over = await call("PUT", user, thread, "b", new Uint8Array(41));
     expect(over.status).toBe(507);
     expect(over.body).toMatchObject({ usedBytes: 60, limitBytes: 100 });
-    expect((await call("PUT", user, chat, "b", new Uint8Array(40))).status).toBe(200);
+    expect((await call("PUT", user, thread, "b", new Uint8Array(40))).status).toBe(200);
   });
 
   it("counts each user's files on their own", async () => {
     const call = limited(1024 * 1024, 1);
-    const chat = `chat-${rand()}`;
+    const thread = `chat-${rand()}`;
     const first = `q-${rand()}`;
     const second = `q-${rand()}`;
-    expect((await call("PUT", first, chat, "a", PNG)).status).toBe(200);
-    expect((await call("PUT", second, chat, "a", PNG)).status).toBe(200);
-    expect((await call("PUT", first, chat, "b", PNG)).status).toBe(507);
+    expect((await call("PUT", first, thread, "a", PNG)).status).toBe(200);
+    expect((await call("PUT", second, thread, "a", PNG)).status).toBe(200);
+    expect((await call("PUT", first, thread, "b", PNG)).status).toBe(507);
   });
 });

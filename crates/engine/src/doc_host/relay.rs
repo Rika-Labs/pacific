@@ -5,9 +5,9 @@ use std::time::Duration;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use pacific_proto::relay_gen::{RELAY_ROOM_GEN, STORED_ROOM_GEN};
-use pacific_sync::chat_relay::{RelayEvent, RelayHandle, RelayPolicy};
+use pacific_sync::thread_relay::{RelayEvent, RelayHandle, RelayPolicy};
 
-use super::{ChatDocHandle, DocHost, lock};
+use super::{ThreadDocHandle, DocHost, lock};
 
 pub(super) const HEAL_REASON: &str = "relay-heal";
 
@@ -50,7 +50,7 @@ struct Journal {
     settled: i64,
 }
 
-pub(crate) struct ChatRelayState {
+pub(crate) struct ThreadRelayState {
     pub(super) relay: RelayHandle,
     relaying: AtomicBool,
     hosting: AtomicBool,
@@ -72,7 +72,7 @@ pub(crate) struct ChatRelayState {
     stirred: tokio::sync::Notify,
 }
 
-impl ChatRelayState {
+impl ThreadRelayState {
     pub(super) fn new(relay: RelayHandle) -> Arc<Self> {
         Arc::new(Self {
             relay,
@@ -105,13 +105,13 @@ impl ChatRelayState {
         self.caught_up.load(Ordering::Acquire)
     }
 
-    pub(super) fn checkpoint_refused(&self, status: u16, body: &str, handle: Option<&ChatDocHandle>) {
+    pub(super) fn checkpoint_refused(&self, status: u16, body: &str, handle: Option<&ThreadDocHandle>) {
         if status == 413 {
             self.too_large.store(true, Ordering::Release);
         } else if status == 409 && body.contains("stale") {
             self.caught_up.store(false, Ordering::Release);
             if let Some(handle) = handle
-                && let Some(client) = &*lock(&handle.chat2)
+                && let Some(client) = &*lock(&handle.thread2)
             {
                 client.redial();
             }
@@ -227,8 +227,8 @@ impl ChatRelayState {
         lock(&self.heal_version).clone()
     }
 
-    pub(super) fn heal_claim_answered(&self, answer: crate::chat2_checkpoint::HealClaim, epoch: u64) {
-        use crate::chat2_checkpoint::HealClaim;
+    pub(super) fn heal_claim_answered(&self, answer: crate::thread2_checkpoint::HealClaim, epoch: u64) {
+        use crate::thread2_checkpoint::HealClaim;
         match answer {
             HealClaim::Healed if epoch == self.mode_epoch() && !self.relaying() => {
                 self.heal_owed.store(false, Ordering::Release);
@@ -264,7 +264,7 @@ impl ChatRelayState {
     }
 }
 
-impl ChatDocHandle {
+impl ThreadDocHandle {
     pub(super) fn relay_lets_socket_close(&self) -> bool {
         let Some(state) = lock(&self.relay).clone() else {
             return true;
@@ -291,15 +291,15 @@ impl ChatDocHandle {
 impl DocHost {
     pub(super) fn relay_state_for(
         &self,
-        handle: &Weak<ChatDocHandle>,
+        handle: &Weak<ThreadDocHandle>,
         device: &str,
-        sink: Arc<dyn pacific_sync::chat_client::ChatDocSink>,
-    ) -> Option<Arc<ChatRelayState>> {
+        sink: Arc<dyn pacific_sync::thread_client::ThreadDocSink>,
+    ) -> Option<Arc<ThreadRelayState>> {
         let handle = handle.upgrade()?;
         let state = lock(&handle.relay)
             .get_or_insert_with(|| {
-                let state = ChatRelayState::new(RelayHandle::spawn(device, sink, RelayPolicy::default()));
-                if let Ok((_, newest)) = self.inner.store.pending_chat_inbox(&handle.chat_id) {
+                let state = ThreadRelayState::new(RelayHandle::spawn(device, sink, RelayPolicy::default()));
+                if let Ok((_, newest)) = self.inner.store.pending_thread_inbox(&handle.thread_id) {
                     lock(&state.journal).newest = newest;
                 }
                 state
@@ -311,8 +311,8 @@ impl DocHost {
 
     pub(super) fn spawn_relay_maintenance(
         &self,
-        handle: &Arc<ChatDocHandle>,
-        state: Arc<ChatRelayState>,
+        handle: &Arc<ThreadDocHandle>,
+        state: Arc<ThreadRelayState>,
         cancel: CancellationToken,
     ) {
         let host = self.clone();
@@ -343,7 +343,7 @@ impl DocHost {
                     _ = tokio::time::sleep_until(next_tick) => {
                         let Some(handle) = weak.upgrade() else { return };
                         let now = Instant::now();
-                        let room = lock(&handle.chat2).as_ref().and_then(|c| c.relay_answer());
+                        let room = lock(&handle.thread2).as_ref().and_then(|c| c.relay_answer());
                         let was_relaying = state.relaying();
                         if room != last_room || last_refresh.is_none_or(|at| now - at >= MODE_REFRESH) {
                             last_room = room;
@@ -357,12 +357,12 @@ impl DocHost {
                             && let Ok(pending) = host
                                 .inner
                                 .store
-                                .pending_non_rejected_chat_updates(&handle.chat_id)
+                                .pending_non_rejected_thread_updates(&handle.thread_id)
                             && !pending.is_empty()
                         {
                             let adopted = state.adopt_unrelayed(pending);
                             if adopted > 0 {
-                                tracing::info!(chat = %handle.chat_id, adopted, "chat relay: relayed commits left from before a restart");
+                                tracing::info!(thread = %handle.thread_id, adopted, "thread relay: relayed commits left from before a restart");
                             }
                         }
                         let saved = handle.persistence.as_ref().is_some_and(|p| p.is_clean());
@@ -370,17 +370,17 @@ impl DocHost {
                         if let Err(err) = host
                             .inner
                             .store
-                            .retire_non_rejected_chat_updates(&handle.chat_id, &retired)
+                            .retire_non_rejected_thread_updates(&handle.thread_id, &retired)
                         {
-                            tracing::warn!(%err, "chat relay: outbox retirement failed");
+                            tracing::warn!(%err, "thread relay: outbox retirement failed");
                         }
                         if let Some(through) = state.retirable_journal(saved)
-                            && let Err(err) = host.inner.store.retire_chat_inbox(&handle.chat_id, through)
+                            && let Err(err) = host.inner.store.retire_thread_inbox(&handle.thread_id, through)
                         {
-                            tracing::warn!(%err, "chat relay: journal retirement failed");
+                            tracing::warn!(%err, "thread relay: journal retirement failed");
                         }
                         if !state.caught_up()
-                            && lock(&handle.chat2)
+                            && lock(&handle.thread2)
                                 .as_ref()
                                 .is_some_and(|client| client.caught_up() && client.stats().server_known)
                         {
@@ -388,7 +388,7 @@ impl DocHost {
                         }
 
                         if state.heal_owed.load(Ordering::Acquire) {
-                            host.spawn_chat2_checkpoint(&handle, HEAL_REASON);
+                            host.spawn_thread2_checkpoint(&handle, HEAL_REASON);
                         }
 
                         let commits = state.commits.load(Ordering::Relaxed);
@@ -416,15 +416,15 @@ impl DocHost {
         });
     }
 
-    pub(super) fn refresh_relay_mode(&self, handle: &Arc<ChatDocHandle>, state: &ChatRelayState) {
+    pub(super) fn refresh_relay_mode(&self, handle: &Arc<ThreadDocHandle>, state: &ThreadRelayState) {
         let Some(workspace) = self.workspace() else {
             return;
         };
-        let chat_id = &handle.chat_id;
-        let Ok(Some(chat)) = workspace.chat(chat_id) else {
+        let thread_id = &handle.thread_id;
+        let Ok(Some(thread)) = workspace.thread(thread_id) else {
             return;
         };
-        let (answer, socketless, room_dirty) = lock(&handle.chat2).as_ref().map_or(
+        let (answer, socketless, room_dirty) = lock(&handle.thread2).as_ref().map_or(
             (None, false, false),
             |client| (client.relay_answer(), client.socketless(), client.room_relay_dirty()),
         );
@@ -434,8 +434,8 @@ impl DocHost {
             state.room_offered.store(false, Ordering::Release);
         }
         let offered = state.room_offered.load(Ordering::Acquire);
-        let is_host = workspace.is_host(chat_id);
-        let mut generation = chat.room_gen.unwrap_or(1);
+        let is_host = workspace.is_host(thread_id);
+        let mut generation = thread.room_gen.unwrap_or(1);
         let size = handle_size(handle);
         let small_enough = size.is_none_or(|bytes| bytes <= relay_snapshot_limit());
 
@@ -445,19 +445,19 @@ impl DocHost {
             && size.is_some()
             && answer == Some(true)
         {
-            match workspace.set_chat_room_gen(chat_id, RELAY_ROOM_GEN) {
+            match workspace.set_thread_room_gen(thread_id, RELAY_ROOM_GEN) {
                 Ok(_) => {
-                    tracing::info!(chat = %chat_id, "chat relay: moved to generation 3");
+                    tracing::info!(thread = %thread_id, "thread relay: moved to generation 3");
                     generation = RELAY_ROOM_GEN;
                 }
-                Err(err) => tracing::warn!(chat = %chat_id, %err, "chat relay: generation write failed"),
+                Err(err) => tracing::warn!(thread = %thread_id, %err, "thread relay: generation write failed"),
             }
         }
 
         let holding_for_legacy = lock(&state.legacy_until).is_some_and(|until| Instant::now() < until);
         let relaying = decide_relaying(is_host, offered, generation, small_enough, holding_for_legacy);
         state.hosting.store(is_host, Ordering::Release);
-        tracing::debug!(chat = %chat_id, is_host, ?answer, offered, generation, small_enough, holding_for_legacy, relaying, "chat relay: mode");
+        tracing::debug!(thread = %thread_id, is_host, ?answer, offered, generation, small_enough, holding_for_legacy, relaying, "thread relay: mode");
         if state.relaying.swap(relaying, Ordering::AcqRel) && !relaying {
             state.mode_epoch.fetch_add(1, Ordering::AcqRel);
             *lock(&state.heal_version) = Some(handle.doc.doc().oplog_vv());
@@ -472,10 +472,10 @@ impl DocHost {
             && (generation >= RELAY_ROOM_GEN || room_dirty || state.relayed_here.load(Ordering::Acquire))
             && !state.healed.load(Ordering::Acquire)
         {
-            tracing::info!(chat = %chat_id, "chat relay: storing; a checkpoint is owed");
+            tracing::info!(thread = %thread_id, "thread relay: storing; a checkpoint is owed");
             lock(&state.heal_version).get_or_insert_with(|| handle.doc.doc().oplog_vv());
             state.heal_owed.store(true, Ordering::Release);
-            self.spawn_chat2_checkpoint(handle, HEAL_REASON);
+            self.spawn_thread2_checkpoint(handle, HEAL_REASON);
         }
 
         if is_host
@@ -483,31 +483,31 @@ impl DocHost {
             && !small_enough
             && state.healed.load(Ordering::Acquire)
         {
-            match workspace.set_chat_room_gen(chat_id, STORED_ROOM_GEN) {
+            match workspace.set_thread_room_gen(thread_id, STORED_ROOM_GEN) {
                 Ok(_) => {
-                    tracing::info!(chat = %chat_id, "chat relay: moved back to generation 2");
+                    tracing::info!(thread = %thread_id, "thread relay: moved back to generation 2");
                     generation = STORED_ROOM_GEN;
                 }
-                Err(err) => tracing::warn!(chat = %chat_id, %err, "chat relay: generation write failed"),
+                Err(err) => tracing::warn!(thread = %thread_id, %err, "thread relay: generation write failed"),
             }
         }
 
         let host_reads_queue = workspace.read_devices().is_ok_and(|devices| {
             devices.iter().any(|device| {
-                device.id == chat.device_id && device.supports(pacific_proto::relay_gen::CHAT_RELAY_CAPABILITY)
+                device.id == thread.device_id && device.supports(pacific_proto::relay_gen::THREAD_RELAY_CAPABILITY)
             })
         });
         state
             .relay
             .set_queue_pushes(!is_host && offered && generation >= RELAY_ROOM_GEN && host_reads_queue);
         state.relay.set_policy(RelayPolicy { confirm_queue: is_host });
-        state.relay.set_host(Some(chat.device_id));
+        state.relay.set_host(Some(thread.device_id));
     }
 
     fn cloud_checkpoint_due(
         &self,
-        handle: &Arc<ChatDocHandle>,
-        state: &ChatRelayState,
+        handle: &Arc<ThreadDocHandle>,
+        state: &ThreadRelayState,
         now: Instant,
         last_commit_at: Instant,
     ) {
@@ -519,34 +519,34 @@ impl DocHost {
         let since = last_at.map_or(Duration::MAX, |at| now - at);
         let turn_ended = now - last_commit_at >= CLOUD_QUIET && since >= CLOUD_MIN_GAP;
         if turn_ended || since >= CLOUD_MAX_GAP {
-            self.spawn_chat2_checkpoint(handle, "relay-cloud");
+            self.spawn_thread2_checkpoint(handle, "relay-cloud");
         }
     }
 
-    pub(super) async fn checkpoint_relayed_chats_for_sleep(&self) -> Result<(), String> {
+    pub(super) async fn checkpoint_relayed_threads_for_sleep(&self) -> Result<(), String> {
         let handles: Vec<_> = lock(&self.inner.handles).values().cloned().collect();
         for handle in handles {
             let Some(state) = lock(&handle.relay).clone().filter(|s| s.relaying()) else {
                 continue;
             };
             if state.too_large.load(Ordering::Acquire) {
-                tracing::warn!(chat = %handle.chat_id, "chat relay: sleeping with a chat too big to checkpoint");
+                tracing::warn!(thread = %handle.thread_id, "thread relay: sleeping with a thread too big to checkpoint");
                 continue;
             }
             let deadline = Instant::now() + SLEEP_CHECKPOINT_WAIT;
             while !state.checkpoint_covers(&handle.doc.doc().oplog_vv()) {
                 if Instant::now() >= deadline {
-                    return Err(format!("chat {} couldn't save its checkpoint", handle.chat_id));
+                    return Err(format!("thread {} couldn't save its checkpoint", handle.thread_id));
                 }
-                self.spawn_chat2_checkpoint(&handle, "relay-sleep");
+                self.spawn_thread2_checkpoint(&handle, "relay-sleep");
                 tokio::time::sleep(Duration::from_millis(250)).await;
             }
         }
         Ok(())
     }
 
-    pub async fn checkpoint_relayed_chats_before_stop(&self, budget: Duration) {
-        let owed = |handle: &Arc<ChatDocHandle>| {
+    pub async fn checkpoint_relayed_threads_before_stop(&self, budget: Duration) {
+        let owed = |handle: &Arc<ThreadDocHandle>| {
             lock(&handle.relay).clone().is_some_and(|state| {
                 state.relaying()
                     && !state.too_large.load(Ordering::Acquire)
@@ -566,25 +566,25 @@ impl DocHost {
         while Instant::now() < deadline {
             waiting.retain(|handle| owed(handle));
             if waiting.is_empty() {
-                tracing::info!(chats = total, "chat relay: checkpoints saved before stopping");
+                tracing::info!(threads = total, "thread relay: checkpoints saved before stopping");
                 return;
             }
             for handle in &waiting {
-                self.spawn_chat2_checkpoint(handle, "relay-sleep");
+                self.spawn_thread2_checkpoint(handle, "relay-sleep");
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        tracing::warn!(chats = waiting.len(), "chat relay: stopping with checkpoints still owed");
+        tracing::warn!(threads = waiting.len(), "thread relay: stopping with checkpoints still owed");
     }
 
-    pub(super) fn spawn_rollback_heal(&self, handle: &Arc<ChatDocHandle>, cancel: CancellationToken) {
-        let owed = |host: &DocHost, chat: &str| {
+    pub(super) fn spawn_rollback_heal(&self, handle: &Arc<ThreadDocHandle>, cancel: CancellationToken) {
+        let owed = |host: &DocHost, thread: &str| {
             host.workspace().is_some_and(|workspace| {
-                workspace.is_host(chat)
-                    && matches!(workspace.chat(chat), Ok(Some(row)) if row.room_gen.unwrap_or(1) >= RELAY_ROOM_GEN)
+                workspace.is_host(thread)
+                    && matches!(workspace.thread(thread), Ok(Some(row)) if row.room_gen.unwrap_or(1) >= RELAY_ROOM_GEN)
             })
         };
-        if !owed(self, &handle.chat_id) {
+        if !owed(self, &handle.thread_id) {
             return;
         }
         let host = self.clone();
@@ -594,26 +594,26 @@ impl DocHost {
             loop {
                 tokio::time::sleep(wait).await;
                 let Some(handle) = weak.upgrade() else { return };
-                if !owed(&host, &handle.chat_id) {
+                if !owed(&host, &handle.thread_id) {
                     return;
                 }
-                let ready = lock(&handle.chat2)
+                let ready = lock(&handle.thread2)
                     .as_ref()
                     .is_some_and(|client| client.caught_up() && client.stats().server_known);
                 if ready {
-                    tracing::info!(chat = %handle.chat_id, "chat relay: layer off; healing a generation 3 chat");
-                    host.spawn_chat2_checkpoint(&handle, HEAL_REASON);
+                    tracing::info!(thread = %handle.thread_id, "thread relay: layer off; healing a generation 3 thread");
+                    host.spawn_thread2_checkpoint(&handle, HEAL_REASON);
                     wait = (wait * 2).min(CHECKPOINT_RETRY_MAX);
                 }
             }
         });
     }
 
-    pub(super) fn finish_rollback_heal(&self, chat: &str) {
+    pub(super) fn finish_rollback_heal(&self, thread: &str) {
         if let Some(workspace) = self.workspace() {
-            match workspace.set_chat_room_gen(chat, STORED_ROOM_GEN) {
-                Ok(_) => tracing::info!(chat = %chat, "chat relay: layer off; moved back to generation 2"),
-                Err(err) => tracing::warn!(chat = %chat, %err, "chat relay: generation write failed"),
+            match workspace.set_thread_room_gen(thread, STORED_ROOM_GEN) {
+                Ok(_) => tracing::info!(thread = %thread, "thread relay: layer off; moved back to generation 2"),
+                Err(err) => tracing::warn!(thread = %thread, %err, "thread relay: generation write failed"),
             }
         }
     }
@@ -639,14 +639,14 @@ fn relay_snapshot_limit() -> usize {
     RELAY_SNAPSHOT_LIMIT
 }
 
-fn handle_size(handle: &ChatDocHandle) -> Option<usize> {
-    chat_size(
+fn handle_size(handle: &ThreadDocHandle) -> Option<usize> {
+    thread_size(
         handle.snapshot_bytes.load(Ordering::Relaxed),
         handle.persistence.as_ref().map_or(0, |saved| saved.snapshot_bytes()),
     )
 }
 
-fn chat_size(loaded: usize, saved: usize) -> Option<usize> {
+fn thread_size(loaded: usize, saved: usize) -> Option<usize> {
     let bytes = loaded.max(saved);
     (bytes > 0).then_some(bytes)
 }
@@ -679,11 +679,11 @@ mod tests {
         assert!(!relay_layer_on(Some("off")));
     }
 
-    fn state() -> Arc<ChatRelayState> {
+    fn state() -> Arc<ThreadRelayState> {
         struct NoDoc;
-        impl pacific_sync::chat_client::ChatDocSink for NoDoc {
-            fn apply_row(&self, _: &[u8], _: u64) -> pacific_sync::chat_client::RowImportOutcome {
-                pacific_sync::chat_client::RowImportOutcome::Applied
+        impl pacific_sync::thread_client::ThreadDocSink for NoDoc {
+            fn apply_row(&self, _: &[u8], _: u64) -> pacific_sync::thread_client::RowImportOutcome {
+                pacific_sync::thread_client::RowImportOutcome::Applied
             }
             fn apply_checkpoint(&self, _: &[u8], _: u64) -> Result<(), String> {
                 Ok(())
@@ -693,7 +693,7 @@ mod tests {
             }
             fn advance_cursor(&self, _: u64) {}
         }
-        ChatRelayState::new(RelayHandle::spawn("device", Arc::new(NoDoc), RelayPolicy::default()))
+        ThreadRelayState::new(RelayHandle::spawn("device", Arc::new(NoDoc), RelayPolicy::default()))
     }
 
     #[tokio::test]
@@ -747,15 +747,15 @@ mod tests {
         assert_eq!(state.uploadable(pending.clone()).len(), 1);
         state.healed.store(false, Ordering::Release);
         state.checkpoint_refused(413, "", None);
-        assert_eq!(state.uploadable(pending).len(), 1, "a chat too big to heal stores anyway");
+        assert_eq!(state.uploadable(pending).len(), 1, "a thread too big to heal stores anyway");
     }
 
     #[test]
-    fn only_the_host_checkpoints_a_relayed_chat() {
+    fn only_the_host_checkpoints_a_relayed_thread() {
         assert!(posts_checkpoint("threshold", RELAY_ROOM_GEN, true));
         assert!(!posts_checkpoint("threshold", RELAY_ROOM_GEN, false));
         assert!(!posts_checkpoint("durable-rejection", RELAY_ROOM_GEN, false));
-        assert!(posts_checkpoint("threshold", STORED_ROOM_GEN, false), "a stored chat, as before");
+        assert!(posts_checkpoint("threshold", STORED_ROOM_GEN, false), "a stored thread, as before");
         assert!(posts_checkpoint(HEAL_REASON, RELAY_ROOM_GEN, false));
     }
 
@@ -772,7 +772,7 @@ mod tests {
         assert_eq!(state.retirable_journal(true), None);
     }
 
-    fn runtime_state() -> Arc<ChatRelayState> {
+    fn runtime_state() -> Arc<ThreadRelayState> {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let _guard = runtime.enter();
         let state = state();
@@ -828,12 +828,12 @@ mod tests {
         let state = state();
         *lock(&handle.relay) = Some(state.clone());
         for reason in [HEAL_REASON, "relay-cloud", "relay-sleep"] {
-            host.spawn_chat2_checkpoint(&handle, reason);
+            host.spawn_thread2_checkpoint(&handle, reason);
         }
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert_eq!(posts.load(Ordering::SeqCst), 0, "a doc this empty could replace everything");
         state.caught_up.store(true, Ordering::Release);
-        host.spawn_chat2_checkpoint(&handle, HEAL_REASON);
+        host.spawn_thread2_checkpoint(&handle, HEAL_REASON);
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         while posts.load(Ordering::SeqCst) == 0 && std::time::Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -842,7 +842,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_stop_saves_what_a_relaying_chat_owes_and_never_waits_past_its_budget() {
+    async fn a_stop_saves_what_a_relaying_thread_owes_and_never_waits_past_its_budget() {
         let (url, posts) = edge_counting_checkpoints().await;
         let dir = tempfile::tempdir().unwrap();
         let (host, _store) = host_on(&url, dir.path());
@@ -852,12 +852,12 @@ mod tests {
         owed.relaying.store(true, Ordering::Release);
         *lock(&handle.relay) = Some(owed.clone());
         let started = std::time::Instant::now();
-        host.checkpoint_relayed_chats_before_stop(Duration::from_secs(5)).await;
+        host.checkpoint_relayed_threads_before_stop(Duration::from_secs(5)).await;
         assert!(posts.load(Ordering::SeqCst) >= 1, "the owed checkpoint went");
         assert!(owed.checkpoint_covers(&handle.doc.doc().oplog_vv()));
         assert!(started.elapsed() < Duration::from_secs(5), "it returned once saved");
         let before = posts.load(Ordering::SeqCst);
-        host.checkpoint_relayed_chats_before_stop(Duration::from_secs(5)).await;
+        host.checkpoint_relayed_threads_before_stop(Duration::from_secs(5)).await;
         assert_eq!(posts.load(Ordering::SeqCst), before);
 
         let dir = tempfile::tempdir().unwrap();
@@ -869,7 +869,7 @@ mod tests {
         silent_state.relaying.store(true, Ordering::Release);
         *lock(&handle.relay) = Some(silent_state.clone());
         let started = std::time::Instant::now();
-        host.checkpoint_relayed_chats_before_stop(Duration::from_millis(600)).await;
+        host.checkpoint_relayed_threads_before_stop(Duration::from_millis(600)).await;
         assert!(started.elapsed() < Duration::from_secs(2));
         assert!(!silent_state.checkpoint_covers(&handle.doc.doc().oplog_vv()));
     }
@@ -885,7 +885,7 @@ mod tests {
         *lock(&handle.relay) = Some(state.clone());
         state.checkpoint_refused(413, "{\"error\":\"too_large\"}", None);
         for reason in [HEAL_REASON, "relay-cloud", "relay-sleep"] {
-            host.spawn_chat2_checkpoint(&handle, reason);
+            host.spawn_thread2_checkpoint(&handle, reason);
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert_eq!(posts.load(Ordering::SeqCst), 0);
@@ -918,23 +918,23 @@ mod tests {
             },
         )
         .unwrap();
-        workspace.create_chat("chat", None, Some("host"), None, None).unwrap();
-        let mut row = workspace.chat("chat").unwrap().unwrap();
+        workspace.create_thread("chat", None, Some("host"), None, None).unwrap();
+        let mut row = workspace.thread("chat").unwrap().unwrap();
         row.room_gen = Some(RELAY_ROOM_GEN);
-        workspace.import_chat_row(&row).unwrap();
+        workspace.import_thread_row(&row).unwrap();
         host.set_workspace(workspace);
 
         let remote = loro::LoroDoc::new();
         remote.get_text("relayed").insert(0, "kept").unwrap();
         remote.commit();
         let update = remote.export(loro::ExportMode::all_updates()).unwrap();
-        store.journal_chat_inbox("chat", &update).unwrap();
+        store.journal_thread_inbox("chat", &update).unwrap();
 
         let handle = host.open_local("chat").unwrap();
         assert_eq!(handle.doc.doc().get_text("relayed").to_string(), "kept");
-        let (_, newest) = store.pending_chat_inbox("chat").unwrap();
-        store.retire_chat_inbox("chat", newest).unwrap();
-        assert!(store.pending_chat_inbox("chat").unwrap().0.is_empty());
+        let (_, newest) = store.pending_thread_inbox("chat").unwrap();
+        store.retire_thread_inbox("chat", newest).unwrap();
+        assert!(store.pending_thread_inbox("chat").unwrap().0.is_empty());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -970,22 +970,22 @@ mod tests {
             created_at: None,
             version: None,
             cursor_sdk_version: None,
-            capabilities: vec![pacific_proto::relay_gen::CHAT_RELAY_CAPABILITY.into()],
+            capabilities: vec![pacific_proto::relay_gen::THREAD_RELAY_CAPABILITY.into()],
         });
-        workspace.create_chat("chat", None, Some("host"), None, None).unwrap();
-        let mut row = workspace.chat("chat").unwrap().unwrap();
+        workspace.create_thread("chat", None, Some("host"), None, None).unwrap();
+        let mut row = workspace.thread("chat").unwrap().unwrap();
         row.room_gen = Some(RELAY_ROOM_GEN);
-        workspace.import_chat_row(&row).unwrap();
+        workspace.import_thread_row(&row).unwrap();
         host.set_workspace(workspace);
         let handle = host.open_local("chat").unwrap();
         let state = state();
-        assert!(lock(&handle.chat2).is_none(), "no client yet");
+        assert!(lock(&handle.thread2).is_none(), "no client yet");
         host.refresh_relay_mode(&handle, &state);
         assert!(state.relay.queue_pushes(), "a send goes to the queue from the first push");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_chat_loaded_from_disk_has_its_size_before_any_save() {
+    async fn a_thread_loaded_from_disk_has_its_size_before_any_save() {
         let dir = tempfile::tempdir().unwrap();
         let (host, store) = host_on("http://127.0.0.1:1", dir.path());
         let doc = loro::LoroDoc::new();
@@ -993,19 +993,19 @@ mod tests {
         doc.commit();
         let snapshot = doc.export(loro::ExportMode::Snapshot).unwrap();
         store
-            .save_snapshot_with_cursor("big", &snapshot, 0, crate::chat2_host::CHAT2_DOC_EPOCH)
+            .save_snapshot_with_cursor("big", &snapshot, 0, crate::thread2_host::THREAD2_DOC_EPOCH)
             .unwrap();
         let handle = host.open_local("big").unwrap();
         assert_eq!(handle_size(&handle), Some(snapshot.len()), "known from the load, before a save");
     }
 
     #[test]
-    fn a_chat_flips_only_once_its_size_is_known_and_small() {
-        assert_eq!(chat_size(0, 0), None, "opened from rows, not saved yet");
-        assert_eq!(chat_size(40 << 20, 0), Some(40 << 20), "loaded big, not saved yet");
-        assert_eq!(chat_size(1000, 40 << 20), Some(40 << 20), "grew since it was loaded");
-        assert_eq!(chat_size(40 << 20, 1000), Some(40 << 20));
-        assert!(chat_size(40 << 20, 0).is_some_and(|bytes| bytes > RELAY_SNAPSHOT_LIMIT));
+    fn a_thread_flips_only_once_its_size_is_known_and_small() {
+        assert_eq!(thread_size(0, 0), None, "opened from rows, not saved yet");
+        assert_eq!(thread_size(40 << 20, 0), Some(40 << 20), "loaded big, not saved yet");
+        assert_eq!(thread_size(1000, 40 << 20), Some(40 << 20), "grew since it was loaded");
+        assert_eq!(thread_size(40 << 20, 1000), Some(40 << 20));
+        assert!(thread_size(40 << 20, 0).is_some_and(|bytes| bytes > RELAY_SNAPSHOT_LIMIT));
     }
 
     #[test]
@@ -1013,7 +1013,7 @@ mod tests {
         assert!(decide_relaying(true, true, RELAY_ROOM_GEN, true, false));
         assert!(!decide_relaying(false, true, RELAY_ROOM_GEN, true, false), "not the host");
         assert!(!decide_relaying(true, false, RELAY_ROOM_GEN, true, false), "the room doesn't offer it");
-        assert!(!decide_relaying(true, true, STORED_ROOM_GEN, true, false), "the chat is on stored rows");
+        assert!(!decide_relaying(true, true, STORED_ROOM_GEN, true, false), "the thread is on stored rows");
         assert!(!decide_relaying(true, true, RELAY_ROOM_GEN, false, false), "too big to checkpoint");
         assert!(!decide_relaying(true, true, RELAY_ROOM_GEN, true, true), "an old reader is here");
     }
@@ -1029,7 +1029,7 @@ mod tests {
     async fn room_without_the_layer() -> (String, Arc<Mutex<OldRoomSeen>>) {
         use futures::{SinkExt, StreamExt};
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        use pacific_sync::chat_frames::{decode, encode, frame_type};
+        use pacific_sync::thread_frames::{decode, encode, frame_type};
 
         let seen = Arc::new(Mutex::new(OldRoomSeen::default()));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1148,16 +1148,16 @@ mod tests {
             },
         )
         .unwrap();
-        workspace.create_chat("chat", None, Some("host"), None, None).unwrap();
-        assert_eq!(workspace.chat("chat").unwrap().unwrap().room_gen, Some(STORED_ROOM_GEN));
+        workspace.create_thread("chat", None, Some("host"), None, None).unwrap();
+        assert_eq!(workspace.thread("chat").unwrap().unwrap().room_gen, Some(STORED_ROOM_GEN));
         host.set_workspace(workspace);
         let handle = host.open("chat").unwrap();
 
         until("the room's answer", || {
-            lock(&handle.chat2).as_ref().is_some_and(|client| client.relay_answer() == Some(false))
+            lock(&handle.thread2).as_ref().is_some_and(|client| client.relay_answer() == Some(false))
         })
         .await;
-        let state = lock(&handle.relay).clone().expect("the layer is on: the chat has relay state");
+        let state = lock(&handle.relay).clone().expect("the layer is on: the thread has relay state");
         assert_eq!(lock(&seen).hellos[0]["relay"], 1, "the engine says it can; the room ignores it");
 
         let body = handle.doc.doc().get_text("body");
@@ -1176,12 +1176,12 @@ mod tests {
 
         tokio::time::sleep(MAINTENANCE_TICK * 3).await;
         host.refresh_relay_mode(&handle, &state);
-        let row = host.workspace().unwrap().chat("chat").unwrap().unwrap();
+        let row = host.workspace().unwrap().thread("chat").unwrap().unwrap();
         assert_eq!(row.room_gen, Some(STORED_ROOM_GEN), "still on generation 2");
         assert!(!state.relaying());
         assert!(!state.heal_owed.load(Ordering::Acquire), "no heal: it never relayed");
         assert!(!state.relay.queue_pushes());
-        let pending = store.pending_chat_updates("chat").unwrap();
+        let pending = store.pending_thread_updates("chat").unwrap();
         assert_eq!(state.uploadable(pending.clone()).len(), pending.len(), "a rejoin uploads the whole outbox, as before");
         let seen = lock(&seen);
         assert!(seen.refused.is_empty(), "no relay frame reached a room that never offered: {:?}", seen.refused);
@@ -1222,7 +1222,7 @@ mod tests {
         (url, claims, uploads)
     }
 
-    fn owing_heal(handle: &ChatDocHandle) -> Arc<ChatRelayState> {
+    fn owing_heal(handle: &ThreadDocHandle) -> Arc<ThreadRelayState> {
         let state = state();
         state.hosting.store(true, Ordering::Release);
         state.caught_up.store(true, Ordering::Release);
@@ -1247,7 +1247,7 @@ mod tests {
         let handle = host.open_local("chat").unwrap();
         let state = owing_heal(&handle);
         *lock(&handle.relay) = Some(state.clone());
-        host.spawn_chat2_checkpoint(&handle, HEAL_REASON);
+        host.spawn_thread2_checkpoint(&handle, HEAL_REASON);
         settle("the heal", || state.healed.load(Ordering::Acquire)).await;
         assert_eq!(claims.load(Ordering::SeqCst), 1);
         assert!(!state.heal_owed.load(Ordering::Acquire));
@@ -1263,7 +1263,7 @@ mod tests {
         let handle = host.open_local("chat").unwrap();
         let state = owing_heal(&handle);
         *lock(&handle.relay) = Some(state.clone());
-        host.spawn_chat2_checkpoint(&handle, HEAL_REASON);
+        host.spawn_thread2_checkpoint(&handle, HEAL_REASON);
         settle("the heal", || state.healed.load(Ordering::Acquire)).await;
         assert_eq!(claims.load(Ordering::SeqCst), 1);
         assert_eq!(uploads.load(Ordering::SeqCst), 1, "the full heal, as before");
@@ -1277,13 +1277,13 @@ mod tests {
         let handle = host.open_local("chat").unwrap();
         let state = owing_heal(&handle);
         *lock(&handle.relay) = Some(state.clone());
-        host.spawn_chat2_checkpoint(&handle, HEAL_REASON);
+        host.spawn_thread2_checkpoint(&handle, HEAL_REASON);
         settle("the heal", || state.healed.load(Ordering::Acquire)).await;
         assert_eq!(uploads.load(Ordering::SeqCst), 1);
         state.healed.store(false, Ordering::Release);
         state.heal_owed.store(true, Ordering::Release);
         settle("the in-flight flag", || !handle.checkpointing.load(Ordering::Acquire)).await;
-        host.spawn_chat2_checkpoint(&handle, HEAL_REASON);
+        host.spawn_thread2_checkpoint(&handle, HEAL_REASON);
         settle("the second heal", || uploads.load(Ordering::SeqCst) == 2).await;
         assert_eq!(claims.load(Ordering::SeqCst), 1, "asked once");
     }
@@ -1297,11 +1297,11 @@ mod tests {
         let state = owing_heal(&handle);
         let epoch = state.mode_epoch();
         state.mode_epoch.fetch_add(1, Ordering::AcqRel);
-        state.heal_claim_answered(crate::chat2_checkpoint::HealClaim::Healed, epoch);
+        state.heal_claim_answered(crate::thread2_checkpoint::HealClaim::Healed, epoch);
         assert!(!state.healed.load(Ordering::Acquire));
         assert!(state.heal_owed.load(Ordering::Acquire));
         state.relaying.store(true, Ordering::Release);
-        state.heal_claim_answered(crate::chat2_checkpoint::HealClaim::Healed, state.mode_epoch());
+        state.heal_claim_answered(crate::thread2_checkpoint::HealClaim::Healed, state.mode_epoch());
         assert!(!state.healed.load(Ordering::Acquire), "relaying: nothing to heal yet");
     }
 
@@ -1323,10 +1323,10 @@ mod tests {
             },
         )
         .unwrap();
-        workspace.create_chat("chat", None, Some("host"), None, None).unwrap();
-        let mut row = workspace.chat("chat").unwrap().unwrap();
+        workspace.create_thread("chat", None, Some("host"), None, None).unwrap();
+        let mut row = workspace.thread("chat").unwrap().unwrap();
         row.room_gen = Some(RELAY_ROOM_GEN);
-        workspace.import_chat_row(&row).unwrap();
+        workspace.import_thread_row(&row).unwrap();
         host.set_workspace(workspace);
         let handle = host.open_local("chat").unwrap();
         handle.doc.doc().get_text("body").insert(0, "relayed").unwrap();
@@ -1350,25 +1350,25 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = pacific_sync::DocsStore::open(dir.path()).unwrap();
         store
-            .enqueue_chat_update("chat", "ordinary", b"regular-row")
+            .enqueue_thread_update("chat", "ordinary", b"regular-row")
             .unwrap();
         store
-            .enqueue_rejected_chat_update("chat", "obligation", b"indivisible-row")
+            .enqueue_rejected_thread_update("chat", "obligation", b"indivisible-row")
             .unwrap();
 
         let state = state();
         state.relaying.store(true, Ordering::Release);
-        let pending = store.pending_non_rejected_chat_updates("chat").unwrap();
+        let pending = store.pending_non_rejected_thread_updates("chat").unwrap();
         assert_eq!(state.adopt_unrelayed(pending), 1);
 
         let _ = state.retirable(false);
         let retired = state.retirable(true);
         assert_eq!(retired, vec!["ordinary".to_string()]);
-        store.acknowledge_chat_updates("chat", &retired).unwrap();
+        store.acknowledge_thread_updates("chat", &retired).unwrap();
 
-        assert!(store.pending_non_rejected_chat_updates("chat").unwrap().is_empty());
+        assert!(store.pending_non_rejected_thread_updates("chat").unwrap().is_empty());
         assert_eq!(
-            store.rejected_chat_updates("chat").unwrap(),
+            store.rejected_thread_updates("chat").unwrap(),
             vec![("obligation".to_string(), b"indivisible-row".to_vec())]
         );
     }
@@ -1434,7 +1434,7 @@ mod tests {
         use futures::{SinkExt, StreamExt};
         use std::sync::atomic::AtomicUsize;
         use tokio::io::AsyncWriteExt;
-        use pacific_sync::chat_frames::{decode, encode, frame_type};
+        use pacific_sync::thread_frames::{decode, encode, frame_type};
 
         let _budget_guard = super::super::SYNC_TEST_LOCK.lock().await;
         let checkpoint_gate = Arc::new(tokio::sync::Notify::new());
@@ -1578,22 +1578,22 @@ mod tests {
             },
         )
         .unwrap();
-        workspace.create_chat("gen2-barrier", None, Some("host"), None, None).unwrap();
-        let mut row = workspace.chat("gen2-barrier").unwrap().unwrap();
+        workspace.create_thread("gen2-barrier", None, Some("host"), None, None).unwrap();
+        let mut row = workspace.thread("gen2-barrier").unwrap().unwrap();
         row.room_gen = Some(STORED_ROOM_GEN);
-        workspace.import_chat_row(&row).unwrap();
+        workspace.import_thread_row(&row).unwrap();
         host.set_workspace(workspace);
 
         let handle = host.open("gen2-barrier").unwrap();
         until("gen2 client caught up", || {
-            lock(&handle.chat2)
+            lock(&handle.thread2)
                 .as_ref()
                 .is_some_and(|client| client.caught_up())
         })
         .await;
         until("initial outbox flushed", || {
             store
-                .pending_chat_updates("gen2-barrier")
+                .pending_thread_updates("gen2-barrier")
                 .unwrap()
                 .is_empty()
         })
@@ -1631,14 +1631,14 @@ mod tests {
         assert!(handle.has_checkpoint_barrier());
         assert!(
             store
-                .pending_uploadable_chat_updates("gen2-barrier")
+                .pending_uploadable_thread_updates("gen2-barrier")
                 .unwrap()
                 .is_empty(),
             "durable replay must also hold dependent rows behind the checkpoint barrier"
         );
         assert_eq!(
             store
-                .pending_non_rejected_chat_updates("gen2-barrier")
+                .pending_non_rejected_thread_updates("gen2-barrier")
                 .unwrap()
                 .len(),
             1,
@@ -1649,11 +1649,11 @@ mod tests {
         until("checkpoint retires obligation and pushes dependent row", || {
             !handle.has_checkpoint_barrier()
                 && store
-                    .rejected_chat_updates("gen2-barrier")
+                    .rejected_thread_updates("gen2-barrier")
                     .unwrap()
                     .is_empty()
                 && store
-                    .pending_chat_updates("gen2-barrier")
+                    .pending_thread_updates("gen2-barrier")
                     .unwrap()
                     .is_empty()
         })
@@ -1708,7 +1708,7 @@ mod tests {
         use futures::{SinkExt, StreamExt};
         use std::sync::atomic::AtomicUsize;
         use tokio::io::AsyncWriteExt;
-        use pacific_sync::chat_frames::{decode, encode, frame_type, is_relay_frame};
+        use pacific_sync::thread_frames::{decode, encode, frame_type, is_relay_frame};
 
         let _budget_guard = super::super::SYNC_TEST_LOCK.lock().await;
         let peers: Arc<
@@ -1918,14 +1918,14 @@ mod tests {
                 created_at: None,
                 version: None,
                 cursor_sdk_version: None,
-                capabilities: vec![pacific_proto::relay_gen::CHAT_RELAY_CAPABILITY.into()],
+                capabilities: vec![pacific_proto::relay_gen::THREAD_RELAY_CAPABILITY.into()],
             });
             workspace
-                .create_chat("relay-big", None, Some("host"), None, None)
+                .create_thread("relay-big", None, Some("host"), None, None)
                 .unwrap();
-            let mut row = workspace.chat("relay-big").unwrap().unwrap();
+            let mut row = workspace.thread("relay-big").unwrap().unwrap();
             row.room_gen = Some(RELAY_ROOM_GEN);
-            workspace.import_chat_row(&row).unwrap();
+            workspace.import_thread_row(&row).unwrap();
             doc_host.set_workspace(workspace);
             (doc_host, store)
         };
@@ -1939,10 +1939,10 @@ mod tests {
         let viewer_handle = viewer_engine.open("relay-big").unwrap();
 
         until("host and viewer connected to relay room", || {
-            lock(&host_handle.chat2)
+            lock(&host_handle.thread2)
                 .as_ref()
                 .is_some_and(|c| c.caught_up() && c.relay_room())
-                && lock(&viewer_handle.chat2)
+                && lock(&viewer_handle.thread2)
                     .as_ref()
                     .is_some_and(|c| c.caught_up() && c.relay_room())
                 && lock(&host_handle.relay)
@@ -2004,7 +2004,7 @@ mod tests {
             .await;
         assert!(
             viewer_store
-                .rejected_chat_updates("relay-big")
+                .rejected_thread_updates("relay-big")
                 .unwrap()
                 .is_empty()
         );
@@ -2035,48 +2035,48 @@ mod tests {
         )
         .unwrap();
         workspace
-            .create_chat("legacy-chain", None, Some("host"), None, None)
+            .create_thread("legacy-chain", None, Some("host"), None, None)
             .unwrap();
-        let mut row = workspace.chat("legacy-chain").unwrap().unwrap();
+        let mut row = workspace.thread("legacy-chain").unwrap().unwrap();
         row.room_gen = Some(STORED_ROOM_GEN);
-        workspace.import_chat_row(&row).unwrap();
+        workspace.import_thread_row(&row).unwrap();
         host.set_workspace(workspace);
 
         let handle = host.open("legacy-chain").unwrap();
         until("client connected", || {
-            lock(&handle.chat2)
+            lock(&handle.thread2)
                 .as_ref()
                 .is_some_and(|client| client.caught_up())
         })
         .await;
         until("initial outbox flushed", || {
-            store.pending_chat_updates("legacy-chain").unwrap().is_empty()
+            store.pending_thread_updates("legacy-chain").unwrap().is_empty()
         })
         .await;
         lock(&seen).rows.clear();
 
-        let oversized = vec![0xCD; pacific_sync::chat_client::MAX_PUSH_BYTES + 256];
+        let oversized = vec![0xCD; pacific_sync::thread_client::MAX_PUSH_BYTES + 256];
         store
-            .enqueue_rejected_chat_update("legacy-chain", "row-a", &oversized)
+            .enqueue_rejected_thread_update("legacy-chain", "row-a", &oversized)
             .unwrap();
         handle.note_checkpoint_barrier();
         store
-            .enqueue_chat_update("legacy-chain", "row-b-legacy-big", &oversized)
+            .enqueue_thread_update("legacy-chain", "row-b-legacy-big", &oversized)
             .unwrap();
         store
-            .enqueue_chat_update("legacy-chain", "row-c-dependent", b"depends-on-b")
+            .enqueue_thread_update("legacy-chain", "row-c-dependent", b"depends-on-b")
             .unwrap();
 
-        let mut events = lock(&handle.chat2)
+        let mut events = lock(&handle.thread2)
             .as_ref()
             .expect("client connected")
             .events();
 
-        store.acknowledge_chat_update("legacy-chain", "row-a").unwrap();
+        store.acknowledge_thread_update("legacy-chain", "row-a").unwrap();
         handle.release_checkpoint_barrier(&store);
 
         let rejected: Vec<String> = store
-            .rejected_chat_updates("legacy-chain")
+            .rejected_thread_updates("legacy-chain")
             .unwrap()
             .into_iter()
             .map(|(id, _)| id)
@@ -2085,7 +2085,7 @@ mod tests {
         assert!(handle.has_checkpoint_barrier());
         assert!(
             store
-                .pending_uploadable_chat_updates("legacy-chain")
+                .pending_uploadable_thread_updates("legacy-chain")
                 .unwrap()
                 .is_empty(),
             "dependent row-c must remain held behind newly promoted row-b"
@@ -2098,7 +2098,7 @@ mod tests {
 
         let mut saw_rejected_event = false;
         while let Ok(ev) = events.try_recv() {
-            if ev == pacific_sync::chat_client::ChatEvent::PushRejected {
+            if ev == pacific_sync::thread_client::ThreadEvent::PushRejected {
                 saw_rejected_event = true;
                 break;
             }
@@ -2109,12 +2109,12 @@ mod tests {
         );
 
         store
-            .acknowledge_chat_update("legacy-chain", "row-b-legacy-big")
+            .acknowledge_thread_update("legacy-chain", "row-b-legacy-big")
             .unwrap();
         handle.release_checkpoint_barrier(&store);
         until("row-c pushed once row-b retires", || {
             !handle.has_checkpoint_barrier()
-                && store.pending_chat_updates("legacy-chain").unwrap().is_empty()
+                && store.pending_thread_updates("legacy-chain").unwrap().is_empty()
                 && lock(&seen)
                     .rows
                     .iter()
@@ -2130,23 +2130,23 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (host, store) = host_on("http://127.0.0.1:1", dir.path());
         let handle = host.open_local("barrier-race").unwrap();
-        let oversized = vec![0xEF; pacific_sync::chat_client::MAX_PUSH_BYTES + 256];
+        let oversized = vec![0xEF; pacific_sync::thread_client::MAX_PUSH_BYTES + 256];
 
         for iter in 0..30usize {
             let a = format!("a-{iter}");
             let b = format!("b-{iter}");
             let c = format!("c-{iter}");
             store
-                .enqueue_rejected_chat_update("barrier-race", &a, &oversized)
+                .enqueue_rejected_thread_update("barrier-race", &a, &oversized)
                 .unwrap();
             handle.note_checkpoint_barrier();
             store
-                .enqueue_chat_update("barrier-race", &b, &oversized)
+                .enqueue_thread_update("barrier-race", &b, &oversized)
                 .unwrap();
             store
-                .enqueue_chat_update("barrier-race", &c, b"dep")
+                .enqueue_thread_update("barrier-race", &c, b"dep")
                 .unwrap();
-            store.acknowledge_chat_update("barrier-race", &a).unwrap();
+            store.acknowledge_thread_update("barrier-race", &a).unwrap();
 
             let h1 = handle.clone();
             let s1 = store.clone();
@@ -2168,7 +2168,7 @@ mod tests {
             t2.await.unwrap();
 
             assert!(
-                store.has_rejected_chat_updates("barrier-race").unwrap(),
+                store.has_rejected_thread_updates("barrier-race").unwrap(),
                 "legacy oversized row must be marked rejected"
             );
             assert!(
@@ -2176,8 +2176,8 @@ mod tests {
                 "checkpoint_barrier must never be overwritten with stale false while a rejection exists"
             );
 
-            store.acknowledge_chat_update("barrier-race", &b).unwrap();
-            store.acknowledge_chat_update("barrier-race", &c).unwrap();
+            store.acknowledge_thread_update("barrier-race", &b).unwrap();
+            store.acknowledge_thread_update("barrier-race", &c).unwrap();
             handle.release_checkpoint_barrier(&store);
             assert!(!handle.has_checkpoint_barrier());
         }
@@ -2190,7 +2190,7 @@ mod tests {
         use futures::{SinkExt, StreamExt};
         use std::sync::atomic::AtomicUsize;
         use tokio::io::AsyncWriteExt;
-        use pacific_sync::chat_frames::{decode, encode, frame_type};
+        use pacific_sync::thread_frames::{decode, encode, frame_type};
 
         let _budget_guard = super::super::SYNC_TEST_LOCK.lock().await;
         let checkpoint_posts = Arc::new(AtomicUsize::new(0));
@@ -2294,16 +2294,16 @@ mod tests {
         )
         .unwrap();
         workspace
-            .create_chat("size-park", None, Some("host"), None, None)
+            .create_thread("size-park", None, Some("host"), None, None)
             .unwrap();
-        let mut row = workspace.chat("size-park").unwrap().unwrap();
+        let mut row = workspace.thread("size-park").unwrap().unwrap();
         row.room_gen = Some(STORED_ROOM_GEN);
-        workspace.import_chat_row(&row).unwrap();
+        workspace.import_thread_row(&row).unwrap();
         host.set_workspace(workspace);
 
         let handle = host.open("size-park").unwrap();
         until("client caught up", || {
-            lock(&handle.chat2)
+            lock(&handle.thread2)
                 .as_ref()
                 .is_some_and(|client| client.caught_up())
         })
@@ -2326,9 +2326,9 @@ mod tests {
         .await;
 
         assert!(handle.has_checkpoint_barrier());
-        assert!(store.has_rejected_chat_updates("size-park").unwrap());
+        assert!(store.has_rejected_thread_updates("size-park").unwrap());
 
-        host.spawn_chat2_checkpoint(&handle, "durable-rejection");
+        host.spawn_thread2_checkpoint(&handle, "durable-rejection");
         tokio::time::sleep(Duration::from_millis(150)).await;
         assert_eq!(
             checkpoint_posts.load(Ordering::SeqCst),
@@ -2344,11 +2344,11 @@ mod tests {
             "document version change must unpark checkpoint retries"
         );
 
-        host.spawn_chat2_checkpoint(&handle, "durable-rejection");
+        host.spawn_thread2_checkpoint(&handle, "durable-rejection");
         until("checkpoint succeeds once document changed", || {
             checkpoint_posts.load(Ordering::SeqCst) == 2
                 && !handle.has_checkpoint_barrier()
-                && !store.has_rejected_chat_updates("size-park").unwrap()
+                && !store.has_rejected_thread_updates("size-park").unwrap()
         })
         .await;
 
@@ -2361,21 +2361,21 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = pacific_sync::DocsStore::open(dir.path()).unwrap();
         store
-            .enqueue_chat_update("relay-adopt-reject", "batch-a", &[1, 2, 3])
+            .enqueue_thread_update("relay-adopt-reject", "batch-a", &[1, 2, 3])
             .unwrap();
         store
-            .enqueue_chat_update("relay-adopt-reject", "batch-b", &[4, 5, 6])
+            .enqueue_thread_update("relay-adopt-reject", "batch-b", &[4, 5, 6])
             .unwrap();
 
         let state = state();
         state.relaying.store(true, Ordering::Release);
         let pending = store
-            .pending_non_rejected_chat_updates("relay-adopt-reject")
+            .pending_non_rejected_thread_updates("relay-adopt-reject")
             .unwrap();
         assert_eq!(state.adopt_unrelayed(pending), 2);
 
         store
-            .reject_chat_update("relay-adopt-reject", "batch-a")
+            .reject_thread_update("relay-adopt-reject", "batch-a")
             .unwrap();
 
         let _ = state.retirable(false);
@@ -2383,15 +2383,15 @@ mod tests {
         assert_eq!(retired.len(), 2);
 
         store
-            .retire_non_rejected_chat_updates("relay-adopt-reject", &retired)
+            .retire_non_rejected_thread_updates("relay-adopt-reject", &retired)
             .unwrap();
 
-        let still_rejected = store.rejected_chat_updates("relay-adopt-reject").unwrap();
+        let still_rejected = store.rejected_thread_updates("relay-adopt-reject").unwrap();
         assert_eq!(still_rejected.len(), 1);
         assert_eq!(still_rejected[0].0, "batch-a");
         assert!(
             store
-                .pending_non_rejected_chat_updates("relay-adopt-reject")
+                .pending_non_rejected_thread_updates("relay-adopt-reject")
                 .unwrap()
                 .is_empty()
         );

@@ -204,7 +204,7 @@ impl Catalog {
                 && ids.insert(s.id.clone())
                 && s.project_cwd.len() <= 4096
                 && s.name.len() <= 128
-                && s.chat_id.as_ref().is_none_or(|chat| chat.len() <= 128)),
+                && s.thread_id.as_ref().is_none_or(|thread| thread.len() <= 128)),
             "invalid peer service advertisement"
         );
         let mut state = self.0.state.lock().unwrap();
@@ -424,7 +424,7 @@ impl Catalog {
                 cwd: listener.cwd.to_string_lossy().into_owned(),
                 started_at: listener.started_at,
                 pacific_owned: listener.pacific_owned,
-                chat_id: listener.chat_id.clone(),
+                thread_id: listener.thread_id.clone(),
                 process: process_label(&listener.args),
             };
             next.insert(id, LocalRoute { service, listener });
@@ -478,7 +478,7 @@ mod tests {
             address: ([127, 0, 0, 1], port).into(),
             pacific_owned: true,
             origin: Some("chat:chat".into()),
-            chat_id: Some("chat".into()),
+            thread_id: Some("chat".into()),
             signing_in: false,
             test_run: false,
         }

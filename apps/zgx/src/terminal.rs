@@ -82,8 +82,8 @@ async fn call_for(method: &str, arg: &Value, mut params: Map<String, Json>) -> R
 
 async fn open_params(target: &Value) -> Result<Map<String, Json>, String> {
     let mut params = Map::new();
-    if let Some(chat) = opt_text(target.field("chat")) {
-        params.insert("chatId".into(), Json::String(chat));
+    if let Some(thread) = opt_text(target.field("thread")) {
+        params.insert("chatId".into(), Json::String(thread));
     } else if let Some(space) = opt_text(target.field("space")) {
         params.insert("chatId".into(), Json::String(format!("space-canvas:{space}")));
         if let Some(root) = opt_text(target.field("root")) {

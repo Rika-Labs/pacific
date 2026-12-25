@@ -160,7 +160,8 @@ impl CloudReach {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CloudSession {
-    pub chat_id: String,
+    #[serde(rename = "chatId")]
+    pub thread_id: String,
     pub device_id: String,
     pub space_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

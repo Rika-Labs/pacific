@@ -117,9 +117,9 @@ async fn fixed_server(status: &'static str, body: &'static str) -> (String, Arc<
     (url, hits)
 }
 
-async fn prepared(env: &PinRunEnvironment, chat: &str) -> Result<pacific_proto::RunRequest, String> {
+async fn prepared(env: &PinRunEnvironment, thread: &str) -> Result<pacific_proto::RunRequest, String> {
     let mut request = request();
-    env.prepare(HarnessId::ClaudeCode, Some(chat), &mut request).await?;
+    env.prepare(HarnessId::ClaudeCode, Some(thread), &mut request).await?;
     Ok(request)
 }
 
@@ -142,7 +142,7 @@ async fn custom_claude_endpoint_follows_the_selected_key() {
 }
 
 #[tokio::test]
-async fn a_pinned_claude_chat_runs_on_its_saved_accounts_token_and_the_live_login_stays() {
+async fn a_pinned_claude_thread_runs_on_its_saved_accounts_token_and_the_live_login_stays() {
     let d = device();
     let env = PinRunEnvironment(d.accounts.clone());
     d.accounts.set_pin(HarnessId::ClaudeCode, "c1", Some(&d.saved));
@@ -161,14 +161,14 @@ async fn a_pinned_claude_chat_runs_on_its_saved_accounts_token_and_the_live_logi
 }
 
 #[tokio::test]
-async fn a_chat_pinned_to_the_live_login_or_a_gone_account_runs_as_without_a_pin() {
+async fn a_thread_pinned_to_the_live_login_or_a_gone_account_runs_as_without_a_pin() {
     let d = device();
     let env = PinRunEnvironment(d.accounts.clone());
     d.accounts.set_pin(HarnessId::ClaudeCode, "live", Some(&d.live));
     d.accounts.set_pin(HarnessId::ClaudeCode, "gone", Some("no-such-account"));
-    for chat in ["live", "gone"] {
-        assert!(prepared(&env, chat).await.unwrap().env.is_empty(), "{chat}");
-        assert_eq!(env.credential(HarnessId::ClaudeCode, Some(chat)).await.as_deref(), Some("live"), "{chat}");
+    for thread in ["live", "gone"] {
+        assert!(prepared(&env, thread).await.unwrap().env.is_empty(), "{thread}");
+        assert_eq!(env.credential(HarnessId::ClaudeCode, Some(thread)).await.as_deref(), Some("live"), "{thread}");
     }
 }
 
@@ -236,7 +236,7 @@ async fn pins_survive_a_restart() {
     let again = AgentAccounts::new(config(d._tmp.path()));
     let pins = again.pins();
     assert_eq!(pins.len(), 1, "{pins:?}");
-    assert_eq!((pins[0].chat.as_str(), pins[0].account.as_str()), ("c1", d.saved.as_str()));
+    assert_eq!((pins[0].thread.as_str(), pins[0].account.as_str()), ("c1", d.saved.as_str()));
     assert_eq!(
         PinRunEnvironment(again).credential(HarnessId::ClaudeCode, Some("c2")).await.as_deref(),
         Some("live"),
@@ -245,19 +245,19 @@ async fn pins_survive_a_restart() {
 }
 
 #[tokio::test]
-async fn a_chats_first_run_asks_the_hook_once_and_a_pinned_chat_isnt_asked() {
+async fn a_threads_first_run_asks_the_hook_once_and_a_pinned_thread_isnt_asked() {
     let d = device();
     let env = PinRunEnvironment(d.accounts.clone());
     let asked = Arc::new(AtomicUsize::new(0));
     let (counter, saved) = (asked.clone(), d.saved.clone());
-    d.accounts.set_pin_hook(Arc::new(move |harness, chat| {
+    d.accounts.set_pin_hook(Arc::new(move |harness, thread| {
         counter.fetch_add(1, Ordering::SeqCst);
-        let answer = (harness == HarnessId::ClaudeCode && chat == "c1").then(|| saved.clone());
+        let answer = (harness == HarnessId::ClaudeCode && thread == "c1").then(|| saved.clone());
         Box::pin(async move { answer })
     }));
     d.accounts.set_pin(HarnessId::ClaudeCode, "c1", Some(&d.saved));
     assert_eq!(prepared(&env, "c1").await.unwrap().env[TOKEN_ENV], "at-b");
-    assert_eq!(asked.load(Ordering::SeqCst), 0, "a pinned chat isn't asked");
+    assert_eq!(asked.load(Ordering::SeqCst), 0, "a pinned thread isn't asked");
     assert!(prepared(&env, "c2").await.unwrap().env.is_empty());
     assert_eq!(asked.load(Ordering::SeqCst), 1);
     let mut other = request();
@@ -267,18 +267,18 @@ async fn a_chats_first_run_asks_the_hook_once_and_a_pinned_chat_isnt_asked() {
 }
 
 #[tokio::test]
-async fn the_hooks_account_runs_the_chat_when_nothing_pinned_it_yet() {
+async fn the_hooks_account_runs_the_thread_when_nothing_pinned_it_yet() {
     let d = device();
     let env = PinRunEnvironment(d.accounts.clone());
     let saved = d.saved.clone();
     let accounts = d.accounts.clone();
-    d.accounts.set_pin_hook(Arc::new(move |harness, chat| {
-        accounts.set_pin(harness, &chat, Some(&saved));
+    d.accounts.set_pin_hook(Arc::new(move |harness, thread| {
+        accounts.set_pin(harness, &thread, Some(&saved));
         let saved = saved.clone();
         Box::pin(async move { Some(saved) })
     }));
     assert_eq!(prepared(&env, "c1").await.unwrap().env[TOKEN_ENV], "at-b");
-    assert_eq!(d.accounts.pins()[0].chat, "c1");
+    assert_eq!(d.accounts.pins()[0].thread, "c1");
 }
 
 #[tokio::test]
@@ -289,12 +289,12 @@ async fn only_oauth_logins_of_a_harness_with_a_mechanism_can_be_pinned() {
     assert_eq!(d.accounts.pin_mechanism(&row("not-saved", AgentAuthKind::Oauth)), None);
     let mut codex = row(&d.saved, AgentAuthKind::Oauth);
     codex.harness = HarnessId::Codex;
-    assert_eq!(d.accounts.pin_mechanism(&codex), None, "no per-chat mechanism yet");
+    assert_eq!(d.accounts.pin_mechanism(&codex), None, "no per-thread mechanism yet");
 }
 
 #[cfg(unix)]
 #[tokio::test]
-async fn a_pinned_muse_chat_runs_on_its_accounts_own_config_root() {
+async fn a_pinned_muse_thread_runs_on_its_accounts_own_config_root() {
     let tmp = tempfile::tempdir().unwrap();
     let config = config(tmp.path());
     std::fs::create_dir_all(config.muse_config_root.join("muse")).unwrap();

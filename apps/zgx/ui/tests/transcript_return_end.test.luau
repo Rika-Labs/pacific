@@ -43,7 +43,7 @@ local function settle(app: any)
 end
 
 local function open(): any
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(960, 700)
 	app:frames(20)
 	app:command("go_s7")
@@ -88,7 +88,7 @@ for _, case in {
 	{ name = "it opens with its newest rows first", meanwhile = { "tail_first" }, last = "Reply 20, paragraph 10", history = true },
 	{ name = "a reply landed and it opens with its newest rows first", meanwhile = { "tail_first", "reply_away" }, last = "Late reply 21, paragraph 12", history = true },
 } do
-	test(`a chat scrolled to its bottom by hand comes back at its bottom: {case.name}`, function()
+	test(`a thread scrolled to its bottom by hand comes back at its bottom: {case.name}`, function()
 		local app = open()
 		to_bottom_by_hand(app)
 		at_end(app, "Reply 20, paragraph 10")
@@ -106,7 +106,7 @@ for _, case in {
 	end)
 end
 
-test("a chat of tall replies left mid-scroll comes back to the same message, a reply landing meanwhile", function()
+test("a thread of tall replies left mid-scroll comes back to the same message, a reply landing meanwhile", function()
 	local app = open()
 	app:scroll("#transcript", -3000)
 	app:frames(20)
@@ -122,7 +122,7 @@ end)
 
 for _, via in { "go_new", "go_home" } do
 	for _, meanwhile in { {}, { "reply_away" }, { "tail_first", "reply_away" } } do
-		test(`a chat scrolled to its bottom comes back at its bottom from {via} ({#meanwhile} things meanwhile)`, function()
+		test(`a thread scrolled to its bottom comes back at its bottom from {via} ({#meanwhile} things meanwhile)`, function()
 			local app = open()
 			to_bottom_by_hand(app)
 			at_end(app, "Reply 20, paragraph 10")
@@ -142,7 +142,7 @@ for _, via in { "go_new", "go_home" } do
 end
 
 for _, meanwhile in { { "slow_open" }, { "slow_open", "reply_away" }, { "slow_open", "tail_first", "reply_away" } } do
-	test(`a chat scrolled to its bottom comes back at its bottom as the host opens it ({table.concat(meanwhile, ", ")})`, function()
+	test(`a thread scrolled to its bottom comes back at its bottom as the host opens it ({table.concat(meanwhile, ", ")})`, function()
 		local app = open()
 		to_bottom_by_hand(app)
 		at_end(app, "Reply 20, paragraph 10")
@@ -163,7 +163,7 @@ for _, meanwhile in { { "slow_open" }, { "slow_open", "reply_away" }, { "slow_op
 	end)
 end
 
-test("a chat left mid-scroll comes back to the same message as the host opens it, a reply landing meanwhile", function()
+test("a thread left mid-scroll comes back to the same message as the host opens it, a reply landing meanwhile", function()
 	local app = open()
 	app:scroll("#transcript", -3000)
 	app:frames(20)
@@ -176,7 +176,7 @@ test("a chat left mid-scroll comes back to the same message as the host opens it
 	expect(place(app)).to_be(before)
 end)
 
-test("a chat flicked to its bottom by trackpad comes back at its bottom, a reply landing meanwhile", function()
+test("a thread flicked to its bottom by trackpad comes back at its bottom, a reply landing meanwhile", function()
 	local app = open()
 	for _ = 1, 10 do
 		app:wheel("#transcript", { dy = -90 })
@@ -195,7 +195,7 @@ test("a chat flicked to its bottom by trackpad comes back at its bottom, a reply
 	at_end(app, "Late reply 21, paragraph 12")
 end)
 
-test("a chat flicked to its bottom by trackpad comes back at its bottom, nothing meanwhile", function()
+test("a thread flicked to its bottom by trackpad comes back at its bottom, nothing meanwhile", function()
 	local app = open()
 	for _ = 1, 10 do
 		app:wheel("#transcript", { dy = -90 })

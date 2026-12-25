@@ -47,7 +47,7 @@ export const applyDrop = (
     const admitted = admissionOf(socket);
     if (admitted?.device !== drop.device || admitted.epoch >= drop.epoch) continue;
     try {
-      socket.close(REACH_REVOKED, "this Cloud chat no longer reaches here");
+      socket.close(REACH_REVOKED, "this Cloud thread no longer reaches here");
     } catch {
     }
     closed += 1;

@@ -25,12 +25,12 @@ pacific.on("run.preparing", function(e)
 	if account == nil then
 		return nil
 	end
-	pacific.emit("pinned", { chat = e.chat, to = email or account })
+	pacific.emit("pinned", { thread = e.thread, to = email or account })
 	return { account = account }
 end, { provider = PROVIDER })
 
 pacific.on("account.unpinned", function(e)
 	if e.reason == "removed" then
-		pacific.emit("lost", { account = e.account, chat = e.chat })
+		pacific.emit("lost", { account = e.account, thread = e.thread })
 	end
 end, { provider = PROVIDER })

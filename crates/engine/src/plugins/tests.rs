@@ -705,7 +705,7 @@ async fn plugins_tools_through_the_broker_over_rpc() {
         let call = serving.recv().await.unwrap();
         assert_eq!(call["plugin"], "word-count");
         assert_eq!(call["tool"], "count_words");
-        assert_eq!(call["chatId"], "chat-9");
+        assert_eq!(call["chatId"], "thread-9");
         assert_eq!(call["args"]["text"], "one two");
         app.call(
             methods::PLUGIN_TOOL_RESULT,
@@ -725,7 +725,7 @@ async fn plugins_tools_through_the_broker_over_rpc() {
     let reply = client
         .call(
             methods::CALL_PLUGIN_TOOL,
-            serde_json::json!({ "plugin": "word-count", "tool": "count_words", "args": { "text": "one two" }, "chatId": "chat-9" }),
+            serde_json::json!({ "plugin": "word-count", "tool": "count_words", "args": { "text": "one two" }, "chatId": "thread-9" }),
         )
         .await
         .unwrap();

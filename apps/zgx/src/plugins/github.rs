@@ -389,7 +389,7 @@ mod tests {
     }
 
     #[test]
-    fn a_chat_that_isn_t_here_or_whose_device_is_offline_is_set_aside() {
+    fn a_thread_that_isn_t_here_or_whose_device_is_offline_is_set_aside() {
         assert_eq!(away("bad params: cwd is not a known checkout on this device"), Some(Away::NotHere));
         assert_eq!(away("transport: peer cloud-3f2a: device is offline (no recent presence)"), Some(Away::Offline));
         for transient in ["closed", "no engine", "transport: peer mac: connect timed out", "transport: peer mac: unreachable (backing off after 3 failed dials; retrying in ~8s)"] {
@@ -420,7 +420,7 @@ mod tests {
     }
 
     #[test]
-    fn a_chat_that_isn_t_here_is_asked_about_once_until_it_changes() {
+    fn a_thread_that_isn_t_here_is_asked_about_once_until_it_changes() {
         use std::time::{Duration, Instant};
         let t0 = Instant::now();
         let mut w: Watches<u32> = Watches::default();
@@ -445,7 +445,7 @@ mod tests {
     }
 
     #[test]
-    fn a_chat_on_an_offline_device_is_asked_about_again_once_it_s_back() {
+    fn a_thread_on_an_offline_device_is_asked_about_again_once_it_s_back() {
         use std::time::Instant;
         let t0 = Instant::now();
         let mut w: Watches<u32> = Watches::default();
@@ -483,10 +483,10 @@ mod tests {
     }
 
     #[test]
-    fn watch_starts_over_twenty_minutes_with_ten_chats() {
+    fn watch_starts_over_twenty_minutes_with_ten_threads() {
         use std::time::{Duration, Instant};
         let t0 = Instant::now();
-        let chats = [
+        let threads = [
             ("a", "/w/a", "mac"), ("b", "/w/b", "mac"), ("c", "/w/c", "mac"), ("d", "/w/d", "mac"), ("e", "/w/e", "mac"),
             ("f", "/gone/f", "mac"), ("g", "/gone/g", "mac"), ("h", "/other/h", "mac"),
             ("i", "/w/i", "box"), ("j", "/w/j", "box"),
@@ -498,7 +498,7 @@ mod tests {
         };
         let shown_at = |tick: u64| -> Vec<(String, Json)> {
             let n = if tick % 2 == 0 { 10 } else { 7 };
-            shown(&chats[..n])
+            shown(&threads[..n])
         };
         let end = Duration::from_secs(20 * 60);
 
@@ -543,7 +543,7 @@ mod tests {
         let mut shown_before: Vec<&str> = Vec::new();
         while at < end {
             let n = if tick % 2 == 0 { 10 } else { 7 };
-            let now_shown: Vec<&str> = chats[..n].iter().map(|c| c.0).collect();
+            let now_shown: Vec<&str> = threads[..n].iter().map(|c| c.0).collect();
             waits.retain(|id, _| now_shown.contains(id));
             for id in &now_shown {
                 if fails(id).is_none() {
@@ -564,8 +564,8 @@ mod tests {
             at += Duration::from_secs(5);
             tick += 1;
         }
-        println!("failed pull request watches started in 20 min, 10 chats (5 failing): before {old_failed} ({:.1}/min), after {failed_starts} ({:.2}/min)", old_failed as f64 / 20.0, failed_starts as f64 / 20.0);
-        assert_eq!(failed_starts, 5, "each failing chat asked about once");
+        println!("failed pull request watches started in 20 min, 10 threads (5 failing): before {old_failed} ({:.1}/min), after {failed_starts} ({:.2}/min)", old_failed as f64 / 20.0, failed_starts as f64 / 20.0);
+        assert_eq!(failed_starts, 5, "each failing thread asked about once");
         assert!(old_failed > 100);
     }
 

@@ -7,7 +7,7 @@ use pacific_engine::{EngineCore, EngineProfile, HarnessRegistry};
 use pacific_harness::CodexHarness;
 use pacific_proto::{HarnessId, RunRequest, SandboxLevel, SessionStatus};
 
-const CHAT: &str = "codex-subagents";
+const THREAD: &str = "codex-subagents";
 
 fn assemble(dir: &Path) -> (EngineCore, EngineProfile) {
     let fixture =
@@ -73,7 +73,7 @@ async fn check_persistence(
     };
     core.sessions
         .dispatch(
-            CHAT,
+            THREAD,
             HarnessId::Codex,
             request.clone(),
             Some("user-prompt".into()),
@@ -84,9 +84,9 @@ async fn check_persistence(
         loop {
             if core
                 .sessions
-                .session_status(CHAT)
+                .session_status(THREAD)
                 .is_some_and(|s| s.status == SessionStatus::Idle)
-                && entries(&core, CHAT).iter().any(|e| {
+                && entries(&core, THREAD).iter().any(|e| {
                     e.role == MessageRole::Assistant && e.status == Some(MessageStatus::Complete)
                 })
             {
@@ -97,7 +97,7 @@ async fn check_persistence(
     })
     .await
     .expect("parent completes");
-    let parent = entries(&core, CHAT);
+    let parent = entries(&core, THREAD);
     let chips: Vec<_> = parent
         .iter()
         .flat_map(|e| &e.parts)
@@ -114,8 +114,8 @@ async fn check_persistence(
             _ => None,
         })
         .collect();
-    let alpha_doc = format!("{CHAT}--sub--spawn-alpha");
-    let beta_doc = format!("{CHAT}--sub--spawn-beta");
+    let alpha_doc = format!("{THREAD}--sub--spawn-alpha");
+    let beta_doc = format!("{THREAD}--sub--spawn-beta");
     assert_eq!(
         chips,
         [
@@ -177,7 +177,7 @@ async fn check_persistence(
     reopened
         .sessions
         .dispatch(
-            CHAT,
+            THREAD,
             HarnessId::Codex,
             request,
             Some("user-followup".into()),
@@ -190,7 +190,7 @@ async fn check_persistence(
                 .ends_with("resumed alpha\n\n")
                 && reopened
                     .sessions
-                    .session_status(CHAT)
+                    .session_status(THREAD)
                     .is_some_and(|s| s.status == SessionStatus::Idle)
             {
                 break;
@@ -204,7 +204,7 @@ async fn check_persistence(
         text(&entries(&reopened, &alpha_doc), MessageRole::Assistant),
         format!("{alpha_text}resumed alpha\n\n")
     );
-    let parent = entries(&reopened, CHAT);
+    let parent = entries(&reopened, THREAD);
     assert_eq!(
         parent
             .iter()

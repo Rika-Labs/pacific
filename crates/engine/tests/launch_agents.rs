@@ -173,16 +173,16 @@ async fn wait_for(mut predicate: impl FnMut() -> bool, what: &str) {
 const SEEDED: [&str; 5] = ["seed-0", "seed-1", "seed-2", "seed-3", "seed-4"];
 
 async fn seed(core: &EngineCore, ledger: &Ledger) {
-    for chat in SEEDED {
+    for thread in SEEDED {
         core.sessions
-            .dispatch(chat, HarnessId::Mock, request("seed prompt"), None)
+            .dispatch(thread, HarnessId::Mock, request("seed prompt"), None)
             .await
             .unwrap();
     }
     wait_for(
         || {
-            SEEDED.iter().all(|chat| {
-                core.sessions.session_status(chat).map(|s| s.status) == Some(SessionStatus::Idle)
+            SEEDED.iter().all(|thread| {
+                core.sessions.session_status(thread).map(|s| s.status) == Some(SessionStatus::Idle)
             }) && ledger.spawns.load(Ordering::SeqCst) == SEEDED.len()
         },
         "the seeded turns to park",
@@ -191,7 +191,7 @@ async fn seed(core: &EngineCore, ledger: &Ledger) {
     assert!(
         SEEDED
             .iter()
-            .all(|chat| core.sessions.live_run_steerable(chat))
+            .all(|thread| core.sessions.live_run_steerable(thread))
     );
 }
 
@@ -219,7 +219,7 @@ async fn next_message_resumes(core: &EngineCore, ledger: &Ledger) {
             "next message".to_owned(),
             Some("provider-session".to_owned())
         ),
-        "it resumes the chat's own session"
+        "it resumes the thread's own session"
     );
 }
 
@@ -241,7 +241,7 @@ async fn parked_agents_are_not_restarted_after_a_shutdown() {
     assert!(
         SEEDED
             .iter()
-            .all(|chat| !core.sessions.live_run_steerable(chat))
+            .all(|thread| !core.sessions.live_run_steerable(thread))
     );
     next_message_resumes(&core, &ledger).await;
     core.sessions.shutdown().await;
@@ -311,7 +311,7 @@ async fn a_turn_cut_off_mid_way_is_picked_back_up_and_only_it() {
     assert!(
         SEEDED
             .iter()
-            .all(|chat| !core.sessions.live_run_steerable(chat))
+            .all(|thread| !core.sessions.live_run_steerable(thread))
     );
     core.sessions.shutdown().await;
 }

@@ -384,20 +384,20 @@ fn sweep_orphans(inner: &Arc<SpacesSyncInner>) {
     }
     let spaces = inner.workspace.watch_spaces().borrow().clone();
     let live: std::collections::HashSet<&str> = spaces.iter().map(|s| s.id.as_str()).collect();
-    let chats = inner.workspace.watch_chats().borrow().clone();
-    for chat in chats {
-        if chat.device_id != inner.device_id {
+    let threads = inner.workspace.watch_threads().borrow().clone();
+    for thread in threads {
+        if thread.device_id != inner.device_id {
             continue;
         }
-        let Some(space_id) = chat.space_id.as_deref() else {
+        let Some(space_id) = thread.space_id.as_deref() else {
             continue;
         };
         if live.contains(space_id) {
             continue;
         }
-        tracing::info!(chat = %chat.id, space = %space_id, "deleting orphaned chat (space gone)");
-        if let Err(err) = inner.workspace.delete_chat(&chat.id) {
-            tracing::warn!(chat = %chat.id, error = %err, "spaces: orphan delete failed");
+        tracing::info!(thread = %thread.id, space = %space_id, "deleting orphaned thread (space gone)");
+        if let Err(err) = inner.workspace.delete_thread(&thread.id) {
+            tracing::warn!(thread = %thread.id, error = %err, "spaces: orphan delete failed");
         }
     }
 }

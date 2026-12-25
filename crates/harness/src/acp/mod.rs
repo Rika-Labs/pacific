@@ -5486,7 +5486,7 @@ async fn authenticate_for_run(
         Err(kind) => {
             return Err(HarnessError::Protocol(format!(
                 "{agent_name} isn't signed in, and its sign-in ({kind}) can't run inside a \
-                 chat. Sign in from a terminal, then send the message again."
+                 thread. Sign in from a terminal, then send the message again."
             )));
         }
     };

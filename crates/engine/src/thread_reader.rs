@@ -1153,8 +1153,8 @@ fn render_folded(
                     });
                 }
             }
-            MessagePart::Fork { source_chat_id, source_title, .. } => {
-                media_pointers.push(format!("[fork: {source_title} ({source_chat_id})]"));
+            MessagePart::Fork { source_thread_id, source_title, .. } => {
+                media_pointers.push(format!("[fork: {source_title} ({source_thread_id})]"));
             }
             MessagePart::Switch { from, to, .. } => {
                 media_pointers.push(format!("[switch: {from} -> {to}]"));
@@ -2078,6 +2078,7 @@ mod tests {
             status: Some(MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         }
     }
 
@@ -2107,7 +2108,7 @@ mod tests {
             output_truncated: false,
             output_lines: None,
             review: None,
-            chats: Vec::new(),
+            threads: Vec::new(),
             privacy_suppressed: false,
             execution_key: None,
         }
@@ -2152,7 +2153,7 @@ mod tests {
                     output_truncated: true,
                     output_lines: Some(400),
                     review: None,
-                    chats: vec![],
+                    threads: vec![],
                     privacy_suppressed: false,
                     execution_key: None,
                 });
@@ -2170,6 +2171,7 @@ mod tests {
                 status: Some(MessageStatus::Complete),
                 continuation_of: None,
                 duration_ms: None,
+                reactions: Vec::new(),
             });
         }
 
@@ -2234,6 +2236,7 @@ mod tests {
                 status: Some(MessageStatus::Complete),
                 continuation_of: None,
                 duration_ms: None,
+                reactions: Vec::new(),
             },
             text_entry("m-3", MessageRole::User, "second user", base_ts + 3_000),
         ];
@@ -2372,6 +2375,7 @@ mod tests {
                 status: Some(MessageStatus::Complete),
                 continuation_of: None,
                 duration_ms: None,
+                reactions: Vec::new(),
             },
             text_entry(
                 "m-3",
@@ -2404,6 +2408,7 @@ mod tests {
                 status: Some(MessageStatus::Complete),
                 continuation_of: None,
                 duration_ms: None,
+                reactions: Vec::new(),
             },
         ];
 
@@ -2559,6 +2564,7 @@ mod tests {
                 status: Some(MessageStatus::Complete),
                 continuation_of: None,
                 duration_ms: None,
+                reactions: Vec::new(),
             },
         ];
 
@@ -2714,6 +2720,7 @@ mod tests {
                 status: Some(MessageStatus::Complete),
                 continuation_of: None,
                 duration_ms: None,
+                reactions: Vec::new(),
             },
             SessionMessageEntry {
                 id: "m-2".into(),
@@ -2749,6 +2756,7 @@ mod tests {
                 status: Some(MessageStatus::Complete),
                 continuation_of: None,
                 duration_ms: None,
+                reactions: Vec::new(),
             },
         ];
 

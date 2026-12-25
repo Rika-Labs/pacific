@@ -56,7 +56,7 @@ impl McpServers {
                 id: new_id(),
                 change: params.change,
                 reason,
-                chat_id: params.chat_id.filter(|c| !c.trim().is_empty()),
+                thread_id: params.thread_id.filter(|c| !c.trim().is_empty()),
                 title,
                 status: McpRequestStatus::Pending,
                 server_id: None,
@@ -340,7 +340,7 @@ mod tests {
         RequestMcpChangeParams {
             change,
             reason: Some("  to look up the docs  ".into()),
-            chat_id: Some("chat-1".into()),
+            thread_id: Some("thread-1".into()),
         }
     }
 
@@ -398,7 +398,7 @@ mod tests {
         assert!(mgr.request_change(ask(add_preset("linear", None))).await.is_err(), "a peer isn't a window");
         let ours = window(&mgr);
         mgr.request_change(ask(add_preset("linear", None))).await.unwrap();
-        for caller in [peer, pacific_rpc::Caller::Agent { chat: None }] {
+        for caller in [peer, pacific_rpc::Caller::Agent { thread: None }] {
             let seen = crate::mcp_servers::shown_to(&caller, mgr.snapshot());
             let text = serde_json::to_string(&seen).unwrap();
             assert!(!text.contains("-key"), "{caller:?}: {text}");

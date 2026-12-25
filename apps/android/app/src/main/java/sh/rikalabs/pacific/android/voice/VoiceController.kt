@@ -74,7 +74,7 @@ data class VoiceSnapshot(
     val active: Boolean get() = state?.phase == VoiceCallPhase.ACTIVE
     val orb: VoiceOrb get() = state?.orb ?: if (live) VoiceOrb.CONNECTING else VoiceOrb.IDLE
     val awaitingInput: Boolean get() = state?.work == VoiceCallWork.AWAITING_INPUT
-    val chatId: String? get() = state?.chatId
+    val threadId: String? get() = state?.threadId
 
     fun elapsedText(now: Long = SystemClock.elapsedRealtime()): String? {
         val since = activeSince ?: return null
@@ -419,7 +419,7 @@ class VoiceController(
     fun preview(): Boolean {
         if (!debuggable || live) return false
         val script = listOf(
-            PreviewTurn(VoiceOrb.LISTENING, VoiceCallWork.IDLE, "Open a chat on the Mac and ask Claude to fix the failing sync test", VoiceSpeaker.USER),
+            PreviewTurn(VoiceOrb.LISTENING, VoiceCallWork.IDLE, "Open a thread on the Mac and ask Claude to fix the failing sync test", VoiceSpeaker.USER),
             PreviewTurn(VoiceOrb.SPEAKING, VoiceCallWork.IDLE, "On it. I'm starting a Claude session in the comet project to look at the sync test.", null),
             PreviewTurn(VoiceOrb.WORKING, VoiceCallWork.WORKING, "On it. I'm starting a Claude session in the comet project to look at the sync test.", VoiceSpeaker.ASSISTANT),
             PreviewTurn(VoiceOrb.AWAITING_INPUT, VoiceCallWork.AWAITING_INPUT, "Claude wants to know whether to update the fixture or the parser.", VoiceSpeaker.ASSISTANT),
@@ -449,7 +449,7 @@ class VoiceController(
                 val state = VoiceCallState(
                     phase = VoiceCallPhase.ACTIVE,
                     orb = if (muted && t.orb == VoiceOrb.LISTENING) VoiceOrb.MUTED else t.orb,
-                    chatId = "voice-orchestrator-preview",
+                    threadId = "voice-orchestrator-preview",
                     work = t.work,
                     muted = muted,
                     speaking = t.orb == VoiceOrb.SPEAKING,

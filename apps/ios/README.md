@@ -1,7 +1,7 @@
 # Pacific for iOS
 
 A UIKit viewport onto the pacific mesh, built on the Rust mobile core. The phone
-is a **peer device**: it mirrors the workspace registry, joins per-chat session
+is a **peer device**: it mirrors the workspace registry, joins per-thread session
 rooms, and drives remote engines through the durable command ledger. No agent
 runs on the phone.
 
@@ -43,7 +43,7 @@ Pacific/
                canvas
   Companions/  What works alongside a session: the companions panel (sheet on
                iPhone, inspector column beside the session on iPad / unfolded
-               iPhone Duo), subagent transcripts, side chats, terminals (grid
+               iPhone Duo), subagent transcripts, side threads, terminals (grid
                painter + key bar over the core's emulator)
   Composer/    ComposerBar (glass capsule ⇄ card with inline context chips;
                send/queue/steer/stop), question and queue panels, attachments
@@ -61,25 +61,25 @@ PacificShared/   Compiled into the app and the extension: the activity's
 
 ### Companions
 
-A session's subagents, side chats and terminals (`Companions/`):
+A session's subagents, side threads and terminals (`Companions/`):
 
 - **Subagents** come off the transcript (`SessionHandle.subagents()`): a
   spawn's card opens its own transcript, read-only — the host's live doc
   while it runs, its uploaded copy once done (`TranscriptView.attachSubagent`).
-- **Side chats** are child chats: a fresh one shares its parent's host,
-  folder and agent (`CoreClient.createSideChat`; closed unused, it's
+- **Side threads** are child threads: a fresh one shares its parent's host,
+  folder and agent (`CoreClient.createSideThread`; closed unused, it's
   deleted), a fork copies the conversation through its latest reply
-  (`forkSideChat`, answered by the chat's host).
-- **Terminals** are PTYs on the chat's host. `crates/mobile/src/terminal`
+  (`forkSideThread`, answered by the thread's host).
+- **Terminals** are PTYs on the thread's host. `crates/mobile/src/terminal`
   runs the desktop's emulator and echo predictor (`crates/term`) over the
   client's resumable `TerminalLink`; Swift paints frames and sends keys.
-  Terminals persist per chat and reattach after a relaunch.
+  Terminals persist per thread and reattach after a relaunch.
 
 ### Transcript pipeline
 
 1. `pacific-client` applies session-doc updates incrementally (O(changed
    entries)) and publishes immutable snapshots.
-2. `TranscriptView.attach(client, chatId)` subscribes **in Rust**; the layout
+2. `TranscriptView.attach(client, threadId)` subscribes **in Rust**; the layout
    thread turns entries into rows (one per markdown block / user message / tool
    group), reparses streaming markdown incrementally, and measures every row
    with `pacific-text` at the viewport width.
@@ -95,7 +95,7 @@ A session's subagents, side chats and terminals (`Companions/`):
    draws canvases and charts as vector paint, renders scenes and shaders with
    wgpu, and reports its height back to the row. `VisualView` paints what
    arrives (rasterized on the worker thread) and forwards touches; the demo's
-   "Agent visuals" chat (`-demo -route chat:chat-visuals`) has one of each.
+   "Agent visuals" thread (`-demo -route thread:thread-visuals`) has one of each.
 
 ## Launch arguments
 
@@ -104,11 +104,11 @@ A session's subagents, side chats and terminals (`Companions/`):
 | `-demo` | Offline demo workspace (Rust `DemoHost`: registry, docs, streaming replies) |
 | `-fast` / `-longreply` | Demo stream speed / reply length |
 | `-big` / `-huge` | Demo transcripts with 120 / 600 turns |
-| `-route chat:<id>` / `new` / `more` / `search` | Open a screen at launch |
-| `-send-on-open <text>` | With `-route chat:<id>`: send this once the session is open, for rigs driving a real stack (DEBUG) |
+| `-route thread:<id>` / `new` / `more` / `search` | Open a screen at launch |
+| `-send-on-open <text>` | With `-route thread:<id>`: send this once the session is open, for rigs driving a real stack (DEBUG) |
 | `-network-offline` | Report no network path whatever the OS says: a simulator shares its Mac's network (DEBUG) |
 | `-no-relay-layer` | Behave as a build without the relay layer does: an old phone in an account of new devices (DEBUG) |
-| `-companions` / `-terminal [-terminal-demo]` / `-subagent <tool id>` / `-side-chat <id>` | With `-route chat:<id>`: open its companions panel, a terminal (typing a scripted demo), a subagent, or a side chat (DEBUG) |
+| `-companions` / `-terminal [-terminal-demo]` / `-subagent <tool id>` / `-side-thread <id>` | With `-route thread:<id>`: open its companions panel, a terminal (typing a scripted demo), a subagent, or a side thread (DEBUG) |
 | `-signedout` | Clear stored credentials |
 | `-dev <userId> <orgId> [-edge <url>]` | Dev bearer against an `AUTH_MODE=dev` edge (e.g. `wrangler dev`); not persisted |
 | `-harness <id>` | Default harness for new sessions (`mock` for live-stack tests) |
@@ -138,7 +138,7 @@ PACIFIC_DATA_DIR=/tmp/e2e PACIFIC_IPC_PORT=27811 PACIFIC_EDGE_URL=http://localho
 TEST_RUNNER_PACIFIC_LIVE_EDGE=http://localhost:27650 xcodebuild … -only-testing:PacificUITests/LiveStackTests test
 ```
 
-The test launches the app with `-harness mock`: a chat's configured harness
+The test launches the app with `-harness mock`: a thread's configured harness
 wins over the engine's `PACIFIC_HARNESS` default, so without it a real agent
 would run.
 

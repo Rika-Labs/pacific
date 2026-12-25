@@ -264,7 +264,7 @@ test("a page says the plugin's own intro under its title, or Pacific's line", fu
 	expect(app:tree(PAGE)).never.to_contain("Settings for the Snapper plugin.")
 end)
 
-local NEW_CHAT = "#appearance-new-chat"
+local NEW_THREAD = "#appearance-new-thread"
 local function box_of(app: any, scope: string, part: string): { x: number, y: number, w: number, h: number }?
 	for l in app:tree(scope):gmatch("[^\n]+") do
 		if l:find(part, 1, true) then
@@ -305,13 +305,13 @@ test("a plugin's wallpaper is used from its own page, said on Appearance, and ta
 	app:frames(10)
 	expect(app:state("shell_wallpaper_plugin")).to_be("parallax-scenes")
 	expect(app:has(`{PAGE} >> role:button "Effect"`)).to_be(true)
-	expect(line(app, "A new chat opens on what Parallax scenes draws")).never.to_be("")
+	expect(line(app, "A new thread opens on what Parallax scenes draws")).never.to_be("")
 	local name, switch = box_of(app, PAGE, 'text "Use as wallpaper"'), box_of(app, PAGE, 'switch "Use as wallpaper"')
 	expect((switch :: any).x > (name :: any).x + 300).to_be(true)
 	appearance_page(app)
 	expect(line(app, "From Parallax scenes.")).never.to_be("")
-	expect(app:count(`{NEW_CHAT} >> .settings-rule`)).to_be(0)
-	local words, select = box_of(app, NEW_CHAT, 'text "Wallpaper"'), box_of(app, NEW_CHAT, 'button "Wallpaper"')
+	expect(app:count(`{NEW_THREAD} >> .settings-rule`)).to_be(0)
+	local words, select = box_of(app, NEW_THREAD, 'text "Wallpaper"'), box_of(app, NEW_THREAD, 'button "Wallpaper"')
 	expect((select :: any).x > (words :: any).x + 300).to_be(true)
 	expect(math.abs((select :: any).y - (words :: any).y) < 24).to_be(true)
 	expect(app:has("#new-chat-background")).to_be(true)

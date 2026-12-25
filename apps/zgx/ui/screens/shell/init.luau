@@ -19,7 +19,10 @@ local appearance = require("@app/screens/shell/appearance")
 local motion = require("@ds/motion")
 local CommandPalette = require("@ds/command_palette")
 
-local TITLE_H = 38
+local SIDEBAR_TOP = 5
+local function sidebar_head(): number
+	return ds.TitleBar.bar_height() - SIDEBAR_TOP
+end
 
 for _, module in {
 	"@app/screens/shell/sidebar",
@@ -29,7 +32,7 @@ for _, module in {
 	"@app/screens/shell/add_project",
 	"@app/screens/shell/settings",
 	"@app/screens/settings",
-	"@app/screens/chat",
+	"@app/screens/thread",
 	"@app/screens/panel",
 	"@app/screens/files",
 } do
@@ -40,7 +43,6 @@ local seen_told: string? = nil
 
 return function(): Node
 	route.make()
-	local files = view.files
 	local collapsed = ui.computed(function(): boolean
 		return view.collapsed:get() or not fit.current:get().sidebar
 	end)
@@ -68,12 +70,12 @@ return function(): Node
 		if search ~= nil and search.focus ~= nil and (search.focus :: any)() == true then
 			return true
 		end
-		local find: any = boundary.load("@app/screens/chat/find")
+		local find: any = boundary.load("@app/screens/thread/find")
 		return find ~= nil and find.open ~= nil and (find.open :: any)() == true
 	end
-	runs["shell.new_chat"] = function()
-		route.new_chat()
-		local shared: any = boundary.load("@app/screens/chat/shared")
+	runs["shell.new_thread"] = function()
+		route.new_thread()
+		local shared: any = boundary.load("@app/screens/thread/shared")
 		if shared and shared.focus then
 			shared.focus:add(1)
 		end
@@ -91,7 +93,7 @@ return function(): Node
 		end
 		local name = route.current:peek().name
 		if name == "session" or name == "home" then
-			local shared: any = boundary.load("@app/screens/chat/shared")
+			local shared: any = boundary.load("@app/screens/thread/shared")
 			if shared and shared.focus then
 				shared.focus:add(1)
 			end
@@ -114,9 +116,8 @@ return function(): Node
 		fit.toggle_sidebar()
 	end
 	runs["shell.toggle_files"] = function()
-		local name = route.chat:peek().name
-		if name == "session" or name == "plugin" or name == "home" then
-			fit.toggle_panel()
+		if route.current:peek().name ~= "settings" and view.can_split() then
+			fit.toggle_split()
 		end
 	end
 	runs["shell.close"] = function()
@@ -198,9 +199,9 @@ return function(): Node
 		if panel and panel.model_in_lane and (panel.model_in_lane :: any)() == true then
 			return
 		end
-		local chat: any = boundary.load("@app/screens/chat")
-		if chat and chat.open_model_picker then
-			(chat.open_model_picker :: any)()
+		local thread: any = boundary.load("@app/screens/thread")
+		if thread and thread.open_model_picker then
+			(thread.open_model_picker :: any)()
 		end
 	end
 	runs["shell.archive"] = function()
@@ -208,7 +209,7 @@ return function(): Node
 		if not id then
 			return
 		end
-		for _, c in sessions.now:peek().chats do
+		for _, c in sessions.now:peek().threads do
 			if c.id == id and c.status ~= "working" then
 				local sidebar: any = boundary.load("@app/screens/shell/sidebar")
 				if sidebar then
@@ -281,7 +282,7 @@ return function(): Node
 		if not s then
 			return nil
 		end
-		for _, c in sessions.now:get().chats do
+		for _, c in sessions.now:get().threads do
 			if c.id == s.id and (c.status == "done" or c.status == "failed") then
 				return c.id
 			end
@@ -350,7 +351,7 @@ return function(): Node
 						return false
 					end,
 					boundary.screen(boundary.named("shell.boundary.screen.settings"), "@app/screens/shell/settings", function(settings): Node
-						return settings.View({ inset = true, collapsed = collapsed :: any })
+						return settings.View({ inset = true, collapsed = collapsed :: any, top = sidebar_head() })
 					end),
 				}
 			)
@@ -387,22 +388,18 @@ return function(): Node
 				sidebar.key_pressed(string.match(e.key, "^[1-9]$") ~= nil and not (e.shift or e.alt or (e.ctrl and e.meta)))
 			end
 			if e.key == "Escape" and not (e.shift or e.cmd or e.alt or e.ctrl) then
-				local store: any = boundary.load("@app/screens/chat/store")
+				local store: any = boundary.load("@app/screens/thread/store")
 				return store ~= nil and store.escape ~= nil and (store.escape :: any)() == true
 			end
 			if e.key == "i" and not (e.editing or e.shift or e.cmd or e.alt or e.ctrl or e.meta or e["repeat"]) then
 				local name = route.current:peek().name
 				if name == "session" or name == "home" then
-					local shared: any = boundary.load("@app/screens/chat/shared")
+					local shared: any = boundary.load("@app/screens/thread/shared")
 					if shared and shared.focus then
 						shared.focus:add(1)
 						return true
 					end
 				end
-			end
-			local panel: any = boundary.load("@app/screens/panel")
-			if panel and panel.home_key and (panel.home_key :: any)(e) == true then
-				return true
 			end
 			return false
 		end,
@@ -414,7 +411,7 @@ return function(): Node
 		end,
 		bg = ui.tween(frosted, { from = "$pacific.window", to = "$background", duration = 320, ease = "outQuad" }),
 		ui.column {
-			id = "shell-chats",
+			id = "shell-threads",
 			w_full = true,
 			h_full = true,
 			relative = true,
@@ -427,11 +424,11 @@ return function(): Node
 					shrink = 0,
 					hidden = in_settings,
 					boundary.screen(boundary.named("shell.boundary.screen.sidebar"), "@app/screens/shell/sidebar", function(Sidebar): Node
-						return Sidebar { collapsed = collapsed :: any, limit = sidebar_limit, direct = sidebar_direct, top = ds.TitleBar.bar_height }
+						return Sidebar { collapsed = collapsed :: any, limit = sidebar_limit, direct = sidebar_direct, top = SIDEBAR_TOP, head = sidebar_head }
 					end),
 				},
 				boundary.screen(boundary.named("shell.boundary.screen.page"), "@app/screens/shell/page", function(Page): Node
-					return Page { files = files, width = window_w, away = in_settings, settings = settings_view }
+					return Page { width = window_w, away = in_settings, settings = settings_view }
 				end, { pass = true }),
 			},
 			if view.rail
@@ -449,11 +446,9 @@ return function(): Node
 			boundary.screen(boundary.named("shell.boundary.screen.title_bar"), "@app/screens/shell/title_bar", function(TitleBar): Node
 				return TitleBar {
 					collapsed = collapsed :: any,
-					files = files,
 					art = function(): boolean
 						return false
 					end,
-					panel_on_home = true,
 				}
 			end, { pass = true }),
 		},
@@ -476,9 +471,9 @@ return function(): Node
 				if id == "" or not at then
 					return ui.div {}
 				end
-				local function chat(): any
+				local function thread(): any
 					local now = sessions.now:get()
-					for _, list in { now.chats, now.archived or {} } do
+					for _, list in { now.threads, now.archived or {} } do
 						for _, c in list do
 							if c.id == id then
 								return c
@@ -488,7 +483,7 @@ return function(): Node
 					return nil
 				end
 				local function device(): (string?, boolean)
-					local c = chat()
+					local c = thread()
 					for _, d in sessions.devices:get() do
 						if c and d.id == c.device then
 							return d.name, d.here or d.id == sessions.here:get()
@@ -516,11 +511,11 @@ return function(): Node
 						ds.SessionCard {
 							session = id,
 							title = function(): string
-								local c = chat()
+								local c = thread()
 								return if c then c.title else ""
 							end,
 							time = function(): number?
-								local c = chat()
+								local c = thread()
 								return if c then c.updated else nil
 							end,
 							device = function(): string?
@@ -531,7 +526,7 @@ return function(): Node
 								return here
 							end,
 							waiting = function(): string?
-								local c = chat()
+								local c = thread()
 								if not c or c.status ~= "waiting" then
 									return nil
 								end
@@ -542,7 +537,7 @@ return function(): Node
 								return activity.waiting_on(c, names)
 							end,
 							project = function(): string?
-								local c = chat()
+								local c = thread()
 								if not c or not c.project then
 									return nil
 								end
@@ -554,7 +549,7 @@ return function(): Node
 								return nil
 							end,
 							branch = function(): string?
-								local c = chat()
+								local c = thread()
 								return if c then c.branch else nil
 							end,
 						},

@@ -2,8 +2,8 @@ local function wait(app: any, ms: number)
 	app:wait("#never-shown", { timeout_ms = ms })
 end
 
-local function long_chat(): any
-	local app = mount("chat_fixture.luau")
+local function long_thread(): any
+	local app = mount("thread_fixture.luau")
 	app:resize(960, 700)
 	app:command("go_s6")
 	app:frames(20)
@@ -13,7 +13,7 @@ local function long_chat(): any
 end
 
 test("lazy markdown: a long reply landing whole shows its end at once", function()
-	local app = long_chat()
+	local app = long_thread()
 	app:command("long_reply")
 	app:frames(3)
 	expect(app:has('~"fn part_100"')).to_be(true)
@@ -24,7 +24,7 @@ test("lazy markdown: a long reply landing whole shows its end at once", function
 end)
 
 test("lazy markdown: its earlier blocks are drawn once parsed, read up into soon after", function()
-	local app = long_chat()
+	local app = long_thread()
 	app:command("long_reply")
 	app:frames(3)
 	for _ = 1, 6 do
@@ -49,7 +49,7 @@ local function node_of(app: any, text: string): string?
 end
 
 test("lazy markdown: a long reply that goes on keeps the runs it has, each the same node", function()
-	local app = long_chat()
+	local app = long_thread()
 	app:command("long_reply")
 	app:frames(3)
 	wait(app, 120)
@@ -67,8 +67,8 @@ test("lazy markdown: a long reply that goes on keeps the runs it has, each the s
 	expect(node_of(app, "Part 100 explains")).to_be(before)
 end)
 
-test("a long chat of long messages scrolls end to start and back within the script's budget", function()
-	local app = long_chat()
+test("a long thread of long messages scrolls end to start and back within the script's budget", function()
+	local app = long_thread()
 	app:command("many_long_messages")
 	app:frames(5)
 	expect(app:error()).to_be_nil()

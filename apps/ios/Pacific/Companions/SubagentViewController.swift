@@ -3,7 +3,7 @@ import UIKit
 final class SubagentViewController: UIViewController {
     private let app: AppModel
     let parentId: String
-    let rootChatId: String
+    let rootThreadId: String
     let docId: String
     private let titleText: String
     private var running: Bool
@@ -21,7 +21,7 @@ final class SubagentViewController: UIViewController {
         self.docId = docId
         self.titleText = title
         self.running = running
-        self.rootChatId = docId.components(separatedBy: "--sub--").first.flatMap { $0.isEmpty ? nil : $0 } ?? parentId
+        self.rootThreadId = docId.components(separatedBy: "--sub--").first.flatMap { $0.isEmpty ? nil : $0 } ?? parentId
         super.init(nibName: nil, bundle: nil)
         hidesBottomBarWhenPushed = true
     }
@@ -75,14 +75,14 @@ final class SubagentViewController: UIViewController {
         ])
 
         if let client = app.client {
-            if !engine.attachSubagent(client: client, chatId: parentId, docId: docId, frozen: !running) {
+            if !engine.attachSubagent(client: client, threadId: parentId, docId: docId, frozen: !running) {
                 showUnavailable()
             }
-            if let host = app.row(rootChatId)?.deviceId {
+            if let host = app.row(rootThreadId)?.deviceId {
                 engine.setVisualSource(client: client, deviceId: host, pixelScale: Float(max(2, traitCollection.displayScale)))
             }
         }
-        sessionToken = app.observeSession(rootChatId) { [weak self] in self?.syncStatus() }
+        sessionToken = app.observeSession(rootThreadId) { [weak self] in self?.syncStatus() }
         syncStatus()
         DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
             guard let self, !self.seenRows else { return }
@@ -128,7 +128,7 @@ final class SubagentViewController: UIViewController {
     }
 
     private func syncStatus() {
-        let spawn = app.sessionSubagents(rootChatId).first { $0.docId == docId }
+        let spawn = app.sessionSubagents(rootThreadId).first { $0.docId == docId }
         if let spawn {
             running = spawn.state == .running
             let since = Date(timeIntervalSince1970: Double(spawn.startedAtMs) / 1000)

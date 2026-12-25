@@ -18,7 +18,7 @@ local asked = ui.state("engine_update_asked", false)
 
 local function busy(): boolean
 	local now = sessions.now:get()
-	for _, c in now.chats or {} do
+	for _, c in now.threads or {} do
 		if c.status == "working" or c.status == "input" then
 			return true
 		end

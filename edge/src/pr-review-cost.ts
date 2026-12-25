@@ -131,7 +131,7 @@ const nonNegInt = (v: unknown): number => {
 };
 
 /**
- * Parse token usage from an OpenAI / Codex Responses API object (or Chat Completions fallback).
+ * Parse token usage from an OpenAI / Codex Responses API object (or Thread Completions fallback).
  * Responses API shape:
  *   usage: {
  *     input_tokens: number,

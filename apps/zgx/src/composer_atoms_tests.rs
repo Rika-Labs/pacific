@@ -131,13 +131,13 @@ fn read_state(app: &TestApp, name: &str) -> Value {
 
 #[test]
 fn composer_inline_chips_backspace_keeps_attachment_and_removing_attachment_deletes_chips() {
-    let mut app = mount_fixture("chat_fixture.luau");
+    let mut app = mount_fixture("thread_fixture.luau");
     run_cmd(&app, "attach_odd");
     app.frames(15);
 
     let field = app.find(FIELD).expect("composer textarea");
     let cargo_len = |app: &TestApp| -> usize {
-        match read_state(app, "chat.composer.cargo") {
+        match read_state(app, "thread.composer.cargo") {
             Value::List(items) => items.len(),
             _ => 0,
         }
@@ -225,13 +225,13 @@ fn composer_inline_chips_backspace_keeps_attachment_and_removing_attachment_dele
 
 #[test]
 fn composer_inline_chips_drag_from_cargo_and_reorder_inside_composer() {
-    let mut app = mount_fixture("chat_fixture.luau");
+    let mut app = mount_fixture("thread_fixture.luau");
     run_cmd(&app, "attach_odd");
     app.frames(15);
 
     let field = app.find(FIELD).expect("composer textarea");
     let cargo_len = |app: &TestApp| -> usize {
-        match read_state(app, "chat.composer.cargo") {
+        match read_state(app, "thread.composer.cargo") {
             Value::List(items) => items.len(),
             _ => 0,
         }
@@ -319,7 +319,7 @@ fn composer_inline_chips_drag_from_cargo_and_reorder_inside_composer() {
 
 #[test]
 fn composer_inline_chip_icon_well_and_drag_preview_position() {
-    let mut app = mount_fixture("chat_fixture.luau");
+    let mut app = mount_fixture("thread_fixture.luau");
     run_cmd(&app, "attach_odd");
     app.frames(15);
 
@@ -441,7 +441,7 @@ fn composer_inline_chip_icon_well_and_drag_preview_position() {
 fn mention_launcher_luau_suite_passes() {
     let ui = ui_dir();
     let filters = [
-        "a file picked goes as its mention, a chat as Pacific's chat link",
+        "a file picked goes as its mention, a thread as Pacific's thread link",
         "what's attached, picked, goes as its mention by name",
         "round trip: an attachment picked in the draft goes as its mention",
     ];
@@ -549,7 +549,7 @@ fn typing_with_inline_chips_in_a_long_draft_costs_what_a_short_one_does() {
     }
 
     let bench = |lines: usize, mode: Mode| -> (u64, f64) {
-        let mut app = mount_fixture("chat_fixture.luau");
+        let mut app = mount_fixture("thread_fixture.luau");
         run_cmd(&app, "attach_odd");
         app.frames(15);
 
@@ -688,10 +688,10 @@ fn pacific_v2_composer_has_mention_tabs_and_inline_chips() {
         }
     }
 
-    let mut app = TestApp::new(|runtime| ScriptHost::new(runtime, live_dir.join("chat_fixture.luau")));
+    let mut app = TestApp::new(|runtime| ScriptHost::new(runtime, live_dir.join("thread_fixture.luau")));
     app.ui.scene.borrow_mut().resize(1200., 800.);
     app.frames(25);
-    assert!(app.error().is_none(), "pacific-v2 chat_fixture errored: {:?}", app.error());
+    assert!(app.error().is_none(), "pacific-v2 thread_fixture errored: {:?}", app.error());
 
     run_cmd(&app, "attach_odd");
     app.frames(15);
@@ -761,13 +761,13 @@ fn pacific_v2_composer_has_mention_tabs_and_inline_chips() {
 
 #[test]
 fn dragging_files_to_attach_inserts_inline_chips() {
-    let mut app = mount_fixture("chat_fixture.luau");
+    let mut app = mount_fixture("thread_fixture.luau");
     run_cmd(&app, "go_s6");
     app.frames(25);
 
     let field = app.find(FIELD).expect("composer textarea");
     let cargo_len = |app: &TestApp| -> usize {
-        match read_state(app, "chat.composer.cargo") {
+        match read_state(app, "thread.composer.cargo") {
             Value::List(items) => items.len(),
             _ => 0,
         }
@@ -863,12 +863,12 @@ fn dragging_files_to_attach_inserts_inline_chips() {
 }
 
 #[test]
-fn side_chat_attach_and_drop_insert_inline_chips() {
+fn side_thread_attach_and_drop_insert_inline_chips() {
     let ui = ui_dir();
     let filters = [
-        "the files pane's files dropped on a side chat attach, by their path on its computer",
+        "the files pane's files dropped on a side thread attach, by their path on its computer",
         "dropped on its composer, the same as on its transcript",
-        "a side chat's chips are its own: another's composer shows none",
+        "a side thread's chips are its own: another's composer shows none",
     ];
     for filter in filters {
         let report = zgx_script::test_runner::run(&ui, Some(filter), |outcome| {
@@ -876,27 +876,27 @@ fn side_chat_attach_and_drop_insert_inline_chips() {
                 eprintln!("{}: {failure}", outcome.name);
             }
         })
-        .expect("side_chat_attach test runs");
+        .expect("side_thread_attach test runs");
         assert!(!report.outcomes.is_empty(), "no test matched filter {filter:?}");
         assert_eq!(report.failed(), 0, "{report:?}");
     }
 
     let mut app = mount_fixture("lanes_fixture.luau");
-    app.click(r#"#session-lanes >> role:button "Open side chat Looking at the tests""#);
+    app.click(r#"#session-lanes >> role:button "Open side thread Looking at the tests""#);
     app.frames(30);
     let from = app.bounds("#carry-paths");
-    let to = app.bounds(".side-chat-tab");
+    let to = app.bounds(".side-thread-tab");
     drag(
         &mut app,
         (from.x + from.width * 0.5, from.y + from.height * 0.5),
         (to.x + to.width * 0.5, to.y + to.height * 0.3),
     );
-    let side_field = app.find(".side-chat-tab >> role:textbox").expect("side chat textbox");
+    let side_field = app.find(".side-thread-tab >> role:textbox").expect("side thread textbox");
     {
-        let editor = app.ui.editor_within(side_field).expect("side chat editor");
+        let editor = app.ui.editor_within(side_field).expect("side thread editor");
         let text = editor.editor.borrow().text().into_owned();
         let atoms = editor.atoms();
-        assert_eq!(atoms.len(), 1, "side-chat file drop must insert 1 inline chip, text={text:?}");
+        assert_eq!(atoms.len(), 1, "side-thread file drop must insert 1 inline chip, text={text:?}");
         assert_eq!(&text[atoms[0].range.clone()], "lib.rs");
     }
 }
@@ -910,7 +910,7 @@ fn dropping_huge_image_attaches_as_file_without_ui_image_src() {
     file.set_len(2 * 1024 * 1024 * 1024).unwrap();
     drop(file);
 
-    let mut app = mount_fixture("chat_fixture.luau");
+    let mut app = mount_fixture("thread_fixture.luau");
     run_cmd(&app, "go_s6");
     app.frames(25);
 
@@ -922,7 +922,7 @@ fn dropping_huge_image_attaches_as_file_without_ui_image_src() {
     });
     app.frames(15);
 
-    let cargo = read_state(&app, "chat.composer.cargo");
+    let cargo = read_state(&app, "thread.composer.cargo");
     let Value::List(items) = cargo else {
         panic!("expected cargo list, got {cargo:?}");
     };

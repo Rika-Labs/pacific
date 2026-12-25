@@ -92,7 +92,7 @@ import kotlin.math.min
 fun VoiceStageScreen(
     controller: VoiceController,
     onClose: () -> Unit,
-    onOpenChat: (chatId: String) -> Unit,
+    onOpenThread: (threadId: String) -> Unit,
     modifier: Modifier = Modifier,
     wallpaper: WallpaperStore? = null,
 ) {
@@ -172,13 +172,13 @@ fun VoiceStageScreen(
                     Spacer(Modifier.width(7.dp))
                     Text(s.hostName, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.outline, maxLines = 1)
                 }
-                val chatId = state?.chatId
-                if (chatId != null) {
+                val threadId = state?.threadId
+                if (threadId != null) {
                     Box(Modifier.align(Alignment.CenterEnd)) {
                         TonalCircleButton(
                             R.drawable.zi_chat_round_line,
                             if (s.awaitingInput) "Answer Codex in the transcript" else "Open the voice transcript",
-                            onClick = { onOpenChat(chatId) },
+                            onClick = { onOpenThread(threadId) },
                             container = MaterialTheme.colorScheme.surfaceContainerHighest,
                         )
                         if (s.awaitingInput) {

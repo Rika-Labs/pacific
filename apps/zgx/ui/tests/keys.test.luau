@@ -26,7 +26,7 @@ test("Pacific's defaults", function()
 		["shell.archive"] = "cmd+shift+a",
 		["shell.next_session"] = "ctrl+tab",
 		["shell.previous_session"] = "ctrl+shift+tab",
-		["shell.new_chat"] = "cmd+n",
+		["shell.new_thread"] = "cmd+n",
 		["shell.palette"] = "cmd+k",
 	}
 	for id, key in want do

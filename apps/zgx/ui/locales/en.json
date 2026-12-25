@@ -78,7 +78,7 @@
       "reveal": "Reveal in {platform, select, linux {File Manager} windows {Explorer} other {Finder}}",
       "new_file": "New File…",
       "new_folder": "New Folder…",
-      "add_to_chat": "Add to Chat",
+      "add_to_thread": "Add to Thread",
       "copy_path": "Copy Path",
       "copy_paths": "Copy Paths",
       "copy_relative_path": "Copy Relative Path",
@@ -109,12 +109,12 @@
       "actions": "Files actions"
     },
     "session_lanes": {
-      "open_side": "Open side chat {title}",
+      "open_side": "Open side thread {title}",
       "open_subagent": "Open subagent {title}",
       "show_more": "Show {n} more",
-      "side_chats": "Side chats",
-      "new_side": "New side chat",
-      "fork": "Fork chat",
+      "side_threads": "Side threads",
+      "new_side": "New side thread",
+      "fork": "Fork thread",
       "subagents": "Subagents",
       "collapse_finished": "Collapse {n} finished subagents",
       "expand_finished": "Expand {n} finished subagents",
@@ -463,9 +463,9 @@
       "projects": "Projects",
       "devices": "Devices",
       "sessions": "Sessions",
-      "new_chat_in": "New chat in {name}",
-      "new_chat_in_on": "New chat in {name} on {device}",
-      "new_chat": "New chat",
+      "new_thread_in": "New thread in {name}",
+      "new_thread_in_on": "New thread in {name} on {device}",
+      "new_thread": "New thread",
       "search": "Search",
       "pinned": "Pinned",
       "drop_to_pin": "Drop here to pin",
@@ -513,7 +513,10 @@
       "empty_projects": "{n, plural, one {# empty project} other {# empty projects}}",
       "activity": "Activity",
       "working": "Working",
-      "asleep": "Asleep"
+      "asleep": "Asleep",
+      "spaces": "Spaces",
+      "new_space": "New space",
+      "space_needs": "{n, plural, one {# thread needs you} other {# threads need you}}"
     },
     "git": {
       "pull_request": "Pull request",
@@ -623,9 +626,9 @@
       "reach": {
         "label": "Reaches",
         "devices": "All devices",
-        "devices_hint": "Works with your other devices: their chats, and commands on them.",
+        "devices_hint": "Works with your other devices: their threads, and commands on them.",
         "isolated": "Isolated",
-        "isolated_hint": "Only its own machine and the chats it starts."
+        "isolated_hint": "Only its own machine and the threads it starts."
       },
       "project": {
         "label": "Project",
@@ -777,13 +780,13 @@
       "delegated": {
         "stopped": "Stopped",
         "draft": "Draft",
-        "open_chat": "Open {title}",
+        "open_thread": "Open {title}",
         "delegating": "{n, plural, one {Delegating to a subagent} other {Delegating to # subagents}}",
         "delegated": "{n, plural, one {Delegated to a subagent} other {Delegated to # subagents}}",
-        "starting": "{n, plural, one {Starting a chat} other {Starting # chats}}",
-        "started": "{n, plural, one {Started a chat} other {Started # chats}}",
-        "messaging": "{n, plural, one {Messaging a chat} other {Messaging # chats}}",
-        "messaged": "{n, plural, one {Messaged a chat} other {Messaged # chats}}",
+        "starting": "{n, plural, one {Starting a thread} other {Starting # threads}}",
+        "started": "{n, plural, one {Started a thread} other {Started # threads}}",
+        "messaging": "{n, plural, one {Messaging a thread} other {Messaging # threads}}",
+        "messaged": "{n, plural, one {Messaged a thread} other {Messaged # threads}}",
         "running": "{n, plural, one {# running} other {# running}}",
         "need_you": "{n, plural, one {# needs you} other {# need you}}",
         "needs_approval": "Needs approval",
@@ -794,7 +797,11 @@
           "shared": "Shared",
           "worktree": "Worktree",
           "cloud": "Cloud"
-        }
+        },
+        "starting_threads": "{n, plural, one {Starting a thread} other {Starting # threads}}",
+        "started_threads": "{n, plural, one {Started a thread} other {Started # threads}}",
+        "messaging_threads": "{n, plural, one {Messaging a thread} other {Messaging # threads}}",
+        "messaged_threads": "{n, plural, one {Messaged a thread} other {Messaged # threads}}"
       }
     },
     "user_message": {
@@ -1019,7 +1026,7 @@
       "open_page": "Open the page again",
       "signed_in": "Signed in to {name}",
       "signed_in_as": "Signed in as {who}.",
-      "signed_in_hint": "Its chats use this sign-in.",
+      "signed_in_hint": "Its threads use this sign-in.",
       "sign_out": "Sign out",
       "code_check": "Check this code matches the one on the page that opened, then confirm there.",
       "use_key": "Use {method}",
@@ -1102,7 +1109,7 @@
       "copy_path": "Copy path",
       "reveal": "Reveal in {platform, select, linux {File Manager} windows {Explorer} other {Finder}}",
       "copied_link": "Link copied",
-      "link_not_ready": "This chat's link isn't ready yet"
+      "link_not_ready": "This thread's link isn't ready yet"
     },
     "emoji_picker": {
       "search": "Search emoji",
@@ -1157,16 +1164,16 @@
       "empty": {
         "all": "Nothing to mention yet",
         "files": "No files",
-        "chats": "No other chats",
+        "threads": "No other threads",
         "attachments": "Nothing attached to this message"
       },
       "none": {
         "all": "Nothing matches “{q}”",
         "files": "No files match “{q}”",
-        "chats": "No chats match “{q}”",
+        "threads": "No threads match “{q}”",
         "attachments": "No attachments match “{q}”"
       },
-      "placeholder": "Search files, chats, attachments"
+      "placeholder": "Search files, threads, attachments"
     }
   },
   "settings": {
@@ -1206,10 +1213,10 @@
         "description": "Blurred everywhere, for screen sharing. Click one to see it.",
         "terms": "screen sharing recording blur blurred mosaic private censor redact"
       },
-      "keep_chats_local": {
-        "label": "Keep chats on this device",
-        "description": "Stay signed in, but this device's chats, chat list and projects aren't synced to Pacific's servers. Your other devices won't see them, and this one won't see theirs. Pacific restarts its engine to switch.",
-        "terms": "sync synced local only offline private privacy server cloud upload chats transcripts devices"
+      "keep_threads_local": {
+        "label": "Keep threads on this device",
+        "description": "Stay signed in, but this device's threads, thread list and projects aren't synced to Pacific's servers. Your other devices won't see them, and this one won't see theirs. Pacific restarts its engine to switch.",
+        "terms": "sync synced local only offline private privacy server cloud upload threads transcripts devices"
       },
       "error_reporting": {
         "label": "Send crash and error reports",
@@ -1248,12 +1255,12 @@
         "label": "Credit Pacific in commits",
         "terms": "co-author coauthor attribution bot commit message",
         "cloud": "Always on for Cloud",
-        "on": "Agents' commits are yours, with Pacific as co-author and a link to the chat"
+        "on": "Agents' commits are yours, with Pacific as co-author and a link to the thread"
       },
       "keep_running": {
         "label": "Keep Pacific running after you quit",
-        "on": "Chats keep working, and other devices can reach them.",
-        "off": "When you quit, Pacific stops once its chats are done.",
+        "on": "Threads keep working, and other devices can reach them.",
+        "off": "When you quit, Pacific stops once its threads are done.",
         "terms": "background quit close engine agents running stop memory battery"
       }
     },
@@ -1282,8 +1289,8 @@
       "description": "How Pacific looks on this computer.",
       "motion": "Motion",
       "fonts": "Fonts and layout",
-      "new_chat": "New chat",
-      "new_chat_description": "What a new chat opens on.",
+      "new_thread": "New thread",
+      "new_thread_description": "What a new thread opens on.",
       "pt": "{n} pt",
       "pt_default": "{n} pt (default)",
       "scheme": {
@@ -1373,7 +1380,7 @@
         "label": "Wallpaper",
         "terms": "background image picture new thread plugin scene",
         "none": "None",
-        "none_description": "A new chat opens on the window itself.",
+        "none_description": "A new thread opens on the window itself.",
         "image_description": "A picture of your own.",
         "choose_title": "Choose a Background Image",
         "images": "Images",
@@ -1580,8 +1587,8 @@
       },
       "native_subagents": {
         "label": "Native subagents",
-        "terms": "subagent delegate side chats tasks spawn",
-        "description": "Off, it delegates through side chats."
+        "terms": "subagent delegate side threads tasks spawn",
+        "description": "Off, it delegates through side threads."
       },
       "code_mode": {
         "label": "Code mode",
@@ -1616,11 +1623,11 @@
         "auto": "Auto when idle",
         "off": "Off",
         "notify_note": "Only when you choose Update.",
-        "auto_note": "On its own, once no chat runs on it.",
+        "auto_note": "On its own, once no thread runs on it.",
         "off_note": "New versions aren't looked for."
       },
       "dialog_body": "On {device}. Changes apply as you make them.",
-      "dialog_body_cloud": "For every Cloud chat, on whichever machine runs it. Changes apply as you make them.",
+      "dialog_body_cloud": "For every Cloud thread, on whichever machine runs it. Changes apply as you make them.",
       "done": "Done",
       "updates": "Updates",
       "description": "The coding agents on a device, and the accounts they sign in with.",
@@ -1688,7 +1695,7 @@
         "remove": "Remove",
         "remove_row": "Remove from {device}",
         "remove_title": "Remove {name} from {device}?",
-        "remove_body": "Its install goes. Chats that used it stay, and carry on once it's added again.",
+        "remove_body": "Its install goes. Threads that used it stay, and carry on once it's added again.",
         "couldnt_remove": "Couldn't remove {name}",
         "own_row": "Run your own agent",
         "own_row_description": "One you built, or one that isn't in the registry yet.",
@@ -1713,7 +1720,7 @@
           "body": "Its sign-in runs on {device}. Answer what it asks, then choose Done.",
           "label": "{name}'s sign-in"
         },
-        "remove_row_description": "Chats that used it stay."
+        "remove_row_description": "Threads that used it stay."
       },
       "couldnt_switch": "Couldn't switch accounts",
       "cloud": "Cloud",
@@ -1858,7 +1865,7 @@
       "some_failed": "Some couldn't be sent. Check them and try again.",
       "remove_name": "Remove {name}?",
       "remove_them": "Remove them?",
-      "remove_body": "They lose access to the organization at once. Chats they started stay with the team.",
+      "remove_body": "They lose access to the organization at once. Threads they started stay with the team.",
       "remove": "Remove",
       "invite_to": "Invite to {org}",
       "invite_teammates": "Invite your teammates",
@@ -1995,7 +2002,7 @@
       "show_more": "Show more"
     },
     "shell": {
-      "back": "Back to chats",
+      "back": "Back to threads",
       "heading": "Settings",
       "group": {
         "personal": "Personal",
@@ -2052,7 +2059,7 @@
       "usage": {
         "title": "Usage",
         "terms": "credits used spent minutes chart days range",
-        "description": "Credits Cloud chats used. A credit is a minute of a small machine.",
+        "description": "Credits Cloud threads used. A credit is a minute of a small machine.",
         "used": "{credits} used",
         "reading": "Reading usage…",
         "failed": "Couldn't read usage. It shows once Pacific can reach Cloud.",
@@ -2062,10 +2069,10 @@
       },
       "github": {
         "terms": "connect disconnect account clone push another reconnect organization login",
-        "description": "Cloud chats clone your repositories and push their branches through GitHub.",
+        "description": "Cloud threads clone your repositories and push their branches through GitHub.",
         "connected": "Connected",
         "needs_reconnect": "Needs reconnecting",
-        "needs_reconnect_description": "Chats using it can't push until you do.",
+        "needs_reconnect_description": "Threads using it can't push until you do.",
         "reconnect": "Reconnect",
         "disconnect": "Disconnect",
         "another": "Another GitHub account",
@@ -2077,7 +2084,7 @@
         "install": "Another account or organization",
         "install_description": "Install the Pacific app there, or change which repositories it covers. GitHub offers what your browser's account can install on.",
         "forget_title": "Disconnect {login}?",
-        "forget_body": "Chats using this account stop with a message until you connect it again. Others keep their accounts. New chats use the accounts that are left."
+        "forget_body": "Threads using this account stop with a message until you connect it again. Others keep their accounts. New threads use the accounts that are left."
       },
       "repos": {
         "title": "Repositories",
@@ -2086,7 +2093,7 @@
         "refresh": "Check repositories again",
         "checking": "Checking repositories…",
         "none": "None yet",
-        "none_description": "Choose the repositories Cloud chats can open.",
+        "none_description": "Choose the repositories Cloud threads can open.",
         "choose": "Choose on GitHub",
         "private": "Private",
         "more": "and {n} more"
@@ -2103,20 +2110,20 @@
       "machine": {
         "title": "Default machine",
         "terms": "machine size vcpu memory disk credits rate xlarge large small standard",
-        "description": "The size new Cloud chats start on. Bigger machines use credits faster.",
+        "description": "The size new Cloud threads start on. Bigger machines use credits faster.",
         "failed": "Couldn't change the default machine. Try again in a moment."
       },
       "reach": {
-        "title": "New chats reach",
+        "title": "New threads reach",
         "terms": "reach access devices isolated isolate remote commands security",
-        "description": "Whether new Cloud chats work with your other devices — their chats, and commands on them — or stay on their own machine. You can change it for each chat from its composer.",
-        "failed": "Couldn't change what new Cloud chats reach. Try again in a moment."
+        "description": "Whether new Cloud threads work with your other devices — their threads, and commands on them — or stay on their own machine. You can change it for each thread from its composer.",
+        "failed": "Couldn't change what new Cloud threads reach. Try again in a moment."
       }
     },
     "billing": {
       "title": "Billing",
       "terms": "billing payment stripe credits plan subscription purchase invoice",
-      "description": "Credits run your Cloud chats.",
+      "description": "Credits run your Cloud threads.",
       "hours": "about {n} small-machine hours",
       "try_later": "Try again in a moment.",
       "changed": {
@@ -2135,8 +2142,8 @@
       "credits": {
         "title": "Credits",
         "terms": "balance left remaining monthly extra hours",
-        "description": "What Cloud chats can spend. A credit is a minute of a small machine.",
-        "none": "Choose a plan or buy credits to run Cloud chats.",
+        "description": "What Cloud threads can spend. A credit is a minute of a small machine.",
+        "none": "Choose a plan or buy credits to run Cloud threads.",
         "unit": "{n, plural, one {credit} other {credits}}",
         "split": "{plan} plan credits, {extra} extra",
         "plan_label": "Plan credits",
@@ -2171,7 +2178,7 @@
       "load_failed": "Couldn't load billing",
       "unlimited": {
         "title": "Unlimited",
-        "body": "Your account has no limits on credits, or on how many Cloud chats you keep or run at once."
+        "body": "Your account has no limits on credits, or on how many Cloud threads you keep or run at once."
       },
       "unavailable": {
         "title": "Plans and credits can't be bought here yet",
@@ -2279,11 +2286,11 @@
         "description": "Sign in to show up as yourself across Pacific.",
         "yours": "Yours when you sign in",
         "name": "Your name and photo",
-        "name_description": "How your team sees you, beside every chat you share.",
+        "name_description": "How your team sees you, beside every thread you share.",
         "card": "Your member card",
         "card_description": "Numbered by when you joined, with an address of your own.",
         "sessions": "Your sessions, everywhere",
-        "sessions_description": "Pick up any chat on your phone or another computer.",
+        "sessions_description": "Pick up any thread on your phone or another computer.",
         "sign_in": "Sign in"
       },
       "keys": {
@@ -2385,7 +2392,7 @@
     "activity": {
       "title": "Activity",
       "terms": "activity inbox sidebar working sleep asleep snooze archive auto-archive idle",
-      "description": "One list of the chats that need you, the latest at the top. Working, asleep and archived chats fold away at its end.",
+      "description": "One list of the threads that need you, the latest at the top. Working, asleep and archived threads fold away at its end.",
       "view": {
         "label": "Activity sidebar",
         "description": "Show the sidebar as Activity instead of grouped by project or device. Also in the sidebar's … menu.",
@@ -2393,19 +2400,19 @@
       },
       "list_section": "Activity",
       "working": {
-        "label": "Fold working chats into Working",
-        "description": "A chat moves into Working while its agent runs, or waits on work that will wake it, and comes back to the top when it's done or needs you.",
+        "label": "Fold working threads into Working",
+        "description": "A thread moves into Working while its agent runs, or waits on work that will wake it, and comes back to the top when it's done or needs you.",
         "terms": "running agent shelf"
       },
       "sleep": {
         "label": "Sleep",
-        "description": "Right-click a chat and choose Sleep to put it in Asleep until a time you pick, on every device. It wakes early if it asks you something, needs an approval or fails, and comes back to the top.",
+        "description": "Right-click a thread and choose Sleep to put it in Asleep until a time you pick, on every device. It wakes early if it asks you something, needs an approval or fails, and comes back to the top.",
         "terms": "snooze later remind wake"
       },
       "archive_section": "Archiving",
       "archive_after": {
-        "label": "Archive idle chats",
-        "description": "Chats with nothing new for this long move to Archived. Pinned, working and asleep chats stay, as do chats waiting on you.",
+        "label": "Archive idle threads",
+        "description": "Threads with nothing new for this long move to Archived. Pinned, working and asleep threads stay, as do threads waiting on you.",
         "terms": "auto archive idle old clean up",
         "never": "Never",
         "days": "{n, plural, one {After # day} other {After # days}}"
@@ -2493,8 +2500,8 @@
     "mcp": {
       "title": "MCP",
       "terms": "mcp servers model context protocol tools connectors integrations oauth vault linear notion sentry stripe vercel",
-      "description_synced": "Tools your agents can use in every chat, with any provider. Sign-ins sync to your devices and Cloud with Pacific Vault.",
-      "description_local": "Tools your agents can use in every chat, with any provider. Kept on this device; sign in to Pacific to sync them to your other devices.",
+      "description_synced": "Tools your agents can use in every thread, with any provider. Sign-ins sync to your devices and Cloud with Pacific Vault.",
+      "description_local": "Tools your agents can use in every thread, with any provider. Kept on this device; sign in to Pacific to sync them to your other devices.",
       "servers": {
         "title": "Your servers",
         "terms": "connected servers accounts sign in sign out enable disable work personal"
@@ -2650,7 +2657,7 @@
         "remove": "Remove {name}",
         "enable": "Turn on {name}",
         "disable": "Turn off {name}",
-        "from_chat": "{agent} asked in “{chat}”",
+        "from_thread": "{agent} asked in “{thread}”",
         "an_agent": "An agent",
         "from_agent": "An agent asked",
         "because": "{who}: “{reason}”",
@@ -2694,7 +2701,7 @@
   "shell": {
     "sidebar": {
       "unknown_device": "Unknown device",
-      "chats": "Chats",
+      "threads": "Threads",
       "local": "Local",
       "you": "You",
       "filter": {
@@ -2743,7 +2750,9 @@
         "delete": "Delete…",
         "rename": "Rename…",
         "remove": "Remove…",
-        "edit_project": "Edit project…"
+        "edit_project": "Edit project…",
+        "edit_goal": "Edit goal…",
+        "stop_threads": "Stop its threads"
       },
       "project": {
         "rename_title": "Rename project",
@@ -2811,15 +2820,21 @@
         "will_delete": "“{title}” will be permanently deleted. This can’t be undone.",
         "will_delete_some": "{n, plural, one {# session} other {# sessions}} will be permanently deleted. This can’t be undone.",
         "will_delete_with": "{will} {also}",
-        "also_deletes_side": "{n, plural, one {This also deletes {of, plural, one {its} other {their}} side chat.} other {This also deletes {of, plural, one {its} other {their}} # side chats.}}",
+        "also_deletes_side": "{n, plural, one {This also deletes {of, plural, one {its} other {their}} side thread.} other {This also deletes {of, plural, one {its} other {their}} # side threads.}}",
         "also_deletes_subagents": "{n, plural, one {This also deletes {of, plural, one {its} other {their}} subagent.} other {This also deletes {of, plural, one {its} other {their}} # subagents.}}",
-        "also_deletes_both": "This also deletes {of, plural, one {its} other {their}} {subagents, plural, one {# subagent} other {# subagents}} and {sides, plural, one {# side chat} other {# side chats}}.",
+        "also_deletes_both": "This also deletes {of, plural, one {its} other {their}} {subagents, plural, one {# subagent} other {# subagents}} and {sides, plural, one {# side thread} other {# side threads}}.",
         "delete_title": "Delete session?",
         "delete_title_some": "{n, plural, one {Delete # session?} other {Delete # sessions?}}",
         "couldnt_delete": "Couldn’t delete “{title}”",
         "rename_title": "Rename session",
         "name": "Name",
         "name_placeholder": "Session name"
+      },
+      "space": {
+        "archive_title": "Archive space?",
+        "archive": "“{title}” will be archived, with its {n, plural, one {thread} other {# threads}}.",
+        "archive_busy": "{n, plural, one {One is still working and will stop.} other {# are still working and will stop.}}",
+        "delete_keeps": "{n, plural, one {Its thread stays, as an ordinary thread.} other {Its # threads stay, as ordinary threads.}}"
       }
     },
     "boundary": {
@@ -2830,7 +2845,7 @@
       "screen": {
         "update_notice": "The update notice",
         "session_page": "The session page",
-        "new_chat_page": "The new chat page",
+        "new_thread_page": "The new thread page",
         "composer": "The composer",
         "panel": "The panel",
         "files": "Files",
@@ -2848,22 +2863,27 @@
       "hide_details": "Hide session details",
       "show_details": "Show session details",
       "panel": "Panel",
-      "panel_tooltip": "Panel  {key}"
+      "panel_tooltip": "Panel  {key}",
+      "split": "Split view",
+      "unsplit": "Full view",
+      "split_tooltip": "Split view  {key}",
+      "unsplit_tooltip": "Full view  {key}"
     },
     "page": {
       "plugin": "Plugin",
       "plugin_off": "Its plugin isn't on right now.",
-      "resize_files": "Resize files"
+      "resize_files": "Resize files",
+      "resize_sides": "Resize sides"
     },
     "keys": {
       "title": {
-        "shell_new_chat": "New chat",
+        "shell_new_thread": "New thread",
         "shell_new_project": "New project",
         "shell_archive": "Archive session",
         "shell_pin": "Pin or unpin this session",
         "shell_model_picker": "Choose model",
         "shell_toggle_sidebar": "Toggle sidebar",
-        "shell_toggle_files": "Toggle panel",
+        "shell_toggle_files": "Split view",
         "shell_toggle_files_tab": "Toggle files",
         "shell_toggle_terminal": "Toggle terminal",
         "panel_annotate": "Annotate Element",
@@ -2894,7 +2914,7 @@
       "sessions": "Sessions",
       "open": "Open",
       "unarchive": "Unarchive",
-      "new_chat_in": "New chat in…",
+      "new_thread_in": "New thread in…",
       "search_projects": "Search projects…",
       "projects": "Projects",
       "start": "Start",
@@ -2914,7 +2934,7 @@
       "recent_files": "Recent files",
       "files": "Files",
       "in_files": "In Files",
-      "new_chat": "New chat",
+      "new_thread": "New thread",
       "actions": "Actions",
       "new_project": "New project",
       "toggle_sidebar": "Toggle sidebar",
@@ -3001,13 +3021,13 @@
       "offline": "Offline",
       "on_that_device": "updates from that device",
       "plan_agents": "Agents wait for what's running to finish",
-      "plan_chats": "{n, plural, one {Stops # running chat. It picks up again after the restart} other {Stops # running chats. They pick up again after the restart}}",
+      "plan_threads": "{n, plural, one {Stops # running thread. It picks up again after the restart} other {Stops # running threads. They pick up again after the restart}}",
       "plan_here": "Downloads Pacific for this device, then asks you to restart",
       "preparing": "Preparing…",
       "ready": "{version} is ready. Restart to finish",
       "restart": "Restart",
       "retry": "Retry update",
-      "stops_chats": "{n, plural, one {Stops # running chat, which picks up again after} other {Stops # running chats, which pick up again after}}",
+      "stops_threads": "{n, plural, one {Stops # running thread, which picks up again after} other {Stops # running threads, which pick up again after}}",
       "this_device": "This device",
       "title": "Updates",
       "update": "Update",
@@ -3043,17 +3063,21 @@
         "next_week": "Next week",
         "custom": "Custom…",
         "custom_title": "Sleep until",
-        "failed": "Couldn't put this chat to sleep",
-        "needs_update": "Pacific on this chat's device needs an update for Sleep.",
+        "failed": "Couldn't put this thread to sleep",
+        "needs_update": "Pacific on this thread's device needs an update for Sleep.",
         "until_when": "{day}, {date} at {time}"
       },
       "stop_waiting": "Stop waiting",
       "stop_waiting_failed": "Couldn't stop waiting",
-      "wake_failed": "Couldn't wake this chat",
+      "wake_failed": "Couldn't wake this thread",
       "waiting_more": "{first} and {n} more",
-      "waiting_on_chat": "Another chat",
+      "waiting_on_thread": "Another thread",
       "stop_delegated": "Stop subagents",
       "stop_delegated_failed": "Couldn't stop the subagents"
+    },
+    "tabs": {
+      "label": "Threads",
+      "new": "New thread"
     }
   },
   "onboarding": {
@@ -3062,9 +3086,9 @@
     "signin": {
       "title": "Welcome\nto Pacific",
       "lines": {
-        "phone": "Pick up any chat on your phone.",
+        "phone": "Pick up any thread on your phone.",
         "machines": "Run agents on any of your machines.",
-        "cloud": "Hand a chat to Pacific Cloud and walk away."
+        "cloud": "Hand a thread to Pacific Cloud and walk away."
       },
       "waiting": "Finish signing in in your browser.",
       "failed": "Couldn't sign in. Nothing was changed.",
@@ -3087,11 +3111,11 @@
       "invites_sent": "{n, plural, one {# invite sent} other {# invites sent}}",
       "invites_join": "{n, plural, one {{who} joins as a member once they accept.} other {{who} join as members once they accept.}}",
       "synced": {
-        "label": "Chats stay in step",
-        "description": "Your chats and agents sync across all your devices."
+        "label": "Threads stay in step",
+        "description": "Your threads and agents sync across all your devices."
       },
       "local": {
-        "label": "Chats stay on this computer",
+        "label": "Threads stay on this computer",
         "description": "Sign in any time to sync them to your other devices."
       },
       "open_org": "Open {org}",
@@ -3128,7 +3152,7 @@
       "send_n": "{n, plural, one {Send # invite} other {Send # invites}}",
       "title": "Invite your teammates",
       "sent": "{n, plural, one {# invite sent. They'll get an email from Pacific.} other {# invites sent. They'll get an email from Pacific.}}",
-      "body": "Chats and agents you share stay in step for everyone.",
+      "body": "Threads and agents you share stay in step for everyone.",
       "field": "Email addresses",
       "hint": "Enter or a comma adds another. They join as members."
     },
@@ -3174,18 +3198,18 @@
     },
     "get_started": "Get started"
   },
-  "chat": {
+  "thread": {
     "init": {
       "couldnt_show": "{what} couldn't be shown",
-      "home": "The new chat page",
-      "session": "This chat",
+      "home": "The new thread page",
+      "session": "This thread",
       "composer": "The composer"
     },
     "session": {
-      "missing_title": "This chat isn't here",
+      "missing_title": "This thread isn't here",
       "missing_body": "It may have been archived, or it's on a device that hasn't synced yet.",
-      "new_chat": "New chat",
-      "offline_title": "Can't load this chat right now",
+      "new_thread": "New thread",
+      "offline_title": "Can't load this thread right now",
       "offline_body": "Pacific will show it as soon as it can reach your agents again."
     },
     "home": {
@@ -3203,20 +3227,20 @@
     },
     "lane_tab": {
       "subagent": "Subagent",
-      "side_chat": "Side chat",
-      "placeholder": "Ask the side chat…",
+      "side_thread": "Side thread",
+      "placeholder": "Ask the side thread…",
       "didnt_send": "Your message didn't send",
       "file_too_large": "That file is too large to upload (24 MB max).",
-      "couldnt_fork": "Couldn't fork this chat",
+      "couldnt_fork": "Couldn't fork this thread",
       "forking": "Forking…",
       "retry": "Retry"
     },
     "lanes": {
       "subagent": "Subagent",
-      "need_conversation": "Start a conversation before creating a side chat.",
-      "new_side_chat": "New side chat",
-      "side_chat": "Side chat",
-      "couldnt_create": "Couldn't create the side chat."
+      "need_conversation": "Start a conversation before creating a side thread.",
+      "new_side_thread": "New side thread",
+      "side_thread": "Side thread",
+      "couldnt_create": "Couldn't create the side thread."
     },
     "pacific_commands": {
       "model": "Pacific: choose agent, model, and reasoning",
@@ -3231,7 +3255,7 @@
     "find": {
       "no_results": "No results",
       "tally": "{at} of {n}",
-      "toolbar": "Find in chat",
+      "toolbar": "Find in thread",
       "find": "Find",
       "previous": "Previous Match",
       "next": "Next Match"
@@ -3240,8 +3264,8 @@
       "limit": "Remove an Appshot before adding another (96 MB staged Appshot limit).",
       "couldnt_capture": "Couldn't capture an Appshot"
     },
-    "chat_links": {
-      "untitled": "Untitled chat"
+    "thread_links": {
+      "untitled": "Untitled thread"
     },
     "invocations": {
       "couldnt_list": "Commands couldn't be listed"
@@ -3284,7 +3308,7 @@
       },
       "blocked": {
         "project_gone": "That project is no longer there. Pick another, or none.",
-        "cloud_needs_project": "Cloud chats work in a project. Pick one Cloud can open."
+        "cloud_needs_project": "Cloud threads work in a project. Pick one Cloud can open."
       }
     },
     "composer": {
@@ -3297,8 +3321,8 @@
       "file_too_large": "That file is too large to upload (24 MB max).",
       "didnt_remove": "Couldn't remove that message",
       "starting_cloud": "Starting a Cloud machine…",
-      "starting": "Starting the chat…",
-      "didnt_start": "The chat didn't start",
+      "starting": "Starting the thread…",
+      "didnt_start": "The thread didn't start",
       "attach_files": "Attach files",
       "edit_locked": "That message is being edited on another device",
       "edit_unavailable": "That message can't be edited now",
@@ -3307,14 +3331,14 @@
       "drop_to_mention": "Drop to mention",
       "mention_sections": {
         "files": "Files",
-        "chats": "Chats",
+        "threads": "Threads",
         "attachments": "Attachments"
       },
       "attachment_kind": {
         "comment": "Comment",
         "quote": "Quote",
         "annotation": "Annotation",
-        "chat": "Chat",
+        "thread": "Thread",
         "appshot": "Appshot",
         "image": "Image",
         "file": "File"
@@ -3351,44 +3375,44 @@
       "waking": "Waking its Cloud machine…",
       "updating": "Updating its Cloud machine…",
       "slow": "Waking its Cloud machine is taking longer than usual…",
-      "restored_title": "This chat was restored from its server copy",
-      "restored_summary": "Its machine rebuilt its copy of the chat",
-      "restored_body": "This chat's machine found its own copy of the conversation damaged and rebuilt it from the server copy.",
+      "restored_title": "This thread was restored from its server copy",
+      "restored_summary": "Its machine rebuilt its copy of the thread",
+      "restored_body": "This thread's machine found its own copy of the conversation damaged and rebuilt it from the server copy.",
       "stopping": "Its Cloud machine is going to sleep…",
       "deleting": "Deleting its Cloud machine…",
-      "too_small": "That size can't hold this chat's files. Pick a bigger one.",
+      "too_small": "That size can't hold this thread's files. Pick a bigger one.",
       "offline": "You're offline. Try again once you're back.",
       "outdated": "This version of Pacific can't wake Cloud machines. Update it in About.",
       "wake_failed_title": "Machine didn't wake",
       "wake_failed_body": "The machine didn't wake. Try again in a moment.",
       "expired_title": "Machine's files are gone",
       "expired_summary": "The conversation is kept",
-      "expired_body_on": "This chat's machine slept too long and its files were deleted. The conversation is kept. A fresh machine starts over from {repo}, on the same branch; what was pushed comes back with it.",
-      "expired_body": "This chat's machine slept too long and its files were deleted. The conversation is kept. A fresh machine starts over from its repository, on the same branch; what was pushed comes back with it.",
+      "expired_body_on": "This thread's machine slept too long and its files were deleted. The conversation is kept. A fresh machine starts over from {repo}, on the same branch; what was pushed comes back with it.",
+      "expired_body": "This thread's machine slept too long and its files were deleted. The conversation is kept. A fresh machine starts over from its repository, on the same branch; what was pushed comes back with it.",
       "fresh": "Start a fresh machine",
       "blocked_title": "Machine can't wake",
       "blocked_summary": "It needs {needed} GB of disk",
-      "blocked_body": "This chat's machine can't wake: it needs {needed} GB of disk. Pick a size that holds it, and it wakes there.",
+      "blocked_body": "This thread's machine can't wake: it needs {needed} GB of disk. Pick a size that holds it, and it wakes there.",
       "failed_title": "Machine failed",
       "failed_unknown": "Something went wrong on its machine.",
       "retry": "Try again",
       "disk_title": "Disk {percent}% full",
-      "disk_summary": "{used} of {capacity} GB on this chat's machine",
-      "disk_body": "This chat's machine has used {used} of its {capacity} GB. A bigger size gives it room before it runs out.",
-      "disk_body_critical": "This chat's machine has used {used} of its {capacity} GB and can fail once it's full. A bigger size gives it room.",
+      "disk_summary": "{used} of {capacity} GB on this thread's machine",
+      "disk_body": "This thread's machine has used {used} of its {capacity} GB. A bigger size gives it room before it runs out.",
+      "disk_body_critical": "This thread's machine has used {used} of its {capacity} GB and can fail once it's full. A bigger size gives it room.",
       "expiring_title": "Machine asleep",
       "expiring_summary": "Its files are deleted in {days, plural, one {# day} other {# days}}",
-      "expiring_body": "This chat's machine has been asleep a while. Its files are deleted in {days, plural, one {# day} other {# days}} unless it wakes; the conversation is kept either way.",
+      "expiring_body": "This thread's machine has been asleep a while. Its files are deleted in {days, plural, one {# day} other {# days}} unless it wakes; the conversation is kept either way.",
       "wake_now": "Wake it now",
       "holds": "holds {gb} GB",
       "current": "Current",
       "after_turn": "after this turn",
       "rate": "{rate} credits",
-      "none_fit": "No machine holds the {needs} GB this chat needs. You can carry on in a new chat from what's pushed; this chat and its files stay as they are.",
+      "none_fit": "No machine holds the {needs} GB this thread needs. You can carry on in a new thread from what's pushed; this thread and its files stay as they are.",
       "none_bigger": "This is the biggest machine there is. Removing files is the way to free up room.",
       "restart_note": "Picking a size restarts the machine on it, with its files.",
-      "blocked_body_none": "This chat's machine can't wake: it needs {needs} GB of disk.",
-      "new_chat": "Start a new chat",
+      "blocked_body_none": "This thread's machine can't wake: it needs {needs} GB of disk.",
+      "new_thread": "Start a new thread",
       "wake_here": "Wake here",
       "move_here": "Move here",
       "cell_vcpu": "{n} vCPU",
@@ -3403,7 +3427,7 @@
       "ago_days": "{n, plural, one {# day ago} other {# days ago}}",
       "queued_old_title": "{n, plural, one {A queued message sends when it wakes} other {# queued messages send when it wakes}}",
       "queued_old_summary": "Queued {ago}",
-      "queued_old_body": "Queued {ago}, they send as soon as this chat's machine wakes. Remove any you no longer want from the queue first.",
+      "queued_old_body": "Queued {ago}, they send as soon as this thread's machine wakes. Remove any you no longer want from the queue first.",
       "send_failed_title": "A message didn't send",
       "store_full": "Too many files are waiting for Cloud machines to collect them. Try again once one has.",
       "held_sending": "Sending…",
@@ -3434,7 +3458,7 @@
     "delegates": {
       "allow": "Allow once",
       "deny": "Deny",
-      "answer": "Answer in its chat",
+      "answer": "Answer in its thread",
       "other": "Something else",
       "failed": "Couldn't answer that subagent",
       "stop_failed": "Couldn't stop that subagent"
@@ -3452,21 +3476,28 @@
       "close_others": "Close Other Tabs",
       "close_left": "Close Tabs to the Left",
       "close_right": "Close Tabs to the Right",
-      "unsaved": "Unsaved changes"
+      "unsaved": "Unsaved changes",
+      "overview": "Overview",
+      "split": "Split View",
+      "split_with": "Split with Current Tab",
+      "take_out": "Remove from Split",
+      "switch_sides": "Switch Sides",
+      "move_left": "Move Left",
+      "move_right": "Move Right"
     },
     "strip": {
-      "label": "Panel tabs",
+      "label": "Open tabs",
       "new_tab": "New Tab",
       "expand": "Expand panel",
       "collapse": "Collapse panel"
     },
     "empty": {
       "browser": "Browser",
-      "files": "File viewer",
+      "files": "Files",
       "terminal": "Terminal",
       "title": "Open a tab",
-      "side_chat": "Side chat",
-      "fork": "Fork chat"
+      "side_thread": "Side thread",
+      "fork": "Fork"
     },
     "plugin_off": "Its plugin isn't on right now.",
     "broken": {
@@ -3531,7 +3562,7 @@
       "start": {
         "open_preview": "Open {name} preview",
         "preview_title": "Preview your work",
-        "browse_title": "Browse beside the chat",
+        "browse_title": "Browse the web",
         "preview_body": "A dev server running in this project, or any website or localhost address above.",
         "looking": "Looking for dev servers in this project…",
         "body": "Enter a website or a localhost address. Point at parts of a page to attach them to your message."
@@ -3590,7 +3621,7 @@
     "browser_api": {
       "empty": "Enter a website or localhost address.",
       "invalid_characters": "This address contains invalid characters.",
-      "local_file": "Local files can't be opened in the Browser. Open them from Files or from a file link in the chat.",
+      "local_file": "Local files can't be opened in the Browser. Open them from Files or from a file link in the thread.",
       "invalid": "Enter a valid website or localhost address.",
       "scheme": "Only http and https addresses are supported.",
       "credentials": "Use an address without an embedded username or password."
@@ -3611,14 +3642,14 @@
       "run_named": "Run {name}",
       "import": "Import",
       "import_named": "Import {name}",
-      "side_chats": "Side chats",
+      "side_threads": "Side threads",
       "subagents": "Subagents",
-      "open_side": "Open side chat {title}",
+      "open_side": "Open side thread {title}",
       "open_subagent": "Open subagent {title}",
       "working_first": "Working first",
       "mark_all_read": "Mark all done as read",
-      "new_side_in": "New side chat in {name}",
-      "new_side_on": "New side chat on {name}",
+      "new_side_in": "New side thread in {name}",
+      "new_side_on": "New side thread on {name}",
       "editor": {
         "add_title": "Add action",
         "edit_title": "Edit action",
@@ -3648,7 +3679,8 @@
       "port_copy": "Copy URL",
       "port_copied": "URL copied",
       "port_closed": "Closed",
-      "previews_unavailable": "Local previews aren't available right now"
+      "previews_unavailable": "Local previews aren't available right now",
+      "space": "Its space: {name}"
     }
   },
   "files": {
@@ -3710,7 +3742,7 @@
       "short_old": "Needs a newer engine"
     },
     "quit": {
-      "working": "{n, plural, one {# chat is still working.} other {# chats are still working.}}",
+      "working": "{n, plural, one {# thread is still working.} other {# threads are still working.}}",
       "detail": "Keep running in the background until they finish, or stop them now?",
       "keep": "Keep Running",
       "stop": "Stop Them Now"
@@ -3742,7 +3774,7 @@
       }
     },
     "cloud": {
-      "reach_not_changed": "Couldn't change what this Cloud chat reaches."
+      "reach_not_changed": "Couldn't change what this Cloud thread reaches."
     }
   },
   "plugins": {
@@ -3754,22 +3786,22 @@
         "title_bar": "the title bar",
         "rail": "the sidebar's rail",
         "settings": "Settings",
-        "new_chat": "a new chat",
-        "new_chat_background": "a new chat's background",
-        "chat": "a chat",
-        "chat_header": "a chat's header",
+        "new_thread": "a new thread",
+        "new_thread_background": "a new thread's background",
+        "thread": "a thread",
+        "thread_header": "a thread's header",
         "message": "a message",
         "message_box": "the message box",
         "files_pane": "the files pane",
         "file_row": "a file's row",
         "file_tab": "a file's tab",
         "open_file": "the open file",
-        "side_panel": "the side panel",
-        "chats": "chats",
+        "tabs": "the tabs",
+        "threads": "threads",
         "main_window": "the main window",
         "page_area": "the page area",
-        "chat_page": "the chat page",
-        "new_chat_page": "the new chat page",
+        "thread_page": "the thread page",
+        "new_thread_page": "the new thread page",
         "pacific": "part of Pacific",
         "pacific_parts": "parts of Pacific"
       },
@@ -3796,7 +3828,7 @@
           "title": "See your sessions' titles and status"
         },
         "messages_read": {
-          "title": "Read messages in the open chat"
+          "title": "Read messages in the open thread"
         },
         "account_email": {
           "title": "See your email address"
@@ -3805,7 +3837,7 @@
           "title": "See file names and paths in your projects"
         },
         "panel_tabs": {
-          "title": "Open tabs in your chats' panels"
+          "title": "Open tabs beside your threads"
         },
         "pages_add": {
           "title": "Add pages to the sidebar"
@@ -3834,27 +3866,27 @@
           "detail": "It can make another saved account the active one. It can't sign in or remove an account."
         },
         "accounts_pin": {
-          "title": "Run chats on other saved accounts",
-          "detail": "It can run a chat on a saved account instead of the active one, and decide the account a new chat starts on. The active account stays as it is. It can't sign in or remove an account."
+          "title": "Run threads on other saved accounts",
+          "detail": "It can run a thread on a saved account instead of the active one, and decide the account a new thread starts on. The active account stays as it is. It can't sign in or remove an account."
         },
         "models_read": {
           "title": "See your agents' models",
-          "detail": "The models, efforts and options each offers, and what a chat uses."
+          "detail": "The models, efforts and options each offers, and what a thread uses."
         },
         "models_set": {
-          "title": "Change the model your chats use",
-          "detail": "A chat's model, effort and options for its next turn, and what new chats start with."
+          "title": "Change the model your threads use",
+          "detail": "A thread's model, effort and options for its next turn, and what new threads start with."
         },
         "messages_send": {
           "title": "Send messages to your agents as you",
-          "detail": "It can send any chat a message, start new chats and answer their questions, as if you'd typed it. Your agents then do what it says."
+          "detail": "It can send any thread a message, start new threads and answer their questions, as if you'd typed it. Your agents then do what it says."
         },
         "links_open": {
           "title": "Open links",
           "detail": "Where you open links: Settings → Links."
         },
         "navigate": {
-          "title": "Open chats and pages"
+          "title": "Open threads and pages"
         },
         "compose": {
           "title": "Put text in the message box",
@@ -3862,7 +3894,7 @@
         },
         "draft": {
           "title": "Read what you type in the message box, and set it aside",
-          "detail": "It sees your words in any chat before you send them, and can take the draft away and put it back later. It never sends it."
+          "detail": "It sees your words in any thread before you send them, and can take the draft away and put it back later. It never sends it."
         },
         "network": {
           "title": "Connect to the internet",
@@ -4076,10 +4108,10 @@
       "permission_terms": "permission privacy macos allow",
       "wallpaper": {
         "label": "Use as wallpaper",
-        "on": "A new chat opens on what {name} draws, in place of Appearance's wallpaper.",
-        "off": "Open new chats on what {name} draws. Appearance's wallpaper comes back when this is off.",
+        "on": "A new thread opens on what {name} draws, in place of Appearance's wallpaper.",
+        "off": "Open new threads on what {name} draws. Appearance's wallpaper comes back when this is off.",
         "instead_of": "{other} is the wallpaper now. Turning this on uses {name} instead.",
-        "terms": "wallpaper background new chat effect"
+        "terms": "wallpaper background new thread effect"
       }
     },
     "init": {
@@ -4207,7 +4239,7 @@
       "keep_files_detail": "If they change again, Pacific asks again.",
       "keep": "Keep",
       "trust": "Install it only if you trust {whom}",
-      "trust_body": "A template runs as part of Pacific: it replaces Pacific's interface and can do anything Pacific can, with your chats, files, accounts and agents.",
+      "trust_body": "A template runs as part of Pacific: it replaces Pacific's interface and can do anything Pacific can, with your threads, files, accounts and agents.",
       "unknown_body": "Pacific can't tell whose key signed it. Install it only if you trust where it came from.",
       "signature": "Its signature checks out",
       "signature_detail": "Nothing in it changed since it was signed, by key {key}.",
@@ -4272,6 +4304,75 @@
       "skipped": "Some of its themes didn't import: {names}",
       "imported_toast": "{count, plural, one {Theme imported} other {# themes imported}}",
       "imported_body": "It's under Yours."
+    }
+  },
+  "spaces": {
+    "form": {
+      "title": "New space",
+      "body": "A space is a thread that hands work out. It starts threads for it, keeps them on course and tells you what matters.",
+      "name": "Name",
+      "name_placeholder": "What you’ll call it",
+      "goal": "Goal (optional)",
+      "goal_placeholder": "What the work is for",
+      "project": "Project",
+      "no_project": "No project",
+      "model": "Model",
+      "model_hint": "Its threads use it too, unless you ask for another.",
+      "create": "Create space",
+      "failed": "Couldn’t create the space",
+      "offline": "Pacific isn’t connected yet. Try again in a moment."
+    },
+    "goal": {
+      "title": "Edit goal",
+      "label": "Goal",
+      "save": "Save",
+      "failed": "Couldn’t save the goal"
+    },
+    "empty": {
+      "thread": "Give it work. It starts threads, keeps them on course and tells you what matters.",
+      "title": "No threads yet",
+      "body": "Say what you want done and the space will start them."
+    },
+    "panel": {
+      "label": "Space",
+      "options": "Space options",
+      "add_goal": "Add a goal",
+      "chart": "Last 30 days: {shipped} shipped, {archived} archived, {open} open now",
+      "shipped": "shipped",
+      "archived": "archived",
+      "open": "open",
+      "show_all": "Show all {n}",
+      "show_less": "Show fewer",
+      "groups": {
+        "needs": "Needs you",
+        "working": "Working",
+        "open": "Open",
+        "archived": "Archived",
+        "artifacts": "Artifacts"
+      },
+      "status": {
+        "approval": "Needs your approval",
+        "input": "Has a question",
+        "failed": "Failed",
+        "starting": "Starting",
+        "working": "Working",
+        "working_for": "Working for {time}",
+        "waiting": "Waiting for {what}",
+        "waiting_plain": "Waiting",
+        "merged": "Merged",
+        "shipped": "Shipped",
+        "pr_open": "Pull request open",
+        "pr_draft": "Draft pull request",
+        "pr_closed": "Pull request closed",
+        "finished": "Finished {ago}",
+        "archived": "Archived {ago}"
+      },
+      "back": "Back to the space",
+      "artifact_failed": "Couldn’t open this artifact",
+      "copy": "Copy",
+      "copied": "Copied",
+      "tools": "Tools",
+      "updated": "Updated {ago}"
     }
   }
 }

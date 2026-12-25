@@ -137,14 +137,14 @@ async fn local_and_synced_profiles_remain_isolated_across_restarts() {
             )
             .expect("create local space");
         core.workspace
-            .create_chat("local-chat", Some("local-space"), None, None, None)
-            .expect("create local chat");
+            .create_thread("local-thread", Some("local-space"), None, None, None)
+            .expect("create local thread");
         core.workspace
-            .rename_chat("local-chat", "Private local session")
-            .expect("name local chat");
+            .rename_thread("local-thread", "Private local session")
+            .expect("name local thread");
         core.doc_host
-            .open("local-chat")
-            .expect("open local chat doc")
+            .open("local-thread")
+            .expect("open local thread doc")
             .write_user_message("local-message", "Private local transcript", 1)
             .expect("write local transcript");
         core.uploads
@@ -165,10 +165,10 @@ async fn local_and_synced_profiles_remain_isolated_across_restarts() {
         assert_eq!(core.device_id, local_upload.0, "device identity is global");
         assert!(
             core.workspace
-                .chat("local-chat")
-                .expect("read synced chats")
+                .thread("local-thread")
+                .expect("read synced threads")
                 .is_none(),
-            "the synced profile must not expose local chats"
+            "the synced profile must not expose local threads"
         );
         assert_eq!(core.uploads.dir(), synced_profile.uploads_root());
         let error = core
@@ -190,8 +190,8 @@ async fn local_and_synced_profiles_remain_isolated_across_restarts() {
             )
             .expect("create synced space");
         core.workspace
-            .create_chat("synced-chat", Some("synced-space"), None, None, None)
-            .expect("create synced chat");
+            .create_thread("synced-thread", Some("synced-space"), None, None, None)
+            .expect("create synced thread");
         shutdown(core).await;
     }
 
@@ -205,17 +205,17 @@ async fn local_and_synced_profiles_remain_isolated_across_restarts() {
     {
         let core = assemble(reopened_profile);
         assert_eq!(core.device_id, local_upload.0);
-        let chat = core
+        let thread = core
             .workspace
-            .chat("local-chat")
-            .expect("read local chat")
-            .expect("local chat survived restart");
-        assert_eq!(chat.title.as_deref(), Some("Private local session"));
-        assert_eq!(chat.cwd.as_deref(), Some("/private/local-project"));
+            .thread("local-thread")
+            .expect("read local thread")
+            .expect("local thread survived restart");
+        assert_eq!(thread.title.as_deref(), Some("Private local session"));
+        assert_eq!(thread.cwd.as_deref(), Some("/private/local-project"));
         let transcript = core
             .doc_host
-            .open("local-chat")
-            .expect("reopen local chat doc")
+            .open("local-thread")
+            .expect("reopen local thread doc")
             .doc()
             .read_entries()
             .expect("read local transcript");
@@ -223,10 +223,10 @@ async fn local_and_synced_profiles_remain_isolated_across_restarts() {
         assert_eq!(transcript[0].id, "local-message");
         assert!(
             core.workspace
-                .chat("synced-chat")
-                .expect("read local chats")
+                .thread("synced-thread")
+                .expect("read local threads")
                 .is_none(),
-            "the local profile must not expose synced chats"
+            "the local profile must not expose synced threads"
         );
         assert_eq!(
             core.uploads
@@ -334,8 +334,8 @@ async fn existing_session_opens_the_historical_cloud_layout_in_place() {
             )
             .expect("create historical space");
         core.workspace
-            .create_chat("legacy-chat", Some("legacy-space"), None, None, None)
-            .expect("create historical chat");
+            .create_thread("legacy-thread", Some("legacy-space"), None, None, None)
+            .expect("create historical thread");
         shutdown(core).await;
     }
     std::fs::write(
@@ -367,7 +367,7 @@ async fn existing_session_opens_the_historical_cloud_layout_in_place() {
         let core = assemble(resolved);
         assert!(
             core.workspace
-                .chat("legacy-chat")
+                .thread("legacy-thread")
                 .expect("read historical layout")
                 .is_some(),
             "the existing cloud store must open without migration"
@@ -553,19 +553,19 @@ async fn signing_in_does_not_activate_sync_for_the_running_local_profile() {
     runtime
         .core()
         .workspace
-        .create_chat(
-            "still-local-chat",
+        .create_thread(
+            "still-local-thread",
             Some("still-local-space"),
             None,
             None,
             None,
         )
-        .expect("create chat after sign in");
+        .expect("create thread after sign in");
     runtime
         .core()
         .doc_host
-        .open("still-local-chat")
-        .expect("open local chat doc")
+        .open("still-local-thread")
+        .expect("open local thread doc")
         .write_user_message("message-1", "This stays local", 1)
         .expect("write local message");
     runtime

@@ -19,7 +19,7 @@ profile (`OMP_PROFILE`, or `PI_PROFILE`), then `PI_CODING_AGENT_DIR`, then
 Sessions retain their native id and JSONL history. Pacific records the id to
 absolute file mapping in `<agent>/pacific-sessions` and reopens the exact file
 with `--resume` after validating its header. OMP writes the file only at the
-first turn, so a chat that never ran a turn starts fresh without a notice. A
+first turn, so a thread that never ran a turn starts fresh without a notice. A
 session file that cannot be found starts a new conversation with a visible
 notice. Slash commands that switch sessions (`/new`, extension commands)
 refresh the id and file mapping before the turn completes.

@@ -295,16 +295,16 @@ impl VoiceManager {
     pub(crate) async fn connect_remote(
         &self,
         host: String,
-        chat: String,
+        thread: String,
         voice: Option<String>,
         voices: Vec<String>,
         bridge: RealtimeHandle,
         mut events: tokio::sync::broadcast::Receiver<VoiceEvent>,
         active: Arc<crate::sessions::VoiceActivity>,
-        doc: Arc<crate::doc_host::ChatDocHandle>,
+        doc: Arc<crate::doc_host::ThreadDocHandle>,
         sessions: crate::sessions::SessionsEngine,
         workspace: crate::workspace_host::WorkspaceHost,
-        expected: pacific_proto::Chat,
+        expected: pacific_proto::Thread,
         epoch: u64,
         attempt: CancellationToken,
     ) -> Result<wire::Prepared, VoiceRejection> {
@@ -312,7 +312,7 @@ impl VoiceManager {
         if attempt.is_cancelled() {
             return Err(VoiceRejection::InvalidLease);
         }
-        let lease = self.reserve_with_deadline(&chat, epoch, 15)?;
+        let lease = self.reserve_with_deadline(&thread, epoch, 15)?;
         let attempted = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let cancel = {
             let mut state = self.inner.slot.lock().unwrap();
@@ -339,7 +339,7 @@ impl VoiceManager {
                 host_device_id: host,
                 voice: lease.clone(),
             },
-            chat_id: chat.clone(),
+            thread_id: thread.clone(),
             voices,
             heartbeat_seconds: wire::HEARTBEAT_SECS,
             lease_seconds: wire::LEASE_SECS,
@@ -356,7 +356,7 @@ impl VoiceManager {
                 _=attempt.cancelled()=>return Err(VoiceRejection::InvalidLease),
                 _=ticker.tick()=>{
                     if bridge.invalidated(){return Err(VoiceRejection::InvalidLease);}
-                    if workspace.chat(&chat).ok().flatten().is_none_or(|c|c.device_id!=expected.device_id || c.config!=expected.config || c.cwd!=expected.cwd){return Err(VoiceRejection::InvalidLease);}
+                    if workspace.thread(&thread).ok().flatten().is_none_or(|c|c.device_id!=expected.device_id || c.config!=expected.config || c.cwd!=expected.cwd){return Err(VoiceRejection::InvalidLease);}
                     let state=manager.inner.slot.lock().unwrap();
                     let s=state.as_ref().filter(|s|Self::matches(s,&lease)).ok_or(VoiceRejection::InvalidLease)?;
                     let r=s.remote.as_ref().unwrap();
@@ -364,7 +364,7 @@ impl VoiceManager {
                 },
                 changed=statuses.changed()=>{
                     changed.map_err(|_|VoiceRejection::Protocol)?;
-                    let work=match sessions.session_status(&chat).map(|s|s.status){Some(SessionStatus::Working)=>VoiceWork::Working,Some(SessionStatus::AwaitingInput)=>VoiceWork::AwaitingInput,_=>VoiceWork::Idle};
+                    let work=match sessions.session_status(&thread).map(|s|s.status){Some(SessionStatus::Working)=>VoiceWork::Working,Some(SessionStatus::AwaitingInput)=>VoiceWork::AwaitingInput,_=>VoiceWork::Idle};
                     manager.update(&lease,|s|s.work=work)?;
                 },
                 event=events.recv()=>{
@@ -372,7 +372,7 @@ impl VoiceManager {
                     match &event {
                         VoiceEvent::Final{transcript}=>{
                             if transcript.session_id!=lease.session_id{continue;}
-                            if doc.commit_voice(transcript).map_err(|_|VoiceRejection::Protocol)?.is_some(){workspace.note_message(&chat,&transcript.text);}
+                            if doc.commit_voice(transcript).map_err(|_|VoiceRejection::Protocol)?.is_some(){workspace.note_message(&thread,&transcript.text);}
                         },
                         VoiceEvent::Partial{generation,..} | VoiceEvent::InvalidatePlayout{generation,..} if *generation!=lease.generation=>continue,
                         VoiceEvent::Closed{generation,reason}=>{if *generation!=lease.generation{continue;}return reason.map_or(Ok(()),Err);},
@@ -388,8 +388,8 @@ impl VoiceManager {
             attempt.cancel();
             let empty = doc.watch_messages().borrow().entries.is_empty();
             if !attempted.load(Ordering::Acquire) && empty {
-                let _ = sessions.interrupt(&chat).await;
-                let _ = workspace.delete_chat(&chat);
+                let _ = sessions.interrupt(&thread).await;
+                let _ = workspace.delete_thread(&thread);
             }
         });
         Ok(prepared)
@@ -485,7 +485,7 @@ mod tests {
         drop(owner);
         let successor = m.reserve("next").unwrap();
         m.stop_remote(&lease).unwrap();
-        assert!(m.owns_chat("next"));
+        assert!(m.owns_thread("next"));
         m.stop(&successor).unwrap();
     }
 }

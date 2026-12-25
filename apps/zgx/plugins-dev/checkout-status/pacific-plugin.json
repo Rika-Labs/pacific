@@ -2,7 +2,7 @@
   "id": "checkout-status",
   "name": "Checkout status",
   "version": "1.0.0",
-  "description": "A chat's git status, asked on the device its checkout is on: this Mac or another of yours.",
+  "description": "A thread's git status, asked on the device its checkout is on: this Mac or another of yours.",
   "entry": "init.luau",
   "service": "service.luau",
   "permissions": ["ui.add", "sessions.read", "files.read", "service", "commands", "tools"],

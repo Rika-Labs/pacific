@@ -51,7 +51,7 @@ local model = {
 
 local SCENES_SETTINGS = {
 	{ id = "wallpaper", kind = "wallpaper", section = "Wallpaper" },
-	{ id = "scene", kind = "choice", style = "select", section = "Scene", label = "Scene", description = "What a new chat opens on.", default = "violet-dusk", options = { { value = "shuffle", label = "Shuffle", description = "Another scene each time a new chat opens." }, { value = "violet-dusk", label = "Dusk" }, { value = "aurora", label = "Aurora" }, { value = "blossom", label = "Blossom" }, { value = "lighthouse", label = "Lighthouse" }, { value = "canyon", label = "Canyon" }, { value = "lotus", label = "Lotus" }, { value = "icebergs", label = "Icebergs" }, { value = "wheat", label = "Wheat" }, { value = "volcano", label = "Volcano" }, { value = "terraces", label = "Terraces" }, { value = "surf", label = "Surf" }, { value = "saturnine", label = "Saturnine" }, { value = "rooftops", label = "Rooftops" }, { value = "station", label = "Station" } } },
+	{ id = "scene", kind = "choice", style = "select", section = "Scene", label = "Scene", description = "What a new thread opens on.", default = "violet-dusk", options = { { value = "shuffle", label = "Shuffle", description = "Another scene each time a new thread opens." }, { value = "violet-dusk", label = "Dusk" }, { value = "aurora", label = "Aurora" }, { value = "blossom", label = "Blossom" }, { value = "lighthouse", label = "Lighthouse" }, { value = "canyon", label = "Canyon" }, { value = "lotus", label = "Lotus" }, { value = "icebergs", label = "Icebergs" }, { value = "wheat", label = "Wheat" }, { value = "volcano", label = "Volcano" }, { value = "terraces", label = "Terraces" }, { value = "surf", label = "Surf" }, { value = "saturnine", label = "Saturnine" }, { value = "rooftops", label = "Rooftops" }, { value = "station", label = "Station" } } },
 	{ id = "parallax", kind = "choice", style = "segmented", section = "Motion", label = "Parallax", description = "How far the layers move with the pointer.", default = "normal", options = { { value = "off", label = "Off", description = "The scene holds still." }, { value = "subtle", label = "Subtle" }, { value = "normal", label = "Normal" }, { value = "deep", label = "Deep" } } },
 }
 
@@ -99,7 +99,7 @@ local function publish()
 					id = "parallax-scenes",
 					name = "Parallax scenes",
 					version = "1.0.0",
-					description = "Pacific's member-card scenes behind a new chat, each layer moving with the pointer.",
+					description = "Pacific's member-card scenes behind a new thread, each layer moving with the pointer.",
 					author = { kind = "pacific" },
 					status = "on",
 					permissions = { "ui.change" },
@@ -154,7 +154,7 @@ local function publish()
 		table.insert(list, {
 			plugin = "parallax-scenes",
 			name = "Parallax scenes",
-			description = "Pacific's member-card scenes behind a new chat. Use it as the wallpaper here; Pacific's effect is drawn over the scene.",
+			description = "Pacific's member-card scenes behind a new thread. Use it as the wallpaper here; Pacific's effect is drawn over the scene.",
 			settings = SCENES_SETTINGS,
 			values = scene_values,
 			status = {},
@@ -268,7 +268,7 @@ ui.command {
 }
 ui.command {
 	id = "scenes_on",
-	title = "Parallax scenes, which draws a new chat's background, is on",
+	title = "Parallax scenes, which draws a new thread's background, is on",
 	run = function()
 		model.scenes = true
 		publish()

@@ -1,4 +1,4 @@
--- A browser tab: a web page beside the chat, as Pacific's right panel has it (crates/ui/src/browser: the address bar, back and forward, reload, open in the default
+-- A browser tab: a web page beside the thread, as Pacific's right panel has it (crates/ui/src/browser: the address bar, back and forward, reload, open in the default
 
 local ds = require("@ds")
 local Icon = require("@ds/icon")
@@ -18,7 +18,7 @@ local FIND_SCRIPT = require("@app/screens/panel/find_script")
 local shared: any = nil
 do
 	local ok, found = pcall(function(): any
-		return (require :: any)("@app/screens/chat/shared")
+		return (require :: any)("@app/screens/thread/shared")
 	end)
 	if ok then
 		shared = found
@@ -323,6 +323,11 @@ local function is_file_error(e: any): boolean
 		or string.find(l, "can’t show", 1, true) ~= nil
 end
 
+local tab_in: (key: string, id: string) -> Tab? = (state :: any).record or state.find
+local beside: (key: string) -> { string } = (state :: any).beside or function(key: string): { string }
+	return { state.of(key).active }
+end
+
 local Page: (props: any) -> Node
 M.Browser = ui.component(function(props: Props): Node
 	return ui.presence(profile_name, function(profile: string): Node
@@ -337,7 +342,7 @@ Page = ui.component(function(props: Props): Node
 	local key, id = props.key, props.tab
 	local function tab(): Tab?
 		state.of(key)
-		return state.find(key, id)
+		return tab_in(key, id)
 	end
 	local t0 = tab()
 	local web = page_for(id, profile)
@@ -523,8 +528,7 @@ Page = ui.component(function(props: Props): Node
 		end
 	end)
 	ui.effect(function()
-		local s = state.of(key)
-		if s.active ~= id and annotating:peek()[id] then
+		if not table.find(beside(key), id) and annotating:peek()[id] then
 			stop_annotating()
 		end
 	end)
@@ -1298,21 +1302,21 @@ Page = ui.component(function(props: Props): Node
 		},
 	})
 
-	local chat_id = ui.computed(function(): string?
+	local thread_id = ui.computed(function(): string?
 		local s = read(props.session)
 		return if type(s) == "string" then s elseif type(s) == "table" then s.id else nil
 	end)
 	local function watching(): boolean
-		return not has_page(web) and chat_id:get() ~= nil
+		return not has_page(web) and thread_id:get() ~= nil
 	end
 	ui.effect(function()
 		if not watching() then
 			return
 		end
-		ui.on_cleanup(Previews.use(chat_id:get() :: string))
+		ui.on_cleanup(Previews.use(thread_id:get() :: string))
 	end)
 	local function services(): { any }
-		return Previews.services(chat_id:get())
+		return Previews.services(thread_id:get())
 	end
 	preview_list = services
 

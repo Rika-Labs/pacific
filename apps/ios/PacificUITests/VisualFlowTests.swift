@@ -14,7 +14,7 @@ final class VisualFlowTests: XCTestCase {
 
     func testDashboardControlsDriveTheScript() {
         let app = XCUIApplication()
-        app.launchArguments = ["-demo", "-route", "chat:chat-visuals"]
+        app.launchArguments = ["-demo", "-route", "thread:thread-visuals"]
         app.launch()
 
         let toggle = app.buttons["Show table"]

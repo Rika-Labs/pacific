@@ -1275,8 +1275,8 @@ mod tests {
     #[test]
     fn extracts_luau_location() {
         assert_eq!(
-            extract_luau_location("ui/screens/chat/transcript.luau:412: attempt to index nil"),
-            Some("ui/screens/chat/transcript.luau:412".into())
+            extract_luau_location("ui/screens/thread/transcript.luau:412: attempt to index nil"),
+            Some("ui/screens/thread/transcript.luau:412".into())
         );
         assert_eq!(extract_luau_location("no file here"), None);
     }
@@ -1409,7 +1409,7 @@ mod tests {
             "  \"exception\": {\"type\": \"EXC_CRASH\", \"signal\": \"SIGABRT\"},\n",
             "  \"termination\": {\"indicator\": \"Abort trap: 6\"},\n",
             "  \"faultingThread\": 0,\n",
-            "  \"threads\": [{\"triggered\": true, \"name\": \"chat_persistence::tests::delta_abort_child\", \"frames\": []}]\n",
+            "  \"threads\": [{\"triggered\": true, \"name\": \"thread_persistence::tests::delta_abort_child\", \"frames\": []}]\n",
             "}\n"
         );
         assert!(
@@ -1426,7 +1426,7 @@ mod tests {
             "  \"procName\": \"pacific\",\n",
             "  \"exception\": {\"type\": \"EXC_CRASH\", \"signal\": \"SIGABRT\"},\n",
             "  \"faultingThread\": 0,\n",
-            "  \"threads\": [{\"triggered\": true, \"name\": \"chat_persistence::tests::delta_abort_child\", \"frames\": []}]\n",
+            "  \"threads\": [{\"triggered\": true, \"name\": \"thread_persistence::tests::delta_abort_child\", \"frames\": []}]\n",
             "}\n"
         );
         assert!(parse_macos_ips(test_thread_ips, "install_abc", 1_700_000_000_000).is_none());
@@ -1490,8 +1490,8 @@ mod tests {
             normalize_ephemeral_node_ids("container @999 is 0 wide: give it a width")
         );
         assert_eq!(
-            normalize_ephemeral_node_ids("email alice@123.example and @app/chat and @123abc"),
-            "email alice@123.example and @app/chat and @123abc"
+            normalize_ephemeral_node_ids("email alice@123.example and @app/thread and @123abc"),
+            "email alice@123.example and @app/thread and @123abc"
         );
     }
 }

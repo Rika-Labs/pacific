@@ -53,7 +53,7 @@ Compilation was finished before each measurement. Linux x86_64, Rust 1.97.1.
 [The profiler](../scripts/profile-composer.py) drives real key, clipboard, and
 wheel events without submitting a turn. It samples RSS every 100ms and reads
 process and main-thread CPU counters at phase boundaries. The fixture has two
-seeded chats in its sidebar and no streaming activity. For each binary, use a
+seeded threads in its sidebar and no streaming activity. For each binary, use a
 fresh output directory on the dedicated display:
 
 ```sh

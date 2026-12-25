@@ -81,7 +81,7 @@ fn a_streaming_reply_costs_a_chunk_what_is_new() {
     assert_eq!(app.error(), None);
     table("parse", &parse, BUCKET);
 
-    let app = TestApp::new(|runtime| ScriptHost::new(runtime, ui_dir().join("chat_fixture.luau")));
+    let app = TestApp::new(|runtime| ScriptHost::new(runtime, ui_dir().join("thread_fixture.luau")));
     app.ui.scene.borrow_mut().resize(900., 700.);
     app.frames(2);
     assert!(app.host.run_command("go_s2"));
@@ -89,7 +89,7 @@ fn a_streaming_reply_costs_a_chunk_what_is_new() {
     std::thread::sleep(Duration::from_millis(320));
     assert!(app.host.run_command("start_block_reply"));
     app.frames(5);
-    let draft = app.host.shared("chat.draft", Value::Nil);
+    let draft = app.host.shared("thread.draft", Value::Nil);
     let mut frame = Vec::new();
     let mut idle = Vec::new();
     let mut calls = Vec::new();

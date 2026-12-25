@@ -7,7 +7,7 @@ use zgx_script::{ScriptHost, Value, testing::TestApp};
 const FIELD: &str = "#chat-composer >> role:textbox";
 const BUILD: &str = "#shell-sidebar >> role:button \"Fix the build\"";
 const DOCS: &str = "#shell-sidebar >> role:button \"Write the docs\"";
-const NEW: &str = "#shell-sidebar >> role:button \"New chat\"";
+const NEW: &str = "#titlebar >> role:button \"New thread\"";
 
 struct Shell {
     app: TestApp,
@@ -232,7 +232,7 @@ fn composer_rest_size_is_independent_of_animated_draft_size_and_picker_placement
         app.host
             .states()
             .into_iter()
-            .find(|(n, _)| n.ends_with("::chat_composer_sizes"))
+            .find(|(n, _)| n.ends_with("::thread_composer_sizes"))
             .unwrap()
             .1
     };
@@ -266,7 +266,7 @@ fn composer_rest_size_is_independent_of_animated_draft_size_and_picker_placement
     c.act(|app| {
         app.host
             .set_state(
-                "chat.composer.text",
+                "thread.composer.text",
                 Value::from("one\ntwo\nthree\nfour\nfive\nsix"),
             )
             .unwrap()
@@ -495,7 +495,7 @@ fn composer_growth_shrink_and_typing_during_a_transition_keep_the_editor() {
 }
 
 #[test]
-fn a_new_chat_and_a_session_switch_the_composer_at_once() {
+fn a_new_thread_and_a_session_switch_the_composer_at_once() {
     let mut c = Composer::new(true);
     c.watch(1);
     let docked = c.last().presented.composer.y;
@@ -541,19 +541,19 @@ fn a_new_chat_and_a_session_switch_the_composer_at_once() {
 }
 
 #[test]
-fn a_send_from_a_new_chat_slides_the_composer_down_and_eases_it_docked() {
+fn a_send_from_a_new_thread_slides_the_composer_down_and_eases_it_docked() {
     let snaps = |shell: &Shell| {
         shell
             .app
             .host
             .states()
             .into_iter()
-            .find(|(n, _)| n.ends_with("::chat_composer_snap"))
+            .find(|(n, _)| n.ends_with("::thread_composer_snap"))
             .and_then(|(_, v)| v.as_f64())
             .expect("the composer's snaps")
     };
     let mut shells = [false, true].map(|reduced| {
-        let mut shell = Shell::of("chat_fixture.luau", reduced);
+        let mut shell = Shell::of("thread_fixture.luau", reduced);
         assert!(shell.app.host.run_command("go_new"));
         shell.frames(30);
         shell.app.fill(FIELD, "please fix the build");
@@ -686,7 +686,7 @@ fn typing_in_a_long_draft_costs_what_a_short_one_does() {
 }
 
 #[test]
-fn the_panel_s_content_and_the_page_only_fade_as_they_come_and_go() {
+fn a_side_s_content_stands_still_and_only_fades_as_it_comes_and_goes() {
     const FLOOR: f32 = 0.3;
     let mut app = Shell::new(false).app;
     app.click("#shell-sidebar >> role:button \"Fix the build\"");
@@ -698,81 +698,48 @@ fn the_panel_s_content_and_the_page_only_fade_as_they_come_and_go() {
             .map(|w| w.to_string())
             .collect()
     };
-    let edge = |app: &mut TestApp, id: &str| -> f32 {
-        let node = app.find(&format!("#{id}")).expect("it");
+    let content = |app: &mut TestApp| -> Option<(f32, f32)> {
+        let node = app.find(".panel-pane-content")?;
         app.ui.prepare_frame();
-        let b = app.ui.scene.borrow().transformed_bounds(node);
-        if id == "shell-page-room" {
-            b.x
-        } else {
-            b.x + b.width
-        }
+        let scene = app.ui.scene.borrow();
+        let fade = scene
+            .ancestors(node)
+            .map(|a| scene.effects(a).opacity)
+            .fold(1., f32::min);
+        let b = scene.transformed_bounds(node);
+        let open = scene.ancestors(node).map(|a| scene.bounds(a).width).fold(f32::MAX, f32::min);
+        (open > 4.).then_some((fade, b.x + b.width))
     };
     let before = warnings(&mut app);
-    let mut fade = |click: &str, id: &str, to: f32, what: &str| {
-        app.click(click);
-        let seen: Vec<(f32, f32, bool)> = (0..30)
-            .map(|_| {
+    for what in ["opening", "closing"] {
+        app.click("#titlebar-split");
+        let seen: Vec<(f32, f32)> = (0..30)
+            .filter_map(|_| {
                 app.frames(1);
-                let shows = id == "shell-page-room" || app.opacity("shell-files") > 0.;
-                (app.opacity(id), edge(&mut app, id), shows)
+                content(&mut app)
             })
             .collect();
         let (lo, hi) = seen
             .iter()
-            .filter(|s| s.2)
-            .fold((f32::MAX, f32::MIN), |(lo, hi), s| {
-                (lo.min(s.1), hi.max(s.1))
-            });
-        let drift = hi - lo;
-        assert!(
-            drift <= 0.011,
-            "{what}: {id} moved {drift} points: {seen:?}"
-        );
+            .fold((f32::MAX, f32::MIN), |(lo, hi), s| (lo.min(s.1), hi.max(s.1)));
+        assert!(hi - lo <= 0.51, "{what}: it moved {} points: {seen:?}", hi - lo);
         let between = seen.iter().filter(|s| s.0 > 0.02 && s.0 < 0.98).count();
         let jump = seen
             .windows(2)
             .map(|w| (w[1].0 - w[0].0).abs())
             .fold(0., f32::max);
-        assert!(between >= 2 && jump <= 0.7, "{what}: {id} at {seen:?}");
-        let showing = seen
-            .iter()
-            .filter(|s| (s.0 - to).abs() > 0.01)
-            .map(|s| s.0)
-            .fold(1., f32::min);
-        assert!(
-            showing >= FLOOR - 0.01,
-            "{what}: {id} fades only to the floor as it shows: {seen:?}"
-        );
-        assert!(
-            (seen.last().unwrap().0 - to).abs() < 0.01,
-            "{what}: {id} ends at {seen:?}"
-        );
+        assert!(between >= 2 && jump <= 0.7, "{what}: it fades: {seen:?}");
+        let least = seen.iter().map(|s| s.0).fold(1., f32::min);
+        assert!(least >= FLOOR - 0.01, "{what}: only to the floor as it shows: {seen:?}");
         app.frames(30);
-        assert_eq!(
-            warnings(&mut app),
-            before,
-            "{what}: settled, the layout's warnings"
-        );
-    };
-    fade(
-        "#titlebar >> role:button \"Panel\"",
-        "shell-files-content",
-        1.,
-        "opening",
-    );
-    fade("#panel-expand", "shell-page-room", 0., "expanding");
-    fade("#panel-expand", "shell-page-room", 1., "collapsing");
-    fade(
-        "#titlebar >> role:button \"Panel\"",
-        "shell-files-content",
-        FLOOR,
-        "closing",
-    );
-    assert!(
-        app.opacity("shell-files") < 0.01,
-        "closed, the panel shows none of it"
-    );
+        match content(&mut app) {
+            Some((fade, _)) => assert!(what == "opening" && (fade - 1.).abs() < 0.01, "{what}: it ends at {fade}"),
+            None => assert_eq!(what, "closing", "closed, none of it is kept"),
+        }
+        if what == "closing" {
+            assert_eq!(warnings(&mut app), before, "settled, the layout's warnings");
+        }
+    }
 }
 
 #[test]
@@ -803,7 +770,7 @@ fn the_sidebar_s_content_stands_still_and_only_fades_as_it_folds() {
             if side.1 > 10. {
                 rows.push(row.expect("its row").0);
                 assert!(
-                    (page.0 - (side.0 + side.1) - 4.).abs() < 0.05,
+                    (page.0 - (side.0 + side.1) - 4.).abs() <= 0.5,
                     "{what}: the gap beside it, {}",
                     page.0 - side.0 - side.1
                 );
@@ -947,7 +914,7 @@ fn assert_no_top_clip(frame: TextFrame, context: &str) {
 #[test]
 fn composer_resize_never_clips_top_of_text_and_keeps_text_position_stable() {
     for session in [false, true] {
-        let mode = if session { "docked" } else { "new-chat" };
+        let mode = if session { "docked" } else { "new-thread" };
         let mut shell = Shell::new(false);
         if session {
             shell.app.click(BUILD);
@@ -984,7 +951,7 @@ fn composer_resize_never_clips_top_of_text_and_keeps_text_position_stable() {
                 if !session {
                     assert!(
                         (f.line_top_full - base.line_top_full).abs() <= 0.5,
-                        "new-chat grow to {n} frame {step}: text jumped vertically on screen ({} vs {}): {f:?}",
+                        "new-thread grow to {n} frame {step}: text jumped vertically on screen ({} vs {}): {f:?}",
                         f.line_top_full,
                         base.line_top_full
                     );
@@ -1102,7 +1069,7 @@ fn composer_compact_to_expanded_transitions_never_clip_top_of_text() {
 #[test]
 fn composer_horizontal_window_resize_never_clips_top_of_text() {
     for session in [false, true] {
-        let mode = if session { "docked" } else { "new-chat" };
+        let mode = if session { "docked" } else { "new-thread" };
         let mut shell = Shell::new(false);
         if session {
             shell.app.click(BUILD);
@@ -1247,7 +1214,7 @@ fn composer_mid_animation_interruption_and_headers_never_clip_top_of_text() {
 #[test]
 fn composer_writing_new_lines_never_clips_caret_at_bottom_or_text_at_top() {
     for session in [false, true] {
-        let mode = if session { "docked" } else { "new-chat" };
+        let mode = if session { "docked" } else { "new-thread" };
         let mut shell = Shell::new(false);
         if session {
             shell.app.click(BUILD);

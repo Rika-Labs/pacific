@@ -3,7 +3,7 @@ local ds = require("@ds")
 ds.setup()
 local T = require("@ds/transcript")
 local Lightbox = require("@ds/lightbox")
-local ReplyImages = require("@app/screens/chat/reply_images")
+local ReplyImages = require("@app/screens/thread/reply_images")
 local gone = ui.state("test_sent_gone", false)
 
 local remote = ui.state("test_sent_remote", true)
@@ -12,7 +12,7 @@ local generation = ui.state("test_sent_generation", 1)
 local pending = ui.state("test_sent_pending", "")
 
 local sent = ReplyImages.for_attachments(function(): any
-	return { id = "chat-1", device = if remote:get() then "other" else "me", here = "me" }
+	return { id = "thread-1", device = if remote:get() then "other" else "me", here = "me" }
 end, function(_target: any, path: string): any
 	reads:set(reads:peek() .. path .. "\n")
 	return {

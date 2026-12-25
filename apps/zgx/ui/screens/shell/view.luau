@@ -1,83 +1,153 @@
--- How the main window is laid out, as chosen: the sidebar collapsed away (kept across launches), and each session's panel open or not.
+-- How the main window is laid out, as chosen: the sidebar collapsed away (kept across launches), and which tabs share the screen for the thread open.
 
+local policy = require("@app/screens/shell/fit_policy")
 local route = require("@app/screens/shell/route")
+local spaces = require("@account/spaces")
+local state = require("@app/screens/panel/state")
 
 local M = {}
 
 M.rail = false
 
 M.collapsed = ui.persist("shell_collapsed", false)
-M.panels = ui.state("shell_panel_open", {} :: { [string]: boolean })
-M.expanded_panels = ui.state("shell_panel_expanded", {} :: { [string]: boolean })
-local function owner(c: any): string?
-	if c.name == "plugin" and c.plugin and c.page then
-		return `page:{c.plugin}/{c.page}`
-	end
-	if c.name == "home" then
-		return "home"
-	end
-	return if c.name == "session" then c.session else nil
-end
-local function session(): string?
-	return owner(route.chat:get())
-end
-local split_grouped = ui.shared("split.grouped", {} :: { string })
-local function sharing(id: string, peek: boolean?): { string }
-	local g = if peek then split_grouped:peek() else split_grouped:get()
-	if table.find(g, id) then
-		return g
-	end
-	return { id }
-end
-M.files = ui.computed(function(): boolean
-	local id = session()
-	if id == nil then
+
+local THREAD = "^thread:(.*)$"
+
+function state.starts_with_overview(key: string, tracked: boolean): boolean
+	local id = string.match(key, THREAD)
+	if not id then
 		return false
 	end
-	local open = M.panels:get()
-	for _, member in sharing(id) do
-		if open[member] == true then
-			return true
-		end
-	end
-	return false
+	return spaces.is(if tracked then spaces.get(id) else spaces.known(id))
+end
+
+M.viewport = ui.state("shell_viewport_w", 0)
+M.cramped = ui.computed(function(): boolean
+	local w = M.viewport:get()
+	return w > 0 and w < policy.THREAD_PANEL_MIN + policy.RIGHT_PANE_MIN
 end)
-function M.set_files(on: boolean)
-	local id = owner(route.chat:peek())
-	if not id then
-		return
+
+local split_grouped = ui.shared("split.grouped", {} :: { string })
+
+local function own(): string
+	local c = route.thread:get()
+	if c.name == "plugin" then
+		return `page:{c.plugin}/{c.page}`
+	elseif c.name == "session" then
+		return `thread:{c.session}`
 	end
-	local members = sharing(id, true)
-	local was_open = M.files:peek()
-	local now = table.clone(M.panels:peek())
-	for _, member in members do
-		now[member] = if on then true else nil
-	end
-	M.panels:set(now)
-	if not on then
+	local p = route.project:get()
+	return if p then `project:{p.id}` else state.NO_PROJECT
+end
+
+local function has_thread(ids: { string }): boolean
+	return table.find(ids, state.THREAD) ~= nil
+end
+
+local function key(): string
+	local mine = own()
+	local members = split_grouped:get()
+	local alone = not state.of(mine).active and #state.beside(mine) == 1
+	if alone and #members > 1 and table.find(members, string.match(mine, THREAD) or "") then
 		for _, member in members do
-			if M.expanded_panels:peek()[member] then
-				M.expanded_panels:set_key(member, nil)
+			local ids = state.beside(`thread:{member}`)
+			if #ids > 1 and has_thread(ids) then
+				return `thread:{member}`
 			end
 		end
-	else
-		require("@app/screens/shell/fit").panel_opened(was_open)
 	end
+	return mine
 end
-function M.toggle_files()
-	M.set_files(not M.files:peek())
-end
-M.expanded = ui.computed(function(): boolean
-	local id = session()
-	return id ~= nil and M.files:get() and M.expanded_panels:get()[id] == true
+
+M.own = ui.computed(own)
+M.key = ui.computed(key)
+M.session = route.session_by(function(): string?
+	return string.match(key(), THREAD)
 end)
-function M.toggle_expanded()
-	local id = owner(route.chat:peek())
-	if not id or not M.files:peek() then
+local function wanted(): { string }
+	local k = key()
+	return if M.cramped:get() then { state.of(k).active or state.THREAD } else state.beside(k)
+end
+local function files(): boolean
+	local ids = wanted()
+	return #ids > 1 or not has_thread(ids)
+end
+local function expanded(): boolean
+	return not has_thread(wanted())
+end
+
+M.wanted = ui.computed(wanted)
+M.files = ui.computed(files)
+M.expanded = ui.computed(expanded)
+M.split = ui.computed(function(): boolean
+	return #wanted() > 1
+end)
+M.shows_files, M.shows_expanded = files, expanded
+
+function M.is_open(): boolean
+	return M.files:peek()
+end
+
+function M.can_split(): boolean
+	local k = key()
+	return string.match(k, THREAD) ~= nil or #state.of(k).tabs > 0
+end
+
+function M.show_thread()
+	state.show_thread(M.key:peek())
+end
+route.again = M.show_thread
+
+local put_by: { [string]: state.Group } = {}
+
+local function split_with_last(k: string)
+	if #state.of(k).tabs > 0 then
+		state.pair(k)
 		return
 	end
-	M.expanded_panels:set_key(id, if M.expanded:peek() then nil else true)
+	state.open(k, "overview")
+	state.place(k, "overview", state.THREAD, "right")
+	state.show_thread(k)
 end
+
+function M.set_files(on: boolean, as_it_was: boolean?)
+	if on and route.current:peek().name == "settings" then
+		route.leave_settings()
+	end
+	local k = M.key:peek()
+	local open = M.files:peek()
+	if on then
+		local was = put_by[k]
+		put_by[k] = nil
+		if not state.showing(k) and not open then
+			split_with_last(k)
+		elseif was and as_it_was and table.find(was.ids, state.of(k).active or "") then
+			state.restore(k, was)
+		end
+		require("@app/screens/shell/fit").panel_opened(open)
+		return
+	end
+	if not open then
+		return
+	end
+	for _, g in state.groups(k) do
+		if has_thread(g.ids) and #wanted() > 1 then
+			put_by[k] = g
+			state.unsplit(k, state.THREAD)
+		end
+	end
+	state.show_thread(k)
+end
+
+function M.toggle_split()
+	local k = M.key:peek()
+	if #state.beside(k) > 1 then
+		state.unsplit(k, state.of(k).active or state.THREAD)
+	else
+		split_with_last(k)
+	end
+end
+
 M.sidebar_shown = ui.state("shell_sidebar_shown", 0)
 M.seam_reset = ui.state("shell_seam_reset", 0)
 M.palette = ui.state("shell_palette_open", false)

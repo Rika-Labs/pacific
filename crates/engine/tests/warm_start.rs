@@ -274,38 +274,38 @@ impl Rig {
         client.call(method, params).await.expect(method)
     }
 
-    async fn warm_with(&self, chat: &str, request: RunRequest, typed: bool) -> serde_json::Value {
+    async fn warm_with(&self, thread: &str, request: RunRequest, typed: bool) -> serde_json::Value {
         let mut request = serde_json::to_value(request).unwrap();
         if request["harness"].is_null() {
             request["harness"] = serde_json::to_value(HarnessId::Mock).unwrap();
         }
         self.rpc(
             "WarmStart",
-            serde_json::json!({ "chatId": chat, "request": request, "typed": typed }),
+            serde_json::json!({ "chatId": thread, "request": request, "typed": typed }),
         )
         .await
     }
 
-    async fn warm(&self, chat: &str, model: &str, typed: bool) -> serde_json::Value {
-        self.warm_with(chat, ask(model, &self.cwd()), typed).await
+    async fn warm(&self, thread: &str, model: &str, typed: bool) -> serde_json::Value {
+        self.warm_with(thread, ask(model, &self.cwd()), typed).await
     }
 
-    async fn send_with(&self, chat: &str, request: RunRequest) {
+    async fn send_with(&self, thread: &str, request: RunRequest) {
         let device = self.core.device_id.clone();
         self.rpc(
             "Mutate",
-            serde_json::json!({ "op": "createChat", "chatId": chat, "deviceId": device, "cwd": request.cwd }),
+            serde_json::json!({ "op": "createChat", "chatId": thread, "deviceId": device, "cwd": request.cwd }),
         )
         .await;
-        self.queue(chat, request).await;
+        self.queue(thread, request).await;
     }
 
-    async fn queue(&self, chat: &str, request: RunRequest) {
+    async fn queue(&self, thread: &str, request: RunRequest) {
         let prompt = request.prompt.clone();
         let request = serde_json::to_value(request).unwrap();
         self.rpc(
             "QueueCommand",
-            serde_json::json!({ "chatId": chat, "command": { "kind": "run", "messageId": format!("m-{}", prompt.len()), "request": request } }),
+            serde_json::json!({ "chatId": thread, "command": { "kind": "run", "messageId": format!("m-{}", prompt.len()), "request": request } }),
         )
         .await;
         wait_for(&format!("the run of {prompt:?}"), || {
@@ -319,10 +319,10 @@ impl Rig {
         .await;
     }
 
-    async fn send(&self, chat: &str, model: &str, prompt: &str) {
+    async fn send(&self, thread: &str, model: &str, prompt: &str) {
         let mut request = ask(model, &self.cwd());
         request.prompt = prompt.into();
-        self.send_with(chat, request).await;
+        self.send_with(thread, request).await;
     }
 
     fn warm_key(&self, n: usize) -> String {
@@ -330,23 +330,23 @@ impl Rig {
     }
 }
 
-const CHAT: &str = "0f3b2a1c-9d4e-4c5b-8a7f-123456789abc";
+const THREAD: &str = "0f3b2a1c-9d4e-4c5b-8a7f-123456789abc";
 const OTHER: &str = "1f3b2a1c-9d4e-4c5b-8a7f-123456789abc";
 
 #[tokio::test]
 async fn enter_runs_in_the_warm_start_and_nothing_reached_it_before() {
     let rig = rig(true);
-    let answer = rig.warm(CHAT, "mock-1", false).await;
+    let answer = rig.warm(THREAD, "mock-1", false).await;
     assert_eq!(answer["outcome"], "started");
-    assert!(rig.core.workspace.chat(CHAT).unwrap().is_none());
-    assert_eq!(rig.core.sessions.warm_chats(), vec![CHAT.to_string()]);
+    assert!(rig.core.workspace.thread(THREAD).unwrap().is_none());
+    assert_eq!(rig.core.sessions.warm_threads(), vec![THREAD.to_string()]);
     let typed = "fix the \"parser\" — 日本語 ✓\nand the lexer";
-    rig.send(CHAT, "mock-1", typed).await;
+    rig.send(THREAD, "mock-1", typed).await;
     let seen = rig.seen.lock().unwrap();
     assert_eq!(seen.prewarms.len(), 1);
     assert!(
-        seen.prewarms[0].0.starts_with(CHAT),
-        "keyed by the chat: {}",
+        seen.prewarms[0].0.starts_with(THREAD),
+        "keyed by the thread: {}",
         seen.prewarms[0].0
     );
     assert_eq!(
@@ -356,15 +356,15 @@ async fn enter_runs_in_the_warm_start_and_nothing_reached_it_before() {
     );
     assert!(seen.early_prompts.is_empty(), "no prompt before Enter");
     assert!(seen.discarded.is_empty());
-    assert!(rig.core.sessions.warm_chats().is_empty());
+    assert!(rig.core.sessions.warm_threads().is_empty());
 }
 
 #[tokio::test]
 async fn the_same_ask_again_renews_it_and_never_starts_a_second() {
     let rig = rig(true);
-    assert_eq!(rig.warm(CHAT, "mock-1", false).await["outcome"], "started");
-    assert_eq!(rig.warm(CHAT, "mock-1", false).await["outcome"], "renewed");
-    assert_eq!(rig.warm(CHAT, "mock-1", true).await["outcome"], "renewed");
+    assert_eq!(rig.warm(THREAD, "mock-1", false).await["outcome"], "started");
+    assert_eq!(rig.warm(THREAD, "mock-1", false).await["outcome"], "renewed");
+    assert_eq!(rig.warm(THREAD, "mock-1", true).await["outcome"], "renewed");
     assert_eq!(rig.seen.lock().unwrap().prewarms.len(), 1);
 }
 
@@ -383,11 +383,11 @@ async fn a_changed_config_starts_another_in_its_place() {
     for (what, change) in changes {
         let rig = rig(true);
         let other = tempfile::tempdir().unwrap();
-        rig.warm(CHAT, "mock-1", false).await;
+        rig.warm(THREAD, "mock-1", false).await;
         let mut changed = ask("mock-1", &rig.cwd());
         change(&mut changed, other.path());
         assert_eq!(
-            rig.warm_with(CHAT, changed.clone(), false).await["outcome"],
+            rig.warm_with(THREAD, changed.clone(), false).await["outcome"],
             "started",
             "{what}"
         );
@@ -403,7 +403,7 @@ async fn a_changed_config_starts_another_in_its_place() {
             "{what}: the old one ended"
         );
         changed.prompt = format!("with the new {what}");
-        rig.send_with(CHAT, changed).await;
+        rig.send_with(THREAD, changed).await;
         assert_eq!(rig.seen.lock().unwrap().runs[0].0, second, "{what}: taken");
     }
 }
@@ -411,8 +411,8 @@ async fn a_changed_config_starts_another_in_its_place() {
 #[tokio::test]
 async fn sent_with_another_config_than_warmed_it_is_not_used() {
     let rig = rig(true);
-    rig.warm(CHAT, "mock-1", false).await;
-    rig.send(CHAT, "mock-2", "changed at the last moment").await;
+    rig.warm(THREAD, "mock-1", false).await;
+    rig.send(THREAD, "mock-2", "changed at the last moment").await;
     let seen = rig.seen.lock().unwrap();
     assert_eq!(seen.discarded, vec![seen.prewarms[0].0.clone()]);
     assert_eq!(seen.runs.len(), 1);
@@ -426,11 +426,11 @@ async fn sent_with_another_config_than_warmed_it_is_not_used() {
 #[tokio::test]
 async fn sent_with_another_agent_ends_the_warm_start() {
     let rig = rig(true);
-    rig.warm(CHAT, "mock-1", false).await;
+    rig.warm(THREAD, "mock-1", false).await;
     let mut request = ask("pi-1", &rig.cwd());
     request.harness = Some(HarnessId::Pi);
     request.prompt = "on another agent".into();
-    rig.send_with(CHAT, request).await;
+    rig.send_with(THREAD, request).await;
     let seen = rig.seen.lock().unwrap();
     assert_eq!(
         seen.discarded,
@@ -449,17 +449,17 @@ async fn sending_before_it_is_ready_takes_it_once_launched() {
     }));
     let warming = {
         let rig = rig.clone();
-        tokio::spawn(async move { rig.warm(CHAT, "mock-1", false).await })
+        tokio::spawn(async move { rig.warm(THREAD, "mock-1", false).await })
     };
     wait_for("the ask registered", || {
-        !rig.core.sessions.warm_chats().is_empty()
+        !rig.core.sessions.warm_threads().is_empty()
     })
     .await;
     assert!(
         rig.seen.lock().unwrap().prewarms.is_empty(),
         "still launching"
     );
-    rig.send(CHAT, "mock-1", "right away").await;
+    rig.send(THREAD, "mock-1", "right away").await;
     assert_eq!(warming.await.unwrap()["outcome"], "started");
     let seen = rig.seen.lock().unwrap();
     assert_eq!(seen.prewarms.len(), 1);
@@ -473,23 +473,23 @@ async fn sending_before_it_is_ready_takes_it_once_launched() {
 #[tokio::test]
 async fn an_ask_after_the_send_starts_nothing() {
     let rig = rig(true);
-    rig.send(CHAT, "mock-1", "sent first").await;
+    rig.send(THREAD, "mock-1", "sent first").await;
     assert_eq!(
-        rig.warm(CHAT, "mock-1", true).await["outcome"],
+        rig.warm(THREAD, "mock-1", true).await["outcome"],
         "unsupported"
     );
     assert!(rig.seen.lock().unwrap().prewarms.is_empty());
-    assert!(rig.core.sessions.warm_chats().is_empty());
+    assert!(rig.core.sessions.warm_threads().is_empty());
 }
 
 #[tokio::test]
-async fn an_existing_chat_is_never_warmed() {
+async fn an_existing_thread_is_never_warmed() {
     let rig = rig(true);
-    rig.send(CHAT, "mock-1", "first").await;
-    wait_for("its turn ended", || !rig.core.sessions.turn_in_flight(CHAT)).await;
-    rig.core.sessions.interrupt(CHAT).await.ok();
+    rig.send(THREAD, "mock-1", "first").await;
+    wait_for("its turn ended", || !rig.core.sessions.turn_in_flight(THREAD)).await;
+    rig.core.sessions.interrupt(THREAD).await.ok();
     assert_eq!(
-        rig.warm(CHAT, "mock-1", true).await["outcome"],
+        rig.warm(THREAD, "mock-1", true).await["outcome"],
         "unsupported"
     );
     rig.rpc(
@@ -513,7 +513,7 @@ async fn a_new_worktree_starts_nothing_early() {
     let answer = rig
         .rpc(
             "WarmStart",
-            serde_json::json!({ "chatId": CHAT, "request": request, "typed": false }),
+            serde_json::json!({ "chatId": THREAD, "request": request, "typed": false }),
         )
         .await;
     assert_eq!(answer["outcome"], "unsupported");
@@ -523,13 +523,13 @@ async fn a_new_worktree_starts_nothing_early() {
 #[tokio::test]
 async fn a_stop_ends_it() {
     let rig = rig(true);
-    rig.warm(CHAT, "mock-1", false).await;
-    rig.rpc("WarmStop", serde_json::json!({ "chatId": CHAT }))
+    rig.warm(THREAD, "mock-1", false).await;
+    rig.rpc("WarmStop", serde_json::json!({ "chatId": THREAD }))
         .await;
-    assert!(rig.core.sessions.warm_chats().is_empty());
+    assert!(rig.core.sessions.warm_threads().is_empty());
     let key = rig.warm_key(0);
     assert_eq!(rig.seen.lock().unwrap().discarded, vec![key]);
-    rig.send(CHAT, "mock-1", "later").await;
+    rig.send(THREAD, "mock-1", "later").await;
     assert_eq!(rig.seen.lock().unwrap().runs[0].0, "");
 }
 
@@ -541,13 +541,13 @@ async fn a_stop_during_its_launch_ends_what_it_made() {
     }));
     let warming = {
         let rig = rig.clone();
-        tokio::spawn(async move { rig.warm(CHAT, "mock-1", false).await })
+        tokio::spawn(async move { rig.warm(THREAD, "mock-1", false).await })
     };
     wait_for("the ask registered", || {
-        !rig.core.sessions.warm_chats().is_empty()
+        !rig.core.sessions.warm_threads().is_empty()
     })
     .await;
-    rig.rpc("WarmStop", serde_json::json!({ "chatId": CHAT }))
+    rig.rpc("WarmStop", serde_json::json!({ "chatId": THREAD }))
         .await;
     assert_eq!(warming.await.unwrap()["outcome"], "unsupported");
     let seen = rig.seen.lock().unwrap();
@@ -558,10 +558,10 @@ async fn a_stop_during_its_launch_ends_what_it_made() {
 #[tokio::test]
 async fn the_app_quitting_ends_every_one() {
     let rig = rig(true);
-    rig.warm(CHAT, "mock-1", false).await;
+    rig.warm(THREAD, "mock-1", false).await;
     rig.warm(OTHER, "mock-1", false).await;
     rig.core.sessions.warm_stop_all().await;
-    assert!(rig.core.sessions.warm_chats().is_empty());
+    assert!(rig.core.sessions.warm_threads().is_empty());
     assert_eq!(rig.seen.lock().unwrap().discarded.len(), 2);
 }
 
@@ -578,7 +578,7 @@ async fn an_engine_restart_mid_warm_leaves_nothing_and_the_send_still_runs() {
         project,
         data,
     };
-    rig.warm(CHAT, "mock-1", true).await;
+    rig.warm(THREAD, "mock-1", true).await;
     rig.core.shutdown().await;
     let key = rig.warm_key(0);
     assert_eq!(
@@ -599,8 +599,8 @@ async fn an_engine_restart_mid_warm_leaves_nothing_and_the_send_still_runs() {
         project,
         data,
     };
-    assert!(rig.core.sessions.warm_chats().is_empty());
-    rig.send(CHAT, "mock-1", "after the restart").await;
+    assert!(rig.core.sessions.warm_threads().is_empty());
+    rig.send(THREAD, "mock-1", "after the restart").await;
     let seen = seen.lock().unwrap();
     assert_eq!(
         seen.prompts(),
@@ -614,14 +614,14 @@ async fn one_being_written_is_never_stopped_and_one_abandoned_always_is() {
     rig.core
         .sessions
         .set_warm_leases(Duration::from_millis(300), Duration::from_millis(500));
-    rig.warm(CHAT, "mock-1", false).await;
+    rig.warm(THREAD, "mock-1", false).await;
     rig.warm(OTHER, "mock-1", true).await;
     for _ in 0..10 {
         tokio::time::sleep(Duration::from_millis(150)).await;
         assert_eq!(rig.warm(OTHER, "mock-1", true).await["outcome"], "renewed");
     }
     assert_eq!(
-        rig.core.sessions.warm_chats(),
+        rig.core.sessions.warm_threads(),
         vec![OTHER.to_string()],
         "the empty open stopped; the one being written stays"
     );
@@ -631,7 +631,7 @@ async fn one_being_written_is_never_stopped_and_one_abandoned_always_is() {
         "never restarted"
     );
     wait_for("the abandoned one stopped", || {
-        rig.core.sessions.warm_chats().is_empty()
+        rig.core.sessions.warm_threads().is_empty()
     })
     .await;
     assert_eq!(rig.seen.lock().unwrap().discarded.len(), 2);
@@ -641,7 +641,7 @@ async fn one_being_written_is_never_stopped_and_one_abandoned_always_is() {
 async fn a_harness_that_cannot_park_is_not_warmed() {
     let cold = rig(false);
     assert_eq!(
-        cold.warm(CHAT, "mock-1", false).await["outcome"],
+        cold.warm(THREAD, "mock-1", false).await["outcome"],
         "unsupported"
     );
     assert!(cold.seen.lock().unwrap().prewarms.is_empty());
@@ -650,8 +650,8 @@ async fn a_harness_that_cannot_park_is_not_warmed() {
 #[tokio::test]
 async fn a_warm_start_is_never_work() {
     let rig = rig(true);
-    rig.warm(CHAT, "mock-1", false).await;
-    assert!(rig.core.sessions.chats_with_work().is_empty());
+    rig.warm(THREAD, "mock-1", false).await;
+    assert!(rig.core.sessions.threads_with_work().is_empty());
 }
 
 #[tokio::test]
@@ -659,23 +659,23 @@ async fn a_cli_update_refuses_and_retires_warm_starts() {
     let rig = rig(true);
     rig.core.registry.begin_update(HarnessId::Mock);
     assert_eq!(
-        rig.warm(CHAT, "mock-1", false).await["outcome"],
+        rig.warm(THREAD, "mock-1", false).await["outcome"],
         "unsupported"
     );
     rig.core.registry.end_update(HarnessId::Mock);
-    assert_eq!(rig.warm(CHAT, "mock-1", false).await["outcome"], "started");
+    assert_eq!(rig.warm(THREAD, "mock-1", false).await["outcome"], "started");
     rig.core.registry.begin_update(HarnessId::Mock);
     let device = rig.core.device_id.clone();
     rig.rpc(
         "Mutate",
-        serde_json::json!({ "op": "createChat", "chatId": CHAT, "deviceId": device, "cwd": rig.cwd() }),
+        serde_json::json!({ "op": "createChat", "chatId": THREAD, "deviceId": device, "cwd": rig.cwd() }),
     )
     .await;
     let mut request = serde_json::to_value(ask("mock-1", &rig.cwd())).unwrap();
     request["prompt"] = "behind the update".into();
     rig.rpc(
         "QueueCommand",
-        serde_json::json!({ "chatId": CHAT, "command": { "kind": "run", "messageId": "m-u", "request": request } }),
+        serde_json::json!({ "chatId": THREAD, "command": { "kind": "run", "messageId": "m-u", "request": request } }),
     )
     .await;
     wait_for("the warm one ended", || {
@@ -715,9 +715,9 @@ async fn a_changed_credential_is_never_run_on_the_old_one() {
     let rig = rig(true);
     let account = Arc::new(Switchable(Mutex::new("account-a".into())));
     rig.core.registry.set_run_environment(account.clone());
-    rig.warm(CHAT, "mock-1", true).await;
+    rig.warm(THREAD, "mock-1", true).await;
     *account.0.lock().unwrap() = "account-b".into();
-    rig.send(CHAT, "mock-1", "on account b").await;
+    rig.send(THREAD, "mock-1", "on account b").await;
     let seen = rig.seen.lock().unwrap();
     assert_eq!(seen.discarded, vec![seen.prewarms[0].0.clone()]);
     assert_eq!(seen.runs[0].0, "", "a runtime of its own");
@@ -726,13 +726,13 @@ async fn a_changed_credential_is_never_run_on_the_old_one() {
 #[tokio::test]
 async fn the_first_message_s_attachments_reach_the_warm_runtime() {
     let rig = rig(true);
-    rig.warm(CHAT, "mock-1", true).await;
+    rig.warm(THREAD, "mock-1", true).await;
     let file = rig.project.path().join("shot.png");
     std::fs::write(&file, b"png").unwrap();
     let mut request = ask("mock-1", &rig.cwd());
     request.prompt = format!("look at @{}", file.display());
     request.attachments = vec![file.to_string_lossy().into_owned()];
-    rig.send_with(CHAT, request).await;
+    rig.send_with(THREAD, request).await;
     let seen = rig.seen.lock().unwrap();
     assert_eq!(seen.runs[0].0, seen.prewarms[0].0, "taken");
     assert_eq!(
@@ -746,11 +746,11 @@ async fn the_first_message_s_attachments_reach_the_warm_runtime() {
 }
 
 #[tokio::test]
-async fn a_warm_started_chat_is_titled_and_its_next_message_goes() {
+async fn a_warm_started_thread_is_titled_and_its_next_message_goes() {
     let rig = rig(true);
-    rig.warm(CHAT, "mock-1", true).await;
-    rig.send(CHAT, "mock-1", "please fix the login flow").await;
-    rig.queue(CHAT, {
+    rig.warm(THREAD, "mock-1", true).await;
+    rig.send(THREAD, "mock-1", "please fix the login flow").await;
+    rig.queue(THREAD, {
         let mut r = ask("mock-1", &rig.cwd());
         r.prompt = "and then the logout".into();
         r
@@ -759,7 +759,7 @@ async fn a_warm_started_chat_is_titled_and_its_next_message_goes() {
     wait_for("the title", || {
         rig.core
             .workspace
-            .chat(CHAT)
+            .thread(THREAD)
             .ok()
             .flatten()
             .and_then(|c| c.title)
@@ -798,7 +798,7 @@ async fn warm_starts_are_bounded() {
         }
     }
     assert_eq!(started, 4);
-    assert_eq!(rig.core.sessions.warm_chats().len(), 4);
+    assert_eq!(rig.core.sessions.warm_threads().len(), 4);
 }
 
 #[tokio::test]
@@ -806,13 +806,13 @@ async fn a_switch_of_native_subagents_is_never_run_on_the_old_setting() {
     let rig = rig(true);
     let mut ask_claude = ask("sonnet", &rig.cwd());
     ask_claude.harness = Some(HarnessId::ClaudeCode);
-    assert_eq!(rig.warm_with(CHAT, ask_claude.clone(), true).await["outcome"], "started");
+    assert_eq!(rig.warm_with(THREAD, ask_claude.clone(), true).await["outcome"], "started");
     rig.core
         .registry
         .set_native_subagents(HarnessId::ClaudeCode, false)
         .unwrap();
     ask_claude.prompt = "after the switch".into();
-    rig.send_with(CHAT, ask_claude).await;
+    rig.send_with(THREAD, ask_claude).await;
     let seen = rig.seen.lock().unwrap();
     assert_eq!(seen.discarded, vec![seen.prewarms[0].0.clone()]);
     assert_eq!(seen.runs[0].0, "", "a runtime of its own");
@@ -823,13 +823,13 @@ async fn a_switch_of_code_mode_is_never_run_on_the_old_setting() {
     let rig = rig(true);
     let mut ask_codex = ask("gpt-5.4", &rig.cwd());
     ask_codex.harness = Some(HarnessId::Codex);
-    assert_eq!(rig.warm_with(CHAT, ask_codex.clone(), true).await["outcome"], "started");
+    assert_eq!(rig.warm_with(THREAD, ask_codex.clone(), true).await["outcome"], "started");
     rig.core
         .registry
         .set_code_mode(HarnessId::Codex, true)
         .unwrap();
     ask_codex.prompt = "after enabling code mode".into();
-    rig.send_with(CHAT, ask_codex).await;
+    rig.send_with(THREAD, ask_codex).await;
     let seen = rig.seen.lock().unwrap();
     assert_eq!(seen.discarded, vec![seen.prewarms[0].0.clone()]);
     assert_eq!(seen.runs[0].0, "", "a runtime of its own");

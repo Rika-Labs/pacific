@@ -9,7 +9,7 @@ final class DuoBarTests: XCTestCase {
 
     private func launch() throws -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-demo", "-fast", "-route", "chat:chat-veil", "-remote-voice"]
+        app.launchArguments = ["-demo", "-fast", "-route", "thread:thread-veil", "-remote-voice"]
         app.launch()
         XCTAssertTrue(app.scrollViews["transcript"].waitForExistence(timeout: 10))
         let companions = app.buttons["session-companions"]
@@ -54,8 +54,8 @@ final class DuoBarTests: XCTestCase {
             compose.tap()
         } else {
             ellipses(app)[0].tap()
-            let item = app.buttons["New Session"]
-            XCTAssertTrue(item.waitForExistence(timeout: 5), "New Session folds into ⋯ by name")
+            let item = app.buttons["New Thread"]
+            XCTAssertTrue(item.waitForExistence(timeout: 5), "New Thread folds into ⋯ by name")
             item.tap()
         }
         XCTAssertTrue(app.textViews["composer-input"].waitForExistence(timeout: 5))

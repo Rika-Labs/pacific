@@ -2,8 +2,8 @@
 
 The compact and expanded composers use the same `ds.Composer` component and
 retain the same textarea while changing mode. The component owns text sizing
-and internal geometry; the chat screen owns placement on the page. Main-chat,
-side-chat and v2 consumers share the sizing contract.
+and internal geometry; the thread screen owns placement on the page. Main-thread,
+side-thread and v2 consumers share the sizing contract.
 
 ## Structure and ownership
 
@@ -13,10 +13,10 @@ side-chat and v2 consumers share the sizing contract.
 | [`ds/composer_metrics.luau`](../ui/ds/composer_metrics.luau) | Adapt the editor's natural text metrics into coherent, revisioned samples. |
 | [`ds/composer_layout.luau`](../ui/ds/composer_layout.luau) | Calculate the complete target geometry and explicit text-expansion history. |
 | [`ds/composer_motion.luau`](../ui/ds/composer_motion.luau) | Present one geometry snapshot per animation frame and handle interruption/snap. |
-| [`screens/chat/composer.luau`](../ui/screens/chat/composer.luau) | Bind session state and place the main composer; retain the model-picker anchor and animate new-chat sends. |
-| [`screens/chat/composer_place.luau`](../ui/screens/chat/composer_place.luau) | Calculate page-placement offsets from published sizes. |
-| [`screens/chat/dock.luau`](../ui/screens/chat/dock.luau) | Dock at the page's foot and calculate transcript clearance. |
-| [`screens/chat/lane_tab.luau`](../ui/screens/chat/lane_tab.luau) | Bind a side chat and publish its presented composer height. |
+| [`screens/thread/composer.luau`](../ui/screens/thread/composer.luau) | Bind session state and place the main composer; retain the model-picker anchor and animate new-thread sends. |
+| [`screens/thread/composer_place.luau`](../ui/screens/thread/composer_place.luau) | Calculate page-placement offsets from published sizes. |
+| [`screens/thread/dock.luau`](../ui/screens/thread/dock.luau) | Dock at the page's foot and calculate transcript clearance. |
+| [`screens/thread/lane_tab.luau`](../ui/screens/thread/lane_tab.luau) | Bind a side thread and publish its presented composer height. |
 
 The data flow is editor metrics → target geometry → presented geometry →
 view and published sizes → page placement/transcript clearance. Footer folding
@@ -27,7 +27,7 @@ the size contract without supplying text-layout rules.
 
 In compact mode, one line of text sits between the leading attachment control
 and trailing controls. Text exceeding the available compact width expands the
-composer; an explicit newline also expands it when width is known. New-chat
+composer; an explicit newline also expands it when width is known. New-thread
 placement forces the expanded form. Attachments, an active question and
 dictation also force expansion.
 
@@ -196,21 +196,21 @@ obsolete generations cannot update a replacement controller.
 | `ready` | Current metrics are valid and the pill is laid out at target height. |
 | `settling`, `context` | Context snap status and the generation the snapshot belongs to. |
 
-A new chat stands near the page's middle, under the title bar. Its top is based
+A new thread stands near the page's middle, under the title bar. Its top is based
 on `rest`, so typing grows the composer downward without moving that top. If
 the presented box would overflow the page's foot, placement lifts it by the
 required amount. A session anchors at the bottom with the dock's 8-point gap.
-The main chat publishes presented height through `shared.dock_h`; side chats'
+The main thread publishes presented height through `shared.dock_h`; side threads'
 `Dock.Dock` publishes their laid-out height for their transcript clearance (they
 take no `on_sizes`). `on_sizes` is called only when one of its fields changes.
 
-While a new chat's model picker is open, a height compensation keeps its chip
+While a new thread's model picker is open, a height compensation keeps its chip
 and picker anchored. Closing the picker releases that compensation with a
-260 ms `out(3)` animation. Sending from a new chat deliberately glides to the
-session dock with the same duration, and the composer eases from its new-chat
+260 ms `out(3)` animation. Sending from a new thread deliberately glides to the
+session dock with the same duration, and the composer eases from its new-thread
 form to its docked one on the way (no snap). The send records the session it
 opens, so both effects that see the move (the page mode's and the routed
-chat's) know it for a send whichever runs first. Other route/split-context changes snap;
+thread's) know it for a send whichever runs first. Other route/split-context changes snap;
 reduced motion snaps these page movements too. Sidebar/page resizing follows
 layout. The rest height and context settlement use no fixed waiting window.
 

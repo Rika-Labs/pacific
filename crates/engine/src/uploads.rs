@@ -599,7 +599,7 @@ fn is_windows_device_name(name: &std::ffi::OsStr) -> bool {
         || numbered("LPT")
 }
 
-pub fn read_chat_image_chunk(
+pub fn read_thread_image_chunk(
     path: &str,
     offset: u64,
     root: &Path,
@@ -607,7 +607,7 @@ pub fn read_chat_image_chunk(
     use std::io::{Read, Seek};
     let refused = |why: &str| EngineError::Other(why.into());
     let resolved = jail_without_links(path, root)
-        .ok_or_else(|| refused("Image is outside the chat's folder, or behind a link"))?;
+        .ok_or_else(|| refused("Image is outside the thread's folder, or behind a link"))?;
     let meta = std::fs::metadata(&resolved)?;
     if !meta.is_file() {
         return Err(refused("Image is not a file"));
@@ -1151,14 +1151,14 @@ mod tests {
     }
 
     #[test]
-    fn chat_images_read_only_raster_files_inside_the_chat_folder() {
+    fn thread_images_read_only_raster_files_inside_the_thread_folder() {
         let folder = tempfile::tempdir().unwrap();
         let elsewhere = tempfile::tempdir().unwrap();
         let png = encoded(3, 2, image::ImageFormat::Png);
         std::fs::create_dir(folder.path().join("shots")).unwrap();
         let inside = folder.path().join("shots").join("before.png");
         std::fs::write(&inside, &png).unwrap();
-        let chunk = read_chat_image_chunk(inside.to_str().unwrap(), 0, folder.path()).unwrap();
+        let chunk = read_thread_image_chunk(inside.to_str().unwrap(), 0, folder.path()).unwrap();
         assert_eq!(BASE64.decode(&chunk.data).unwrap(), png);
         assert!(chunk.done && chunk.mime_type == "image/png" && chunk.name == "before.png");
 
@@ -1169,7 +1169,7 @@ mod tests {
         let (mut offset, mut read) = (0, Vec::new());
         loop {
             let chunk =
-                read_chat_image_chunk(long_path.to_str().unwrap(), offset, folder.path()).unwrap();
+                read_thread_image_chunk(long_path.to_str().unwrap(), offset, folder.path()).unwrap();
             read.extend(BASE64.decode(&chunk.data).unwrap());
             if chunk.done {
                 break;
@@ -1198,17 +1198,17 @@ mod tests {
             .join(elsewhere.path().file_name().unwrap())
             .join("x.png");
         let mut refused = vec![
-            (elsewhere.path().join("x.png"), "outside the chat's folder"),
-            (escape, "outside the chat's folder"),
-            (folder.path().to_path_buf(), "outside the chat's folder"),
-            (PathBuf::from("before.png"), "outside the chat's folder"),
+            (elsewhere.path().join("x.png"), "outside the thread's folder"),
+            (escape, "outside the thread's folder"),
+            (folder.path().to_path_buf(), "outside the thread's folder"),
+            (PathBuf::from("before.png"), "outside the thread's folder"),
             (
                 PathBuf::from(r"\\host\share\x.png"),
-                "outside the chat's folder",
+                "outside the thread's folder",
             ),
             (
                 PathBuf::from("//host/share/x.png"),
-                "outside the chat's folder",
+                "outside the thread's folder",
             ),
             (folder.path().join("shots"), "not a file"),
             (folder.path().join("notes.txt"), "Not a PNG"),
@@ -1245,7 +1245,7 @@ mod tests {
             }
         }
         for (path, why) in refused {
-            let error = read_chat_image_chunk(&path.to_string_lossy(), 0, folder.path())
+            let error = read_thread_image_chunk(&path.to_string_lossy(), 0, folder.path())
                 .expect_err(&format!("read {path:?}"))
                 .to_string();
             assert!(error.contains(why), "{path:?}: {error}");
@@ -1254,7 +1254,7 @@ mod tests {
         #[cfg(unix)]
         {
             let real = std::fs::canonicalize(&inside).unwrap();
-            let via = elsewhere.path().join("chat-folder");
+            let via = elsewhere.path().join("thread-folder");
             std::os::unix::fs::symlink(folder.path(), &via).unwrap();
             for (root, path) in [
                 (folder.path(), inside.clone()),
@@ -1262,7 +1262,7 @@ mod tests {
                 (via.as_path(), via.join("shots").join("before.png")),
                 (via.as_path(), real.clone()),
             ] {
-                let chunk = read_chat_image_chunk(path.to_str().unwrap(), 0, root)
+                let chunk = read_thread_image_chunk(path.to_str().unwrap(), 0, root)
                     .unwrap_or_else(|e| panic!("{path:?} in {root:?}: {e}"));
                 assert_eq!(BASE64.decode(&chunk.data).unwrap(), png);
             }

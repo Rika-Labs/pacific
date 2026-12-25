@@ -120,7 +120,7 @@ apps/android/gradle/wrapper/gradle-wrapper.properties	339
 apps/android/gradlew	8654	
 apps/android/gradlew.bat	2846	
 apps/android/icons/camera.svg	691	
-apps/android/icons/chats.svg	371	
+apps/android/icons/threads.svg	371	
 apps/android/icons/clipboard.svg	500	
 apps/android/icons/github.svg	665	
 apps/android/icons/keyboard-hide.svg	591	
@@ -1235,8 +1235,8 @@ apps/ios/Pacific/Assets.xcassets/FileIcons/fileicon-folders-folder.imageset/file
 apps/ios/Pacific/Assets.xcassets/FileIcons/fileicon-folders-folder.imageset/fileicon-folders-folder.svg	392	
 apps/ios/Pacific/Assets.xcassets/LaunchBackground.colorset/Contents.json	547	
 apps/ios/Pacific/Assets.xcassets/TabIcons/Contents.json	63	
-apps/ios/Pacific/Assets.xcassets/TabIcons/tab-chat.imageset/Contents.json	273	
-apps/ios/Pacific/Assets.xcassets/TabIcons/tab-chat.imageset/tab-chat.svg	1010	
+apps/ios/Pacific/Assets.xcassets/TabIcons/tab-thread.imageset/Contents.json	273	
+apps/ios/Pacific/Assets.xcassets/TabIcons/tab-thread.imageset/tab-thread.svg	1010	
 apps/ios/Pacific/Assets.xcassets/TabIcons/tab-settings.imageset/Contents.json	277	
 apps/ios/Pacific/Assets.xcassets/TabIcons/tab-settings.imageset/tab-settings.svg	1743	
 apps/ios/Pacific/Assets.xcassets/ToolIcons/Contents.json	114	
@@ -1648,7 +1648,7 @@ apps/zgx/src/appshots/macos.rs	44832
 apps/zgx/src/appshots/mod.rs	30941	
 apps/zgx/src/audit_shots.rs	11907	
 apps/zgx/src/auth.rs	42003	modified
-apps/zgx/src/chat.rs	187326	modified
+apps/zgx/src/thread.rs	187326	modified
 apps/zgx/src/chip_copy_tests.rs	1472	
 apps/zgx/src/cloud.rs	13210	
 apps/zgx/src/completion.rs	13560	
@@ -1714,9 +1714,9 @@ apps/zgx/src/themes.rs	13366	modified
 apps/zgx/src/tool_details.rs	9853	
 apps/zgx/src/visuals.rs	58177	
 apps/zgx/src/visuals_tests.rs	27135	
-apps/zgx/tests/chat_drop.rs	6021	
-apps/zgx/tests/chat_paste.rs	2894	
-apps/zgx/tests/chat_window.rs	4869	
+apps/zgx/tests/thread_drop.rs	6021	
+apps/zgx/tests/thread_paste.rs	2894	
+apps/zgx/tests/thread_window.rs	4869	
 apps/zgx/tests/composer_tray.rs	3015	untracked
 apps/zgx/tests/design_lint.rs	7594	
 apps/zgx/tests/hover_cards.rs	6231	
@@ -2586,7 +2586,7 @@ apps/zgx/ui/assets/icons/ui/bell.svg	486
 apps/zgx/ui/assets/icons/ui/bot.svg	963	
 apps/zgx/ui/assets/icons/ui/bus.svg	1062	
 apps/zgx/ui/assets/icons/ui/calendar.svg	339	
-apps/zgx/ui/assets/icons/ui/chat-add.svg	390	
+apps/zgx/ui/assets/icons/ui/thread-add.svg	390	
 apps/zgx/ui/assets/icons/ui/chat-round-line.svg	587	
 apps/zgx/ui/assets/icons/ui/check-circle.svg	234	
 apps/zgx/ui/assets/icons/ui/check.svg	195	
@@ -2661,7 +2661,7 @@ apps/zgx/ui/assets/icons/ui/search.svg	235
 apps/zgx/ui/assets/icons/ui/settings-minimalistic.svg	641	
 apps/zgx/ui/assets/icons/ui/settings.svg	1677	
 apps/zgx/ui/assets/icons/ui/shield-check.svg	716	
-apps/zgx/ui/assets/icons/ui/side-chat.svg	426	
+apps/zgx/ui/assets/icons/ui/side-thread.svg	426	
 apps/zgx/ui/assets/icons/ui/smartphone.svg	384	
 apps/zgx/ui/assets/icons/ui/split-columns.svg	391	
 apps/zgx/ui/assets/icons/ui/star-bold.svg	309	
@@ -2696,7 +2696,7 @@ apps/zgx/ui/assets/pictures/wide.png	5338
 apps/zgx/ui/boundary_fixture.luau	1483	
 apps/zgx/ui/browser_fixture.luau	6130	
 apps/zgx/ui/cargo_fixture.luau	683	
-apps/zgx/ui/chat_fixture.luau	45467	
+apps/zgx/ui/thread_fixture.luau	45467	
 apps/zgx/ui/cloud_stub.luau	6841	
 apps/zgx/ui/composer_fixture.luau	1242	
 apps/zgx/ui/composer_place_fixture.luau	6930	modified
@@ -2959,26 +2959,26 @@ apps/zgx/ui/reply_pictures_fixture.luau	7121
 apps/zgx/ui/reply_pictures_gallery_fixture.luau	320	
 apps/zgx/ui/resets_fixture.luau	5326	
 apps/zgx/ui/review_fixture.luau	450	
-apps/zgx/ui/screens/chat/appshots.luau	4884	
-apps/zgx/ui/screens/chat/chat_links.luau	1033	
-apps/zgx/ui/screens/chat/comments.luau	3576	
-apps/zgx/ui/screens/chat/composer.luau	46031	modified
-apps/zgx/ui/screens/chat/dock.luau	2503	
-apps/zgx/ui/screens/chat/file_links.luau	8542	
-apps/zgx/ui/screens/chat/find.luau	6962	
-apps/zgx/ui/screens/chat/home.luau	2154	
-apps/zgx/ui/screens/chat/init.luau	2406	
-apps/zgx/ui/screens/chat/invocations.luau	6144	
-apps/zgx/ui/screens/chat/lane_tab.luau	17795	modified
-apps/zgx/ui/screens/chat/lanes.luau	11169	
-apps/zgx/ui/screens/chat/link_menu.luau	2333	
-apps/zgx/ui/screens/chat/link_notice.luau	2079	
-apps/zgx/ui/screens/chat/reply_images.luau	8701	
-apps/zgx/ui/screens/chat/session.luau	9921	
-apps/zgx/ui/screens/chat/shared.luau	17207	modified
-apps/zgx/ui/screens/chat/store.luau	9816	
-apps/zgx/ui/screens/chat/where.luau	18683	modified
-apps/zgx/ui/screens/chat/pacific_commands.luau	3418	
+apps/zgx/ui/screens/thread/appshots.luau	4884	
+apps/zgx/ui/screens/thread/thread_links.luau	1033	
+apps/zgx/ui/screens/thread/comments.luau	3576	
+apps/zgx/ui/screens/thread/composer.luau	46031	modified
+apps/zgx/ui/screens/thread/dock.luau	2503	
+apps/zgx/ui/screens/thread/file_links.luau	8542	
+apps/zgx/ui/screens/thread/find.luau	6962	
+apps/zgx/ui/screens/thread/home.luau	2154	
+apps/zgx/ui/screens/thread/init.luau	2406	
+apps/zgx/ui/screens/thread/invocations.luau	6144	
+apps/zgx/ui/screens/thread/lane_tab.luau	17795	modified
+apps/zgx/ui/screens/thread/lanes.luau	11169	
+apps/zgx/ui/screens/thread/link_menu.luau	2333	
+apps/zgx/ui/screens/thread/link_notice.luau	2079	
+apps/zgx/ui/screens/thread/reply_images.luau	8701	
+apps/zgx/ui/screens/thread/session.luau	9921	
+apps/zgx/ui/screens/thread/shared.luau	17207	modified
+apps/zgx/ui/screens/thread/store.luau	9816	
+apps/zgx/ui/screens/thread/where.luau	18683	modified
+apps/zgx/ui/screens/thread/pacific_commands.luau	3418	
 apps/zgx/ui/screens/engine/update.luau	4465	
 apps/zgx/ui/screens/files/api.luau	5801	
 apps/zgx/ui/screens/files/comments.luau	2610	
@@ -3083,19 +3083,19 @@ apps/zgx/ui/tests/browser_downloads.test.luau	2434
 apps/zgx/ui/tests/browser_in_place.test.luau	10888	modified
 apps/zgx/ui/tests/browser_settings.test.luau	18538	
 apps/zgx/ui/tests/card_seed.test.luau	4743	
-apps/zgx/ui/tests/chat_actions.test.luau	29225	
-apps/zgx/ui/tests/chat_catalog_device.test.luau	2668	
-apps/zgx/ui/tests/chat_comments.test.luau	2792	
-apps/zgx/ui/tests/chat_find.test.luau	3399	
-apps/zgx/ui/tests/chat_in_place.test.luau	27717	
-apps/zgx/ui/tests/chat_invocations.test.luau	5240	modified
-apps/zgx/ui/tests/chat_links.test.luau	5025	
-apps/zgx/ui/tests/chat_parity.test.luau	5242	
-apps/zgx/ui/tests/chat_question_back.test.luau	920	
-apps/zgx/ui/tests/chat_tasks.test.luau	761	
-apps/zgx/ui/tests/chat_thought.test.luau	5943	modified
+apps/zgx/ui/tests/thread_actions.test.luau	29225	
+apps/zgx/ui/tests/thread_catalog_device.test.luau	2668	
+apps/zgx/ui/tests/thread_comments.test.luau	2792	
+apps/zgx/ui/tests/thread_find.test.luau	3399	
+apps/zgx/ui/tests/thread_in_place.test.luau	27717	
+apps/zgx/ui/tests/thread_invocations.test.luau	5240	modified
+apps/zgx/ui/tests/thread_links.test.luau	5025	
+apps/zgx/ui/tests/thread_parity.test.luau	5242	
+apps/zgx/ui/tests/thread_question_back.test.luau	920	
+apps/zgx/ui/tests/thread_tasks.test.luau	761	
+apps/zgx/ui/tests/thread_thought.test.luau	5943	modified
 apps/zgx/ui/tests/chat_where.test.luau	6407	
-apps/zgx/ui/tests/chat_where_cloud.test.luau	5034	
+apps/zgx/ui/tests/thread_where_cloud.test.luau	5034	
 apps/zgx/ui/tests/cloud_billing.test.luau	7150	
 apps/zgx/ui/tests/codex_resets.test.luau	10165	
 apps/zgx/ui/tests/composer_in_place.test.luau	1770	
@@ -3342,8 +3342,8 @@ crates/engine/src/agent_accounts/usage.rs	24145
 crates/engine/src/auth.rs	68399	
 crates/engine/src/change_request_store.rs	19632	
 crates/engine/src/change_requests.rs	25506	
-crates/engine/src/chat2_host.rs	29750	
-crates/engine/src/chat_persistence.rs	17449	
+crates/engine/src/thread2_host.rs	29750	
+crates/engine/src/thread_persistence.rs	17449	
 crates/engine/src/cloud_accounts.rs	19128	
 crates/engine/src/cloud_client.rs	65252	
 crates/engine/src/commit_credit.rs	12764	
@@ -3399,7 +3399,7 @@ crates/engine/src/registry.rs	80609
 crates/engine/src/remote_terminals.rs	22789	
 crates/engine/src/repos.rs	139072	
 crates/engine/src/rpc.rs	268621	
-crates/engine/src/rpc/voice_chat.rs	9014	
+crates/engine/src/rpc/voice_thread.rs	9014	
 crates/engine/src/rpc/voice_remote.rs	7711	
 crates/engine/src/run_journal.rs	29699	
 crates/engine/src/runner.rs	57875	
@@ -3427,11 +3427,11 @@ crates/engine/tests/acp_lifecycle.rs	6344
 crates/engine/tests/acp_registry_rpc.rs	12579	
 crates/engine/tests/adapter_chaos_live.rs	55281	
 crates/engine/tests/auth.rs	36225	
-crates/engine/tests/born_chat2_race.rs	7278	
+crates/engine/tests/born_thread2_race.rs	7278	
 crates/engine/tests/cloud_delegates.rs	7341	
 crates/engine/tests/cloud_rpc.rs	24661	
 crates/engine/tests/cloud_runner.rs	49664	
-crates/engine/tests/cloud_side_chats.rs	2990	
+crates/engine/tests/cloud_side_threads.rs	2990	
 crates/engine/tests/cloud_sleep_quiesce.rs	7559	
 crates/engine/tests/codex_catalog.rs	2346	
 crates/engine/tests/codex_login_resolution.rs	5298	
@@ -3470,7 +3470,7 @@ crates/engine/tests/runtime_survival.rs	33263
 crates/engine/tests/runtime_survival_live.rs	29666	
 crates/engine/tests/self_continued_quiesce.rs	10045	
 crates/engine/tests/session_publication.rs	25980	
-crates/engine/tests/side_chats.rs	38930	
+crates/engine/tests/side_threads.rs	38930	
 crates/engine/tests/steer_now_live.rs	9124	
 crates/engine/tests/steer_tool_live.rs	8026	
 crates/engine/tests/steering_live.rs	9500	
@@ -3748,7 +3748,7 @@ crates/proto/src/agent_messages.rs	6975
 crates/proto/src/annotation.rs	14094	
 crates/proto/src/attachment_mentions.rs	11473	
 crates/proto/src/change_request_assessment.rs	14512	
-crates/proto/src/chat_mentions.rs	5522	
+crates/proto/src/thread_mentions.rs	5522	
 crates/proto/src/cloud.rs	18210	
 crates/proto/src/device_paths.rs	5340	
 crates/proto/src/entities.rs	85760	
@@ -3778,13 +3778,13 @@ crates/rpc/src/server.rs	8684
 crates/rpc/src/ws.rs	3597	
 crates/rpc/tests/device_room.rs	30919	
 crates/sync/Cargo.toml	1117	
-crates/sync/examples/chat2_live.rs	5291	
+crates/sync/examples/thread2_live.rs	5291	
 crates/sync/examples/doc_surgery.rs	5766	
 crates/sync/examples/transport_live.rs	13028	
 crates/sync/src/budget.rs	8740	
-crates/sync/src/chat_client.rs	81704	
-crates/sync/src/chat_client/tests.rs	83982	
-crates/sync/src/chat_frames.rs	6294	
+crates/sync/src/thread_client.rs	81704	
+crates/sync/src/thread_client/tests.rs	83982	
+crates/sync/src/thread_frames.rs	6294	
 crates/sync/src/dial.rs	10516	
 crates/sync/src/lib.rs	1208	
 crates/sync/src/net_path.rs	3346	
@@ -4526,10 +4526,10 @@ crates/ui/src/settings/widgets.rs	61122
 crates/ui/src/settings/worktrees.rs	29508	
 crates/ui/src/shell.rs	854541	
 crates/ui/src/shell/actions_ui.rs	28585	
-crates/ui/src/shell/chat_dropzone.rs	4152	
-crates/ui/src/shell/chat_dropzone_tests.rs	17504	
-crates/ui/src/shell/chat_pull_requests.rs	5417	
-crates/ui/src/shell/chat_rename_tests.rs	13954	
+crates/ui/src/shell/thread_dropzone.rs	4152	
+crates/ui/src/shell/thread_dropzone_tests.rs	17504	
+crates/ui/src/shell/thread_pull_requests.rs	5417	
+crates/ui/src/shell/thread_rename_tests.rs	13954	
 crates/ui/src/shell/command_palette.rs	110084	
 crates/ui/src/shell/file_mutations.rs	17171	
 crates/ui/src/shell/files_panel.rs	33906	
@@ -4547,7 +4547,7 @@ crates/ui/src/shell/session_hover_card.rs	31999
 crates/ui/src/shell/session_info.rs	42771	
 crates/ui/src/shell/session_lanes.rs	33689	
 crates/ui/src/shell/settings_search.rs	28266	
-crates/ui/src/shell/side_chats.rs	48972	
+crates/ui/src/shell/side_threads.rs	48972	
 crates/ui/src/shell/sidebar_pins.rs	8362	
 crates/ui/src/shell/sidebar_sections.rs	67843	
 crates/ui/src/shell/spaces.rs	443742	
@@ -4662,7 +4662,7 @@ docs/adr/0002-separate-surface-preference-from-theme-selection.md	799
 docs/appshots.md	4296	
 docs/background-processes.md	5810	
 docs/card-vectors.json	5132	
-docs/chat2-sync.md	13831	
+docs/thread2-sync.md	13831	
 docs/context-usage.md	2575	
 docs/design/cloud-device.md	45344	
 docs/design/desktop-parakeet-v3.md	2275	
@@ -4821,7 +4821,7 @@ docs/reference/project-actions.md	5293
 docs/reference/windows-development.md	7272	
 docs/registry-sync.md	8387	
 docs/regressions/contextual-tab-navigation.md	2938	
-docs/regressions/remote-chat-opening-outage.md	17291	
+docs/regressions/remote-thread-opening-outage.md	17291	
 docs/regressions/sidebar-pin-integrity.md	4769	
 docs/regressions/whale-session-revisit.md	6778	
 docs/remote-send-delivery.md	11154	
@@ -5174,9 +5174,9 @@ docs/whale-ui-responsiveness.md	3892
 edge/package-lock.json	161974	
 edge/package.json	1062	
 edge/scripts/card-assets.mjs	674	
-edge/scripts/chat2-check.mjs	20855	
-edge/scripts/chat2-crosscheck.mjs	5841	
-edge/scripts/chat2-persist-check.mjs	4687	
+edge/scripts/thread2-check.mjs	20855	
+edge/scripts/thread2-crosscheck.mjs	5841	
+edge/scripts/thread2-persist-check.mjs	4687	
 edge/scripts/compat-check.mjs	2915	
 edge/scripts/device-frame.mjs	1036	
 edge/scripts/fold-check.mjs	2588	
@@ -5196,12 +5196,12 @@ edge/src/card-gate.ts	1924
 edge/src/card-image.ts	4194	
 edge/src/card-routes.ts	9610	
 edge/src/card.ts	2465	
-edge/src/chat-frames.test.ts	3233	
-edge/src/chat-frames.ts	4072	
-edge/src/chat-log.ts	6955	
-edge/src/chat-room.ts	29837	
-edge/src/chat-route.ts	2006	
-edge/src/chat-wakes.ts	2283	
+edge/src/thread-frames.test.ts	3233	
+edge/src/thread-frames.ts	4072	
+edge/src/thread-log.ts	6955	
+edge/src/thread-room.ts	29837	
+edge/src/thread-route.ts	2006	
+edge/src/thread-wakes.ts	2283	
 edge/src/cloud/billing.ts	15103	
 edge/src/cloud/cloud-account.ts	86034	
 edge/src/cloud/cloud-index.ts	6569	
@@ -5276,9 +5276,9 @@ edge/test/unit/loro-persistence.test.ts	4321
 edge/test/unit/sandbox-providers.test.ts	3423	
 edge/test/workerd/boat-fake.ts	9707	
 edge/test/workerd/card-pages.workerd.test.ts	6355	
-edge/test/workerd/chat-checkpoint.workerd.test.ts	1831	
-edge/test/workerd/chat-log.workerd.test.ts	6837	
-edge/test/workerd/chat-wakes.workerd.test.ts	12451	
+edge/test/workerd/thread-checkpoint.workerd.test.ts	1831	
+edge/test/workerd/thread-log.workerd.test.ts	6837	
+edge/test/workerd/thread-wakes.workerd.test.ts	12451	
 edge/test/workerd/cloud-billing.workerd.test.ts	11218	
 edge/test/workerd/cloud-cleanup.workerd.test.ts	3645	
 edge/test/workerd/cloud-delegates.workerd.test.ts	8936	
@@ -5355,7 +5355,7 @@ edge/vault/vitest.workerd.config.ts	2877
 edge/vault/wrangler.jsonc	2351	
 edge/vitest.config.ts	545	
 edge/vitest.workerd.config.ts	4766	
-edge/wrangler.chat2test.jsonc	1431	
+edge/wrangler.thread2test.jsonc	1431	
 edge/wrangler.jsonc	15406	
 edge/wrangler.transport-test.jsonc	1442	
 rust-toolchain.toml	66	
@@ -5441,7 +5441,7 @@ apps/zgx/target/debug/	0	ignored
 apps/zgx/target/release/	0	ignored
 apps/zgx/target/tmp/	0	ignored
 apps/zgx/ui/.zgx/types.d.luau	837481	ignored
-apps/zgx/ui/screens/chat/.zgx/types.d.luau	762076	ignored
+apps/zgx/ui/screens/thread/.zgx/types.d.luau	762076	ignored
 edge/node_modules/.bin/	0	ignored
 edge/node_modules/.package-lock.json	91470	ignored
 edge/node_modules/.vite/	0	ignored
@@ -6507,7 +6507,7 @@ account, this Mac's agents and GitHub for Cloud.
 **Dev builds talk to Pacific's staging servers, not production.** Signing in
 uses staging's edge (`https://staging.pacific.rikalabs.sh`) and sign-in client, and
 the engine zgx starts keeps its data in `~/.pacific-staging`: your production
-account, chats and devices aren't there. `PACIFIC_ZGX_ENV=production` points a
+account, threads and devices aren't there. `PACIFIC_ZGX_ENV=production` points a
 build at production instead (`src/auth.rs` lists the other overrides).
 
 You need Rust 1.85 or newer (edition 2024). We develop on macOS; Linux
@@ -6531,7 +6531,7 @@ window without rebuilding. Pages worth a look, in the gallery's sidebar:
 
 - **Shell → App shell:** the sidebar (grouped, sorted, your own sections,
   drag and drop, a virtualized list), its rail, the title bar, the composer
-  travelling between a new chat and a session, routed with `ui.router`. Its
+  travelling between a new thread and a session, routed with `ui.router`. Its
   "Many" switch gives the sidebar 1,000 sessions.
 - **Conversation → Transcript:** a long conversation, virtualized, with replies
   streaming in as incremental markdown.
@@ -6548,7 +6548,7 @@ All the ways in:
 cargo run --release                 # the intro over the desktop, decoding into sign-in
 cargo run --release -- intro        # the same
 cargo run --release -- onboarding   # setup alone, in its window, from sign-in
-cargo run --release -- main         # the main window: sessions, chats, files
+cargo run --release -- main         # the main window: sessions, threads, files
 cargo run --release -- gallery      # the design system, dark and light side by side
 PACIFIC_ZGX_STEP=agents cargo run --release -- onboarding
 cargo run --release -- gallery --inspect   # devtools for `zgx inspect` / its MCP
@@ -6583,7 +6583,7 @@ another engine; `PACIFIC_ZGX_ENGINE_SPAWN=0` only uses one that's running.
 `PACIFIC_ZGX_NO_BROWSER=1` opens no browser for a sign-in (a path instead
 writes the page there, for a test rig). See `src/engine/manager.rs`.
 `PACIFIC_ZGX_MOCK=1` offers the engine's mock agent in the model picker
-(src/chat.rs), to run a chat without a paid one; `PACIFIC_MOCK_DELAY_MS`
+(src/thread.rs), to run a thread without a paid one; `PACIFIC_MOCK_DELAY_MS`
 and `PACIFIC_MOCK_REPEAT` on the engine it starts pace and lengthen its replies.
 
 This is a cargo workspace of its own (in rika-labs/pacific, not a member of the
@@ -6635,7 +6635,7 @@ files/           the session page's files (Pane { project, session }):
                      account too: `settings/account` lands there), Providers,
                      Devices, Members, About & updates (the engine's
                      updater, src/about.rs); wallpaper.luau (a new
-                     chat's own picture, kept by the host); search.luau (⌘F, each page indexes
+                     thread's own picture, kept by the host); search.luau (⌘F, each page indexes
                      its rows), store.luau (the account and organization),
                      prefs.luau (this Mac's preferences, for other screens),
                      chimes.luau; host.luau's calls, src/settings.rs's
@@ -6707,7 +6707,7 @@ blur. Light is provisional.
 
 ## Patterns
 
-What every chat's code follows, scripts and host alike (from the Nov 1
+What every thread's code follows, scripts and host alike (from the Nov 1
 audit; each line names the mistake it keeps out):
 
 - **Props take functions.** A ds prop that can change accepts a value, a
@@ -6863,7 +6863,7 @@ pacific template list|use <id>|create <id> [--from F]|status <id>|delete <id>
   engine's `ApplyUpdate` answers once it's done. "Check for updates" asks
   the public release feed itself (the engine has no call to check now).
   zgx isn't packaged, so nothing updates it.
-- Clicking a desktop banner opens the shipping app on its chat: the engine
+- Clicking a desktop banner opens the shipping app on its thread: the engine
   posts the banners, and opens whichever app is registered as Pacific. zgx
   needs registering as the app first.
 ]],
@@ -7439,13 +7439,13 @@ mod tests {
 ]],
 		["apps/zgx/src/completion.rs"] = [=[
 //! What the composer's `/` and `$` offer: an agent's slash commands and
-//! skills for a chat's (or project's) folder on its device, as the shipping
+//! skills for a thread's (or project's) folder on its device, as the shipping
 //! composer finds them (crates/ui/src/composer.rs: `ListCommands` and
 //! `ListSkills`, merged by `invocation_candidates`), each with the canonical
 //! reference a pick puts in the prompt (`pacific_proto::invocation`'s
 //! `Invocation::link`), which the engine reads at send.
 //!
-//!   chat.invocations { harness, target = { chat? | space?, device?, path? } }
+//!   thread.invocations { harness, target = { thread? | space?, device?, path? } }
 //!       { rows = { { kind = "command" | "skill", name, label, detail, link } },
 //!         warning? }     or an error when neither list could be had
 //!
@@ -7462,7 +7462,7 @@ use crate::engine;
 
 pub fn install(host: &ScriptHost) {
     let local: Rc<RefCell<Option<String>>> = Rc::default();
-    host.async_action("chat.invocations", move |arg| {
+    host.async_action("thread.invocations", move |arg| {
         let local = local.clone();
         async move { invocations(arg, local).await }
     });
@@ -7491,11 +7491,11 @@ async fn invocations(arg: Value, local: Rc<RefCell<Option<String>>>) -> Result<V
     let target = arg.field("target").ok_or("no target")?;
     let mut params = Map::new();
     params.insert("harness".into(), Json::String(harness));
-    let chat = text(target.field("chat"));
+    let thread = text(target.field("thread"));
     let space = text(target.field("space"));
     let path = text(target.field("path"));
-    if !chat.is_empty() {
-        params.insert("chatId".into(), Json::String(chat));
+    if !thread.is_empty() {
+        params.insert("chatId".into(), Json::String(thread));
     } else if !space.is_empty() {
         params.insert("spaceId".into(), Json::String(space));
     } else if !path.is_empty() {
@@ -8076,8 +8076,8 @@ fn spawn(config: &Config, bin: &Path) -> std::io::Result<()> {
         .env("PACIFIC_CALLBACK_PORT", config.callback_port.to_string())
         // Not the shipping app's: no app to open from a banner.
         .env_remove("PACIFIC_APP")
-        // Nor a chat's (this app run from a Pacific terminal): an engine that
-        // carries a chat's origin marker lends it to everything it runs, so
+        // Nor a thread's (this app run from a Pacific terminal): an engine that
+        // carries a thread's origin marker lends it to everything it runs, so
         // the shipping engine's preview scan would probe its agents'
         // sign-in callbacks (Gemini CLI's OAuth ends on the first stray
         // request).
@@ -8359,9 +8359,9 @@ mod tests {
 //! the engine relays it there.
 //!
 //! What scripts send as `target`:
-//!   { chat = <chat id>?, space = <project id>?, device = <device id>?,
+//!   { thread = <thread id>?, space = <project id>?, device = <device id>?,
 //!     root = <the folder on that device>? }
-//! (a chat's, or else a project's; `device` is where it is, this Mac's when
+//! (a thread's, or else a project's; `device` is where it is, this Mac's when
 //! missing; `root` is needed only to make files).
 //!
 //! The calls (`ui.call`, each a promise):
@@ -8381,15 +8381,15 @@ mod tests {
 //!                                  repository's logo, where the shipping
 //!                                  app looks): { src } (a file here), or
 //!                                  nil; a target on this Mac needs `root`
-//!   files.chat_image { target, path }
+//!   files.thread_image { target, path }
 //!                                  a picture a reply names (`![…](path)`),
 //!                                  read through the engine from strictly
-//!                                  inside the chat's folder on its device
+//!                                  inside the thread's folder on its device
 //!                                  (`ReadChatImageChunk`, as the shipping
 //!                                  app's reply images): { src (a file of its
 //!                                  bytes here, named by their hash), size }
 //!   files.attachment { target, path }
-//!                                  a picture sent with a message in a chat on
+//!                                  a picture sent with a message in a thread on
 //!                                  another device, read from there
 //!                                  (`ReadAttachmentChunk`): { src, size }
 //!   files.search_content { target, query, limit?, per_file? }
@@ -8545,9 +8545,9 @@ pub fn install(cx: &mut WindowContext, host: &ScriptHost) {
         async move { f.read(arg).await }
     });
     let f = files.clone();
-    host.async_action("files.chat_image", move |arg| {
+    host.async_action("files.thread_image", move |arg| {
         let f = f.clone();
-        async move { f.chat_image(arg).await }
+        async move { f.thread_image(arg).await }
     });
     let f = files.clone();
     host.async_action("files.attachment", move |arg| {
@@ -8959,8 +8959,8 @@ impl Files {
     async fn params(&self, target: Option<&Value>) -> Result<Map<String, Json>, String> {
         let target = target.ok_or("no target")?;
         let mut out = Map::new();
-        if let Some(chat) = opt_text(target.field("chat")) {
-            out.insert("chatId".into(), Json::String(chat));
+        if let Some(thread) = opt_text(target.field("thread")) {
+            out.insert("chatId".into(), Json::String(thread));
         } else if let Some(space) = opt_text(target.field("space")) {
             out.insert("spaceId".into(), Json::String(space));
         } else {
@@ -9145,18 +9145,18 @@ impl Files {
     }
 
     /// A picture a reply names: read through the engine, which reads it
-    /// only from strictly inside the chat's folder, never through a link,
+    /// only from strictly inside the thread's folder, never through a link,
     /// and only a PNG, JPEG, WebP or GIF whose first bytes say so; a chunk
     /// at a time, at most `IMAGE_MAX`; kept here as a file named by a hash
     /// of its bytes (one already there is the same picture).
-    async fn chat_image(&self, arg: Value) -> Result<Value, String> {
+    async fn thread_image(&self, arg: Value) -> Result<Value, String> {
         self.picture(arg, "ReadChatImageChunk").await
     }
 
-    /// A picture sent with a message in a chat on another device: its bytes
+    /// A picture sent with a message in a thread on another device: its bytes
     /// read from that device (`ReadAttachmentChunk`, the shipping app's
-    /// transcript thumbnails: only the uploads there and the chats' folders),
-    /// kept here as `chat_image`'s are.
+    /// transcript thumbnails: only the uploads there and the threads' folders),
+    /// kept here as `thread_image`'s are.
     async fn attachment(&self, arg: Value) -> Result<Value, String> {
         self.picture(arg, "ReadAttachmentChunk").await
     }
@@ -9168,15 +9168,15 @@ impl Files {
         use std::hash::{Hash, Hasher};
         let mut params = self.params(arg.field("target")).await?;
         if !params.contains_key("chatId") {
-            return Err("no chat".into());
+            return Err("no thread".into());
         }
-        // (An attachment goes by its path alone, on the chat's device.)
+        // (An attachment goes by its path alone, on the thread's device.)
         if method == "ReadAttachmentChunk" {
             params.remove("chatId");
         }
         let path = text(arg.field("path"));
         if !path.starts_with('/') {
-            return Err("That picture isn't a path on the chat's device.".into());
+            return Err("That picture isn't a path on the thread's device.".into());
         }
         params.insert("path".into(), Json::String(path));
         let mut bytes = Vec::new();
@@ -10180,12 +10180,12 @@ enum Close {
     /// Keys typed into the field as it opened (no click), Escape (clears
     /// it), Escape (closes): the keyboard in use since.
     KeysTyped,
-    /// A page of it opened ("New chat in…"), Escape (back), Escape.
+    /// A page of it opened ("New thread in…"), Escape (back), Escape.
     Page,
     /// ⌘K again: the shell's command shuts it.
     Toggle,
     /// Escape, the scripts having reloaded meanwhile (a save while it's
-    /// open, as other chats save Pacific's files).
+    /// open, as other threads save Pacific's files).
     Reloaded,
     /// Escape, the sessions having changed meanwhile (one starts working,
     /// one finishes, one renamed elsewhere), as the engine's do.
@@ -10202,7 +10202,7 @@ fn close(app: &mut TestApp, how: Close) {
             assert!(is_open(app), "the first Escape clears, not closes");
         }
         Close::Page => {
-            app.click("role:option ~\"New chat in\"");
+            app.click("role:option ~\"New thread in\"");
             app.frames(30);
             app.key(zgx::input::Key::Escape);
             app.frames(20);
@@ -10289,7 +10289,7 @@ fn every_way_the_palette_closes_gives_focus_back() {
 }
 
 
-/// A save (another chat's, or yours) reloads the window: focus stays on the
+/// A save (another thread's, or yours) reloads the window: focus stays on the
 /// composer or the row that had it, so ⌘K's Escape gives it back there.
 /// Today zgx drops focus on a reload to the window's first Tab stop (the
 /// title bar's Toggle sidebar), silently, and Escape out of ⌘K then gives
@@ -10421,12 +10421,12 @@ use serde_json::{Value as Json, json};
 
 /// What the engine's watch of a session's checkout takes: its folder and
 /// branch, on the device it's on. `None` for a session without a folder (a
-/// new chat not yet started, a Cloud session the engine can't see).
+/// new thread not yet started, a Cloud session the engine can't see).
 pub fn watch_params(session: &Json) -> Option<Json> {
     let cwd = session["cwd"].as_str().filter(|c| !c.is_empty())?;
     let mut params = json!({ "cwd": cwd });
     // The branch its latest run started on (the engine's stamp), else the one
-    // it was made on: a branch the agent made in its first run is the chat's
+    // it was made on: a branch the agent made in its first run is the thread's
     // from its next, as the shipping app's sidebar has it.
     let stamped = session["source_branch"].as_str().filter(|b| !b.is_empty());
     if let Some(branch) = stamped.or_else(|| session["branch"].as_str().filter(|b| !b.is_empty())) {
@@ -10619,7 +10619,7 @@ mod tests {
     #[test]
     fn the_branch_its_latest_run_started_on_wins_over_the_one_it_was_made_on() {
         // Made on main; the agent branched off and its next run was stamped
-        // on the new branch: that branch's pull request is the chat's.
+        // on the new branch: that branch's pull request is the thread's.
         let s = json!({ "cwd": "/w/atlas", "branch": "main", "source_branch": "pacific/readme-pr", "device": "mac" });
         assert_eq!(watch_params(&s).unwrap()["branch"], json!("pacific/readme-pr"));
         // Not stamped yet: the one it was made on.
@@ -11017,7 +11017,7 @@ mod tests {
 use std::{collections::BTreeSet, path::Path};
 
 /// `screens/shell/sidebar.luau` → `@app/screens/shell/sidebar`;
-/// `screens/chat/init.luau` → `@app/screens/chat`.
+/// `screens/thread/init.luau` → `@app/screens/thread`.
 pub fn module_of(rel: &str) -> String {
     let stem = rel.strip_suffix(".luau").unwrap_or(rel);
     let stem = stem.strip_suffix("/init").unwrap_or(stem);
@@ -11174,7 +11174,7 @@ mod tests {
     #[test]
     fn files_name_the_modules_they_are() {
         assert_eq!(module_of("screens/shell/sidebar.luau"), "@app/screens/shell/sidebar");
-        assert_eq!(module_of("screens/chat/init.luau"), "@app/screens/chat");
+        assert_eq!(module_of("screens/thread/init.luau"), "@app/screens/thread");
         assert_eq!(title("@app/screens/shell/title_bar"), "Shell › Title bar");
     }
 
@@ -11225,8 +11225,8 @@ mod tests {
 //!                                                 added (no id) or changed:
 //!                                                 the actions, as above
 //!   home.delete_action { space, device?, id }     gone: the actions, as above
-//!   home.run_action { space, chat, device?, id }  run in a terminal of the
-//!                                                 chat's: its terminal's id
+//!   home.run_action { space, thread, device?, id }  run in a terminal of the
+//!                                                 thread's: its terminal's id
 //!
 //! An engine from before actions answers "unsupported" (the home then
 //! leaves the section out); any other refusal is the engine's own words.
@@ -11267,10 +11267,10 @@ pub fn install(host: &ScriptHost) {
     });
     host.async_action("home.run_action", |arg| async move {
         let space = field(&arg, "space").ok_or("no project")?;
-        let chat = field(&arg, "chat").ok_or("no session")?;
+        let thread = field(&arg, "thread").ok_or("no session")?;
         let id = field(&arg, "id").ok_or("no action")?;
         // (The shipping app's size: the terminal's tab resizes it as it shows.)
-        let params = json!({ "spaceId": space, "chatId": chat, "actionId": id, "cols": 80, "rows": 24 });
+        let params = json!({ "spaceId": space, "chatId": thread, "actionId": id, "cols": 80, "rows": 24 });
         let run = call("RunProjectAction", params, &arg).await?;
         let terminal = run["terminal"]["id"].as_str().ok_or("The action's terminal didn't open.")?;
         Ok(Value::from(terminal))
@@ -11463,7 +11463,7 @@ if __name__ == "__main__":
 ]],
 		["apps/zgx/ui/account/billing.luau"] = [[
 -- Billing, as the host reads it from the engine (src/cloud.rs): the
--- credits that run Cloud chats, the plan, and the packs of extra credits.
+-- credits that run Cloud threads, the plan, and the packs of extra credits.
 -- Buying and changing a plan happen on Stripe's own pages in the browser;
 -- the host opens them.
 --
@@ -11647,8 +11647,8 @@ return onboarding()
 -- Cloud, Billing and GitHub for Cloud, answered here as the host would (no
 -- engine or edge in a test host): account/cloud, account/billing and
 -- account/github's calls. Required by ui/settings_stub.luau (the shell's
--- fixture) and ui/chat_fixture.luau; tests/cloud_billing.test.luau and
--- tests/chat_where_cloud.test.luau drive it.
+-- fixture) and ui/thread_fixture.luau; tests/cloud_billing.test.luau and
+-- tests/thread_where_cloud.test.luau drive it.
 --
 -- The account has no Cloud until `cloud_stub.offer`. What was asked, in
 -- order, is `cloud_stub_calls` (a state). `ui.command`s change the data as
@@ -12097,7 +12097,7 @@ local function said(text: string): () -> ()
 	end
 end
 
--- A session's menu, as Pacific's sidebar has it (shell.rs's chat menu), and
+-- A session's menu, as Pacific's sidebar has it (shell.rs's thread menu), and
 -- more: what it would copy, where it would move it, and the keys for each.
 local function session_menu(s: Session): { Entry }
 	local is_pinned = pinned:peek()[s.id] == true
@@ -12123,7 +12123,7 @@ local function session_menu(s: Session): { Entry }
 	add(move_to, { separator = true })
 	add(move_to, { label = "New section…", icon = "plus", on_select = said("Asked for a new section") })
 	return {
-		{ label = "Open in side chat", icon = "chat-round-line", shortcut = "cmd+enter", on_select = said(`Opened “{s.title}” beside`) },
+		{ label = "Open in side thread", icon = "chat-round-line", shortcut = "cmd+enter", on_select = said(`Opened “{s.title}” beside`) },
 		{ label = "Rename", icon = "pen", shortcut = "enter", on_select = said(`Renaming “{s.title}”`) },
 		{
 			label = if is_pinned then "Unpin" else "Pin",
@@ -12547,7 +12547,7 @@ return {
 ]],
 		["apps/zgx/ui/demos/example_done.luau"] = [[
 -- Setup, the last step: the organization is made. What was set up, in
--- three lines (its name and address, who was invited, where its chats
+-- three lines (its name and address, who was invited, where its threads
 -- live), and the way into it. Nothing to go back to.
 
 local ds = require("@ds")
@@ -12582,8 +12582,8 @@ return {
 							lead = ds.AvatarStack { people = { { id = "theo", name = "Theo Lindqvist" }, { id = "priya", name = "Priya Raman" } }, size = 24 },
 						},
 						ds.Settings.Row {
-							label = "Chats stay in step",
-							description = "Your chats and agents sync across all your devices.",
+							label = "Threads stay in step",
+							description = "Your threads and agents sync across all your devices.",
 							lead = ui.row {
 								w = 32,
 								h = 32,
@@ -13116,7 +13116,7 @@ return {
 				ds.Dialog {
 					open = removing,
 					title = "Remove Priya Raman?",
-					body = "They lose access to Halcyon Labs at once. Chats they started stay with the team.",
+					body = "They lose access to Halcyon Labs at once. Threads they started stay with the team.",
 					tone = "danger",
 					confirm = { label = "Remove" },
 				},
@@ -13349,7 +13349,7 @@ return {
 							ds.Settings.Group {
 								ds.Settings.Row {
 									label = "Photo",
-									description = "Shows beside your chats and comments.",
+									description = "Shows beside your threads and comments.",
 									lead = ds.Avatar { seed = "mara", size = 40 },
 									control = ds.Button { "Change", tone = "secondary", size = "sm" },
 								},
@@ -13425,7 +13425,7 @@ return {
 						},
 						ds.Settings.Section {
 							ds.Settings.Group {
-								ds.Settings.Row { label = "Delete account", description = "Your chats stay with your team. This can't be undone.", danger = true, on_click = function() deleting:set(true) end },
+								ds.Settings.Row { label = "Delete account", description = "Your threads stay with your team. This can't be undone.", danger = true, on_click = function() deleting:set(true) end },
 							},
 						},
 					}
@@ -13502,7 +13502,7 @@ return {
 					wide = true,
 					title = "You're all set",
 					body = function()
-						return if projects() then "Pick a project and start a chat." else "A project is a folder on one of your devices. Add one to start a chat."
+						return if projects() then "Pick a project and start a thread." else "A project is a folder on one of your devices. Add one to start a thread."
 					end,
 					ds.Settings.Group(rows :: any),
 				},
@@ -14636,7 +14636,7 @@ return {
 							{
 								value = "worktree",
 								title = "In a worktree",
-								description = "Each chat on a branch of its own. Your checkout stays as you left it.",
+								description = "Each thread on a branch of its own. Your checkout stays as you left it.",
 								icon = "worktree",
 								badge = badge.Badge { "Recommended", tone = "accent" },
 							},
@@ -15198,9 +15198,9 @@ ToolDetail.fetch = function(blob_ref: string): any
 	}
 end
 
--- The reply's pictures: as the app reads them, from a chat folder here (the
+-- The reply's pictures: as the app reads them, from a thread folder here (the
 -- gallery's own files, a moment late), the missing one refused.
-local ReplyImages = require("@app/screens/chat/reply_images")
+local ReplyImages = require("@app/screens/thread/reply_images")
 local pictures = ReplyImages.for_session(function(): any
 	return { id = "gallery", cwd = "/gallery" }
 end, function(_target: any, path: string): any
@@ -15211,7 +15211,7 @@ end, function(_target: any, path: string): any
 				if rel and string.sub(rel, 1, 7) == "assets/" then
 					ok({ src = rel })
 				else
-					err("No such file in the chat's folder")
+					err("No such file in the thread's folder")
 				end
 			end)
 		end,
@@ -16269,8 +16269,8 @@ local SIDE_W = 44
 local SIDE_ROW = 10
 local COMPOSER = 14
 
--- A small window in one scheme: its sidebar with the chosen chat in the
--- sidebar's wash, two lines of a chat, and the composer with the accent's
+-- A small window in one scheme: its sidebar with the chosen thread in the
+-- sidebar's wash, two lines of a thread, and the composer with the accent's
 -- send button at its end. Drawn in the scheme's own tokens, whatever the
 -- window around it shows.
 local function miniature(on_dark: boolean, chosen_ink: () -> string): Node
@@ -19634,9 +19634,9 @@ export type Props = {
 	-- menu's Open in New Tab, a middle click, ⌘↵. Absent, none of them.
 	on_open_new: ((path: string) -> ())?,
 	-- A file or folder (each of the selection) carried with the next
-	-- message: its row menu's Add to Chat. `paths` from the top, `root` the
+	-- message: its row menu's Add to Thread. `paths` from the top, `root` the
 	-- folder's own. Absent, no such item.
-	on_add_to_chat: ((paths: { string }, root: string?) -> ())?,
+	on_add_to_thread: ((paths: { string }, root: string?) -> ())?,
 	on_rename: ((from: string, to: string) -> string?)?,
 	on_move: ((paths: { string }, into: string) -> string?)?,
 	on_create: ((path: string, dir: boolean) -> string?)?,
@@ -19691,7 +19691,7 @@ local BOX_KEYS = {
 	offset = true,
 	on_open = true,
 	on_open_new = true,
-	on_add_to_chat = true,
+	on_add_to_thread = true,
 	on_rename = true,
 	on_move = true,
 	on_create = true,
@@ -20738,9 +20738,9 @@ local function component(props: Props): Node
 		end
 		-- (The shipping app's first: the file, or each of the selection,
 		-- carried with the next message.)
-		if props.on_add_to_chat then
-			add({ label = locale.s("ds.file_tree.add_to_chat"), icon = "chat-round-line", on_select = function()
-				(props.on_add_to_chat :: (paths: { string }, root: string?) -> ())(paths, m.root)
+		if props.on_add_to_thread then
+			add({ label = locale.s("ds.file_tree.add_to_thread"), icon = "chat-round-line", on_select = function()
+				(props.on_add_to_thread :: (paths: { string }, root: string?) -> ())(paths, m.root)
 			end })
 		end
 		add({
@@ -21408,7 +21408,7 @@ local function component(props: Props): Node
 					return nil
 				end
 				dragging:set(true)
-				-- (Its paths too, for a drop elsewhere: the chat mentions them.)
+				-- (Its paths too, for a drop elsewhere: the thread mentions them.)
 				local ids = targets(id)
 				return { tree_files = ids, paths = paths_of(ids), root = m.root }
 			end,
@@ -22168,7 +22168,7 @@ return setmetatable(M, {
 		["apps/zgx/ui/ds/file_viewer.luau"] = [[
 -- A file, open: Pacific's preview (crates/ui/src/files/preview.rs), and a step
 -- past it. It lives in a sidebar, usually: a pane 360 to 520 points wide
--- beside the chat. So its header is made for that, and more room only brings
+-- beside the thread. So its header is made for that, and more room only brings
 -- controls back out.
 --
 -- The header says what the file is, on one line (the band a files pane
@@ -24604,7 +24604,7 @@ return {
 	InlineAdd = inline_block.Add,
 	ReplyComposer = comment.ReplyComposer,
 	Settings = require("@self/settings"),
-	-- A new chat's wallpaper: a picture, or a plugin's, under an effect.
+	-- A new thread's wallpaper: a picture, or a plugin's, under an effect.
 	Wallpaper = require("@self/wallpaper").Wallpaper,
 	wallpaper = require("@self/wallpaper"),
 	-- A project's files beside the one they show, the tree hideable.
@@ -26009,7 +26009,7 @@ return M
 ]],
 		["apps/zgx/ui/ds/status.luau"] = [=[
 -- What an agent is doing, at a glance: a state's glyph in its hue with its
--- name (in a chat's header; working, it counts the time), or a list row's
+-- name (in a thread's header; working, it counts the time), or a list row's
 -- dot (pulsing while it works), its name a tooltip. A first pass, to iterate
 -- from.
 --
@@ -27232,7 +27232,7 @@ return M
 --
 -- `Working { since = seconds }`: `since` in `ui.now() / 1000` seconds, when
 -- the turn began (or a function of it); `seed` picks where the words start
--- (a chat's own). `sending`: the message is on its way, its turn not yet
+-- (a thread's own). `sending`: the message is on its way, its turn not yet
 -- begun: "Sending…" and no clock, as Pacific's trailer bridges that gap
 -- (transcript.rs `sending_bridge`); the word and the clock start with the
 -- turn.
@@ -27691,7 +27691,7 @@ ui.command {
 	id = "make_file",
 	title = "Make src/0-made.txt",
 	run = function()
-		Workspace.create(Workspace.get("here:/proj", { chat = "chat-1", root = "/proj" }, "proj"), "src/0-made.txt", false)
+		Workspace.create(Workspace.get("here:/proj", { thread = "thread-1", root = "/proj" }, "proj"), "src/0-made.txt", false)
 	end,
 }
 -- Many folders opened after this one, which has unsaved edits and isn't
@@ -27701,20 +27701,20 @@ ui.command {
 	id = "many_folders",
 	title = "Open many folders",
 	run = function()
-		local pane = Workspace.get("here:/proj", { chat = "chat-1", root = "/proj" }, "proj")
-		local first = Workspace.get("away:/one", { chat = "chat-x", root = "/one" }, "one")
+		local pane = Workspace.get("here:/proj", { thread = "thread-1", root = "/proj" }, "proj")
+		local first = Workspace.get("away:/one", { thread = "thread-x", root = "/one" }, "one")
 		first.drafts:set_key("a.txt", { text = "edited", base = "orig" })
 		local shared = 0
 		for n = 1, 30 do
-			local w = Workspace.get(`away:/f{n}`, { chat = `chat-{n}`, root = `/f{n}` }, `f{n}`)
+			local w = Workspace.get(`away:/f{n}`, { thread = `thread-{n}`, root = `/f{n}` }, `f{n}`)
 			if w.drafts == first.drafts then
 				shared += 1
 			end
 		end
-		local again = Workspace.get("away:/one", { chat = "chat-x", root = "/one" }, "one")
+		local again = Workspace.get("away:/one", { thread = "thread-x", root = "/one" }, "one")
 		local kept = again.drafts:peek()["a.txt"]
 		-- (The pane's folder, shown in its view all along: never let go.)
-		local same = Workspace.get("here:/proj", { chat = "chat-1", root = "/proj" }, "proj") == pane
+		local same = Workspace.get("here:/proj", { thread = "thread-1", root = "/proj" }, "proj") == pane
 		ui.state("test_files_kept", ""):set(`{if kept then kept.text else "lost"},shared:{shared},pane:{same}`)
 	end,
 }
@@ -27751,7 +27751,7 @@ ui.command {
 	id = "open_file",
 	title = "Open long.txt",
 	run = function()
-		local w = Workspace.get("here:/proj", { chat = "chat-1", root = "/proj" }, "proj")
+		local w = Workspace.get("here:/proj", { thread = "thread-1", root = "/proj" }, "proj")
 		Workspace.view(w, "pane:here:/proj").active:set("long.txt")
 	end,
 }
@@ -27759,12 +27759,12 @@ ui.command {
 	id = "ask_delete",
 	title = "Ask to delete zeta.txt",
 	run = function()
-		local w = Workspace.get("here:/proj", { chat = "chat-1", root = "/proj" }, "proj")
+		local w = Workspace.get("here:/proj", { thread = "thread-1", root = "/proj" }, "proj")
 		Workspace.delete(w, { "zeta.txt" }, false)
 	end,
 }
 
--- Review comments, as the chat's composer would stage them: kept here,
+-- Review comments, as the thread's composer would stage them: kept here,
 -- each call recorded with the host's.
 do
 	local comments = require("@app/screens/files/comments") :: any
@@ -27822,7 +27822,7 @@ do
 end
 
 -- (`note`: a call of the app's own recorded with the host's, as the
--- fixture's Add to Chat.)
+-- fixture's Add to Thread.)
 return { settle = settle, note = note }
 ]],
 		["apps/zgx/ui/git_pages_fixture.luau"] = [[
@@ -28251,7 +28251,7 @@ ui.command {
 	id = "test.remove_cargo",
 	title = "Remove Chip",
 	run = function()
-		local shared: any = require("@app/screens/chat/shared")
+		local shared: any = require("@app/screens/thread/shared")
 		shared.remove_cargo(remove_id:peek())
 	end,
 }
@@ -28341,7 +28341,7 @@ ui.command {
 local Panel = require("@app/screens/panel")
 local Workspace = require("@app/screens/files/workspace")
 
-local session = ui.state("test_panel_session", { id = "chat-1", cwd = "/proj" } :: any)
+local session = ui.state("test_panel_session", { id = "thread-1", cwd = "/proj" } :: any)
 local generation = ui.state("test_panel_generation", 1)
 -- Where the panel's left edge is in the window, as the shell says (0: at
 -- the window's edge, under the title bar's controls).
@@ -28376,7 +28376,7 @@ ui.command {
 		Panel.toggle_terminal()
 	end,
 }
--- `/files` and `/terminal` as the chat page calls them.
+-- `/files` and `/terminal` as the thread page calls them.
 ui.command {
 	id = "test.show_files",
 	title = "Files",
@@ -28400,7 +28400,7 @@ ui.command {
 		found:set(tostring(Panel.find_in_browser()))
 	end,
 }
--- A web link from a chat, opened in its session's panel (Panel.open_url).
+-- A web link from a thread, opened in its session's panel (Panel.open_url).
 local open_url = ui.state("test_open_url", "")
 ui.command {
 	id = "test.open_url",
@@ -28409,7 +28409,7 @@ ui.command {
 		Panel.open_url(session:peek(), open_url:peek())
 	end,
 }
--- A file mentioned in a chat, opened in its session's panel (Panel.open_file).
+-- A file mentioned in a thread, opened in its session's panel (Panel.open_file).
 local open_path = ui.state("test_open_path", "")
 -- (And where in it, as a link to `path:line` gives it: `{ line, column?,
 -- end_line? }`, or nil.)
@@ -28491,7 +28491,7 @@ return ui.column {
 			h_full = true,
 		}
 	end, { w_full = true, grow = 1, min_h = 0 }),
-	-- Something outside the panel that takes the keyboard (the chat's).
+	-- Something outside the panel that takes the keyboard (the thread's).
 	ui.div { id = "outside", label = "Outside", role = "button", focusable = true, h = 4, w_full = true },
 }
 ]],
@@ -28852,7 +28852,7 @@ local ds = require("@ds")
 ds.setup()
 local Markdown = require("@ds/markdown")
 local Lightbox = require("@ds/lightbox")
-local ReplyImages = require("@app/screens/chat/reply_images")
+local ReplyImages = require("@app/screens/thread/reply_images")
 -- (A kept copy pruned since it was read: any path under /kept/, which
 -- isn't there, so `ui.image` says so.)
 
@@ -28860,7 +28860,7 @@ local reads = ui.state("test_reply_reads", "")
 local generation = ui.state("test_reply_generation", 1)
 
 local pictures = ReplyImages.for_session(function(): any
-	return { id = "chat-1", cwd = "/work" }
+	return { id = "thread-1", cwd = "/work" }
 end, function(_target: any, path: string): any
 	reads:set(reads:peek() .. path .. "\n")
 	local rel = string.match(path, "^/work/(.*)$")
@@ -28871,7 +28871,7 @@ end, function(_target: any, path: string): any
 			elseif rel and string.sub(rel, 1, 7) == "assets/" then
 				ok({ src = rel })
 			else
-				err("No such file in the chat's folder")
+				err("No such file in the thread's folder")
 			end
 		end,
 	}
@@ -28925,11 +28925,11 @@ local example = require("@demos/example_git_review")
 
 return example.demo()
 ]],
-		["apps/zgx/ui/screens/chat/dock.luau"] = [[
+		["apps/zgx/ui/screens/thread/dock.luau"] = [[
 --!strict
--- The chat composer docked at a page's foot, floating over the transcript,
--- and the room the transcript keeps under it: the chat page's (screens/chat
--- session and composer) and a side chat's tab (screens/chat/lane_tab), one
+-- The thread composer docked at a page's foot, floating over the transcript,
+-- and the room the transcript keeps under it: the thread page's (screens/thread
+-- session and composer) and a side thread's tab (screens/thread/lane_tab), one
 -- geometry, so the two read the same. The conversation runs behind the
 -- composer, its end, the send's runway, the working row and the jump-to-
 -- latest pill held clear of it by the transcript's `foot`.
@@ -29008,23 +29008,23 @@ end
 
 return M
 ]],
-		["apps/zgx/ui/screens/chat/init.luau"] = [[
--- The chat page: a new chat (`Home`), a session (`Session(id)`) and the
+		["apps/zgx/ui/screens/thread/init.luau"] = [[
+-- The thread page: a new thread (`Home`), a session (`Session(id)`) and the
 -- window's one composer (`Composer`), which travels between them. The
 -- shell's router shows `Home` or `Session` in its page pane, and places
 -- `Composer()` once over that pane, outside what it routes, so the draft,
 -- the keys and the spring between the two places carry across a move.
 --
---   local chat = require("@app/screens/chat")
---   chat.Home()
---   chat.Session(id)    id: a string, a function or a state; nil, the
+--   local thread = require("@app/screens/thread")
+--   thread.Home()
+--   thread.Session(id)    id: a string, a function or a state; nil, the
 --                       route's session
---   chat.Composer()
+--   thread.Composer()
 --
--- Each part is required as `@app/screens/chat/…`, so a template or a
+-- Each part is required as `@app/screens/thread/…`, so a template or a
 -- trusted plugin can replace one whole, and they reload live as they're
 -- saved. What they show lives outside them (the host's transcript and
--- session, screens/chat/shared's draft and scroll), so a part made again
+-- session, screens/thread/shared's draft and scroll), so a part made again
 -- comes back where it was, mid-reply included. A part that fails to load
 -- shows a quiet line in its place; the others go on.
 
@@ -29045,7 +29045,7 @@ local function part(path: string, what: string): any
 			h_full = true,
 			items = "center",
 			justify = "center",
-			ui.text { ui.t("chat.init.couldnt_show", { what = function(): string
+			ui.text { ui.t("thread.init.couldnt_show", { what = function(): string
 				return ui.t(what):get()
 			end }), literal = true, color = "$text.tertiary", text_size = "$font.size.sm" },
 		}
@@ -29053,27 +29053,27 @@ local function part(path: string, what: string): any
 end
 
 return {
-	Home = part("@app/screens/chat/home", "chat.init.home"),
-	Session = part("@app/screens/chat/session", "chat.init.session"),
-	Composer = part("@app/screens/chat/composer", "chat.init.composer"),
-	-- The chat's data and calls (screens/chat/store), and the composer's
-	-- shared draft (screens/chat/shared), for the shell's commands (⌘L to
+	Home = part("@app/screens/thread/home", "thread.init.home"),
+	Session = part("@app/screens/thread/session", "thread.init.session"),
+	Composer = part("@app/screens/thread/composer", "thread.init.composer"),
+	-- The thread's data and calls (screens/thread/store), and the composer's
+	-- shared draft (screens/thread/shared), for the shell's commands (⌘L to
 	-- the composer: `shared.focus:add(1)`).
-	store = require("@app/screens/chat/store"),
-	shared = require("@app/screens/chat/shared"),
+	store = require("@app/screens/thread/store"),
+	shared = require("@app/screens/thread/shared"),
 	-- The composer's model picker opened (the shell's ⌘/): true if there
 	-- was a composer to open it in.
 	open_model_picker = function(): boolean
-		return require("@app/screens/chat/shared").open_model_picker()
+		return require("@app/screens/thread/shared").open_model_picker()
 	end,
 }
 ]],
-		["apps/zgx/ui/screens/chat/link_menu.luau"] = [[
--- A chat's links' context menus where they aren't the web's (ds/markdown's
+		["apps/zgx/ui/screens/thread/link_menu.luau"] = [[
+-- A thread's links' context menus where they aren't the web's (ds/markdown's
 -- `link_menu`; ds/links makes the entries):
---   a chat mentioned   Open, Copy link (its Pacific link, `pacific://open/…`)
---   a file in its folder   Open, Reveal in Finder (the chat on this Mac),
---                          Copy path (its whole path, on the chat's device)
+--   a thread mentioned   Open, Copy link (its Pacific link, `pacific://open/…`)
+--   a file in its folder   Open, Reveal in Finder (the thread on this Mac),
+--                          Copy path (its whole path, on the thread's device)
 --   a file outside it      Copy path
 -- Anything else that isn't a file (a `#section`, a link still arriving) has
 -- none: the message's own menu shows.
@@ -29082,7 +29082,7 @@ return {
 
 local ds = require("@ds")
 local Links = require("@ds/links")
-local FileLinks = require("@app/screens/chat/file_links")
+local FileLinks = require("@app/screens/thread/file_links")
 local sessions = require("@account/sessions")
 local files = require("@app/screens/files/api")
 
@@ -29092,14 +29092,14 @@ end
 
 return function(open: (target: string) -> (), session: () -> any?): (target: string) -> { Links.Entry }?
 	return function(target: string): { Links.Entry }?
-		local chat = string.match(target, "^pacific%-chat:([%w%-_]+)$")
-		if chat then
-			return Links.chat {
+		local thread = string.match(target, "^pacific%-chat:([%w%-_]+)$")
+		if thread then
+			return Links.thread {
 				open = function()
 					open(target)
 				end,
 				copy = function()
-					sessions.link(chat):after(function(link: any)
+					sessions.link(thread):after(function(link: any)
 						if type(link) == "string" then
 							Links.copy(link)
 						end
@@ -29129,7 +29129,7 @@ return function(open: (target: string) -> (), session: () -> any?): (target: str
 			end,
 			reveal = if here and s and cwd
 				then function()
-					files.reveal({ chat = s.id, device = s.device, root = cwd }, path):after(function() end, function()
+					files.reveal({ thread = s.id, device = s.device, root = cwd }, path):after(function() end, function()
 						ds.toast.show { title = ui.t("files.workspace.not_revealed", { name = base_name(path) }), tone = "danger" }
 					end)
 				end
@@ -29139,12 +29139,12 @@ return function(open: (target: string) -> (), session: () -> any?): (target: str
 	end
 end
 ]],
-		["apps/zgx/ui/screens/chat/store.luau"] = [[
--- A chat as the host keeps it (src/chat.rs): the session open in this
+		["apps/zgx/ui/screens/thread/store.luau"] = [[
+-- A thread as the host keeps it (src/thread.rs): the session open in this
 -- window, its transcript and what streams into it, the models to choose
 -- from, and what can be asked of it. Screens read the states and call the
 -- functions; a fixture replaces the functions (and sets the states) as the
--- engine would, so the chat page runs without one.
+-- engine would, so the thread page runs without one.
 --
 --   store.session:get()   the open session (Session below), nil for none
 --   store.messages:get()  its transcript, ds.Transcript's messages, oldest
@@ -29155,7 +29155,7 @@ end
 --
 --   store.open(id?)       watch that session (nil: none), the last one let go
 --   store.send(req)       a message to a session: run now, or queued while
---                         a turn runs (a promise). A new chat is made with
+--                         a turn runs (a promise). A new thread is made with
 --                         sessions.create first, then sent its first
 --                         message with `fresh`.
 --   store.interrupt(id)   stop its turn
@@ -29169,11 +29169,11 @@ end
 --   store.load_catalog()  the models, looked up again
 --
 -- What can go wrong, a promise's `message`: "offline", "signed_out",
--- "missing" (no such chat), "failed".
+-- "missing" (no such thread), "failed".
 
 local Transcript = require("@ds/transcript")
 local ds = require("@ds")
-local shared = require("@app/screens/chat/shared")
+local shared = require("@app/screens/thread/shared")
 local prefs = require("@app/screens/settings/prefs")
 local route = require("@app/screens/shell/route")
 
@@ -29222,15 +29222,15 @@ export type Session = {
 }
 export type Catalog = { state: string, harnesses: { ds.Harness }, models: { ds.Model } }
 export type Request = {
-	-- The session it goes to; nil for a new chat.
+	-- The session it goes to; nil for a new thread.
 	session: string?,
 	text: string,
 	-- Files and images it carries, by path.
 	attachments: { { kind: string, path: string, name: string } }?,
-	-- The Appshots among them (screens/chat/appshots): what the host writes
+	-- The Appshots among them (screens/thread/appshots): what the host writes
 	-- of each after the words.
 	appshots: { any }?,
-	-- A new chat's: where and how it runs.
+	-- A new thread's: where and how it runs.
 	project: string?,
 	device: string?,
 	checkout: string?,
@@ -29242,7 +29242,7 @@ export type Request = {
 	options: { [string]: string }?,
 	access: string?,
 	plan: boolean?,
-	-- A chat just made (sessions.create): its first message, run in `cwd`,
+	-- A thread just made (sessions.create): its first message, run in `cwd`,
 	-- in a new worktree of it when `worktree`.
 	fresh: boolean?,
 	cwd: string?,
@@ -29251,28 +29251,28 @@ export type Request = {
 	message_id: string?,
 }
 
-M.session = ui.shared("chat.session", nil :: Session?)
-M.messages = ui.shared("chat.messages", {} :: { Message })
-M.draft = ui.shared("chat.draft", { id = "", text = "" } :: Draft)
-M.catalog = ui.shared("chat.catalog", { state = "looking", harnesses = {}, models = {} } :: Catalog)
+M.session = ui.shared("thread.session", nil :: Session?)
+M.messages = ui.shared("thread.messages", {} :: { Message })
+M.draft = ui.shared("thread.draft", { id = "", text = "" } :: Draft)
+M.catalog = ui.shared("thread.catalog", { state = "looking", harnesses = {}, models = {} } :: Catalog)
 -- A call nothing waits on: its failure lands in the session's notice (the
 -- host sets it), so the script needn't hear it.
 local function quietly(p: any)
 	p:after(function() end, function() end)
 end
 
--- The chat the host is watching for this window ("" for none). Shared, so
+-- The thread the host is watching for this window ("" for none). Shared, so
 -- it outlives a reload as the host's watch does: a page made again asks
--- the host nothing, and only a move to another chat (or letting go, as
+-- the host nothing, and only a move to another thread (or letting go, as
 -- "Try again" does before asking again) reaches it.
-local watching = ui.shared("chat.watching", "")
+local watching = ui.shared("thread.watching", "")
 function M.open(id: string?)
 	local key = id or ""
 	if watching:peek() == key then
 		return
 	end
 	watching:set(key)
-	ui.invoke("chat.open", id)
+	ui.invoke("thread.open", id)
 end
 
 -- A message's id, made here so its prompt shows the moment it's sent
@@ -29294,7 +29294,7 @@ function M.new_id(): string
 end
 
 function M.send(req: Request): any
-	return ui.call("chat.send", req)
+	return ui.call("thread.send", req)
 end
 
 -- A project's branch, as git where it lives has it: whether it's the
@@ -29304,40 +29304,40 @@ export type Ref = { name: string, current: boolean, worktree: string? }
 -- A project's branches (the folder at `path`, on `device` when that isn't
 -- this one): a promise of its refs, the current first.
 function M.refs(path: string, device: string?): any
-	return ui.call("chat.refs", { path = path, device = device })
+	return ui.call("thread.refs", { path = path, device = device })
 end
 
 -- The clipboard's picture written out as a PNG to send (src/pasted.rs): a
 -- promise of its path, nil when the clipboard holds none.
 function M.paste_image(): any
-	return ui.call("chat.paste_image", nil)
+	return ui.call("thread.paste_image", nil)
 end
 
 -- A prompt that wasn't delivered, sent again.
 function M.retry(id: string, message: string)
-	quietly(ui.call("chat.retry", { id = id, message = message }))
+	quietly(ui.call("thread.retry", { id = id, message = message }))
 end
 
 function M.interrupt(id: string)
-	quietly(ui.call("chat.interrupt", id))
+	quietly(ui.call("thread.interrupt", id))
 end
 
 function M.approve(id: string, request: string, scope: string)
-	quietly(ui.call("chat.respond", { id = id, request = request, decision = scope }))
+	quietly(ui.call("thread.respond", { id = id, request = request, decision = scope }))
 end
 
 function M.deny(id: string, request: string)
-	quietly(ui.call("chat.respond", { id = id, request = request, decision = "deny" }))
+	quietly(ui.call("thread.respond", { id = id, request = request, decision = "deny" }))
 end
 
 -- Back a page in the question being answered: a promise of what was
 -- picked on the page shown again (its option values), nil on the first.
 function M.question_back(id: string, request: string): any
-	return ui.call("chat.question_back", { id = id, request = request })
+	return ui.call("thread.question_back", { id = id, request = request })
 end
 
 function M.answer(id: string, request: string, answer: { values: { string }, text: string })
-	quietly(ui.call("chat.respond", {
+	quietly(ui.call("thread.respond", {
 		id = id,
 		request = request,
 		decision = "answer",
@@ -29349,7 +29349,7 @@ end
 function M.configure(id: string, patch: { [string]: any })
 	local args = table.clone(patch)
 	args.id = id
-	quietly(ui.call("chat.configure", args))
+	quietly(ui.call("thread.configure", args))
 end
 
 -- A queued message taken to be edited here (its text comes back, its row
@@ -29357,17 +29357,17 @@ end
 -- Promises: a message being edited elsewhere rejects with "locked", one
 -- changed meanwhile with "conflict".
 function M.queue_edit(id: string, item: string): any
-	return ui.call("chat.queue_edit", { id = id, item = item })
+	return ui.call("thread.queue_edit", { id = id, item = item })
 end
 
 function M.queue_finish(id: string, item: string, action: string, text: string?): any
-	return ui.call("chat.queue_finish", { id = id, item = item, action = action, text = text })
+	return ui.call("thread.queue_finish", { id = id, item = item, action = action, text = text })
 end
 
 function M.queue(id: string, op: { [string]: any })
 	local args = table.clone(op)
 	args.id = id
-	quietly(ui.call("chat.queue", args))
+	quietly(ui.call("thread.queue", args))
 end
 
 -- Words put into the composer's draft (a plugin's `pacific.compose.insert`,
@@ -29381,24 +29381,24 @@ function M.insert(text: string, inline: boolean?)
 end
 
 function M.load_catalog()
-	ui.invoke("chat.catalog")
+	ui.invoke("thread.catalog")
 end
 
 -- A background process of `session` stopped on its host: a promise of
 -- whether it's stopping (false: it had ended already).
 function M.stop_task(session: string, task: string): any
-	return ui.call("chat.stop_task", { session = session, task = task })
+	return ui.call("thread.stop_task", { session = session, task = task })
 end
 
 -- The device the composer runs on (nil: this one): `M.catalog` is its
--- agents and models from now on (src/chat.rs `catalog_on`).
+-- agents and models from now on (src/thread.rs `catalog_on`).
 function M.catalog_on(device: string?)
-	ui.invoke("chat.catalog_on", { device = device })
+	ui.invoke("thread.catalog_on", { device = device })
 end
 
 -- A bare Escape no one else took (a menu, a dialog, a mention list, a
 -- question): with Settings' "Escape stops the agent" on, it stops the
--- chat shown's running turn, as Pacific's does (settings.rs
+-- thread shown's running turn, as Pacific's does (settings.rs
 -- `escape_stops_active_agent`). True if it did.
 function M.escape(): boolean
 	if not prefs.escape_stops:peek() then
@@ -29442,8 +29442,8 @@ return M
 
 local M = {}
 
--- Where the files are: a chat's folder, or a project's, on its device.
-export type Target = { chat: string?, space: string?, device: string?, root: string? }
+-- Where the files are: a thread's folder, or a project's, on its device.
+export type Target = { thread: string?, space: string?, device: string?, root: string? }
 
 export type Entry = {
 	name: string,
@@ -29623,8 +29623,8 @@ return M
 		["apps/zgx/ui/screens/onboarding/done.luau"] = [[
 -- Setup's ending. Signed in: the organization is ready, and what was set up
 -- in a few lines (the organization and your place in it, who was invited
--- in this run, where its chats live), and the way into it. Without an
--- account: the chats stay on this Mac, and the way into Pacific. Not a
+-- in this run, where its threads live), and the way into it. Without an
+-- account: the threads stay on this Mac, and the way into Pacific. Not a
 -- numbered step, so no dots. The gallery's All set is the design.
 --
 -- Not wired yet: the shell doesn't exist in this app, so the way in
@@ -30162,7 +30162,7 @@ end
 --   api.save_action(space, device?, draft)      the same, after: `draft` is
 --                                               { id?, name, command, icon, setup }
 --   api.delete_action(space, device?, id)       the same, after
---   api.run_action(space, chat, device?, id)    its terminal's id
+--   api.run_action(space, thread, device?, id)    its terminal's id
 
 local M = {}
 
@@ -30196,8 +30196,8 @@ function M.delete_action(space: string, device: string?, id: string): any
 	return call("home.delete_action", { space = space, device = device, id = id })
 end
 
-function M.run_action(space: string, chat: string, device: string?, id: string): any
-	return call("home.run_action", { space = space, chat = chat, device = device, id = id })
+function M.run_action(space: string, thread: string, device: string?, id: string): any
+	return call("home.run_action", { space = space, thread = thread, device = device, id = id })
 end
 
 return M
@@ -30226,7 +30226,7 @@ type Tab = state.Tab
 
 local M = {}
 
--- Where the terminal runs (as the files pane works): the session's chat on
+-- Where the terminal runs (as the files pane works): the session's thread on
 -- its device, or a project's folder with none open.
 local target_of = files_paths.target_of
 
@@ -30292,9 +30292,9 @@ M.Terminal = ui.component(function(props: Props): Node
 		local target = target_of(props.project, props.session)
 		-- A page's panel (a plugin's board) has no session: its terminal is
 		-- this Mac's, opening where a new terminal opens (the engine's
-		-- home folder for a terminal of no chat it knows).
+		-- home folder for a terminal of no thread it knows).
 		if not target and string.sub(key, 1, 5) == "page:" then
-			target = { chat = key }
+			target = { thread = key }
 		end
 		if not target then
 			failed:set({ key = "panel.terminal.no_session" })
@@ -30317,7 +30317,7 @@ M.Terminal = ui.component(function(props: Props): Node
 				-- terminal, then the bridge attaches to it. (Its id kept with
 				-- the tab first: a reload attaches, never runs it again.)
 				local home_api = require("@app/screens/panel/home_api")
-				home_api.run_action(run.space, run.chat, run.device, run.action):after(function(terminal: string)
+				home_api.run_action(run.space, run.thread, run.device, run.action):after(function(terminal: string)
 					if not state.find(key, id) then
 						api.close(terminal, run.device):after(function() end, function() end)
 						return
@@ -30641,7 +30641,7 @@ return M
 		["apps/zgx/ui/screens/settings/appearance.luau"] = [[
 -- Settings → Appearance: how Pacific looks on this Mac, the shell's own
 -- look (screens/shell/appearance: the scheme, which setup chose too; a new
--- chat's wallpaper and its effect) and the window's glass (ds.material).
+-- thread's wallpaper and its effect) and the window's glass (ds.material).
 
 local ds = require("@ds")
 local material = require("@ds/material")
@@ -30670,9 +30670,9 @@ search.index(M.ID, ui.t("settings.appearance.title"), ui.t("settings.appearance.
 	{ key = "render_math", title = ui.t("settings.appearance.render_math.label"), section = ui.t("settings.appearance.fonts"), terms = ui.t("settings.appearance.render_math.terms") },
 	{ key = "math_font", title = ui.t("settings.appearance.math_font.label"), section = ui.t("settings.appearance.fonts"), terms = ui.t("settings.appearance.math_font.terms") },
 	{ key = "math_size", title = ui.t("settings.appearance.math_size.label"), section = ui.t("settings.appearance.fonts"), terms = ui.t("settings.appearance.math_size.terms") },
-	{ key = "wallpaper", title = ui.t("settings.appearance.wallpaper.label"), section = ui.t("settings.appearance.new_chat"), terms = ui.t("settings.appearance.wallpaper.terms") },
-	{ key = "wallpaper_image", title = ui.t("settings.appearance.wallpaper.image.label"), section = ui.t("settings.appearance.new_chat"), terms = ui.t("settings.appearance.wallpaper.image.terms") },
-	{ key = "effect", title = ui.t("settings.appearance.effect.label"), section = ui.t("settings.appearance.new_chat"), terms = ui.t("settings.appearance.effect.terms") },
+	{ key = "wallpaper", title = ui.t("settings.appearance.wallpaper.label"), section = ui.t("settings.appearance.new_thread"), terms = ui.t("settings.appearance.wallpaper.terms") },
+	{ key = "wallpaper_image", title = ui.t("settings.appearance.wallpaper.image.label"), section = ui.t("settings.appearance.new_thread"), terms = ui.t("settings.appearance.wallpaper.image.terms") },
+	{ key = "effect", title = ui.t("settings.appearance.effect.label"), section = ui.t("settings.appearance.new_thread"), terms = ui.t("settings.appearance.effect.terms") },
 })
 
 local function row(key: string, props: any): Node
@@ -30712,7 +30712,7 @@ local function thumbnail(): Node
 	})
 end
 
--- Adjust: the picture as a new chat frames it, dragged to place and zoomed
+-- Adjust: the picture as a new thread frames it, dragged to place and zoomed
 -- (the slider, or the wheel), kept on Done. The frame has the window's
 -- shape, as the shipping app's.
 local FRAME_W, FRAME_H = 360, 225
@@ -30992,15 +30992,15 @@ function M.view(): Node
 				}),
 			},
 		},
-		-- What a new chat opens on: nothing, your picture (the shipping
+		-- What a new thread opens on: nothing, your picture (the shipping
 		-- app's one image, screens/settings/wallpaper), or what a plugin
 		-- draws there; and Pacific's effect over it.
 		ds.Settings.Section {
-			title = ui.t("settings.appearance.new_chat"),
-			description = ui.t("settings.appearance.new_chat_description"),
+			title = ui.t("settings.appearance.new_thread"),
+			description = ui.t("settings.appearance.new_thread_description"),
 			-- (One card, its later rows bringing their own rules.)
 			ui.column {
-				id = "appearance-new-chat",
+				id = "appearance-new-thread",
 				w_full = true,
 				ds.Settings.Group {
 					ui.column {
@@ -32854,7 +32854,7 @@ return M
 ]],
 		["apps/zgx/ui/screens/shell/appearance.luau"] = [[
 -- How the main window looks, as chosen: the colour scheme (setup's own
--- choice, the same setting), and a new chat's wallpaper and its effect.
+-- choice, the same setting), and a new thread's wallpaper and its effect.
 -- Kept across launches; changing the scheme restyles every window.
 --
 --   appearance.scheme      "system" | "light" | "dark" (a state)
@@ -32871,7 +32871,7 @@ return M
 --   appearance.plugin_effect  the effect over a plugin's wallpaper
 --   appearance.provider()  that plugin, while it's on and offers one ({ id,
 --                          name }), else nil: Appearance's choice shows
---   appearance.showing()   what a new chat shows now: "none", "image", or
+--   appearance.showing()   what a new thread shows now: "none", "image", or
 --                          "plugin:<id>"
 --   appearance.effect_now()  the effect over what shows
 --   appearance.use_plugin(id, on)  a plugin's wallpaper used (taking over from
@@ -32879,7 +32879,7 @@ return M
 --   appearance.choose(v)   Appearance's "none" or "image", taking it back from
 --                          a plugin
 --
--- A plugin offers a wallpaper by replacing a new chat's background place
+-- A plugin offers a wallpaper by replacing a new thread's background place
 -- (`#new-chat-background`, in its manifest's `ui.change`; the place provides
 -- `pointer` = { x, y }, 0 to 1) and declaring a `wallpaper` setting, the
 -- row Pacific draws on its settings page to use it. Pacific's effect is drawn
@@ -32897,7 +32897,7 @@ ui.effect(function()
 	actions.apply_scheme(state.appearance:get())
 end)
 
--- The place plugins draw a new chat's background (an element's id), and
+-- The place plugins draw a new thread's background (an element's id), and
 -- its selector as a manifest's `ui.change` names it.
 M.SLOT = "new-chat-background"
 M.SELECTOR = `#{M.SLOT}`
@@ -32930,7 +32930,7 @@ do
 	end
 end
 
--- The plugins on that can draw a new chat's background, by name.
+-- The plugins on that can draw a new thread's background, by name.
 M.providers = ui.computed(function(): { { id: string, name: string } }
 	local out = {}
 	for _, p in plugins.list:get() do
@@ -32960,7 +32960,7 @@ M.provider = ui.computed(function(): { id: string, name: string }?
 	return nil
 end)
 
--- What a new chat shows now.
+-- What a new thread shows now.
 M.showing = ui.computed(function(): string
 	local p = M.provider:get()
 	if p then
@@ -33006,7 +33006,7 @@ local M = {}
 M.SIDEBAR_MIN, M.SIDEBAR_MAX, M.SIDEBAR_DEFAULT = 242, 400, 256
 M.FILES_PANEL_MIN, M.FILES_PANEL_DEFAULT, M.FILES_PANEL_MAX = 220, 286, 440
 M.RIGHT_PANE_MIN, M.RIGHT_PANE_DEFAULT = 360, 520
-M.CHAT_PANEL_MIN = 300
+M.THREAD_PANEL_MIN = 300
 
 export type Column = { open: boolean, at: number }
 export type Fit = { sidebar: boolean, right: boolean, files: boolean, sidebar_limit: number }
@@ -33028,16 +33028,16 @@ function M.panels(
 	local open = { sidebar.open, right.open, files.open }
 	local at = { sidebar.at, right.at, files.at }
 	viewport = math.max(viewport, 0)
-	-- Expanded spends only the chat's width on the panel: the other columns
-	-- fit as ever. Below the chat's and the panel's least, the panel alone
+	-- Expanded spends only the thread's width on the panel: the other columns
+	-- fit as ever. Below the thread's and the panel's least, the panel alone
 	-- may still take over.
-	local narrow_takeover = expanded and right.open and viewport < M.CHAT_PANEL_MIN + M.RIGHT_PANE_MIN
+	local narrow_takeover = expanded and right.open and viewport < M.THREAD_PANEL_MIN + M.RIGHT_PANE_MIN
 	if narrow_takeover then
 		open[1], open[3] = false, false
 	end
 	while true do
-		local chat_floor = if open[2] and narrow_takeover then 0 else M.CHAT_PANEL_MIN
-		local minimum = chat_floor
+		local thread_floor = if open[2] and narrow_takeover then 0 else M.THREAD_PANEL_MIN
+		local minimum = thread_floor
 			+ (if open[1] then M.SIDEBAR_MIN else 0)
 			+ (if open[2] then M.RIGHT_PANE_MIN else 0)
 			+ (if open[3] then FILES else 0)
@@ -33049,7 +33049,7 @@ function M.panels(
 				sidebar_limit = if open[1]
 					then math.min(
 						viewport
-							- chat_floor
+							- thread_floor
 							- (if open[2] then M.RIGHT_PANE_MIN else 0)
 							- (if open[3] then FILES else 0),
 						sidebar_width
@@ -33075,19 +33075,19 @@ function M.panels(
 	end
 end
 
--- The panel's share of `available` (what the tools leave the chat and the
--- panel): half, the panel keeping its least and the chat as much of its own
+-- The panel's share of `available` (what the tools leave the thread and the
+-- panel): half, the panel keeping its least and the thread as much of its own
 -- as fits.
 function M.content_split(available: number): number
-	return math.min(math.max(available / 2, M.RIGHT_PANE_MIN), math.max(available - M.CHAT_PANEL_MIN, M.RIGHT_PANE_MIN))
+	return math.min(math.max(available / 2, M.RIGHT_PANE_MIN), math.max(available - M.THREAD_PANEL_MIN, M.RIGHT_PANE_MIN))
 end
 
--- The widest the panel may be dragged: the chat keeps its least.
-function M.right_pane_max_width(viewport: number, sidebar: number, chat_floor: number): number
-	return math.max(viewport - sidebar - chat_floor, 0)
+-- The widest the panel may be dragged: the thread keeps its least.
+function M.right_pane_max_width(viewport: number, sidebar: number, thread_floor: number): number
+	return math.max(viewport - sidebar - thread_floor, 0)
 end
 
--- The panel expanded: all of the chat's room.
+-- The panel expanded: all of the thread's room.
 function M.right_pane_takeover_width(viewport: number, sidebar: number): number
 	return math.max(viewport - sidebar, 0)
 end
@@ -33828,7 +33828,7 @@ return M
 -- The main window's title bar: the design system's (ds.TitleBar: the
 -- window's buttons, the sidebar's toggle, back and forward, at Pacific's
 -- places), over the window's top, its island showing while the sidebar is
--- collapsed over a new chat's wallpaper. At its other end, the page's own
+-- collapsed over a new thread's wallpaper. At its other end, the page's own
 -- controls: on a session, its panel's toggle. Plugins place theirs by
 -- `#titlebar-actions`.
 --
@@ -33886,10 +33886,10 @@ end
 
 return function(props: Props): Node
 	local size = ds.island.metrics().control
-	-- The session's lanes (side chats, subagents: screens/chat/lanes), where
+	-- The session's lanes (side threads, subagents: screens/thread/lanes), where
 	-- that screen is there.
 	local function lanes(): any
-		return boundary.load("@app/screens/chat/lanes")
+		return boundary.load("@app/screens/thread/lanes")
 	end
 	local function badge(): number
 		local l = lanes()
@@ -33899,7 +33899,7 @@ return function(props: Props): Node
 		id = "titlebar-actions",
 		items = "center",
 		gap = "$pacific.island.gap",
-		-- The session's details (its lanes: side chats and subagents), as
+		-- The session's details (its lanes: side threads and subagents), as
 		-- Pacific's titlebar toggle: its count while any run, open or not.
 		ui.show(
 			function(): boolean
@@ -34002,7 +34002,7 @@ return function(props: Props): Node
 			on_back = route.back,
 			on_forward = route.forward,
 			actions = actions,
-			-- (Over a new chat's wallpaper, what's in it (a plugin's) stands on
+			-- (Over a new thread's wallpaper, what's in it (a plugin's) stands on
 			-- the island's glass, the sidebar open or not.)
 			actions_island = props.art,
 			actions_width = actions_width,
@@ -34982,13 +34982,13 @@ test("browser downloads: a failure says why", function()
 	expect(app:has('role:button "Show in Finder"')).to_be(false)
 end)
 ]],
-		["apps/zgx/ui/tests/chat_catalog_device.test.luau"] = [[
--- The model picker lists the agents and models of the device the chat runs
+		["apps/zgx/ui/tests/thread_catalog_device.test.luau"] = [[
+-- The model picker lists the agents and models of the device the thread runs
 -- on, as Pacific's does (crates/client `list_harnesses(device)`): the composer
 -- tells the host which device that is as it changes (`store.catalog_on`).
 
 test("a session on another device reads that device's catalog, and back", function()
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	app:command("go_s2")
 	app:frames(30)
@@ -35005,7 +35005,7 @@ test("a session on another device reads that device's catalog, and back", functi
 end)
 
 -- The connection, as Pacific's composer says it (composer.rs `link_notice`).
-local LinkNotice = require("../screens/chat/link_notice")
+local LinkNotice = require("../screens/thread/link_notice")
 
 test("the connection notice follows production's cases", function()
 	local function text(link: any): string?
@@ -35022,8 +35022,8 @@ test("the connection notice follows production's cases", function()
 	expect(text({ connection = "unsaved" })).to_be(nil)
 end)
 
-test("the composer says when the connection or the chat's host is gone", function()
-	local app = mount("chat_fixture.luau")
+test("the composer says when the connection or the thread's host is gone", function()
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	app:command("go_s2")
 	app:frames(30)
@@ -35043,11 +35043,11 @@ test("the composer says when the connection or the chat's host is gone", functio
 	expect(app:error()).to_be(nil)
 end)
 ]],
-		["apps/zgx/ui/tests/chat_links.test.luau"] = [[
+		["apps/zgx/ui/tests/thread_links.test.luau"] = [[
 -- A transcript's file links, read as Pacific reads them (crates/ui
--- workspace_links.rs, its tests' cases): screens/chat/file_links `resolve`.
+-- workspace_links.rs, its tests' cases): screens/thread/file_links `resolve`.
 
-local links = require("../screens/chat/file_links")
+local links = require("../screens/thread/file_links")
 local ROOT = "/work/comet"
 
 local function at(target: string): string?
@@ -35157,7 +35157,7 @@ test("only file-shaped paths are links", function()
 end)
 
 test("a reply's file links and a prompt's mention open in the session's panel", function()
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	app:command("go_s2")
 	app:frames(30)
@@ -35165,29 +35165,29 @@ test("a reply's file links and a prompt's mention open in the session's panel", 
 	app:frames(30)
 	app:click('role:link "the parser"')
 	app:click('role:link "the host"')
-	app:click('role:link ~"chat.rs"')
-	-- Outside the chat's folder: styled, opening nothing.
+	app:click('role:link ~"thread.rs"')
+	-- Outside the thread's folder: styled, opening nothing.
 	app:click('role:link "this one"')
 	app:frames(5)
 	local calls = app:state("calls")
 	expect(calls).to_contain("open_file:s2:src/parse.rs")
 	expect(calls).to_contain("open_file:s2:src/main.rs")
-	expect(calls).to_contain("open_file:s2:src/chat.rs")
+	expect(calls).to_contain("open_file:s2:src/thread.rs")
 	expect(calls).never.to_contain("hosts.conf")
 	-- A web address written bare (here in bold) is a link too, the full
 	-- stop after it left out.
 	expect(app:has('role:link "https://github.com/rika-labs/example/pull/1"')).to_be(true)
 	expect(app:has('role:link "https://github.com/rika-labs/example/pull/1."')).to_be(false)
-	-- A chat mentioned opens that chat.
+	-- A thread mentioned opens that thread.
 	local _, before = string.gsub(app:state("calls"), "open:s1", "")
-	app:click('role:link ~"Long chat"')
+	app:click('role:link ~"Long thread"')
 	app:frames(20)
 	local _, after = string.gsub(app:state("calls"), "open:s1", "")
 	expect(after).to_be(before + 1)
 	expect(app:error()).to_be(nil)
 end)
 ]],
-		["apps/zgx/ui/tests/chat_thought.test.luau"] = [[
+		["apps/zgx/ui/tests/thread_thought.test.luau"] = [[
 -- A reply's thinking in the work group (ds/activity `thought_row`): its
 -- words themselves in the tree, rendered as markdown, with no glyph, no
 -- branch and no "Thought process" line of their own. Past four lines they
@@ -35239,7 +35239,7 @@ local function settle(app: any)
 end
 
 test("a thought shows its words as markdown, folded to four lines under Show all", function()
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	app:command("go_s6")
 	settle(app)
@@ -35272,8 +35272,8 @@ test("a thought shows its words as markdown, folded to four lines under Show all
 	expect(app:error()).to_be(nil)
 end)
 
-test("opened stays opened: the chat left and come back to", function()
-	local app = mount("chat_fixture.luau")
+test("opened stays opened: the thread left and come back to", function()
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	app:command("go_s6")
 	settle(app)
@@ -35294,7 +35294,7 @@ end)
 -- its first lines, fading out at the foot, the button under them. (It used
 -- to show a written thought's latest lines, faded at the top.)
 test("a thought being written folds to its first lines, as a settled one does", function()
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	app:command("go_s2")
 	settle(app)
@@ -35326,7 +35326,7 @@ test("a thought being written folds to its first lines, as a settled one does", 
 end)
 
 test("a thought that fits shows no button", function()
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	app:command("go_s2")
 	settle(app)
@@ -35649,7 +35649,7 @@ end)
 
 test("stale, this app's and busy: offered, restarted only when asked", function()
 	local app = open()
-	app:set_state("test_engine_chats", { { id = "c1", title = "Working", device = "mac", status = "working", updated = 1, created = 1 } })
+	app:set_state("test_engine_threads", { { id = "c1", title = "Working", device = "mac", status = "working", updated = 1, created = 1 } })
 	app:frames(5)
 	app:set_state("engine.update", { stale = true, ours = true })
 	expect(app:wait('role:button "Restart to update"', { timeout_ms = 15000 })).to_be(true)
@@ -35848,7 +35848,7 @@ local function one_lane(app: any)
 end
 
 test("hover lane: it goes with the pointer as the list scrolls under it, one at a time", function()
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	app:command("go_s1")
 	settle(app)
@@ -35879,7 +35879,7 @@ test("hover lane: it goes with the pointer as the list scrolls under it, one at 
 end)
 
 test("hover lane: a pointer crossing into a message mid-scroll shows its lane at once", function()
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	app:command("go_s1")
 	settle(app)
@@ -35896,7 +35896,7 @@ test("hover lane: a pointer crossing into a message mid-scroll shows its lane at
 end)
 
 test("hover lane: under a reply written into its runway, hovered and scrolled as it lands", function()
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	app:command("go_s1")
 	settle(app)
@@ -35906,17 +35906,17 @@ test("hover lane: under a reply written into its runway, hovered and scrolled as
 	settle(app)
 	-- Its reply, in blocks as the host sends one, written a few words at a
 	-- time under the pointer while the list is nudged both ways.
-	local ms = table.clone(app:state("chat.messages"))
+	local ms = table.clone(app:state("thread.messages"))
 	ms[#ms] = table.clone(ms[#ms])
 	ms[#ms].waiting = nil
 	table.insert(ms, { id = "rr", role = "assistant", text = "", model = "Opus", streaming = true, started = 0, blocks = { { id = "t0", kind = "text", text = "" } } })
-	app:set_state("chat.messages", ms)
+	app:set_state("thread.messages", ms)
 	app:frames(5)
 	local n = 0
 	for k = 12, #TEXT, 12 do
 		n += 1
 		local part = string.sub(TEXT, 1, k)
-		app:set_state("chat.draft", { id = "rr", text = part, part = "t0", part_text = part })
+		app:set_state("thread.draft", { id = "rr", text = part, part = "t0", part_text = part })
 		app:frames(2)
 		if n % 3 == 0 then
 			app:scroll("#transcript", if n % 2 == 0 then -120 else 120)
@@ -35924,8 +35924,8 @@ test("hover lane: under a reply written into its runway, hovered and scrolled as
 	end
 	local done = table.clone(ms)
 	done[#done] = { id = "rr", role = "assistant", text = TEXT, model = "Opus", at = "Nov 2, 3:36 AM", copy = TEXT, blocks = { { id = "t0", kind = "text", text = TEXT } } }
-	app:set_state("chat.messages", done)
-	app:set_state("chat.draft", { id = "", text = "" })
+	app:set_state("thread.messages", done)
+	app:set_state("thread.draft", { id = "", text = "" })
 	for k = 1, 8 do
 		app:scroll("#transcript", if k % 2 == 0 then -200 else 220)
 		app:frames(2)
@@ -36064,7 +36064,7 @@ end)
 -- (⌘⇧N, the palette's "New project", the project filter's, the
 -- composer's); its pages walk a device's places and folders through the
 -- engine; "Add this folder" makes the project on that device and lands in a
--- new chat in it; a folder that's a project already just opens it; a git
+-- new thread in it; a folder that's a project already just opens it; a git
 -- address typed in a folder clones it there first. On the shell in
 -- ui/shell_fixture.luau, whose host answers as the engine would.
 
@@ -36116,7 +36116,7 @@ test("the palette's New project slides to its steps in the palette, and back com
 	app:type('role:textbox "Search"', "New project")
 	app:frames(30)
 	app:click(`{LIST} >> role:option "New project"`)
-	-- A page of the palette's own, as "New chat in…": the same palette open.
+	-- A page of the palette's own, as "New thread in…": the same palette open.
 	expect(app:wait(`{LIST} >> role:option "MacBook Pro"`, { timeout_ms = 2000 })).to_be(true)
 	expect(app:state("shell_palette_open")).to_be(true)
 	expect(shown(app)).to_be(false)
@@ -36156,7 +36156,7 @@ test("this Mac comes first, then its places, then its folders, hidden ones left 
 	expect(app:wait(`{LIST} >> role:option "zephyr"`, { timeout_ms = 2000 })).to_be(true)
 end)
 
-test("Add this folder makes the project on that device and lands in a new chat in it", function()
+test("Add this folder makes the project on that device and lands in a new thread in it", function()
 	local app = open()
 	app:command("shell.new_project")
 	app:frames(20)
@@ -36378,7 +36378,7 @@ test("Tab completes a folder's name and goes in, a path's too", function()
 	expect(calls(app)).to_contain("folders:mac:/Users/me/notes")
 end)
 
-test("with no project yet, a new chat asks for one in the composer’s place until one is added", function()
+test("with no project yet, a new thread asks for one in the composer’s place until one is added", function()
 	local app = open()
 	expect(app:has('role:textbox "Message"')).to_be(true)
 	app:command("no_projects")
@@ -37023,7 +37023,7 @@ test("Tab reads each part of the shell in its order: the sidebar's rows, the pag
 	app:click('#titlebar >> role:button "Panel"')
 	app:frames(60)
 	local stops = walk(app, 90)
-	local from = find(stops, '"New chat"') :: number
+	local from = find(stops, '"New thread"') :: number
 	local round = table.move(stops, from, #stops, 1, {})
 	local function at(what: string): number
 		local i = find(round, what)
@@ -37033,7 +37033,7 @@ test("Tab reads each part of the shell in its order: the sidebar's rows, the pag
 		return i :: number
 	end
 	local order = {
-		'"New chat"',
+		'"New thread"',
 		'"Fix the build"',
 		'"Local"',
 		'textbox "Message"',
@@ -37049,18 +37049,18 @@ test("Tab reads each part of the shell in its order: the sidebar's rows, the pag
 		end
 	end
 end)
-test("⌘F with nothing focused taking it opens a session's find bar, and nothing on a new chat", function()
+test("⌘F with nothing focused taking it opens a session's find bar, and nothing on a new thread", function()
 	local app = open()
-	-- (The bar draws over a transcript, which this fixture's chat has none
+	-- (The bar draws over a transcript, which this fixture's thread has none
 	-- of: whether it's open is what's asked.)
 	app:command("shell.find")
 	app:frames(20)
-	expect(app:state("chat.find.shown") == true).to_be(false)
+	expect(app:state("thread.find.shown") == true).to_be(false)
 	app:click('#shell-sidebar >> role:button "Fix the build"')
 	app:frames(30)
 	app:command("shell.find")
 	app:frames(20)
-	expect(app:state("chat.find.shown")).to_be(true)
+	expect(app:state("thread.find.shown")).to_be(true)
 end)
 ]],
 		["apps/zgx/ui/tests/sidebar_motion.test.luau"] = [[
@@ -37455,15 +37455,15 @@ test("no New template or Import for now; yours can be exported, Pacific's can't"
 end)
 ]],
 		["apps/zgx/ui/tests/transcript_focus_scroll.test.luau"] = [[
--- Tab and ⇧Tab through a long chat bring each row's control they focus
+-- Tab and ⇧Tab through a long thread bring each row's control they focus
 -- into view, clear of the title bar's fade over the transcript's top and of
 -- the composer floating over its foot (ds/transcript's `scroll_padding`).
--- On the chat fixture's long chat (30 questions, each reply with a tool row).
+-- On the thread fixture's long thread (30 questions, each reply with a tool row).
 --
 -- (A transcript made before its composer measured: its end held a tick
 -- after each change of size, which in a test landed among the keys, once
 -- moved a focused row back above the view: ds/transcript lets the end go
--- once focus comes into the list.) A chat switched away and back: ⇧Tab goes
+-- once focus comes into the list.) A thread switched away and back: ⇧Tab goes
 -- on through every row, past those built (zgx f7a8b003), never round to the
 -- composer.
 
@@ -37485,8 +37485,8 @@ local function focused(app: any): (string?, number, number)
 	return nil, 0, 0
 end
 
-local function long_chat(): any
-	local app = mount("chat_fixture.luau")
+local function long_thread(): any
+	local app = mount("thread_fixture.luau")
 	app:resize(960, 700)
 	app:frames(40)
 	return app
@@ -37524,12 +37524,12 @@ local function walk(app: any)
 	expect(seen).to_be(27)
 end
 
-test("Tab and ⇧Tab through a long chat bring each focused row clear of the title fade and the composer", function()
-	walk(long_chat())
+test("Tab and ⇧Tab through a long thread bring each focused row clear of the title fade and the composer", function()
+	walk(long_thread())
 end)
 
-test("after a chat switched away and back, ⇧Tab goes on up through every row", function()
-	local app = long_chat()
+test("after a thread switched away and back, ⇧Tab goes on up through every row", function()
+	local app = long_thread()
 	app:command("go_s2")
 	app:frames(20)
 	app:command("go_s1")
@@ -38045,7 +38045,7 @@ fn estimated_highlighted_file_bytes(highlight: &HighlightedFile) -> usize {
 
 fn document_key(context: &FilesRequestContext, path: String) -> DocumentKey {
     DocumentKey {
-        chat_id: context.target.chat_id.clone().unwrap_or_default(),
+        thread_id: context.target.thread_id.clone().unwrap_or_default(),
         checkout_id: context.checkout_id.clone(),
         path,
     }
@@ -38245,7 +38245,7 @@ impl FilesSurface {
         window.defer(cx, move |window, cx| focus.focus(window, cx));
     }
 
-    /// A chat link can arrive before the file and editor have finished loading.
+    /// A thread link can arrive before the file and editor have finished loading.
     pub(crate) fn navigate_to_line(
         &mut self,
         line: u32,
@@ -38451,7 +38451,7 @@ impl FilesSurface {
     fn staged_file_comments(&self, path: &str, cx: &App) -> Vec<ReviewComment> {
         self.state
             .read(cx)
-            .review_comments(&self.chat_id)
+            .review_comments(&self.thread_id)
             .iter()
             .filter(|comment| comment.is_file() && comment.path == path)
             .cloned()
@@ -38462,7 +38462,7 @@ impl FilesSurface {
         let mut protected_paths = self
             .state
             .read(cx)
-            .review_comments(&self.chat_id)
+            .review_comments(&self.thread_id)
             .iter()
             .filter(|comment| comment.is_file())
             .map(|comment| comment.path.clone())
@@ -38483,7 +38483,7 @@ impl FilesSurface {
             return;
         }
         document.review_comment_flush_pending = true;
-        let key = self.chat_id.clone();
+        let key = self.thread_id.clone();
         let source = self.review_comment_flush_source;
         self.state.update(cx, |state, cx| {
             state.begin_review_comment_flush(&key, source);
@@ -38500,7 +38500,7 @@ impl FilesSurface {
         {
             return;
         }
-        let key = self.chat_id.clone();
+        let key = self.thread_id.clone();
         let source = self.review_comment_flush_source;
         self.state.update(cx, |state, cx| {
             state.finish_review_comment_flush(&key, source);
@@ -38591,7 +38591,7 @@ impl FilesSurface {
             draft.line = *line;
         }
         if !updates.is_empty() {
-            let key = self.chat_id.clone();
+            let key = self.thread_id.clone();
             self.state.update(cx, |state, cx| {
                 for (id, line) in updates {
                     state.update_review_comment_line(&key, &id, line);
@@ -38630,7 +38630,7 @@ impl FilesSurface {
         let focus = input.read(cx).focus_handle(cx);
         self.preview.comment_draft = Some(EditorCommentDraft {
             editing_id: None,
-            key: self.chat_id.clone(),
+            key: self.thread_id.clone(),
             path,
             line,
             input,
@@ -38650,7 +38650,7 @@ impl FilesSurface {
         let Some(comment) = self
             .state
             .read(cx)
-            .review_comments(&self.chat_id)
+            .review_comments(&self.thread_id)
             .iter()
             .find(|comment| comment.id == id && comment.is_file())
             .cloned()
@@ -38722,7 +38722,7 @@ impl FilesSurface {
     }
 
     pub(super) fn remove_editor_comment(&mut self, id: &str, cx: &mut Context<Self>) {
-        let key = self.chat_id.clone();
+        let key = self.thread_id.clone();
         let removed_path = self
             .state
             .read(cx)
@@ -39645,7 +39645,7 @@ impl FilesSurface {
             self.preview
                 .document_recency
                 .push_back(new_document_path.clone());
-            let key = self.chat_id.clone();
+            let key = self.thread_id.clone();
             self.state.update(cx, |state, _| {
                 state.rename_review_comment_path(&key, old_document_path, new_document_path);
             });
@@ -40240,7 +40240,7 @@ impl FilesSurface {
         Rc::new(move |activation, cx| {
             let _ = owner.update(cx, |surface, cx| {
                 let mut activation = activation.clone();
-                activation.source_session = Some(surface.chat_id.clone());
+                activation.source_session = Some(surface.thread_id.clone());
                 cx.emit(FilesEvent::OpenWebLink(activation));
             });
         })
@@ -40346,7 +40346,7 @@ impl FilesSurface {
             .preview
             .comment_draft
             .as_ref()
-            .filter(|draft| draft.path == path && draft.key == self.chat_id)
+            .filter(|draft| draft.path == path && draft.key == self.thread_id)
             .map(|draft| (draft.line, draft.input.clone(), draft.editing_id.is_some()));
         let editing_id = self
             .preview
@@ -40578,7 +40578,7 @@ impl FilesSurface {
                             "Show comment"
                         }))
                         .child(
-                            icon(icons::CHAT_ROUND_LINE)
+                            icon(icons::THREAD_ROUND_LINE)
                                 .size(px(10.5))
                                 .text_color(theme.text_muted),
                         )
@@ -40682,7 +40682,7 @@ impl FilesSurface {
                     .items_center()
                     .gap(px(6.0))
                     .child(
-                        icon(icons::CHAT_ROUND_LINE)
+                        icon(icons::THREAD_ROUND_LINE)
                             .size(px(12.0))
                             .text_color(theme.text_faint),
                     )
@@ -41063,7 +41063,7 @@ fn read_only_message(reason: Option<WorkspaceReadOnlyReason>) -> SharedString {
         Some(WorkspaceReadOnlyReason::MixedLineEndings) => {
             "Files with mixed line endings are read-only."
         }
-        Some(WorkspaceReadOnlyReason::OutsideWorkspace) => "Read-only: outside this chat's folder.",
+        Some(WorkspaceReadOnlyReason::OutsideWorkspace) => "Read-only: outside this thread's folder.",
         Some(WorkspaceReadOnlyReason::NotRegularFile) | None => "This file cannot be previewed.",
     }
     .into()
@@ -41228,7 +41228,7 @@ mod tests {
         );
         assert_eq!(
             read_only_message(Some(WorkspaceReadOnlyReason::OutsideWorkspace)),
-            SharedString::from("Read-only: outside this chat's folder.")
+            SharedString::from("Read-only: outside this thread's folder.")
         );
     }
 
@@ -41277,7 +41277,7 @@ mod tests {
 
     fn cached_document(path: &str, text: &str) -> FileDocument {
         let mut document = FileDocument::loading(DocumentKey {
-            chat_id: "chat-1".into(),
+            thread_id: "thread-1".into(),
             checkout_id: Some("checkout-1".into()),
             path: path.into(),
         });
@@ -41302,7 +41302,7 @@ mod tests {
         preview.documents.insert(
             "private.env".into(),
             FileDocument::loading(DocumentKey {
-                chat_id: "chat-1".into(),
+                thread_id: "thread-1".into(),
                 checkout_id: Some("checkout-1".into()),
                 path: "private.env".into(),
             }),
@@ -41428,7 +41428,7 @@ mod tests {
         let stale_source = "ab";
         let updated_source = "é";
         let mut document = FileDocument::loading(DocumentKey {
-            chat_id: "chat-1".into(),
+            thread_id: "thread-1".into(),
             checkout_id: Some("checkout-1".into()),
             path: path.into(),
         });
@@ -41482,7 +41482,7 @@ mod tests {
         let path = "src/lib.rs";
         let mut preview = FilePreviewState::new(false, 900, false, 11.5);
         let mut document = FileDocument::loading(DocumentKey {
-            chat_id: "chat-1".into(),
+            thread_id: "thread-1".into(),
             checkout_id: Some("checkout-1".into()),
             path: path.into(),
         });
@@ -41511,7 +41511,7 @@ mod tests {
         let path = "src/lib.rs";
         let mut preview = FilePreviewState::new(false, 900, false, 11.5);
         let mut document = FileDocument::loading(DocumentKey {
-            chat_id: "chat-1".into(),
+            thread_id: "thread-1".into(),
             checkout_id: Some("checkout-1".into()),
             path: path.into(),
         });
@@ -41539,7 +41539,7 @@ mod tests {
         preview.documents.insert(
             path.into(),
             FileDocument::loading(DocumentKey {
-                chat_id: "chat-1".into(),
+                thread_id: "thread-1".into(),
                 checkout_id: Some("checkout-1".into()),
                 path: path.into(),
             }),
@@ -41553,7 +41553,7 @@ mod tests {
     #[test]
     fn failed_save_blocks_lifecycle_until_explicit_recovery() {
         let mut document = FileDocument::loading(DocumentKey {
-            chat_id: "chat-1".into(),
+            thread_id: "thread-1".into(),
             checkout_id: Some("checkout-1".into()),
             path: "src/lib.rs".into(),
         });
@@ -41569,7 +41569,7 @@ mod tests {
     #[test]
     fn terminal_save_outcomes_release_review_comment_flushes() {
         let mut document = FileDocument::loading(DocumentKey {
-            chat_id: "chat-1".into(),
+            thread_id: "thread-1".into(),
             checkout_id: Some("checkout-1".into()),
             path: "src/lib.rs".into(),
         });
@@ -41672,7 +41672,7 @@ impl FilesSurface {
 
     pub(crate) fn seed_pending_exit_test_document(&mut self, failed: bool) {
         let mut document = FileDocument::loading(DocumentKey {
-            chat_id: "test".into(),
+            thread_id: "test".into(),
             checkout_id: None,
             path: "test.rs".into(),
         });
@@ -41702,7 +41702,7 @@ mod markdown_buffer_tests {
             let state = cx.new(|_| crate::state::AppState::new());
             FilesSurface::new_editor(
                 state,
-                "chat".into(),
+                "thread".into(),
                 path.into(),
                 false,
                 1000,
@@ -41726,7 +41726,7 @@ mod markdown_buffer_tests {
                     surface.preview.documents.insert(
                         path.into(),
                         FileDocument::loading(DocumentKey {
-                            chat_id: "chat".into(),
+                            thread_id: "thread".into(),
                             checkout_id: Some("checkout".into()),
                             path: path.into(),
                         }),
@@ -41782,7 +41782,7 @@ mod markdown_buffer_tests {
     }
 
     #[gpui::test]
-    fn chat_line_link_opens_markdown_source_and_centers_the_requested_line(
+    fn thread_line_link_opens_markdown_source_and_centers_the_requested_line(
         cx: &mut TestAppContext,
     ) {
         cx.update(|cx| {
@@ -41798,7 +41798,7 @@ mod markdown_buffer_tests {
             let state = cx.new(|_| crate::state::AppState::new());
             FilesSurface::new_editor(
                 state,
-                "chat".into(),
+                "thread".into(),
                 path.into(),
                 false,
                 1000,
@@ -41811,7 +41811,7 @@ mod markdown_buffer_tests {
         window
             .update(cx, |surface, _, cx| {
                 let document = FileDocument::loading(DocumentKey {
-                    chat_id: "chat".into(),
+                    thread_id: "thread".into(),
                     checkout_id: Some("checkout".into()),
                     path: path.into(),
                 });
@@ -41926,7 +41926,7 @@ mod markdown_buffer_tests {
     }
 
     #[gpui::test]
-    fn chat_line_link_near_the_top_never_scrolls_above_the_first_line(cx: &mut TestAppContext) {
+    fn thread_line_link_near_the_top_never_scrolls_above_the_first_line(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_base::init(cx);
             cx.set_global(Theme::dark());
@@ -41940,7 +41940,7 @@ mod markdown_buffer_tests {
             let state = cx.new(|_| crate::state::AppState::new());
             FilesSurface::new_editor(
                 state,
-                "chat".into(),
+                "thread".into(),
                 path.into(),
                 false,
                 1000,
@@ -41953,7 +41953,7 @@ mod markdown_buffer_tests {
         window
             .update(cx, |surface, _, _| {
                 let mut document = FileDocument::loading(DocumentKey {
-                    chat_id: "chat".into(),
+                    thread_id: "thread".into(),
                     checkout_id: Some("checkout".into()),
                     path: path.into(),
                 });
@@ -42020,7 +42020,7 @@ mod markdown_buffer_tests {
     }
 
     #[gpui::test]
-    fn chat_line_link_suspends_an_open_markdown_preview(cx: &mut TestAppContext) {
+    fn thread_line_link_suspends_an_open_markdown_preview(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_base::init(cx);
             cx.set_global(Theme::dark());
@@ -42031,7 +42031,7 @@ mod markdown_buffer_tests {
             let state = cx.new(|_| crate::state::AppState::new());
             FilesSurface::new_editor(
                 state,
-                "chat".into(),
+                "thread".into(),
                 path.into(),
                 false,
                 1000,
@@ -42044,7 +42044,7 @@ mod markdown_buffer_tests {
         window
             .update(cx, |surface, _, cx| {
                 let mut document = FileDocument::loading(DocumentKey {
-                    chat_id: "chat".into(),
+                    thread_id: "thread".into(),
                     checkout_id: Some("checkout".into()),
                     path: path.into(),
                 });
@@ -42075,7 +42075,7 @@ mod markdown_buffer_tests {
     }
 
     #[gpui::test]
-    fn chat_line_link_centers_read_only_text(cx: &mut TestAppContext) {
+    fn thread_line_link_centers_read_only_text(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_base::init(cx);
             cx.set_global(Theme::dark());
@@ -42089,7 +42089,7 @@ mod markdown_buffer_tests {
             let state = cx.new(|_| crate::state::AppState::new());
             FilesSurface::new_editor(
                 state,
-                "chat".into(),
+                "thread".into(),
                 path.into(),
                 false,
                 1000,
@@ -42102,7 +42102,7 @@ mod markdown_buffer_tests {
         window
             .update(cx, |surface, _, cx| {
                 let mut document = FileDocument::loading(DocumentKey {
-                    chat_id: "chat".into(),
+                    thread_id: "thread".into(),
                     checkout_id: Some("checkout".into()),
                     path: path.into(),
                 });
@@ -42212,7 +42212,7 @@ mod markdown_buffer_tests {
                         let owner = cx.new(|cx| {
                             let mut owner = FilesSurface::new(
                                 state,
-                                "chat".into(),
+                                "thread".into(),
                                 false,
                                 1000,
                                 13.0,
@@ -42221,7 +42221,7 @@ mod markdown_buffer_tests {
                                 cx,
                             );
                             let mut document = FileDocument::loading(DocumentKey {
-                                chat_id: "chat".into(),
+                                thread_id: "thread".into(),
                                 checkout_id: Some("checkout".into()),
                                 path: "README.md".into(),
                             });
@@ -42463,7 +42463,7 @@ mod markdown_buffer_tests {
         });
         let window = cx.add_window(|_, cx| {
             let state = cx.new(|_| crate::state::AppState::new());
-            FilesSurface::new(state, "chat".into(), false, 1000, 13.0, false, false, cx)
+            FilesSurface::new(state, "thread".into(), false, 1000, 13.0, false, false, cx)
         });
         window
             .update(cx, |surface, window, cx| {
@@ -42477,7 +42477,7 @@ mod markdown_buffer_tests {
                     cx,
                 );
                 let mut document = FileDocument::loading(DocumentKey {
-                    chat_id: "chat".into(),
+                    thread_id: "thread".into(),
                     checkout_id: None,
                     path: "a.rs".into(),
                 });
@@ -42485,7 +42485,7 @@ mod markdown_buffer_tests {
                 surface.preview.documents.insert("a.rs".into(), document);
                 let original = ReviewComment::file("a.rs", 2, "Original 🦀\nSecond line");
                 surface.state.update(cx, |state, _| {
-                    state.add_review_comment("chat", original.clone())
+                    state.add_review_comment("thread", original.clone())
                 });
                 surface.sync_editor_comment_anchors("a.rs", &editor, cx);
                 let anchor = surface.preview.comment_anchors["a.rs"][&original.id]
@@ -42553,7 +42553,7 @@ mod markdown_buffer_tests {
                 surface.edit_editor_comment(&original.id, window, cx);
                 let sent = surface
                     .state
-                    .update(cx, |state, _| state.take_review_comments("chat"));
+                    .update(cx, |state, _| state.take_review_comments("thread"));
                 assert!(comments::with_comments("", &sent).contains("Revised\n  More detail"));
                 surface.commit_editor_comment(cx);
                 assert!(surface.staged_file_comments("a.rs", cx).is_empty());
@@ -42569,13 +42569,13 @@ mod markdown_buffer_tests {
         });
         let surface = cx.new(|cx| {
             let state = cx.new(|_| crate::state::AppState::new());
-            FilesSurface::new(state, "chat".into(), false, 1000, 13.0, false, false, cx)
+            FilesSurface::new(state, "thread".into(), false, 1000, 13.0, false, false, cx)
         });
         surface.update(cx, |surface, _| {
             assert_eq!(surface.system_open_path("src/lib.rs"), None);
             let local = FilesRequestContext {
                 target: pacific_proto::WorkspaceTarget {
-                    chat_id: Some("chat".into()),
+                    thread_id: Some("thread".into()),
                     space_id: None,
                     checkout_path: None,
                 },
@@ -42604,13 +42604,13 @@ mod markdown_buffer_tests {
         });
         let window = cx.add_window(|_, cx| {
             let state = cx.new(|_| crate::state::AppState::new());
-            FilesSurface::new(state, "chat".into(), false, 1000, 13.0, false, false, cx)
+            FilesSurface::new(state, "thread".into(), false, 1000, 13.0, false, false, cx)
         });
         window
             .update(cx, |surface, window, cx| {
                 surface.request_context = Some(FilesRequestContext {
                     target: pacific_proto::WorkspaceTarget {
-                        chat_id: Some("chat".into()),
+                        thread_id: Some("thread".into()),
                         space_id: None,
                         checkout_path: None,
                     },
@@ -42619,7 +42619,7 @@ mod markdown_buffer_tests {
                     checkout_id: Some("checkout".into()),
                 });
                 let mut document = FileDocument::loading(DocumentKey {
-                    chat_id: "chat".into(),
+                    thread_id: "thread".into(),
                     checkout_id: Some("checkout".into()),
                     path: "drawing.txt".into(),
                 });
@@ -42692,7 +42692,7 @@ mod markdown_buffer_tests {
         let (owner, preview) = window
             .update(cx, |surface, _, cx| {
                 let mut document = FileDocument::loading(DocumentKey {
-                    chat_id: "owner".into(),
+                    thread_id: "owner".into(),
                     checkout_id: Some("checkout".into()),
                     path: "README.md".into(),
                 });
@@ -42717,10 +42717,10 @@ mod markdown_buffer_tests {
                 let preview = surface
                     .prepare_markdown_preview("README.md", None, cx)
                     .unwrap();
-                // Changing the selected chat must not rewrite this file's owner.
+                // Changing the selected thread must not rewrite this file's owner.
                 surface
                     .state
-                    .update(cx, |state, _| state.selected_chat = Some("other".into()));
+                    .update(cx, |state, _| state.selected_thread = Some("other".into()));
                 (cx.entity(), preview)
             })
             .unwrap();
@@ -42823,12 +42823,12 @@ mod markdown_buffer_tests {
         });
         let window = cx.add_window(|_, cx| {
             let state = cx.new(|_| crate::state::AppState::new());
-            FilesSurface::new(state, "chat".into(), false, 1000, 13.0, false, false, cx)
+            FilesSurface::new(state, "thread".into(), false, 1000, 13.0, false, false, cx)
         });
         let preview = window
             .update(cx, |surface, window, cx| {
                 let mut document = FileDocument::loading(DocumentKey {
-                    chat_id: "chat".into(),
+                    thread_id: "thread".into(),
                     checkout_id: Some("checkout".into()),
                     path: "README.md".into(),
                 });
@@ -42964,7 +42964,7 @@ mod reload_highlight_tests {
             let state = cx.new(|_| crate::state::AppState::new());
             FilesSurface::new_editor(
                 state,
-                "chat".into(),
+                "thread".into(),
                 path.into(),
                 false,
                 1000,
@@ -42986,7 +42986,7 @@ mod reload_highlight_tests {
         window
             .update(cx, |surface, _, cx| {
                 let mut document = FileDocument::loading(DocumentKey {
-                    chat_id: "chat".into(),
+                    thread_id: "thread".into(),
                     checkout_id: Some("checkout".into()),
                     path: path.into(),
                 });
@@ -44740,7 +44740,7 @@ mod tests {
 Right-click a file or folder in the explorer to open the shared context menu.
 The same menu opens with the Menu key or Shift+F10 on the selected row.
 
-- **Add to chat** inserts a workspace reference into the current draft and focuses
+- **Add to thread** inserts a workspace reference into the current draft and focuses
   the composer, one per selected entry. It keeps existing text and does not
   send a message.
 - **Copy path** copies the full path using the owning workspace's root and path
@@ -44775,7 +44775,7 @@ drags can move entries.
 Holding a compatible drag over a closed folder opens it after 650 ms. Dragging
 near the top or bottom of the list scrolls it. Escape, leaving the tree,
 switching sessions, and closing the explorer clear the feedback and timers.
-Folders opened by hover stay open. The chat column retains its own drop zone,
+Folders opened by hover stay open. The thread column retains its own drop zone,
 so a gesture ending there adds a reference instead of moving the entry; a
 dragged selection adds one reference per entry. OS file attachments continue
 through the existing composer attachment pipeline.
@@ -44812,7 +44812,7 @@ case-insensitive substrings.
 
 Operations run through the owning engine, locally or remotely. Directory pages
 announce the host's mutation capabilities and checkout identity; older hosts
-remain usable for navigation, Copy path and Add to chat. Mutation requests
+remain usable for navigation, Copy path and Add to thread. Mutation requests
 carry the expected checkout and an opaque metadata revision. A stale source
 must be refreshed before another explicit attempt. Symlinks cannot be renamed,
 moved or deleted through these actions, and traversal through symlink parents
@@ -45011,7 +45011,7 @@ Compilation was finished before each measurement. Linux x86_64, Rust 1.97.1.
 [The profiler](../scripts/profile-composer.py) drives real key, clipboard, and
 wheel events without submitting a turn. It samples RSS every 100ms and reads
 process and main-thread CPU counters at phase boundaries. The fixture has two
-seeded chats in its sidebar and no streaming activity. For each binary, use a
+seeded threads in its sidebar and no streaming activity. For each binary, use a
 fresh output directory on the dedicated display:
 
 ```sh
@@ -45188,7 +45188,7 @@ OpenCode automatic model discovery is included, so some memory savings depend
 on its catalog workload. Sampling starts after window configure/focus and does
 not capture the complete startup peak.
 
-Every matched run uses a fresh profile, project and chat, 10 seconds before the
+Every matched run uses a fresh profile, project and thread, 10 seconds before the
 prompt, a fixed replay cadence and 45 seconds after completion. The last ten
 seconds are reported separately from scroll/fade settling. Runs are sequential,
 with no concurrent task builds or manual interaction. Frame diagnostics are off.
@@ -45394,7 +45394,7 @@ republication when reopening. Snapshot replay proved the causal blockage;
 historical relay/drop records were insufficient to attribute the original loss
 to one specific lifecycle event.
 
-The SQLite `chat_outbox` now journals each local update before network admission.
+The SQLite `thread_outbox` now journals each local update before network admission.
 Stable batch IDs survive client recreation and make lost-ACK replay idempotent.
 Opening a document imports pending updates before attaching writers, including
 updates newer than its last debounced snapshot. The local subscription survives
@@ -45430,11 +45430,11 @@ history deletion or prove that every possible checkpoint-pruning defect is fixed
 including cursor preservation, restart/deduplication, and injected outbox-write
 failure followed by ordinary or cursor-bearing snapshot persistence.
 
-`cargo test --locked -p pacific-engine --lib --test session_publication --test restart_resume --test misc --test born_chat2_race --test message_queue --test transcript_salvage`
+`cargo test --locked -p pacific-engine --lib --test session_publication --test restart_resume --test misc --test born_thread2_race --test message_queue --test transcript_salvage`
 covers actual LRU eviction, disconnected cleanup before snapshot debounce,
 engine restart/resume, command queues, and profile lifecycle. The Codex adapter
 fixture reproduces a successful-but-invisible resumed turn, then validates full
-transcript equality through real ChatClients and EngineChatSinks over a loopback
+transcript equality through real ThreadClients and EngineThreadSinks over a loopback
 WebSocket relay. The relay withholds ACKs to test client recreation and rejects
 the first checkpoint POST to verify retry and retirement after success.
 
@@ -45633,7 +45633,7 @@ gates, not substitutes for this visual pass.
 ## What changed
 
 High round-trip latency exposed unnecessary retransmission: every new edit sent
-all previously unacknowledged chat batches again. The actor now tracks batches
+all previously unacknowledged thread batches again. The actor now tracks batches
 in flight **per WebSocket session**. New edits send only new batches; reconnects
 still replay the durable SQLite outbox with the same deduplication IDs. Explicit
 quota retries retain their existing head-of-queue policy.
@@ -45659,7 +45659,7 @@ recover with their batch IDs and cursors; uncertain RPC mutations are not replay
 
 ## Live comparison against main
 
-On 2026-09-15, the production Rust `ChatClient`, Loro document, SQLite outbox and
+On 2026-09-15, the production Rust `ThreadClient`, Loro document, SQLite outbox and
 actual Cloudflare Worker/SQLite Durable Object handled synthetic test rooms.
 The worker used unchanged edge source from **main `67c960f4`**, isolated bindings,
 dev authentication and no production routes. Worker version:
@@ -45693,7 +45693,7 @@ counts, **not physical network bytes**; TLS/TCP/IP overhead is excluded.
 | 1 KiB/s each direction, 1.2 s added one-way delay | 20/20 rows, 20 pushes, pending=0, no disconnects; completion 19.14 s |
 | 30-second blackout, active connections reset, then 2 KiB/s + 600 ms restored | 20/20 rows, pending=0, 20 pushes; completion 41.19 s including outage |
 | Every WebSocket upgrade rejected; first successful HTTP POST response discarded | 20/20 unique rows, 21 pushes, pending=0; completion 48.66 s; 18 upgrades blocked, 1 ACK lost |
-| 128 KiB fresh-reader catchup, 2 KiB/s + 600 ms, WebSocket only | Main fails with `chat2 handshake failed`; fixed completes in 70.22 s, cursor=1, zero disconnects |
+| 128 KiB fresh-reader catchup, 2 KiB/s + 600 ms, WebSocket only | Main fails with `thread2 handshake failed`; fixed completes in 70.22 s, cursor=1, zero disconnects |
 | 128 KiB upload and delivery to a second client, 2 KiB/s + 600 ms, WebSocket only | Exact document equality, pending=0, both clients stay connected; 139.80 s including setup |
 
 The catchup update is 131,167 bytes, seeded directly before starting the impaired
@@ -45860,9 +45860,9 @@ done
 probe() { PACIFIC_DATA_DIR="$DAEMON_DIR" cargo run -q -p pacific-rpc --example rpc_probe -- "ws://127.0.0.1:$IPC" "$@"; }
 
 if [[ ! -f "$DAEMON_DIR/.demo-seeded" ]]; then
-  echo "▸ seeding demo chats"
+  echo "▸ seeding demo threads"
   DEV=$(probe LocalDevice '{}' | python3 -c 'import json,sys;print(json.load(sys.stdin)["deviceId"])')
-  # One space per demo folder, created up-front (chats join by space id);
+  # One space per demo folder, created up-front (threads join by space id);
   # a folder already registered keeps its first space, so each is listed once.
   declare -A SPACES=()
   for project in pacific marigold flint; do
@@ -45891,9 +45891,9 @@ if [[ ! -f "$DAEMON_DIR/.demo-seeded" ]]; then
   touch "$DAEMON_DIR/.demo-seeded"
 fi
 
-# A session fanning out 40 subagents with side chats under it, for the
+# A session fanning out 40 subagents with side threads under it, for the
 # session card's lanes. Each launch fans out again; settled ones fold away.
-FANOUT_ID_FILE="$DAEMON_DIR/.fanout-chat"
+FANOUT_ID_FILE="$DAEMON_DIR/.fanout-thread"
 if [[ ! -f "$FANOUT_ID_FILE" ]]; then
   echo "▸ seeding the fan-out session"
   DEV=$(probe LocalDevice '{}' | python3 -c 'import json,sys;print(json.load(sys.stdin)["deviceId"])')

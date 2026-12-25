@@ -28,7 +28,7 @@ local function settle(app: any)
 end
 
 local function open(): any
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(960, 700)
 	app:frames(40)
 	settle(app)
@@ -47,7 +47,7 @@ local function back(app: any)
 	settle(app)
 end
 
-test("a chat scrolled up comes back to the same message at the same height", function()
+test("a thread scrolled up comes back to the same message at the same height", function()
 	local app = open()
 	app:scroll("#transcript", -1250)
 	app:frames(20)
@@ -59,7 +59,7 @@ test("a chat scrolled up comes back to the same message at the same height", fun
 	expect(place(app)).to_be(before)
 end)
 
-test("a chat scrolled up comes back there when its newest rows come first", function()
+test("a thread scrolled up comes back there when its newest rows come first", function()
 	local app = open()
 	app:command("tail_first")
 	app:scroll("#transcript", -900)
@@ -78,7 +78,7 @@ test("a chat scrolled up comes back there when its newest rows come first", func
 	expect(place(app)).to_be(before)
 end)
 
-test("a chat scrolled far up comes back there once its history arrives", function()
+test("a thread scrolled far up comes back there once its history arrives", function()
 	local app = open()
 	app:command("tail_first")
 	app:scroll("#transcript", -2400)
@@ -99,7 +99,7 @@ test("a chat scrolled far up comes back there once its history arrives", functio
 	expect(place(app)).to_be(before)
 end)
 
-test("a chat opened at its end and scrolled to its very top comes back at its top", function()
+test("a thread opened at its end and scrolled to its very top comes back at its top", function()
 	local app = open()
 	expect(at_end(app)).to_be(true)
 	app:scroll("#transcript", -100000)
@@ -113,7 +113,7 @@ test("a chat opened at its end and scrolled to its very top comes back at its to
 	expect(at_end(app)).to_be(false)
 end)
 
-test("a chat left at its end comes back at its end when its newest rows come first", function()
+test("a thread left at its end comes back at its end when its newest rows come first", function()
 	local app = open()
 	app:command("tail_first")
 	expect(at_end(app)).to_be(true)

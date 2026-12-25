@@ -453,7 +453,7 @@ return ui.component(function(props: Props): Node
 			progress_note = function(): string?
 				return now:get().progress_note
 			end,
-			fallback_icon = "side-chat",
+			fallback_icon = "side-thread",
 			on_click = function()
 				props.on_open_side(now:peek())
 			end,
@@ -491,7 +491,7 @@ return ui.component(function(props: Props): Node
 			progress_note = function(): string?
 				return now:get().progress_note
 			end,
-			fallback_icon = "side-chat",
+			fallback_icon = "side-thread",
 			on_click = function()
 				props.on_open_subagent(now:peek())
 			end,
@@ -587,7 +587,7 @@ return ui.component(function(props: Props): Node
 	table.insert(
 		root,
 		heading(
-			locale.t("ds.session_lanes.side_chats"),
+			locale.t("ds.session_lanes.side_threads"),
 			ui.show(function(): boolean
 				return #props.side() > 0
 			end, ui.row {

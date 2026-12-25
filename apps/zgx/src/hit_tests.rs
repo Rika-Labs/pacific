@@ -1,5 +1,7 @@
 use zgx_script::{ScriptHost, testing::TestApp};
 
+use crate::sides::Sides;
+
 const W: f32 = 1200.;
 const H: f32 = 800.;
 
@@ -47,13 +49,13 @@ fn the_pointer_reaches_the_page_the_title_bar_and_the_composer() {
     let mut app = mount();
     let mut wrong = Vec::new();
     let head = [
-        "#titlebar >> role:button \"Toggle sidebar\"",
+        "role:button \"Toggle sidebar\"",
         "#shell-sidebar >> role:button \"Sidebar view options\"",
-        "#shell-sidebar >> role:button \"New chat\"",
-        "#shell-sidebar >> role:button \"Search\"",
+        "#titlebar >> role:button \"New thread\"",
+        "#titlebar >> role:button \"Search\"",
     ];
-    check(&mut app, "a new chat", &head, &mut wrong);
-    check(&mut app, "a new chat", &["role:textbox \"Message\""], &mut wrong);
+    check(&mut app, "a new thread", &head, &mut wrong);
+    check(&mut app, "a new thread", &["role:textbox \"Message\""], &mut wrong);
     app.click("#shell-sidebar >> role:button \"Fix the build\"");
     app.frames(30);
     let page = app.bounds("#shell-page");
@@ -62,10 +64,10 @@ fn the_pointer_reaches_the_page_the_title_bar_and_the_composer() {
         wrong.push(format!("a session: {e}"));
     }
     check(&mut app, "a session", &head, &mut wrong);
-    check(&mut app, "a session", &["#titlebar >> role:button \"Panel\"", "#titlebar >> role:button \"Back\"", "role:textbox \"Message\""], &mut wrong);
-    app.click("#titlebar >> role:button \"Panel\"");
+    check(&mut app, "a session", &["#titlebar-split", "role:textbox \"Message\""], &mut wrong);
+    app.click("#titlebar-split");
     app.frames(60);
-    let panel = app.bounds("#shell-files");
+    let panel = app.side();
     let at = (panel.x + panel.width / 2., panel.y + panel.height / 2.);
     if let Err(e) = reaches(&mut app, at, "#shell-files") {
         wrong.push(format!("the panel open: {e}"));
@@ -74,7 +76,7 @@ fn the_pointer_reaches_the_page_the_title_bar_and_the_composer() {
     check(
         &mut app,
         "the panel open",
-        &["#titlebar >> role:button \"Panel\"", "role:textbox \"Message\"", "#panel-expand", "#panel-open-files"],
+        &["#titlebar-split", "role:textbox \"Message\"", ".panel-tab", "role:button \"New Tab\""],
         &mut wrong,
     );
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));

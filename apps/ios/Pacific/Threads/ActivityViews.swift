@@ -1,13 +1,13 @@
 import UIKit
 
 final class SleepPickerViewController: UIViewController {
-    private let chatTitle: String?
+    private let threadTitle: String?
     private let onSleep: (Date) -> Void
     private let picker = UIDatePicker()
     private let summary = UILabel()
 
-    init(title chatTitle: String?, onSleep: @escaping (Date) -> Void) {
-        self.chatTitle = chatTitle
+    init(title threadTitle: String?, onSleep: @escaping (Date) -> Void) {
+        self.threadTitle = threadTitle
         self.onSleep = onSleep
         super.init(nibName: nil, bundle: nil)
         title = "Sleep Until"
@@ -84,7 +84,7 @@ final class SleepPickerViewController: UIViewController {
 
     private func updateSummary() {
         let when = picker.date.formatted(.dateTime.weekday(.wide).month(.abbreviated).day().hour().minute())
-        let name = chatTitle.map { "“\($0)”" } ?? "This chat"
+        let name = threadTitle.map { "“\($0)”" } ?? "This thread"
         summary.text = "\(name) moves to Asleep until \(when), on every device. It wakes early if it asks you something, needs an approval or fails."
     }
 }
@@ -103,9 +103,9 @@ final class ActivitySettingsViewController: UIViewController, UICollectionViewDe
     }
 
     private static let footers = [
-        "One list of the chats that need you, the latest at the top. Working, asleep and archived chats fold away at its end. Also in the Sessions “…” menu.",
-        "A chat moves into Working while its agent runs, or waits on work that will wake it, and comes back to the top when it’s done or needs you.\n\nSwipe a chat, or touch and hold it, and choose Sleep to put it in Asleep until a time you pick, on every device. It wakes early if it asks you something, needs an approval or fails, and comes back to the top.",
-        "Chats with nothing new for this long move to Archived. Pinned, working and asleep chats stay, as do chats waiting on you.",
+        "One list of the threads that need you, the latest at the top. Working, asleep and archived threads fold away at its end. Also in the Threads “…” menu.",
+        "A thread moves into Working while its agent runs, or waits on work that will wake it, and comes back to the top when it’s done or needs you.\n\nSwipe a thread, or touch and hold it, and choose Sleep to put it in Asleep until a time you pick, on every device. It wakes early if it asks you something, needs an approval or fails, and comes back to the top.",
+        "Threads with nothing new for this long move to Archived. Pinned, working and asleep threads stay, as do threads waiting on you.",
     ]
     private static let headers: [String?] = [nil, "Activity", "Archiving"]
 
@@ -183,19 +183,19 @@ final class ActivitySettingsViewController: UIViewController, UICollectionViewDe
             cell.accessories = [toggle("view", on: on, enabled: true) { [weak self] in self?.app.activityOn = $0 }]
         case let .working(on, isEnabled):
             enabled = isEnabled
-            c.text = "Fold Working Chats into Working"
+            c.text = "Fold Working Threads into Working"
             c.textProperties.numberOfLines = 0
             c.image = UIImage(systemName: "circle.dashed")
             cell.accessories = [toggle("working", on: on, enabled: isEnabled) { [weak self] in self?.app.activityWorkingShelf = $0 }]
         case let .sleep(isEnabled):
             enabled = isEnabled
             c.text = "Sleep"
-            c.secondaryText = "Swipe or touch and hold a chat"
+            c.secondaryText = "Swipe or touch and hold a thread"
             c.secondaryTextProperties.font = Fonts.ui(.sans, 13)
             c.image = UIImage(systemName: "moon")
         case let .archiveAfter(days, isEnabled):
             enabled = isEnabled
-            c.text = "Archive Idle Chats"
+            c.text = "Archive Idle Threads"
             c.image = UIImage(systemName: "archivebox")
             cell.accessories = [.customView(configuration: .init(customView: archiveButton(days: days, enabled: isEnabled), placement: .trailing()))]
         }

@@ -7,7 +7,7 @@ final class ActivityFlowTests: XCTestCase {
 
     private func launch(activity: Bool) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-demo", "-fast", "-fresh-demo", "-activity", activity ? "on" : "off"]
+        app.launchArguments = ["-demo", "-fast", "-fresh-demo", "-route", "threads", "-activity", activity ? "on" : "off"]
         app.launch()
         return app
     }
@@ -57,11 +57,11 @@ final class ActivityFlowTests: XCTestCase {
         XCTAssertTrue(section(app, "pinned").waitForExistence(timeout: 10))
         XCTAssertFalse(section(app, "activity").exists)
         snapshot(app, "activity-off")
-        let woken = row(app, "chat-ios-scroll")
+        let woken = row(app, "thread-ios-scroll")
         XCTAssertFalse(woken.label.contains("Woke"), woken.label)
-        let waiting = row(app, "chat-ios-keyboard")
+        let waiting = row(app, "thread-ios-keyboard")
         XCTAssertTrue(waiting.label.contains("Working"), waiting.label)
-        row(app, "chat-deploy")
+        row(app, "thread-deploy")
         XCTAssertFalse(section(app, "activity.asleep").exists)
     }
 
@@ -76,7 +76,7 @@ final class ActivityFlowTests: XCTestCase {
             XCTAssertTrue(header.waitForExistence(timeout: 5), shelf)
             XCTAssertEqual(header.value as? String, "Collapsed", "\(shelf) starts folded")
         }
-        let woke = row(app, "chat-ios-scroll", down: false)
+        let woke = row(app, "thread-ios-scroll", down: false)
         XCTAssertTrue(woke.label.contains("Woke"), woke.label)
         menu(app)
         XCTAssertFalse(app.buttons["Group by Project"].isEnabled)
@@ -84,7 +84,7 @@ final class ActivityFlowTests: XCTestCase {
         snapshot(app, "activity-menu")
         app.buttons["Activity"].tap()
         XCTAssertTrue(section(app, "activity").waitForNonExistence(timeout: 5), "off again")
-        row(app, "chat-deploy")
+        row(app, "thread-deploy")
     }
 
     func testShelvesListWorkingAndAsleep() {
@@ -92,9 +92,9 @@ final class ActivityFlowTests: XCTestCase {
         XCTAssertTrue(section(app, "activity").waitForExistence(timeout: 10))
         snapshot(app, "activity-on")
         open(app, shelf: "activity.working")
-        row(app, "chat-ios-keyboard")
+        row(app, "thread-ios-keyboard")
         open(app, shelf: "activity.asleep")
-        let blog = row(app, "chat-blog")
+        let blog = row(app, "thread-blog")
         XCTAssertTrue(blog.label.contains("Draft the launch post"), blog.label)
         app.collectionViews.firstMatch.swipeUp()
         snapshot(app, "activity-asleep")
@@ -103,7 +103,7 @@ final class ActivityFlowTests: XCTestCase {
     func testSleepCustomSleepAndWake() {
         let app = launch(activity: true)
         XCTAssertTrue(section(app, "activity").waitForExistence(timeout: 10))
-        let deploy = row(app, "chat-deploy")
+        let deploy = row(app, "thread-deploy")
         deploy.press(forDuration: 1.0)
         app.buttons["Sleep"].tap()
         XCTAssertTrue(item(app, "Tomorrow").waitForExistence(timeout: 5))
@@ -111,7 +111,7 @@ final class ActivityFlowTests: XCTestCase {
         item(app, "In 1 Hour").tap()
         XCTAssertTrue(deploy.waitForNonExistence(timeout: 5), "asleep: off the list, onto the folded shelf")
 
-        let home = row(app, "chat-home", down: false)
+        let home = row(app, "thread-home", down: false)
         home.press(forDuration: 1.0)
         app.buttons["Sleep"].tap()
         app.buttons["Custom…"].tap()
@@ -124,7 +124,7 @@ final class ActivityFlowTests: XCTestCase {
 
         open(app, shelf: "activity.asleep")
         XCTAssertEqual(section(app, "activity.asleep").label, "Asleep, 3")
-        let asleep = row(app, "chat-deploy")
+        let asleep = row(app, "thread-deploy")
         snapshot(app, "activity-asleep-shelf")
         asleep.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.2))
             .press(forDuration: 0.05, thenDragTo: asleep.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.2)))
@@ -135,16 +135,16 @@ final class ActivityFlowTests: XCTestCase {
         let shelf = section(app, "activity.asleep")
         expectation(for: NSPredicate(format: "label == 'Asleep, 2'"), evaluatedWith: shelf)
         waitForExpectations(timeout: 5)
-        XCTAssertTrue(app.cells["session-chat-deploy"].exists)
+        XCTAssertTrue(app.cells["session-thread-deploy"].exists)
     }
 
     func testStopWaiting() {
         let app = launch(activity: true)
         open(app, shelf: "activity.working")
-        let waiting = row(app, "chat-ios-keyboard")
+        let waiting = row(app, "thread-ios-keyboard")
         waiting.swipeLeft()
         XCTAssertTrue(app.buttons["Sleep"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["Archive"].exists, "a working chat isn't archived")
+        XCTAssertFalse(app.buttons["Archive"].exists, "a working thread isn't archived")
         snapshot(app, "activity-working-swipe")
         waiting.swipeRight()
         waiting.press(forDuration: 1.0)
@@ -154,7 +154,7 @@ final class ActivityFlowTests: XCTestCase {
         snapshot(app, "activity-stop-waiting")
         stop.tap()
         XCTAssertTrue(section(app, "activity.working").waitForNonExistence(timeout: 10))
-        let back = row(app, "chat-ios-keyboard", down: false)
+        let back = row(app, "thread-ios-keyboard", down: false)
         XCTAssertFalse(back.label.contains("Working"), back.label)
     }
 

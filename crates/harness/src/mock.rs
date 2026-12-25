@@ -276,7 +276,7 @@ fn question_script() -> Vec<UserInputQuestion> {
 }
 
 const MOCK_PLAN: &str = "Here's the plan. Nothing has changed yet.\n\n\
-1. Add `AccessMode` to the run request and the chat's config.\n\
+1. Add `AccessMode` to the run request and the thread's config.\n\
 2. Map each mode onto the agent's approval policy and sandbox.\n\
 3. Ask the person for anything the mode does not cover.\n\n\
 Turn plan mode off to start.";
@@ -850,7 +850,7 @@ impl Harness for MockHarness {
                     "Map in-progress in every normalizer",
                     "Write the fold-window view model",
                     "Render the todo tray above the composer",
-                    "Persist open state per chat",
+                    "Persist open state per thread",
                     "Run the unit tests",
                     "Write the design note",
                 ];

@@ -183,7 +183,7 @@ local POLICIES = {
 }
 local POLICY_NOTE = {
 	notify = "Only when you choose Update.",
-	auto = "On its own, once no chat runs on it.",
+	auto = "On its own, once no thread runs on it.",
 	off = "New versions aren't looked for.",
 }
 M.settings_open = {}
@@ -218,7 +218,7 @@ function M.settings_dialog(provider: any): Node
 			},
 			ds.Settings.Row {
 				label = "Native subagents",
-				description = "Off, it delegates through side chats.",
+				description = "Off, it delegates through side threads.",
 				control = ds.Switch { value = subagents, label = "Native subagents" },
 			},
 			ds.Settings.Row {
@@ -563,7 +563,7 @@ function M.dialogs(): { Node }
 	table.insert(out, ds.Dialog {
 		open = M.removing,
 		title = "Remove mara@example.net?",
-		body = "Claude Code signs out of it on this Mac. Chats that used it stay as they are.",
+		body = "Claude Code signs out of it on this Mac. Threads that used it stay as they are.",
 		tone = "danger",
 		confirm = { label = "Remove" },
 	})

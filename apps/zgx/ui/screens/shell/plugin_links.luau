@@ -1,4 +1,4 @@
--- A web link a built-in plugin can show itself: a pull request's, in the GitHub plugin's tab beside the chat, while that plugin is on and its "Open pull request l
+-- A web link a built-in plugin can show itself: a pull request's, in the GitHub plugin's tab beside the thread, while that plugin is on and its "Open pull request l
 
 local boundary = require("@app/screens/shell/boundary")
 

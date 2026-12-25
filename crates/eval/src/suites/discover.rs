@@ -16,8 +16,8 @@ use pacific_engine::search_index::{
     SearchIndex, extract_thread_ids_from_commit_message, format_thread_commit_trailer,
 };
 use pacific_proto::{
-    AccessMode, Chat, ChatConfig, ConversationSourceContext, Device, FailureClass, HarnessId,
-    SandboxLevel, Session, SessionStatus, Space, SpaceDiscoveryItem, ThreadIsolation, ToolCall,
+    AccessMode, ConversationSourceContext, Device, FailureClass, HarnessId, SandboxLevel, Session,
+    SessionStatus, Space, SpaceDiscoveryItem, Thread, ThreadConfig, ThreadIsolation, ToolCall,
 };
 use tempfile::TempDir;
 
@@ -146,7 +146,7 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> Result<SuiteEvaluation> {
 }
 
 struct ThreadRecord {
-    chat: Chat,
+    chat: Thread,
     status: String,
     project_name: String,
     repo_id: String,
@@ -161,7 +161,7 @@ struct Corpus {
     now: DateTime<Utc>,
     devices: Vec<Device>,
     spaces: Vec<Space>,
-    chats: Vec<Chat>,
+    chats: Vec<Thread>,
     sessions: Vec<Session>,
     legacy_chats_bytes: u64,
     legacy_spaces_bytes: u64,
@@ -464,7 +464,7 @@ fn eval_legacy_search(
     include_archived: bool,
     title_needle: Option<&str>,
 ) -> ArmOutcome {
-    let mut ranked: Vec<&Chat> = corpus
+    let mut ranked: Vec<&Thread> = corpus
         .chats
         .iter()
         .filter(|c| include_archived || !c.archived)
@@ -1373,7 +1373,7 @@ fn build_corpus(rng: &mut SplitMix64) -> Result<Corpus> {
             last_turn_outcome: None,
             terminal_activity: None,
             last_completed_turn: None,
-            chat_id: targets["kw_rwlock"].clone(),
+            thread_id: targets["kw_rwlock"].clone(),
             device_id: "dev-macbook".into(),
             status: SessionStatus::Working,
             started_at: Some(now - Duration::minutes(10)),
@@ -1387,7 +1387,7 @@ fn build_corpus(rng: &mut SplitMix64) -> Result<Corpus> {
             last_turn_outcome: None,
             terminal_activity: None,
             last_completed_turn: None,
-            chat_id: targets["kw_crdt"].clone(),
+            thread_id: targets["kw_crdt"].clone(),
             device_id: "dev-macbook".into(),
             status: SessionStatus::Working,
             started_at: Some(now - Duration::minutes(8)),
@@ -1402,7 +1402,7 @@ fn build_corpus(rng: &mut SplitMix64) -> Result<Corpus> {
             last_turn_outcome: None,
             terminal_activity: None,
             last_completed_turn: None,
-            chat_id: chats
+            thread_id: chats
                 .iter()
                 .find(|c| c.space_id.as_deref() == Some("sp-pacific-wt"))
                 .map(|c| c.id.clone())
@@ -2037,8 +2037,8 @@ fn make_chat(
     labels: Vec<String>,
     archived: bool,
     source_context: Option<ConversationSourceContext>,
-) -> Chat {
-    Chat {
+) -> Thread {
+    Thread {
         id: id.into(),
         device_id: device_id.into(),
         title: Some(title.into()),
@@ -2047,7 +2047,7 @@ fn make_chat(
         branch: Some(branch.into()),
         checkout_id: Some(format!("chk-{space_id}")),
         source_context,
-        config: Some(ChatConfig {
+        config: Some(ThreadConfig {
             harness,
             model: Some(model.into()),
             reasoning: None,
@@ -2067,9 +2067,15 @@ fn make_chat(
         space_id: Some(space_id.into()),
         last_seen_at: Some(ts),
         room_gen: Some(2),
-        parent_chat_id,
+        parent_thread_id: parent_chat_id,
         child_kind: None,
         sleep: None,
+        role: None,
+        goal: None,
+        coordinator_id: None,
+        archived_at: None,
+        artifacts: Vec::new(),
+        opening: false,
         root_chat_id: root_chat_id.or_else(|| Some(id.into())),
         depth,
         tree_path,
@@ -2099,6 +2105,7 @@ fn text_entry(
         status: Some(MessageStatus::Complete),
         continuation_of: None,
         duration_ms: None,
+        reactions: Vec::new(),
     }
 }
 
@@ -2132,7 +2139,7 @@ fn tool_entry(
             output_truncated: false,
             output_lines: None,
             review: None,
-            chats: Vec::new(),
+            threads: Vec::new(),
             privacy_suppressed: false,
             execution_key: None,
         }],
@@ -2141,5 +2148,6 @@ fn tool_entry(
         status: Some(MessageStatus::Complete),
         continuation_of: None,
         duration_ms: None,
+        reactions: Vec::new(),
     }
 }

@@ -15,7 +15,7 @@ use pacific_proto::{
     ReasoningLevel, RunRequest, SandboxLevel, SteeringMode, WorktreeSpec,
 };
 
-const CHAT: &str = "chat-worktree-run";
+const THREAD: &str = "thread-worktree-run";
 
 struct RecordingHarness {
     cwds: Arc<Mutex<Vec<String>>>,
@@ -87,7 +87,7 @@ where
 fn complete_assistant_count(core: &EngineCore) -> usize {
     let entries: Vec<SessionMessageEntry> = core
         .doc_host
-        .open(CHAT)
+        .open(THREAD)
         .ok()
         .and_then(|h| h.doc().read_entries().ok())
         .unwrap_or_default();
@@ -118,6 +118,7 @@ fn run_payload(message_id: &str, repo_path: &str, space_id: Option<&str>) -> Ses
             worktree: Some(WorktreeSpec {
                 repo_path: repo_path.into(),
                 base: "main".into(),
+                branch: None,
                 space_id: space_id.map(str::to_string),
             }),
             env: Default::default(),
@@ -238,20 +239,20 @@ async fn check_worktree_setup_and_reuse(use_project_symlink: bool, test_setup: b
             pacific_rpc::methods::MUTATE,
             serde_json::json!({
                 "op": "createChat",
-                "chatId": CHAT,
+                "chatId": THREAD,
                 "deviceId": core.device_id,
             }),
         )
         .await
         .expect("createChat");
     core.workspace
-        .rename_chat(CHAT, "Pre-titled")
-        .expect("rename chat");
+        .rename_thread(THREAD, "Pre-titled")
+        .expect("rename thread");
 
     let first_command = core
         .doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             run_payload("msg-wt-1", &repo_path, Some("space-worktree-run")),
         )
         .expect("queue run command");
@@ -273,7 +274,7 @@ async fn check_worktree_setup_and_reuse(use_project_symlink: bool, test_setup: b
     );
     let setup = core
         .project_actions
-        .take_setup_handoff(&first_command, CHAT)
+        .take_setup_handoff(&first_command, THREAD)
         .expect("fresh worktree setup handoff");
     assert!(
         setup.setup_error.is_none(),
@@ -296,13 +297,13 @@ async fn check_worktree_setup_and_reuse(use_project_symlink: bool, test_setup: b
         assert!(setup.setup_action.is_none());
     }
 
-    let chat = core
+    let thread = core
         .workspace
-        .chat(CHAT)
-        .expect("read chat row")
-        .expect("chat row exists");
-    assert_eq!(chat.cwd.as_deref(), Some(first_cwd.as_str()));
-    let branch = chat.branch.expect("branch stamped");
+        .thread(THREAD)
+        .expect("read thread row")
+        .expect("thread row exists");
+    assert_eq!(thread.cwd.as_deref(), Some(first_cwd.as_str()));
+    let branch = thread.branch.expect("branch stamped");
     assert!(
         branch.starts_with("pacific/"),
         "stamped branch is the worktree's own: {branch}"
@@ -318,7 +319,7 @@ async fn check_worktree_setup_and_reuse(use_project_symlink: bool, test_setup: b
             }),
         )
         .await
-        .expect("change destination while the old chat exists");
+        .expect("change destination while the old thread exists");
     #[cfg(windows)]
     let retry_path = repo_path
         .strip_prefix(r"\\?\")
@@ -329,7 +330,7 @@ async fn check_worktree_setup_and_reuse(use_project_symlink: bool, test_setup: b
     let second_command = core
         .doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             run_payload("msg-wt-2", &retry_path, Some("space-worktree-run")),
         )
         .expect("queue second run");
@@ -337,15 +338,15 @@ async fn check_worktree_setup_and_reuse(use_project_symlink: bool, test_setup: b
     let second_cwd = cwds.lock().unwrap().get(1).cloned().expect("second run");
     assert_eq!(
         second_cwd, first_cwd,
-        "a second Run with the spec must reuse the chat's worktree"
+        "a second Run with the spec must reuse the thread's worktree"
     );
     let minted = std::fs::read_dir(worktrees_root.join("repo"))
         .map(|entries| entries.count())
         .unwrap_or(0);
-    assert_eq!(minted, 1, "exactly one worktree minted for the chat");
+    assert_eq!(minted, 1, "exactly one worktree minted for the thread");
     let reused = core
         .project_actions
-        .take_setup_handoff(&second_command, CHAT)
+        .take_setup_handoff(&second_command, THREAD)
         .expect("reuse completion handoff");
     assert!(reused.setup_action.is_none(), "setup must not run on reuse");
     assert!(reused.setup_error.is_none());
@@ -367,39 +368,39 @@ async fn check_worktree_setup_and_reuse(use_project_symlink: bool, test_setup: b
             .any(|entry| entry.name == "Carpeta 日本語" && entry.is_dir)
     );
 
-    let next_chat = "chat-after-location-change";
+    let next_thread = "thread-after-location-change";
     client
         .call(
             pacific_rpc::methods::MUTATE,
             serde_json::json!({
-                "op": "createChat", "chatId": next_chat, "deviceId": core.device_id,
+                "op": "createChat", "chatId": next_thread, "deviceId": core.device_id,
             }),
         )
         .await
         .unwrap();
     core.workspace
-        .rename_chat(next_chat, "Another pre-titled chat")
+        .rename_thread(next_thread, "Another pre-titled thread")
         .unwrap();
     core.doc_host
         .queue_command(
-            next_chat,
+            next_thread,
             run_payload("new-location-message", &repo_path, None),
         )
         .unwrap();
     wait_for(
         || cwds.lock().unwrap().len() == 3,
-        "new chat in the new directory",
+        "new thread in the new directory",
     )
     .await;
     let next_cwd = cwds.lock().unwrap()[2].clone();
     assert!(PathBuf::from(&next_cwd).starts_with(&next_root));
     assert_eq!(
-        core.workspace.chat(CHAT).unwrap().unwrap().cwd.as_deref(),
+        core.workspace.thread(THREAD).unwrap().unwrap().cwd.as_deref(),
         Some(first_cwd.as_str())
     );
     assert_eq!(
         core.workspace
-            .chat(next_chat)
+            .thread(next_thread)
             .unwrap()
             .unwrap()
             .cwd

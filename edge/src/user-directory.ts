@@ -1551,7 +1551,7 @@ export const handleUserDirectoryRoute = async (
         if (username) await forgetCard(username);
         await deleteUserBlobs(env, user.id, photoKey, images);
         // A user deleted straight from the WorkOS dashboard still gets their
-        // chats, devices and credentials purged; for deletions we started this
+        // threads, devices and credentials purged; for deletions we started this
         // finds the run already recorded and does nothing.
         await ensureAccountPurge(env, {
           userId: user.id,

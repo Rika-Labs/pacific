@@ -177,7 +177,7 @@ impl Recovery {
             self.pending = Some(pending);
             return None;
         }
-        // The approval records the exact text in the chat.
+        // The approval records the exact text in the thread.
         Some(json!({
             "threadId": thread,
             "expectedTurnId": self.turn,

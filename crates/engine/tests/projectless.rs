@@ -13,7 +13,7 @@ use pacific_proto::{
     SteeringMode,
 };
 
-const CHAT: &str = "chat-projectless";
+const THREAD: &str = "thread-projectless";
 
 type RequestLog = Arc<Mutex<Vec<RunRequest>>>;
 
@@ -90,7 +90,7 @@ where
 fn complete_assistant_count(core: &EngineCore) -> usize {
     let entries: Vec<SessionMessageEntry> = core
         .doc_host
-        .open(CHAT)
+        .open(THREAD)
         .ok()
         .and_then(|h| h.doc().read_entries().ok())
         .unwrap_or_default();
@@ -100,15 +100,15 @@ fn complete_assistant_count(core: &EngineCore) -> usize {
         .count()
 }
 
-fn expected_cwd(chat_cwd: &str, data_dir: &std::path::Path) -> String {
-    if chat_cwd == "~" {
+fn expected_cwd(thread_cwd: &str, data_dir: &std::path::Path) -> String {
+    if thread_cwd == "~" {
         return std::env::var("HOME").expect("HOME set in test env");
     }
     assert!(
-        pacific_proto::projectless::is_scratch_cwd(chat_cwd),
-        "not a scratch cwd: {chat_cwd}"
+        pacific_proto::projectless::is_scratch_cwd(thread_cwd),
+        "not a scratch cwd: {thread_cwd}"
     );
-    let name = chat_cwd.rsplit('/').next().unwrap();
+    let name = thread_cwd.rsplit('/').next().unwrap();
     data_dir
         .join("scratch")
         .join(name)
@@ -117,12 +117,12 @@ fn expected_cwd(chat_cwd: &str, data_dir: &std::path::Path) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn projectless_chat_runs_in_its_scratch_folder_and_mints_no_space() {
+async fn projectless_thread_runs_in_its_scratch_folder_and_mints_no_space() {
     exercise_projectless(Mode::CreateFirst).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn legacy_home_chat_keeps_running_from_home() {
+async fn legacy_home_thread_keeps_running_from_home() {
     exercise_projectless(Mode::Legacy).await;
 }
 
@@ -141,7 +141,7 @@ async fn projectless_terminal_resolves_home_and_preserves_explicit_paths() {
     let client = pacific_rpc::memory_client(core.rpc_service());
     let home = std::env::var("HOME").expect("HOME set in test env");
 
-    for (chat_id, cwd, expected) in [
+    for (thread_id, cwd, expected) in [
         ("default-home", None, None),
         ("home-slash", Some("~/".to_string()), None),
         (
@@ -156,7 +156,7 @@ async fn projectless_terminal_resolves_home_and_preserves_explicit_paths() {
         ),
     ] {
         let mut params = serde_json::json!({
-            "op": "createChat", "chatId": chat_id, "deviceId": core.device_id,
+            "op": "createChat", "chatId": thread_id, "deviceId": core.device_id,
         });
         if let Some(cwd) = &cwd {
             params["cwd"] = serde_json::json!(cwd);
@@ -166,15 +166,15 @@ async fn projectless_terminal_resolves_home_and_preserves_explicit_paths() {
             .call(
                 methods::OPEN_TERMINAL,
                 serde_json::json!({
-                    "chatId": chat_id, "cols": 80, "rows": 24,
+                    "chatId": thread_id, "cols": 80, "rows": 24,
                 }),
             )
             .await
             .expect("open terminal");
-        let chat = core.workspace.chat(chat_id).unwrap().unwrap();
-        let chat_cwd = chat.cwd.clone().unwrap();
+        let thread = core.workspace.thread(thread_id).unwrap().unwrap();
+        let thread_cwd = thread.cwd.clone().unwrap();
         let expected =
-            expected.unwrap_or_else(|| expected_cwd(&chat_cwd, &tmp.path().join("data")));
+            expected.unwrap_or_else(|| expected_cwd(&thread_cwd, &tmp.path().join("data")));
         assert_eq!(
             std::path::Path::new(session["cwd"].as_str().unwrap()),
             std::path::Path::new(&expected)
@@ -190,10 +190,10 @@ async fn projectless_terminal_resolves_home_and_preserves_explicit_paths() {
             .await
             .expect("close terminal");
         match &cwd {
-            Some(cwd) if cwd != "~/" => assert_eq!(&chat_cwd, cwd),
-            _ => assert!(pacific_proto::projectless::is_scratch_cwd(&chat_cwd)),
+            Some(cwd) if cwd != "~/" => assert_eq!(&thread_cwd, cwd),
+            _ => assert!(pacific_proto::projectless::is_scratch_cwd(&thread_cwd)),
         }
-        assert_eq!(chat.space_id, None);
+        assert_eq!(thread.space_id, None);
     }
 
     let session = client
@@ -217,7 +217,7 @@ async fn projectless_terminal_resolves_home_and_preserves_explicit_paths() {
         .unwrap();
 
     core.workspace
-        .create_chat(
+        .create_thread(
             "invalid",
             None,
             Some(&core.device_id),
@@ -278,7 +278,7 @@ async fn exercise_projectless(mode: Mode) {
                 pacific_rpc::methods::MUTATE,
                 serde_json::json!({
                     "op": "createChat",
-                    "chatId": CHAT,
+                    "chatId": THREAD,
                     "deviceId": core.device_id,
                 }),
             )
@@ -287,29 +287,29 @@ async fn exercise_projectless(mode: Mode) {
     }
     if !command_first {
         core.workspace
-            .rename_chat(CHAT, "Pre-titled")
-            .expect("rename chat");
+            .rename_thread(THREAD, "Pre-titled")
+            .expect("rename thread");
 
-        let chat = core
+        let thread = core
             .workspace
-            .chat(CHAT)
-            .expect("read chat row")
-            .expect("chat row exists");
-        assert_eq!(chat.space_id, None, "project-less chat must carry no space");
+            .thread(THREAD)
+            .expect("read thread row")
+            .expect("thread row exists");
+        assert_eq!(thread.space_id, None, "project-less thread must carry no space");
         assert!(
-            pacific_proto::projectless::is_scratch_cwd(chat.cwd.as_deref().unwrap()),
+            pacific_proto::projectless::is_scratch_cwd(thread.cwd.as_deref().unwrap()),
             "cwd defaults to a scratch folder: {:?}",
-            chat.cwd
+            thread.cwd
         );
-        assert_eq!(chat.device_id, core.device_id);
+        assert_eq!(thread.device_id, core.device_id);
         if mode == Mode::Legacy {
-            assert!(core.workspace.set_chat_cwd(CHAT, "~").unwrap());
+            assert!(core.workspace.set_thread_cwd(THREAD, "~").unwrap());
         }
     }
     let queue_turn = |core: &EngineCore, message_id: &str| {
         core.doc_host
             .queue_command(
-                CHAT,
+                THREAD,
                 SessionCommandPayload::Run {
                     request: RunRequest {
                         mcp: None,
@@ -341,18 +341,18 @@ async fn exercise_projectless(mode: Mode) {
     queue_turn(&core, "msg-np-1");
     wait_for(|| complete_assistant_count(&core) == 1, "turn to complete").await;
 
-    let chat = core.workspace.chat(CHAT).unwrap().unwrap();
-    assert_eq!(chat.space_id, None);
-    let chat_cwd = chat.cwd.clone().unwrap();
-    assert_eq!(mode == Mode::Legacy, chat_cwd == "~");
-    assert!(mode == Mode::Legacy || pacific_proto::projectless::is_scratch_cwd(&chat_cwd));
-    assert_eq!(chat.device_id, core.device_id);
+    let thread = core.workspace.thread(THREAD).unwrap().unwrap();
+    assert_eq!(thread.space_id, None);
+    let thread_cwd = thread.cwd.clone().unwrap();
+    assert_eq!(mode == Mode::Legacy, thread_cwd == "~");
+    assert!(mode == Mode::Legacy || pacific_proto::projectless::is_scratch_cwd(&thread_cwd));
+    assert_eq!(thread.device_id, core.device_id);
     for _ in 0..2 {
         client
             .call(
                 pacific_rpc::methods::MUTATE,
                 serde_json::json!({
-                    "op": "createChat", "chatId": CHAT, "deviceId": core.device_id,
+                    "op": "createChat", "chatId": THREAD, "deviceId": core.device_id,
                 }),
             )
             .await
@@ -368,14 +368,14 @@ async fn exercise_projectless(mode: Mode) {
         .collect();
     assert_eq!(
         cwds,
-        vec![expected_cwd(&chat_cwd, &tmp.path().join("data"))],
+        vec![expected_cwd(&thread_cwd, &tmp.path().join("data"))],
         "run spawns from the expanded folder"
     );
 
     let spaces = core.workspace.read_spaces().expect("read spaces");
     assert!(
         spaces.is_empty(),
-        "project-less chat minted a space: {spaces:?}"
+        "project-less thread minted a space: {spaces:?}"
     );
 
     core.shutdown().await;
@@ -384,9 +384,9 @@ async fn exercise_projectless(mode: Mode) {
 
     let core = EngineCore::assemble(&tmp.path().join("data"), registry, HarnessId::Mock, None)
         .expect("reopen persisted engine");
-    let chat = core.workspace.chat(CHAT).unwrap().unwrap();
-    assert_eq!(chat.space_id, None);
-    assert_eq!(chat.cwd.as_deref(), Some(chat_cwd.as_str()));
+    let thread = core.workspace.thread(THREAD).unwrap().unwrap();
+    assert_eq!(thread.space_id, None);
+    assert_eq!(thread.cwd.as_deref(), Some(thread_cwd.as_str()));
     assert_eq!(
         complete_assistant_count(&core),
         1,
@@ -403,11 +403,11 @@ async fn exercise_projectless(mode: Mode) {
         assert_eq!(requests.len(), 2);
         assert_eq!(
             requests[1].cwd,
-            expected_cwd(&chat_cwd, &tmp.path().join("data"))
+            expected_cwd(&thread_cwd, &tmp.path().join("data"))
         );
         assert_eq!(requests[1].resume.as_deref(), Some("sess-np"));
     }
     assert!(core.workspace.read_spaces().unwrap().is_empty());
-    assert_eq!(core.workspace.read_chats().unwrap().len(), 1);
+    assert_eq!(core.workspace.read_threads().unwrap().len(), 1);
     core.shutdown().await;
 }

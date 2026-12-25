@@ -8,7 +8,7 @@ Prior art: `docs/registry-sync.md` (the same argument, applied to the workspace 
 Two compounding problems, one measured root cause:
 
 1. **Session docs got fat.** The tool-output/diff caps (c951c3e, 2026-08-07) bound each
-   *part*, not the *session*. Dissection of chat `1b65e93d` ("ACP Model Traits
+   *part*, not the *session*. Dissection of thread `1b65e93d` ("ACP Model Traits
    Integration Polish"): 1,079,986-byte snapshot, 10 messages, 426 tool parts —
    **917 KB (85%) is capped tool output**, history overhead 1.00× (pure payload, not
    oplog bloat). Every agentic session now reaches the ~1 MB wasm-wedge zone in a day.
@@ -57,10 +57,10 @@ Stops new whales being born. No protocol changes; additive on the existing s2 ro
   The full output stays in the host's run journal and is never synced. With a cut
   tail the part also carries `outputLines` (the whole output's line count), and a
   reader who expands the command asks the host for the rest: `ReadToolOutput
-  {chatId, toolId, offset}` (relay-forwardable, answered only by the chat's host,
+  {chatId, toolId, offset}` (relay-forwardable, answered only by the thread's host,
   not open to agents' scoped token) reads the call and result from the journal and
   serves the output's last 1 MB in 48 KB chunks, through the same withholding and
-  redaction as the tail (`pacific_doc::command_output_end`). Commands only; a chat
+  redaction as the tail (`pacific_doc::command_output_end`). Commands only; a thread
   whose journal is gone answers that the output isn't kept.
 
 **A2. Output sidecar.** *[PARKED 2026-08-10 (v0.1.30): product call — no R2
@@ -88,7 +88,7 @@ Estimate: 2–3 days. Ships in the next release; immediately cuts new-session gr
 
 ## Workstream B — chat2 edge room (dumb authenticated log relay)
 
-New DO class `ChatRoom`, room name `chat2/{chatId}`, modeled line-for-line on
+New DO class `ThreadRoom`, room name `chat2/{chatId}`, modeled line-for-line on
 `RegistryRoom` (registry-room.ts, 425 LOC), not on SessionRoom. **No loro-wasm import
 anywhere in the class.** With this, `edge/src/session-doc/` (the TS schema mirror) and
 the wasm bundling alias eventually die with s2.
@@ -138,7 +138,7 @@ Estimate: 3–4 days including tests (registry-room test suite is the template).
 
 ## Workstream C — Rust client + host duties
 
-**C1. `crates/sync/src/chat_client.rs`** modeled on `registry.rs` (764 LOC): cursor
+**C1. `crates/sync/src/thread_client.rs`** modeled on `registry.rs` (764 LOC): cursor
 tracking, pending-push queue with batch ids, hello/backfill/live loop, frontier
 comparison for checkpoint skip, reconnect/backoff/wake plumbing reused from the
 existing supervisor machinery. The layered liveness model (ping lease, join deadline,
@@ -169,7 +169,7 @@ root).
 
 Estimate: 4–5 days.
 
-**C4. iOS** (`apps/ios/Pacific/Sync/`): `ChatRoomClient.swift` cloned from
+**C4. iOS** (`apps/ios/Pacific/Sync/`): `ThreadRoomClient.swift` cloned from
 `RegistryClient.swift`; delete `LoroProtocol.swift` once s2 dies. Shared framing test
 vectors across Rust/TS/Swift (registry precedent). Estimate: 3–4 days, can trail
 desktop by a release.
@@ -190,13 +190,13 @@ whale outputs stay viewable!), write fresh Loro doc with `meta.epoch = 2`. The
 ledger entries (dedupe via `evaluate_command` + the mark-before-execute
 `processed_commands` table protects against re-execution).
 
-**M2. Cutover signal.** The registry chat row gains a `roomGen` field (per-field HLC
+**M2. Cutover signal.** The registry thread row gains a `roomGen` field (per-field HLC
 LWW like everything else): absent/1 = s2, 2 = chat2. The host flips it in the same
 breath as seeding. Devices dial the room the registry names. No dual-write: at current
 fleet scale (auto-updated within hours) a stale client seeing a frozen s2 doc until it
-updates is acceptable; the field makes the cutover per-chat and instantly revertible.
+updates is acceptable; the field makes the cutover per-thread and instantly revertible.
 
-**M3. Rebuild-vs-lineage on other devices.** A device opening a `roomGen: 2` chat whose
+**M3. Rebuild-vs-lineage on other devices.** A device opening a `roomGen: 2` thread whose
 local doc has `epoch < 2` (or no doc): discard local doc **after** re-queueing any of
 its own unresolved commands as fresh entries in the new doc, then adopt the chat2
 checkpoint. Keep the old snapshot row (suffixed doc id, registry-migration precedent)
@@ -205,36 +205,36 @@ for rollback. Idempotent: epoch check makes re-entry a no-op.
 **M4. Ordering.**
 1. Release N: Workstream A (strip + sidecar). New sessions stop growing; nothing else
    changes. Bake ~2–3 days on the fleet.
-2. Release N+1: B + C behind `roomGen`. Hosts migrate chats lazily — on next open or
-   next command — not in a thundering herd. Wedged whales (the chats users actually
+2. Release N+1: B + C behind `roomGen`. Hosts migrate threads lazily — on next open or
+   next command — not in a thundering herd. Wedged whales (the threads users actually
    notice) migrate the moment the user touches them: open → host rebuilds → seeds
    chat2 → flips registry → every device loads a 160 KB doc from a table-read DO.
 3. s2 rooms: orphaned like ws3 before them. Nightly R2 backups already exist for
    forensics; delete the route after a deprecation window.
-4. iOS in the following release; until then iOS reads `roomGen: 2` chats via the tail
+4. iOS in the following release; until then iOS reads `roomGen: 2` threads via the tail
    sidecar (read-only fallback it already has for thin clients) — or gate the flip on
    fleet capability if that's not acceptable.
 
 **M5. Edge cases.**
-- Host retired/dead, other devices hold the doc: first owner device to open the chat
+- Host retired/dead, other devices hold the doc: first owner device to open the thread
   performs the seed (claim-on-first-seed; floor-monotonic guard makes a race benign —
   worst case two identical rebuilds, second checkpoint wins).
 - No device holds the doc (only R2 backup of the wedged s2 room): operator path —
   extend `examples/doc_surgery.rs` to rebuild a thin doc from a backup blob and seed
   chat2 manually. Expected count: single digits.
 - Mid-migration crash: seeding is (rebuild locally → POST checkpoint → flip registry).
-  Each step idempotent; a crash before the flip leaves the chat on s2, retried next open.
+  Each step idempotent; a crash before the flip leaves the thread on s2, retried next open.
 
-**M6. Immediate relief (optional, pre-chat2).** For currently-wedged chats where the
+**M6. Immediate relief (optional, pre-chat2).** For currently-wedged threads where the
 user can't wait a release cycle: `POST /reset-log` on the s2 room + host re-push works
-today but re-uploads the fat doc and will re-wedge. Only worth doing per-chat on
+today but re-uploads the fat doc and will re-wedge. Only worth doing per-thread on
 explicit request; the real healing is M1.
 
 ---
 
 ## Observability / acceptance
 
-- `pacific sync` gains per-chat `cursor / headSeq / floorLag / pendingPushes`.
+- `pacific sync` gains per-thread `cursor / headSeq / floorLag / pendingPushes`.
 - Alert-shaped stat: any room with `headSeq - checkpointSeq` bytes > 2 MB or
   checkpoint age > 7 days (the passive failure mode this design trades into — make it
   visible from day one; silent truncation of the old wedge class must not become
@@ -250,7 +250,7 @@ explicit request; the real healing is M1.
 | Step | What | Size |
 |---|---|---|
 | 1 | A: strip outputs/diffs + sidecar | 2–3 d |
-| 2 | B: ChatRoom DO + tests | 3–4 d |
+| 2 | B: ThreadRoom DO + tests | 3–4 d |
 | 3 | C: Rust client, store migration, host duties | 4–5 d |
 | 4 | M: epoch rebuild, roomGen cutover, e2e | 2–3 d |
 | 5 | iOS client | 3–4 d (trails) |

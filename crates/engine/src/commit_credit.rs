@@ -133,7 +133,7 @@ impl CommitCredit {
         Ok(self.status())
     }
 
-    pub fn apply(&self, chat_id: Option<&str>, env: &mut BTreeMap<String, String>) {
+    pub fn apply(&self, thread_id: Option<&str>, env: &mut BTreeMap<String, String>) {
         if !self.status().enabled {
             return;
         }
@@ -142,10 +142,10 @@ impl CommitCredit {
             return;
         }
         add_git_config(env, "core.hooksPath", &self.hooks_dir.to_string_lossy());
-        if let (Some(chat), Some(workspace)) = (chat_id, &self.workspace) {
+        if let (Some(thread), Some(workspace)) = (thread_id, &self.workspace) {
             env.insert(
                 SESSION_ENV.into(),
-                pacific_notify::links::conversation_page(chat, workspace),
+                pacific_notify::links::conversation_page(thread, workspace),
             );
         }
     }

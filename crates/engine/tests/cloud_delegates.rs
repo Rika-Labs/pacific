@@ -60,11 +60,11 @@ async fn edge() -> (String, Requests) {
                 let json: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
                 let (status, reply) =
                     if request.starts_with("POST ") && request.ends_with("/sessions") {
-                        let chat_id = json["chatId"].as_str().unwrap_or_default();
+                        let thread_id = json["chatId"].as_str().unwrap_or_default();
                         (
                             200,
                             serde_json::json!({
-                                "chatId": chat_id, "deviceId": "cloud-child", "spaceId": "sp-app",
+                                "chatId": thread_id, "deviceId": "cloud-child", "spaceId": "sp-app",
                                 "repo": "acme/app", "path": "/home/user/app",
                                 "state": "provisioning", "createdAt": 1
                             })
@@ -91,10 +91,10 @@ async fn edge() -> (String, Requests) {
 }
 
 #[tokio::test]
-async fn a_cloud_machine_starts_delegates_of_its_own_chat() {
+async fn a_cloud_machine_starts_delegates_of_its_own_thread() {
     pacific_engine::runner::set_session(Some(pacific_engine::runner::CloudSession {
         account: "cloud-acct".into(),
-        chat_id: "main".into(),
+        thread_id: "main".into(),
         repo: Some("acme/app".into()),
         path: Some("/home/user/app".into()),
         branch: None,
@@ -114,7 +114,7 @@ async fn a_cloud_machine_starts_delegates_of_its_own_chat() {
     let landed = tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         workspace
-            .create_chat_hosted(
+            .create_thread_hosted(
                 "child",
                 None,
                 Some("cloud-child"),
@@ -140,9 +140,9 @@ async fn a_cloud_machine_starts_delegates_of_its_own_chat() {
     landed.await.unwrap();
     assert_eq!(created["deviceId"], "cloud-child");
     assert_eq!(created["cwd"], "/home/user/app");
-    let child = core.workspace.chat("child").unwrap().unwrap();
+    let child = core.workspace.thread("child").unwrap().unwrap();
     assert_eq!(child.device_id, "cloud-child");
-    assert_eq!(child.parent_chat_id.as_deref(), Some("main"));
+    assert_eq!(child.parent_thread_id.as_deref(), Some("main"));
     assert_eq!(child.child_kind, Some(pacific_proto::ChildKind::Subagent));
 
     let (request, body) = seen
@@ -173,6 +173,6 @@ async fn a_cloud_machine_starts_delegates_of_its_own_chat() {
         .await
         .unwrap_err()
         .to_string();
-    assert!(refused.contains("the chat it runs"), "{refused}");
+    assert!(refused.contains("the thread it runs"), "{refused}");
     core.shutdown().await;
 }

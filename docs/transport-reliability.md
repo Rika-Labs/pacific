@@ -3,7 +3,7 @@
 ## What changed
 
 High round-trip latency exposed unnecessary retransmission: every new edit sent
-all previously unacknowledged chat batches again. The actor now tracks batches
+all previously unacknowledged thread batches again. The actor now tracks batches
 in flight **per WebSocket session**. New edits send only new batches; reconnects
 still replay the durable SQLite outbox with the same deduplication IDs. Explicit
 quota retries retain their existing head-of-queue policy.
@@ -29,7 +29,7 @@ recover with their batch IDs and cursors; uncertain RPC mutations are not replay
 
 ## Live comparison against main
 
-On 2026-09-15, the production Rust `ChatClient`, Loro document, SQLite outbox and
+On 2026-09-15, the production Rust `ThreadClient`, Loro document, SQLite outbox and
 actual Cloudflare Worker/SQLite Durable Object handled synthetic test rooms.
 The worker used unchanged edge source from **main `67c960f4`**, isolated bindings,
 dev authentication and no production routes. Worker version:

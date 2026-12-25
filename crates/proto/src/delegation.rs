@@ -76,9 +76,11 @@ pub struct DelegatedInput {
 #[serde(rename_all = "camelCase")]
 pub struct DelegatedTask {
     pub task_id: String,
-    pub parent_chat_id: String,
+    #[serde(rename = "parentChatId")]
+    pub parent_thread_id: String,
     pub parent_turn_id: String,
-    pub child_chat_id: String,
+    #[serde(rename = "childChatId")]
+    pub child_thread_id: String,
     pub target_device_id: String,
     pub message_id: String,
     pub harness: HarnessId,
@@ -105,6 +107,8 @@ pub struct DelegatedTask {
     pub result: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input: Option<DelegatedInput>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub of_space: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root_chat_id: Option<String>,
     #[serde(default, skip_serializing_if = "is_zero_u8")]
@@ -163,7 +167,8 @@ pub enum WakeKind {
 #[serde(rename_all = "camelCase")]
 pub struct WakeItem {
     pub task_id: String,
-    pub chat_id: String,
+    #[serde(rename = "chatId")]
+    pub thread_id: String,
     pub device_id: String,
     pub title: String,
     pub harness: HarnessId,
@@ -177,6 +182,8 @@ pub struct WakeNotice {
     pub tasks: Vec<WakeItem>,
     #[serde(default)]
     pub open: usize,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opening: bool,
 }
 
 pub fn wake_message(notice: &WakeNotice, body: &str) -> String {
@@ -247,6 +254,31 @@ fn neutralize_obfuscated(haystack: &str, needle: &str, replacement: &str) -> Str
     out
 }
 
+const OPENING: &str = "The person just created this space, and nobody has written in it yet. This is Pacific, not the \
+person: they can't see this note. Post one short opening message with `reply`: greet them, say in a sentence how you can \
+help with the space's goal and project, and invite them to start. Don't mention this note or that the space is new, and \
+don't start any work yet.";
+
+pub fn opening_message(name: Option<&str>, project: Option<&str>, goal: Option<&str>) -> String {
+    let notice = WakeNotice {
+        kind: WakeKind::Results,
+        tasks: Vec::new(),
+        open: 0,
+        opening: true,
+    };
+    let mut body = OPENING.to_owned();
+    for (what, value) in [("name", name), ("project", project), ("goal", goal)] {
+        if let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) {
+            body.push_str(&format!("\n\nThe space's {what}: {}", quoted_result(value)));
+        }
+    }
+    wake_message(&notice, &body)
+}
+
+pub fn is_opening(text: &str) -> bool {
+    wake_notice(text).is_some_and(|(notice, _)| notice.opening)
+}
+
 pub fn quote_wakes(text: &str) -> String {
     neutralize_obfuscated(text, PREFIX, QUOTED)
 }
@@ -268,13 +300,13 @@ pub fn quoted_result(text: &str) -> String {
 pub struct Delegating {
     pub title: Option<String>,
     pub harness: Option<String>,
-    pub chat: Option<String>,
+    pub thread: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DelegatingKind {
     Subagents,
-    Chats,
+    Threads,
     Message,
 }
 
@@ -1401,16 +1433,40 @@ fn parse_pacific_cli_call(
     }
 }
 
+pub fn current_tool_name(tool: &str) -> &str {
+    match tool {
+        "list_chats" => "list_threads",
+        "get_chat" => "get_thread",
+        "create_chat" => "create_thread",
+        "create_chats" => "create_threads",
+        "read_chat" => "read_thread",
+        "interrupt_chat" => "interrupt_thread",
+        "archive_chat" => "archive_thread",
+        tool => tool,
+    }
+}
+
 pub fn is_delegation_tool_name(tool: &str) -> bool {
     matches!(
-        tool,
-        "create_chat" | "create_chats" | "send_message" | "send_messages"
+        current_tool_name(tool),
+        "create_thread" | "create_threads" | "send_message" | "send_messages"
     )
 }
 
 pub fn is_display_tool_name(tool: &str) -> bool {
-    matches!(tool, "show_visual" | "show_image")
+    matches!(tool, "show_visual" | "show_image") || is_speaking_tool_name(tool)
 }
+
+pub fn is_speaking_tool_name(tool: &str) -> bool {
+    matches!(tool, "reply" | "stay_silent" | "react")
+}
+
+pub fn is_speaking(call: &crate::ToolCall) -> bool {
+    pacific_tool(call).is_some_and(|(tool, _)| is_speaking_tool_name(&tool))
+}
+
+pub const REPLY_PART: &str = "reply:";
+pub const REPLY_MAX_BYTES: usize = 100_000;
 
 /// Whether `call` invokes a Pacific delegation tool, either directly (MCP,
 /// compact bridge, or direct CLI — with or without inline JSON arguments) or
@@ -1442,9 +1498,9 @@ pub fn is_delegating_command(call: &crate::ToolCall) -> bool {
 pub fn delegating(call: &crate::ToolCall) -> Option<(DelegatingKind, Vec<Delegating>)> {
     let (tool, input) = pacific_tool(call)?;
     let input = input.as_deref()?;
-    let requests: Vec<&serde_json::Value> = match tool.as_ref() {
-        "create_chat" | "send_message" => vec![input],
-        "create_chats" | "send_messages" => input.get("requests")?.as_array()?.iter().collect(),
+    let requests: Vec<&serde_json::Value> = match current_tool_name(&tool) {
+        "create_thread" | "send_message" => vec![input],
+        "create_threads" | "send_messages" => input.get("requests")?.as_array()?.iter().collect(),
         _ => return None,
     };
     let text = |args: &serde_json::Value, key: &str| {
@@ -1454,11 +1510,12 @@ pub fn delegating(call: &crate::ToolCall) -> Option<(DelegatingKind, Vec<Delegat
             .filter(|v| !v.is_empty())
             .map(str::to_owned)
     };
+    let named = |args: &serde_json::Value| text(args, "thread").or_else(|| text(args, "chat"));
     if requests.is_empty() {
         return None;
     }
     let kind = if tool.starts_with("send") {
-        if requests.iter().any(|args| text(args, "chat").is_none()) {
+        if requests.iter().any(|args| named(args).is_none()) {
             return None;
         }
         DelegatingKind::Message
@@ -1468,7 +1525,7 @@ pub fn delegating(call: &crate::ToolCall) -> Option<(DelegatingKind, Vec<Delegat
     {
         DelegatingKind::Subagents
     } else {
-        DelegatingKind::Chats
+        DelegatingKind::Threads
     };
     let started = requests
         .into_iter()
@@ -1479,14 +1536,14 @@ pub fn delegating(call: &crate::ToolCall) -> Option<(DelegatingKind, Vec<Delegat
                 Some(line.trim().to_owned()).filter(|l| !l.is_empty())
             }),
             harness: text(args, "harness"),
-            chat: text(args, "chat"),
+            thread: named(args),
         })
         .collect();
     Some((kind, started))
 }
 
 pub fn badge(call: &crate::ToolCall) -> Option<serde_json::Value> {
-    const KEPT: [&str; 4] = ["title", "harness", "kind", "chat"];
+    const KEPT: [&str; 5] = ["title", "harness", "kind", "thread", "chat"];
     delegating(call)?;
     let (tool, input) = pacific_tool(call)?;
     let keep = |args: &serde_json::Value| {
@@ -1507,9 +1564,9 @@ pub fn badge(call: &crate::ToolCall) -> Option<serde_json::Value> {
     })
 }
 
-pub fn result_chats(output: &str) -> Vec<String> {
+pub fn result_threads(output: &str) -> Vec<String> {
     fn walk(value: &serde_json::Value, depth: u8) -> Option<Vec<String>> {
-        let id = |v: &serde_json::Value| v.get("chatId").and_then(serde_json::Value::as_str).map(str::to_owned);
+        let id = |v: &serde_json::Value| v.get("threadId").or_else(|| v.get("chatId")).and_then(serde_json::Value::as_str).map(str::to_owned);
         if depth == 0 {
             return None;
         }
@@ -1524,8 +1581,8 @@ pub fn result_chats(output: &str) -> Vec<String> {
                     .collect(),
             );
         }
-        if let Some(chat) = id(value) {
-            return Some(vec![chat]);
+        if let Some(thread) = id(value) {
+            return Some(vec![thread]);
         }
         if let Some(list) = value.as_array() {
             return list.iter().find_map(|one| walk(one, depth - 1));
@@ -1556,10 +1613,10 @@ pub fn is_blocking_wait(call: &crate::ToolCall) -> bool {
         args.get("mode").and_then(serde_json::Value::as_str) == Some("wait")
             || args.get("wait").and_then(serde_json::Value::as_bool) == Some(true)
     };
-    match tool.as_ref() {
+    match current_tool_name(&tool) {
         "wait_for_turn" => true,
-        "create_chat" | "send_message" => input.is_some_and(waits),
-        "create_chats" | "send_messages" => input
+        "create_thread" | "send_message" => input.is_some_and(waits),
+        "create_threads" | "send_messages" => input
             .and_then(|input| input.get("requests")?.as_array())
             .is_some_and(|requests| requests.iter().any(waits)),
         _ => false,
@@ -1570,12 +1627,30 @@ pub fn is_blocking_wait(call: &crate::ToolCall) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn an_opening_note_reads_as_a_wake_and_names_what_the_space_is_for() {
+        let note = opening_message(Some("Importer"), Some("pacific"), Some("Ship {it}"));
+        assert!(is_opening(&note));
+        let (parsed, body) = wake_notice(&note).unwrap();
+        assert!(parsed.opening && parsed.tasks.is_empty());
+        for said in ["Importer", "pacific", "Ship {it}", "`reply`"] {
+            assert!(body.contains(said), "{body}");
+        }
+        assert!(!is_opening(&wake_message(&notice(), "x")) && !is_opening("Hello"));
+        assert!(!wake_message(&notice(), "x").contains("opening"), "an ordinary wake is written as it was");
+        let call = |tool: &str| crate::ToolCall::Mcp { server: "pacific".into(), tool: tool.into(), input: None };
+        assert!(is_speaking(&call("reply")) && is_speaking(&call("stay_silent")) && is_speaking(&call("react")) && !is_speaking(&call("whoami")));
+        let command = crate::ToolCall::Exec { command: "pacific tool call reply --stdin <<'EOF'\n{\"text\":\"Hi\"}\nEOF".into() };
+        assert!(is_speaking(&command), "over the CLI too");
+    }
+
     fn notice() -> WakeNotice {
         WakeNotice {
+            opening: false,
             kind: WakeKind::Results,
             tasks: vec![WakeItem {
                 task_id: "t1".into(),
-                chat_id: "c1".into(),
+                thread_id: "c1".into(),
                 device_id: "mac".into(),
                 title: "Fix ]\n\nthe parser".into(),
                 harness: HarnessId::Codex,
@@ -1606,19 +1681,19 @@ mod tests {
     }
 
     #[test]
-    fn only_waits_on_other_chats_block() {
+    fn only_waits_on_other_threads_block() {
         let mcp = |tool: &str, input| crate::ToolCall::Mcp {
             server: "pacific".into(),
             tool: tool.into(),
             input: Some(input),
         };
         assert!(is_blocking_wait(&mcp("wait_for_turn", serde_json::json!({}))));
-        assert!(is_blocking_wait(&mcp("create_chat", serde_json::json!({"mode": "wait"}))));
+        assert!(is_blocking_wait(&mcp("create_thread", serde_json::json!({"mode": "wait"}))));
         assert!(is_blocking_wait(&mcp(
-            "create_chats",
+            "create_threads",
             serde_json::json!({"requests": [{"mode": "async"}, {"wait": true}]})
         )));
-        assert!(!is_blocking_wait(&mcp("create_chat", serde_json::json!({"mode": "async"}))));
+        assert!(!is_blocking_wait(&mcp("create_thread", serde_json::json!({"mode": "async"}))));
         assert!(!is_blocking_wait(&mcp("run_command", serde_json::json!({"wait": true}))));
         assert!(is_blocking_wait(&crate::ToolCall::Unknown {
             name: "mcp__pacific__wait_for_turn".into(),
@@ -1628,14 +1703,14 @@ mod tests {
     }
 
     #[test]
-    fn a_call_says_what_it_starts_and_its_result_which_chats() {
+    fn a_call_says_what_it_starts_and_its_result_which_threads() {
         let mcp = |tool: &str, input| crate::ToolCall::Mcp {
             server: "pacific".into(),
             tool: tool.into(),
             input: Some(input),
         };
         let (kind, started) = delegating(&mcp(
-            "create_chats",
+            "create_threads",
             serde_json::json!({ "requests": [
                 { "title": "Audit", "harness": "codex", "prompt": "Audit it" },
                 { "prompt": "Draft the notes\nfor 1.2" },
@@ -1646,26 +1721,26 @@ mod tests {
         assert_eq!(started[0].title.as_deref(), Some("Audit"));
         assert_eq!(started[0].harness.as_deref(), Some("codex"));
         assert_eq!(started[1].title.as_deref(), Some("Draft the notes"));
-        let (kind, _) = delegating(&mcp("create_chat", serde_json::json!({ "kind": "chat" }))).unwrap();
-        assert_eq!(kind, DelegatingKind::Chats);
+        let (kind, _) = delegating(&mcp("create_thread", serde_json::json!({ "kind": "chat" }))).unwrap();
+        assert_eq!(kind, DelegatingKind::Threads);
         let (kind, sent) = delegating(&mcp("send_message", serde_json::json!({ "chat": "Audit", "text": "more" }))).unwrap();
-        assert_eq!((kind, sent[0].chat.as_deref()), (DelegatingKind::Message, Some("Audit")));
+        assert_eq!((kind, sent[0].thread.as_deref()), (DelegatingKind::Message, Some("Audit")));
         assert!(delegating(&mcp("send_message", serde_json::json!({}))).is_none());
-        assert!(delegating(&mcp("read_chat", serde_json::json!({ "chat": "x" }))).is_none());
+        assert!(delegating(&mcp("read_thread", serde_json::json!({ "chat": "x" }))).is_none());
 
         let one = serde_json::json!({ "chatId": "c1", "taskId": "t", "sent": { "id": "x" } });
         let many = serde_json::json!({ "results": [
             { "index": 0, "isError": false, "result": one },
             { "index": 1, "isError": true, "error": "no" },
         ] });
-        assert_eq!(result_chats(&one.to_string()), ["c1"]);
-        assert_eq!(result_chats(&many.to_string()), ["c1", ""]);
+        assert_eq!(result_threads(&one.to_string()), ["c1"]);
+        assert_eq!(result_threads(&many.to_string()), ["c1", ""]);
         let blocks = serde_json::json!({ "content": [{ "type": "text", "text": many.to_string() }] });
-        assert_eq!(result_chats(&blocks.to_string()), ["c1", ""]);
+        assert_eq!(result_threads(&blocks.to_string()), ["c1", ""]);
         let list = serde_json::json!([{ "type": "text", "text": one.to_string() }]);
-        assert_eq!(result_chats(&list.to_string()), ["c1"]);
-        assert_eq!(result_chats(&format!("Wall time: 0.1s\nOutput:\n{one}")), ["c1"]);
-        assert!(result_chats("isn't a child of yours").is_empty());
+        assert_eq!(result_threads(&list.to_string()), ["c1"]);
+        assert_eq!(result_threads(&format!("Wall time: 0.1s\nOutput:\n{one}")), ["c1"]);
+        assert!(result_threads("isn't a child of yours").is_empty());
     }
 
     #[test]
@@ -1693,7 +1768,7 @@ mod tests {
             tool: "pacific_call".into(),
             input: Some(serde_json::json!({
                 "kind": "pacific",
-                "tool": "create_chat",
+                "tool": "create_thread",
                 "arguments": { "title": "Audit", "harness": "codex", "mode": "wait" }
             })),
         };
@@ -1719,7 +1794,7 @@ mod tests {
         assert!(is_blocking_wait(&cli_wait));
 
         let cli_create = crate::ToolCall::Exec {
-            command: r#"pacific tool call create_chat '{"title":"Checks","harness":"claude-code"}'"#.into(),
+            command: r#"pacific tool call create_thread '{"title":"Checks","harness":"claude-code"}'"#.into(),
         };
         let (kind, started) = delegating(&cli_create).unwrap();
         assert_eq!(kind, DelegatingKind::Subagents);
@@ -1735,7 +1810,7 @@ mod tests {
         ));
 
         let heredoc_wait = crate::ToolCall::Exec {
-            command: "cat <<'EOF' | pacific tool call create_chat --stdin\n{\"title\":\"Heredoc\",\"harness\":\"codex\",\"prompt\":\"secret\",\"wait\":true}\nEOF".into(),
+            command: "cat <<'EOF' | pacific tool call create_thread --stdin\n{\"title\":\"Heredoc\",\"harness\":\"codex\",\"prompt\":\"secret\",\"wait\":true}\nEOF".into(),
         };
         let (kind, started) = delegating(&heredoc_wait).unwrap();
         assert_eq!(kind, DelegatingKind::Subagents);
@@ -1749,12 +1824,12 @@ mod tests {
             r#"command pacific tool call send_message '{"chat":"c1","text":"TOP_SECRET"}'"#,
             r#"command -p pacific tool call send_message '{"chat":"c1","text":"TOP_SECRET"}'"#,
             r#"exec pacific mcp call linear create_issue '{"title":"TOP_SECRET"}'"#,
-            r#"timeout 30 pacific tool call create_chat '{"prompt":"TOP_SECRET"}'"#,
+            r#"timeout 30 pacific tool call create_thread '{"prompt":"TOP_SECRET"}'"#,
             r#"env -u FOO BAR=1 pacific tool call send_message '{"chat":"c1","text":"TOP_SECRET"}'"#,
-            r#"nohup /usr/local/bin/pacific tool call create_chat '{"prompt":"TOP_SECRET"}'"#,
+            r#"nohup /usr/local/bin/pacific tool call create_thread '{"prompt":"TOP_SECRET"}'"#,
             r#"sh -c 'pacific tool call send_message "{\"chat\":\"c1\",\"text\":\"TOP_SECRET\"}"'"#,
             r#"bash -lc 'command pacific mcp call slack post_message "{\"text\":\"TOP_SECRET\"}"'"#,
-            r#"eval "pacific tool call create_chat '{\"prompt\":\"TOP_SECRET\"}'""#,
+            r#"eval "pacific tool call create_thread '{\"prompt\":\"TOP_SECRET\"}'""#,
             r#"OUT=$(pacific tool call send_message '{"chat":"c1","text":"TOP_SECRET"}')"#,
             r#"my-wrapper pacific tool call send_message '{"chat":"c1","text":"TOP_SECRET"}'"#,
         ] {

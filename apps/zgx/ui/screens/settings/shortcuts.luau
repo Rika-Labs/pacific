@@ -96,7 +96,7 @@ do
 end
 
 local function appshot(): Node?
-	local ok, appshots = pcall(require, "@app/screens/chat/appshots")
+	local ok, appshots = pcall(require, "@app/screens/thread/appshots")
 	if not ok or type(appshots) ~= "table" or not (appshots :: any).shortcut then
 		return nil
 	end

@@ -44,15 +44,15 @@ pub mod capabilities {
     }
 }
 
-pub const KEEP_CHATS_LOCAL_FILE: &str = "keep-chats-local";
+pub const KEEP_THREADS_LOCAL_FILE: &str = "keep-chats-local";
 pub const DISABLE_ERROR_REPORTING_FILE: &str = "disable-error-reporting";
 
-pub fn keeps_chats_local(data_dir: &std::path::Path) -> bool {
-    data_dir.join(KEEP_CHATS_LOCAL_FILE).exists()
+pub fn keeps_threads_local(data_dir: &std::path::Path) -> bool {
+    data_dir.join(KEEP_THREADS_LOCAL_FILE).exists()
 }
 
-pub fn set_keep_chats_local(data_dir: &std::path::Path, on: bool) -> std::io::Result<()> {
-    let marker = data_dir.join(KEEP_CHATS_LOCAL_FILE);
+pub fn set_keep_threads_local(data_dir: &std::path::Path, on: bool) -> std::io::Result<()> {
+    let marker = data_dir.join(KEEP_THREADS_LOCAL_FILE);
     if on {
         std::fs::create_dir_all(data_dir)?;
         std::fs::write(marker, b"")

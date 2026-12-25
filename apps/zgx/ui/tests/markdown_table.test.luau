@@ -295,8 +295,8 @@ test("table: the status table fits a usual reply, its prose wrapped beside its l
 	expect(words(app, 2, 5, 2).h > words(app, 2, 0, 2).h).to_be(true)
 end)
 
-test("table: in a chat, a reply's status table keeps its prose inside its frame", function()
-	local app = mount("chat_fixture.luau")
+test("table: in a thread, a reply's status table keeps its prose inside its frame", function()
+	local app = mount("thread_fixture.luau")
 	app:resize(960, 800)
 	app:frames(20)
 	app:command("status_table")

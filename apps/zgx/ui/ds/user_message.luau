@@ -6,7 +6,7 @@ local Markdown = require("@self/markdown")
 local FadeText = require("@self/fade_text")
 local locale = require("@self/locale")
 
-export type Attachment = { kind: "image" | "file" | "chat", name: string, src: string?, meta: string?, icon: string?, chat: string?, mark: string?, appshot: { app: string, title: string?, bundle: string? }? }
+export type Attachment = { kind: "image" | "file" | "thread", name: string, src: string?, meta: string?, icon: string?, thread: string?, mark: string?, appshot: { app: string, title: string?, bundle: string? }? }
 export type Now = { attachments: { Attachment }?, here: boolean? }
 export type Props = {
 	text: string,
@@ -113,16 +113,16 @@ end
 local unnamed = 0
 
 local function chip(a: Attachment, open: ((target: string) -> ())?): Node
-	local chat = a.kind == "chat" and a.chat or nil
-	local glyph = if a.kind == "chat"
-		then (if a.mark then Mark { name = a.mark, size = 18, bare = true } else Icon { name = "side-chat", size = 18 })
+	local thread = a.kind == "thread" and a.thread or nil
+	local glyph = if a.kind == "thread"
+		then (if a.mark then Mark { name = a.mark, size = 18, bare = true } else Icon { name = "side-thread", size = 18 })
 		else Icon { name = (a.icon or "document") :: any, size = 18 }
 	return ui.row {
-		role = if chat and open then "button" else nil,
-		cursor = if chat and open then "pointer" else nil,
-		on_press = if chat and open
+		role = if thread and open then "button" else nil,
+		cursor = if thread and open then "pointer" else nil,
+		on_press = if thread and open
 			then function()
-				(open :: (string) -> ())(`pacific-chat:{chat}`)
+				(open :: (string) -> ())(`pacific-chat:{thread}`)
 			end
 			else nil,
 		h = 56,

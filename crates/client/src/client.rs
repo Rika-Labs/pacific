@@ -6,7 +6,7 @@ use std::time::Duration;
 use chrono::{TimeZone, Utc};
 use tokio_util::sync::CancellationToken;
 use pacific_doc::RegistryDoc;
-use pacific_proto::{Chat, ChatConfig, SidebarPinChange, SidebarSectionChange};
+use pacific_proto::{Thread, ThreadConfig, SidebarPinChange, SidebarSectionChange};
 
 use crate::attachments::{self, AttachmentCache};
 use crate::auth::TokenProvider;
@@ -39,10 +39,18 @@ pub enum SessionTarget {
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewSession {
     pub target: SessionTarget,
-    pub config: Option<ChatConfig>,
+    pub config: Option<ThreadConfig>,
     pub branch: Option<String>,
     pub cwd: Option<String>,
     pub title: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewSpace {
+    pub target: SessionTarget,
+    pub title: String,
+    pub goal: Option<String>,
+    pub config: Option<ThreadConfig>,
 }
 
 pub(crate) enum Backend {
@@ -104,8 +112,8 @@ impl ClientInner {
         }
     }
 
-    pub(crate) fn session_core(&self, chat_id: &str) -> Option<Arc<SessionCore>> {
-        lock(&self.sessions).get(chat_id).cloned()
+    pub(crate) fn session_core(&self, thread_id: &str) -> Option<Arc<SessionCore>> {
+        lock(&self.sessions).get(thread_id).cloned()
     }
 
     pub(crate) fn cores(&self) -> Vec<Arc<SessionCore>> {
@@ -124,7 +132,7 @@ impl ClientInner {
         let send_states: HashMap<String, SendState> = self
             .cores()
             .iter()
-            .filter_map(|core| core.send_state().map(|s| (core.chat_id.clone(), s)))
+            .filter_map(|core| core.send_state().map(|s| (core.thread_id.clone(), s)))
             .collect();
         let synced = self.synced.load(Ordering::Acquire);
         if let Some(revision) =
@@ -211,9 +219,9 @@ impl ClientInner {
         }
         let (state, _) = self.workspace.state();
         let targets = state
-            .chats
+            .threads
             .iter()
-            .filter(|c| !c.archived && c.parent_chat_id.is_none())
+            .filter(|c| !c.archived && c.parent_thread_id.is_none())
             .filter_map(|c| {
                 let source = c.source_context.as_ref()?;
                 let branch = source.branch.trim();
@@ -229,22 +237,22 @@ impl ClientInner {
         live.relay.reconcile_watches(self, targets);
     }
 
-    pub(crate) fn nudge_host(self: &Arc<Self>, chat_id: &str) {
+    pub(crate) fn nudge_host(self: &Arc<Self>, thread_id: &str) {
         let Some(live) = self.live() else { return };
         if let Err(err) = live
             .store
-            .schedule_sync_job(chat_id, crate::live::delivery::JOB)
+            .schedule_sync_job(thread_id, crate::live::delivery::JOB)
         {
-            tracing::warn!(chat = %chat_id, error = %err, "host wake persistence failed");
+            tracing::warn!(thread = %thread_id, error = %err, "host wake persistence failed");
         }
         live.delivery_wake.notify_one();
     }
 
-    pub(crate) fn resume_delivery(self: &Arc<Self>, chat_id: &str) -> Result<SessionHandle> {
+    pub(crate) fn resume_delivery(self: &Arc<Self>, thread_id: &str) -> Result<SessionHandle> {
         Client {
             inner: self.clone(),
         }
-        .open_session(chat_id)
+        .open_session(thread_id)
     }
 
     pub(crate) fn registry_write<R>(
@@ -256,8 +264,8 @@ impl ClientInner {
         Ok(result)
     }
 
-    pub(crate) fn mark_seen(self: &Arc<Self>, chat_id: &str) {
-        let _ = self.registry_write(|doc| doc.set_chat_seen(chat_id, Utc::now()));
+    pub(crate) fn mark_seen(self: &Arc<Self>, thread_id: &str) {
+        let _ = self.registry_write(|doc| doc.set_thread_seen(thread_id, Utc::now()));
     }
 
     pub(crate) fn recompute_connectivity(self: &Arc<Self>) {
@@ -267,7 +275,7 @@ impl ClientInner {
                 registry_connected: true,
                 registry_retry_at_ms: None,
                 last_failure: None,
-                chat_rooms: Vec::new(),
+                thread_rooms: Vec::new(),
             },
             Some(live) => {
                 let posture = live.registry_posture();
@@ -276,12 +284,12 @@ impl ClientInner {
                     registry_connected: posture.connected,
                     registry_retry_at_ms: posture.retry_at_ms,
                     last_failure: posture.last_failure,
-                    chat_rooms: self
+                    thread_rooms: self
                         .cores()
                         .iter()
                         .filter_map(|core| {
                             let room = core.room()?;
-                            Some((core.chat_id.clone(), room.connected(), room.retry_at_ms()))
+                            Some((core.thread_id.clone(), room.connected(), room.retry_at_ms()))
                         })
                         .collect(),
                 }
@@ -314,12 +322,12 @@ impl ClientInner {
         read(&self.connectivity).clone()
     }
 
-    pub(crate) fn chat_delivery_degraded(&self, chat_id: &str) -> bool {
+    pub(crate) fn thread_delivery_degraded(&self, thread_id: &str) -> bool {
         let connectivity = self.connectivity();
         if connectivity.state == ConnectivityState::Offline {
             return true;
         }
-        if connectivity.degraded_chats.iter().any(|c| c == chat_id) {
+        if connectivity.degraded_threads.iter().any(|c| c == thread_id) {
             return true;
         }
         if !matches!(
@@ -330,14 +338,14 @@ impl ClientInner {
         }
         self.workspace
             .snapshot()
-            .session(chat_id)
+            .session(thread_id)
             .is_some_and(|row| !row.device_online)
     }
 
-    pub(crate) fn room_state(&self, chat_id: &str) -> RoomState {
+    pub(crate) fn room_state(&self, thread_id: &str) -> RoomState {
         let connectivity = self.connectivity();
-        let degraded = connectivity.degraded_chats.iter().any(|c| c == chat_id);
-        match self.session_core(chat_id).and_then(|core| core.room()) {
+        let degraded = connectivity.degraded_threads.iter().any(|c| c == thread_id);
+        match self.session_core(thread_id).and_then(|core| core.room()) {
             Some(room) => RoomState {
                 connected: room.connected(),
                 retry_at_ms: room.retry_at_ms().or(connectivity.retry_at_ms),
@@ -386,7 +394,7 @@ impl ClientInner {
 
     pub(crate) fn stage_attachments(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         device_id: &str,
         attachments: &[OutgoingAttachment],
         via_store: bool,
@@ -409,7 +417,7 @@ impl ClientInner {
                 if let Some(live) = self.live() {
                     let meta = crate::live::escort::StashMeta {
                         upload_id: upload_id.clone(),
-                        chat_id: chat_id.to_owned(),
+                        thread_id: thread_id.to_owned(),
                         host_device_id: device_id.to_owned(),
                         name: name.clone(),
                         created_at_ms: now_ms(),
@@ -429,10 +437,10 @@ impl ClientInner {
 
     pub(crate) fn after_command(self: &Arc<Self>, core: &Arc<SessionCore>, has_attachments: bool) {
         match self.backend() {
-            Backend::Demo(demo) => demo.on_command(&core.chat_id),
+            Backend::Demo(demo) => demo.on_command(&core.thread_id),
             Backend::Live(live) => {
                 if has_attachments {
-                    live.escorts.respawn_chat(self, &core.chat_id);
+                    live.escorts.respawn_thread(self, &core.thread_id);
                 }
                 live.delivery_wake.notify_one();
             }
@@ -467,8 +475,8 @@ impl ClientInner {
         }
     }
 
-    pub(crate) fn kick_room(&self, chat_id: &str) {
-        if let Some(room) = self.session_core(chat_id).and_then(|c| c.room()) {
+    pub(crate) fn kick_room(&self, thread_id: &str) {
+        if let Some(room) = self.session_core(thread_id).and_then(|c| c.room()) {
             room.redial();
         }
         if let Some(live) = self.live() {
@@ -483,16 +491,16 @@ impl ClientInner {
             .filter(|core| {
                 !core.view_attached() && !core.has_pending_sends() && !core.snapshot().streaming
             })
-            .map(|core| (core.touched_ms(), core.chat_id.clone()))
+            .map(|core| (core.touched_ms(), core.thread_id.clone()))
             .collect();
         if idle.len() <= WARM_SESSION_CAP {
             return;
         }
         idle.sort();
         let excess = idle.len() - WARM_SESSION_CAP;
-        for (_, chat_id) in idle.into_iter().take(excess) {
-            tracing::debug!(chat = %chat_id, "evicting warm session");
-            sessions.remove(&chat_id);
+        for (_, thread_id) in idle.into_iter().take(excess) {
+            tracing::debug!(thread = %thread_id, "evicting warm session");
+            sessions.remove(&thread_id);
         }
     }
 
@@ -560,7 +568,7 @@ impl ClientInner {
         let workspace = self.workspace.snapshot();
         for core in self.cores() {
             if workspace
-                .session(&core.chat_id)
+                .session(&core.thread_id)
                 .is_some_and(|row| row.device_id == device_id)
             {
                 core.schedule_refresh();
@@ -594,10 +602,10 @@ impl ClientInner {
             .iter()
             .filter_map(|core| {
                 let sent_at_ms = core.oldest_pending_send_ms()?;
-                let row = workspace.session(&core.chat_id)?;
+                let row = workspace.session(&core.thread_id)?;
                 pacific_proto::is_cloud_device(&row.device_id, "").then(|| {
                     crate::cloud_stage::MachineWait {
-                        chat_id: core.chat_id.clone(),
+                        thread_id: core.thread_id.clone(),
                         device_id: row.device_id.clone(),
                         sent_at_ms,
                         booting: !workspace.device(&row.device_id).is_some_and(|d| d.online),
@@ -628,7 +636,7 @@ impl ClientInner {
         let workspace = self.workspace.snapshot();
         for core in self.cores() {
             let on_cloud = workspace
-                .session(&core.chat_id)
+                .session(&core.thread_id)
                 .is_some_and(|row| pacific_proto::is_cloud_device(&row.device_id, ""));
             if on_cloud {
                 core.schedule_refresh();
@@ -824,8 +832,8 @@ impl Client {
         self.inner.connectivity()
     }
 
-    pub fn session_config(&self, chat_id: &str) -> Option<ChatConfig> {
-        self.inner.workspace.chat(chat_id).and_then(|c| c.config)
+    pub fn session_config(&self, thread_id: &str) -> Option<ThreadConfig> {
+        self.inner.workspace.thread(thread_id).and_then(|c| c.config)
     }
 
     pub fn search(&self, query: &str, limit: usize) -> Vec<SearchHit> {
@@ -872,7 +880,7 @@ impl Client {
                 (device_id.clone(), None, cwd)
             }
         };
-        let chat = Chat {
+        let thread = Thread {
             id,
             device_id,
             title: new.title.filter(|t| !t.trim().is_empty()),
@@ -891,9 +899,15 @@ impl Client {
             space_id,
             last_seen_at: None,
             room_gen: Some(2),
-            parent_chat_id: None,
+            parent_thread_id: None,
             child_kind: None,
             sleep: None,
+            role: None,
+            goal: None,
+            coordinator_id: None,
+            archived_at: None,
+            artifacts: Vec::new(),
+            opening: false,
             root_chat_id: None,
             depth: 0,
             tree_path: None,
@@ -902,88 +916,192 @@ impl Client {
             draft: false,
             labels: Vec::new(),
         };
-        let id = chat.id.clone();
-        self.inner.registry_write(|doc| doc.upsert_chat(&chat))?;
+        let id = thread.id.clone();
+        self.inner.registry_write(|doc| doc.upsert_thread(&thread))?;
         Ok(id)
     }
 
-    pub fn create_side_chat(&self, parent_id: &str) -> Result<String> {
+    pub fn create_space(&self, new: NewSpace) -> Result<String> {
+        let title: String = new.title.trim().chars().take(200).collect();
+        if title.is_empty() {
+            return Err(ClientError::InvalidArgument("a space needs a name".into()));
+        }
+        let (state, _) = self.inner.workspace.state();
+        let id = crate::new_id();
+        let now = Utc::now();
+        let (device_id, space_id, cwd) = match &new.target {
+            SessionTarget::Project { space_id } => {
+                let space = state
+                    .spaces
+                    .iter()
+                    .find(|s| &s.id == space_id)
+                    .ok_or_else(|| ClientError::NotFound(space_id.clone()))?;
+                if space.device_id.starts_with(pacific_proto::CLOUD_DEVICE_PREFIX) {
+                    return Err(ClientError::InvalidArgument(
+                        "Cloud machines can't host a space yet".into(),
+                    ));
+                }
+                (
+                    space.device_id.clone(),
+                    Some(space.id.clone()),
+                    space.path.clone(),
+                )
+            }
+            SessionTarget::Projectless { device_id } => {
+                if device_id.starts_with(pacific_proto::CLOUD_DEVICE_PREFIX) {
+                    return Err(ClientError::InvalidArgument(
+                        "Cloud machines can't host a space yet".into(),
+                    ));
+                }
+                let host = state
+                    .devices
+                    .iter()
+                    .find(|d| &d.id == device_id)
+                    .ok_or_else(|| ClientError::NotFound(device_id.clone()))?;
+                if matches!(host.platform.as_str(), "ios" | "android" | "ipados") {
+                    return Err(ClientError::InvalidArgument(
+                        "that device can't host spaces".into(),
+                    ));
+                }
+                let cwd = if host
+                    .capabilities
+                    .iter()
+                    .any(|c| c == crate::rpc::capability::PROJECTLESS_SCRATCH_V1)
+                {
+                    pacific_proto::projectless::scratch_cwd(&id, now)
+                } else {
+                    "~".to_owned()
+                };
+                (device_id.clone(), None, cwd)
+            }
+        };
+        let goal = new
+            .goal
+            .map(|g| {
+                g.trim()
+                    .chars()
+                    .take(pacific_proto::THREAD_GOAL_MAX_CHARS)
+                    .collect::<String>()
+            })
+            .filter(|g| !g.is_empty());
+        let thread = Thread {
+            id,
+            device_id,
+            title: Some(title),
+            archived: false,
+            cwd: Some(cwd),
+            branch: None,
+            checkout_id: None,
+            source_context: None,
+            config: new.config,
+            last_message_preview: None,
+            last_message_at: None,
+            created_at: now,
+            harness_session_id: None,
+            harness_session_cwd: None,
+            harness_session_harness: None,
+            space_id,
+            last_seen_at: None,
+            room_gen: Some(2),
+            parent_thread_id: None,
+            child_kind: None,
+            sleep: None,
+            role: Some(pacific_proto::ThreadRole::Coordinator),
+            goal,
+            coordinator_id: None,
+            archived_at: None,
+            artifacts: Vec::new(),
+            opening: true,
+            root_chat_id: None,
+            depth: 0,
+            tree_path: None,
+            isolation: None,
+            stacked_on: None,
+            draft: false,
+            labels: Vec::new(),
+        };
+        let id = thread.id.clone();
+        self.inner.registry_write(|doc| doc.upsert_thread(&thread))?;
+        Ok(id)
+    }
+
+    pub fn create_side_thread(&self, parent_id: &str) -> Result<String> {
         let parent = self
             .inner
             .workspace
-            .chat(parent_id)
+            .thread(parent_id)
             .ok_or_else(|| ClientError::NotFound(parent_id.to_owned()))?;
-        let root = parent.parent_chat_id.clone().unwrap_or_else(|| parent.id.clone());
-        let mut chat = parent;
-        chat.id = crate::new_id();
-        chat.parent_chat_id = Some(root);
-        chat.title = None;
-        chat.archived = false;
-        chat.created_at = Utc::now();
-        chat.last_message_at = None;
-        chat.last_message_preview = None;
-        chat.last_seen_at = None;
-        chat.harness_session_id = None;
-        chat.harness_session_cwd = None;
-        chat.harness_session_harness = None;
-        chat.room_gen = Some(2);
-        let id = chat.id.clone();
-        self.inner.registry_write(|doc| doc.upsert_chat(&chat))?;
+        let root = parent.parent_thread_id.clone().unwrap_or_else(|| parent.id.clone());
+        let mut thread = parent;
+        thread.id = crate::new_id();
+        thread.parent_thread_id = Some(root);
+        thread.title = None;
+        thread.archived = false;
+        thread.created_at = Utc::now();
+        thread.last_message_at = None;
+        thread.last_message_preview = None;
+        thread.last_seen_at = None;
+        thread.harness_session_id = None;
+        thread.harness_session_cwd = None;
+        thread.harness_session_harness = None;
+        thread.room_gen = Some(2);
+        let id = thread.id.clone();
+        self.inner.registry_write(|doc| doc.upsert_thread(&thread))?;
         Ok(id)
     }
 
-    pub async fn fork_side_chat(&self, source_id: &str) -> Result<String> {
+    pub async fn fork_side_thread(&self, source_id: &str) -> Result<String> {
         let source = self
             .inner
             .workspace
-            .chat(source_id)
+            .thread(source_id)
             .ok_or_else(|| ClientError::NotFound(source_id.to_owned()))?;
-        let parent = source.parent_chat_id.clone().unwrap_or_else(|| source.id.clone());
-        let chat_id = crate::new_id();
+        let parent = source.parent_thread_id.clone().unwrap_or_else(|| source.id.clone());
+        let thread_id = crate::new_id();
         let reply = self
             .inner
             .host_rpc(
                 &source.device_id,
-                pacific_rpc::methods::FORK_SIDE_CHAT,
+                pacific_rpc::methods::FORK_SIDE_THREAD,
                 serde_json::json!({
-                    "chatId": chat_id,
+                    "chatId": thread_id,
                     "sourceChatId": source.id,
                     "parentChatId": parent,
                 }),
             )
             .await?;
-        match serde_json::from_value::<Chat>(reply) {
-            Ok(chat) => {
-                if self.inner.workspace.chat(&chat.id).is_none() {
-                    self.inner.registry_write(|doc| doc.upsert_chat(&chat))?;
+        match serde_json::from_value::<Thread>(reply) {
+            Ok(thread) => {
+                if self.inner.workspace.thread(&thread.id).is_none() {
+                    self.inner.registry_write(|doc| doc.upsert_thread(&thread))?;
                 }
-                Ok(chat.id)
+                Ok(thread.id)
             }
-            Err(_) => Ok(chat_id),
+            Err(_) => Ok(thread_id),
         }
     }
 
-    fn chat_write(
+    fn thread_write(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         f: impl FnOnce(&mut RegistryDoc) -> std::result::Result<bool, pacific_doc::DocError>,
     ) -> Result<()> {
         if self.inner.registry_write(f)? {
             Ok(())
         } else {
-            Err(ClientError::NotFound(chat_id.to_owned()))
+            Err(ClientError::NotFound(thread_id.to_owned()))
         }
     }
 
-    pub fn archive_session(&self, chat_id: &str) -> Result<()> {
-        self.chat_write(chat_id, |doc| doc.set_chat_archived(chat_id, true))
+    pub fn archive_session(&self, thread_id: &str) -> Result<()> {
+        self.thread_write(thread_id, |doc| doc.set_thread_archived(thread_id, true))
     }
 
-    pub fn unarchive_session(&self, chat_id: &str) -> Result<()> {
-        self.chat_write(chat_id, |doc| doc.set_chat_archived(chat_id, false))
+    pub fn unarchive_session(&self, thread_id: &str) -> Result<()> {
+        self.thread_write(thread_id, |doc| doc.set_thread_archived(thread_id, false))
     }
 
-    pub fn sleep_session(&self, chat_id: &str, until_ms: Option<i64>) -> Result<()> {
+    pub fn sleep_session(&self, thread_id: &str, until_ms: Option<i64>) -> Result<()> {
         let until = match until_ms {
             Some(at) => Some(
                 Utc.timestamp_millis_opt(at)
@@ -992,122 +1110,122 @@ impl Client {
             ),
             None => None,
         };
-        self.chat_write(chat_id, |doc| doc.set_chat_sleep(chat_id, until, Utc::now()))
+        self.thread_write(thread_id, |doc| doc.set_thread_sleep(thread_id, until, Utc::now()))
     }
 
-    pub async fn stop_waiting(&self, chat_id: &str) -> Result<bool> {
-        let chat = self
+    pub async fn stop_waiting(&self, thread_id: &str) -> Result<bool> {
+        let thread = self
             .inner
             .workspace
-            .chat(chat_id)
-            .ok_or_else(|| ClientError::NotFound(chat_id.to_owned()))?;
+            .thread(thread_id)
+            .ok_or_else(|| ClientError::NotFound(thread_id.to_owned()))?;
         let reply = self
             .inner
             .host_rpc(
-                &chat.device_id,
+                &thread.device_id,
                 pacific_rpc::methods::STOP_WAITING,
-                serde_json::json!({ "chatId": chat_id }),
+                serde_json::json!({ "chatId": thread_id }),
             )
             .await?;
         Ok(reply["stopped"].as_bool().unwrap_or(false))
     }
 
-    pub fn rename_session(&self, chat_id: &str, title: &str) -> Result<()> {
-        self.chat_write(chat_id, |doc| doc.rename_chat(chat_id, title.trim()))
+    pub fn rename_session(&self, thread_id: &str, title: &str) -> Result<()> {
+        self.thread_write(thread_id, |doc| doc.rename_thread(thread_id, title.trim()))
     }
 
-    pub fn mark_seen(&self, chat_id: &str) {
-        self.inner.mark_seen(chat_id);
+    pub fn mark_seen(&self, thread_id: &str) {
+        self.inner.mark_seen(thread_id);
     }
 
-    pub fn set_session_config(&self, chat_id: &str, config: &ChatConfig) -> Result<()> {
-        if let Some(chat) = self.inner.workspace.chat(chat_id)
-            && chat
+    pub fn set_session_config(&self, thread_id: &str, config: &ThreadConfig) -> Result<()> {
+        if let Some(thread) = self.inner.workspace.thread(thread_id)
+            && thread
                 .config
                 .as_ref()
                 .is_some_and(|current| current.harness != config.harness)
             && !self
                 .inner
-                .host_capabilities(&chat.device_id, None)
+                .host_capabilities(&thread.device_id, None)
                 .provider_switch
         {
             return Err(ClientError::Unsupported(
-                "This chat's computer needs a newer Pacific to switch provider.".into(),
+                "This thread's computer needs a newer Pacific to switch provider.".into(),
             ));
         }
-        self.chat_write(chat_id, |doc| doc.set_chat_config(chat_id, config))
+        self.thread_write(thread_id, |doc| doc.set_thread_config(thread_id, config))
     }
 
-    pub fn delete_session(&self, chat_id: &str) -> Result<()> {
+    pub fn delete_session(&self, thread_id: &str) -> Result<()> {
         let on_cloud = self
             .inner
             .workspace
-            .chat(chat_id)
-            .is_some_and(|chat| pacific_proto::is_cloud_device(&chat.device_id, ""));
+            .thread(thread_id)
+            .is_some_and(|thread| pacific_proto::is_cloud_device(&thread.device_id, ""));
         let children: Vec<String> = if on_cloud {
             let (state, _) = self.inner.workspace.state();
             state
-                .chats
+                .threads
                 .iter()
-                .filter(|chat| {
-                    chat.parent_chat_id.as_deref() == Some(chat_id)
-                        && pacific_proto::is_cloud_device(&chat.device_id, "")
+                .filter(|thread| {
+                    thread.parent_thread_id.as_deref() == Some(thread_id)
+                        && pacific_proto::is_cloud_device(&thread.device_id, "")
                 })
-                .map(|chat| chat.id.clone())
+                .map(|thread| thread.id.clone())
                 .collect()
         } else {
             Vec::new()
         };
-        self.chat_write(chat_id, |doc| doc.delete_chat(chat_id))?;
+        self.thread_write(thread_id, |doc| doc.delete_thread(thread_id))?;
         for child in &children {
-            if let Err(err) = self.chat_write(child, |doc| doc.delete_chat(child)) {
-                tracing::warn!(chat = %child, error = %err, "deleting a Cloud chat's child failed");
+            if let Err(err) = self.thread_write(child, |doc| doc.delete_thread(child)) {
+                tracing::warn!(thread = %child, error = %err, "deleting a Cloud thread's child failed");
             }
             self.forget_local_session(child);
         }
         if on_cloud {
-            self.delete_cloud_machines(std::iter::once(chat_id.to_owned()).chain(children).collect());
+            self.delete_cloud_machines(std::iter::once(thread_id.to_owned()).chain(children).collect());
         }
-        self.forget_local_session(chat_id);
+        self.forget_local_session(thread_id);
         Ok(())
     }
 
-    fn forget_local_session(&self, chat_id: &str) {
-        let core = lock(&self.inner.sessions).remove(chat_id);
+    fn forget_local_session(&self, thread_id: &str) {
+        let core = lock(&self.inner.sessions).remove(thread_id);
         if let Some(core) = &core {
             core.close_room();
         }
         drop(core);
         if let Some(live) = self.inner.live()
-            && let Err(err) = live.store.delete_snapshot(chat_id)
+            && let Err(err) = live.store.delete_snapshot(thread_id)
         {
-            tracing::debug!(error = %err, "local chat snapshot delete failed");
+            tracing::debug!(error = %err, "local thread snapshot delete failed");
         }
     }
 
-    pub async fn switch_session_ref(&self, chat_id: &str, reference: RepoRef) -> Result<()> {
-        let chat = self
+    pub async fn switch_session_ref(&self, thread_id: &str, reference: RepoRef) -> Result<()> {
+        let thread = self
             .inner
             .workspace
-            .chat(chat_id)
-            .ok_or_else(|| ClientError::NotFound(chat_id.to_owned()))?;
-        let cwd = chat
+            .thread(thread_id)
+            .ok_or_else(|| ClientError::NotFound(thread_id.to_owned()))?;
+        let cwd = thread
             .cwd
             .clone()
             .ok_or_else(|| ClientError::InvalidArgument("session has no working folder".into()))?;
         if let Some(worktree) = reference.worktree_path.clone() {
             if worktree != cwd {
                 self.inner.registry_write(|doc| {
-                    doc.set_chat_cwd(chat_id, &worktree)?;
-                    doc.set_chat_branch(chat_id, &reference.name)
+                    doc.set_thread_cwd(thread_id, &worktree)?;
+                    doc.set_thread_branch(thread_id, &reference.name)
                 })?;
             }
             return Ok(());
         }
-        self.switch_ref(&chat.device_id, &cwd, &reference.name)
+        self.switch_ref(&thread.device_id, &cwd, &reference.name)
             .await?;
         self.inner
-            .registry_write(|doc| doc.set_chat_branch(chat_id, &reference.name))?;
+            .registry_write(|doc| doc.set_thread_branch(thread_id, &reference.name))?;
         Ok(())
     }
 
@@ -1119,16 +1237,16 @@ impl Client {
             .registry_write(|doc| doc.change_sidebar_pin(&change))
     }
 
-    pub fn pin_session(&self, chat_id: &str) -> Result<()> {
+    pub fn pin_session(&self, thread_id: &str) -> Result<()> {
         let after = self
             .inner
             .workspace
             .state()
             .1
             .and_then(|p| p.pinned_session_ids.last().cloned())
-            .filter(|last| last != chat_id);
+            .filter(|last| last != thread_id);
         self.pin_change(SidebarPinChange::Pin {
-            session_id: chat_id.to_owned(),
+            session_id: thread_id.to_owned(),
             after,
             before: None,
         })
@@ -1136,31 +1254,31 @@ impl Client {
 
     pub fn pin_session_at(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         after: Option<String>,
         before: Option<String>,
     ) -> Result<()> {
         self.pin_change(SidebarPinChange::Pin {
-            session_id: chat_id.to_owned(),
+            session_id: thread_id.to_owned(),
             after,
             before,
         })
     }
 
-    pub fn unpin_session(&self, chat_id: &str) -> Result<()> {
+    pub fn unpin_session(&self, thread_id: &str) -> Result<()> {
         self.pin_change(SidebarPinChange::Unpin {
-            session_id: chat_id.to_owned(),
+            session_id: thread_id.to_owned(),
         })
     }
 
     pub fn move_pin(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         after: Option<String>,
         before: Option<String>,
     ) -> Result<()> {
         self.pin_change(SidebarPinChange::Move {
-            session_id: chat_id.to_owned(),
+            session_id: thread_id.to_owned(),
             after,
             before,
         })
@@ -1199,19 +1317,19 @@ impl Client {
         })
     }
 
-    pub fn assign_section(&self, chat_id: &str, section_id: Option<String>) -> Result<()> {
-        self.place_session(chat_id, section_id, None, None)
+    pub fn assign_section(&self, thread_id: &str, section_id: Option<String>) -> Result<()> {
+        self.place_session(thread_id, section_id, None, None)
     }
 
     pub fn place_session(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         section_id: Option<String>,
         after: Option<String>,
         before: Option<String>,
     ) -> Result<()> {
         self.section_change(SidebarSectionChange::Assign {
-            session_id: chat_id.to_owned(),
+            session_id: thread_id.to_owned(),
             section_id,
             after,
             before,
@@ -1301,49 +1419,49 @@ impl Client {
     }
 
     pub fn delete_project(&self, space_id: &str) -> Result<()> {
-        let mut cloud_chats = Vec::new();
+        let mut cloud_threads = Vec::new();
         let deleted = self.inner.registry_write(|doc| {
-            cloud_chats = doc
-                .read_chats()?
+            cloud_threads = doc
+                .read_threads()?
                 .into_iter()
-                .filter(|chat| {
-                    chat.space_id.as_deref() == Some(space_id)
-                        && pacific_proto::is_cloud_device(&chat.device_id, "")
+                .filter(|thread| {
+                    thread.space_id.as_deref() == Some(space_id)
+                        && pacific_proto::is_cloud_device(&thread.device_id, "")
                 })
-                .map(|chat| chat.id)
+                .map(|thread| thread.id)
                 .collect();
             doc.delete_space(space_id)
         })?;
-        self.delete_cloud_machines(cloud_chats);
+        self.delete_cloud_machines(cloud_threads);
         let mut sessions = lock(&self.inner.sessions);
-        for chat_id in deleted.chat_ids {
-            sessions.remove(&chat_id);
+        for thread_id in deleted.thread_ids {
+            sessions.remove(&thread_id);
         }
         Ok(())
     }
 
-    pub fn open_session(&self, chat_id: &str) -> Result<SessionHandle> {
-        if let Some(core) = self.inner.session_core(chat_id) {
+    pub fn open_session(&self, thread_id: &str) -> Result<SessionHandle> {
+        if let Some(core) = self.inner.session_core(thread_id) {
             return Ok(SessionHandle { core });
         }
-        if self.inner.workspace.chat(chat_id).is_none() {
-            return Err(ClientError::NotFound(chat_id.to_owned()));
+        if self.inner.workspace.thread(thread_id).is_none() {
+            return Err(ClientError::NotFound(thread_id.to_owned()));
         }
         let mut journaled = 0;
         let (doc, cursor, hydrated) = match self.inner.backend() {
-            Backend::Demo(demo) => (demo.session_doc(chat_id)?, 0, true),
+            Backend::Demo(demo) => (demo.session_doc(thread_id)?, 0, true),
             Backend::Live(live) => {
-                let local = crate::live::room::load_local(&live.store, chat_id);
+                let local = crate::live::room::load_local(&live.store, thread_id);
                 journaled = local.journaled;
                 (local.doc, local.cursor, local.had_content)
             }
         };
-        let core = SessionCore::new(chat_id, &self.inner, doc, cursor);
+        let core = SessionCore::new(thread_id, &self.inner, doc, cursor);
         core.set_journaled(journaled);
         let core = {
             let mut sessions = lock(&self.inner.sessions);
             sessions
-                .entry(chat_id.to_owned())
+                .entry(thread_id.to_owned())
                 .or_insert_with(|| core.clone())
                 .clone()
         };
@@ -1357,7 +1475,7 @@ impl Client {
             .inner
             .workspace
             .snapshot()
-            .session(chat_id)
+            .session(thread_id)
             .is_some_and(|row| pacific_proto::is_cloud_device(&row.device_id, ""));
         if on_cloud {
             self.inner.glance_cloud_sessions();
@@ -1366,11 +1484,11 @@ impl Client {
             && core.send_state().is_some()
             && live
                 .store
-                .sync_job_version(chat_id, crate::live::delivery::JOB)
+                .sync_job_version(thread_id, crate::live::delivery::JOB)
                 .ok()
                 == Some(None)
         {
-            self.inner.nudge_host(chat_id);
+            self.inner.nudge_host(thread_id);
         }
         if let Some(demo) = self.inner.demo() {
             demo.session_opened(&core);
@@ -1379,14 +1497,14 @@ impl Client {
         Ok(SessionHandle { core })
     }
 
-    pub fn session(&self, chat_id: &str) -> Option<SessionHandle> {
+    pub fn session(&self, thread_id: &str) -> Option<SessionHandle> {
         self.inner
-            .session_core(chat_id)
+            .session_core(thread_id)
             .map(|core| SessionHandle { core })
     }
 
-    pub fn close_session(&self, chat_id: &str) {
-        if let Some(handle) = self.session(chat_id) {
+    pub fn close_session(&self, thread_id: &str) {
+        if let Some(handle) = self.session(thread_id) {
             handle.set_view_attached(false);
         }
         self.inner.evict_sessions();
@@ -1558,7 +1676,7 @@ impl Client {
     pub async fn search_files(
         &self,
         device_id: &str,
-        chat_id: Option<String>,
+        thread_id: Option<String>,
         space_id: Option<String>,
         query: &str,
     ) -> Result<Vec<pacific_proto::FileSearchMatch>> {
@@ -1592,7 +1710,7 @@ impl Client {
                     .call(
                         device_id,
                         pacific_rpc::methods::SEARCH_FILES,
-                        serde_json::json!({ "query": query, "chatId": chat_id, "spaceId": space_id }),
+                        serde_json::json!({ "query": query, "chatId": thread_id, "spaceId": space_id }),
                     )
                     .await?;
                 serde_json::from_value(value).map_err(|e| ClientError::HostError(e.to_string()))
@@ -1742,10 +1860,10 @@ impl Client {
         self.inner.terminals_wake.notify_waiters();
     }
 
-    pub fn warm_direct(&self, chat_id: &str) {
+    pub fn warm_direct(&self, thread_id: &str) {
         if let (Some(direct), Ok(device)) = (
             self.inner.live().and_then(|live| live.direct()),
-            self.chat_host(chat_id),
+            self.thread_host(thread_id),
         ) {
             direct.warm(&device);
         }
@@ -1827,6 +1945,7 @@ impl Client {
             .pinned
             .iter()
             .chain(front.sections.iter().flat_map(|s| s.sessions.iter()))
+            .chain(front.spaces.iter())
             .chain(front.recent.iter())
             .filter(|row| row.room_gen >= 2);
         for row in candidates.take(PRELOAD_CAP) {
@@ -1839,7 +1958,7 @@ impl Client {
     pub fn open_session_ids(&self) -> Vec<String> {
         let mut cores = self.inner.cores();
         cores.sort_by_key(|c| std::cmp::Reverse(c.touched_ms()));
-        cores.iter().map(|c| c.chat_id.clone()).collect()
+        cores.iter().map(|c| c.thread_id.clone()).collect()
     }
 }
 
@@ -1896,27 +2015,65 @@ mod tests {
             Arc::new(crate::events::NullListener),
         )
         .unwrap();
-        let chat_id = client
+        let thread_id = client
             .inner
             .workspace
-            .mutate(|doc| doc.read_chats())
+            .mutate(|doc| doc.read_threads())
             .unwrap()
             .into_iter()
-            .find(|c| c.parent_chat_id.is_none())
-            .expect("seeded chat")
+            .find(|c| c.parent_thread_id.is_none())
+            .expect("seeded thread")
             .id;
         for i in 0..20 {
             client
-                .rename_session(&chat_id, &format!("title {i}"))
+                .rename_session(&thread_id, &format!("title {i}"))
                 .unwrap();
         }
         let (pending, title) = client.inner.workspace.mutate(|doc| {
             (
                 doc.pending_len(),
-                doc.chat(&chat_id).unwrap().unwrap().title,
+                doc.thread(&thread_id).unwrap().unwrap().title,
             )
         });
         assert_eq!(pending, 0);
         assert_eq!(title.as_deref(), Some("title 19"));
+    }
+
+    #[test]
+    fn create_space_writes_an_opening_coordinator_in_spaces_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = ClientConfig::new("https://edge.invalid", dir.path());
+        config.device_id = "ios-test".into();
+        let client = Client::new(
+            config,
+            Credentials::Demo(Default::default()),
+            Arc::new(crate::events::NullListener),
+        )
+        .unwrap();
+        let project = client
+            .workspace()
+            .projects
+            .iter()
+            .find(|p| !p.is_cloud)
+            .expect("local project")
+            .id
+            .clone();
+        let id = client
+            .create_space(NewSpace {
+                target: SessionTarget::Project { space_id: project },
+                title: "Mobile Polish".into(),
+                goal: Some("Keep iOS and Android calm".into()),
+                config: None,
+            })
+            .unwrap();
+        let ws = client.workspace();
+        let space = ws.front.spaces.iter().find(|r| r.id == id).expect("in spaces");
+        assert!(space.is_space);
+        assert_eq!(space.title, "Mobile Polish");
+        assert_eq!(space.goal.as_deref(), Some("Keep iOS and Android calm"));
+        assert!(!ws.front.recent.iter().any(|r| r.id == id), "never mixed into threads");
+        let stored = client.inner.workspace.thread(&id).unwrap();
+        assert!(stored.opening, "host engine sees opening=true and greets first");
+        assert!(stored.is_coordinator());
     }
 }

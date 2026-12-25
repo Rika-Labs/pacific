@@ -4,6 +4,8 @@ use serde_json::json;
 use super::SetPlugins;
 use zgx_script::{ScriptHost, testing::TestApp};
 
+use crate::sides::Sides;
+
 use super::{Item, serve_own, serve_surface, json_value, records, value_json};
 
 fn example(id: &str) -> Item {
@@ -185,14 +187,7 @@ fn gh_answer(world: &serde_json::Value, asked: &serde_json::Value) -> Option<ser
                 };
                 return out(json!({ "data": { "viewer": { "login": viewer }, "search": { "nodes": found } } }));
             }
-            let page = if vars["after"].as_str() == Some("c2") {
-                &world["list"]["more"]
-            } else if q.contains("review-requested:@me") {
-                &world["list"]["reviewing"]
-            } else {
-                &world["list"]["authored"]
-            };
-            return out(json!({ "data": { "search": page } }));
+            return out(json!({ "data": { "search": { "nodes": [] } } }));
         }
         if query.contains("addPullRequestReviewThreadReply") {
             return out(json!({ "data": { "addPullRequestReviewThreadReply": { "comment": { "id": "C_reply", "author": { "login": viewer } } } } }));
@@ -818,13 +813,13 @@ fn github_leaves_what_the_engine_watches_to_the_engine() {
     assert_eq!(app.error(), None);
 }
 
-fn sessions_in(app: &mut TestApp, items: &[Item], chats: &[(&str, &str, &str)]) {
+fn sessions_in(app: &mut TestApp, items: &[Item], threads: &[(&str, &str, &str)]) {
     let shared = app.host.shared("sessions", zgx_script::Value::Nil);
     let mut sessions = value_json(&shared.signal().with_untracked(zgx_script::Value::clone));
-    for chat in sessions["chats"].as_array_mut().into_iter().flatten() {
-        if let Some((_, cwd, branch)) = chats.iter().find(|(id, _, _)| chat["id"] == *id) {
-            chat["cwd"] = json!(cwd);
-            chat["branch"] = json!(branch);
+    for thread in sessions["threads"].as_array_mut().into_iter().flatten() {
+        if let Some((_, cwd, branch)) = threads.iter().find(|(id, _, _)| thread["id"] == *id) {
+            thread["cwd"] = json!(cwd);
+            thread["branch"] = json!(branch);
         }
     }
     shared.set(json_value(&sessions));
@@ -941,7 +936,7 @@ fn viewer_with(github: serde_json::Value) -> (TestApp, Heard) {
 }
 
 #[test]
-fn github_s_viewer_and_board_can_have_their_words_selected() {
+fn github_s_viewer_can_have_its_words_selected() {
     let detail = json!({
         "title": "Plugins: class targets", "body": "Selectors by class.",
         "url": "https://github.com/zeronsh/zgx/pull/1264", "number": 1264, "author": { "login": "ada" },
@@ -952,15 +947,6 @@ fn github_s_viewer_and_board_can_have_their_words_selected() {
     let page = app.target(".github-pr").expect("the viewer");
     assert!(app.ui.select_all_text(page), "the viewer's text selects");
     assert!(app.ui.selected_text().contains("Selectors by class."), "{:?}", app.ui.selected_text());
-
-    let (mut app, _) = board();
-    app.click("role:button \"Project\"");
-    app.frames(10);
-    app.click("\"Atlas\"");
-    app.frames(10);
-    let page = app.target(".github-board").expect("the board");
-    assert!(app.ui.select_all_text(page), "the board's text selects");
-    assert!(app.ui.selected_text().contains("zeronsh/zgx"), "{:?}", app.ui.selected_text());
 }
 
 #[test]
@@ -1264,7 +1250,7 @@ fn a_picture_in_a_pull_request_tab_opens_in_the_lightbox_over_the_window() {
     let request = json!([{ "seq": 1, "kind": "panel_tab", "title": "GitHub", "value": { "plugin": "github", "session": "a1", "kind": "github-pr", "title": "T", "icon": "pull-request", "data": { "url": "https://github.com/zeronsh/zgx/pull/1264", "number": 1264 } } }]);
     app.host.shared("plugins.request", zgx_script::Value::Nil).set(json_value(&request));
     app.frames(10);
-    assert!(app.wait_until(|app| app.target("#panel >> .github-pr").is_ok()), "{}", app.tree());
+    assert!(app.wait_until(|app| app.target(".panel-pane >> .github-pr").is_ok()), "{}", app.tree());
     assert!(app.wait_until(|app| app.target("role:button \"View shot\"").is_ok()), "{}", app.tree());
     app.click("role:button \"View shot\"");
     assert!(app.wait_until(|app| app.target("\"Image viewer\"").is_ok()), "{}", app.tree());
@@ -1486,195 +1472,97 @@ fn github_s_viewer_edits_and_deletes_your_own_comments() {
     assert!(app.tree().contains("\"Keep?\""), "{}", app.tree());
 }
 
-fn board() -> (TestApp, Heard) {
-    let entry = crate::ui_dir().join("github_board_fixture.luau");
-    let item = builtin("github");
-    let calls: Heard = Heard::default();
-    let asked = calls.clone();
-    let row = |n: u64, title: &str, mine: bool| json!({
-        "number": n, "title": title, "url": format!("https://github.com/zeronsh/zgx/pull/{n}"), "repository": { "nameWithOwner": "zeronsh/zgx" },
-        "author": { "login": if mine { "ada" } else { "lin" } }, "isDraft": n == 2, "reviewDecision": if n == 1 { json!("APPROVED") } else { serde_json::Value::Null },
-        "mergeable": "MERGEABLE", "additions": 3, "deletions": 1,
-        "commits": { "nodes": [{ "commit": { "statusCheckRollup": { "state": "SUCCESS" } } }] },
-    });
-    let page = |rows: Vec<serde_json::Value>, next: Option<&str>, total: u64| json!({
-        "issueCount": total, "pageInfo": { "hasNextPage": next.is_some(), "endCursor": next }, "nodes": rows,
-    });
-    let github = world(json!({
-        "viewer": "ada", "repository": "zeronsh/zgx",
-        "pr": { "title": "First fix", "body": "", "url": "https://github.com/zeronsh/zgx/pull/1", "number": 1, "state": "OPEN" },
-        "list": {
-            "authored": page(vec![row(1, "First fix", true), row(2, "Second draft", true)], Some("c2"), 3),
-            "more": page(vec![row(3, "Third", true)], None, 3),
-            "reviewing": page(vec![row(9, "Review me", false)], None, 1),
-        },
-    }));
-    let app = TestApp::new(move |runtime| {
-        let host = super::lend_design_system(ScriptHost::new(runtime, &entry), &entry);
-        offline(&host);
-        serve_surface(&host);
-        serve_own(&host, "github");
-        super::locales::publish(&host, "github", &super::builtin_dir().join("github"));
-        host.shared("plugin.github.records", zgx_script::Value::Nil).set(json_value(&json!({ "profile": {}, "projects": {
-            "p1": { "name": "Atlas", "path": "/work/atlas", "repository": "commit:atlas", "created": 200, "here": true },
-            "p2": { "name": "Borealis", "path": "/work/borealis" },
-            "p3": { "name": "atlas-box", "path": "/srv/atlas", "repository": "commit:atlas", "created": 300, "here": false },
-            "p4": { "name": "Cedar", "path": "/srv/cedar", "repository": "commit:cedar", "created": 100, "here": false },
-            "p5": { "name": "cedar-clone", "path": "/work/cedar", "repository": "commit:cedar", "created": 200, "here": true },
-        } })));
-        for name in ["result", "ack", "menus", "toast", "add_page", "github_watch", "open_url", "cost"] {
-            host.action(format!("plugin.github.{name}"), |_| {});
-        }
-        {
-            let calls = calls.clone();
-            host.action("plugin.github.open_tab", move |v: zgx_script::Value| calls.borrow_mut().push(("open_tab".into(), v.to_json())));
-        }
-        {
-            let calls = calls.clone();
-            host.action("plugin.github.problem", move |v: zgx_script::Value| calls.borrow_mut().push(("problem".into(), v.to_json())));
-        }
-        {
-            let (calls, store) = (calls.clone(), host.shared("plugin.github.store", json_value(&json!({}))));
-            host.action("plugin.github.store_set", move |v: zgx_script::Value| {
-                let json: serde_json::Value = serde_json::from_str(&v.to_json()).unwrap();
-                calls.borrow_mut().push(("store_set".into(), v.to_json()));
-                let mut now: serde_json::Value = serde_json::from_str(&store.signal().with_untracked(zgx_script::Value::clone).to_json()).unwrap_or_default();
-                now[json["key"].as_str().unwrap()] = json["value"].clone();
-                store.set(json_value(&now));
-            });
-        }
-        fake_github(&host, "github", github.clone(), calls.clone());
-        host.set_plugins(item.plugin().into_iter().collect());
-        host
-    });
-    app.ui.scene.borrow_mut().resize(1100., 900.);
-    app.frames(10);
-    (app, asked)
+fn paged() -> Item {
+    let dir = std::env::temp_dir().join(format!("zgx-paged-{}-{:?}", std::process::id(), std::thread::current().id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("locales")).unwrap();
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("plugins-builtin/github/pacific.luau"), dir.join("pacific.luau")).unwrap();
+    for (name, contents) in [
+        ("pacific-plugin.json", r#"{ "id": "paged", "name": "Paged", "version": "1.0.0", "description": "A page.", "entry": "init.luau", "permissions": ["ui.add", "pages.add"] }"#),
+        ("locales/en.json", r#"{ "page": "Reports" }"#),
+        ("locales/zh-Hans.json", r#"{ "page": "报告" }"#),
+        (
+            "init.luau",
+            r#"local pacific = require("./pacific")("paged")
+pacific.page {
+	id = "reports",
+	title = pacific.t("page"),
+	icon = "pull-request",
+	build = function(page: any): Node
+		return ui.column { class = "paged-reports", w_full = true, h_full = true, ui.text { "Every report" } }
+	end,
+}
+"#,
+        ),
+    ] {
+        std::fs::write(dir.join(name), contents).unwrap();
+    }
+    from(dir, "paged")
 }
 
 #[test]
-fn github_s_board_lists_a_repository_once_however_many_clones_it_has() {
-    let (mut app, asked) = board();
-    app.click("role:button \"Project\"");
-    app.frames(10);
-    let tree = app.tree();
-    for shown in ["Atlas", "Borealis", "Cedar"] {
-        assert!(tree.contains(&format!("\"{shown}\"")), "{shown}: {tree}");
-    }
-    for clone in ["atlas-box", "cedar-clone"] {
-        assert!(!tree.contains(clone), "{clone} is one of a repository's clones: {tree}");
-    }
-    app.click("\"Cedar\"");
-    app.frames(10);
-    assert!(runs(&asked).iter().any(|r| ran(r, &["repo", "view"]) && r["cwd"] == "/work/cedar"), "{:?}", runs(&asked));
-    assert!(asked.borrow().iter().any(|(k, v)| k == "store_set" && v.contains("\"p5\"")), "{:?}", asked.borrow());
-}
-
-#[test]
-fn github_s_board_lists_a_project_s_pull_requests_by_filter_and_opens_one() {
-    let (mut app, asked) = board();
-    assert_eq!(app.error(), None);
-    assert!(!asked.borrow().iter().any(|(k, _)| k == "problem"), "{:?}", asked.borrow());
-    let tree = app.tree();
-    assert!(!tree.contains("\"placeholder\""), "the plugin fills its page: {tree}");
-    assert!(tree.contains("\"Choose a project to see its pull requests.\""), "{tree}");
-    app.click("role:button \"Project\"");
-    app.frames(10);
-    app.click("\"Atlas\"");
-    app.frames(10);
-    assert!(runs(&asked).iter().any(|r| ran(r, &["repo", "view"]) && r["cwd"] == "/work/atlas"), "{:?}", runs(&asked));
-    assert!(runs(&asked).iter().any(|r| ran(r, &["search(", "repo:zeronsh/zgx", "author:@me"])), "{:?}", runs(&asked));
-    let tree = app.tree();
-    for text in ["zeronsh/zgx", "Pull request 1, open", "Pull request 2, draft", "First fix", "Second draft", "ada · Approved · CI passed", "ada · Draft · CI passed", "2 of 3"] {
-        assert!(tree.contains(&format!("\"{text}\"")), "{text}: {tree}");
-    }
-    assert!(asked.borrow().iter().any(|(k, v)| k == "store_set" && v.contains("\"p1\"")), "{:?}", asked.borrow());
-    app.click("role:button \"Load more\"");
-    app.frames(10);
-    let tree = app.tree();
-    assert!(tree.contains("\"Third\"") && tree.contains("\"3 of 3\"") && !tree.contains("\"Load more\""), "{tree}");
-    app.type_text("role:textbox \"Search pull requests\"", "draft");
-    app.frames(10);
-    let tree = app.tree();
-    assert!(tree.contains("\"Second draft\"") && !tree.contains("\"First fix\""), "{tree}");
-    app.fill("role:textbox \"Search pull requests\"", "");
-    app.frames(5);
-    app.click("#github-board-filters >> role:tab \"Reviewing\"");
-    app.frames(10);
-    assert!(app.tree().contains("\"Review me\""), "{}", app.tree());
-    assert!(runs(&asked).iter().any(|r| ran(r, &["search(", "review-requested:@me"])), "{:?}", runs(&asked));
-    app.click("#github-board-filters >> role:tab \"Authored\"");
-    app.frames(10);
-    app.click("role:button \"#1 First fix\"");
-    app.frames(10);
-    assert_eq!(app.error(), None);
-    assert!(!asked.borrow().iter().any(|(k, _)| k == "problem"), "{:?}", asked.borrow().iter().filter(|(k, _)| k == "problem").collect::<Vec<_>>());
-    let (_, tab) = asked.borrow().iter().find(|(k, _)| k == "open_tab").cloned().unwrap_or_else(|| panic!("{:?}", asked.borrow()));
-    let tab: serde_json::Value = serde_json::from_str(&tab).unwrap();
-    assert_eq!(
-        (tab["page"]["plugin"].as_str(), tab["page"]["id"].as_str(), tab["kind"].as_str(), tab["title"].as_str(), tab["data"]["url"].as_str()),
-        (Some("github"), Some("pulls"), Some("github-pr"), Some("First fix"), Some("https://github.com/zeronsh/zgx/pull/1"))
-    );
-    assert!(super::surfaces::tab(&tab).is_ok(), "the host takes it: {tab}");
-}
-
-#[test]
-fn github_s_page_is_titled_in_the_language_shown() {
-    let items = vec![builtin("github")];
+fn a_plugin_s_page_is_titled_in_the_language_shown() {
+    let items = vec![paged()];
     let (mut app, heard) = shell_hearing(items.clone());
     publish_records(&app, &items);
     app.frames(10);
     let titles = |heard: &Heard| -> Vec<String> {
-        heard.borrow().iter().filter(|(k, _)| k == "plugin.github.add_page").filter_map(|(_, v)| serde_json::from_str::<serde_json::Value>(v).ok()).filter_map(|v| v["title"].as_str().map(str::to_string)).collect()
+        heard.borrow().iter().filter(|(k, _)| k == "plugin.paged.add_page").filter_map(|(_, v)| serde_json::from_str::<serde_json::Value>(v).ok()).filter_map(|v| v["title"].as_str().map(str::to_string)).collect()
     };
-    assert_eq!(titles(&heard).last().map(String::as_str), Some("Pull requests"), "{:?}", titles(&heard));
+    assert_eq!(titles(&heard).last().map(String::as_str), Some("Reports"), "{:?}", titles(&heard));
     app.host.set_state("settings_language", json_value(&json!("zh-Hans"))).unwrap();
     app.frames(10);
-    assert_eq!(titles(&heard).last().map(String::as_str), Some("拉取请求"), "{:?}", titles(&heard));
+    assert_eq!(titles(&heard).last().map(String::as_str), Some("报告"), "{:?}", titles(&heard));
     app.host.set_state("settings_language", json_value(&json!("en"))).unwrap();
     app.frames(10);
-    assert_eq!(titles(&heard).last().map(String::as_str), Some("Pull requests"), "{:?}", titles(&heard));
+    assert_eq!(titles(&heard).last().map(String::as_str), Some("Reports"), "{:?}", titles(&heard));
     assert_eq!(app.error(), None);
 }
 
 #[test]
 fn a_plugin_s_page_survives_a_reload_and_takes_its_place_in_the_history() {
-    let items = vec![builtin("github")];
+    let items = vec![paged()];
     let (mut app, _) = shell_hearing(items.clone());
     assert_eq!(app.error(), None);
     publish_records(&app, &items);
-    let pages = || json_value(&serde_json::json!([{ "plugin": "github", "plugin_name": "GitHub", "id": "pulls", "title": "Pull requests", "icon": "pull-request" }]));
+    let pages = || json_value(&serde_json::json!([{ "plugin": "paged", "plugin_name": "Paged", "id": "reports", "title": "Reports", "icon": "pull-request" }]));
     app.host.shared("plugins.pages", zgx_script::Value::Nil).set(pages());
     app.frames(10);
     app.click("#shell-sidebar >> role:button \"Fix the build\"");
     app.frames(20);
     app.click(".plugin-page-row");
     app.frames(20);
-    let on_board = |app: &mut TestApp| app.target(".github-board").is_ok();
-    assert!(on_board(&mut app), "the board in its page: {}", app.tree());
+    let on_page = |app: &mut TestApp| app.target(".paged-reports").is_ok();
+    assert!(on_page(&mut app), "{}", app.tree());
     assert!(app.find("#chat-composer >> role:textbox").is_none(), "{}", app.tree());
-    assert!(app.target("#plugin-page-area >> .github-board").is_ok(), "{}", app.tree());
-    assert!(app.bounds("#panel").width < 1., "closed: {}", app.tree());
-    assert!(app.host.run_command("shell.toggle_files"));
-    assert!(app.wait_until(|app| app.bounds("#panel").width > 200.), "{}", app.tree());
-    assert!(on_board(&mut app));
-    app.host.run_command("shell.toggle_files");
-    app.frames(30);
+    assert!(app.target("#plugin-page-area >> .paged-reports").is_ok(), "{}", app.tree());
+    assert!(app.side().width < 1., "no tab beside it: {}", app.tree());
+    app.click("role:button \"New Tab\"");
+    app.frames(20);
+    app.click("#panel-open-browser");
+    app.frames(20);
+    assert!(app.side().width > 600., "a tab over the whole view: {}", app.tree());
+    app.click("#titlebar-split");
+    app.frames(40);
+    let beside = app.side().width;
+    assert!(beside > 200. && beside < 600., "split beside it: {}", app.tree());
+    assert!(on_page(&mut app));
+    app.click("#page-tab");
     app.host.reload().unwrap();
     app.frames(20);
     app.host.shared("plugins.pages", zgx_script::Value::Nil).set(pages());
     app.frames(10);
-    assert!(on_board(&mut app), "kept across a reload: {}", app.tree());
+    assert!(on_page(&mut app), "kept across a reload: {}", app.tree());
     app.click("#shell-sidebar >> role:button \"Fix the build\"");
     app.frames(20);
-    assert!(!on_board(&mut app));
+    assert!(!on_page(&mut app));
     assert!(app.wait_until(|app| app.find("#chat-composer >> role:textbox").is_some()), "{}", app.tree());
     app.host.run_command("router.back");
     app.frames(20);
-    assert!(on_board(&mut app), "back to the board: {}", app.tree());
+    assert!(on_page(&mut app), "back to the page: {}", app.tree());
     app.host.run_command("router.forward");
     app.frames(20);
-    assert!(!on_board(&mut app), "forward to the session");
+    assert!(!on_page(&mut app), "forward to the session");
 }
 
 #[test]
@@ -1794,7 +1682,7 @@ fn wallpaper_gpu_memory() {
 }
 
 #[test]
-fn parallax_scenes_draws_a_new_chat_s_background_as_its_settings_say() {
+fn parallax_scenes_draws_a_new_thread_s_background_as_its_settings_say() {
     let items = vec![builtin("parallax-scenes")];
     let mut app = shell(items.clone());
     assert_eq!(app.error(), None, "the shell with Parallax scenes failed");
@@ -1954,7 +1842,7 @@ fn perf_panel_toggle() {
         let request = json!([{ "seq": 1, "kind": "panel_tab", "title": "GitHub", "value": { "plugin": "github", "session": "a1", "kind": "github-pr", "title": "T", "icon": "pull-request", "data": { "url": "https://github.com/zeronsh/zgx/pull/1264", "number": 1264 } } }]);
         app.host.shared("plugins.request", zgx_script::Value::Nil).set(json_value(&request));
         app.frames(10);
-        assert!(app.wait_until(|app| app.target("#panel >> #github-pr-merge").is_ok()), "{}", app.tree());
+        assert!(app.wait_until(|app| app.target(".panel-pane >> #github-pr-merge").is_ok()), "{}", app.tree());
         let (w, h) = (1200., 800.);
         app.ui.scene.borrow_mut().resize(w, h);
         let mut gpu = zgx_gpu::GpuRenderer::new((w * 2.) as u32, (h * 2.) as u32).unwrap();
@@ -1970,8 +1858,8 @@ fn perf_panel_toggle() {
         gpu.render(&app.ui.scene.borrow(), &all).unwrap();
         let mut lines = Vec::new();
         let root_before = app.target(".github-pr").ok();
-        let holder_before = app.target("#panel >> .plugin-tab").ok();
-        let panel_before = app.target("#panel").ok();
+        let holder_before = app.target(".panel-pane >> .plugin-tab").ok();
+        let panel_before = app.target(".panel-pane").ok();
         for pass in ["close", "open"] {
             assert!(app.host.run_command("shell.toggle_files"));
             let mut total = std::time::Duration::ZERO;
@@ -2008,8 +1896,8 @@ fn perf_panel_toggle() {
             lines.push(format!("  then 60 frames: total {after:?} worst {worst_after:?} layout_nodes {layouts_after}"));
         }
         let root_after = app.target(".github-pr").ok();
-        let holder_after = app.target("#panel >> .plugin-tab").ok();
-        let panel_after = app.target("#panel").ok();
+        let holder_after = app.target(".panel-pane >> .plugin-tab").ok();
+        let panel_after = app.target(".panel-pane").ok();
         eprintln!(
             "PERF {name} ({} nodes): {} | rebuilt across the toggle: viewer {}, its placeholder {}, the panel {}",
             app.tree().lines().count(),
@@ -2051,7 +1939,7 @@ fn perf_scroll_pane() {
     let t_open = std::time::Instant::now();
     let mut shown = false;
     for _ in 0..12 {
-        if app.wait_until(|app| app.target("#panel >> #github-pr-merge").is_ok()) {
+        if app.wait_until(|app| app.target(".panel-pane >> #github-pr-merge").is_ok()) {
             shown = true;
             break;
         }
@@ -2084,7 +1972,7 @@ fn perf_scroll_pane() {
     let (mut layouts, mut paints, mut composites, mut damage_px) = (0, 0, 0, 0.);
     for _ in 0..40 {
         let t = std::time::Instant::now();
-        app.scroll("#panel >> .github-pr", 60.);
+        app.scroll(".panel-pane >> .github-pr", 60.);
         app.frame();
         let report = app.ui.scene.borrow_mut().flush();
         gpu.render(&app.ui.scene.borrow(), &report.damage).unwrap();
@@ -2267,7 +2155,7 @@ fn perf_resize_pane() {
             let request = json!([{ "seq": 1, "kind": "panel_tab", "title": "GitHub", "value": { "plugin": "github", "session": "a1", "kind": "github-pr", "title": "T", "icon": "pull-request", "data": { "url": "https://github.com/zeronsh/zgx/pull/1264", "number": 1264 } } }]);
             app.host.shared("plugins.request", zgx_script::Value::Nil).set(json_value(&request));
             for _ in 0..12 {
-                if app.wait_until(|app| app.target("#panel >> #github-pr-merge").is_ok()) {
+                if app.wait_until(|app| app.target(".panel-pane >> #github-pr-merge").is_ok()) {
                     break;
                 }
             }
@@ -2646,10 +2534,10 @@ fn git_commits_and_pushes_and_a_refused_push_pulls_first() {
 #[test]
 fn git_says_why_a_device_can_t_answer_and_tries_again() {
     for (fail, title) in [
-        ("offline: box can't be reached right now", "Can't reach this chat's device"),
-        ("not_approved: Git is waiting to be allowed on box", "Git isn't allowed on this chat's device yet"),
-        ("not_installed: git isn't installed on box", "Git isn't on this chat's device"),
-        ("version_mismatch: box has Git 0.9.0", "Another version of Git is on this chat's device"),
+        ("offline: box can't be reached right now", "Can't reach this thread's device"),
+        ("not_approved: Git is waiting to be allowed on box", "Git isn't allowed on this thread's device yet"),
+        ("not_installed: git isn't installed on box", "Git isn't on this thread's device"),
+        ("version_mismatch: box has Git 0.9.0", "Another version of Git is on this thread's device"),
         ("failed: not_a_repo: fatal: not a git repository", "Not a git repository"),
     ] {
         let mut w = git_world();
@@ -2684,7 +2572,7 @@ fn git_s_scopes_branch_and_last_turn() {
     app.click("role:listbox \"What changed\" >> \"Last turn\"");
     assert!(app.wait_until(|app| app.tree().contains("Nothing changed this turn")), "{:?} {}", service_calls(&heard), app.tree());
     let turn = asked_service(&heard, "changes").into_iter().find(|c| c["args"]["scope"] == "turn").unwrap();
-    assert_eq!(turn["args"]["chat"], "s1", "the turn is this chat's: {turn}");
+    assert_eq!(turn["args"]["thread"], "s1", "the turn is this thread's: {turn}");
 }
 
 #[test]
@@ -2810,13 +2698,17 @@ fn git_s_tab_opens_to_the_scope_it_was_asked_for() {
 
 #[test]
 fn git_puts_the_branch_s_totals_in_the_panel_home_and_opens_its_changes() {
-    let records = json!({ "sessions": { "chat-1": {
+    let records = json!({ "sessions": { "thread-1": {
         "title": "Parent", "status": "idle", "device": "d", "cwd": "/proj", "branch": "pacific/panel-home", "project": "p1",
     } }, "files_read": true });
     let mut service = git_world();
     service["branch_totals"] = json!({ "base": "main", "adds": 2034, "dels": 51 });
     let (mut app, heard, _) = git_in("panel_home_fixture.luau", records, service, None);
     assert_eq!(app.error(), None);
+    app.click("role:button \"New Tab\"");
+    app.frames(20);
+    app.click("#panel-open-overview");
+    app.frames(20);
     assert!(app.wait_until(|app| app.find("#git-branch-totals").is_some()), "{}", app.tree());
     let tree = app.tree();
     assert!(tree.contains("+2034") && tree.contains("−51"), "{tree}");
@@ -2827,7 +2719,7 @@ fn git_puts_the_branch_s_totals_in_the_panel_home_and_opens_its_changes() {
     app.frames(5);
     let (_, tab) = heard.borrow().iter().find(|(k, _)| k == "plugin.git.open_tab").cloned().expect("a tab asked for");
     let tab: serde_json::Value = serde_json::from_str(&tab).unwrap();
-    assert_eq!((tab["kind"].as_str(), tab["session"].as_str()), (Some("git-changes"), Some("chat-1")), "{tab}");
+    assert_eq!((tab["kind"].as_str(), tab["session"].as_str()), (Some("git-changes"), Some("thread-1")), "{tab}");
     assert!(app.wait_until(|_| asked_service(&heard, "changes").iter().any(|c| c["args"]["scope"] == "branch")), "{:?}", service_calls(&heard));
 }
 
@@ -2836,7 +2728,7 @@ fn composed_comments(heard: &Heard) -> Vec<serde_json::Value> {
 }
 
 #[test]
-fn git_s_diff_comments_go_to_the_chat_s_draft_and_mark_their_lines() {
+fn git_s_diff_comments_go_to_the_thread_s_draft_and_mark_their_lines() {
     let (mut app, heard, _) = git_tab(git_world(), None);
     assert!(app.wait_until(|app| app.find("\"+fn lines() {}\"").is_some()), "{}", app.tree());
     assert_eq!(app.error(), None);
@@ -2848,7 +2740,7 @@ fn git_s_diff_comments_go_to_the_chat_s_draft_and_mark_their_lines() {
     let (line, writer) = (app.bounds("\"+fn lines() {}\""), app.bounds(".git-comment-writer"));
     assert!(writer.y >= line.y + line.height - 0.5, "under its line: {line:?} {writer:?}");
     app.type_text(".git-comment-writer >> role:textbox \"Comment\"", "Name it for what it draws.");
-    app.click(".git-comment-writer >> role:button \"Add to chat\"");
+    app.click(".git-comment-writer >> role:button \"Add to thread\"");
     app.frames(5);
     let asked = composed_comments(&heard);
     assert_eq!(asked.len(), 1, "{asked:?}");
@@ -2867,7 +2759,7 @@ fn git_s_diff_comments_go_to_the_chat_s_draft_and_mark_their_lines() {
     let (last, writer) = (app.bounds("\"+fn rows(n: usize) {}\""), app.bounds(".git-comment-writer"));
     assert!(writer.y >= last.y + last.height - 0.5, "under the range's last line: {last:?} {writer:?}");
     app.type_text(".git-comment-writer >> role:textbox \"Comment\"", "Keep the old name.");
-    app.click(".git-comment-writer >> role:button \"Add to chat\"");
+    app.click(".git-comment-writer >> role:button \"Add to thread\"");
     app.frames(5);
     let asked = composed_comments(&heard);
     assert_eq!(asked.len(), 2, "{asked:?}");
@@ -2903,7 +2795,7 @@ fn git_s_diff_comments_go_to_the_chat_s_draft_and_mark_their_lines() {
 
 #[test]
 fn github_puts_the_branch_s_pull_request_under_it_in_the_panel_home() {
-    let records = json!({ "sessions": { "chat-1": {
+    let records = json!({ "sessions": { "thread-1": {
         "title": "Parent", "status": "idle", "device": "d", "cwd": "/proj", "branch": "pacific/panel-home", "project": "p1",
     } }, "files_read": true });
     let pr = json!({
@@ -2915,6 +2807,10 @@ fn github_puts_the_branch_s_pull_request_under_it_in_the_panel_home() {
     let github = json!({ "viewer": "ada", "repository": "rika-labs/pacific", "branches": { "pacific/panel-home": pr } });
     let (mut app, heard, _) = git_in("panel_home_fixture.luau", records.clone(), git_world(), Some(github));
     assert_eq!(app.error(), None);
+    app.click("role:button \"New Tab\"");
+    app.frames(20);
+    app.click("#panel-open-overview");
+    app.frames(20);
     assert!(app.wait_until(|app| app.find("#github-panel-pr").is_some()), "{}", app.tree());
     assert!(app.find("#panel-home-details >> #github-panel-pr").is_some(), "{}", app.tree());
     let (branch, row) = (app.bounds("#panel-home-branch"), app.bounds("#github-panel-pr"));
@@ -2932,6 +2828,9 @@ fn github_puts_the_branch_s_pull_request_under_it_in_the_panel_home() {
 
     let github = json!({ "viewer": "ada", "repository": "rika-labs/pacific", "branches": {} });
     let (mut app, heard, _) = git_in("panel_home_fixture.luau", records, git_world(), Some(github));
+    app.click("role:button \"New Tab\"");
+    app.frames(20);
+    app.click("#panel-open-overview");
     assert!(app.wait_until(|_| runs(&heard).iter().any(|r| ran(r, &["graphql", "pullRequests"]))), "{:?}", runs(&heard));
     app.frames(20);
     assert!(app.find("#github-panel-pr").is_none(), "{}", app.tree());
@@ -3139,7 +3038,7 @@ fn git_s_base_stands_beside_the_scope_and_failures_say_what_git_said() {
     let (f_against, f_base) = (against.y + against.height, base_word.y + base_word.height);
     assert!((f_base - f_against).abs() < 0.5, "one line: {against:?} {base_word:?}");
     assert!(app.wait_until(|app| app.tree().contains("Bad object HEAD")), "{}", app.tree());
-    assert!(app.tree().contains("Git stopped in this chat's folder"), "{}", app.tree());
+    assert!(app.tree().contains("Git stopped in this thread's folder"), "{}", app.tree());
     assert!(!app.tree().contains("git couldn't do it"), "{}", app.tree());
     world.borrow_mut()["fail"]["changes"] = json!("failed: no_ref: release/9");
     app.click("#git-scope >> role:button \"What changed\"");
@@ -3375,7 +3274,6 @@ fn every_list_row_hovers_by_the_design_system_s_one_recipe() {
     for (file, uses) in [
         ("ui/ds/git.luau", "require(\"@self/list_row\")"),
         ("plugins-builtin/git/history.luau", "require(\"@ds/list_row\")"),
-        ("plugins-builtin/github/board.luau", "require(\"@ds/list_row\")"),
     ] {
         let src = read(file);
         assert!(src.contains(uses), "{file} doesn't use the list row");
@@ -3504,7 +3402,7 @@ fn account_rotate_says_what_its_service_did() {
     tell(&mut app, "account-rotate", "stuck", json!({ "window": "Week", "remaining": 4 }));
     let toasts = said(&heard, "plugin.account-rotate.toast");
     assert_eq!(toasts.len(), 3, "{toasts:?}");
-    assert!(toasts[0].contains("when its chats finish"), "{toasts:?}");
+    assert!(toasts[0].contains("when its threads finish"), "{toasts:?}");
     assert!(toasts[1].contains("switched to b@example.com"), "{toasts:?}");
     assert!(toasts[2].contains("no other saved account"), "{toasts:?}");
     assert_eq!(app.error(), None);
@@ -3563,8 +3461,8 @@ end)
 fn account_pin_says_what_its_service_did() {
     let (mut app, heard) = shell_with_agents(vec![example("account-pin")], json!({}));
     assert_eq!(app.error(), None, "the shell with the example failed");
-    tell(&mut app, "account-pin", "pinned", json!({ "chat": "s-unknown", "to": "b@example.com" }));
-    tell(&mut app, "account-pin", "lost", json!({ "account": "acct-b", "chat": "s-unknown" }));
+    tell(&mut app, "account-pin", "pinned", json!({ "thread": "s-unknown", "to": "b@example.com" }));
+    tell(&mut app, "account-pin", "lost", json!({ "account": "acct-b", "thread": "s-unknown" }));
     let toasts = said(&heard, "plugin.account-pin.toast");
     assert_eq!(toasts.len(), 2, "{toasts:?}");
     assert!(toasts[0].contains("running on b@example.com"), "{toasts:?}");
@@ -3576,7 +3474,7 @@ fn account_pin_says_what_its_service_did() {
 fn keep_going_says_what_its_service_sent() {
     let (mut app, heard) = shell_with_agents(vec![example("keep-going")], json!({}));
     assert_eq!(app.error(), None, "the shell with the example failed");
-    tell(&mut app, "keep-going", "continued", json!({ "chat": "s-unknown", "delivery": "run" }));
+    tell(&mut app, "keep-going", "continued", json!({ "thread": "s-unknown", "delivery": "run" }));
     let toasts = said(&heard, "plugin.keep-going.toast");
     assert_eq!(toasts.len(), 1, "{toasts:?}");
     assert!(toasts[0].contains("Sent \\\"continue\\\" to"), "{toasts:?}");
@@ -3587,29 +3485,29 @@ fn keep_going_says_what_its_service_sent() {
 fn a_window_sends_starts_and_answers_through_the_engine() {
     let init = r#"
 local pacific = require("./pacific")("sender")
-pacific.send_message({ chat = "c1", text = "hello", mode = "steer" }):after(function(r)
+pacific.send_message({ thread = "c1", text = "hello", mode = "steer" }):after(function(r)
 	pacific.toast(`sent {r.delivery}`)
 end)
-pacific.new_chat({ prompt = "Fix the build", harness = "claude-code", effort = "high" }):after(function(r)
-	pacific.toast(`started {r.chat}`)
+pacific.new_thread({ prompt = "Fix the build", harness = "claude-code", effort = "high" }):after(function(r)
+	pacific.toast(`started {r.thread}`)
 end)
-pacific.answer({ chat = "c1", answers = { q1 = "Yes" } }):after(nil, function(err)
+pacific.answer({ thread = "c1", answers = { q1 = "Yes" } }):after(nil, function(err)
 	pacific.toast(`answer {pacific.reason(err)}`)
 end)
 "#;
     let (_dir, item) = own_plugin("sender", &["messages.send"], init);
     let answers = json!({
-        "send_message": { "status": "sent", "chat": "c1", "delivery": "steer", "id": "m1" },
-        "new_chat": { "status": "sent", "chat": "c9", "id": "m2" },
-        "answer": { "refuse": "not_found: That chat isn't waiting on a question" },
+        "send_message": { "status": "sent", "thread": "c1", "delivery": "steer", "id": "m1" },
+        "new_thread": { "status": "sent", "thread": "c9", "id": "m2" },
+        "answer": { "refuse": "not_found: That thread isn't waiting on a question" },
     });
     let (mut app, heard) = shell_with_agents(vec![item], answers);
     assert_eq!(app.error(), None);
     app.frames(10);
     let asked: Vec<serde_json::Value> = said(&heard, "agents").iter().map(|s| serde_json::from_str(s).unwrap()).collect();
     let send = asked.iter().find(|a| a["op"] == "send_message").expect("it sent");
-    assert_eq!((send["args"]["chat"].as_str(), send["args"]["text"].as_str(), send["args"]["mode"].as_str()), (Some("c1"), Some("hello"), Some("steer")));
-    let start = asked.iter().find(|a| a["op"] == "new_chat").expect("it started a chat");
+    assert_eq!((send["args"]["thread"].as_str(), send["args"]["text"].as_str(), send["args"]["mode"].as_str()), (Some("c1"), Some("hello"), Some("steer")));
+    let start = asked.iter().find(|a| a["op"] == "new_thread").expect("it started a thread");
     assert_eq!((start["args"]["prompt"].as_str(), start["args"]["effort"].as_str()), (Some("Fix the build"), Some("high")));
     assert!(asked.iter().any(|a| a["op"] == "answer" && a["args"]["answers"]["q1"] == "Yes"), "{asked:?}");
     let toasts = said(&heard, "plugin.sender.toast");

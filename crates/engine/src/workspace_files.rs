@@ -54,7 +54,7 @@ pub struct WorkspaceFiles {
 #[derive(Debug, Clone)]
 pub struct CloudCheckout {
     pub path: PathBuf,
-    pub chat_id: String,
+    pub thread_id: String,
 }
 
 struct WorkspaceFilesInner {
@@ -275,10 +275,10 @@ impl WorkspaceFiles {
         let session_project = self
             .inner
             .workspace
-            .chat(&checkout.chat_id)
+            .thread(&checkout.thread_id)
             .ok()
             .flatten()
-            .and_then(|chat| chat.space_id);
+            .and_then(|thread| thread.space_id);
         (session_project.as_deref() == Some(space.id.as_str())).then(|| checkout.path.clone())
     }
 
@@ -286,48 +286,48 @@ impl WorkspaceFiles {
         &self,
         target: &WorkspaceTarget,
     ) -> Result<ResolvedWorkspace, WorkspaceFilesError> {
-        let (root, identity) = match (&target.chat_id, &target.space_id) {
+        let (root, identity) = match (&target.thread_id, &target.space_id) {
             (Some(_), Some(_)) | (None, None) => {
                 return Err(WorkspaceFilesError::BadParams(
                     "workspace target needs exactly one of chatId or spaceId".into(),
                 ));
             }
-            (Some(chat_id), None) => {
+            (Some(thread_id), None) => {
                 if target.checkout_path.is_some() {
                     return Err(WorkspaceFilesError::BadParams(
                         "checkoutPath applies only to a space target".into(),
                     ));
                 }
-                let chat = self
+                let thread = self
                     .inner
                     .workspace
-                    .chat(chat_id)
+                    .thread(thread_id)
                     .map_err(|error| WorkspaceFilesError::Io(error.to_string()))?
-                    .ok_or_else(|| WorkspaceFilesError::NotFound("chat not found".into()))?;
-                if chat.device_id != self.inner.device_id {
+                    .ok_or_else(|| WorkspaceFilesError::NotFound("thread not found".into()))?;
+                if thread.device_id != self.inner.device_id {
                     return Err(WorkspaceFilesError::Authorization(
-                        "chat belongs to another device".into(),
+                        "thread belongs to another device".into(),
                     ));
                 }
-                let Some(space_id) = chat.space_id else {
+                let Some(space_id) = thread.space_id else {
                     let cwd = PathBuf::from(
-                        crate::repos::resolve_chat_cwd(
-                            chat.cwd.as_deref().unwrap_or("~"),
+                        crate::repos::resolve_thread_cwd(
+                            thread.cwd.as_deref().unwrap_or("~"),
                             &self.inner.repos.scratch_root(),
                         )
                         .map_err(|error| WorkspaceFilesError::NotFound(error.to_string()))?,
                     );
                     if !cwd.is_absolute() {
                         return Err(WorkspaceFilesError::BadParams(
-                            "chat folder must be absolute".into(),
+                            "thread folder must be absolute".into(),
                         ));
                     }
                     let root = std::fs::canonicalize(&cwd).map_err(|error| {
-                        WorkspaceFilesError::Io(format!("chat folder is unavailable: {error}"))
+                        WorkspaceFilesError::Io(format!("thread folder is unavailable: {error}"))
                     })?;
                     if !root.is_dir() {
                         return Err(WorkspaceFilesError::BadParams(
-                            "chat folder is not a directory".into(),
+                            "thread folder is not a directory".into(),
                         ));
                     }
                     return Ok(ResolvedWorkspace {
@@ -335,8 +335,8 @@ impl WorkspaceFiles {
                         root,
                     });
                 };
-                let cwd = chat.cwd.map(PathBuf::from).ok_or_else(|| {
-                    WorkspaceFilesError::NotFound("chat has no workspace folder".into())
+                let cwd = thread.cwd.map(PathBuf::from).ok_or_else(|| {
+                    WorkspaceFilesError::NotFound("thread has no workspace folder".into())
                 })?;
                 let space = self
                     .inner
@@ -344,11 +344,11 @@ impl WorkspaceFiles {
                     .space(&space_id)
                     .map_err(|error| WorkspaceFilesError::Io(error.to_string()))?
                     .ok_or_else(|| {
-                        WorkspaceFilesError::NotFound("chat workspace space not found".into())
+                        WorkspaceFilesError::NotFound("thread workspace space not found".into())
                     })?;
                 let space_path = self.space_root(&space).ok_or_else(|| {
                     WorkspaceFilesError::Authorization(
-                        "chat space belongs to another device".into(),
+                        "thread space belongs to another device".into(),
                     )
                 })?;
                 let (checkout, identity) = tokio::join!(
@@ -357,7 +357,7 @@ impl WorkspaceFiles {
                 );
                 let root = checkout.ok_or_else(|| {
                     WorkspaceFilesError::Authorization(
-                        "chat folder is not a workspace checkout".into(),
+                        "thread folder is not a workspace checkout".into(),
                     )
                 })?;
                 (root, identity)
@@ -499,7 +499,7 @@ impl WorkspaceFiles {
         request: ReadWorkspaceFileRequest,
     ) -> Result<WorkspaceFileText, WorkspaceFilesError> {
         let workspace = self.resolve_target(&request.target).await?;
-        let absolute = request.target.chat_id.is_some() && request.path.starts_with('/');
+        let absolute = request.target.thread_id.is_some() && request.path.starts_with('/');
         let cancel = Arc::new(AtomicBool::new(false));
         let cancel_on_drop = CancelOnDrop::new(cancel.clone());
         let result = tokio::task::spawn_blocking(move || {
@@ -522,7 +522,7 @@ impl WorkspaceFiles {
         request: pacific_proto::ReadWorkspaceImageRequest,
     ) -> Result<pacific_proto::WorkspaceImageChunk, WorkspaceFilesError> {
         let workspace = self.resolve_target(&request.target).await?;
-        let absolute = request.target.chat_id.is_some() && request.path.starts_with('/');
+        let absolute = request.target.thread_id.is_some() && request.path.starts_with('/');
         if !absolute
             && (request.expected_checkout_id.is_empty()
                 || request.expected_checkout_id != workspace.checkout_id)
@@ -2643,7 +2643,7 @@ mod tests {
         search.warm(root).unwrap();
         let request = SearchWorkspaceContentRequest {
             target: WorkspaceTarget {
-                chat_id: Some("chat".into()),
+                thread_id: Some("chat".into()),
                 space_id: None,
                 checkout_path: None,
             },
@@ -3090,7 +3090,7 @@ mod tests {
         };
         let request = pacific_proto::ReadWorkspaceImageRequest {
             target: WorkspaceTarget {
-                chat_id: Some("chat".into()),
+                thread_id: Some("chat".into()),
                 space_id: None,
                 checkout_path: None,
             },
@@ -3121,7 +3121,7 @@ mod tests {
         WriteWorkspaceFileRequest {
             expected_checkout_id: "checkout-test".into(),
             target: WorkspaceTarget {
-                chat_id: Some("chat".into()),
+                thread_id: Some("chat".into()),
                 space_id: None,
                 checkout_path: None,
             },
@@ -3579,7 +3579,7 @@ mod image_tests {
     use pacific_proto::{ReadWorkspaceImageRequest, WORKSPACE_IMAGE_CHUNK_BYTES, WorkspaceTarget};
 
     #[tokio::test]
-    async fn a_cloud_session_chat_browses_its_own_checkout() {
+    async fn a_cloud_session_thread_browses_its_own_checkout() {
         let dir = tempfile::tempdir().unwrap();
         let checkout = dir.path().join("app");
         std::fs::create_dir_all(&checkout).unwrap();
@@ -3607,7 +3607,7 @@ mod image_tests {
             .unwrap();
         host.create_space("laptop-space", "laptop", "/Users/me/other", None, true)
             .unwrap();
-        host.create_chat_hosted(
+        host.create_thread_hosted(
             "chat",
             Some("space"),
             None,
@@ -3620,7 +3620,7 @@ mod image_tests {
         .unwrap();
         let repos = Repos::new(&dir.path().join("data"), "cloud-session");
         let target = WorkspaceTarget {
-            chat_id: Some("chat".into()),
+            thread_id: Some("chat".into()),
             space_id: None,
             checkout_path: None,
         };
@@ -3631,7 +3631,7 @@ mod image_tests {
         assert!(
             refused
                 .to_string()
-                .contains("chat space belongs to another device"),
+                .contains("thread space belongs to another device"),
             "{refused}"
         );
         let files = WorkspaceFiles::with_cloud_checkout(
@@ -3640,13 +3640,13 @@ mod image_tests {
             "cloud-session",
             Some(CloudCheckout {
                 path: checkout.clone(),
-                chat_id: "chat".into(),
+                thread_id: "chat".into(),
             }),
         );
         let resolved = files.resolve_target(&target).await.unwrap();
         assert_eq!(resolved.root, std::fs::canonicalize(&checkout).unwrap());
         let by_space = WorkspaceTarget {
-            chat_id: None,
+            thread_id: None,
             space_id: Some("space".into()),
             checkout_path: Some(checkout.to_string_lossy().into_owned()),
         };
@@ -3660,7 +3660,7 @@ mod image_tests {
         };
         assert!(files.resolve_target(&outside).await.is_err());
         let elsewhere = WorkspaceTarget {
-            chat_id: None,
+            thread_id: None,
             space_id: Some("laptop-space".into()),
             checkout_path: None,
         };
@@ -3675,7 +3675,7 @@ mod image_tests {
     fn request() -> ReadWorkspaceImageRequest {
         ReadWorkspaceImageRequest {
             target: WorkspaceTarget {
-                chat_id: Some("chat".into()),
+                thread_id: Some("chat".into()),
                 space_id: None,
                 checkout_path: None,
             },

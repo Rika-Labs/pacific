@@ -2,7 +2,7 @@
   "id": "parallax-scenes",
   "name": "Parallax scenes",
   "version": "1.0.0",
-  "description": "Pacific's member-card scenes behind a new chat, each layer moving with the pointer.",
+  "description": "Pacific's member-card scenes behind a new thread, each layer moving with the pointer.",
   "icon": "icon.svg",
   "entry": "init.luau",
   "permissions": [
@@ -13,7 +13,7 @@
       "#new-chat-background"
     ]
   },
-  "settings_description": "Pacific's member-card scenes behind a new chat. Use it as the wallpaper here; Pacific's effect is drawn over the scene.",
+  "settings_description": "Pacific's member-card scenes behind a new thread. Use it as the wallpaper here; Pacific's effect is drawn over the scene.",
   "settings": [
     {
       "kind": "wallpaper",
@@ -25,13 +25,13 @@
       "style": "select",
       "section": "Scene",
       "label": "Scene",
-      "description": "What a new chat opens on.",
+      "description": "What a new thread opens on.",
       "default": "violet-dusk",
       "options": [
         {
           "value": "shuffle",
           "label": "Shuffle",
-          "description": "Another scene each time a new chat opens."
+          "description": "Another scene each time a new thread opens."
         },
         {
           "value": "violet-dusk",

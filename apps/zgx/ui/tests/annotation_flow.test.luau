@@ -16,7 +16,8 @@ local function annotating(): (any, number)
 	local app = mount("panel_fixture.luau")
 	app:resize(900, 640)
 	app:frames(10)
-	expect(app:wait("#panel-empty", { timeout_ms = 15000 })).to_be(true)
+	app:click('role:button "New Tab"')
+	expect(app:wait("#panel-open-browser", { timeout_ms = 15000 })).to_be(true)
 	app:click("#panel-open-browser")
 	expect(app:wait('role:combobox "Address"', { timeout_ms = 15000 })).to_be(true)
 	app:click("#outside")
@@ -53,14 +54,14 @@ test("annotation flow: a session ends at its 24th pick, the page's picker stoppe
 		pick(app, nonce, n)
 	end
 	expect(on(app)).to_be(true)
-	expect(#(app:state("chat.composer.cargo") or {})).to_be(23)
+	expect(#(app:state("thread.composer.cargo") or {})).to_be(23)
 	pick(app, nonce, 24)
 	app:frames(3)
-	expect(#(app:state("chat.composer.cargo") or {})).to_be(24)
+	expect(#(app:state("thread.composer.cargo") or {})).to_be(24)
 	expect(on(app)).to_be(false)
 	expect(calls(app)).to_contain("run:stop")
 	pick(app, nonce, 25)
-	expect(#(app:state("chat.composer.cargo") or {})).to_be(24)
+	expect(#(app:state("thread.composer.cargo") or {})).to_be(24)
 end)
 
 test("annotation flow: another page ends the mode", function()
@@ -85,12 +86,12 @@ end)
 
 test("annotation flow: Escape before any pick leaves the keyboard where it was", function()
 	local app, nonce = annotating()
-	local before = app:state("chat_focus") or 0
+	local before = app:state("thread_focus") or 0
 	app:set_state("test_web_message", { kind = "pacific.annotation", nonce = nonce, event = "state", state = "cancelled" })
 	app:command("test.web_message")
 	app:frames(3)
 	expect(on(app)).to_be(false)
-	expect(app:state("chat_focus") or 0).to_be(before)
+	expect(app:state("thread_focus") or 0).to_be(before)
 end)
 
 test("annotation flow: picks are numbered in order, chip and mark, and close up when the middle one leaves", function()
@@ -101,12 +102,12 @@ test("annotation flow: picks are numbered in order, chip and mark, and close up 
 	for n = 1, 3 do
 		expect(calls(app)).to_contain(`run:label({10 + n}, {n})`)
 	end
-	local cargo = app:state("chat.composer.cargo") or {}
+	local cargo = app:state("thread.composer.cargo") or {}
 	expect(cargo[2].index).to_be(2)
 	app:set_state("test_remove_cargo", cargo[2].id)
 	app:command("test.remove_cargo")
 	app:frames(3)
-	cargo = app:state("chat.composer.cargo") or {}
+	cargo = app:state("thread.composer.cargo") or {}
 	expect(#cargo).to_be(2)
 	expect(cargo[1].index).to_be(1)
 	expect(cargo[2].index).to_be(2)

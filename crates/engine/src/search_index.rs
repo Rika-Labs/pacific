@@ -8,8 +8,8 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Duration, Utc};
 use pacific_doc::{MessagePart, SessionMessageEntry};
 use pacific_proto::{
-    Chat, ChatIndicator, Device, HarnessId, Session, Space, SpaceDiscoveryItem, ThreadIsolation,
-    ThreadSearchHit, ToolCall, chat_indicator,
+    Device, HarnessId, Session, Space, SpaceDiscoveryItem, Thread, ThreadIndicator,
+    ThreadIsolation, ThreadSearchHit, ToolCall, thread_indicator,
 };
 use regex::Regex;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -136,7 +136,7 @@ impl SearchIndex {
     #[allow(clippy::too_many_arguments)]
     pub fn index_chat(
         &self,
-        chat: &Chat,
+        chat: &Thread,
         status: &str,
         project_name: Option<&str>,
         repo_id: Option<&str>,
@@ -334,7 +334,7 @@ impl SearchIndex {
                 status,
                 harness,
                 model,
-                chat.parent_chat_id,
+                chat.parent_thread_id,
                 chat.root_chat_id,
                 chat.depth as i64,
                 chat.tree_path,
@@ -767,7 +767,7 @@ impl SearchIndex {
         &self,
         spaces: &[Space],
         devices: &[Device],
-        chats: &[Chat],
+        chats: &[Thread],
         sessions: &[Session],
         query: Option<&str>,
         device_filter: Option<&str>,
@@ -777,7 +777,7 @@ impl SearchIndex {
         let device_map: HashMap<&str, &Device> =
             devices.iter().map(|d| (d.id.as_str(), d)).collect();
         let session_map: HashMap<&str, &Session> =
-            sessions.iter().map(|s| (s.chat_id.as_str(), s)).collect();
+            sessions.iter().map(|s| (s.thread_id.as_str(), s)).collect();
 
         // Compute per-space thread metrics.
         #[derive(Default)]
@@ -796,9 +796,9 @@ impl SearchIndex {
             let entry = counts_by_space.entry(space_id).or_default();
             entry.total += 1;
             let live = session_map.get(chat.id.as_str()).copied();
-            match chat_indicator(chat, live) {
-                ChatIndicator::Working | ChatIndicator::AwaitingInput => entry.active += 1,
-                ChatIndicator::Waiting => entry.waiting += 1,
+            match thread_indicator(chat, live) {
+                ThreadIndicator::Working | ThreadIndicator::AwaitingInput => entry.active += 1,
+                ThreadIndicator::Waiting => entry.waiting += 1,
                 _ => {}
             }
             let ts = [
@@ -1985,10 +1985,10 @@ fn clip_chars(text: &str, max_chars: usize) -> String {
 mod tests {
     use super::*;
     use pacific_doc::{MessageRole, MessageStatus};
-    use pacific_proto::{ChatConfig, AccessMode, SandboxLevel, SessionStatus};
+    use pacific_proto::{AccessMode, SandboxLevel, SessionStatus, ThreadConfig};
 
-    fn make_chat(id: &str, title: &str, space_id: Option<&str>, ts: DateTime<Utc>) -> Chat {
-        Chat {
+    fn make_chat(id: &str, title: &str, space_id: Option<&str>, ts: DateTime<Utc>) -> Thread {
+        Thread {
             id: id.into(),
             device_id: "dev-mac".into(),
             title: Some(title.into()),
@@ -1997,7 +1997,7 @@ mod tests {
             branch: Some("feat/meta".into()),
             checkout_id: None,
             source_context: None,
-            config: Some(ChatConfig {
+            config: Some(ThreadConfig {
                 harness: HarnessId::ClaudeCode,
                 model: Some("claude-opus-4".into()),
                 reasoning: None,
@@ -2017,9 +2017,15 @@ mod tests {
             space_id: space_id.map(str::to_owned),
             last_seen_at: Some(ts),
             room_gen: Some(2),
-            parent_chat_id: None,
+            parent_thread_id: None,
             child_kind: None,
             sleep: None,
+            role: None,
+            goal: None,
+            coordinator_id: None,
+            archived_at: None,
+            artifacts: Vec::new(),
+            opening: false,
             root_chat_id: Some(id.into()),
             depth: 0,
             tree_path: None,
@@ -2043,6 +2049,7 @@ mod tests {
             status: Some(MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         }
     }
 
@@ -2075,7 +2082,7 @@ mod tests {
                 output_truncated: false,
                 output_lines: None,
                 review: None,
-                chats: Vec::new(),
+                threads: Vec::new(),
                 privacy_suppressed: false,
                 execution_key: None,
             }],
@@ -2084,6 +2091,7 @@ mod tests {
             status: Some(MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         }
     }
 
@@ -2410,7 +2418,7 @@ mod tests {
                 last_turn_outcome: None,
                 terminal_activity: None,
                 last_completed_turn: None,
-                chat_id: "c1".into(),
+                thread_id: "c1".into(),
                 device_id: "dev-mac".into(),
                 status: SessionStatus::Working,
                 started_at: Some(now),
@@ -2424,7 +2432,7 @@ mod tests {
                 last_turn_outcome: None,
                 terminal_activity: None,
                 last_completed_turn: None,
-                chat_id: "c2".into(),
+                thread_id: "c2".into(),
                 device_id: "dev-mac".into(),
                 status: SessionStatus::Working,
                 started_at: Some(now),

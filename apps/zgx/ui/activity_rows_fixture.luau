@@ -7,7 +7,7 @@ local count = ui.shared("bench.rows", 0)
 local shown = ui.shared("bench.shown", false)
 local KINDS = {
 	{ kind = "exec", verb = "Ran", target = "cargo test --package part -- --nocapture" },
-	{ kind = "read", verb = "Read", target = "chat.rs" },
+	{ kind = "read", verb = "Read", target = "thread.rs" },
 	{ kind = "search", verb = "Searched", target = "fn part" },
 	{ kind = "edit", verb = "Edited", target = "transcript.luau", added = 3, removed = 1 },
 }

@@ -9,9 +9,9 @@ const accountStub = (u: { orgId: string; userId: string }) =>
 
 const ledger = (u: TestUser) => runInDurableObject(accountStub(u), (_instance, state) => listLedger(state.storage.sql));
 
-const asleep = async (u: TestUser, chatId: string) => {
-  expect((await call("POST", `/cloud/org1/sessions/${chatId}/sleep`, userBearer(u), {})).status).toBe(200);
-  await waitForSession(u, chatId, "sleeping");
+const asleep = async (u: TestUser, threadId: string) => {
+  expect((await call("POST", `/cloud/org1/sessions/${threadId}/sleep`, userBearer(u), {})).status).toBe(200);
+  await waitForSession(u, threadId, "sleeping");
 };
 
 const callsFor = async (sandboxId: string, op: string) =>

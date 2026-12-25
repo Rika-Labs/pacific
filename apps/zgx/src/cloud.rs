@@ -14,26 +14,26 @@ pub fn install(_cx: &mut WindowContext, host: &ScriptHost) {
         Ok(sessions_value(&listed))
     });
     host.async_action("cloud.wake", |args| {
-        let chat = args.field("chat").map(text).filter(|c| !c.is_empty());
+        let thread = args.field("thread").map(text).filter(|c| !c.is_empty());
         let machine = args.field("machine").map(text).filter(|m| !m.is_empty());
         { let allowed = crate::plugins::preview::refuse("cloud.wake"); async move {
             allowed?;
-            on_machine("CloudSessionWake", chat, machine).await
+            on_machine("CloudSessionWake", thread, machine).await
         } }
     });
     host.async_action("cloud.sleep", |args| {
-        let chat = args.field("chat").map(text).filter(|c| !c.is_empty());
+        let thread = args.field("thread").map(text).filter(|c| !c.is_empty());
         { let allowed = crate::plugins::preview::refuse("cloud.sleep"); async move {
             allowed?;
-            on_machine("CloudSessionSleep", chat, None).await
+            on_machine("CloudSessionSleep", thread, None).await
         } }
     });
     host.async_action("cloud.retry", |args| {
-        let chat = args.field("chat").map(text).filter(|c| !c.is_empty());
+        let thread = args.field("thread").map(text).filter(|c| !c.is_empty());
         let machine = args.field("machine").map(text).filter(|m| !m.is_empty());
         { let allowed = crate::plugins::preview::refuse("cloud.retry"); async move {
             allowed?;
-            on_machine("CloudSessionRetry", chat, machine).await
+            on_machine("CloudSessionRetry", thread, machine).await
         } }
     });
     host.async_action("cloud.set_machine", |args| {
@@ -53,11 +53,11 @@ pub fn install(_cx: &mut WindowContext, host: &ScriptHost) {
         } }
     });
     host.async_action("cloud.set_session_reach", |args| {
-        let chat = args.field("chat").map(text).filter(|c| !c.is_empty());
+        let thread = args.field("thread").map(text).filter(|c| !c.is_empty());
         let reach = args.field("reach").map(text).filter(|r| is_reach(r));
         { let allowed = crate::plugins::preview::refuse("cloud.set_session_reach"); async move {
             allowed?;
-            let params = json!({ "chatId": chat.ok_or("invalid")?, "reach": reach.ok_or("invalid")? });
+            let params = json!({ "chatId": thread.ok_or("invalid")?, "reach": reach.ok_or("invalid")? });
             let session = call("CloudSessionSetReach", params).await?;
             Ok(session_value(&session))
         } }
@@ -136,8 +136,8 @@ async fn status(set_up: bool) -> Result<Value, String> {
     Ok(status_value(&status))
 }
 
-async fn on_machine(method: &str, chat: Option<String>, machine: Option<String>) -> Result<Value, String> {
-    let mut params = json!({ "chatId": chat.ok_or("invalid")? });
+async fn on_machine(method: &str, thread: Option<String>, machine: Option<String>) -> Result<Value, String> {
+    let mut params = json!({ "chatId": thread.ok_or("invalid")? });
     if let Some(machine) = machine {
         params["machine"] = Json::from(machine);
     }
@@ -245,7 +245,7 @@ fn session_value(s: &Json) -> Value {
         Value::Nil
     };
     Value::record([
-        ("chat", Value::from(s["chatId"].as_str().unwrap_or_default())),
+        ("thread", Value::from(s["chatId"].as_str().unwrap_or_default())),
         ("device", Value::from(s["deviceId"].as_str().unwrap_or_default())),
         ("state", Value::from(s["state"].as_str().unwrap_or("off"))),
         ("space", Value::from(s["spaceId"].as_str().unwrap_or_default())),
@@ -415,7 +415,7 @@ mod tests {
             "wakeBlocked": { "reason": "disk_too_small", "neededGiB": 150 },
             "expiresAt": 1_800_000_000_000_i64, "storeRecoveredAt": 1_799_000_000_000_i64 });
         let out: Json = serde_json::from_str(&session_value(&session).to_json()).unwrap();
-        assert_eq!(out["chat"], "c1");
+        assert_eq!(out["thread"], "c1");
         assert_eq!(out["reach"], "devices");
         assert_eq!(out["disk"]["used"], 41.5);
         assert_eq!(out["disk"]["level"], "warn");

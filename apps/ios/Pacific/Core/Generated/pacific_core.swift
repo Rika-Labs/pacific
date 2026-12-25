@@ -1016,15 +1016,15 @@ public func FfiConverterTypeClientListener_lower(_ value: ClientListener) -> UIn
 
 public protocol CoreClientProtocol: AnyObject, Sendable {
     
-    func archiveSession(chatId: String) throws 
+    func archiveSession(threadId: String) throws 
     
     func archivedSessions()  -> [SessionRow]
     
-    func assignSection(chatId: String, sectionId: String?) throws 
+    func assignSection(threadId: String, sectionId: String?) throws 
     
     func childSessions(parentId: String)  -> [SessionRow]
     
-    func closeSession(chatId: String) 
+    func closeSession(threadId: String) 
     
     func cloudModels(harness: String) async  -> [ModelInfo]
     
@@ -1036,13 +1036,15 @@ public protocol CoreClientProtocol: AnyObject, Sendable {
     
     func createSession(newSession: NewSession) throws  -> String
     
+    func createSpace(newSpace: NewSpace) throws  -> String
+    
     func createWorktree(deviceId: String, spaceId: String, repoPath: String, base: String) async throws  -> String
     
     func deleteProject(spaceId: String) throws 
     
     func deleteSection(sectionId: String) throws 
     
-    func deleteSession(chatId: String) throws 
+    func deleteSession(threadId: String) throws 
     
     func deviceId()  -> String
     
@@ -1062,9 +1064,9 @@ public protocol CoreClientProtocol: AnyObject, Sendable {
     
     func listRefs(deviceId: String, repoPath: String) async throws  -> [RepoRef]
     
-    func markSeen(chatId: String) 
+    func markSeen(threadId: String) 
     
-    func movePin(chatId: String, after: String?, before: String?) throws 
+    func movePin(threadId: String, after: String?, before: String?) throws 
     
     func networkPathChanged() 
     
@@ -1074,15 +1076,15 @@ public protocol CoreClientProtocol: AnyObject, Sendable {
     
     func onForeground() 
     
-    func openSession(chatId: String) throws  -> SessionHandle
+    func openSession(threadId: String) throws  -> SessionHandle
     
     func orgId()  -> String
     
-    func pinSession(chatId: String) throws 
+    func pinSession(threadId: String) throws 
     
-    func pinSessionAt(chatId: String, after: String?, before: String?) throws 
+    func pinSessionAt(threadId: String, after: String?, before: String?) throws 
     
-    func placeSession(chatId: String, sectionId: String?, after: String?, before: String?) throws 
+    func placeSession(threadId: String, sectionId: String?, after: String?, before: String?) throws 
     
     func preloadSessions() 
     
@@ -1102,37 +1104,39 @@ public protocol CoreClientProtocol: AnyObject, Sendable {
     
     func renameSection(sectionId: String, name: String) throws 
     
-    func renameSession(chatId: String, title: String) throws 
+    func renameSession(threadId: String, title: String) throws 
     
     func search(query: String, limit: UInt32)  -> [SearchHit]
     
-    func searchFiles(deviceId: String, chatId: String?, spaceId: String?, query: String) async throws  -> [FileMatch]
+    func searchFiles(deviceId: String, threadId: String?, spaceId: String?, query: String) async throws  -> [FileMatch]
     
-    func session(chatId: String)  -> SessionHandle?
+    func session(threadId: String)  -> SessionHandle?
     
-    func sessionConfig(chatId: String)  -> ChatConfig?
+    func sessionConfig(threadId: String)  -> ThreadConfig?
     
-    func sessionRow(chatId: String)  -> SessionRow?
+    func sessionRow(threadId: String)  -> SessionRow?
     
     func setNetworkOnline(online: Bool) 
     
     func setSectionCollapsed(sectionId: String, collapsed: Bool) throws 
     
-    func setSessionConfig(chatId: String, config: ChatConfig) throws 
+    func setSessionConfig(threadId: String, config: ThreadConfig) throws 
     
     func shutdown() 
     
-    func sleepSession(chatId: String, untilMs: Int64?) throws 
+    func sleepSession(threadId: String, untilMs: Int64?) throws 
     
-    func stopWaiting(chatId: String) async throws  -> Bool
+    func spaceThreads(spaceId: String)  -> [SessionRow]
+    
+    func stopWaiting(threadId: String) async throws  -> Bool
     
     func switchRef(deviceId: String, repoPath: String, refName: String) async throws 
     
-    func switchSessionRef(chatId: String, reference: RepoRef) async throws 
+    func switchSessionRef(threadId: String, reference: RepoRef) async throws 
     
-    func unarchiveSession(chatId: String) throws 
+    func unarchiveSession(threadId: String) throws 
     
-    func unpinSession(chatId: String) throws 
+    func unpinSession(threadId: String) throws 
     
     func unregisterPushTarget() async throws 
     
@@ -1142,7 +1146,7 @@ public protocol CoreClientProtocol: AnyObject, Sendable {
     
     func userId()  -> String
     
-    func warmDirect(chatId: String) 
+    func warmDirect(threadId: String) 
     
     func workspace()  -> WorkspaceSnapshot
     
@@ -1156,7 +1160,7 @@ public protocol CoreClientProtocol: AnyObject, Sendable {
     
     func cloudEnable() async throws  -> CloudInfo
     
-    func cloudSessionAction(chatId: String, wake: Bool) async throws  -> CloudSessionInfo
+    func cloudSessionAction(threadId: String, wake: Bool) async throws  -> CloudSessionInfo
     
     func cloudSessions() async throws  -> [CloudSessionInfo]
     
@@ -1164,7 +1168,7 @@ public protocol CoreClientProtocol: AnyObject, Sendable {
     
     func createCloudProject(repo: String) async throws  -> String
     
-    func createCloudSession(spaceId: String, config: ChatConfig?, branch: String?, title: String?) async throws  -> String
+    func createCloudSession(spaceId: String, config: ThreadConfig?, branch: String?, title: String?) async throws  -> String
     
     func githubBranches(repo: String) async throws  -> [String]
     
@@ -1192,9 +1196,9 @@ public protocol CoreClientProtocol: AnyObject, Sendable {
     
     func vaultUsage(provider: String, slot: String) async throws  -> CloudUsageInfo
     
-    func createSideChat(parentId: String) throws  -> String
+    func createSideThread(parentId: String) throws  -> String
     
-    func forkSideChat(sourceId: String) async throws  -> String
+    func forkSideThread(sourceId: String) async throws  -> String
     
     func deviceActivateAccount(deviceId: String, harness: String, accountId: String) async throws  -> [DeviceAccountInfo]
     
@@ -1216,7 +1220,7 @@ public protocol CoreClientProtocol: AnyObject, Sendable {
     
     func attachTerminal(terminal: TerminalRef, cols: UInt16, rows: UInt16, listener: TerminalListener)  -> TerminalSession
     
-    func openTerminal(chatId: String, cols: UInt16, rows: UInt16, listener: TerminalListener) async throws  -> TerminalSession
+    func openTerminal(threadId: String, cols: UInt16, rows: UInt16, listener: TerminalListener) async throws  -> TerminalSession
     
 }
 open class CoreClient: CoreClientProtocol, @unchecked Sendable {
@@ -1283,11 +1287,11 @@ public convenience init(config: CoreConfig, credentials: Credentials, listener: 
     
 
     
-open func archiveSession(chatId: String)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
+open func archiveSession(threadId: String)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
         uniffiCallStatus in
     uniffi_pacific_mobile_fn_method_coreclient_archive_session(
             self.uniffiCloneHandle(),
-        FfiConverterString.lower(chatId),uniffiCallStatus
+        FfiConverterString.lower(threadId),uniffiCallStatus
     )
 }
 }
@@ -1301,11 +1305,11 @@ open func archivedSessions() -> [SessionRow]  {
 })
 }
     
-open func assignSection(chatId: String, sectionId: String?)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
+open func assignSection(threadId: String, sectionId: String?)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
         uniffiCallStatus in
     uniffi_pacific_mobile_fn_method_coreclient_assign_section(
             self.uniffiCloneHandle(),
-        FfiConverterString.lower(chatId),
+        FfiConverterString.lower(threadId),
         FfiConverterOptionString.lower(sectionId),uniffiCallStatus
     )
 }
@@ -1321,11 +1325,11 @@ open func childSessions(parentId: String) -> [SessionRow]  {
 })
 }
     
-open func closeSession(chatId: String)  {try! rustCall() {
+open func closeSession(threadId: String)  {try! rustCall() {
         uniffiCallStatus in
     uniffi_pacific_mobile_fn_method_coreclient_close_session(
             self.uniffiCloneHandle(),
-        FfiConverterString.lower(chatId),uniffiCallStatus
+        FfiConverterString.lower(threadId),uniffiCallStatus
     )
 }
 }
@@ -1392,6 +1396,16 @@ open func createSession(newSession: NewSession)throws  -> String  {
 })
 }
     
+open func createSpace(newSpace: NewSpace)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_pacific_mobile_fn_method_coreclient_create_space(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeNewSpace_lower(newSpace),uniffiCallStatus
+    )
+})
+}
+    
 open func createWorktree(deviceId: String, spaceId: String, repoPath: String, base: String)async throws  -> String  {
     return
         try  await uniffiRustCallAsync(
@@ -1426,11 +1440,11 @@ open func deleteSection(sectionId: String)throws   {try rustCallWithError(FfiCon
 }
 }
     
-open func deleteSession(chatId: String)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
+open func deleteSession(threadId: String)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
         uniffiCallStatus in
     uniffi_pacific_mobile_fn_method_coreclient_delete_session(
             self.uniffiCloneHandle(),
-        FfiConverterString.lower(chatId),uniffiCallStatus
+        FfiConverterString.lower(threadId),uniffiCallStatus
     )
 }
 }
@@ -1546,20 +1560,20 @@ open func listRefs(deviceId: String, repoPath: String)async throws  -> [RepoRef]
         )
 }
     
-open func markSeen(chatId: String)  {try! rustCall() {
+open func markSeen(threadId: String)  {try! rustCall() {
         uniffiCallStatus in
     uniffi_pacific_mobile_fn_method_coreclient_mark_seen(
             self.uniffiCloneHandle(),
-        FfiConverterString.lower(chatId),uniffiCallStatus
+        FfiConverterString.lower(threadId),uniffiCallStatus
     )
 }
 }
     
-open func movePin(chatId: String, after: String?, before: String?)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
+open func movePin(threadId: String, after: String?, before: String?)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
         uniffiCallStatus in
     uniffi_pacific_mobile_fn_method_coreclient_move_pin(
             self.uniffiCloneHandle(),
-        FfiConverterString.lower(chatId),
+        FfiConverterString.lower(threadId),
         FfiConverterOptionString.lower(after),
         FfiConverterOptionString.lower(before),uniffiCallStatus
     )
@@ -1598,12 +1612,12 @@ open func onForeground()  {try! rustCall() {
 }
 }
     
-open func openSession(chatId: String)throws  -> SessionHandle  {
+open func openSession(threadId: String)throws  -> SessionHandle  {
     return try  FfiConverterTypeSessionHandle_lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
         uniffiCallStatus in
     uniffi_pacific_mobile_fn_method_coreclient_open_session(
             self.uniffiCloneHandle(),
-        FfiConverterString.lower(chatId),uniffiCallStatus
+        FfiConverterString.lower(threadId),uniffiCallStatus
     )
 })
 }
@@ -1617,31 +1631,31 @@ open func orgId() -> String  {
 })
 }
     
-open func pinSession(chatId: String)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
+open func pinSession(threadId: String)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
         uniffiCallStatus in
     uniffi_pacific_mobile_fn_method_coreclient_pin_session(
             self.uniffiCloneHandle(),
-        FfiConverterString.lower(chatId),uniffiCallStatus
+        FfiConverterString.lower(threadId),uniffiCallStatus
     )
 }
 }
     
-open func pinSessionAt(chatId: String, after: String?, before: String?)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
+open func pinSessionAt(threadId: String, after: String?, before: String?)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
         uniffiCallStatus in
     uniffi_pacific_mobile_fn_method_coreclient_pin_session_at(
             self.uniffiCloneHandle(),
-        FfiConverterString.lower(chatId),
+        FfiConverterString.lower(threadId),
         FfiConverterOptionString.lower(after),
         FfiConverterOptionString.lower(before),uniffiCallStatus
     )
 }
 }
     
-open func placeSession(chatId: String, sectionId: String?, after: String?, before: String?)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
+open func placeSession(threadId: String, sectionId: String?, after: String?, before: String?)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
         uniffiCallStatus in
     uniffi_pacific_mobile_fn_method_coreclient_place_session(
             self.uniffiCloneHandle(),
-        FfiConverterString.lower(chatId),
+        FfiConverterString.lower(threadId),
         FfiConverterOptionString.lower(sectionId),
         FfiConverterOptionString.lower(after),
         FfiConverterOptionString.lower(before),uniffiCallStatus
@@ -1746,11 +1760,11 @@ open func renameSection(sectionId: String, name: String)throws   {try rustCallWi
 }
 }
     
-open func renameSession(chatId: String, title: String)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
+open func renameSession(threadId: String, title: String)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
         uniffiCallStatus in
     uniffi_pacific_mobile_fn_method_coreclient_rename_session(
             self.uniffiCloneHandle(),
-        FfiConverterString.lower(chatId),
+        FfiConverterString.lower(threadId),
         FfiConverterString.lower(title),uniffiCallStatus
     )
 }
@@ -1767,12 +1781,12 @@ open func search(query: String, limit: UInt32) -> [SearchHit]  {
 })
 }
     
-open func searchFiles(deviceId: String, chatId: String?, spaceId: String?, query: String)async throws  -> [FileMatch]  {
+open func searchFiles(deviceId: String, threadId: String?, spaceId: String?, query: String)async throws  -> [FileMatch]  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_pacific_mobile_fn_method_coreclient_search_files(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(deviceId),FfiConverterOptionString.lower(chatId),FfiConverterOptionString.lower(spaceId),FfiConverterString.lower(query)
+                        self.uniffiCloneHandle(),FfiConverterString.lower(deviceId),FfiConverterOptionString.lower(threadId),FfiConverterOptionString.lower(spaceId),FfiConverterString.lower(query)
                 )
             },
             pollFunc: ffi_pacific_mobile_rust_future_poll_rust_buffer,
@@ -1783,32 +1797,32 @@ open func searchFiles(deviceId: String, chatId: String?, spaceId: String?, query
         )
 }
     
-open func session(chatId: String) -> SessionHandle?  {
+open func session(threadId: String) -> SessionHandle?  {
     return try!  FfiConverterOptionTypeSessionHandle.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_pacific_mobile_fn_method_coreclient_session(
             self.uniffiCloneHandle(),
-        FfiConverterString.lower(chatId),uniffiCallStatus
+        FfiConverterString.lower(threadId),uniffiCallStatus
     )
 })
 }
     
-open func sessionConfig(chatId: String) -> ChatConfig?  {
-    return try!  FfiConverterOptionTypeChatConfig.lift(try! rustCall() {
+open func sessionConfig(threadId: String) -> ThreadConfig?  {
+    return try!  FfiConverterOptionTypeThreadConfig.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_pacific_mobile_fn_method_coreclient_session_config(
             self.uniffiCloneHandle(),
-        FfiConverterString.lower(chatId),uniffiCallStatus
+        FfiConverterString.lower(threadId),uniffiCallStatus
     )
 })
 }
     
-open func sessionRow(chatId: String) -> SessionRow?  {
+open func sessionRow(threadId: String) -> SessionRow?  {
     return try!  FfiConverterOptionTypeSessionRow.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_pacific_mobile_fn_method_coreclient_session_row(
             self.uniffiCloneHandle(),
-        FfiConverterString.lower(chatId),uniffiCallStatus
+        FfiConverterString.lower(threadId),uniffiCallStatus
     )
 })
 }
@@ -1832,12 +1846,12 @@ open func setSectionCollapsed(sectionId: String, collapsed: Bool)throws   {try r
 }
 }
     
-open func setSessionConfig(chatId: String, config: ChatConfig)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
+open func setSessionConfig(threadId: String, config: ThreadConfig)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
         uniffiCallStatus in
     uniffi_pacific_mobile_fn_method_coreclient_set_session_config(
             self.uniffiCloneHandle(),
-        FfiConverterString.lower(chatId),
-        FfiConverterTypeChatConfig_lower(config),uniffiCallStatus
+        FfiConverterString.lower(threadId),
+        FfiConverterTypeThreadConfig_lower(config),uniffiCallStatus
     )
 }
 }
@@ -1850,22 +1864,32 @@ open func shutdown()  {try! rustCall() {
 }
 }
     
-open func sleepSession(chatId: String, untilMs: Int64?)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
+open func sleepSession(threadId: String, untilMs: Int64?)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
         uniffiCallStatus in
     uniffi_pacific_mobile_fn_method_coreclient_sleep_session(
             self.uniffiCloneHandle(),
-        FfiConverterString.lower(chatId),
+        FfiConverterString.lower(threadId),
         FfiConverterOptionInt64.lower(untilMs),uniffiCallStatus
     )
 }
 }
     
-open func stopWaiting(chatId: String)async throws  -> Bool  {
+open func spaceThreads(spaceId: String) -> [SessionRow]  {
+    return try!  FfiConverterSequenceTypeSessionRow.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_pacific_mobile_fn_method_coreclient_space_threads(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(spaceId),uniffiCallStatus
+    )
+})
+}
+    
+open func stopWaiting(threadId: String)async throws  -> Bool  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_pacific_mobile_fn_method_coreclient_stop_waiting(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId)
+                        self.uniffiCloneHandle(),FfiConverterString.lower(threadId)
                 )
             },
             pollFunc: ffi_pacific_mobile_rust_future_poll_i8,
@@ -1892,12 +1916,12 @@ open func switchRef(deviceId: String, repoPath: String, refName: String)async th
         )
 }
     
-open func switchSessionRef(chatId: String, reference: RepoRef)async throws   {
+open func switchSessionRef(threadId: String, reference: RepoRef)async throws   {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_pacific_mobile_fn_method_coreclient_switch_session_ref(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterTypeRepoRef_lower(reference)
+                        self.uniffiCloneHandle(),FfiConverterString.lower(threadId),FfiConverterTypeRepoRef_lower(reference)
                 )
             },
             pollFunc: ffi_pacific_mobile_rust_future_poll_void,
@@ -1908,20 +1932,20 @@ open func switchSessionRef(chatId: String, reference: RepoRef)async throws   {
         )
 }
     
-open func unarchiveSession(chatId: String)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
+open func unarchiveSession(threadId: String)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
         uniffiCallStatus in
     uniffi_pacific_mobile_fn_method_coreclient_unarchive_session(
             self.uniffiCloneHandle(),
-        FfiConverterString.lower(chatId),uniffiCallStatus
+        FfiConverterString.lower(threadId),uniffiCallStatus
     )
 }
 }
     
-open func unpinSession(chatId: String)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
+open func unpinSession(threadId: String)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
         uniffiCallStatus in
     uniffi_pacific_mobile_fn_method_coreclient_unpin_session(
             self.uniffiCloneHandle(),
-        FfiConverterString.lower(chatId),uniffiCallStatus
+        FfiConverterString.lower(threadId),uniffiCallStatus
     )
 }
 }
@@ -1976,11 +2000,11 @@ open func userId() -> String  {
 })
 }
     
-open func warmDirect(chatId: String)  {try! rustCall() {
+open func warmDirect(threadId: String)  {try! rustCall() {
         uniffiCallStatus in
     uniffi_pacific_mobile_fn_method_coreclient_warm_direct(
             self.uniffiCloneHandle(),
-        FfiConverterString.lower(chatId),uniffiCallStatus
+        FfiConverterString.lower(threadId),uniffiCallStatus
     )
 }
 }
@@ -2067,12 +2091,12 @@ open func cloudEnable()async throws  -> CloudInfo  {
         )
 }
     
-open func cloudSessionAction(chatId: String, wake: Bool)async throws  -> CloudSessionInfo  {
+open func cloudSessionAction(threadId: String, wake: Bool)async throws  -> CloudSessionInfo  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_pacific_mobile_fn_method_coreclient_cloud_session_action(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterBool.lower(wake)
+                        self.uniffiCloneHandle(),FfiConverterString.lower(threadId),FfiConverterBool.lower(wake)
                 )
             },
             pollFunc: ffi_pacific_mobile_rust_future_poll_rust_buffer,
@@ -2131,12 +2155,12 @@ open func createCloudProject(repo: String)async throws  -> String  {
         )
 }
     
-open func createCloudSession(spaceId: String, config: ChatConfig?, branch: String?, title: String?)async throws  -> String  {
+open func createCloudSession(spaceId: String, config: ThreadConfig?, branch: String?, title: String?)async throws  -> String  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_pacific_mobile_fn_method_coreclient_create_cloud_session(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(spaceId),FfiConverterOptionTypeChatConfig.lower(config),FfiConverterOptionString.lower(branch),FfiConverterOptionString.lower(title)
+                        self.uniffiCloneHandle(),FfiConverterString.lower(spaceId),FfiConverterOptionTypeThreadConfig.lower(config),FfiConverterOptionString.lower(branch),FfiConverterOptionString.lower(title)
                 )
             },
             pollFunc: ffi_pacific_mobile_rust_future_poll_rust_buffer,
@@ -2348,21 +2372,21 @@ open func vaultUsage(provider: String, slot: String)async throws  -> CloudUsageI
         )
 }
     
-open func createSideChat(parentId: String)throws  -> String  {
+open func createSideThread(parentId: String)throws  -> String  {
     return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
         uniffiCallStatus in
-    uniffi_pacific_mobile_fn_method_coreclient_create_side_chat(
+    uniffi_pacific_mobile_fn_method_coreclient_create_side_thread(
             self.uniffiCloneHandle(),
         FfiConverterString.lower(parentId),uniffiCallStatus
     )
 })
 }
     
-open func forkSideChat(sourceId: String)async throws  -> String  {
+open func forkSideThread(sourceId: String)async throws  -> String  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
-                uniffi_pacific_mobile_fn_method_coreclient_fork_side_chat(
+                uniffi_pacific_mobile_fn_method_coreclient_fork_side_thread(
                         self.uniffiCloneHandle(),FfiConverterString.lower(sourceId)
                 )
             },
@@ -2522,12 +2546,12 @@ open func attachTerminal(terminal: TerminalRef, cols: UInt16, rows: UInt16, list
 })
 }
     
-open func openTerminal(chatId: String, cols: UInt16, rows: UInt16, listener: TerminalListener)async throws  -> TerminalSession  {
+open func openTerminal(threadId: String, cols: UInt16, rows: UInt16, listener: TerminalListener)async throws  -> TerminalSession  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_pacific_mobile_fn_method_coreclient_open_terminal(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterUInt16.lower(cols),FfiConverterUInt16.lower(rows),FfiConverterTypeTerminalListener_lower(listener)
+                        self.uniffiCloneHandle(),FfiConverterString.lower(threadId),FfiConverterUInt16.lower(cols),FfiConverterUInt16.lower(rows),FfiConverterTypeTerminalListener_lower(listener)
                 )
             },
             pollFunc: ffi_pacific_mobile_rust_future_poll_u64,
@@ -3475,8 +3499,6 @@ public protocol SessionHandleProtocol: AnyObject, Sendable {
     
     func beginQueuedEdit(id: String, instanceId: String) async  -> QueueEditStart
     
-    func chatId()  -> String
-    
     func clearQueueError() 
     
     func composer()  -> ComposerState
@@ -3514,6 +3536,8 @@ public protocol SessionHandleProtocol: AnyObject, Sendable {
     func sendQueuedNow(id: String) async throws  -> Bool
     
     func setViewAttached(attached: Bool) 
+    
+    func threadId()  -> String
     
     func transcriptStatus()  -> TranscriptStatus
     
@@ -3595,15 +3619,6 @@ open func beginQueuedEdit(id: String, instanceId: String)async  -> QueueEditStar
             errorHandler: nil
             
         )
-}
-    
-open func chatId() -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_pacific_mobile_fn_method_sessionhandle_chat_id(
-            self.uniffiCloneHandle(),uniffiCallStatus
-    )
-})
 }
     
 open func clearQueueError()  {try! rustCall() {
@@ -3818,6 +3833,15 @@ open func setViewAttached(attached: Bool)  {try! rustCall() {
         FfiConverterBool.lower(attached),uniffiCallStatus
     )
 }
+}
+    
+open func threadId() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_pacific_mobile_fn_method_sessionhandle_thread_id(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
 }
     
 open func transcriptStatus() -> TranscriptStatus  {
@@ -4581,9 +4605,9 @@ public func FfiConverterTypeTextSystem_lower(_ value: TextSystem) -> UInt64 {
 
 public protocol TranscriptViewProtocol: AnyObject, Sendable {
     
-    func attach(client: CoreClient, chatId: String)  -> Bool
+    func attach(client: CoreClient, threadId: String)  -> Bool
     
-    func attachSubagent(client: CoreClient, chatId: String, docId: String, frozen: Bool)  -> Bool
+    func attachSubagent(client: CoreClient, threadId: String, docId: String, frozen: Bool)  -> Bool
     
     func close() 
     
@@ -4669,24 +4693,24 @@ public convenience init(text: TextSystem, listener: LayoutListener) {
     
 
     
-open func attach(client: CoreClient, chatId: String) -> Bool  {
+open func attach(client: CoreClient, threadId: String) -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_pacific_mobile_fn_method_transcriptview_attach(
             self.uniffiCloneHandle(),
         FfiConverterTypeCoreClient_lower(client),
-        FfiConverterString.lower(chatId),uniffiCallStatus
+        FfiConverterString.lower(threadId),uniffiCallStatus
     )
 })
 }
     
-open func attachSubagent(client: CoreClient, chatId: String, docId: String, frozen: Bool) -> Bool  {
+open func attachSubagent(client: CoreClient, threadId: String, docId: String, frozen: Bool) -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_pacific_mobile_fn_method_transcriptview_attach_subagent(
             self.uniffiCloneHandle(),
         FfiConverterTypeCoreClient_lower(client),
-        FfiConverterString.lower(chatId),
+        FfiConverterString.lower(threadId),
         FfiConverterString.lower(docId),
         FfiConverterBool.lower(frozen),uniffiCallStatus
     )
@@ -6756,72 +6780,6 @@ public func FfiConverterTypeCaptionSpan_lower(_ value: CaptionSpan) -> RustBuffe
 }
 
 
-public struct ChatConfig: Equatable, Hashable {
-    public var harness: String
-    public var model: String?
-    public var reasoning: String?
-    public var modelOptions: [String: String]
-    public var sandbox: SandboxLevel
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(harness: String, model: String?, reasoning: String?, modelOptions: [String: String], sandbox: SandboxLevel) {
-        self.harness = harness
-        self.model = model
-        self.reasoning = reasoning
-        self.modelOptions = modelOptions
-        self.sandbox = sandbox
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension ChatConfig: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeChatConfig: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChatConfig {
-        return
-            try ChatConfig(
-                harness: FfiConverterString.read(from: &buf), 
-                model: FfiConverterOptionString.read(from: &buf), 
-                reasoning: FfiConverterOptionString.read(from: &buf), 
-                modelOptions: FfiConverterDictionaryStringString.read(from: &buf), 
-                sandbox: FfiConverterTypeSandboxLevel.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: ChatConfig, into buf: inout [UInt8]) {
-        FfiConverterString.write(value.harness, into: &buf)
-        FfiConverterOptionString.write(value.model, into: &buf)
-        FfiConverterOptionString.write(value.reasoning, into: &buf)
-        FfiConverterDictionaryStringString.write(value.modelOptions, into: &buf)
-        FfiConverterTypeSandboxLevel.write(value.sandbox, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeChatConfig_lift(_ buf: RustBuffer) throws -> ChatConfig {
-    return try FfiConverterTypeChatConfig.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeChatConfig_lower(_ value: ChatConfig) -> RustBuffer {
-    return FfiConverterTypeChatConfig.lower(value)
-}
-
-
 public struct CloudAccountInfo: Equatable, Hashable {
     public var slot: String
     public var active: Bool
@@ -6975,7 +6933,7 @@ public func FfiConverterTypeCloudInfo_lower(_ value: CloudInfo) -> RustBuffer {
 
 
 public struct CloudSessionInfo: Equatable, Hashable {
-    public var chatId: String
+    public var threadId: String
     public var deviceId: String
     public var state: String
     public var repo: String?
@@ -6983,8 +6941,8 @@ public struct CloudSessionInfo: Equatable, Hashable {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(chatId: String, deviceId: String, state: String, repo: String?, error: String?) {
-        self.chatId = chatId
+    public init(threadId: String, deviceId: String, state: String, repo: String?, error: String?) {
+        self.threadId = threadId
         self.deviceId = deviceId
         self.state = state
         self.repo = repo
@@ -7007,7 +6965,7 @@ public struct FfiConverterTypeCloudSessionInfo: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CloudSessionInfo {
         return
             try CloudSessionInfo(
-                chatId: FfiConverterString.read(from: &buf), 
+                threadId: FfiConverterString.read(from: &buf), 
                 deviceId: FfiConverterString.read(from: &buf), 
                 state: FfiConverterString.read(from: &buf), 
                 repo: FfiConverterOptionString.read(from: &buf), 
@@ -7016,7 +6974,7 @@ public struct FfiConverterTypeCloudSessionInfo: FfiConverterRustBuffer {
     }
 
     public static func write(_ value: CloudSessionInfo, into buf: inout [UInt8]) {
-        FfiConverterString.write(value.chatId, into: &buf)
+        FfiConverterString.write(value.threadId, into: &buf)
         FfiConverterString.write(value.deviceId, into: &buf)
         FfiConverterString.write(value.state, into: &buf)
         FfiConverterOptionString.write(value.repo, into: &buf)
@@ -7095,7 +7053,7 @@ public func FfiConverterTypeCloudUsageInfo_lower(_ value: CloudUsageInfo) -> Rus
 
 
 public struct ComposerState: Equatable, Hashable {
-    public var chatId: String
+    public var threadId: String
     public var revision: UInt64
     public var title: String
     public var host: HostInfo
@@ -7114,8 +7072,8 @@ public struct ComposerState: Equatable, Hashable {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(chatId: String, revision: UInt64, title: String, host: HostInfo, live: LiveStatus, queue: [QueueItem], pendingSends: [PendingSend], sendState: SendState?, deliveryDegraded: Bool, room: RoomState, transferProgress: Double?, openInput: InputRequest?, queueError: String?, lastSubmittedMessageId: String?, contextUsage: ContextUsage?, transcriptLoad: TranscriptLoad) {
-        self.chatId = chatId
+    public init(threadId: String, revision: UInt64, title: String, host: HostInfo, live: LiveStatus, queue: [QueueItem], pendingSends: [PendingSend], sendState: SendState?, deliveryDegraded: Bool, room: RoomState, transferProgress: Double?, openInput: InputRequest?, queueError: String?, lastSubmittedMessageId: String?, contextUsage: ContextUsage?, transcriptLoad: TranscriptLoad) {
+        self.threadId = threadId
         self.revision = revision
         self.title = title
         self.host = host
@@ -7149,7 +7107,7 @@ public struct FfiConverterTypeComposerState: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ComposerState {
         return
             try ComposerState(
-                chatId: FfiConverterString.read(from: &buf), 
+                threadId: FfiConverterString.read(from: &buf), 
                 revision: FfiConverterUInt64.read(from: &buf), 
                 title: FfiConverterString.read(from: &buf), 
                 host: FfiConverterTypeHostInfo.read(from: &buf), 
@@ -7169,7 +7127,7 @@ public struct FfiConverterTypeComposerState: FfiConverterRustBuffer {
     }
 
     public static func write(_ value: ComposerState, into buf: inout [UInt8]) {
-        FfiConverterString.write(value.chatId, into: &buf)
+        FfiConverterString.write(value.threadId, into: &buf)
         FfiConverterUInt64.write(value.revision, into: &buf)
         FfiConverterString.write(value.title, into: &buf)
         FfiConverterTypeHostInfo.write(value.host, into: &buf)
@@ -7208,15 +7166,15 @@ public struct Connectivity: Equatable, Hashable {
     public var state: ConnectivityState
     public var retryAtMs: Int64?
     public var lastFailure: String?
-    public var degradedChats: [String]
+    public var degradedThreads: [String]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(state: ConnectivityState, retryAtMs: Int64?, lastFailure: String?, degradedChats: [String]) {
+    public init(state: ConnectivityState, retryAtMs: Int64?, lastFailure: String?, degradedThreads: [String]) {
         self.state = state
         self.retryAtMs = retryAtMs
         self.lastFailure = lastFailure
-        self.degradedChats = degradedChats
+        self.degradedThreads = degradedThreads
     }
 
     
@@ -7238,7 +7196,7 @@ public struct FfiConverterTypeConnectivity: FfiConverterRustBuffer {
                 state: FfiConverterTypeConnectivityState.read(from: &buf), 
                 retryAtMs: FfiConverterOptionInt64.read(from: &buf), 
                 lastFailure: FfiConverterOptionString.read(from: &buf), 
-                degradedChats: FfiConverterSequenceString.read(from: &buf)
+                degradedThreads: FfiConverterSequenceString.read(from: &buf)
         )
     }
 
@@ -7246,7 +7204,7 @@ public struct FfiConverterTypeConnectivity: FfiConverterRustBuffer {
         FfiConverterTypeConnectivityState.write(value.state, into: &buf)
         FfiConverterOptionInt64.write(value.retryAtMs, into: &buf)
         FfiConverterOptionString.write(value.lastFailure, into: &buf)
-        FfiConverterSequenceString.write(value.degradedChats, into: &buf)
+        FfiConverterSequenceString.write(value.degradedThreads, into: &buf)
     }
 }
 
@@ -8167,13 +8125,15 @@ public func FfiConverterTypeFrameImage_lower(_ value: FrameImage) -> RustBuffer 
 
 
 public struct FrontPage: Equatable, Hashable {
+    public var spaces: [SessionRow]
     public var pinned: [SessionRow]
     public var sections: [SectionView]
     public var recent: [SessionRow]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(pinned: [SessionRow], sections: [SectionView], recent: [SessionRow]) {
+    public init(spaces: [SessionRow], pinned: [SessionRow], sections: [SectionView], recent: [SessionRow]) {
+        self.spaces = spaces
         self.pinned = pinned
         self.sections = sections
         self.recent = recent
@@ -8195,6 +8155,7 @@ public struct FfiConverterTypeFrontPage: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FrontPage {
         return
             try FrontPage(
+                spaces: FfiConverterSequenceTypeSessionRow.read(from: &buf), 
                 pinned: FfiConverterSequenceTypeSessionRow.read(from: &buf), 
                 sections: FfiConverterSequenceTypeSectionView.read(from: &buf), 
                 recent: FfiConverterSequenceTypeSessionRow.read(from: &buf)
@@ -8202,6 +8163,7 @@ public struct FfiConverterTypeFrontPage: FfiConverterRustBuffer {
     }
 
     public static func write(_ value: FrontPage, into buf: inout [UInt8]) {
+        FfiConverterSequenceTypeSessionRow.write(value.spaces, into: &buf)
         FfiConverterSequenceTypeSessionRow.write(value.pinned, into: &buf)
         FfiConverterSequenceTypeSectionView.write(value.sections, into: &buf)
         FfiConverterSequenceTypeSessionRow.write(value.recent, into: &buf)
@@ -8905,7 +8867,7 @@ public func FfiConverterTypeLinkHit_lower(_ value: LinkHit) -> RustBuffer {
 
 
 public struct LiveStatus: Equatable, Hashable {
-    public var indicator: ChatIndicator
+    public var indicator: ThreadIndicator
     public var turnRunning: Bool
     public var workingSinceMs: Int64?
     public var streaming: Bool
@@ -8913,7 +8875,7 @@ public struct LiveStatus: Equatable, Hashable {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(indicator: ChatIndicator, turnRunning: Bool, workingSinceMs: Int64?, streaming: Bool, canInterrupt: Bool) {
+    public init(indicator: ThreadIndicator, turnRunning: Bool, workingSinceMs: Int64?, streaming: Bool, canInterrupt: Bool) {
         self.indicator = indicator
         self.turnRunning = turnRunning
         self.workingSinceMs = workingSinceMs
@@ -8937,7 +8899,7 @@ public struct FfiConverterTypeLiveStatus: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LiveStatus {
         return
             try LiveStatus(
-                indicator: FfiConverterTypeChatIndicator.read(from: &buf), 
+                indicator: FfiConverterTypeThreadIndicator.read(from: &buf), 
                 turnRunning: FfiConverterBool.read(from: &buf), 
                 workingSinceMs: FfiConverterOptionInt64.read(from: &buf), 
                 streaming: FfiConverterBool.read(from: &buf), 
@@ -8946,7 +8908,7 @@ public struct FfiConverterTypeLiveStatus: FfiConverterRustBuffer {
     }
 
     public static func write(_ value: LiveStatus, into buf: inout [UInt8]) {
-        FfiConverterTypeChatIndicator.write(value.indicator, into: &buf)
+        FfiConverterTypeThreadIndicator.write(value.indicator, into: &buf)
         FfiConverterBool.write(value.turnRunning, into: &buf)
         FfiConverterOptionInt64.write(value.workingSinceMs, into: &buf)
         FfiConverterBool.write(value.streaming, into: &buf)
@@ -9220,14 +9182,14 @@ public func FfiConverterTypeModelOptionChoice_lower(_ value: ModelOptionChoice) 
 
 public struct NewSession: Equatable, Hashable {
     public var target: SessionTarget
-    public var config: ChatConfig?
+    public var config: ThreadConfig?
     public var branch: String?
     public var cwd: String?
     public var title: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(target: SessionTarget, config: ChatConfig?, branch: String?, cwd: String?, title: String?) {
+    public init(target: SessionTarget, config: ThreadConfig?, branch: String?, cwd: String?, title: String?) {
         self.target = target
         self.config = config
         self.branch = branch
@@ -9252,7 +9214,7 @@ public struct FfiConverterTypeNewSession: FfiConverterRustBuffer {
         return
             try NewSession(
                 target: FfiConverterTypeSessionTarget.read(from: &buf), 
-                config: FfiConverterOptionTypeChatConfig.read(from: &buf), 
+                config: FfiConverterOptionTypeThreadConfig.read(from: &buf), 
                 branch: FfiConverterOptionString.read(from: &buf), 
                 cwd: FfiConverterOptionString.read(from: &buf), 
                 title: FfiConverterOptionString.read(from: &buf)
@@ -9261,7 +9223,7 @@ public struct FfiConverterTypeNewSession: FfiConverterRustBuffer {
 
     public static func write(_ value: NewSession, into buf: inout [UInt8]) {
         FfiConverterTypeSessionTarget.write(value.target, into: &buf)
-        FfiConverterOptionTypeChatConfig.write(value.config, into: &buf)
+        FfiConverterOptionTypeThreadConfig.write(value.config, into: &buf)
         FfiConverterOptionString.write(value.branch, into: &buf)
         FfiConverterOptionString.write(value.cwd, into: &buf)
         FfiConverterOptionString.write(value.title, into: &buf)
@@ -9281,6 +9243,68 @@ public func FfiConverterTypeNewSession_lift(_ buf: RustBuffer) throws -> NewSess
 #endif
 public func FfiConverterTypeNewSession_lower(_ value: NewSession) -> RustBuffer {
     return FfiConverterTypeNewSession.lower(value)
+}
+
+
+public struct NewSpace: Equatable, Hashable {
+    public var target: SessionTarget
+    public var title: String
+    public var goal: String?
+    public var config: ThreadConfig?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(target: SessionTarget, title: String, goal: String?, config: ThreadConfig?) {
+        self.target = target
+        self.title = title
+        self.goal = goal
+        self.config = config
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NewSpace: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNewSpace: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NewSpace {
+        return
+            try NewSpace(
+                target: FfiConverterTypeSessionTarget.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                goal: FfiConverterOptionString.read(from: &buf), 
+                config: FfiConverterOptionTypeThreadConfig.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NewSpace, into buf: inout [UInt8]) {
+        FfiConverterTypeSessionTarget.write(value.target, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterOptionString.write(value.goal, into: &buf)
+        FfiConverterOptionTypeThreadConfig.write(value.config, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNewSpace_lift(_ buf: RustBuffer) throws -> NewSpace {
+    return try FfiConverterTypeNewSpace.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNewSpace_lower(_ value: NewSpace) -> RustBuffer {
+    return FfiConverterTypeNewSpace.lower(value)
 }
 
 
@@ -9604,13 +9628,13 @@ public struct ProjectView: Equatable, Hashable {
     public var createdAtMs: Int64
     public var groupKey: String
     public var groupName: String
-    public var indicator: ChatIndicator
+    public var indicator: ThreadIndicator
     public var unseenCount: UInt32
     public var sessions: [SessionRow]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, name: String, path: String, colorIndex: UInt32, deviceId: String, deviceName: String?, deviceOnline: Bool, isCloud: Bool, githubRepo: String?, gitDetected: Bool, createdAtMs: Int64, groupKey: String, groupName: String, indicator: ChatIndicator, unseenCount: UInt32, sessions: [SessionRow]) {
+    public init(id: String, name: String, path: String, colorIndex: UInt32, deviceId: String, deviceName: String?, deviceOnline: Bool, isCloud: Bool, githubRepo: String?, gitDetected: Bool, createdAtMs: Int64, groupKey: String, groupName: String, indicator: ThreadIndicator, unseenCount: UInt32, sessions: [SessionRow]) {
         self.id = id
         self.name = name
         self.path = path
@@ -9658,7 +9682,7 @@ public struct FfiConverterTypeProjectView: FfiConverterRustBuffer {
                 createdAtMs: FfiConverterInt64.read(from: &buf), 
                 groupKey: FfiConverterString.read(from: &buf), 
                 groupName: FfiConverterString.read(from: &buf), 
-                indicator: FfiConverterTypeChatIndicator.read(from: &buf), 
+                indicator: FfiConverterTypeThreadIndicator.read(from: &buf), 
                 unseenCount: FfiConverterUInt32.read(from: &buf), 
                 sessions: FfiConverterSequenceTypeSessionRow.read(from: &buf)
         )
@@ -9678,7 +9702,7 @@ public struct FfiConverterTypeProjectView: FfiConverterRustBuffer {
         FfiConverterInt64.write(value.createdAtMs, into: &buf)
         FfiConverterString.write(value.groupKey, into: &buf)
         FfiConverterString.write(value.groupName, into: &buf)
-        FfiConverterTypeChatIndicator.write(value.indicator, into: &buf)
+        FfiConverterTypeThreadIndicator.write(value.indicator, into: &buf)
         FfiConverterUInt32.write(value.unseenCount, into: &buf)
         FfiConverterSequenceTypeSessionRow.write(value.sessions, into: &buf)
     }
@@ -10712,8 +10736,8 @@ public struct SessionRow: Equatable, Hashable {
     public var reasoning: String?
     public var branch: String?
     public var cwd: String?
-    public var indicator: ChatIndicator
-    public var hostIndicator: ChatIndicator
+    public var indicator: ThreadIndicator
+    public var hostIndicator: ThreadIndicator
     public var workingSinceMs: Int64?
     public var lastActivityMs: Int64
     public var timeLabel: String
@@ -10724,7 +10748,7 @@ public struct SessionRow: Equatable, Hashable {
     public var sectionId: String?
     public var pullRequest: PullRequest?
     public var sendState: SendState?
-    public var parentChatId: String?
+    public var parentThreadId: String?
     public var delegated: Bool
     public var waitingOn: [String]
     public var waitingSinceMs: Int64?
@@ -10733,10 +10757,14 @@ public struct SessionRow: Equatable, Hashable {
     public var sleepUntilMs: Int64?
     public var wokeAtMs: Int64?
     public var waitsOnProcess: Bool
+    public var isSpace: Bool
+    public var goal: String?
+    public var coordinatorId: String?
+    public var spaceThreadCount: UInt32
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, revision: UInt64, title: String, hasTitle: Bool, preview: String?, project: ProjectRef?, deviceId: String, deviceName: String?, deviceOnline: Bool, isCloud: Bool, harness: String?, harnessLabel: String?, model: String?, modelLabel: String?, reasoning: String?, branch: String?, cwd: String?, indicator: ChatIndicator, hostIndicator: ChatIndicator, workingSinceMs: Int64?, lastActivityMs: Int64, timeLabel: String, createdAtMs: Int64, unseen: Bool, archived: Bool, pinned: Bool, sectionId: String?, pullRequest: PullRequest?, sendState: SendState?, parentChatId: String?, delegated: Bool, waitingOn: [String], waitingSinceMs: Int64?, childAsks: Bool, roomGen: UInt32, sleepUntilMs: Int64?, wokeAtMs: Int64?, waitsOnProcess: Bool) {
+    public init(id: String, revision: UInt64, title: String, hasTitle: Bool, preview: String?, project: ProjectRef?, deviceId: String, deviceName: String?, deviceOnline: Bool, isCloud: Bool, harness: String?, harnessLabel: String?, model: String?, modelLabel: String?, reasoning: String?, branch: String?, cwd: String?, indicator: ThreadIndicator, hostIndicator: ThreadIndicator, workingSinceMs: Int64?, lastActivityMs: Int64, timeLabel: String, createdAtMs: Int64, unseen: Bool, archived: Bool, pinned: Bool, sectionId: String?, pullRequest: PullRequest?, sendState: SendState?, parentThreadId: String?, delegated: Bool, waitingOn: [String], waitingSinceMs: Int64?, childAsks: Bool, roomGen: UInt32, sleepUntilMs: Int64?, wokeAtMs: Int64?, waitsOnProcess: Bool, isSpace: Bool, goal: String?, coordinatorId: String?, spaceThreadCount: UInt32) {
         self.id = id
         self.revision = revision
         self.title = title
@@ -10766,7 +10794,7 @@ public struct SessionRow: Equatable, Hashable {
         self.sectionId = sectionId
         self.pullRequest = pullRequest
         self.sendState = sendState
-        self.parentChatId = parentChatId
+        self.parentThreadId = parentThreadId
         self.delegated = delegated
         self.waitingOn = waitingOn
         self.waitingSinceMs = waitingSinceMs
@@ -10775,6 +10803,10 @@ public struct SessionRow: Equatable, Hashable {
         self.sleepUntilMs = sleepUntilMs
         self.wokeAtMs = wokeAtMs
         self.waitsOnProcess = waitsOnProcess
+        self.isSpace = isSpace
+        self.goal = goal
+        self.coordinatorId = coordinatorId
+        self.spaceThreadCount = spaceThreadCount
     }
 
     
@@ -10810,8 +10842,8 @@ public struct FfiConverterTypeSessionRow: FfiConverterRustBuffer {
                 reasoning: FfiConverterOptionString.read(from: &buf), 
                 branch: FfiConverterOptionString.read(from: &buf), 
                 cwd: FfiConverterOptionString.read(from: &buf), 
-                indicator: FfiConverterTypeChatIndicator.read(from: &buf), 
-                hostIndicator: FfiConverterTypeChatIndicator.read(from: &buf), 
+                indicator: FfiConverterTypeThreadIndicator.read(from: &buf), 
+                hostIndicator: FfiConverterTypeThreadIndicator.read(from: &buf), 
                 workingSinceMs: FfiConverterOptionInt64.read(from: &buf), 
                 lastActivityMs: FfiConverterInt64.read(from: &buf), 
                 timeLabel: FfiConverterString.read(from: &buf), 
@@ -10822,7 +10854,7 @@ public struct FfiConverterTypeSessionRow: FfiConverterRustBuffer {
                 sectionId: FfiConverterOptionString.read(from: &buf), 
                 pullRequest: FfiConverterOptionTypePullRequest.read(from: &buf), 
                 sendState: FfiConverterOptionTypeSendState.read(from: &buf), 
-                parentChatId: FfiConverterOptionString.read(from: &buf), 
+                parentThreadId: FfiConverterOptionString.read(from: &buf), 
                 delegated: FfiConverterBool.read(from: &buf), 
                 waitingOn: FfiConverterSequenceString.read(from: &buf), 
                 waitingSinceMs: FfiConverterOptionInt64.read(from: &buf), 
@@ -10830,7 +10862,11 @@ public struct FfiConverterTypeSessionRow: FfiConverterRustBuffer {
                 roomGen: FfiConverterUInt32.read(from: &buf), 
                 sleepUntilMs: FfiConverterOptionInt64.read(from: &buf), 
                 wokeAtMs: FfiConverterOptionInt64.read(from: &buf), 
-                waitsOnProcess: FfiConverterBool.read(from: &buf)
+                waitsOnProcess: FfiConverterBool.read(from: &buf), 
+                isSpace: FfiConverterBool.read(from: &buf), 
+                goal: FfiConverterOptionString.read(from: &buf), 
+                coordinatorId: FfiConverterOptionString.read(from: &buf), 
+                spaceThreadCount: FfiConverterUInt32.read(from: &buf)
         )
     }
 
@@ -10852,8 +10888,8 @@ public struct FfiConverterTypeSessionRow: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.reasoning, into: &buf)
         FfiConverterOptionString.write(value.branch, into: &buf)
         FfiConverterOptionString.write(value.cwd, into: &buf)
-        FfiConverterTypeChatIndicator.write(value.indicator, into: &buf)
-        FfiConverterTypeChatIndicator.write(value.hostIndicator, into: &buf)
+        FfiConverterTypeThreadIndicator.write(value.indicator, into: &buf)
+        FfiConverterTypeThreadIndicator.write(value.hostIndicator, into: &buf)
         FfiConverterOptionInt64.write(value.workingSinceMs, into: &buf)
         FfiConverterInt64.write(value.lastActivityMs, into: &buf)
         FfiConverterString.write(value.timeLabel, into: &buf)
@@ -10864,7 +10900,7 @@ public struct FfiConverterTypeSessionRow: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.sectionId, into: &buf)
         FfiConverterOptionTypePullRequest.write(value.pullRequest, into: &buf)
         FfiConverterOptionTypeSendState.write(value.sendState, into: &buf)
-        FfiConverterOptionString.write(value.parentChatId, into: &buf)
+        FfiConverterOptionString.write(value.parentThreadId, into: &buf)
         FfiConverterBool.write(value.delegated, into: &buf)
         FfiConverterSequenceString.write(value.waitingOn, into: &buf)
         FfiConverterOptionInt64.write(value.waitingSinceMs, into: &buf)
@@ -10873,6 +10909,10 @@ public struct FfiConverterTypeSessionRow: FfiConverterRustBuffer {
         FfiConverterOptionInt64.write(value.sleepUntilMs, into: &buf)
         FfiConverterOptionInt64.write(value.wokeAtMs, into: &buf)
         FfiConverterBool.write(value.waitsOnProcess, into: &buf)
+        FfiConverterBool.write(value.isSpace, into: &buf)
+        FfiConverterOptionString.write(value.goal, into: &buf)
+        FfiConverterOptionString.write(value.coordinatorId, into: &buf)
+        FfiConverterUInt32.write(value.spaceThreadCount, into: &buf)
     }
 }
 
@@ -10956,7 +10996,7 @@ public func FfiConverterTypeStyleDesc_lower(_ value: StyleDesc) -> RustBuffer {
 
 public struct SubagentRow: Equatable, Hashable {
     public var id: String
-    public var chatId: String?
+    public var threadId: String?
     public var deviceName: String?
     public var harness: String?
     public var asks: Bool
@@ -10970,9 +11010,9 @@ public struct SubagentRow: Equatable, Hashable {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, chatId: String?, deviceName: String?, harness: String?, asks: Bool, docId: String?, title: String, model: String?, kind: String?, state: SubagentState, tail: String?, startedAtMs: Int64) {
+    public init(id: String, threadId: String?, deviceName: String?, harness: String?, asks: Bool, docId: String?, title: String, model: String?, kind: String?, state: SubagentState, tail: String?, startedAtMs: Int64) {
         self.id = id
-        self.chatId = chatId
+        self.threadId = threadId
         self.deviceName = deviceName
         self.harness = harness
         self.asks = asks
@@ -11002,7 +11042,7 @@ public struct FfiConverterTypeSubagentRow: FfiConverterRustBuffer {
         return
             try SubagentRow(
                 id: FfiConverterString.read(from: &buf), 
-                chatId: FfiConverterOptionString.read(from: &buf), 
+                threadId: FfiConverterOptionString.read(from: &buf), 
                 deviceName: FfiConverterOptionString.read(from: &buf), 
                 harness: FfiConverterOptionString.read(from: &buf), 
                 asks: FfiConverterBool.read(from: &buf), 
@@ -11018,7 +11058,7 @@ public struct FfiConverterTypeSubagentRow: FfiConverterRustBuffer {
 
     public static func write(_ value: SubagentRow, into buf: inout [UInt8]) {
         FfiConverterString.write(value.id, into: &buf)
-        FfiConverterOptionString.write(value.chatId, into: &buf)
+        FfiConverterOptionString.write(value.threadId, into: &buf)
         FfiConverterOptionString.write(value.deviceName, into: &buf)
         FfiConverterOptionString.write(value.harness, into: &buf)
         FfiConverterBool.write(value.asks, into: &buf)
@@ -11629,6 +11669,72 @@ public func FfiConverterTypeTextRun_lift(_ buf: RustBuffer) throws -> TextRun {
 #endif
 public func FfiConverterTypeTextRun_lower(_ value: TextRun) -> RustBuffer {
     return FfiConverterTypeTextRun.lower(value)
+}
+
+
+public struct ThreadConfig: Equatable, Hashable {
+    public var harness: String
+    public var model: String?
+    public var reasoning: String?
+    public var modelOptions: [String: String]
+    public var sandbox: SandboxLevel
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(harness: String, model: String?, reasoning: String?, modelOptions: [String: String], sandbox: SandboxLevel) {
+        self.harness = harness
+        self.model = model
+        self.reasoning = reasoning
+        self.modelOptions = modelOptions
+        self.sandbox = sandbox
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ThreadConfig: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeThreadConfig: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ThreadConfig {
+        return
+            try ThreadConfig(
+                harness: FfiConverterString.read(from: &buf), 
+                model: FfiConverterOptionString.read(from: &buf), 
+                reasoning: FfiConverterOptionString.read(from: &buf), 
+                modelOptions: FfiConverterDictionaryStringString.read(from: &buf), 
+                sandbox: FfiConverterTypeSandboxLevel.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ThreadConfig, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.harness, into: &buf)
+        FfiConverterOptionString.write(value.model, into: &buf)
+        FfiConverterOptionString.write(value.reasoning, into: &buf)
+        FfiConverterDictionaryStringString.write(value.modelOptions, into: &buf)
+        FfiConverterTypeSandboxLevel.write(value.sandbox, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeThreadConfig_lift(_ buf: RustBuffer) throws -> ThreadConfig {
+    return try FfiConverterTypeThreadConfig.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeThreadConfig_lower(_ value: ThreadConfig) -> RustBuffer {
+    return FfiConverterTypeThreadConfig.lower(value)
 }
 
 
@@ -12439,7 +12545,7 @@ public func FfiConverterTypeVisualSurface_lower(_ value: VisualSurface) -> RustB
 public struct VoiceCallState: Equatable, Hashable {
     public var phase: VoiceCallPhase
     public var orb: VoiceOrb
-    public var chatId: String?
+    public var threadId: String?
     public var work: VoiceCallWork
     public var muted: Bool
     public var speaking: Bool
@@ -12452,10 +12558,10 @@ public struct VoiceCallState: Equatable, Hashable {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(phase: VoiceCallPhase, orb: VoiceOrb, chatId: String?, work: VoiceCallWork, muted: Bool, speaking: Bool, caption: String, captionSpeaker: VoiceSpeaker?, captionItem: String?, microphone: Float, speaker: Float, voices: [String]) {
+    public init(phase: VoiceCallPhase, orb: VoiceOrb, threadId: String?, work: VoiceCallWork, muted: Bool, speaking: Bool, caption: String, captionSpeaker: VoiceSpeaker?, captionItem: String?, microphone: Float, speaker: Float, voices: [String]) {
         self.phase = phase
         self.orb = orb
-        self.chatId = chatId
+        self.threadId = threadId
         self.work = work
         self.muted = muted
         self.speaking = speaking
@@ -12485,7 +12591,7 @@ public struct FfiConverterTypeVoiceCallState: FfiConverterRustBuffer {
             try VoiceCallState(
                 phase: FfiConverterTypeVoiceCallPhase.read(from: &buf), 
                 orb: FfiConverterTypeVoiceOrb.read(from: &buf), 
-                chatId: FfiConverterOptionString.read(from: &buf), 
+                threadId: FfiConverterOptionString.read(from: &buf), 
                 work: FfiConverterTypeVoiceCallWork.read(from: &buf), 
                 muted: FfiConverterBool.read(from: &buf), 
                 speaking: FfiConverterBool.read(from: &buf), 
@@ -12501,7 +12607,7 @@ public struct FfiConverterTypeVoiceCallState: FfiConverterRustBuffer {
     public static func write(_ value: VoiceCallState, into buf: inout [UInt8]) {
         FfiConverterTypeVoiceCallPhase.write(value.phase, into: &buf)
         FfiConverterTypeVoiceOrb.write(value.orb, into: &buf)
-        FfiConverterOptionString.write(value.chatId, into: &buf)
+        FfiConverterOptionString.write(value.threadId, into: &buf)
         FfiConverterTypeVoiceCallWork.write(value.work, into: &buf)
         FfiConverterBool.write(value.muted, into: &buf)
         FfiConverterBool.write(value.speaking, into: &buf)
@@ -13021,107 +13127,13 @@ public func FfiConverterTypeBusyPolicy_lower(_ value: BusyPolicy) -> RustBuffer 
 
 
 
-public enum ChatIndicator: Equatable, Hashable {
-    
-    case working
-    case awaitingInput
-    case waiting
-    case errored
-    case completed
-    case idle
-
-
-
-
-
-}
-
-#if compiler(>=6)
-extension ChatIndicator: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeChatIndicator: FfiConverterRustBuffer {
-    typealias SwiftType = ChatIndicator
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChatIndicator {
-        let variant: Int32 = try readInt(&buf)
-        switch variant {
-        
-        case 1: return .working
-        
-        case 2: return .awaitingInput
-        
-        case 3: return .waiting
-        
-        case 4: return .errored
-        
-        case 5: return .completed
-        
-        case 6: return .idle
-        
-        default: throw UniffiInternalError.unexpectedEnumCase
-        }
-    }
-
-    public static func write(_ value: ChatIndicator, into buf: inout [UInt8]) {
-        switch value {
-        
-        
-        case .working:
-            writeInt(&buf, Int32(1))
-        
-        
-        case .awaitingInput:
-            writeInt(&buf, Int32(2))
-        
-        
-        case .waiting:
-            writeInt(&buf, Int32(3))
-        
-        
-        case .errored:
-            writeInt(&buf, Int32(4))
-        
-        
-        case .completed:
-            writeInt(&buf, Int32(5))
-        
-        
-        case .idle:
-            writeInt(&buf, Int32(6))
-        
-        }
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeChatIndicator_lift(_ buf: RustBuffer) throws -> ChatIndicator {
-    return try FfiConverterTypeChatIndicator.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeChatIndicator_lower(_ value: ChatIndicator) -> RustBuffer {
-    return FfiConverterTypeChatIndicator.lower(value)
-}
-
-
-
-
 public enum ClientEvent: Equatable, Hashable {
     
     case workspaceChanged(revision: UInt64
     )
-    case sessionChanged(chatId: String, revision: UInt64
+    case sessionChanged(threadId: String, revision: UInt64
     )
-    case composerChanged(chatId: String, revision: UInt64
+    case composerChanged(threadId: String, revision: UInt64
     )
     case connectivityChanged(connectivity: Connectivity
     )
@@ -13153,10 +13165,10 @@ public struct FfiConverterTypeClientEvent: FfiConverterRustBuffer {
         case 1: return .workspaceChanged(revision: try FfiConverterUInt64.read(from: &buf)
         )
         
-        case 2: return .sessionChanged(chatId: try FfiConverterString.read(from: &buf), revision: try FfiConverterUInt64.read(from: &buf)
+        case 2: return .sessionChanged(threadId: try FfiConverterString.read(from: &buf), revision: try FfiConverterUInt64.read(from: &buf)
         )
         
-        case 3: return .composerChanged(chatId: try FfiConverterString.read(from: &buf), revision: try FfiConverterUInt64.read(from: &buf)
+        case 3: return .composerChanged(threadId: try FfiConverterString.read(from: &buf), revision: try FfiConverterUInt64.read(from: &buf)
         )
         
         case 4: return .connectivityChanged(connectivity: try FfiConverterTypeConnectivity.read(from: &buf)
@@ -13181,15 +13193,15 @@ public struct FfiConverterTypeClientEvent: FfiConverterRustBuffer {
             FfiConverterUInt64.write(revision, into: &buf)
             
         
-        case let .sessionChanged(chatId,revision):
+        case let .sessionChanged(threadId,revision):
             writeInt(&buf, Int32(2))
-            FfiConverterString.write(chatId, into: &buf)
+            FfiConverterString.write(threadId, into: &buf)
             FfiConverterUInt64.write(revision, into: &buf)
             
         
-        case let .composerChanged(chatId,revision):
+        case let .composerChanged(threadId,revision):
             writeInt(&buf, Int32(3))
-            FfiConverterString.write(chatId, into: &buf)
+            FfiConverterString.write(threadId, into: &buf)
             FfiConverterUInt64.write(revision, into: &buf)
             
         
@@ -16175,6 +16187,100 @@ public func FfiConverterTypeTerminalPhase_lower(_ value: TerminalPhase) -> RustB
 
 
 
+public enum ThreadIndicator: Equatable, Hashable {
+    
+    case working
+    case awaitingInput
+    case waiting
+    case errored
+    case completed
+    case idle
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ThreadIndicator: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeThreadIndicator: FfiConverterRustBuffer {
+    typealias SwiftType = ThreadIndicator
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ThreadIndicator {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .working
+        
+        case 2: return .awaitingInput
+        
+        case 3: return .waiting
+        
+        case 4: return .errored
+        
+        case 5: return .completed
+        
+        case 6: return .idle
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ThreadIndicator, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .working:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .awaitingInput:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .waiting:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .errored:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .completed:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .idle:
+            writeInt(&buf, Int32(6))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeThreadIndicator_lift(_ buf: RustBuffer) throws -> ThreadIndicator {
+    return try FfiConverterTypeThreadIndicator.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeThreadIndicator_lower(_ value: ThreadIndicator) -> RustBuffer {
+    return FfiConverterTypeThreadIndicator.lower(value)
+}
+
+
+
+
 public enum TranscriptLoad: Equatable, Hashable {
     
     case ready
@@ -17614,30 +17720,6 @@ fileprivate struct FfiConverterOptionTypeBillingPlanInfo: FfiConverterRustBuffer
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-fileprivate struct FfiConverterOptionTypeChatConfig: FfiConverterRustBuffer {
-    typealias SwiftType = ChatConfig?
-
-    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
-        guard let value = value else {
-            writeInt(&buf, Int8(0))
-            return
-        }
-        writeInt(&buf, Int8(1))
-        FfiConverterTypeChatConfig.write(value, into: &buf)
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
-        switch try readInt(&buf) as Int8 {
-        case 0: return nil
-        case 1: return try FfiConverterTypeChatConfig.read(from: &buf)
-        default: throw UniffiInternalError.unexpectedOptionalTag
-        }
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
 fileprivate struct FfiConverterOptionTypeContextUsage: FfiConverterRustBuffer {
     typealias SwiftType = ContextUsage?
 
@@ -17942,6 +18024,30 @@ fileprivate struct FfiConverterOptionTypeTerminalSelection: FfiConverterRustBuff
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeTerminalSelection.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeThreadConfig: FfiConverterRustBuffer {
+    typealias SwiftType = ThreadConfig?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeThreadConfig.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeThreadConfig.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -19770,19 +19876,19 @@ private let initializationResult: InitializationResult = {
     if (uniffi_pacific_mobile_checksum_method_clientlistener_on_event() != 28744) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_pacific_mobile_checksum_method_coreclient_archive_session() != 3969) {
+    if (uniffi_pacific_mobile_checksum_method_coreclient_archive_session() != 35661) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_pacific_mobile_checksum_method_coreclient_archived_sessions() != 35224) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_pacific_mobile_checksum_method_coreclient_assign_section() != 45832) {
+    if (uniffi_pacific_mobile_checksum_method_coreclient_assign_section() != 28942) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_pacific_mobile_checksum_method_coreclient_child_sessions() != 16894) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_pacific_mobile_checksum_method_coreclient_close_session() != 64284) {
+    if (uniffi_pacific_mobile_checksum_method_coreclient_close_session() != 21298) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_pacific_mobile_checksum_method_coreclient_cloud_models() != 51830) {
@@ -19800,6 +19906,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_pacific_mobile_checksum_method_coreclient_create_session() != 42877) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_pacific_mobile_checksum_method_coreclient_create_space() != 29230) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_pacific_mobile_checksum_method_coreclient_create_worktree() != 8254) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -19809,7 +19918,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_pacific_mobile_checksum_method_coreclient_delete_section() != 41304) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_pacific_mobile_checksum_method_coreclient_delete_session() != 32570) {
+    if (uniffi_pacific_mobile_checksum_method_coreclient_delete_session() != 45220) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_pacific_mobile_checksum_method_coreclient_device_id() != 63108) {
@@ -19839,10 +19948,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_pacific_mobile_checksum_method_coreclient_list_refs() != 19145) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_pacific_mobile_checksum_method_coreclient_mark_seen() != 65258) {
+    if (uniffi_pacific_mobile_checksum_method_coreclient_mark_seen() != 50001) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_pacific_mobile_checksum_method_coreclient_move_pin() != 51824) {
+    if (uniffi_pacific_mobile_checksum_method_coreclient_move_pin() != 21323) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_pacific_mobile_checksum_method_coreclient_network_path_changed() != 8865) {
@@ -19857,19 +19966,19 @@ private let initializationResult: InitializationResult = {
     if (uniffi_pacific_mobile_checksum_method_coreclient_on_foreground() != 3728) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_pacific_mobile_checksum_method_coreclient_open_session() != 42294) {
+    if (uniffi_pacific_mobile_checksum_method_coreclient_open_session() != 10272) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_pacific_mobile_checksum_method_coreclient_org_id() != 20310) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_pacific_mobile_checksum_method_coreclient_pin_session() != 47697) {
+    if (uniffi_pacific_mobile_checksum_method_coreclient_pin_session() != 15902) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_pacific_mobile_checksum_method_coreclient_pin_session_at() != 52693) {
+    if (uniffi_pacific_mobile_checksum_method_coreclient_pin_session_at() != 971) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_pacific_mobile_checksum_method_coreclient_place_session() != 13046) {
+    if (uniffi_pacific_mobile_checksum_method_coreclient_place_session() != 29310) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_pacific_mobile_checksum_method_coreclient_preload_sessions() != 58378) {
@@ -19899,22 +20008,22 @@ private let initializationResult: InitializationResult = {
     if (uniffi_pacific_mobile_checksum_method_coreclient_rename_section() != 139) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_pacific_mobile_checksum_method_coreclient_rename_session() != 30664) {
+    if (uniffi_pacific_mobile_checksum_method_coreclient_rename_session() != 24464) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_pacific_mobile_checksum_method_coreclient_search() != 18585) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_pacific_mobile_checksum_method_coreclient_search_files() != 30154) {
+    if (uniffi_pacific_mobile_checksum_method_coreclient_search_files() != 5213) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_pacific_mobile_checksum_method_coreclient_session() != 64484) {
+    if (uniffi_pacific_mobile_checksum_method_coreclient_session() != 29332) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_pacific_mobile_checksum_method_coreclient_session_config() != 35384) {
+    if (uniffi_pacific_mobile_checksum_method_coreclient_session_config() != 20877) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_pacific_mobile_checksum_method_coreclient_session_row() != 38204) {
+    if (uniffi_pacific_mobile_checksum_method_coreclient_session_row() != 51861) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_pacific_mobile_checksum_method_coreclient_set_network_online() != 8931) {
@@ -19923,28 +20032,31 @@ private let initializationResult: InitializationResult = {
     if (uniffi_pacific_mobile_checksum_method_coreclient_set_section_collapsed() != 64985) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_pacific_mobile_checksum_method_coreclient_set_session_config() != 11736) {
+    if (uniffi_pacific_mobile_checksum_method_coreclient_set_session_config() != 59423) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_pacific_mobile_checksum_method_coreclient_shutdown() != 21097) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_pacific_mobile_checksum_method_coreclient_sleep_session() != 3308) {
+    if (uniffi_pacific_mobile_checksum_method_coreclient_sleep_session() != 20399) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_pacific_mobile_checksum_method_coreclient_stop_waiting() != 31546) {
+    if (uniffi_pacific_mobile_checksum_method_coreclient_space_threads() != 15568) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_pacific_mobile_checksum_method_coreclient_stop_waiting() != 3222) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_pacific_mobile_checksum_method_coreclient_switch_ref() != 19856) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_pacific_mobile_checksum_method_coreclient_switch_session_ref() != 56784) {
+    if (uniffi_pacific_mobile_checksum_method_coreclient_switch_session_ref() != 30236) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_pacific_mobile_checksum_method_coreclient_unarchive_session() != 2319) {
+    if (uniffi_pacific_mobile_checksum_method_coreclient_unarchive_session() != 414) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_pacific_mobile_checksum_method_coreclient_unpin_session() != 31671) {
+    if (uniffi_pacific_mobile_checksum_method_coreclient_unpin_session() != 56809) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_pacific_mobile_checksum_method_coreclient_unregister_push_target() != 59311) {
@@ -19959,7 +20071,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_pacific_mobile_checksum_method_coreclient_user_id() != 18559) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_pacific_mobile_checksum_method_coreclient_warm_direct() != 19692) {
+    if (uniffi_pacific_mobile_checksum_method_coreclient_warm_direct() != 27216) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_pacific_mobile_checksum_method_coreclient_workspace() != 52632) {
@@ -19980,7 +20092,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_pacific_mobile_checksum_method_coreclient_cloud_enable() != 23086) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_pacific_mobile_checksum_method_coreclient_cloud_session_action() != 48872) {
+    if (uniffi_pacific_mobile_checksum_method_coreclient_cloud_session_action() != 43744) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_pacific_mobile_checksum_method_coreclient_cloud_sessions() != 24652) {
@@ -19992,7 +20104,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_pacific_mobile_checksum_method_coreclient_create_cloud_project() != 64551) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_pacific_mobile_checksum_method_coreclient_create_cloud_session() != 51856) {
+    if (uniffi_pacific_mobile_checksum_method_coreclient_create_cloud_session() != 28619) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_pacific_mobile_checksum_method_coreclient_github_branches() != 56023) {
@@ -20034,10 +20146,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_pacific_mobile_checksum_method_coreclient_vault_usage() != 35486) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_pacific_mobile_checksum_method_coreclient_create_side_chat() != 2366) {
+    if (uniffi_pacific_mobile_checksum_method_coreclient_create_side_thread() != 14579) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_pacific_mobile_checksum_method_coreclient_fork_side_chat() != 13346) {
+    if (uniffi_pacific_mobile_checksum_method_coreclient_fork_side_thread() != 19882) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_pacific_mobile_checksum_method_coreclient_device_activate_account() != 21698) {
@@ -20070,7 +20182,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_pacific_mobile_checksum_method_coreclient_attach_terminal() != 30685) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_pacific_mobile_checksum_method_coreclient_open_terminal() != 29405) {
+    if (uniffi_pacific_mobile_checksum_method_coreclient_open_terminal() != 2254) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_pacific_mobile_checksum_method_uploadprogress_on_progress() != 48052) {
@@ -20080,9 +20192,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_pacific_mobile_checksum_method_sessionhandle_begin_queued_edit() != 20676) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_pacific_mobile_checksum_method_sessionhandle_chat_id() != 37129) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_pacific_mobile_checksum_method_sessionhandle_clear_queue_error() != 60681) {
@@ -20140,6 +20249,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_pacific_mobile_checksum_method_sessionhandle_set_view_attached() != 54154) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_pacific_mobile_checksum_method_sessionhandle_thread_id() != 40084) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_pacific_mobile_checksum_method_sessionhandle_transcript_status() != 25226) {
@@ -20217,10 +20329,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_pacific_mobile_checksum_method_platformmeasurer_measure_run() != 56137) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_pacific_mobile_checksum_method_transcriptview_attach() != 31078) {
+    if (uniffi_pacific_mobile_checksum_method_transcriptview_attach() != 38895) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_pacific_mobile_checksum_method_transcriptview_attach_subagent() != 8465) {
+    if (uniffi_pacific_mobile_checksum_method_transcriptview_attach_subagent() != 23577) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_pacific_mobile_checksum_method_transcriptview_close() != 44449) {

@@ -1,18 +1,18 @@
 // Account deletion, as promised in the privacy policy (apps/landing/src/pages/privacy.astro):
-// the account, profile and organization membership; chats, projects, devices
+// the account, profile and organization membership; threads, projects, devices
 // and their backups; connected agent and GitHub accounts; cloud machines.
 // Billing records (Cloud metering, credits, Stripe) are kept as long as tax
 // and accounting law requires.
 //
 // The WorkOS user is deleted synchronously by the caller (admin or the user)
 // so sign-in stops at once. Everything else runs in AccountPurgeWorkflow: a
-// heavy user can own thousands of chat rooms, which is more subrequests than
+// heavy user can own thousands of thread rooms, which is more subrequests than
 // one Worker invocation may make, and every step must be retried until done.
 //
 // Durable Object storage is wiped with deleteAll(); Cloudflare's point-in-time
 // recovery for it lapses after 30 days, which is the backup window the policy
 // states. Each wiped room keeps a bare purge marker so a device that still
-// holds an unexpired access token can't sync the chats back.
+// holds an unexpired access token can't sync the threads back.
 
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { forgetCard } from "./card-cache";
@@ -61,7 +61,7 @@ type PurgeEnv = Pick<
   | "ERRORS_DB"
 >;
 
-const CHAT_CHUNK = 50;
+const THREAD_CHUNK = 50;
 const CLOUD_WAIT_ROUNDS = 20;
 
 const roomCall = async (
@@ -92,26 +92,26 @@ const purgeRoom = async (
 };
 
 export const purgeInventory = async (env: PurgeEnv, userId: string, orgIds: readonly string[]): Promise<PurgeInventory> => {
-  const chats = new Set<string>();
+  const threads = new Set<string>();
   const devices = new Set<string>();
   for (const orgId of orgIds) {
     const res = await roomCall(env.REGISTRY_ROOMS, `reg1/${orgId}/${userId}`, userId, PURGE_INVENTORY_PATH, { method: "GET" });
     if (!res) continue;
     if (!res.ok) throw new Error(`reading the ${orgId} registry failed: HTTP ${res.status}`);
     const body = (await res.json()) as { chats?: string[]; devices?: string[] };
-    for (const id of body.chats ?? []) chats.add(id);
+    for (const id of body.chats ?? []) threads.add(id);
     for (const id of body.devices ?? []) devices.add(id);
   }
-  return { chats: [...chats], devices: [...devices], orgs: [...orgIds] };
+  return { chats: [...threads], devices: [...devices], orgs: [...orgIds] };
 };
 
-export const purgeChats = async (env: PurgeEnv, userId: string, chatIds: readonly string[]) => {
+export const purgeThreads = async (env: PurgeEnv, userId: string, threadIds: readonly string[]) => {
   let purged = 0;
   let skipped = 0;
-  for (const chatId of chatIds) {
-    const chat = await purgeRoom(env.CHAT_ROOMS, `chat2/${chatId}`, userId);
-    const legacy = await purgeRoom(env.SESSION_ROOMS, `s2/${chatId}`, userId);
-    if (chat === "foreign" || legacy === "foreign") skipped++;
+  for (const threadId of threadIds) {
+    const thread = await purgeRoom(env.CHAT_ROOMS, `chat2/${threadId}`, userId);
+    const legacy = await purgeRoom(env.SESSION_ROOMS, `s2/${threadId}`, userId);
+    if (thread === "foreign" || legacy === "foreign") skipped++;
     else purged++;
   }
   return { purged, skipped };
@@ -189,7 +189,7 @@ export const purgeErrorReports = async (env: PurgeEnv, userId: string, email?: s
   return deleted;
 };
 
-/** The per-user rooms that index everything else; purged last so a retried run can still find the chats. */
+/** The per-user rooms that index everything else; purged last so a retried run can still find the threads. */
 export const purgeUserRooms = async (env: PurgeEnv, userId: string, orgIds: readonly string[]): Promise<void> => {
   for (const orgId of orgIds) {
     await purgeRoom(env.SESSION_ROOMS, `ws4/${orgId}/${userId}`, userId, true);
@@ -227,9 +227,9 @@ export class AccountPurgeWorkflow extends WorkflowEntrypoint<Env, AccountPurgePa
         report.cloudSessionsLeft = await step.do(`cloud-${round}`, STEP, () => destroyCloud(env, userId, orgIds));
       }
 
-      for (let i = 0; i < inventory.chats.length; i += CHAT_CHUNK) {
-        const chunk = inventory.chats.slice(i, i + CHAT_CHUNK);
-        const done = await step.do(`chats-${i / CHAT_CHUNK}`, STEP, () => purgeChats(env, userId, chunk));
+      for (let i = 0; i < inventory.chats.length; i += THREAD_CHUNK) {
+        const chunk = inventory.chats.slice(i, i + THREAD_CHUNK);
+        const done = await step.do(`chats-${i / THREAD_CHUNK}`, STEP, () => purgeThreads(env, userId, chunk));
         report.chats += done.purged;
         report.chatsSkipped += done.skipped;
       }

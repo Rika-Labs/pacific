@@ -41,9 +41,9 @@ import uniffi.pacific_core.SubagentState
 
 sealed interface InspectorPage {
     data class Companions(val section: CompanionSection?) : InspectorPage
-    data class Terminal(val terminalId: String?, val chat: String? = null) : InspectorPage
+    data class Terminal(val terminalId: String?, val thread: String? = null) : InspectorPage
     data class Subagent(val parent: String, val doc: String, val title: String, val running: Boolean) : InspectorPage
-    data class SideChat(val id: String) : InspectorPage
+    data class SideThread(val id: String) : InspectorPage
 }
 
 @Stable
@@ -55,14 +55,14 @@ class TabletShellState {
     var settings by mutableStateOf<String?>(null)
     var draftToken by mutableIntStateOf(0)
         private set
-    var inspectorChat by mutableStateOf<String?>(null)
+    var inspectorThread by mutableStateOf<String?>(null)
         private set
     val inspector = mutableStateListOf<InspectorPage>()
-    val inspectorShown: Boolean get() = inspectorChat != null && inspector.isNotEmpty()
+    val inspectorShown: Boolean get() = inspectorThread != null && inspector.isNotEmpty()
 
     fun select(id: String?) {
         selected = id
-        if (inspectorShown && inspectorChat != id) {
+        if (inspectorShown && inspectorThread != id) {
             if (id == null) hideInspector() else show(id, listOf(InspectorPage.Companions(null)))
         }
     }
@@ -72,13 +72,13 @@ class TabletShellState {
         draftToken++
     }
 
-    fun toggleCompanions(chatId: String, section: CompanionSection?) {
-        if (inspectorShown && inspectorChat == chatId && inspector.size == 1 && section == null) return hideInspector()
-        show(chatId, listOf(InspectorPage.Companions(section)))
+    fun toggleCompanions(threadId: String, section: CompanionSection?) {
+        if (inspectorShown && inspectorThread == threadId && inspector.size == 1 && section == null) return hideInspector()
+        show(threadId, listOf(InspectorPage.Companions(section)))
     }
 
-    fun push(chatId: String, page: InspectorPage) {
-        if (inspectorChat != chatId || inspector.isEmpty()) show(chatId, listOf(InspectorPage.Companions(null)))
+    fun push(threadId: String, page: InspectorPage) {
+        if (inspectorThread != threadId || inspector.isEmpty()) show(threadId, listOf(InspectorPage.Companions(null)))
         inspector.add(page)
     }
 
@@ -88,11 +88,11 @@ class TabletShellState {
 
     fun hideInspector() {
         inspector.clear()
-        inspectorChat = null
+        inspectorThread = null
     }
 
-    private fun show(chatId: String, pages: List<InspectorPage>) {
-        inspectorChat = chatId
+    private fun show(threadId: String, pages: List<InspectorPage>) {
+        inspectorThread = threadId
         inspector.clear()
         inspector.addAll(pages)
     }
@@ -107,7 +107,7 @@ fun TabletShell(
     sidebar: @Composable () -> Unit,
     session: @Composable (String) -> Unit,
     draft: @Composable () -> Unit,
-    page: @Composable (chatId: String, page: InspectorPage) -> Unit,
+    page: @Composable (threadId: String, page: InspectorPage) -> Unit,
 ) {
     val sidebarShown = shell.sidebar && !(shell.inspectorShown && !roomy)
     androidx.activity.compose.BackHandler(shell.inspectorShown) { shell.pop() }
@@ -135,9 +135,9 @@ fun TabletShell(
             Row(Modifier.fillMaxHeight()) {
                 VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Box(Modifier.width(400.dp).fillMaxHeight().background(MaterialTheme.colorScheme.surfaceContainerLow)) {
-                    val chat = shell.inspectorChat
+                    val thread = shell.inspectorThread
                     val top = shell.inspector.lastOrNull()
-                    if (chat != null && top != null) {
+                    if (thread != null && top != null) {
                         AnimatedContent(
                             shell.inspector.size to top,
                             transitionSpec = {
@@ -146,7 +146,7 @@ fun TabletShell(
                                     (slideOutHorizontally { if (forward) -it / 3 else it } + fadeOut())
                             },
                             label = "inspector",
-                        ) { (_, p) -> page(chat, p) }
+                        ) { (_, p) -> page(thread, p) }
                     }
                 }
             }
@@ -156,11 +156,11 @@ fun TabletShell(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun InspectorPageContent(model: AppModel, shell: TabletShellState, chatId: String, page: InspectorPage) {
+fun InspectorPageContent(model: AppModel, shell: TabletShellState, threadId: String, page: InspectorPage) {
     when (page) {
         is InspectorPage.Companions -> Column(Modifier.fillMaxSize()) {
-            val c = rememberCompanions(model, chatId)
-            val title = model.row(chatId)?.let { if (it.parentChatId != null) childHeading(it) else it.title } ?: "Session"
+            val c = rememberCompanions(model, threadId)
+            val title = model.row(threadId)?.let { if (it.parentThreadId != null) childHeading(it) else it.title } ?: "Thread"
             Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(title, style = MaterialTheme.typography.titleLargeEmphasized, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -171,20 +171,20 @@ fun InspectorPageContent(model: AppModel, shell: TabletShellState, chatId: Strin
             Spacer(Modifier.size(8.dp))
             CompanionsContent(
                 model,
-                chatId,
+                threadId,
                 title,
                 page.section,
                 dismissThen = { it() },
                 onOpenSubagent = { a ->
-                    a.docId?.let { doc -> shell.push(chatId, InspectorPage.Subagent(chatId, doc, a.title, a.state == SubagentState.RUNNING)) }
+                    a.docId?.let { doc -> shell.push(threadId, InspectorPage.Subagent(threadId, doc, a.title, a.state == SubagentState.RUNNING)) }
                 },
-                onOpenSideChat = { id -> shell.push(chatId, InspectorPage.SideChat(id)) },
-                onOpenTerminal = { tab -> shell.push(chatId, InspectorPage.Terminal(tab?.ref?.id)) },
+                onOpenSideThread = { id -> shell.push(threadId, InspectorPage.SideThread(id)) },
+                onOpenTerminal = { tab -> shell.push(threadId, InspectorPage.Terminal(tab?.ref?.id)) },
                 showTitle = false,
                 modifier = Modifier.weight(1f),
             )
         }
-        is InspectorPage.Terminal -> TerminalScreen(model, page.chat ?: chatId, terminalId = page.terminalId, onBack = shell::pop, raiseKeyboard = false)
+        is InspectorPage.Terminal -> TerminalScreen(model, page.thread ?: threadId, terminalId = page.terminalId, onBack = shell::pop, raiseKeyboard = false)
         is InspectorPage.Subagent -> SubagentScreen(
             model,
             parentId = page.parent,
@@ -192,16 +192,16 @@ fun InspectorPageContent(model: AppModel, shell: TabletShellState, chatId: Strin
             title = page.title,
             running = page.running,
             onBack = shell::pop,
-            onOpenSubagent = { parent, doc, title, running -> shell.push(chatId, InspectorPage.Subagent(parent, doc, title, running)) },
+            onOpenSubagent = { parent, doc, title, running -> shell.push(threadId, InspectorPage.Subagent(parent, doc, title, running)) },
         )
-        is InspectorPage.SideChat -> SessionScreen(
+        is InspectorPage.SideThread -> SessionScreen(
             model,
             page.id,
             onBack = shell::pop,
-            onOpenSideChat = { id -> shell.push(chatId, InspectorPage.SideChat(id)) },
-            onOpenChat = shell::select,
-            onOpenTerminal = { chat, terminal -> shell.push(chatId, InspectorPage.Terminal(terminal, chat)) },
-            onOpenSubagent = { parent, doc, title, running -> shell.push(chatId, InspectorPage.Subagent(parent, doc, title, running)) },
+            onOpenSideThread = { id -> shell.push(threadId, InspectorPage.SideThread(id)) },
+            onOpenThread = shell::select,
+            onOpenTerminal = { thread, terminal -> shell.push(threadId, InspectorPage.Terminal(terminal, thread)) },
+            onOpenSubagent = { parent, doc, title, running -> shell.push(threadId, InspectorPage.Subagent(parent, doc, title, running)) },
         )
     }
 }

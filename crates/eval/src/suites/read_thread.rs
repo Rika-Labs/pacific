@@ -1163,6 +1163,7 @@ fn build_tasks(rng: &mut SplitMix64) -> Vec<ReadTask> {
             status: Some(MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         };
 
         let ok_call = match spec.kind {
@@ -1198,6 +1199,7 @@ fn build_tasks(rng: &mut SplitMix64) -> Vec<ReadTask> {
             status: Some(MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         };
 
         tasks.push(ReadTask {
@@ -1447,6 +1449,7 @@ fn build_tasks(rng: &mut SplitMix64) -> Vec<ReadTask> {
                 status: Some(MessageStatus::Complete),
                 continuation_of: None,
                 duration_ms: None,
+                reactions: Vec::new(),
             };
         }
         // Tail image & visual pointers that MUST survive Compact mode.
@@ -1476,6 +1479,7 @@ fn build_tasks(rng: &mut SplitMix64) -> Vec<ReadTask> {
             status: Some(MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         };
 
         tasks.push(ReadTask {
@@ -1650,6 +1654,7 @@ fn build_filler_transcript(
             status: Some(MessageStatus::Complete),
             continuation_of: None,
             duration_ms: Some(120 + (rng.next_usize(400) as i64)),
+            reactions: Vec::new(),
         });
     }
     entries
@@ -1688,6 +1693,7 @@ fn text_entry(id: &str, role: MessageRole, text: &str, ts_ms: i64) -> SessionMes
         status: Some(MessageStatus::Complete),
         continuation_of: None,
         duration_ms: None,
+        reactions: Vec::new(),
     }
 }
 
@@ -1717,7 +1723,7 @@ fn tool_part(
         output_truncated: false,
         output_lines: None,
         review: None,
-        chats: Vec::new(),
+        threads: Vec::new(),
         privacy_suppressed: false,
         execution_key: None,
     }

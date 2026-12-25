@@ -11,7 +11,7 @@ import uniffi.pacific_core.TranscriptLoad
 
 class SessionNoticesTest {
     @Test
-    fun a_chat_with_something_to_show_says_nothing() {
+    fun a_thread_with_something_to_show_says_nothing() {
         assertNull(EmptyNotice.of(TranscriptLoad.READY))
     }
 
@@ -19,8 +19,8 @@ class SessionNoticesTest {
     fun the_empty_states_use_the_desktops_words() {
         assertEquals("Syncing…", EmptyNotice.of(TranscriptLoad.SYNCING)?.text)
         assertEquals("Reconnecting…", EmptyNotice.of(TranscriptLoad.RECONNECTING)?.text)
-        assertEquals("Offline — this chat loads when you're back online", EmptyNotice.of(TranscriptLoad.OFFLINE)?.text)
-        assertEquals("This chat lives on another device — it loads when that device is back online", EmptyNotice.of(TranscriptLoad.HOST_AWAY)?.text)
+        assertEquals("Offline — this thread loads when you're back online", EmptyNotice.of(TranscriptLoad.OFFLINE)?.text)
+        assertEquals("This thread lives on another device — it loads when that device is back online", EmptyNotice.of(TranscriptLoad.HOST_AWAY)?.text)
     }
 
     @Test
@@ -47,7 +47,7 @@ class SessionNoticesTest {
     }
 
     @Test
-    fun a_cloud_chats_send_waits_for_its_machine_without_a_banner() {
+    fun a_cloud_threads_send_waits_for_its_machine_without_a_banner() {
         assertNull(banner(SendState.QUEUED, cloud = true))
         assertEquals("Offline — sends are saved", banner(SendState.QUEUED, cloud = true, connectivity = ConnectivityState.OFFLINE))
         assertEquals("Offline — sends are saved", banner(SendState.QUEUED, connectivity = ConnectivityState.OFFLINE))
