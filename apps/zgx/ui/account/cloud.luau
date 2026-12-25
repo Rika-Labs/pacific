@@ -75,7 +75,14 @@ export type MovingState = {
 	skipped_files: { string }?,
 	created_worktree: boolean?,
 }
-export type SetupRun = { status: string?, exit_code: number?, log_path: string? }
+export type SetupRun = {
+	ok: boolean?,
+	outcome: string?,
+	exit_code: number?,
+	timed_out: boolean?,
+	log_path: string?,
+	duration_ms: number?,
+}
 export type HookLog = { hook: string, path: string, content: string, exists: boolean }
 export type Repo = {
 	name: string,
@@ -122,6 +129,7 @@ M.wakes = ui.state("account_cloud_wakes", {} :: { [string]: { busy: boolean?, fa
 M.snapshots = ui.state("account_cloud_snapshots", {} :: { Snapshot })
 M.snapshots_available = ui.state("account_cloud_snapshots_available", false)
 M.snapshots_loading = ui.state("account_cloud_snapshots_loading", false)
+M.snapshots_failure = ui.state("account_cloud_snapshots_failure", nil :: string?)
 M.moving_chat = ui.state("account_cloud_moving_chat", {} :: { [string]: MovingState })
 do
 	local was = M.wakes:peek()
@@ -568,15 +576,17 @@ function M.load_snapshots(force: boolean?)
 	M.ask_snapshots():after(function(reply: any)
 		snap_reading = false
 		M.snapshots_loading:set(false)
+		M.snapshots_failure:set(nil)
 		local available = reply ~= nil and reply.available == true
 		M.snapshots_available:set(available)
 		local list = (reply and reply.snapshots) or {}
 		if not same(M.snapshots:peek(), list) then
 			M.snapshots:set(list)
 		end
-	end, function()
+	end, function(e: any)
 		snap_reading = false
 		M.snapshots_loading:set(false)
+		M.snapshots_failure:set(word_of(e))
 	end)
 end
 
@@ -712,6 +722,7 @@ function M.forget()
 	M.wakes:set({})
 	M.snapshots:set({})
 	M.snapshots_available:set(false)
+	M.snapshots_failure:set(nil)
 	M.moving_chat:set({})
 end
 

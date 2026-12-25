@@ -1,6 +1,6 @@
 # Cloud device and credential vault
 
-Status: v1 implementation (2026-10-01). Supersedes the "restricted runners are deferred"
+Status: v2 implementation (2026-12-25; supersedes v1 2026-10-01). Supersedes the "restricted runners are deferred"
 note in the encrypted-sync RFC for the Cloud device only.
 
 ## Product shape
@@ -24,8 +24,10 @@ device list shows it.
   Each session sandbox clones its project's repository from the branch picked in the composer;
   agents get the user's own GitHub token, narrowed to that repository, for `git push` and
   `gh pr create`, so pushes and pull requests are the user's (see "GitHub").
-- Side threads an agent spawns (`parentChatId`) run in their parent session's sandbox: they work
-  on the same files.
+- **Side threads and delegation placement.** Subagent threads (`parentChatId`) default to
+  `placement: "shared"` or `"fresh"`: `shared` runs inside the parent session's sandbox (sharing
+  its checkout and files), while `fresh` spawns a dedicated Cloud sandbox inheriting the parent's
+  repository and reach (one level deep).
 - Opt-in. Nothing is provisioned, and no credential leaves a device, until the user enables
   Cloud in Settings → Cloud. Local login stays the default everywhere.
 
@@ -39,6 +41,8 @@ session engine ┘  runner JWT   Worker │    secret KEK (rotatable), daily can
  (one sandbox                         │
   per session)                        ├─ CloudAccount DO per (org, user): account,
                                       │    sessions (repo + sandbox + lifecycle each), metering
+                                      ├─ ProjectBakery DO per org (`bakery1/{orgId}`):
+                                      │    saved per-repo/branch snapshot metadata & baking
                                       ├─ CloudIndex DO: every Cloud user (cron, orphan scan)
                                       └─ Workflows per session: provision / wake / sleep / delete
 ```
@@ -1053,3 +1057,145 @@ provider for orphan sandboxes (logged as `{"event":"cloud.orphan", provider, san
 Deploy order: the vault Worker before the main Worker (service binding); `deploy.yml` gates the
 vault job on the `vault-production` GitHub environment (required reviewers), and the Cloudflare
 API token also needs Workflows edit permission.
+
+## Pacific Cloud v2
+
+Cloud v2 builds directly on the v1 `CloudAccount` / `pacific-vault` architecture to deliver
+sub-second warm resumes, repo-baked snapshots, zero-config lifecycle hooks, bidirectional
+Cloud ↔ Local handoff, Boat HTTPS previews, and richer multi-device collaboration.
+
+### Boat warm-park lifecycle
+
+Cloud v2 uses Boat's native suspend/resume primitives alongside cooperative engine parking:
+
+- **Warm-park (`pacific quiesce --park`)**: On idle sleep or pre-stop, the sleep workflow invokes
+  `pacific quiesce --park` (IPC `QuiesceForSleep { park: true }`). The engine stops accepting new
+  work, flushes in-memory state to disk, parks its edge socket cleanly, and marks itself parked
+  (`is_parked()`). On a `warm` resume Boat preserves memory/process state, and if a sleep is
+  aborted the workflow runs `pacific wake` (`wake_from_park()`) to lift the park flag and reconnect
+  without restarting the engine process.
+- **10-minute warm window (`warmUntil`)**: Stopping a Boat sandbox records `warmUntil` for 10
+  minutes after stop. Waking while `now < warmUntil` (and without changing machine size) is
+  classified as `wakeKind: "warm"` for instant resume; the UI surfaces `"Warm · instant resume"`
+  and refreshes on a 60-second reactive tick.
+- **Boat-native sandbox files** (`edge/src/cloud/install-script.ts`):
+  - `~/.boat/pre-stop` (mode `0755`): runs `"$HOME/.pacific/app/current/pacific" quiesce --park --force-checkpoint || true`
+    before Boat captures a snapshot or stops the VM (even when Boat stops a sandbox outside our
+    sleep workflow).
+  - `~/.boatignore` (mode `0644`): excludes rebuildable caches from Boat snapshots.
+  - `~/.ascii/playbook.json` (mode `0644`): seeded once on install so Boat's lazy disk hydrates the
+    Pacific binary and critical files first on cold resume.
+- **Cold resume fallback**: If the warm window has expired, machine size changed, or `park`
+  declined, the standard cold `WakeWorkflow` runs `resume` + `systemctl start` + `online` wait.
+
+### Boat signed webhooks
+
+`edge/src/cloud/webhooks.ts` verifies signed Boat lifecycle webhooks before dispatching to the
+owning `CloudAccount`:
+
+- Authenticates provider webhook signatures (timing-safe verification) and normalizes events into
+  `SandboxWebhookEvent`.
+- Transitions sessions accurately when Boat stops/archives/updates a sandbox out-of-band (e.g.
+  `sandbox.archived` transitions the session to `sleeping`, records `warmUntil`, and writes a
+  `"stopped by webhook (sandbox.archived)"` ledger entry), preventing stale `ready` state and
+  keeping billing/metering accurate.
+
+### `ProjectBakery` saved snapshots & secret isolation
+
+Each organization has a `ProjectBakery` Durable Object (`bakery1/{orgId}`,
+`edge/src/cloud/project-bakery.ts`) that caches pre-built base snapshots keyed by
+`(repo, baseBranch)`:
+
+- **Automatic baking**: Repositories with an executable `.agents/setup` script can have a base
+  snapshot baked (`pproj-*`) storing `bakedSha`, `setupHash`, `baseTemplate`, `status`
+  (`ready` / `building` / `failed`), `builtAt`, `lastUsedAt`, `lastError`, and `buildLogTail`.
+  New sessions boot from the ready snapshot and pass `PACIFIC_CLOUD_SNAPSHOT_SHA` in session env.
+- **Secret isolation**: Bake sandboxes run with `noEnv: true` and strict prewarm isolation — no
+  user vault credentials or personal API keys are persisted into shared `ProjectBakery` snapshots.
+  Only repo dependencies and `.agents/setup` outputs are baked.
+- **Management & UI**: `CloudSnapshotStatus` and `CloudRebuildSnapshot` RPCs power **Settings →
+  Cloud → Project snapshots**, displaying status badges, commit SHA, build age, last error, and
+  manual rebuild. `load_snapshots` failures surface a retryable error callout.
+
+### Zero-config `.agents/setup` & `.agents/resume` hooks
+
+`crates/engine/src/cloud_hooks.rs` discovers and runs executable repository hooks automatically
+with zero extra config files:
+
+- `.agents/setup`: runs on initial checkout / fresh environment provisioning (and during snapshot
+  baking with `PACIFIC_CLOUD_PREWARM=1`, which is stripped on normal runs and resumes).
+- `.agents/resume`: runs when resuming an existing workspace (including after wake or handoff).
+- **Environment contract**: Hooks strictly receive `PACIFIC_CLOUD=1` (and `PACIFIC_CHAT_ID` when
+  scoped to a thread). Legacy `AMP_ORB` aliases are **never** set or emitted.
+- **Rerun & logs**: Users can rerun `.agents/setup` from the composer branch/Cloud menu
+  (`CloudRunSetupAgain`), returning `{ ok, outcome, exitCode?, timedOut?, logPath?, durationMs? }`
+  where `outcome` is `"succeeded" | "skipped" | "failed" | "backgrounded"`. Failures and timeouts
+  surface an error toast with exit code/timeout and log path. Hook stdout/stderr logs are viewable
+  in-app via `CloudReadHookLog { chatId, hook: "setup" | "resume" }` in a thread-scoped dialog
+  that closes automatically when switching threads.
+
+### 1-click bidirectional Cloud ↔ Local switching
+
+Users can move an active thread between Cloud and any online local computer (`MoveChatHost`,
+`edge/src/cloud/handoff.ts`) with a single click from the composer menu:
+
+- **`hostEpoch` CAS**: Every thread tracks a monotonically increasing `hostEpoch` in its sync/doc
+  metadata. Moves perform compare-and-swap on `hostEpoch` so concurrent moves or stale hosts cannot
+  double-own a thread.
+- **R2 handoff bundles**: Uncommitted working-tree changes, branch metadata, and unpushed commits
+  are packaged into a handoff bundle stored in R2 (with oversized untracked files `> 5 MiB`
+  reported in `skippedFiles` and surfaced in both a warning toast and the transcript move divider).
+- **Dormant VMs**: Moving a thread off Cloud parks/sleeps the old Cloud VM instead of destroying it
+  immediately, allowing fast rollback or later inspection while avoiding idle compute spend.
+- **Native session continuity**:
+  - **Tier B (all 11 harnesses)**: transcript, git branch, worktree, and handoff summary transfer
+    seamlessly across Cloud and local machines.
+  - **Tier A (Claude Code & Codex JSONL)**: native session JSONL logs are transferred when moving
+    between hosts so `nativeSessionTransferred: true` preserves native CLI resume state.
+- **UI**: The composer offers `"Continue on Cloud"` (when local) or `"Continue on {device}"` (using
+  the local device's real name, or `"Continue on This device"` fallback) and appends `"(Stop turn
+  & move)"` when a turn is active (`stopActiveTurn: true`). Transcript move dividers format branch,
+  unpushed commits, modified files, and skipped files via the shared `ds/move_divider.luau` helper.
+
+### Boat HTTPS previews
+
+Cloud sandboxes expose dev servers over signed Boat HTTPS preview URLs
+(`https://<id>-<port>.on.boat.dev?_token=...`):
+
+- `crates/preview/src/catalog.rs` and `cloud_host.rs` validate (`https://`, length ≤ 1024) and
+  preserve `publicUrl` across local catalog refreshes.
+- `apps/zgx/src/previews.rs` exposes `public_url` on preview entries bridged from `WatchPreviews`
+  to Luau and sets `url` to prefer `public_url` when present, falling back to the local proxy URL
+  `http://{hostname}:{proxy_port}` (or `http://localhost:{port}`).
+- In-panel preview rows and browser autocomplete suggestions open `sv.url`, and display hosts
+  without leaking query tokens (`^%a+://([^/?#]+)`).
+
+### Keep Awake (4h)
+
+Users can temporarily suppress idle sleep for a Cloud session (`CloudKeepAwake { chatId, hours }`,
+0–4 hours max):
+
+- Clicking **Keep awake 4h** in the composer menu calls `keep_awake(4)` and sets `keepAwakeUntil`.
+- While active, the item displays `"Awake · {time} left — Turn off"` driven by a 60-second reactive
+  minute tick (shared with the 10-minute `warmUntil` countdown). Clicking it again calls
+  `keep_awake(0)` to clear `keepAwakeUntil` and resume normal idle sleep.
+
+### Shared terminals & health alerts
+
+- Cloud sessions expose ordinary engine PTY terminals over the session's DeviceRoom, allowing
+  multiple connected viewports to share live terminal sessions with the same auth/reach boundary as
+  other session RPCs.
+- Structured `healthCode` values (`host_disk_full`, `agent_silent`, `tunnel_blocked`) surface
+  dismissable alerts in the composer deck. Dismissals stay suppressed across `settle` ticks while
+  `health_code` is unchanged, clear when resolved, and re-surface immediately if `health_code`
+  changes to a different code.
+
+### Subagent placement (`shared` vs `fresh`)
+
+When spawning a subagent/delegate Cloud thread (`createChildSession`), callers can select:
+
+- **`shared`**: attaches the child thread to the parent session's sandbox and checkout (fast,
+  zero extra VM cost, shared filesystem).
+- **`fresh`** (default for isolated delegation in `CloudAccount.createChildSession`): provisions a
+  separate Cloud sandbox inheriting the parent's repository, GitHub login/installation, and reach
+  (`devices` or `isolated`), one level deep.

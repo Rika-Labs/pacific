@@ -99,7 +99,7 @@ function M.hold(thread: () -> string?): () -> { any }
 			row.closed = if e.open then nil else true
 			table.insert(out, row)
 			local sv = e.sv
-			table.insert(says, `{sv.id}:{sv.port}:{e.open}:{sv.name}:{sv.url}:{sv.device}:{sv.process}:{sv.command}`)
+			table.insert(says, `{sv.id}:{sv.port}:{e.open}:{sv.name}:{sv.url}:{sv.public_url or ""}:{sv.device}:{sv.process}:{sv.command}`)
 		end
 		local sig = table.concat(says, "\n")
 		if sig ~= said then

@@ -1,5 +1,7 @@
 -- What's said of a thread's Cloud machine, and what can be done about it: pure functions over a session and the sizes on offer, nothing drawn.
 
+local MoveDivider = require("../../ds/move_divider")
+
 local M = {}
 
 local function say(key: string, english: string, args: { [string]: any }?): string
@@ -111,7 +113,7 @@ function M.keep_awake_label(s: any?, now: number?): string
 	local left = M.keep_awake_remaining(s, now)
 	if left then
 		local time = M.format_countdown(left)
-		return say("keep_awake_active", `Awake · {time} left`, { time = time })
+		return say("keep_awake_active", `Awake · {time} left — Turn off`, { time = time })
 	end
 	return say("keep_awake", "Keep awake 4h")
 end
@@ -151,46 +153,7 @@ function M.snapshot_badge(snap: any?): string?
 	return nil
 end
 
-function M.move_divider_text(m: any): (string, string?)
-	local dest = if m.to and m.to ~= "" then m.to else "device"
-	local parts: { string } = {
-		if (ui :: any) == nil then `Moved to {dest}` else ui.t("ds.transcript.moved_to", { to = dest }):get(),
-	}
-	local h = m.handoff
-	local skipped_line: string? = nil
-	if h then
-		if h.branch and h.branch ~= "" then
-			table.insert(parts, if (ui :: any) == nil then `branch {h.branch}` else ui.t("ds.transcript.moved_branch", { branch = h.branch }):get())
-		end
-		if type(h.unpushed_commits) == "number" and h.unpushed_commits > 0 then
-			local n = h.unpushed_commits
-			table.insert(
-				parts,
-				if (ui :: any) == nil
-					then (if n == 1 then "1 unpushed commit" else `{n} unpushed commits`)
-					else ui.t("ds.transcript.moved_commits", { n = n }):get()
-			)
-		end
-		if type(h.changed_files) == "number" and h.changed_files > 0 then
-			local n = h.changed_files
-			table.insert(
-				parts,
-				if (ui :: any) == nil
-					then (if n == 1 then "1 modified file" else `{n} modified files`)
-					else ui.t("ds.transcript.moved_files", { n = n }):get()
-			)
-		end
-		if type(h.skipped_files) == "table" and #h.skipped_files > 0 then
-			local n = #h.skipped_files
-			local list = table.concat(h.skipped_files, ", ")
-			local label = if (ui :: any) == nil
-				then (if n == 1 then "1 file skipped (>5 MiB)" else `{n} files skipped (>5 MiB)`)
-				else ui.t("ds.transcript.moved_skipped", { n = n }):get()
-			skipped_line = `{label}: {list}`
-		end
-	end
-	return table.concat(parts, " · "), skipped_line
-end
+M.move_divider_text = MoveDivider.format
 
 function M.line(s: any, opts: { intent: boolean?, now: number? }?): Notice?
 	local intent = opts ~= nil and opts.intent == true
@@ -735,12 +698,13 @@ function M.settle(map: { [string]: { [string]: string } }, s: any, now: number):
 		disk = if s.disk then s.disk.level else nil,
 		expiring = M.expiry_level(s, now),
 		restored = M.restored_level(s, now),
+		health = s.health_code,
 	}
 	local changed = false
 	local kept = {}
 	for kind, put in kinds do
 		local level = level_now[kind]
-		if kind == "restored" then
+		if kind == "restored" or kind == "health" then
 			if level == put then
 				kept[kind] = put
 			else

@@ -1182,7 +1182,7 @@ local function Composer(): Node
 				keep_awake_label = machine.keep_awake_label,
 				keep_awake_active = machine.keep_awake_active,
 				on_keep_awake = function()
-					machine.keep_awake(4)
+					machine.keep_awake(if machine.keep_awake_active() then 0 else 4)
 				end,
 				move_targets = function(): { ds.ComposerMoveTarget }
 					local s = open()
@@ -1198,9 +1198,19 @@ local function Composer(): Node
 					if is_cloud then
 						local here_id = sessions.now:get().here
 						if here_id then
+							local here_name: string? = nil
+							for _, d in sessions.devices:get() or {} do
+								if d.id == here_id and type(d.name) == "string" and d.name ~= "" then
+									here_name = d.name
+									break
+								end
+							end
+							local here_label = if here_name
+								then ui.t("thread.cloud_machine.continue_on_device", { device = here_name }):get()
+								else ui.t("thread.cloud_machine.continue_on_this_device"):get()
 							table.insert(out, {
 								id = here_id,
-								label = label_with_stop(ui.t("thread.cloud_machine.continue_on_mac"):get()),
+								label = label_with_stop(here_label),
 								cloud = false,
 								stop_active = stop_active,
 							})
@@ -1535,18 +1545,21 @@ local function Composer(): Node
 			end)
 		end
 	end)
-	local hook_log_open = ui.state("chat_hook_log_open", false)
-	ui.effect(function()
-		local want = machine.hook_log:get().open
-		if hook_log_open:peek() ~= want then
-			hook_log_open:set(want)
-		end
-	end)
-	ui.effect(function()
-		if not hook_log_open:get() and machine.hook_log:peek().open then
-			machine.close_hook_log()
-		end
-	end)
+	local hook_log_open: any = {
+		get = function(): boolean
+			local log = machine.hook_log:get()
+			return log.open and (log.thread == nil or log.thread == session_id:get())
+		end,
+		peek = function(): boolean
+			local log = machine.hook_log:peek()
+			return log.open and (log.thread == nil or log.thread == session_id:peek())
+		end,
+		set = function(_self: any, open_now: boolean)
+			if not open_now then
+				machine.close_hook_log()
+			end
+		end,
+	}
 	return ui.overlay {
 		ref = page,
 		opacity = function(): number

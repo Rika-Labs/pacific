@@ -9,9 +9,11 @@ local M = {}
 
 local PUT_AWAY = ui.persist("cloud_alerts_put_away", {} :: { [string]: { [string]: string } })
 local HOUR = ui.state("cloud_alerts_hour", 0)
+local MINUTE = ui.state("cloud_alerts_minute", 0)
 local SETUP_BUSY = ui.state("cloud_setup_busy", false)
 local HOOK_LOG = ui.state("cloud_hook_log", {
 	open = false,
+	thread = nil :: string?,
 	hook = "setup",
 	path = nil :: string?,
 	content = "",
@@ -35,21 +37,35 @@ function M.bind(c: Bind): any
 	cloud.follow(function(): boolean
 		return c.thread() ~= nil and cloud.on_device(c.device())
 	end)
+	function b.session(): any
+		return cloud.session_for(c.thread(), c.device())
+	end
+	local function has_countdown(s: any?): boolean
+		return s ~= nil and (type(s.warm_until) == "number" or type(s.keep_awake_until) == "number")
+	end
 	ui.effect(function()
 		if not cloud.on_device(c.device()) then
 			return
 		end
 		HOUR:set(os.time() // 3600)
+		local s = b.session()
+		if has_countdown(s) then
+			MINUTE:set(os.time() // 60)
+		end
 		ui.every(60000, function()
-			local h = os.time() // 3600
+			local t = os.time()
+			local h = t // 3600
 			if HOUR:peek() ~= h then
 				HOUR:set(h)
 			end
+			if has_countdown(b.session()) then
+				local m = t // 60
+				if MINUTE:peek() ~= m then
+					MINUTE:set(m)
+				end
+			end
 		end)
 	end)
-	function b.session(): any
-		return cloud.session_for(c.thread(), c.device())
-	end
 	ui.effect(function()
 		local s = b.session()
 		if s and HOUR:get() > 0 then
@@ -71,6 +87,9 @@ function M.bind(c: Bind): any
 	end
 	function b.now(): number
 		HOUR:get()
+		if has_countdown(b.session()) then
+			MINUTE:get()
+		end
 		return os.time()
 	end
 	local function waited(list: { any }, at: (any) -> number?): logic.Waiting?
@@ -181,31 +200,70 @@ function M.bind(c: Bind): any
 		end
 	end
 	b.setup_busy = SETUP_BUSY
+	local function show_setup_failed(detail: string?)
+		local toast = require("@ds/toast")
+		local locale = require("@ds/locale")
+		toast.show { title = locale.s("thread.cloud_machine.setup_failed"), body = detail, tone = "danger" }
+	end
 	function b.run_setup_again()
 		local s = b.session()
 		if not s or SETUP_BUSY:peek() then
 			return
 		end
 		SETUP_BUSY:set(true)
-		cloud.run_setup_again(s.thread):after(function()
+		cloud.run_setup_again(s.thread):after(function(res: any)
 			SETUP_BUSY:set(false)
+			if type(res) == "table" and (res.ok == false or res.outcome == "failed" or res.timed_out == true) then
+				local detail: string? = nil
+				if res.timed_out == true then
+					detail = "Timed out."
+				elseif type(res.exit_code) == "number" then
+					detail = `Exit code {res.exit_code}.`
+				end
+				if type(res.log_path) == "string" and res.log_path ~= "" then
+					detail = if detail then `{detail} Log: {res.log_path}` else `Log: {res.log_path}`
+				end
+				show_setup_failed(detail)
+			end
 			cloud.load_sessions(true)
 		end, function(e: any)
 			SETUP_BUSY:set(false)
-			local toast = require("@ds/toast")
-			local locale = require("@ds/locale")
 			local msg = if type(e) == "table" and type(e.message) == "string" and e.message ~= "failed" then e.message else nil
-			toast.show { title = locale.s("thread.cloud_machine.setup_failed"), body = msg, tone = "danger" }
+			show_setup_failed(msg)
 		end)
 	end
 	b.hook_log = HOOK_LOG
+	function b.close_hook_log()
+		local cur = b.hook_log:peek()
+		if cur.open or cur.thread ~= nil or cur.loading then
+			b.hook_log:set({
+				open = false,
+				thread = nil,
+				hook = cur.hook,
+				path = nil,
+				content = "",
+				exists = false,
+				loading = false,
+				error = nil,
+			})
+		end
+	end
+	ui.effect(function()
+		local active = c.thread()
+		local cur = b.hook_log:peek()
+		if cur.open and cur.thread ~= nil and cur.thread ~= active then
+			b.close_hook_log()
+		end
+	end)
 	function b.open_hook_log(hook: string)
 		local s = b.session()
 		if not s then
 			return
 		end
+		local owner_thread = s.thread
 		b.hook_log:set({
 			open = true,
+			thread = owner_thread,
 			hook = hook,
 			path = nil,
 			content = "",
@@ -213,12 +271,14 @@ function M.bind(c: Bind): any
 			loading = true,
 			error = nil,
 		})
-		cloud.read_hook_log(s.thread, hook):after(function(res: any)
-			if b.hook_log:peek().hook ~= hook then
+		cloud.read_hook_log(owner_thread, hook):after(function(res: any)
+			local cur = b.hook_log:peek()
+			if not cur.open or cur.hook ~= hook or cur.thread ~= owner_thread then
 				return
 			end
 			b.hook_log:set({
 				open = true,
+				thread = owner_thread,
 				hook = hook,
 				path = res and res.path,
 				content = (res and res.content) or "",
@@ -227,12 +287,14 @@ function M.bind(c: Bind): any
 				error = nil,
 			})
 		end, function(e: any)
-			if b.hook_log:peek().hook ~= hook then
+			local cur = b.hook_log:peek()
+			if not cur.open or cur.hook ~= hook or cur.thread ~= owner_thread then
 				return
 			end
 			local msg = if type(e) == "table" and type(e.message) == "string" then e.message else "failed"
 			b.hook_log:set({
 				open = true,
+				thread = owner_thread,
 				hook = hook,
 				path = nil,
 				content = "",
@@ -241,14 +303,6 @@ function M.bind(c: Bind): any
 				error = msg,
 			})
 		end)
-	end
-	function b.close_hook_log()
-		local cur = b.hook_log:peek()
-		if cur.open then
-			local next_log = table.clone(cur)
-			next_log.open = false
-			b.hook_log:set(next_log)
-		end
 	end
 	function b.dismiss()
 		local s, a = b.session(), b.alert:peek()
