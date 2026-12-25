@@ -503,16 +503,34 @@ impl CloudClient {
             .get("x-pacific-sha256")
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned);
-        let body = response.bytes().await.map_err(|e| {
+        if let Some(len) = response.content_length()
+            && len as usize > crate::handoff::MAX_BUNDLE_BYTES
+        {
+            return Err(EngineError::Other(format!(
+                "Download handoff bundle exceeds maximum size of {} bytes",
+                crate::handoff::MAX_BUNDLE_BYTES
+            )));
+        }
+        let mut response = response;
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|e| {
             EngineError::Other(format!(
                 "Download handoff bundle: reply cut off: {}",
                 describe_http_error(e)
             ))
-        })?;
+        })? {
+            if body.len().saturating_add(chunk.len()) > crate::handoff::MAX_BUNDLE_BYTES {
+                return Err(EngineError::Other(format!(
+                    "Download handoff bundle exceeds maximum size of {} bytes",
+                    crate::handoff::MAX_BUNDLE_BYTES
+                )));
+            }
+            body.extend_from_slice(&chunk);
+        }
         if !(200..300).contains(&status) {
             return Err(edge_error(status, &body, "Download handoff bundle"));
         }
-        Ok((body.to_vec(), sha_header))
+        Ok((body, sha_header))
     }
 
     pub async fn delete_handoff_bundle(

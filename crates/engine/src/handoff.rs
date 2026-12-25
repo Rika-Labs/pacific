@@ -22,6 +22,26 @@ const HARNESS_SESSION_TAR_ENTRY: &str = "harness-session.tar";
 
 const MAX_OUTER_DECOMPRESSED_BYTES: u64 = (MAX_BUNDLE_BYTES as u64) * 4;
 const MAX_HARNESS_SESSION_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_UNTRACKED_ENTRIES: usize = 10_000;
+const MAX_UNTRACKED_TOTAL_BYTES: u64 = (MAX_BUNDLE_BYTES as u64) * 2;
+const MAX_JSONL_LINE_BYTES: usize = 8 * 1024 * 1024;
+const GIT_COMMAND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+const PATH_FIELDS: &[&str] = &[
+    "cwd",
+    "root",
+    "project",
+    "project_root",
+    "projectRoot",
+    "workdir",
+    "working_directory",
+    "workingDirectory",
+    "file_path",
+    "filePath",
+    "path",
+    "directory",
+    "dir",
+];
 
 #[derive(Debug, thiserror::Error)]
 pub enum HandoffError {
@@ -116,8 +136,8 @@ pub fn encode_claude_project_dir(cwd: &Path) -> String {
         .collect()
 }
 
-/// Parses a JSONL transcript line by line and remaps `cwd` fields and path references
-/// matching `from_cwd` to `to_cwd`, preserving valid JSONL and session UUIDs.
+/// Parses a JSONL transcript line by line and remaps known path fields (and `tool_use`
+/// input path fields) matching `from_cwd` to `to_cwd`, without rewriting arbitrary prose.
 pub fn remap_jsonl_cwd(
     raw: &str,
     from_cwd: &str,
@@ -128,13 +148,19 @@ pub fn remap_jsonl_cwd(
     let trailing_newline = raw.ends_with('\n');
     let mut out_lines = Vec::new();
     for line in raw.lines() {
+        if line.len() > MAX_JSONL_LINE_BYTES {
+            return Err(serde_json::Error::io(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "jsonl line exceeds maximum allowed size",
+            )));
+        }
         if line.trim().is_empty() {
             out_lines.push(String::new());
             continue;
         }
         let mut value: serde_json::Value = serde_json::from_str(line)?;
         if !from.is_empty() && from != to {
-            remap_json_value(&mut value, from, to);
+            remap_json_value(&mut value, from, to, false);
         }
         out_lines.push(serde_json::to_string(&value)?);
     }
@@ -145,21 +171,42 @@ pub fn remap_jsonl_cwd(
     Ok(out)
 }
 
-fn remap_json_value(value: &mut serde_json::Value, from: &str, to: &str) {
+fn is_known_path_field(key: &str) -> bool {
+    PATH_FIELDS.contains(&key)
+}
+
+fn remap_json_value(value: &mut serde_json::Value, from: &str, to: &str, in_path_field: bool) {
     match value {
-        serde_json::Value::String(s) => {
+        serde_json::Value::String(s) if in_path_field => {
             if let Some(replaced) = remap_path_string(s, from, to) {
                 *s = replaced;
             }
         }
         serde_json::Value::Array(items) => {
             for item in items {
-                remap_json_value(item, from, to);
+                remap_json_value(item, from, to, in_path_field);
             }
         }
         serde_json::Value::Object(map) => {
-            for val in map.values_mut() {
-                remap_json_value(val, from, to);
+            let is_tool_use = map.get("type").and_then(|v| v.as_str()) == Some("tool_use");
+            for (k, val) in map.iter_mut() {
+                if is_known_path_field(k) {
+                    remap_json_value(val, from, to, true);
+                } else if is_tool_use && k == "input" {
+                    // Traverse tool_use input objects to remap known path fields inside them.
+                    remap_json_value(val, from, to, false);
+                } else if !matches!(k.as_str(), "message" | "text" | "content" | "thinking")
+                    || (is_tool_use && k == "input")
+                {
+                    // Recurse into structured containers (e.g. payload, message objects)
+                    // while never rewriting string values unless under a known path field.
+                    if matches!(val, serde_json::Value::Object(_) | serde_json::Value::Array(_)) {
+                        remap_json_value(val, from, to, false);
+                    }
+                } else if matches!(val, serde_json::Value::Object(_) | serde_json::Value::Array(_)) {
+                    // Still recurse into structured message/content arrays to reach nested tool_use blocks.
+                    remap_json_value(val, from, to, false);
+                }
             }
         }
         _ => {}
@@ -522,10 +569,19 @@ pub fn apply_handoff_bundle(
         let decoder = GzDecoder::new(bundle_bytes).take(MAX_OUTER_DECOMPRESSED_BYTES + 1);
         let mut archive = tar::Archive::new(decoder);
         let mut total_read = 0u64;
+        let mut seen_entries = BTreeSet::new();
         for entry_res in archive.entries()? {
             let mut entry = entry_res?;
-            let raw_path = String::from_utf8_lossy(&entry.path_bytes()).into_owned();
+            let path_bytes = entry.path_bytes();
+            let raw_path = std::str::from_utf8(&path_bytes)
+                .map_err(|_| HandoffError::UnsafeArchivePath("<non-utf8>".to_owned()))?
+                .to_owned();
             validate_relative_path(&raw_path)?;
+            if !seen_entries.insert(raw_path.clone()) {
+                return Err(HandoffError::UnsafeArchivePath(format!(
+                    "duplicate archive entry: {raw_path}"
+                )));
+            }
             if !entry.header().entry_type().is_file() {
                 return Err(HandoffError::UnsafeArchivePath(raw_path));
             }
@@ -535,7 +591,13 @@ pub fn apply_handoff_bundle(
                 return Err(HandoffError::BundleTooLarge);
             }
             let mut buf = Vec::new();
-            entry.read_to_end(&mut buf)?;
+            entry
+                .by_ref()
+                .take(MAX_OUTER_DECOMPRESSED_BYTES + 1)
+                .read_to_end(&mut buf)?;
+            if buf.len() as u64 > MAX_OUTER_DECOMPRESSED_BYTES {
+                return Err(HandoffError::BundleTooLarge);
+            }
             match raw_path.as_str() {
                 MANIFEST_ENTRY => manifest_bytes = Some(buf),
                 COMMITS_BUNDLE_ENTRY => commits_bundle = Some(buf),
@@ -557,6 +619,15 @@ pub fn apply_handoff_bundle(
             manifest.version
         )));
     }
+    if !is_valid_git_sha(&manifest.head_sha) {
+        return Err(HandoffError::GitFailed(format!(
+            "invalid manifest headSha: {}",
+            manifest.head_sha
+        )));
+    }
+    if let Some(ref b) = manifest.branch {
+        validate_branch_name(b)?;
+    }
 
     let (landing_dir, created_worktree) = resolve_target_checkout(
         target_dir,
@@ -564,6 +635,35 @@ pub fn apply_handoff_bundle(
         chat_id,
         manifest.branch.as_deref(),
     )?;
+
+    let orig_head = git_stdout_trimmed(&landing_dir, &["rev-parse", "HEAD"]).ok();
+    struct ApplyRollbackGuard {
+        repo_root: PathBuf,
+        landing_dir: PathBuf,
+        created_worktree: bool,
+        orig_head: Option<String>,
+        committed: bool,
+    }
+    impl Drop for ApplyRollbackGuard {
+        fn drop(&mut self) {
+            if self.committed {
+                return;
+            }
+            if self.created_worktree {
+                let wt = self.landing_dir.to_string_lossy().into_owned();
+                let _ = git_command(&self.repo_root, &["worktree", "remove", "--force", &wt]);
+            } else if let Some(ref head) = self.orig_head {
+                let _ = git_command(&self.landing_dir, &["reset", "--hard", head]);
+            }
+        }
+    }
+    let mut rollback = ApplyRollbackGuard {
+        repo_root: target_dir.to_path_buf(),
+        landing_dir: landing_dir.clone(),
+        created_worktree,
+        orig_head,
+        committed: false,
+    };
 
     let tmp_dir = tempfile::tempdir()?;
     if let Some(bundle_data) = commits_bundle.as_deref().filter(|b| !b.is_empty()) {
@@ -577,6 +677,13 @@ pub fn apply_handoff_bundle(
                 String::from_utf8_lossy(&output.stderr).trim()
             )));
         }
+    }
+
+    // If head_sha is still missing locally (e.g. source remote was ahead of target), fetch origin.
+    let has_head_obj = git_command(&landing_dir, &["cat-file", "-e", &format!("{}^{{commit}}", manifest.head_sha)])
+        .is_ok_and(|out| out.status.success());
+    if !has_head_obj {
+        let _ = git_command(&landing_dir, &["fetch", "origin"]);
     }
 
     let checked_out_branch = match manifest.branch.as_deref() {
@@ -665,6 +772,8 @@ pub fn apply_handoff_bundle(
         _ => (false, None),
     };
 
+    rollback.committed = true;
+
     Ok(AppliedHandoff {
         cwd: landing_dir,
         branch: checked_out_branch,
@@ -681,12 +790,25 @@ pub fn apply_handoff_bundle(
 fn unpack_untracked_tar(tar_bytes: &[u8], landing_dir: &Path) -> Result<(), HandoffError> {
     let landing_canon = std::fs::canonicalize(landing_dir)?;
     let mut archive = tar::Archive::new(tar_bytes);
+    let mut entry_count = 0usize;
+    let mut total_written = 0u64;
     for entry_res in archive.entries()? {
+        entry_count += 1;
+        if entry_count > MAX_UNTRACKED_ENTRIES {
+            return Err(HandoffError::BundleTooLarge);
+        }
         let mut entry = entry_res?;
-        let raw_path = String::from_utf8_lossy(&entry.path_bytes()).into_owned();
+        let path_bytes = entry.path_bytes();
+        let raw_path = std::str::from_utf8(&path_bytes)
+            .map_err(|_| HandoffError::UnsafeArchivePath("<non-utf8>".to_owned()))?
+            .to_owned();
         let rel_path = validate_relative_path(&raw_path)?;
         if !entry.header().entry_type().is_file() {
             return Err(HandoffError::UnsafeArchivePath(raw_path));
+        }
+        let declared_size = entry.header().size()?;
+        if declared_size > MAX_UNTRACKED_FILE_BYTES {
+            return Err(HandoffError::BundleTooLarge);
         }
         let dest = landing_dir.join(&rel_path);
         let parent = dest
@@ -702,11 +824,27 @@ fn unpack_untracked_tar(tar_bytes: &[u8], landing_dir: &Path) -> Result<(), Hand
         {
             return Err(HandoffError::UnsafeArchivePath(raw_path));
         }
-        let mode = entry.header().mode().unwrap_or(0o644) & 0o777;
-        let mut data = Vec::new();
-        entry.read_to_end(&mut data)?;
-        std::fs::write(&dest, &data)?;
-        set_file_mode(&dest, mode);
+        let raw_mode = entry.header().mode().unwrap_or(0o644) & 0o777;
+        // Never allow group/world-writable or suid/sgid bits.
+        let safe_mode = if raw_mode & 0o111 != 0 { 0o755 } else { 0o644 };
+        let mut out_file = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&dest)?;
+        let written = std::io::copy(&mut entry.by_ref().take(MAX_UNTRACKED_FILE_BYTES + 1), &mut out_file)?;
+        if written > MAX_UNTRACKED_FILE_BYTES {
+            drop(out_file);
+            let _ = std::fs::remove_file(&dest);
+            return Err(HandoffError::BundleTooLarge);
+        }
+        total_written = total_written.saturating_add(written);
+        if total_written > MAX_UNTRACKED_TOTAL_BYTES {
+            drop(out_file);
+            let _ = std::fs::remove_file(&dest);
+            return Err(HandoffError::BundleTooLarge);
+        }
+        set_file_mode(&dest, safe_mode);
     }
     Ok(())
 }
@@ -796,18 +934,15 @@ fn export_codex_session(
         return Ok(None);
     }
 
-    let mut all_files = Vec::new();
-    collect_files_recursive(&sessions_dir, &sessions_dir, &mut all_files)?;
-    let matches: Vec<(String, Vec<u8>)> = all_files
-        .into_iter()
-        .filter(|(rel, _)| {
-            let name = Path::new(rel)
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("");
-            name.ends_with(".jsonl") && name.contains(&req.session_id)
-        })
-        .collect();
+    let mut matches = Vec::new();
+    let mut total_bytes = 0u64;
+    collect_matching_codex_files(
+        &sessions_dir,
+        &sessions_dir,
+        &req.session_id,
+        &mut total_bytes,
+        &mut matches,
+    )?;
     if matches.is_empty() {
         return Ok(None);
     }
@@ -867,8 +1002,14 @@ fn import_native_session(
     let mut archive = tar::Archive::new(tar_bytes);
     for entry_res in archive.entries()? {
         let mut entry = entry_res?;
-        let raw_path = String::from_utf8_lossy(&entry.path_bytes()).into_owned();
+        let path_bytes = entry.path_bytes();
+        let raw_path = std::str::from_utf8(&path_bytes)
+            .map_err(|_| HandoffError::UnsafeArchivePath("<non-utf8>".to_owned()))?
+            .to_owned();
         let rel_path = validate_relative_path(&raw_path)?;
+        if !is_allowed_native_session_path(&meta.harness, &meta.session_id, &rel_path) {
+            return Err(HandoffError::UnsafeArchivePath(raw_path));
+        }
         if !entry.header().entry_type().is_file() {
             return Err(HandoffError::UnsafeArchivePath(raw_path));
         }
@@ -878,7 +1019,13 @@ fn import_native_session(
             return Err(HandoffError::BundleTooLarge);
         }
         let mut data = Vec::new();
-        entry.read_to_end(&mut data)?;
+        entry
+            .by_ref()
+            .take(MAX_HARNESS_SESSION_BYTES + 1)
+            .read_to_end(&mut data)?;
+        if data.len() as u64 > MAX_HARNESS_SESSION_BYTES {
+            return Err(HandoffError::BundleTooLarge);
+        }
         if rel_path.extension().and_then(|s| s.to_str()) == Some("jsonl") {
             let raw_text = std::str::from_utf8(&data).map_err(|err| {
                 HandoffError::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, err))
@@ -908,10 +1055,85 @@ fn import_native_session(
                 rel_path.display().to_string(),
             ));
         }
+        if let Ok(existing_meta) = std::fs::symlink_metadata(&dest)
+            && existing_meta.file_type().is_symlink()
+        {
+            return Err(HandoffError::UnsafeArchivePath(
+                rel_path.display().to_string(),
+            ));
+        }
         std::fs::write(&dest, data)?;
         set_file_mode(&dest, 0o600);
     }
     Ok(true)
+}
+
+fn is_codex_session_filename(name: &str, session_id: &str) -> bool {
+    let exact = format!("{session_id}.jsonl");
+    let suffixed = format!("-{session_id}.jsonl");
+    name == exact || name.ends_with(&suffixed)
+}
+
+fn is_allowed_native_session_path(harness: &str, session_id: &str, rel_path: &Path) -> bool {
+    match harness {
+        "claude-code" => {
+            let main_file = format!("{session_id}.jsonl");
+            if rel_path == Path::new(&main_file) {
+                return true;
+            }
+            matches!(
+                rel_path.components().next(),
+                Some(Component::Normal(first)) if first == std::ffi::OsStr::new(session_id)
+            )
+        }
+        "codex" => rel_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|name| is_codex_session_filename(name, session_id)),
+        _ => false,
+    }
+}
+
+fn collect_matching_codex_files(
+    base: &Path,
+    dir: &Path,
+    session_id: &str,
+    total_bytes: &mut u64,
+    out: &mut Vec<(String, Vec<u8>)>,
+) -> Result<(), HandoffError> {
+    let mut entries: Vec<_> = std::fs::read_dir(dir)?.collect::<Result<Vec<_>, _>>()?;
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let path = entry.path();
+        let meta = std::fs::symlink_metadata(&path)?;
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.file_type().is_dir() {
+            collect_matching_codex_files(base, &path, session_id, total_bytes, out)?;
+        } else if meta.file_type().is_file() {
+            let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if !is_codex_session_filename(name, session_id) {
+                continue;
+            }
+            *total_bytes = total_bytes.saturating_add(meta.len());
+            if *total_bytes > MAX_HARNESS_SESSION_BYTES {
+                return Err(HandoffError::BundleTooLarge);
+            }
+            let rel = path
+                .strip_prefix(base)
+                .map_err(|_| HandoffError::UnsafeArchivePath(path.display().to_string()))?;
+            let rel_str = rel
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("/");
+            out.push((rel_str, std::fs::read(&path)?));
+        }
+    }
+    Ok(())
 }
 
 fn collect_files_recursive(
@@ -966,12 +1188,31 @@ fn home_dir_opt() -> Option<PathBuf> {
 }
 
 fn is_safe_session_id(session_id: &str) -> bool {
-    !session_id.is_empty()
-        && !session_id.contains('/')
-        && !session_id.contains('\\')
-        && !session_id.contains("..")
-        && !session_id.contains('\0')
-        && session_id != "."
+    (8..=128).contains(&session_id.len())
+        && session_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+fn is_valid_git_sha(sha: &str) -> bool {
+    (sha.len() == 40 || sha.len() == 64) && sha.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn validate_branch_name(branch: &str) -> Result<(), HandoffError> {
+    if branch.is_empty() || branch.starts_with('-') || branch.contains('\0') {
+        return Err(HandoffError::GitFailed(format!(
+            "invalid branch name: {branch}"
+        )));
+    }
+    let output = Command::new("git")
+        .args(["check-ref-format", "--branch", branch])
+        .output()?;
+    if !output.status.success() {
+        return Err(HandoffError::GitFailed(format!(
+            "invalid branch name: {branch}"
+        )));
+    }
+    Ok(())
 }
 
 fn validate_relative_path(raw: &str) -> Result<PathBuf, HandoffError> {
@@ -990,7 +1231,15 @@ fn validate_relative_path(raw: &str) -> Result<PathBuf, HandoffError> {
     let mut clean = PathBuf::new();
     for component in path.components() {
         match component {
-            Component::Normal(part) => clean.push(part),
+            Component::Normal(part) => {
+                let s = part
+                    .to_str()
+                    .ok_or_else(|| HandoffError::UnsafeArchivePath(raw.to_owned()))?;
+                if s.eq_ignore_ascii_case(".git") || s.eq_ignore_ascii_case(".gitmodules") {
+                    return Err(HandoffError::UnsafeArchivePath(raw.to_owned()));
+                }
+                clean.push(part);
+            }
             Component::CurDir => continue,
             Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
                 return Err(HandoffError::UnsafeArchivePath(raw.to_owned()));
@@ -1166,11 +1415,53 @@ fn branch_checked_out_in_other_worktree(
 }
 
 fn git_command(repo_dir: &Path, args: &[&str]) -> Result<std::process::Output, HandoffError> {
-    Ok(Command::new("git")
+    let mut child = Command::new("git")
         .arg("-C")
         .arg(repo_dir)
         .args(args)
-        .output()?)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()?;
+    let mut stdout_pipe = child.stdout.take();
+    let mut stderr_pipe = child.stderr.take();
+    let out_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut r) = stdout_pipe {
+            let _ = r.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let err_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut r) = stderr_pipe {
+            let _ = r.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let start = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if start.elapsed() >= GIT_COMMAND_TIMEOUT {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(HandoffError::GitFailed(format!(
+                "git {} timed out after {}s",
+                args.join(" "),
+                GIT_COMMAND_TIMEOUT.as_secs()
+            )));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    let stdout = out_handle.join().unwrap_or_default();
+    let stderr = err_handle.join().unwrap_or_default();
+    Ok(std::process::Output {
+        status,
+        stdout,
+        stderr,
+    })
 }
 
 fn git_stdout_bytes(repo_dir: &Path, args: &[&str]) -> Result<Vec<u8>, HandoffError> {
@@ -1744,7 +2035,7 @@ mod tests {
         );
 
         let raw = concat!(
-            r#"{"uuid":"u-1","cwd":"/home/user/repo","message":"edit /home/user/repo/src/lib.rs and ignore /home/user/repo2/x"}"#,
+            r#"{"uuid":"u-1","cwd":"/home/user/repo","message":"edit /home/user/repo/src/lib.rs and ignore /home/user/repo2/x","content":[{"type":"tool_use","input":{"file_path":"/home/user/repo/src/lib.rs"}}]}"#,
             "\n",
             r#"{"uuid":"u-2","type":"session_meta","payload":{"cwd":"/home/user/repo","root":"/home/user/repo/sub"}}"#,
             "\n"
@@ -1758,9 +2049,15 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0]["uuid"], "u-1");
         assert_eq!(lines[0]["cwd"], "/Users/alice/Projects/repo");
+        // Prose in `message` must NOT be rewritten.
         assert_eq!(
             lines[0]["message"],
-            "edit /Users/alice/Projects/repo/src/lib.rs and ignore /home/user/repo2/x"
+            "edit /home/user/repo/src/lib.rs and ignore /home/user/repo2/x"
+        );
+        // tool_use input path fields MUST be rewritten.
+        assert_eq!(
+            lines[0]["content"][0]["input"]["file_path"],
+            "/Users/alice/Projects/repo/src/lib.rs"
         );
         assert_eq!(lines[1]["uuid"], "u-2");
         assert_eq!(lines[1]["payload"]["cwd"], "/Users/alice/Projects/repo");
@@ -1786,7 +2083,7 @@ mod tests {
             "{{\"uuid\":\"1111\",\"sessionId\":\"{session_id}\",\"cwd\":\"{src_cwd_str}\",\"type\":\"user\",\"message\":\"hi\"}}\n"
         );
         let sidecar_jsonl = format!(
-            "{{\"uuid\":\"2222\",\"parentUuid\":\"1111\",\"cwd\":\"{src_cwd_str}\",\"type\":\"assistant\",\"message\":\"checked {src_cwd_str}/tracked.txt\"}}\n"
+            "{{\"uuid\":\"2222\",\"parentUuid\":\"1111\",\"cwd\":\"{src_cwd_str}\",\"type\":\"assistant\",\"file_path\":\"{src_cwd_str}/tracked.txt\",\"message\":\"checked {src_cwd_str}/tracked.txt\"}}\n"
         );
         std::fs::write(src_proj.join(format!("{session_id}.jsonl")), &main_jsonl).unwrap();
         std::fs::write(
@@ -1853,10 +2150,16 @@ mod tests {
         assert_eq!(imported_sidecar["uuid"], "2222");
         assert_eq!(imported_sidecar["cwd"], applied.cwd.to_string_lossy().as_ref());
         assert!(
-            imported_sidecar["message"]
+            imported_sidecar["file_path"]
                 .as_str()
                 .unwrap()
                 .contains(&format!("{}/tracked.txt", applied.cwd.to_string_lossy()))
+        );
+        assert!(
+            imported_sidecar["message"]
+                .as_str()
+                .unwrap()
+                .contains(&src_cwd_str.to_string())
         );
 
         // Corrupt JSONL gracefully falls back without failing git handoff!
@@ -1913,7 +2216,7 @@ mod tests {
         let src_cwd_str = src.to_string_lossy();
         let content = format!(
             "{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{session_id}\",\"cwd\":\"{src_cwd_str}\"}}}}\n\
-             {{\"type\":\"turn_context\",\"payload\":{{\"cwd\":\"{src_cwd_str}\",\"file\":\"{src_cwd_str}/tracked.txt\"}}}}\n"
+             {{\"type\":\"turn_context\",\"payload\":{{\"cwd\":\"{src_cwd_str}\",\"file_path\":\"{src_cwd_str}/tracked.txt\"}}}}\n"
         );
         std::fs::write(&rollout_path, content).unwrap();
 
@@ -1963,7 +2266,7 @@ mod tests {
             applied.cwd.to_string_lossy().as_ref()
         );
         assert_eq!(
-            imported_lines[1]["payload"]["file"],
+            imported_lines[1]["payload"]["file_path"],
             format!("{}/tracked.txt", applied.cwd.to_string_lossy())
         );
 
@@ -2027,5 +2330,112 @@ mod tests {
         )
         .expect("build");
         assert!(built_missing.manifest.harness_session.is_none());
+    }
+
+    #[test]
+    fn round1_security_hardening_rejects_git_injection_duplicates_options_and_bad_sessions() {
+        let (tmp, _origin, src, dst) = init_origin_and_clones();
+        let built = build_handoff_bundle(&src, None).expect("build");
+
+        // .git and .gitmodules rejected case-insensitively
+        assert!(matches!(
+            validate_relative_path(".git/config"),
+            Err(HandoffError::UnsafeArchivePath(_))
+        ));
+        assert!(matches!(
+            validate_relative_path("sub/.GIT/hooks/pre-commit"),
+            Err(HandoffError::UnsafeArchivePath(_))
+        ));
+        assert!(matches!(
+            validate_relative_path(".GitModules"),
+            Err(HandoffError::UnsafeArchivePath(_))
+        ));
+
+        // Duplicate outer tar entries rejected
+        let manifest_json = serde_json::to_vec(&built.manifest).unwrap();
+        let dup_outer = build_custom_outer_bundle(&[
+            (MANIFEST_ENTRY, tar::EntryType::Regular, &manifest_json),
+            (MANIFEST_ENTRY, tar::EntryType::Regular, &manifest_json),
+        ]);
+        let err = apply_handoff_bundle(
+            &dup_outer,
+            None,
+            &dst,
+            &tmp.path().join("wts"),
+            "chat-dup",
+            &NativeSessionRoots::default(),
+        );
+        assert!(matches!(err, Err(HandoffError::UnsafeArchivePath(_))));
+
+        // Option injection in branch and invalid head_sha rejected
+        assert!(validate_branch_name("--upload-pack=evil").is_err());
+        assert!(validate_branch_name("feat/valid-branch").is_ok());
+        assert!(!is_valid_git_sha("--option"));
+        assert!(!is_valid_git_sha("abc123"));
+        assert!(is_valid_git_sha("0123456789abcdef0123456789abcdef01234567"));
+
+        // Session ID regex and native session path scoping
+        assert!(!is_safe_session_id("short"));
+        assert!(!is_safe_session_id("bad/id-123456"));
+        assert!(is_safe_session_id("sess-valid_1234"));
+        assert!(is_allowed_native_session_path(
+            "claude-code",
+            "sess-12345678",
+            Path::new("sess-12345678.jsonl")
+        ));
+        assert!(is_allowed_native_session_path(
+            "claude-code",
+            "sess-12345678",
+            Path::new("sess-12345678/subagents/a.jsonl")
+        ));
+        assert!(!is_allowed_native_session_path(
+            "claude-code",
+            "sess-12345678",
+            Path::new("other-session.jsonl")
+        ));
+        assert!(is_allowed_native_session_path(
+            "codex",
+            "019a-codex-1234",
+            Path::new("2026/12/24/rollout-2026-12-24-019a-codex-1234.jsonl")
+        ));
+        assert!(!is_allowed_native_session_path(
+            "codex",
+            "019a-codex-1234",
+            Path::new("2026/12/24/prefix-019a-codex-1234-extra.jsonl")
+        ));
+
+        // Executable modes clamped to 0o755 / 0o644 (never world/group-writable)
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut ut = Vec::new();
+            {
+                let mut b = tar::Builder::new(&mut ut);
+                let mut h = tar::Header::new_gnu();
+                h.set_entry_type(tar::EntryType::Regular);
+                h.set_size(4);
+                h.set_mode(0o777);
+                h.set_cksum();
+                b.append_data(&mut h, "run.sh", &b"echo"[..]).unwrap();
+                let mut h2 = tar::Header::new_gnu();
+                h2.set_entry_type(tar::EntryType::Regular);
+                h2.set_size(2);
+                h2.set_mode(0o666);
+                h2.set_cksum();
+                b.append_data(&mut h2, "note.txt", &b"hi"[..]).unwrap();
+                b.finish().unwrap();
+            }
+            let dest = tmp.path().join("unpacked");
+            std::fs::create_dir_all(&dest).unwrap();
+            unpack_untracked_tar(&ut, &dest).unwrap();
+            assert_eq!(
+                std::fs::metadata(dest.join("run.sh")).unwrap().permissions().mode() & 0o777,
+                0o755
+            );
+            assert_eq!(
+                std::fs::metadata(dest.join("note.txt")).unwrap().permissions().mode() & 0o777,
+                0o644
+            );
+        }
     }
 }

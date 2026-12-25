@@ -256,6 +256,12 @@ fn release(
         updater.hold_background_updates(false);
     }
     tokio::spawn(async move {
+        if crate::runner::is_cloud_platform() && crate::runner::session().is_some() {
+            crate::runner::wait_for_boot_resume(
+                crate::cloud_hooks::DEFAULT_RESUME_BLOCK_BUDGET,
+            )
+            .await;
+        }
         match tokio::task::spawn_blocking(move || sessions.recover_stale()).await {
             Ok(Ok(0)) => {}
             Ok(Ok(recovered)) => {
@@ -497,6 +503,17 @@ mod tests {
         ));
         assert!(!pacific_update::manifest_requires_cloud_update(
             &manifest, "1.6.0"
+        ));
+        let semver_manifest: Manifest =
+            serde_json::from_str(r#"{"version":"2.0.0","minCloudVersion":"1.5.0+build.1"}"#)
+                .unwrap();
+        assert!(pacific_update::manifest_requires_cloud_update(
+            &semver_manifest,
+            "1.4.9+build.9"
+        ));
+        assert!(!pacific_update::manifest_requires_cloud_update(
+            &semver_manifest,
+            "1.5.0+build.0"
         ));
 
         let normal: Manifest = serde_json::from_str(r#"{"version":"2.0.0"}"#).unwrap();

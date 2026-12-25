@@ -56,6 +56,7 @@ const SYNC_CATCH_UP_QUANTUM_MS: i64 = 300_000;
 const REOPEN_REFRESH_SPACING_MS: i64 = 15_000;
 const REOPEN_REFRESH_DEADLINE_MS: i64 = 20_000;
 const QUIESCE_LEASE: std::time::Duration = std::time::Duration::from_secs(180);
+const PARK_WATCHDOG_LEASE: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 
 #[cfg(test)]
 static SYNC_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -275,7 +276,8 @@ struct DocHostInner {
     config: DocHostConfig,
     sessions: Mutex<Option<SessionsEngine>>,
     quiesced: AtomicBool,
-    quiesced_chats: Mutex<HashSet<String>>,
+    quiesced_chats: Mutex<HashMap<String, (u64, std::time::Instant)>>,
+    chat_quiesce_gen: AtomicU64,
     observed_host_epochs: Mutex<HashMap<String, u64>>,
     parked: AtomicBool,
     wake_epoch: AtomicU64,
@@ -1636,10 +1638,13 @@ impl ThreadDocHandle {
             duration_ms: None,
             reactions: Vec::new(),
         })?;
-        self.doc.mark_host_moved(meta)?;
-        // Reset so the first turn on the new host delivers the handoff notice even if a
-        // transferred Tier A session ID matches an earlier move back to this host.
-        let _ = self.doc.set_host_moved_session("");
+        if self
+            .doc
+            .host_moved()
+            .is_none_or(|existing| meta.host_epoch > existing.host_epoch)
+        {
+            self.doc.mark_host_moved(meta)?;
+        }
         Ok(true)
     }
 
@@ -1772,7 +1777,8 @@ impl DocHost {
                 config,
                 sessions: Mutex::new(None),
                 quiesced: AtomicBool::new(false),
-                quiesced_chats: Mutex::new(HashSet::new()),
+                quiesced_chats: Mutex::new(HashMap::new()),
+                chat_quiesce_gen: AtomicU64::new(0),
                 observed_host_epochs: Mutex::new(HashMap::new()),
                 parked: AtomicBool::new(false),
                 wake_epoch: AtomicU64::new(0),
@@ -1927,8 +1933,22 @@ impl DocHost {
             }
         }
         if park {
-            // Stay parked across Boat's 10-minute warm-machine window until wake_from_park().
+            // Stay parked across Boat's 10-minute warm-machine window until wake_from_park(),
+            // with a 20-minute wall-time safety valve in case both stop and abort-park fail.
             self.inner.parked.store(true, Ordering::SeqCst);
+            let host = self.clone();
+            self.spawn_worker(async move {
+                tokio::time::sleep(PARK_WATCHDOG_LEASE).await;
+                if host.inner.quiesce_generation.load(Ordering::SeqCst) == generation
+                    && host.inner.parked.load(Ordering::SeqCst)
+                {
+                    tracing::warn!(
+                        "park watchdog lease expired after {}s without wake; self-unparking",
+                        PARK_WATCHDOG_LEASE.as_secs()
+                    );
+                    host.wake_from_park();
+                }
+            });
             return Ok(());
         }
         let host = self.clone();
@@ -1973,22 +1993,73 @@ impl DocHost {
     }
 
     pub fn quiesce_chat(&self, chat_id: &str) -> Result<(), String> {
-        if self
-            .sessions()
-            .is_some_and(|sessions| sessions.turn_in_flight(chat_id))
-        {
-            return Err("chat has an active turn in flight".into());
+        self.quiesce_chat_with_gen(chat_id).map(|_| ())
+    }
+
+    pub fn quiesce_chat_with_gen(&self, chat_id: &str) -> Result<u64, String> {
+        if self.inner.dispatching.load(Ordering::SeqCst) > 0 {
+            return Err("work is still being dispatched".into());
         }
-        lock(&self.inner.quiesced_chats).insert(chat_id.to_owned());
-        Ok(())
+        if let Some(sessions) = self.sessions() {
+            if sessions.turn_in_flight(chat_id) {
+                return Err("chat has an active turn in flight".into());
+            }
+            if sessions.background_count() > 0 {
+                return Err("chat has background work running".into());
+            }
+        }
+        let token = self
+            .inner
+            .chat_quiesce_gen
+            .fetch_add(1, Ordering::SeqCst)
+            + 1;
+        lock(&self.inner.quiesced_chats)
+            .insert(chat_id.to_owned(), (token, std::time::Instant::now()));
+        let host = self.clone();
+        let cid = chat_id.to_owned();
+        self.spawn_worker(async move {
+            tokio::time::sleep(QUIESCE_LEASE).await;
+            host.lift_chat_quiesce_gen(&cid, token);
+        });
+        Ok(token)
     }
 
     pub fn is_chat_quiesced(&self, chat_id: &str) -> bool {
-        lock(&self.inner.quiesced_chats).contains(chat_id)
+        let mut map = lock(&self.inner.quiesced_chats);
+        match map.get(chat_id) {
+            Some((_, started)) if started.elapsed() < QUIESCE_LEASE => true,
+            Some(_) => {
+                map.remove(chat_id);
+                false
+            }
+            None => false,
+        }
     }
 
     pub fn lift_chat_quiesce(&self, chat_id: &str) {
-        let removed = lock(&self.inner.quiesced_chats).remove(chat_id);
+        let removed = lock(&self.inner.quiesced_chats).remove(chat_id).is_some();
+        if !removed || self.is_quiesced() || !self.is_host(chat_id) {
+            return;
+        }
+        let handle = lock(&self.inner.handles).get(chat_id).cloned();
+        if let Some(handle) = handle {
+            let host = self.clone();
+            self.spawn_worker(async move {
+                host.drain_commands(&handle).await;
+                host.drain_queue(&handle).await;
+            });
+        }
+    }
+
+    pub fn lift_chat_quiesce_gen(&self, chat_id: &str, expected_gen: u64) {
+        let removed = {
+            let mut map = lock(&self.inner.quiesced_chats);
+            if map.get(chat_id).is_some_and(|(g, _)| *g == expected_gen) {
+                map.remove(chat_id).is_some()
+            } else {
+                false
+            }
+        };
         if !removed || self.is_quiesced() || !self.is_host(chat_id) {
             return;
         }
@@ -6422,6 +6493,9 @@ impl DocHost {
     }
 
     async fn drain_command_kind(&self, handle: &Arc<ThreadDocHandle>, controls_only: bool) {
+        if controls_only && self.inner.parked.load(Ordering::SeqCst) {
+            return;
+        }
         let _dispatch = if controls_only {
             None
         } else {

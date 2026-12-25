@@ -62,6 +62,57 @@ impl EngineRpc {
             params["chatId"] = json!(thread);
             return Ok(params);
         }
+        if method == methods::MOVE_CHAT_HOST {
+            let threads = self.workspace.read_threads().unwrap_or_default();
+            let calling = thread.as_deref().map(|id| self.calling(id, &threads));
+            let full = calling.as_ref().is_none_or(|c| {
+                c.ceiling.is_none_or(|(_, access)| access == AccessMode::FullAccess)
+            });
+            if !full {
+                return Err(refused(
+                    "Moving a thread between machines requires full access. Ask the person to give this thread full access or move it themselves",
+                ));
+            }
+            return Ok(params);
+        }
+        if method == methods::READ_TERMINAL_SCREEN {
+            let threads = self.workspace.read_threads().unwrap_or_default();
+            let calling = thread.as_deref().map(|id| self.calling(id, &threads));
+            let full = calling.as_ref().is_none_or(|c| {
+                c.ceiling.is_none_or(|(_, access)| access == AccessMode::FullAccess)
+            });
+            if !full {
+                let Some(own_thread) = thread.as_deref() else {
+                    return Err(refused(
+                        "Only a thread with full access can read another thread's terminal",
+                    ));
+                };
+                if let Some(term_id) = params
+                    .get("terminalId")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                {
+                    let owner = self.terminals.thread_id_for(term_id);
+                    if owner.as_deref() != Some(own_thread) {
+                        return Err(refused(
+                            "This thread can only read its own terminals unless it has full access",
+                        ));
+                    }
+                } else if let Some(req_chat) = params
+                    .get("chatId")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    && req_chat != own_thread
+                {
+                    return Err(refused(
+                        "This thread can only read its own terminals unless it has full access",
+                    ));
+                } else {
+                    params["chatId"] = json!(own_thread);
+                }
+            }
+            return Ok(params);
+        }
         let command = matches!(
             method,
             methods::RUN_COMMAND | methods::READ_COMMAND_OUTPUT | methods::STOP_COMMAND | methods::LIST_BACKGROUND_COMMANDS
@@ -587,6 +638,61 @@ mod tests {
         })
         .await;
         assert!(sleep.is_err(), "sleep is the person's to set");
+        core.sessions.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn move_chat_host_and_cross_chat_terminal_reads_are_gated() {
+        let (_temp, core) = core().await;
+        thread(&core, "careful", "Careful", "read-only", "supervised").await;
+        thread(&core, "free", "Free", "danger-full-access", "full-access").await;
+        let rpc = core.rpc_service();
+
+        let move_denied = with_caller(agent("careful"), async {
+            rpc.agent_gate(
+                methods::MOVE_CHAT_HOST,
+                json!({"chatId": "careful", "target": "cloud"}),
+            )
+        })
+        .await;
+        assert!(move_denied.is_err());
+
+        let move_ok = with_caller(agent("free"), async {
+            rpc.agent_gate(
+                methods::MOVE_CHAT_HOST,
+                json!({"chatId": "free", "target": "cloud"}),
+            )
+        })
+        .await;
+        assert!(move_ok.is_ok());
+
+        let cross_term_denied = with_caller(agent("careful"), async {
+            rpc.agent_gate(
+                methods::READ_TERMINAL_SCREEN,
+                json!({"chatId": "free", "lines": 50}),
+            )
+        })
+        .await;
+        assert!(cross_term_denied.is_err());
+
+        let own_term_ok = with_caller(agent("careful"), async {
+            rpc.agent_gate(
+                methods::READ_TERMINAL_SCREEN,
+                json!({"chatId": "careful", "lines": 50}),
+            )
+        })
+        .await;
+        assert!(own_term_ok.is_ok());
+
+        let free_cross_ok = with_caller(agent("free"), async {
+            rpc.agent_gate(
+                methods::READ_TERMINAL_SCREEN,
+                json!({"chatId": "careful", "lines": 50}),
+            )
+        })
+        .await;
+        assert!(free_cross_ok.is_ok());
+
         core.sessions.shutdown().await;
     }
 }

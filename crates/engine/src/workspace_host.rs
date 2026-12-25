@@ -126,6 +126,7 @@ struct WorkspaceHostInner {
     presence_watch: Mutex<PresenceWatch>,
     room_joined_at: std::sync::atomic::AtomicI64,
     join_generation: std::sync::atomic::AtomicU64,
+    join_cancel: Mutex<tokio_util::sync::CancellationToken>,
     local_unsaved: AtomicBool,
     registry_base: Mutex<Option<RegistryBase>>,
     published: Mutex<Option<PublishedVersions>>,
@@ -310,6 +311,7 @@ impl WorkspaceHost {
                 presence_watch: Mutex::new(PresenceWatch::default()),
                 room_joined_at: std::sync::atomic::AtomicI64::new(0),
                 join_generation: std::sync::atomic::AtomicU64::new(0),
+                join_cancel: Mutex::new(tokio_util::sync::CancellationToken::new()),
                 local_unsaved: AtomicBool::new(false),
                 registry_base: Mutex::new(None),
                 published: Mutex::new(None),
@@ -357,6 +359,12 @@ impl WorkspaceHost {
             .join_generation
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
             + 1;
+        let cancel = tokio_util::sync::CancellationToken::new();
+        {
+            let mut slot = lock(&self.inner.join_cancel);
+            slot.cancel();
+            *slot = cancel.clone();
+        }
         self.mutate(|doc| doc.set_local_only(false));
         let org_id = self.inner.config.org_id.clone();
         let reg = self.inner.reg.clone();
@@ -367,6 +375,9 @@ impl WorkspaceHost {
             let mut online = pacific_sync::wake::subscribe_online();
             let mut backoff = JOIN_RETRY_BASE;
             loop {
+                if cancel.is_cancelled() {
+                    return;
+                }
                 let Some(inner) = weak.upgrade() else {
                     return;
                 };
@@ -382,25 +393,30 @@ impl WorkspaceHost {
                     probe_quiet: REGISTRY_PROBE_QUIET,
                     ..RegistryTuning::default()
                 };
-                let result = if token.is_some() {
-                    RegistryClient::connect_via_transport(
-                        url.clone(),
-                        reg.clone(),
-                        &device_id,
-                        tuning,
-                        Arc::new(WsDerivedRegistryTransport::new(url.clone())),
-                    )
-                    .await
-                } else {
-                    RegistryClient::connect_via_tuned(url.clone(), reg.clone(), &device_id, tuning)
-                        .await
+                let result = tokio::select! {
+                    _ = cancel.cancelled() => return,
+                    res = async {
+                        if token.is_some() {
+                            RegistryClient::connect_via_transport(
+                                url.clone(),
+                                reg.clone(),
+                                &device_id,
+                                tuning,
+                                Arc::new(WsDerivedRegistryTransport::new(url.clone())),
+                            )
+                            .await
+                        } else {
+                            RegistryClient::connect_via_tuned(url.clone(), reg.clone(), &device_id, tuning)
+                                .await
+                        }
+                    } => res,
                 };
                 match result {
                     Ok(client) => {
                         let client = Arc::new(client);
                         client.set_presence(now_ms());
                         let mut events = client.events();
-                        if token_revoked(&token).await {
+                        if cancel.is_cancelled() || token_revoked(&token).await {
                             return;
                         }
                         let Some(inner) = weak.upgrade() else { return };
@@ -421,6 +437,9 @@ impl WorkspaceHost {
                         drop(client);
                         loop {
                             tokio::select! {
+                                _ = cancel.cancelled() => {
+                                    break;
+                                }
                                 event = events.recv() => {
                                     let Some(inner) = weak.upgrade() else { return };
                                     if !inner.on_registry_event(event) {
@@ -453,6 +472,7 @@ impl WorkspaceHost {
                 }
                 while online.try_recv().is_ok() {}
                 tokio::select! {
+                    _ = cancel.cancelled() => return,
                     _ = tokio::time::sleep(backoff + join_retry_jitter()) => {
                         backoff = (backoff * 2).min(JOIN_RETRY_CAP);
                     }
@@ -477,6 +497,7 @@ impl WorkspaceHost {
         self.inner
             .join_generation
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        lock(&self.inner.join_cancel).cancel();
         lock(&self.inner.room).take();
     }
 

@@ -1,6 +1,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -158,8 +159,48 @@ pub async fn prepare_checkout_for_cloud(
     .await
 }
 
-fn snapshot_booted_marker(repo_path: &Path) -> PathBuf {
-    repo_path.join(".git").join(SNAPSHOT_BOOTED_MARKER)
+static BOOT_RESUME_READY: AtomicBool = AtomicBool::new(false);
+static BOOT_RESUME_NOTIFY: OnceLock<tokio::sync::Notify> = OnceLock::new();
+
+fn boot_resume_notify() -> &'static tokio::sync::Notify {
+    BOOT_RESUME_NOTIFY.get_or_init(tokio::sync::Notify::new)
+}
+
+#[cfg(test)]
+pub(crate) fn reset_boot_resume_gate() {
+    BOOT_RESUME_READY.store(false, Ordering::SeqCst);
+}
+
+pub(crate) fn mark_boot_resume_ready() {
+    BOOT_RESUME_READY.store(true, Ordering::SeqCst);
+    boot_resume_notify().notify_waiters();
+}
+
+pub(crate) async fn wait_for_boot_resume(budget: Duration) {
+    if BOOT_RESUME_READY.load(Ordering::SeqCst) {
+        return;
+    }
+    let notified = boot_resume_notify().notified();
+    if BOOT_RESUME_READY.load(Ordering::SeqCst) {
+        return;
+    }
+    let _ = tokio::time::timeout(budget, notified).await;
+}
+
+fn snapshot_booted_marker(data_dir: &Path, thread_id: &str) -> PathBuf {
+    let safe: String = thread_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    data_dir
+        .join("snapshot-booted")
+        .join(format!("{safe}.{SNAPSHOT_BOOTED_MARKER}"))
 }
 
 async fn git_head_sha(path: &Path) -> Option<String> {
@@ -220,6 +261,7 @@ async fn prepare_checkout_with(
     struct Finished;
     impl Drop for Finished {
         fn drop(&mut self) {
+            mark_boot_resume_ready();
             finish_setup();
         }
     }
@@ -229,8 +271,9 @@ async fn prepare_checkout_with(
     };
     let path = Path::new(path);
     if path.join(".git").exists() {
-        let marker = snapshot_booted_marker(path);
-        let snapshot_first_boot = session.snapshot_sha.is_some() && !marker.exists();
+        let marker = data_dir.map(|d| snapshot_booted_marker(d, &session.thread_id));
+        let snapshot_first_boot =
+            session.snapshot_sha.is_some() && marker.as_ref().is_none_or(|m| !m.exists());
         if snapshot_first_boot {
             record_setup("start", "Started a machine from snapshot".into());
             let full_name = github_full_name(repo).unwrap_or_else(|| repo.to_string());
@@ -283,7 +326,6 @@ async fn prepare_checkout_with(
                     .output()
                     .await;
             }
-            let _ = std::fs::write(&marker, b"1");
             let head_sha = git_head_sha(path).await;
             let sha_matches = session
                 .snapshot_sha
@@ -318,6 +360,13 @@ async fn prepare_checkout_with(
                             head_sha,
                         );
                     }
+                }
+                // Write the snapshot-booted marker inside data_dir ONLY after `.agents/setup` finishes.
+                if let Some(ref marker_path) = marker {
+                    if let Some(parent) = marker_path.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    let _ = std::fs::write(marker_path, b"1");
                 }
                 let _ = crate::cloud_hooks::run_resume(
                     path,
@@ -515,6 +564,8 @@ async fn apply_boot_handoff_if_needed(
     let Some((identity, tokens)) = snapshot_notify else {
         return;
     };
+    let apply_mutex = crate::rpc::handoff_rpc::handoff_apply_lock(&session.thread_id, handoff_epoch);
+    let _guard = apply_mutex.lock().await;
     if crate::rpc::handoff_rpc::read_handoff_applied_marker(
         data_dir,
         &session.thread_id,
@@ -1307,11 +1358,25 @@ pub async fn bootstrap_with(
 }
 
 fn discard_identity(data_dir: &Path, credentials: &crate::credentials::BrokerConfig) {
-    for name in [RUNNER_FILE, RUNNER_KEY_FILE, SESSION_FILE] {
+    for name in [
+        RUNNER_FILE,
+        RUNNER_KEY_FILE,
+        SESSION_FILE,
+        "docs.sqlite3",
+        "docs.sqlite3-wal",
+        "docs.sqlite3-shm",
+    ] {
         match std::fs::remove_file(data_dir.join(name)) {
             Ok(()) => {}
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
             Err(err) => tracing::warn!(file = name, error = %err, "runner: discard failed"),
+        }
+    }
+    for dir in ["handoff-applied", "snapshot-booted"] {
+        match std::fs::remove_dir_all(data_dir.join(dir)) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => tracing::warn!(dir, error = %err, "runner: discard dir failed"),
         }
     }
     crate::credentials::discard_managed_credentials(credentials);
@@ -2290,7 +2355,7 @@ mod tests {
             .unwrap();
         assert!(!setup_flag.exists(), "matching snapshot SHA must skip .agents/setup");
         assert_eq!(std::fs::read_to_string(&resume_flag).unwrap().trim(), "initial");
-        assert!(snapshot_booted_marker(&path).exists());
+        assert!(snapshot_booted_marker(&data_dir, &session.thread_id).exists());
 
         // Subsequent boot is a cold wake and runs .agents/resume with WakeKind::Cold.
         prepare_checkout_with(&session, None, Some(&data_dir), None, Duration::from_millis(1))

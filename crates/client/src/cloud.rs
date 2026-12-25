@@ -173,7 +173,11 @@ impl Client {
                     "Choose a non-Cloud device to move a Cloud chat to.".into(),
                 ));
             }
-            params.target.as_str()
+            if params.target == "local" {
+                self.inner.config.device_id.as_str()
+            } else {
+                params.target.as_str()
+            }
         } else {
             thread.device_id.as_str()
         };
