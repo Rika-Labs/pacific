@@ -1,6 +1,6 @@
 # Cloud device and credential vault
 
-Status: v2 implementation (2026-12-25; supersedes v1 2026-10-01). Supersedes the "restricted runners are deferred"
+Status: implemented (2026-12-25). Supersedes the "restricted runners are deferred"
 note in the encrypted-sync RFC for the Cloud device only.
 
 ## Product shape
@@ -20,7 +20,7 @@ device list shows it.
   fx, Pi, OpenCode, Antigravity and Muse Code — each on the vault credentials listed in
   "Providers" (agents added from the ACP registry stay on the devices that added them). A
   machine installs an agent's CLI the first time a session runs it.
-- v1 repositories on Cloud: **GitHub repositories** the user installed the Pacific GitHub App on.
+- Repositories on Cloud: **GitHub repositories** the user installed the Pacific GitHub App on.
   Each session sandbox clones its project's repository from the branch picked in the composer;
   agents get the user's own GitHub token, narrowed to that repository, for `git push` and
   `gh pr create`, so pushes and pull requests are the user's (see "GitHub").
@@ -276,7 +276,8 @@ Linux release from `{edge}/releases/`, writes `~/.pacific/env` (0600) from the p
 (verified on Boat: a resumed sandbox lands on a new machine in ~4 s with the service up).
 
 **WakeWorkflow** — one step (`edge/src/cloud/wake.ts`, `fastWake`): `resume`, then at once
-`systemctl start --no-block pacific-cloud` (Boat holds a command until the machine can run it,
+`pacific wake || systemctl start --no-block pacific-cloud`: a warm machine's parked engine picks up
+where it was, a cold one's is started (Boat holds a command until the machine can run it,
 so this races the machine's own start of its enabled units), polling the state every 250 ms,
 then easing off (no Workflow sleep: those cost whole seconds). A resume during a stop is taken
 (it keeps the machine); a refused one falls back to the slow poll. A wake onto another size stops
@@ -287,20 +288,20 @@ idempotent `sudo systemctl restart pacific-cloud` and waits 5 more minutes befor
 this gates the queued message: the engine drains it as soon as it joins its room, so the
 workflow only decides when the session reads `ready`.
 
-**SleepWorkflow** — `pacific quiesce` → `sudo systemctl stop pacific-cloud` → `stop` → poll until
-stopped. A refused stop is retried (the provider bills nothing while a stop is refused); it is
-never forced.
-- *Quiesce* (headless IPC `QuiesceForSleep`): the engine starts no new work from here on, so a
-  send arriving now waits in its thread for the woken machine instead of starting a turn the stop
-  would cut off ("A killed turn"). A turn in flight or a message already waiting makes it exit
-  75: the sleep is declined and the session stays `ready` (idle sleep retries a full idle window
-  later). A quiesce the stop never follows lifts itself after 3 minutes. An engine that can't
-  answer (gone, or older than the handshake) doesn't block the sleep. Accepted, the engine clears
-  rebuildable caches before it answers ("Disk").
-- *Stop the engine*: Boat reports a sandbox stopped once its disk snapshot is taken while the
-  machine may run on a moment; an engine still connected then acknowledged a send's nudge and
-  wrote changes the snapshot never saw. Stopped first, it has drained to disk and its device
-  room has no host, so sends queue there until the woken engine joins.
+**SleepWorkflow** — `pacific quiesce` (parks the engine) → `stop` → poll until stopped, the
+`sandbox-archived` webhook ending the wait early. A refused stop is retried (the provider bills
+nothing while a stop is refused); it is never forced.
+- *Park* (headless IPC `QuiesceForSleep`): the engine starts no new work from here on, so a send
+  arriving now waits in its thread for the woken machine instead of starting a turn the stop would
+  cut off ("A killed turn"). A turn in flight or a message already waiting makes it exit 75: the
+  sleep is declined and the session stays `ready` (idle sleep retries a full idle window later).
+  Accepted, it drops its edge connections, so a send's nudge queues in the device room until the
+  woken engine joins, then flushes and checkpoints its store.
+- *The stop never comes*: the workflow runs `pacific wake --abort-sleep`. Failing that too, a parked
+  engine unparks itself after 20 minutes.
+- *An engine that can't park* (gone, or not answering) doesn't block the sleep: its unit is stopped
+  (`sudo systemctl stop pacific-cloud`) so nothing writes past the snapshot, and the next wake
+  starts it afresh.
 
 **DeleteWorkflow** — revoke the runner and its vault enrollment → `stop` → wait until stopped →
 read and persist final usage (it must report `running: false`; usage is unreadable after
@@ -383,8 +384,9 @@ minutes (`SandboxInfo.hydrated`, Boat's `hydrated`), and the flag clears on `tru
 that doesn't say. A refused resume's `neededGiB` also raises the mark, since it's the provider's own
 figure.
 
-**Pre-sleep cleanup** (`crates/engine/src/cloud_disk.rs`), once quiesce has accepted the sleep,
-budgeted 25 s of the 60 the edge gives it. It deletes from an allow-list: always
+**Idle cleanup** (`crates/engine/src/cloud_disk.rs`): with nothing running and the disk at the warning
+level or over, at most every 15 minutes, for up to 25 s. It never holds up a sleep: `~/.boatignore`
+already keeps these caches out of the snapshot. It deletes from an allow-list: always
 Codex's own downloads in the managed `CODEX_HOME` (`cache/`, about 60 MB of plugin catalog, and
 `plugins/cache/`, about 30 MB of the account's plugin bundles), which every wake would otherwise copy
 back in while the engine starts, and which Codex fetches again itself, in the background, once it
@@ -393,9 +395,9 @@ before each, `target/*/deps` and named package-manager download caches in the ho
 `target` counts only if Cargo marked it as its own (`.rustc_info.json` and a `CACHEDIR.TAG` with
 Cargo's signature) and git tracks nothing in it, which also rules out anything outside a repository.
 Symlinks are never followed. A cache is renamed before it is deleted, so running out of time leaves
-nothing half-emptied for a build to trust, and the next sleep finishes it. It touches no login
+nothing half-emptied for a build to trust, and the next cleanup finishes it. It touches no login
 (`~/.claude`, where a parked Claude child may hold `.oauth_refresh.lock`), and kills no process. A
-failure is logged, and the sleep goes on. Right after a wake the disk reads low, so only the
+failure is only logged. Right after a wake the disk reads low, so only the
 always-safe first tier runs.
 
 ### Data expiry
@@ -418,10 +420,7 @@ a charge. The alternative, a saved snapshot, is $0.056 a day past the included c
 days, 10 included per $20 of plan), and restoring one means a new sandbox and re-enrollment.
 
 **When it's gone anyway** (no credits, a user who didn't act, or the provider's refusal
-`snapshot_data_expired`), the session reads `data_expired`, for a client that says it can read that
-(`x-pacific-cloud-states: data_expired`). A shipped engine's `CloudState` is a closed enum, and one
-state it doesn't know would fail its whole session list, so a client that doesn't say gets `error`
-with `failedAction: "wake"` and `dataExpired: true` on every session route. A send or a wake starts
+`snapshot_data_expired`), the session reads `data_expired`. A send or a wake starts
 nothing: an empty machine must be asked for. `POST …/retry {machine?}` starts a fresh one: the same session
 device, thread, repository and base branch, a new sandbox and a newly enrolled key. The clone checks
 out the session's branch from `origin` if it was pushed, so only unpushed work is lost. The
@@ -458,19 +457,11 @@ use. `pacific_update::service_unit()` knows it from `PACIFIC_DEVICE_PLATFORM=clo
 installer on every machine), and `ServiceScope::of(unit)` picks the manager: `sudo -n systemctl` to
 act, plain `systemctl` to read.
 
-That only helps an engine new enough to have it. One older than this logs "update available" and
-stays where it is (seen on 0.2.114), so a machine provisioned earlier keeps its engine, and everything
-that needs a newer one, until something installs it. `pacific update` works from there: it installs and
-switches `current`, its restart fails (it looks for the user unit), and the next start runs the new
-version.
-
-**A wake updates before it answers** (`crates/engine/src/wake_update.rs`), so a machine that sleeps
-most of the time still answers on the latest release. Before it starts any work, including turns a
-dying machine left to resume, the engine looks for a release (`manifest.json`, within 5 s). The token
-and the rooms go on meanwhile, so with nothing to update the check only costs what it outlasts them
-by. With something newer it installs it (120 s), restarts, and the update trial below takes over,
-which holds work until the new version is proven. A wake on the latest release, including a first
-boot, goes straight on.
+**A wake answers first and updates after** (`crates/engine/src/wake_update.rs`). The engine looks for a
+release (`manifest.json`, within 5 s) before it starts any work, and leaves a normal one to the
+background updater, so a queued prompt never waits for a download. Only a release that says this
+version is too old for Cloud (`minCloudVersion`) is installed first (120 s): the engine restarts, and
+the update trial below holds work until the new version is proven.
 
 The message always gets answered. A check that hangs or fails, a failed or slow download, a refused
 restart and a restart that never comes all lift the hold on the version already running, and the
@@ -539,7 +530,8 @@ what an update added.
 
 Boat is one implementation of a provider-neutral `SandboxProvider` interface
 (`edge/src/cloud/sandbox-provider.ts`): create (idempotent, with per-sandbox env), get
-(normalized state), stop, resume, delete, extend TTL, exec, usage, list. Only
+(normalized state), stop, resume, delete, extend TTL, exec, usage, list, saved snapshots, fork, host
+a port. Only
 `edge/src/cloud/providers/boat.ts` knows Boat's API; `SANDBOX_PROVIDER` selects the
 implementation. Everything above it (workflows, the CloudAccount DO, metering) and everything
 inside the sandbox (a POSIX install script, a systemd unit, a `pacific headless` runner configured
@@ -547,8 +539,9 @@ purely by `PACIFIC_*` env) is provider-neutral. Sandbox references are stored as
 `{provider, sandboxId}`, so a user can hold sandboxes on two providers during a migration and
 billing stays exact.
 
-Optional for a provider: `resume` on another size, `failure` on a refusal a retry can't fix,
-`stoppedRetentionMs`, and `SandboxInfo.{stoppedAt, hydrated}`. A provider must guarantee: idempotent create, a disk that persists across stop/resume,
+Optional for a provider: `failure` on a refusal a retry can't fix, and `SandboxInfo.{stoppedAt,
+hydrated}`. A provider must guarantee: a stopped machine that resumes with its memory for a while
+(`warmResumeWindowMs`), saved snapshots, forks, hosted preview ports, idempotent create, a disk that persists across stop/resume,
 enabled systemd units restarting on resume, per-sandbox env visible to exec, and usage readable
 until deletion. Moving users needs no migration step: new sessions start on the new provider,
 existing ones keep theirs until deleted; transcripts live in sync rooms and repositories on
@@ -619,8 +612,7 @@ identity is never secret material: Claude's profile `email|organization` (sent b
 blob), Codex's `id_token` email + `account_id`, an API key's key id (a hash), GitHub's login. A
 new upload becomes active. Forgetting the active account leaves none active (grants answer
 `no {provider} account is active`); the generation counter is per provider, so AADs stay
-unique across accounts. The daily canary refreshes every account. A pre-accounts single
-`record` row migrates into one active account with the same generation and envelope.
+unique across accounts. The daily canary refreshes every account.
 
 Settings → Providers shows Cloud's Claude Code and Codex cards like any device's: each card's
 accounts are its subscription logins plus its API keys (`anthropic-key` / `openai-key`), one of
@@ -977,7 +969,6 @@ the bearer's `org_id`.
 | `POST /cloud/{orgId}/sessions/{chatId}/wake` | user | `{machine?, wake?}` → `CloudSession`. `wake: false` only records the size for its next wake. `409`: `machine_too_small` {`machine`, `neededGiB`, `capacityGiB`}, `machine_awake`, `data_expired` |
 | `POST /cloud/{orgId}/sessions/{chatId}/sleep` | user | → `CloudSession` |
 | `POST /cloud/{orgId}/sessions/{chatId}/retry` | user | `{machine?}` → `CloudSession`: a failed lifecycle again; a fresh machine once `data_expired` |
-| any session route | | `x-pacific-cloud-states: data_expired` lets a reply say `state: "data_expired"`; without it, that session reads `state: "error", failedAction: "wake", dataExpired: true` |
 | `DELETE /cloud/{orgId}/sessions/{chatId}` | user | → `CloudSession` (`deleting` → removed) |
 | `GET /vault/{orgId}/github/repos?q=` | user | → `{repos: GithubRepo[]}` (the vault calls GitHub) |
 | `POST /runner/enroll` | none | `{orgId, userId, deviceId, code, publicKey}` → `{ok: true}` |
@@ -986,7 +977,7 @@ the bearer's `org_id`.
 | `POST /runner/wake-stage` | runner | `{stage: "updating" \| null}` → `{ok: true}`: shown as `CloudSession.stage` |
 | `POST /runner/models` | runner | `{harness, models, credential}` → `{ok: true}`: the agent's catalog as this machine discovered it (≤ 400 models, unparseable ones dropped; never `claude-code`/`codex`'s, which stay hand-kept) |
 | `POST /runner/heartbeat` | runner | `{activeRuns, clients, backgroundRuns?, waitingRuns?, diskUsedBytes?, diskTotalBytes?}` → `{ok: true, diskCapacityGiB?}` (per session device) |
-| `GET /vault/{orgId}` | user | → `VaultStatusView`. Lists only the providers named in `x-pacific-vault-providers` (comma-separated); without the header, the original five (`codex`, `claude`, `github`, `anthropic-key`, `openai-key`). Every route answering a status filters it alike |
+| `GET /vault/{orgId}` | user | → `VaultStatusView` |
 | `PUT /vault/{orgId}/credentials/{provider}` | user | `PutCredentialRequest` → `VaultStatusView` |
 | `PATCH /vault/{orgId}/credentials/{provider}` | user | `{authorizedDevices}` → `VaultStatusView` |
 | `DELETE /vault/{orgId}/credentials/{provider}` | user | → `VaultStatusView` |
@@ -1062,35 +1053,27 @@ Deploy order: the vault Worker before the main Worker (service binding); `deploy
 vault job on the `vault-production` GitHub environment (required reviewers), and the Cloudflare
 API token also needs Workflows edit permission.
 
-## Pacific Cloud v2
+## Machines, snapshots and moving threads
 
-Cloud v2 builds directly on the v1 `CloudAccount` / `pacific-vault` architecture to deliver
-sub-second warm resumes, repo-baked snapshots, zero-config lifecycle hooks, bidirectional
-Cloud ↔ Local handoff, Boat HTTPS previews, and richer multi-device collaboration.
+### Parking and warm resumes
 
-### Boat warm-park lifecycle
-
-Cloud v2 uses Boat's native suspend/resume primitives alongside cooperative engine parking:
-
-- **Warm-park (`pacific quiesce --park`)**: On idle sleep or pre-stop, the sleep workflow invokes
-  `pacific quiesce --park` (IPC `QuiesceForSleep { park: true }`). The engine stops accepting new
-  work, flushes in-memory state to disk, parks its edge socket cleanly, and marks itself parked
-  (`is_parked()`). On a `warm` resume Boat preserves memory/process state, and if a sleep is
-  aborted the workflow runs `pacific wake --abort-sleep` (`wake_from_park()`) to lift the park flag and reconnect
-  without restarting the engine process.
+- **Park (`pacific quiesce`)**: On idle sleep the sleep workflow parks the engine instead of stopping
+  it. The engine takes no new work, drops its edge connections, checkpoints its store, and marks
+  itself parked (`is_parked()`). On a `warm` resume Boat gives the machine back with its memory, and
+  `pacific wake` reconnects the same process. A sleep called off runs `pacific wake --abort-sleep`.
 - **10-minute warm window (`warmUntil`)**: Stopping a Boat sandbox records `warmUntil` for 10
   minutes after stop. Waking while `now < warmUntil` (and without changing machine size) is
   classified as `wakeKind: "warm"` for instant resume; the UI surfaces `"Warm · instant resume"`
   and refreshes on a 60-second reactive tick.
 - **Boat-native sandbox files** (`edge/src/cloud/install-script.ts`):
-  - `~/.boat/pre-stop` (mode `0755`): runs `"$HOME/.pacific/app/current/pacific" quiesce --park --force-checkpoint || true`
+  - `~/.boat/pre-stop` (mode `0755`): runs `"$HOME/.pacific/app/current/pacific" quiesce --force-checkpoint || true`
     before Boat captures a snapshot or stops the VM (even when Boat stops a sandbox outside our
     sleep workflow).
   - `~/.boatignore` (mode `0644`): excludes rebuildable caches from Boat snapshots.
   - `~/.ascii/playbook.json` (mode `0644`): seeded once on install so Boat's lazy disk hydrates the
     Pacific binary and critical files first on cold resume.
-- **Cold resume fallback**: If the warm window has expired, machine size changed, or `park`
-  declined, the standard cold `WakeWorkflow` runs `resume` + `systemctl start` + `online` wait.
+- **Cold resumes**: Past the warm window, or onto another machine size, the machine comes back
+  without its memory and the wake starts the engine from disk.
 
 ### Boat signed webhooks
 
@@ -1133,7 +1116,7 @@ with zero extra config files:
   baking with `PACIFIC_CLOUD_PREWARM=1`, which is stripped on normal runs and resumes).
 - `.agents/resume`: runs when resuming an existing workspace (including after wake or handoff).
 - **Environment contract**: Hooks strictly receive `PACIFIC_CLOUD=1` (and `PACIFIC_CHAT_ID` when
-  scoped to a thread). Legacy `AMP_ORB` aliases are **never** set or emitted.
+  scoped to a thread). No `AMP_ORB` aliases are set.
 - **Rerun & logs**: Users can rerun `.agents/setup` from the composer branch/Cloud menu
   (`CloudRunSetupAgain`), returning `{ ok, outcome, exitCode?, timedOut?, logPath?, durationMs? }`
   where `outcome` is `"succeeded" | "skipped" | "failed" | "backgrounded"`. Failures and timeouts

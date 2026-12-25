@@ -366,10 +366,6 @@ export class ProjectBakery extends DurableObject<Env> {
       last_build_attempt_at INTEGER,
       PRIMARY KEY (repo_full_name, base_branch)
     )`);
-    const cols = [...sql.exec("PRAGMA table_info(snapshots)")].map((r) => r.name as string);
-    if (!cols.includes("build_gen")) {
-      sql.exec("ALTER TABLE snapshots ADD COLUMN build_gen INTEGER NOT NULL DEFAULT 0");
-    }
     sql.exec(`CREATE TABLE IF NOT EXISTS retired_snapshots (
       snapshot_name TEXT PRIMARY KEY,
       delete_after INTEGER NOT NULL
@@ -443,8 +439,8 @@ export class ProjectBakery extends DurableObject<Env> {
 
     const providerName = activeProviderName(this.env);
     const provider = sandboxProvider(this.env, providerName);
-    if (!provider || !provider.capabilities.savedSnapshots || !provider.saveSnapshot) {
-      return { ok: false, status: 503, error: "unavailable", message: "Saved snapshots are not available on this provider." };
+    if (!provider) {
+      return { ok: false, status: 503, error: "unavailable", message: "Cloud is not configured on this server." };
     }
     if (!this.env.CLOUD_SNAPSHOT_BUILD) {
       return { ok: false, status: 503, error: "unavailable", message: "Snapshot build workflow is not configured." };
@@ -762,10 +758,9 @@ const waitSnapshotReady = async (
   provider: SandboxProvider,
   snapshotName: string
 ): Promise<void> => {
-  if (!provider.getSnapshot) return;
   for (let i = 1; i <= 60; i++) {
     const state = await step.do(`poll-snapshot-${i}`, { timeout: "1 minute" }, async (): Promise<string> => {
-      const snap = await providerCall("check saved snapshot status", () => provider.getSnapshot!(snapshotName));
+      const snap = await providerCall("check saved snapshot status", () => provider.getSnapshot(snapshotName));
       return snap?.state ?? "missing";
     });
     if (state === "ready") return;
@@ -783,10 +778,10 @@ export class SnapshotBuildWorkflow extends WorkflowEntrypoint<Env, SnapshotBuild
     const bakery = projectBakeryStub(this.env, p.orgId, p.userId);
     if (!bakery) throw new NonRetryableError("PROJECT_BAKERY is not configured.");
     const provider = sandboxProvider(this.env, p.provider);
-    if (!provider || !provider.saveSnapshot) {
+    if (!provider) {
       await step.do("fail-no-provider", () =>
         bakery.wfBuildFailed(p.repoFullName, p.baseBranch, p.buildGen, {
-          error: "Provider does not support saved snapshots."
+          error: "Cloud is not configured on this server."
         })
       );
       return;
@@ -936,7 +931,7 @@ export class SnapshotBuildWorkflow extends WorkflowEntrypoint<Env, SnapshotBuild
       });
 
       savedSnapshot = await step.do("save-snapshot", { timeout: "5 minutes" }, async () => {
-        await providerCall("save project snapshot", () => provider.saveSnapshot!(id, p.targetSnapshotName));
+        await providerCall("save project snapshot", () => provider.saveSnapshot(id, p.targetSnapshotName));
         return true;
       });
 
@@ -963,7 +958,7 @@ export class SnapshotBuildWorkflow extends WorkflowEntrypoint<Env, SnapshotBuild
         bakery.wfBuildFailed(p.repoFullName, p.baseBranch, p.buildGen, { error: message })
       );
     } finally {
-      if (savedSnapshot && !recordedApplied && provider.deleteSnapshot) {
+      if (savedSnapshot && !recordedApplied) {
         const orphanSnap = p.targetSnapshotName;
         const gate = await step.do(
           "check-orphan-snapshot",
@@ -979,7 +974,7 @@ export class SnapshotBuildWorkflow extends WorkflowEntrypoint<Env, SnapshotBuild
             { retries: { limit: 3, delay: "5 seconds", backoff: "exponential" }, timeout: "2 minutes" },
             async () => {
               try {
-                await provider.deleteSnapshot!(orphanSnap);
+                await provider.deleteSnapshot(orphanSnap);
               } catch (e) {
                 if (e instanceof SandboxError && e.kind === "notFound") return true;
                 const failure = classifyFailure(e, "delete orphaned snapshot");

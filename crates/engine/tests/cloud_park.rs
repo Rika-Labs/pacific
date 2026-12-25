@@ -173,18 +173,18 @@ async fn a_message_sent_while_the_machine_goes_to_sleep_waits_instead_of_being_c
     wait_for(|| answered(&core, "before the sleep"), "the first turn").await;
 
     core.doc_host
-        .quiesce_for_sleep()
+        .park(false)
         .await
-        .expect("idle: quiesced");
+        .expect("idle: parked");
     send(&core, "m-during", "during the sleep");
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert!(
         !user_message(&core, "m-during"),
-        "a run began on a quiescing engine"
+        "a run began on a parked engine"
     );
     assert!(!answered(&core, "during the sleep"));
 
-    core.doc_host.lift_quiesce();
+    assert!(core.doc_host.wake_from_park());
     wait_for(
         || answered(&core, "during the sleep"),
         "the waiting message",
@@ -202,7 +202,7 @@ async fn a_turn_in_flight_declines_the_sleep_and_work_goes_on() {
     send(&core, "m-long", "hold on");
     wait_for(|| user_message(&core, "m-long"), "the long turn to start").await;
 
-    let busy = core.doc_host.quiesce_for_sleep().await.unwrap_err();
+    let busy = core.doc_host.park(false).await.unwrap_err();
     assert!(busy.contains("turn in flight"), "{busy}");
 
     release.notify_one();

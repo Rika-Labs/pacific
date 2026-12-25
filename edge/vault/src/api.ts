@@ -56,14 +56,6 @@ export const VAULT_PROVIDERS: readonly VaultProviderId[] = [
   "muse"
 ];
 
-export const LEGACY_VAULT_PROVIDERS: readonly VaultProviderId[] = [
-  "codex",
-  "claude",
-  "github",
-  "anthropic-key",
-  "openai-key"
-];
-
 export const isKeyProvider = (provider: VaultProviderId): provider is VaultKeyProviderId =>
   (VAULT_KEY_PROVIDERS as readonly string[]).includes(provider);
 

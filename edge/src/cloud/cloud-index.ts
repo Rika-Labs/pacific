@@ -64,15 +64,6 @@ export class CloudIndex extends DurableObject<Env> {
     sql.exec(`CREATE TABLE IF NOT EXISTS bakery_accounts (
       org_id TEXT NOT NULL, user_id TEXT NOT NULL, updated_at INTEGER NOT NULL,
       PRIMARY KEY (org_id, user_id))`);
-    const oldBakeryTable = [
-      ...sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'bakery_orgs'")
-    ];
-    if (oldBakeryTable.length > 0) {
-      sql.exec(`INSERT OR IGNORE INTO bakery_accounts (org_id, user_id, updated_at)
-        SELECT d.org_id, d.user_id, b.updated_at
-        FROM bakery_orgs b
-        JOIN devices d ON d.org_id = b.org_id`);
-    }
   }
 
   registerBakeryAccount(orgId: string, userId: string, nowMs = Date.now()): void {

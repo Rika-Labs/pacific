@@ -345,7 +345,6 @@ export class VaultAccount extends DurableObject<Env> {
         PRIMARY KEY (device_id, repo)
       )`
     );
-    this.migrateSingleRecord();
     this.settleGithubLogins();
   }
 
@@ -370,39 +369,6 @@ export class VaultAccount extends DurableObject<Env> {
         if (this.getMeta("active") === slot) this.setMeta("active", keep!.slot);
       }
     }
-  }
-
-  private migrateSingleRecord(): void {
-    const legacy = this.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'record'").toArray();
-    if (legacy.length === 0) return;
-    const row = this.sql.exec<Record<string, SqlStorageValue>>("SELECT * FROM record WHERE id = 1").toArray()[0];
-    if (row) {
-      const slot = newSlot();
-      const provider = this.getMeta("provider");
-      const kind: AccountKind =
-        provider === "github" ? "github" : provider === "anthropic-key" || provider === "openai-key" ? "api-key" : "oauth";
-      this.sql.exec(
-        `INSERT INTO accounts (slot, generation, status, kind, identity, account, profile, authorized_devices, envelope,
-           created_at, updated_at, hard_expires_at, last_refresh_at, last_attempt_at, last_error, failures)
-         VALUES (?, ?, ?, ?, NULL, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        slot,
-        row.generation ?? 0,
-        row.status ?? "connected",
-        kind,
-        row.account ?? null,
-        row.authorized_devices ?? "[]",
-        row.envelope ?? "",
-        row.updated_at ?? 0,
-        row.updated_at ?? 0,
-        row.hard_expires_at ?? null,
-        row.last_refresh_at ?? null,
-        row.last_attempt_at ?? null,
-        row.last_error ?? null,
-        row.failures ?? 0
-      );
-      this.setMeta("active", slot);
-    }
-    this.sql.exec("DROP TABLE record");
   }
 
   view(userId: string, provider: VaultProviderId): VaultResult<VaultProviderConnectionView | null> {

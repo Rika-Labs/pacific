@@ -3,12 +3,11 @@ import { NonRetryableError } from "cloudflare:workflows";
 import type { Env } from "../env";
 import type { LifecycleParams, ProvisionParams } from "./cloud-account";
 import {
+  ABORT_PARK_COMMAND,
   FORK_SCRUB_EXTRA_TARGETS,
   FORK_SCRUB_MARKER_NAME,
-  QUIESCE_ABORT_PARK_COMMAND,
-  QUIESCE_BUSY_EXIT,
-  QUIESCE_ENGINE_COMMAND,
-  QUIESCE_PARK_COMMAND,
+  PARK_BUSY_EXIT,
+  PARK_ENGINE_COMMAND,
   RESTART_ENGINE_COMMAND,
   SCRUB_GLOBS,
   SCRUB_TARGETS,
@@ -89,7 +88,6 @@ type SandboxWebhookWaitEvent = "sandbox-ready" | "sandbox-archived";
 const SCRUB_FORK_IDENTITY_COMMAND = [
   `set -eu`,
   `sudo systemctl stop pacific-cloud.service 2>/dev/null || true`,
-  `sudo systemctl stop zeron-cloud.service 2>/dev/null || true`,
   `sudo rm -f /etc/systemd/system/${FORK_SCRUB_MARKER_NAME}`,
   `rm -rf ${[...SCRUB_TARGETS, ...FORK_SCRUB_EXTRA_TARGETS, ...SCRUB_GLOBS].join(" ")}`
 ].join("\n");
@@ -109,7 +107,7 @@ const pollSandbox = async (
     if (done(state)) return state;
     if (state === "error" || state === "deleted") gone(state);
     if (i < maxPolls) {
-      if (i === 1 && waitEvent && provider.capabilities.webhooks) {
+      if (i === 1 && waitEvent) {
         try {
           await Promise.race([
             step.waitForEvent(`${label}-evt`, { type: waitEvent, timeout: "5 seconds" }).catch(() => undefined),
@@ -249,7 +247,7 @@ export class ProvisionWorkflow extends WorkflowEntrypoint<Env, ProvisionParams> 
       let forkedFromParent = false;
       if (!sandboxId) {
         const created = await step.do("create-sandbox", { ...PROVIDER_STEP, sensitive: "output" }, async () => {
-          if (p.forkFromSandboxId && provider.fork) {
+          if (p.forkFromSandboxId) {
             try {
               const forked = await provider.fork(p.forkFromSandboxId, {
                 idempotencyKey: `${p.deviceId}-g${p.generation}-fork`,
@@ -492,14 +490,13 @@ export class SleepWorkflow extends WorkflowEntrypoint<Env, LifecycleParams> {
         await step.do("mark-sleeping", DO_STEP, () => account.wfStopped(p.chatId, p.generation));
         return;
       }
-      const supportsWarm = Boolean(provider.capabilities.warmResumeWindowMs);
-      const quiesce = await step.do(
-        "quiesce-engine",
+      const park = await step.do(
+        "park-engine",
         { retries: { limit: 1, delay: "5 seconds", backoff: "constant" }, timeout: "2 minutes" },
         async () => {
           try {
             const result = await provider.exec(p.sandboxId, {
-              command: supportsWarm ? QUIESCE_PARK_COMMAND : QUIESCE_ENGINE_COMMAND,
+              command: PARK_ENGINE_COMMAND,
               timeoutSeconds: 60
             });
             return { exitCode: result.exitCode, stdout: result.stdout, output: tail(result.stderr || result.stdout) };
@@ -508,15 +505,13 @@ export class SleepWorkflow extends WorkflowEntrypoint<Env, LifecycleParams> {
           }
         }
       );
-      if (quiesce.exitCode === QUIESCE_BUSY_EXIT && !p.force) {
-        await step.do("decline-sleep", DO_STEP, () => account.wfSleepDeclined(p.chatId, p.generation, quiesce.output));
+      if (park.exitCode === PARK_BUSY_EXIT && !p.force) {
+        await step.do("decline-sleep", DO_STEP, () => account.wfSleepDeclined(p.chatId, p.generation, park.output));
         return;
       }
-      const parked = supportsWarm && quiesce.exitCode === 0 && quiesce.stdout.includes("parked");
-      if (quiesce.exitCode !== 0) {
-        console.warn("cloud sleep: the engine didn't quiesce; stopping it anyway", quiesce.exitCode, quiesce.output);
-      }
+      const parked = park.exitCode === 0 && park.stdout.includes("parked");
       if (!parked) {
+        console.warn("cloud sleep: the engine didn't park; stopping it instead", park.exitCode, park.output);
         await step.do("stop-engine", { retries: { limit: 1, delay: "5 seconds", backoff: "constant" }, timeout: "2 minutes" }, async () => {
           try {
             const result = await provider.exec(p.sandboxId, { command: STOP_ENGINE_COMMAND, timeoutSeconds: 60 });
@@ -535,7 +530,7 @@ export class SleepWorkflow extends WorkflowEntrypoint<Env, LifecycleParams> {
           let abortSucceeded = false;
           try {
             await step.do("abort-park", { retries: { limit: 1, delay: "2 seconds", backoff: "constant" }, timeout: "1 minute" }, async () => {
-              const res = await provider.exec(p.sandboxId, { command: QUIESCE_ABORT_PARK_COMMAND, timeoutSeconds: 30 });
+              const res = await provider.exec(p.sandboxId, { command: ABORT_PARK_COMMAND, timeoutSeconds: 30 });
               if (res.exitCode !== 0) {
                 throw new Error(`abort-park exited ${res.exitCode ?? "?"}: ${tail(res.stderr || res.stdout)}`);
               }

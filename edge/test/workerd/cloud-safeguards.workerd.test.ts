@@ -37,9 +37,9 @@ const decodeWrappedScript = (cmd: string): string => {
   return m ? atob(m[1]!) : cmd;
 };
 
-describe("R3-Edge: isChildConfig accepts all 11 Cloud harnesses and rejects unknown", () => {
+describe("isChildConfig accepts all 11 Cloud harnesses and rejects unknown", () => {
   it("accepts every harness in CLOUD_AGENTS and rejects unknown harnesses", async () => {
-    const u = newUser("r3-harnesses");
+    const u = newUser("harnesses");
     const main = await readySession(u);
     const runner = `Bearer ${await runnerToken(u, main.deviceId, main.key)}`;
 
@@ -65,7 +65,7 @@ describe("R3-Edge: isChildConfig accepts all 11 Cloud harnesses and rejects unkn
   });
 });
 
-describe("R3-Edge: fetch-repo / run-setup split & git config neutralization", () => {
+describe("fetch-repo / run-setup split & git config neutralization", () => {
   it("wipes .git/config, hooks, info/attributes on reuse and keeps cloneToken out of run-setup", () => {
     const fetchCmd = buildFetchRepoCommand({
       cloneUrl: "https://github.com/acme/repo.git",
@@ -107,7 +107,7 @@ describe("R3-Edge: fetch-repo / run-setup split & git config neutralization", ()
   });
 });
 
-describe("R3-Edge: fork safety unit guards & minimal fork env", () => {
+describe("fork safety unit guards & minimal fork env", () => {
   it("protects pacific-cloud.service with ExecStartPre exit 78, RestartPreventExitStatus=78, no [Install], and passes only PACIFIC_FORK_PENDING_SCRUB on fork", async () => {
     expect(CLOUD_SERVICE_UNIT).not.toContain("[Install]");
     expect(CLOUD_SERVICE_UNIT).not.toContain("WantedBy=multi-user.target");
@@ -117,7 +117,7 @@ describe("R3-Edge: fork safety unit guards & minimal fork env", () => {
     expect(CLOUD_BOOT_UNIT).toContain("PACIFIC_FORK_PENDING_SCRUB");
     expect(CLOUD_BOOT_UNIT).toContain(".pacific-fork-scrubbed");
 
-    const u = newUser("r3-fork-env");
+    const u = newUser("fork-env");
     const main = await readySession(u);
     const runner = `Bearer ${await runnerToken(u, main.deviceId, main.key)}`;
     const childId = `fk-r3-${rand()}`;
@@ -171,7 +171,7 @@ describe("R3-Edge: fork safety unit guards & minimal fork env", () => {
   });
 });
 
-describe("R3-Edge: ProjectBakery orphan snapshot gate, deleting guard & monotonic build_gen", () => {
+describe("ProjectBakery orphan snapshot gate, deleting guard & monotonic build_gen", () => {
   it("refuses retiring an active live snapshot, rejects deleting-row updates, and keeps build_gen monotonic across GC", async () => {
     const orgId = `org-r3-bakery-${rand()}`;
     const u: TestUser = { userId: `u-r3-bakery-${rand()}`, orgId };
@@ -248,7 +248,7 @@ describe("R3-Edge: ProjectBakery orphan snapshot gate, deleting guard & monotoni
   });
 });
 
-describe("R3-Edge: isHttpsUrl DNS/length checks, attachLocalChat host guard & handoff missing sha256", () => {
+describe("isHttpsUrl DNS/length checks, attachLocalChat host guard & handoff missing sha256", () => {
   it("rejects >1024-char URLs and invalid DNS labels in isHttpsUrl", () => {
     expect(isHttpsUrl("https://bx-abc-3000.on.boat.dev/?_token=ok")).toBe(true);
     expect(isHttpsUrl("https://a.b.on.boat.dev")).toBe(true);
@@ -263,7 +263,7 @@ describe("R3-Edge: isHttpsUrl DNS/length checks, attachLocalChat host guard & ha
   });
 
   it("does not overwrite a parent host handoffEpoch when attaching a shared child in error state", async () => {
-    const u = newUser("r3-attach-epoch");
+    const u = newUser("attach-epoch");
     const main = await readySession(u);
     const runner = `Bearer ${await runnerToken(u, main.deviceId, main.key)}`;
     const childId = `sh-r3-${rand()}`;
@@ -305,7 +305,7 @@ describe("R3-Edge: isHttpsUrl DNS/length checks, attachLocalChat host guard & ha
   });
 
   it("fails closed with 500 when GET /handoff object is missing sha256 customMetadata", async () => {
-    const u = newUser("r3-handoff-sha");
+    const u = newUser("handoff-sha");
     const key = handoffKey(u.orgId, u.userId, "chat-no-sha", 1);
     const now = Date.now();
     await typedEnv().BLOBS.put(key, new Uint8Array([1, 2, 3]), {

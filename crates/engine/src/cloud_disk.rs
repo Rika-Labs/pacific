@@ -112,7 +112,7 @@ fn merge_boatignore(existing: &str) -> String {
     out
 }
 
-/// Runs `pre_sleep_cleanup` asynchronously ONLY when no sessions are active and
+/// Runs `clear_caches` asynchronously ONLY when no sessions are active and
 /// disk usage is at or above the 80% warning threshold. Never blocks the caller.
 pub fn maybe_idle_cleanup(data_dir: &Path, sessions: &crate::sessions::SessionsEngine) {
     if sessions.any_active() {
@@ -145,7 +145,7 @@ pub fn maybe_idle_cleanup(data_dir: &Path, sessions: &crate::sessions::SessionsE
         "cloud: disk >= 80% while idle; running async cache cleanup"
     );
     tokio::spawn(async move {
-        pre_sleep_cleanup(&data_dir).await;
+        clear_caches(&data_dir).await;
     });
 }
 
@@ -217,7 +217,7 @@ pub struct CleanupReport {
     pub timed_out: bool,
 }
 
-pub async fn pre_sleep_cleanup(data_dir: &Path) {
+pub async fn clear_caches(data_dir: &Path) {
     let Some(session) = crate::runner::session() else {
         return;
     };
@@ -245,11 +245,11 @@ pub async fn pre_sleep_cleanup(data_dir: &Path) {
             tracing::info!(
                 removed = report.removed.len(),
                 timed_out = report.timed_out,
-                "cloud: cleared caches before sleeping"
+                "cloud: cleared caches"
             );
         }
-        Ok(Err(err)) => tracing::warn!(error = %err, "cloud: the pre-sleep cleanup failed"),
-        Err(_) => tracing::warn!("cloud: the pre-sleep cleanup ran out of time"),
+        Ok(Err(err)) => tracing::warn!(error = %err, "cloud: the cache cleanup failed"),
+        Err(_) => tracing::warn!("cloud: the cache cleanup ran out of time"),
     }
 }
 

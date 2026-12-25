@@ -111,7 +111,6 @@ import {
   type SubscriptionState
 } from "./stripe";
 import { SandboxError, effectiveTtl, type HostedPortInfo, type SandboxFailure, type SandboxMachine, type SandboxUsage } from "./sandbox-provider";
-import { oldSigned } from "../upstream-names";
 
 export interface CloudCaller {
   readonly orgId: string;
@@ -1838,8 +1837,8 @@ export class CloudAccount extends DurableObject<Env> {
     }
     if (!host.sandboxId) return fail(409, "no_sandbox", "This session has no active sandbox.");
     const provider = this.providerOf(host);
-    if (!provider || !provider.hostPort) {
-      return fail(503, "unavailable", "Hosted preview ports are not supported by this provider.");
+    if (!provider) {
+      return fail(503, "unavailable", "Cloud is not configured on this server.");
     }
     try {
       const hosted = await provider.hostPort(host.sandboxId, port, { localhost: true, ...(title ? { title } : {}) });
@@ -2144,7 +2143,7 @@ export class CloudAccount extends DurableObject<Env> {
     const pre = tokenTimestampCheck(req.ts, s.lastTokenTs, now);
     if (pre !== "ok") return fail(401, pre, pre === "stale" ? "Timestamp outside ±120 s." : "Timestamp replayed.");
     const message = runnerTokenMessage(req.orgId, req.userId, req.deviceId, req.ts);
-    if (!(await verifyEd25519(key, message, req.sig)) && !(await verifyEd25519(key, oldSigned(message), req.sig))) {
+    if (!(await verifyEd25519(key, message, req.sig))) {
       return fail(401, "bad_signature", "Bad signature.");
     }
     if (this.sessionByDevice(req.deviceId) !== s || s.runnerKey !== key) {

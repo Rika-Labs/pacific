@@ -3,7 +3,6 @@ import { b64urlEncode, parseEd25519PublicKey, verifyEd25519 } from "./cloud/cryp
 import type { Env } from "./env";
 import { jsonError, readJsonBody } from "./http";
 import { stepUpHash, stepUpRequired } from "./step-up";
-import { OLD_PLUGIN_KEY_PREFIX } from "./upstream-names";
 import { callUserDirectory } from "./user-directory";
 
 export const PLUGIN_KEY_PROOF_PREFIX = "pacific-plugin-key:v1:";
@@ -57,8 +56,7 @@ export const handlePluginKeyRoute = async (
       return jsonError(400, "invalid_device", "deviceId must be 1–128 letters, digits, _ or -.");
     }
     const proof = body?.proof;
-    const proves = async (prefix: string) => typeof proof === "string" && (await verifyEd25519(key, prefix + key, proof));
-    if (!(await proves(PLUGIN_KEY_PROOF_PREFIX)) && !(await proves(OLD_PLUGIN_KEY_PREFIX))) {
+    if (typeof proof !== "string" || !(await verifyEd25519(key, PLUGIN_KEY_PROOF_PREFIX + key, proof))) {
       return jsonError(400, "invalid_proof", "The proof isn't this key's signature.");
     }
     const stepUp = await stepUpHash(body?.stepUp);

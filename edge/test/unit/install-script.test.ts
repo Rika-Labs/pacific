@@ -12,10 +12,9 @@ import {
   DEFAULT_PLAYBOOK_JSON,
   DEFAULT_PLAYBOOK_PATHS,
   MANAGED_BOATIGNORE_BLOCK,
-  QUIESCE_ABORT_PARK_COMMAND,
-  QUIESCE_PARK_COMMAND,
+  ABORT_PARK_COMMAND,
+  PARK_ENGINE_COMMAND,
   REPAIR_ENGINE_SCRIPT,
-  START_ENGINE_COMMAND,
   STOP_ENGINE_COMMAND,
   WAKE_OR_START_COMMAND,
   installCommand,
@@ -308,17 +307,15 @@ describe("cloud install script", { timeout: 60_000 }, () => {
     const { home, units, calls, clearCalls } = setup();
     mkdirSync(join(home, ".pacific"), { recursive: true });
     const start = () =>
-      execFileSync("sh", ["-c", START_ENGINE_COMMAND], {
+      execFileSync("sh", ["-c", WAKE_OR_START_COMMAND], {
         env: { PATH: `${join(root, "bin")}:/usr/bin:/bin`, PACIFIC_CLOUD_HOME: home, PACIFIC_CLOUD_UNIT_DIR: units },
         encoding: "utf8"
       });
-    expect(START_ENGINE_COMMAND).not.toContain("base64 -d");
     expect(WAKE_OR_START_COMMAND).not.toContain("base64 -d");
     expect(WAKE_OR_START_COMMAND).toContain("wake");
-    expect(QUIESCE_PARK_COMMAND).toContain("quiesce --park");
-    expect(QUIESCE_ABORT_PARK_COMMAND).toContain("wake --abort-sleep");
-    expect(QUIESCE_ABORT_PARK_COMMAND).not.toContain("|| true");
-    expect(QUIESCE_ABORT_PARK_COMMAND).toContain("then true; else");
+    expect(PARK_ENGINE_COMMAND).toBe('"$HOME/.pacific/app/current/pacific" quiesce');
+    expect(ABORT_PARK_COMMAND).toContain("wake --abort-sleep");
+    expect(ABORT_PARK_COMMAND).not.toContain("|| true");
 
     clearCalls();
     start();
@@ -375,7 +372,7 @@ describe("cloud install script", { timeout: 60_000 }, () => {
 
   it("rejects dangerous git branch names and non-GitHub/SSRF snapshot cloneUrls", () => {
     expect(isBranch("main")).toBe(true);
-    expect(isBranch("feat/cloud-v2")).toBe(true);
+    expect(isBranch("feat/cloud")).toBe(true);
     expect(isBranch("-evil")).toBe(false);
     expect(isBranch("/main")).toBe(false);
     expect(isBranch("main/")).toBe(false);

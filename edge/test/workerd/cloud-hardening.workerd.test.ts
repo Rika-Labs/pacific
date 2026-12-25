@@ -79,7 +79,7 @@ const decodeWrappedScript = (cmd: string): string => {
   return m ? atob(m[1]!) : cmd;
 };
 
-describe("R2-Edge: ProjectBakery cloneToken isolation, scrubbing & redaction", () => {
+describe("ProjectBakery cloneToken isolation, scrubbing & redaction", () => {
   it("strips inherited git config, uses GIT_CONFIG_NOSYSTEM/GLOBAL/ATTR_NOSYSTEM & safe -c flags, mktemp & shred", () => {
     const cmd = buildFetchRepoCommand({
       cloneUrl: "https://github.com/acme/app.git",
@@ -154,7 +154,7 @@ describe("R2-Edge: ProjectBakery cloneToken isolation, scrubbing & redaction", (
   });
 });
 
-describe("R2-Edge: strict repoFullName <-> cloneUrl matching & .git segment rejection", () => {
+describe("strict repoFullName <-> cloneUrl matching & .git segment rejection", () => {
   it("rejects .git segments (case-insensitive) and mismatched cloneUrl on rebuild", async () => {
     expect(isSnapshotRepoUrl("https://github.com/acme/.GIT")).toBe(false);
     expect(isSnapshotRepoUrl("https://github.com/.git/app.git")).toBe(false);
@@ -164,7 +164,7 @@ describe("R2-Edge: strict repoFullName <-> cloneUrl matching & .git segment reje
     expect(validateSnapshotRepo("Acme/App", "https://github.com/acme/app.git")).toBeUndefined();
     expect(validateSnapshotRepo("acme/app", "https://github.com/acme/app")).toBeUndefined();
 
-    const u = newUser("r2-repo");
+    const u = newUser("repo");
     const user = userBearer(u);
     const mismatch = await call("POST", `/cloud/${u.orgId}/snapshots/rebuild`, user, {
       repo: { fullName: "acme/app", cloneUrl: "https://github.com/evil/other.git", defaultBranch: "main" }
@@ -187,7 +187,7 @@ describe("R2-Edge: strict repoFullName <-> cloneUrl matching & .git segment reje
   });
 });
 
-describe("R2-Edge: ProjectBakery claim during rebuild, retired_snapshots grace & gcUnused TOCTOU", () => {
+describe("ProjectBakery claim during rebuild, retired_snapshots grace & gcUnused TOCTOU", () => {
   it("keeps serving previous ready snapshot while status is building, retires previousSnapshotName with 15m grace, and guards gcUnused", async () => {
     const orgId = `org-r2-bk-${rand()}`;
     const u: TestUser = { userId: `u-r2-bk-${rand()}`, orgId };
@@ -242,7 +242,7 @@ describe("R2-Edge: ProjectBakery claim during rebuild, retired_snapshots grace &
   });
 });
 
-describe("R2-Edge: parentChatId protection, delegatesTo epoch admission & child move-back cleanup", () => {
+describe("parentChatId protection, delegatesTo epoch admission & child move-back cleanup", () => {
   it("blocks runners from setting parentChatId even on create, caches epoch on delegatesTo, and clears child moved keys on move-back", async () => {
     const nowHlc = encodeHlc(Date.now(), 1, "cloud-1");
     expect(
@@ -254,7 +254,7 @@ describe("R2-Edge: parentChatId protection, delegatesTo epoch admission & child 
       )
     ).toBe("runners cannot modify parentChatId");
 
-    const u = newUser("r2-rm");
+    const u = newUser("rm");
     const user = userBearer(u);
     const main = await readySession(u);
     const mac = `mac-${rand()}`;
@@ -331,9 +331,9 @@ describe("R2-Edge: parentChatId protection, delegatesTo epoch admission & child 
   });
 });
 
-describe("R2-Edge: webhook strictness, atomic claim & out-of-order guards", () => {
+describe("webhook strictness, atomic claim & out-of-order guards", () => {
   it("requires payload type (no X-Ascii-Event fallback), claims atomically, releases on failure, and verifies archived without createdAt", async () => {
-    const u = newUser("r2-wh");
+    const u = newUser("wh");
     const s = await readySession(u);
     const nowSec = Math.floor(Date.now() / 1000);
 
@@ -414,13 +414,13 @@ describe("R2-Edge: webhook strictness, atomic claim & out-of-order guards", () =
   });
 });
 
-describe("R2-Edge: fork noEnv:true, scrub hardening, sharedSandbox retry/attach & Boat URL validation", () => {
+describe("fork noEnv:true, scrub hardening, sharedSandbox retry/attach & Boat URL validation", () => {
   it("passes noEnv:true and per-fork PACIFIC_FORK_PENDING_SCRUB on fork, guards CLOUD_BOOT_UNIT, and expands fork scrub", async () => {
     expect(CLOUD_BOOT_UNIT).toContain("PACIFIC_FORK_PENDING_SCRUB");
     expect(CLOUD_BOOT_UNIT).toContain(".pacific-fork-scrubbed");
     expect(CLOUD_BOOT_UNIT).toContain("/proc/1/environ");
 
-    const u = newUser("r2-fork");
+    const u = newUser("fork");
     const main = await readySession(u);
     const runner = `Bearer ${await runnerToken(u, main.deviceId, main.key)}`;
     const forkedChild = `fk-r2-${rand()}`;
@@ -461,7 +461,7 @@ describe("R2-Edge: fork noEnv:true, scrub hardening, sharedSandbox retry/attach 
             .map((c) => String(c.body?.command ?? ""))
             .find((c) => c.includes("snapshot-booted"));
           if (!scrubCmd) return false;
-          expect(scrubCmd).toContain("zeron-cloud.service");
+          expect(scrubCmd).toContain("systemctl stop pacific-cloud.service");
           expect(scrubCmd).toContain(".pacific/cloud");
           expect(scrubCmd).toContain(".aws/credentials");
           expect(scrubCmd).toContain(".codex/auth.json");
@@ -523,7 +523,7 @@ describe("R2-Edge: fork noEnv:true, scrub hardening, sharedSandbox retry/attach 
   });
 
   it("resolves host session in retrySession & attachLocalChat for sharedSandbox children", async () => {
-    const u = newUser("r2-sh-host");
+    const u = newUser("sh-host");
     const main = await readySession(u);
     const runner = `Bearer ${await runnerToken(u, main.deviceId, main.key)}`;
     const childId = `sh-r2-${rand()}`;
@@ -562,7 +562,7 @@ describe("R2-Edge: fork noEnv:true, scrub hardening, sharedSandbox retry/attach 
   });
 
   it("only accepts https://*.on.boat.dev URLs from hostPort", async () => {
-    const u = newUser("r2-hp-url");
+    const u = newUser("hp-url");
     const s = await readySession(u);
     const ok = await call("POST", `/cloud/${u.orgId}/sessions/${s.chatId}/host-port`, userBearer(u), { port: 3000 });
     expect(ok.status).toBe(200);

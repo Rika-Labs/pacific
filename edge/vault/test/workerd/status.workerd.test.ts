@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import worker from "../../src/index";
 import { runCanary } from "../../src/canary";
 import { accountStub, devicesStub } from "../../src/names";
-import { LEGACY_VAULT_PROVIDERS, VAULT_PROVIDERS } from "../../src/api";
+import { VAULT_PROVIDERS } from "../../src/api";
 import { CODEX_TOKEN_URL } from "../../src/providers/codex";
 import { GITHUB_DEVICE_CODE_URL, GITHUB_TOKEN_URL, GITHUB_USER_URL } from "../../src/providers/github";
 import { fakeJwt } from "../support";
@@ -58,7 +58,7 @@ describe("status", () => {
     value(await vault().putCredential(caller, "claude", { material: { claudeAiOauth: claude }, authorizedDevices: devices }));
     const start = value(await vault().githubDeviceStart(caller, devices));
     expect(value(await vault().githubDevicePoll(caller, start.flowId)).state).toBe("connected");
-    for (const provider of LEGACY_VAULT_PROVIDERS) {
+    for (const provider of ["codex", "claude", "github", "anthropic-key", "openai-key"] as const) {
       const repo = provider === "github" ? "octocat/app" : undefined;
       value(await vault().grant(caller, await signedGrant(device, userId, provider, undefined, repo)));
     }

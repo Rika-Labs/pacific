@@ -1,5 +1,4 @@
 import {
-  LEGACY_VAULT_PROVIDERS,
   VAULT_PROVIDERS,
   type AdminGithubAppInfo,
   type AdminGithubAppInstallation,
@@ -357,7 +356,7 @@ export class Vault implements VaultRpc {
     if (!isId(userId)) return fail("bad_request", "malformed user id");
     try {
       let pendingRevocations = 0;
-      for (const provider of new Set([...VAULT_PROVIDERS, ...LEGACY_VAULT_PROVIDERS])) {
+      for (const provider of VAULT_PROVIDERS) {
         const result = await accountStub(this.env, userId, provider).purge(userId, provider);
         if (!result.ok) return result;
         pendingRevocations += result.value.pendingRevocations;

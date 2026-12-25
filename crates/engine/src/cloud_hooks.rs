@@ -991,8 +991,11 @@ mod tests {
         assert!(started.elapsed() < Duration::from_millis(350));
 
         // Child must continue finishing in background.
-        tokio::time::sleep(Duration::from_millis(600)).await;
-        assert_eq!(std::fs::read_to_string(&marker).unwrap().trim(), "done");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while std::fs::read_to_string(&marker).unwrap_or_default().trim() != "done" {
+            assert!(Instant::now() < deadline, "the backgrounded hook never finished");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
         let log = read_hook_log(data.path(), "resume", 0);
         assert!(log.content.contains("KIND=warm"), "{}", log.content);
         assert!(log.content.contains("CHAT=chat-9"), "{}", log.content);

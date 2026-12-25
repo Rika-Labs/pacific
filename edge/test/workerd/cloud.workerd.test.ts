@@ -2,7 +2,7 @@ import { SELF, env, introspectWorkflow, runDurableObjectAlarm, runInDurableObjec
 import { describe, expect, it } from "vitest";
 import { authenticate } from "../../src/auth";
 import { handleAuthRoute } from "../../src/auth-routes";
-import { QUIESCE_PARK_COMMAND, STOP_ENGINE_COMMAND, WAKE_OR_START_COMMAND } from "../../src/cloud/install-script";
+import { PARK_ENGINE_COMMAND, STOP_ENGINE_COMMAND, WAKE_OR_START_COMMAND } from "../../src/cloud/install-script";
 import { dayKey, dayStart, listLedger, listSandboxes, listUsage, upsertUsage } from "../../src/cloud/metering";
 import { MACHINES, cloudAccountName } from "../../src/cloud/policy";
 import type { Env } from "../../src/env";
@@ -205,26 +205,26 @@ describe("sessions get their own machines", () => {
     const boat = await boatState();
     expect(boat.sandboxes.find((s) => s.id === b.sandboxId)?.state).not.toBe("archived");
     const calls = boat.calls.filter((c) => c.sandboxId === a.sandboxId && c.method === "POST");
-    const quiesce = calls.findIndex((c) => c.path.endsWith("/commands") && c.body?.command === QUIESCE_PARK_COMMAND);
+    const park = calls.findIndex((c) => c.path.endsWith("/commands") && c.body?.command === PARK_ENGINE_COMMAND);
     const stopEngine = calls.findIndex((c) => c.path.endsWith("/commands") && c.body?.command === STOP_ENGINE_COMMAND);
     const stop = calls.findIndex((c) => c.path.endsWith("/stop"));
-    expect(quiesce).toBeGreaterThanOrEqual(0);
+    expect(park).toBeGreaterThanOrEqual(0);
     // Boat keeps the warm VM in RAM when parked cleanly — systemctl stop is skipped!
     expect(stopEngine).toBe(-1);
-    expect(stop).toBeGreaterThan(quiesce);
+    expect(stop).toBeGreaterThan(park);
   });
 
   it("keeps a machine awake when its engine is busy, and sleeps it once idle", async () => {
     const u = newUser();
     const { sandboxId } = await readySession(u, "chat-busy", await enableCloud(u));
-    await boatControl("__set", { sandboxId, quiesceExit: 75 });
+    await boatControl("__set", { sandboxId, parkExit: 75 });
     expect((await call("POST", "/cloud/org1/sessions/chat-busy/sleep", userBearer(u), {})).status).toBe(200);
     await waitForSession(u, "chat-busy", "ready");
     const posts = async () => (await boatState()).calls.filter((c) => c.sandboxId === sandboxId && c.method === "POST");
     expect((await posts()).some((c) => c.path.endsWith("/stop"))).toBe(false);
     expect((await posts()).some((c) => c.body?.command === STOP_ENGINE_COMMAND)).toBe(false);
 
-    await boatControl("__set", { sandboxId, quiesceExit: 0 });
+    await boatControl("__set", { sandboxId, parkExit: 0 });
     expect((await call("POST", "/cloud/org1/sessions/chat-busy/sleep", userBearer(u), {})).status).toBe(200);
     await waitForSession(u, "chat-busy", "sleeping");
     expect((await posts()).some((c) => c.path.endsWith("/stop"))).toBe(true);
@@ -388,7 +388,7 @@ describe("credits", () => {
   it("stops even a busy machine once credits run out", async () => {
     const u = newUser();
     const { sandboxId } = await readySession(u, "chat-busy-broke", await enableCloud(u));
-    await boatControl("__set", { sandboxId, quiesceExit: 75 });
+    await boatControl("__set", { sandboxId, parkExit: 75 });
     await grant(u, -2000);
     await runInDurableObject(accountStub(u), (instance) =>
       (instance as unknown as { reconcile(now?: number, full?: boolean): Promise<boolean> }).reconcile(Date.now(), true)

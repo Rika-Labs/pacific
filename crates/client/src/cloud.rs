@@ -826,15 +826,7 @@ impl Client {
         let token = self.inner.tokens.bearer().await.map_err(Failure::Error)?;
         let mut request = crate::auth::http()
             .request(method, url)
-            .bearer_auth(token)
-            .header(
-                pacific_proto::CLOUD_STATES_HEADER,
-                pacific_proto::CLOUD_STATES_UNDERSTOOD,
-            )
-            .header(
-                pacific_proto::VAULT_PROVIDERS_HEADER,
-                pacific_proto::vault_providers_understood(),
-            );
+            .bearer_auth(token);
         if let Some(body) = body {
             request = request.json(&body);
         }

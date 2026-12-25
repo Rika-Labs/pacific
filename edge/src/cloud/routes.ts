@@ -59,25 +59,6 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 
 const unavailable = () => jsonError(503, "unavailable", "Cloud is not available on this server.");
 
-const CLOUD_STATES_HEADER = "x-pacific-cloud-states";
-
-const understandsDataExpired = (request: Request): boolean =>
-  (request.headers.get(CLOUD_STATES_HEADER) ?? "")
-    .split(",")
-    .some((state) => state.trim() === "data_expired");
-
-type SessionLike = { readonly state?: unknown };
-
-const sessionForOlderClient = <T extends SessionLike>(session: T): T | (Omit<T, "state"> & { state: "error" }) =>
-  session.state === "data_expired" ? { ...session, state: "error", failedAction: "wake", dataExpired: true } : session;
-
-const forClient = <T>(request: Request, value: T): T => {
-  if (understandsDataExpired(request)) return value;
-  const body = value as { sessions?: SessionLike[] } & SessionLike;
-  if (Array.isArray(body?.sessions)) return { ...body, sessions: body.sessions.map(sessionForOlderClient) } as T;
-  return sessionForOlderClient(body) as T;
-};
-
 const reply = <T>(result: CloudResult<T>): Response =>
   result.ok ? json(result.value) : json({ ...result.details, error: result.error, message: result.message }, result.status);
 
@@ -574,12 +555,7 @@ export const handleCloudRoute = async (
   }
 
   if (rest[0] === "sessions") {
-    const sessionRpc = <T>(run: () => Promise<CloudResult<T>>) =>
-      rpc(async () => {
-        const result = await run();
-        return result.ok ? { ok: true as const, value: forClient(request, result.value) } : result;
-      });
-    if (rest.length === 1 && request.method === "GET") return sessionRpc(async () => stub.listSessions(caller));
+    if (rest.length === 1 && request.method === "GET") return rpc(async () => stub.listSessions(caller));
     if (rest.length === 1 && request.method === "POST") {
       if (!cloudAvailable(env)) return unavailable();
       if (!isEdgeOrigin(edgeUrl)) return jsonError(500, "misconfigured", "Bad CLOUD_EDGE_URL.");
@@ -605,7 +581,7 @@ export const handleCloudRoute = async (
         if (forkFromParent !== undefined && typeof forkFromParent !== "boolean") {
           return jsonError(400, "bad_request", "Expected forkFromParent boolean.");
         }
-        return sessionRpc(() =>
+        return rpc(() =>
           stub.createChildSession(caller, threadId, parentThreadId, edgeUrl, branch, config, childKind, placement, forkFromParent)
         );
       }
@@ -626,7 +602,7 @@ export const handleCloudRoute = async (
         if (forkFromParent !== undefined && typeof forkFromParent !== "boolean") {
           return jsonError(400, "bad_request", "Expected forkFromParent boolean.");
         }
-        return sessionRpc(() =>
+        return rpc(() =>
           stub.createChildSession(caller, threadId, parentThreadId, edgeUrl, branch, config, childKind, placement, forkFromParent)
         );
       }
@@ -638,20 +614,20 @@ export const handleCloudRoute = async (
         return jsonError(400, "bad_request", "Bad branch.");
       }
       if (reach !== undefined && !isRunnerReach(reach)) return jsonError(400, "bad_request", BAD_REACH);
-      return sessionRpc(() => stub.createSession(caller, threadId, spaceId, repo as unknown as RepoInput, edgeUrl, branch, undefined, reach));
+      return rpc(() => stub.createSession(caller, threadId, spaceId, repo as unknown as RepoInput, edgeUrl, branch, undefined, reach));
     }
     const threadId = rest[1];
     if (!threadId || !ID_RE.test(threadId)) return jsonError(404, "not_found", "Not found.");
-    if (rest.length === 2 && request.method === "DELETE") return sessionRpc(() => stub.deleteSession(caller, threadId));
+    if (rest.length === 2 && request.method === "DELETE") return rpc(() => stub.deleteSession(caller, threadId));
     if (rest.length === 3 && request.method === "POST") {
       if (rest[2] === "wake") {
         const body = await readJsonBody(request, MAX_RUNNER_BODY);
         const picked = machineOfBody(body);
         if (picked === "bad") return jsonError(400, "bad_request", BAD_MACHINE);
         const options = { ...picked, ...(isObject(body) && body.wake === false ? { wake: false } : {}) };
-        return sessionRpc(() => stub.wakeSession(caller, threadId, options));
+        return rpc(() => stub.wakeSession(caller, threadId, options));
       }
-      if (rest[2] === "sleep") return sessionRpc(() => stub.sleepSession(caller, threadId));
+      if (rest[2] === "sleep") return rpc(() => stub.sleepSession(caller, threadId));
       if (rest[2] === "detach") {
         if (auth.kind === "runner") return jsonError(403, "forbidden", "Runner tokens cannot detach sessions.");
         const body = await readJsonBody(request, MAX_RUNNER_BODY);
@@ -700,7 +676,7 @@ export const handleCloudRoute = async (
         if (typeof rawHours !== "number" || !Number.isFinite(rawHours)) {
           return jsonError(400, "bad_request", "Expected {hours?: number}.");
         }
-        return sessionRpc(() => stub.keepAwake(caller, threadId, rawHours));
+        return rpc(() => stub.keepAwake(caller, threadId, rawHours));
       }
       if (rest[2] === "host-port") {
         const body = await readJsonBody(request, MAX_RUNNER_BODY);
@@ -715,13 +691,13 @@ export const handleCloudRoute = async (
         const body = await readJsonBody(request, MAX_RUNNER_BODY);
         if (!isObject(body) || !isRunnerReach(body.reach)) return jsonError(400, "bad_request", BAD_REACH);
         const reach = body.reach;
-        return sessionRpc(() => stub.setSessionReach(caller, threadId, reach));
+        return rpc(() => stub.setSessionReach(caller, threadId, reach));
       }
       if (rest[2] === "retry") {
         if (!isEdgeOrigin(edgeUrl)) return jsonError(500, "misconfigured", "Bad CLOUD_EDGE_URL.");
         const picked = machineOfBody(await readJsonBody(request, MAX_RUNNER_BODY));
         if (picked === "bad") return jsonError(400, "bad_request", BAD_MACHINE);
-        return sessionRpc(() => stub.retrySession(caller, threadId, edgeUrl, picked.machine));
+        return rpc(() => stub.retrySession(caller, threadId, edgeUrl, picked.machine));
       }
     }
   }

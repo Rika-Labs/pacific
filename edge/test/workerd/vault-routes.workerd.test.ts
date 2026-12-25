@@ -102,26 +102,20 @@ describe("/vault routes → VAULT service binding", () => {
     }
   });
 
-  it("lists in a status only the providers the client says it understands", async () => {
+  it("lists every connected provider in a status", async () => {
     const u = newUser("rebind");
     const bearer = userBearer(u);
+    const names = async (reply: Response) =>
+      ((await reply.json()) as { connections: { provider: string }[] }).connections.map((c) => c.provider);
     for (const provider of ["codex", "grok", "openrouter-key"]) {
       expect((await call("PATCH", `/vault/org1/credentials/${provider}`, bearer, { authorizedDevices: ["cloud-1"] })).status).toBe(200);
     }
-    const providers = async (headers: Record<string, string> = {}) =>
-      ((await (await call("GET", "/vault/org1", bearer, undefined, headers)).json()) as { connections: { provider: string }[] }).connections.map(
-        (c) => c.provider
-      );
-    expect(await providers()).toEqual(["codex"]);
-    expect(await providers({ "x-pacific-vault-providers": "codex, grok,openrouter-key,some-later-key" })).toEqual([
+    expect(await names(await call("GET", "/vault/org1", bearer))).toEqual(["codex", "grok", "openrouter-key"]);
+    expect(await names(await call("PATCH", "/vault/org1/credentials/grok", bearer, { authorizedDevices: ["cloud-1"] }))).toEqual([
       "codex",
       "grok",
       "openrouter-key"
     ]);
-    const patched = (await (
-      await call("PATCH", "/vault/org1/credentials/grok", bearer, { authorizedDevices: ["cloud-1"] })
-    ).json()) as { connections: { provider: string }[] };
-    expect(patched.connections.map((c) => c.provider)).toEqual(["codex"]);
   });
 
   it("validates shapes before calling the vault", async () => {

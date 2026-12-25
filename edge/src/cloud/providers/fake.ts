@@ -1,13 +1,16 @@
+import { PARK_ENGINE_COMMAND } from "../install-script";
 import {
   SandboxError,
   type CreateSandbox,
   type ExecResult,
+  type HostedPortInfo,
   type ListedSandbox,
   type SandboxFailure,
   type SandboxMachine,
   type SandboxProvider,
   type SandboxState,
-  type SandboxUsage
+  type SandboxUsage,
+  type SavedSnapshotInfo
 } from "../sandbox-provider";
 
 interface FakeMachine {
@@ -31,8 +34,15 @@ const SECONDS_PER_DOLLAR = 100_000;
 
 export class FakeProvider implements SandboxProvider {
   readonly name = "fake";
-  readonly capabilities = { ttlRequired: false, maxTtlSeconds: null, stoppedRetentionMs: 14 * 24 * 60 * 60_000 };
+  readonly capabilities = {
+    ttlRequired: false,
+    maxTtlSeconds: null,
+    stoppedRetentionMs: 14 * 24 * 60 * 60_000,
+    diskOverheadGiB: 0,
+    warmResumeWindowMs: 10 * 60_000
+  };
   private readonly machines = new Map<string, FakeMachine>();
+  private readonly saved = new Map<string, SavedSnapshotInfo>();
   private readonly keys = new Map<string, { id: string; request: string }>();
 
   constructor(private readonly now: () => number = Date.now) {}
@@ -153,7 +163,41 @@ export class FakeProvider implements SandboxProvider {
       throw new SandboxError("conflict", `sandbox is ${machine.state}`, "not_ready", this.name);
     }
     machine.execs.push(options.command);
-    return { exitCode: 0, stdout: "", stderr: "" };
+    return { exitCode: 0, stdout: options.command === PARK_ENGINE_COMMAND ? "parked\n" : "", stderr: "" };
+  }
+
+  async saveSnapshot(sandboxId: string, name: string): Promise<SavedSnapshotInfo> {
+    this.find(sandboxId);
+    const snapshot = { name, createdAt: this.now(), state: "ready" };
+    this.saved.set(name, snapshot);
+    return snapshot;
+  }
+
+  async getSnapshot(name: string): Promise<SavedSnapshotInfo | undefined> {
+    return this.saved.get(name);
+  }
+
+  async deleteSnapshot(name: string): Promise<void> {
+    this.saved.delete(name);
+  }
+
+  async fork(
+    sandboxId: string,
+    options: Parameters<SandboxProvider["fork"]>[1]
+  ): Promise<{ sandboxId: string; createdAt: number }> {
+    const parent = this.find(sandboxId);
+    return this.create({
+      idempotencyKey: options.idempotencyKey ?? crypto.randomUUID(),
+      env: options.env ?? {},
+      machine: options.machine ?? (parent.machine as SandboxMachine),
+      ttlSeconds: options.ttlSeconds ?? parent.ttlSeconds,
+      from: sandboxId
+    });
+  }
+
+  async hostPort(sandboxId: string, port: number, options?: { title?: string }): Promise<HostedPortInfo> {
+    this.find(sandboxId);
+    return { port, url: `https://${sandboxId.replace("_", "-")}-${port}.on.boat.dev`, ...(options?.title ? { title: options.title } : {}) };
   }
 
   async usage(sandboxId: string, window: { since: number; until: number }): Promise<SandboxUsage> {

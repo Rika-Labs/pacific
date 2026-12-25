@@ -229,10 +229,7 @@ export class BoatProvider implements SandboxProvider {
     maxTtlSeconds: 2_592_000,
     stoppedRetentionMs: STOPPED_RETENTION_MS,
     diskOverheadGiB: BOAT_IMAGE_GIB,
-    warmResumeWindowMs: BOAT_WARM_RESUME_WINDOW_MS,
-    savedSnapshots: true,
-    webhooks: true,
-    hostPorts: true
+    warmResumeWindowMs: BOAT_WARM_RESUME_WINDOW_MS
   };
   private readonly base: string;
   private readonly apiKey: string;

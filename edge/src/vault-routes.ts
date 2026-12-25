@@ -1,6 +1,5 @@
 import {
   CONNECTION_ID_RE,
-  LEGACY_VAULT_PROVIDERS,
   VAULT_PROVIDERS,
   type ConnectionGrantManyRequest,
   type ConnectionGrantRequest,
@@ -14,7 +13,6 @@ import {
   type VaultConnectionKind,
   type VaultProviderId,
   type VaultResult,
-  type VaultStatusView
 } from "../vault/src/api";
 import type { Verified } from "./auth";
 import type { Env } from "./env";
@@ -71,36 +69,6 @@ const accountProfile = (value: unknown): Record<string, string> | null => {
   return out;
 };
 
-export const VAULT_PROVIDERS_HEADER = "x-pacific-vault-providers";
-
-export const understoodProviders = (request: Request): ReadonlySet<string> => {
-  const header = request.headers.get(VAULT_PROVIDERS_HEADER);
-  if (header === null) return new Set(LEGACY_VAULT_PROVIDERS);
-  return new Set(
-    header
-      .split(",")
-      .map((name) => name.trim())
-      .filter(Boolean)
-  );
-};
-
-const forClient = <T>(result: VaultResult<T>, understood: ReadonlySet<string>): VaultResult<T> => {
-  if (
-    !result.ok ||
-    !isObject(result.value) ||
-    result.value.available !== true ||
-    !Array.isArray(result.value.devices) ||
-    !Array.isArray(result.value.connections)
-  ) {
-    return result;
-  }
-  const status = result.value as unknown as VaultStatusView;
-  return {
-    ok: true,
-    value: { ...status, connections: status.connections.filter((c) => understood.has(c.provider)) } as unknown as T
-  };
-};
-
 export const vaultResponse = <T>(result: VaultResult<T>): Response => {
   if (result.ok) return json(result.value);
   const status = result.status >= 400 && result.status <= 599 ? result.status : 502;
@@ -137,10 +105,9 @@ export const handleVaultRoute = async (
     return isObject(parsed) ? parsed : bad("Body must be a JSON object.");
   };
 
-  const understood = understoodProviders(request);
   const call = async <T>(run: () => Promise<VaultResult<T>>): Promise<Response> => {
     try {
-      return vaultResponse(forClient(await run(), understood));
+      return vaultResponse(await run());
     } catch (e) {
       console.error("vault rpc failed", String(e));
       return json({ error: "unavailable", message: "The credential vault is unavailable." }, 503);

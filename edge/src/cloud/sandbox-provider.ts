@@ -5,12 +5,9 @@ export type SandboxState = "provisioning" | "ready" | "stopping" | "stopped" | "
 export interface SandboxCapabilities {
   readonly ttlRequired: boolean;
   readonly maxTtlSeconds: number | null;
-  readonly stoppedRetentionMs?: number;
-  readonly diskOverheadGiB?: number;
-  readonly warmResumeWindowMs?: number;
-  readonly savedSnapshots?: boolean;
-  readonly webhooks?: boolean;
-  readonly hostPorts?: boolean;
+  readonly stoppedRetentionMs: number;
+  readonly diskOverheadGiB: number;
+  readonly warmResumeWindowMs: number;
 }
 
 export type SandboxFailure =
@@ -97,10 +94,10 @@ export interface SandboxProvider {
   exec(sandboxId: string, options: { readonly command: string; readonly timeoutSeconds: number }): Promise<ExecResult>;
   usage(sandboxId: string, window: { readonly since: number; readonly until: number }): Promise<SandboxUsage>;
   list(): AsyncIterable<ListedSandbox>;
-  saveSnapshot?(sandboxId: string, name: string): Promise<SavedSnapshotInfo>;
-  getSnapshot?(name: string): Promise<SavedSnapshotInfo | undefined>;
-  deleteSnapshot?(name: string): Promise<void>;
-  fork?(
+  saveSnapshot(sandboxId: string, name: string): Promise<SavedSnapshotInfo>;
+  getSnapshot(name: string): Promise<SavedSnapshotInfo | undefined>;
+  deleteSnapshot(name: string): Promise<void>;
+  fork(
     sandboxId: string,
     options: {
       readonly idempotencyKey?: string;
@@ -110,7 +107,7 @@ export interface SandboxProvider {
       readonly noEnv?: boolean;
     }
   ): Promise<{ readonly sandboxId: string; readonly createdAt?: number }>;
-  hostPort?(
+  hostPort(
     sandboxId: string,
     port: number,
     options?: { readonly title?: string; readonly localhost?: boolean }
@@ -175,7 +172,10 @@ export const classifyFailure = (
 export const stopRetryable = (error: unknown): boolean =>
   !(error instanceof SandboxError && (error.kind === "config" || error.kind === "notFound"));
 
-export const effectiveTtl = (capabilities: SandboxCapabilities, configured: number | null): number | null => {
+export const effectiveTtl = (
+  capabilities: Pick<SandboxCapabilities, "ttlRequired" | "maxTtlSeconds">,
+  configured: number | null
+): number | null => {
   if (configured === null) return capabilities.ttlRequired ? capabilities.maxTtlSeconds : null;
   return capabilities.maxTtlSeconds === null ? configured : Math.min(configured, capabilities.maxTtlSeconds);
 };

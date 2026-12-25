@@ -1,5 +1,3 @@
-import { installOnEither, quiesceOnEither, restartOnEither, startOnEither, stopOnEither } from "../upstream-names";
-
 export const CLOUD_UNIT_NAME = "pacific-cloud.service";
 
 export const FORK_SCRUB_MARKER_NAME = ".pacific-fork-scrubbed";
@@ -67,7 +65,7 @@ export const BOATIGNORE_MERGE_COMMAND = (destExpr: string): string => [
 
 export const BOAT_PRE_STOP_SCRIPT = `#!/bin/sh
 # Pacific Cloud: Boat native pre-stop hook (edge/src/cloud/install-script.ts).
-"$HOME/.pacific/app/current/pacific" quiesce --park --force-checkpoint || true
+"$HOME/.pacific/app/current/pacific" quiesce --force-checkpoint || true
 `;
 
 export const DEFAULT_PLAYBOOK_PATHS: readonly string[] = [
@@ -170,7 +168,6 @@ export const SCRUB_GLOBS: readonly string[] = [
 ];
 
 export const FORK_SCRUB_EXTRA_TARGETS: readonly string[] = [
-  '"$HOME/.pacific/.fork-pending-scrub"',
   '"$HOME/.pacific/handoff-applied"',
   '"$HOME/.pacific/snapshot-booted"'
 ];
@@ -232,8 +229,7 @@ esac
 
 restart=0
 dest="$app/$ver"
-# (Whole, its pacific-engine too: \`pacific headless\` runs it, and installs
-# made before 2026-11-15 left it out.)
+# (Whole, its pacific-engine too: \`pacific headless\` runs it.)
 if [ -x "$dest/pacific" ] && [ -f "$dest/pacific-engine" ]; then
   echo "pacific $ver already installed"
 else
@@ -327,7 +323,6 @@ if [ ! -f "$home/.ascii/playbook.json" ]; then
   chmod 0644 "$home/.ascii/playbook.json"
 fi
 
-rm -f "$data/.fork-pending-scrub"
 fork_tok="\${PACIFIC_FORK_PENDING_SCRUB:-}"
 if [ -z "$fork_tok" ]; then
   fork_tok="$(sudo sh -c 'tr "\\0" "\\n" </proc/1/environ 2>/dev/null | sed -n "s/^PACIFIC_FORK_PENDING_SCRUB=//p" | head -n 1' 2>/dev/null || true)"
@@ -471,32 +466,21 @@ export const installCommand = (env: SessionEnv): string => {
     assignments.push(`${name}='${value}'`);
   }
   const script = btoa(CLOUD_INSTALL_SCRIPT);
-  return installOnEither(
+  return (
     `f="$(mktemp)" && printf %s '${script}' | base64 -d >"$f" && ` +
     `{ ${assignments.join(" ")} sh "$f"; rc=$?; rm -f "$f"; exit $rc; }`
   );
 };
 
-export const RESTART_ENGINE_COMMAND = restartOnEither(`sudo systemctl restart ${CLOUD_UNIT_NAME}`);
+export const RESTART_ENGINE_COMMAND = `sudo systemctl restart ${CLOUD_UNIT_NAME}`;
 
-export const START_ENGINE_COMMAND = startOnEither(
-  `sudo systemctl start --no-block ${CLOUD_UNIT_NAME} || ` +
-  `{ sudo systemctl daemon-reload; sudo systemctl start --no-block ${CLOUD_UNIT_NAME}; }`
-);
-
-export const WAKE_OR_START_COMMAND = startOnEither(
+export const WAKE_OR_START_COMMAND =
   `"$HOME/.pacific/app/current/pacific" wake || ` +
   `sudo systemctl start --no-block ${CLOUD_UNIT_NAME} || ` +
-  `{ sudo systemctl daemon-reload; sudo systemctl start --no-block ${CLOUD_UNIT_NAME}; }`
-);
+  `{ sudo systemctl daemon-reload; sudo systemctl start --no-block ${CLOUD_UNIT_NAME}; }`;
 
-export const QUIESCE_ENGINE_COMMAND = quiesceOnEither(`"$HOME/.pacific/app/current/pacific" quiesce`);
-export const QUIESCE_PARK_COMMAND =
-  `if [ -f "\${PACIFIC_CLOUD_UNIT_DIR:-/etc/systemd/system}/zeron-cloud.service" ]; then "$HOME/.zeron/app/current/zeron" quiesce; else "$HOME/.pacific/app/current/pacific" quiesce --park; fi`;
-export const QUIESCE_ABORT_PARK_COMMAND =
-  `if [ -f "\${PACIFIC_CLOUD_UNIT_DIR:-/etc/systemd/system}/zeron-cloud.service" ]; then true; else "$HOME/.pacific/app/current/pacific" wake --abort-sleep; fi`;
-export const QUIESCE_BUSY_EXIT = 75;
+export const PARK_ENGINE_COMMAND = `"$HOME/.pacific/app/current/pacific" quiesce`;
+export const ABORT_PARK_COMMAND = `"$HOME/.pacific/app/current/pacific" wake --abort-sleep`;
+export const PARK_BUSY_EXIT = 75;
 
-export const STOP_ENGINE_COMMAND = stopOnEither(
-  `sudo systemctl stop ${CLOUD_UNIT_NAME}`
-);
+export const STOP_ENGINE_COMMAND = `sudo systemctl stop ${CLOUD_UNIT_NAME}`;

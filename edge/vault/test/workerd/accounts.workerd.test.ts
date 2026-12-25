@@ -1,7 +1,4 @@
-import { env } from "cloudflare:workers";
-import { runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { accountStub } from "../../src/names";
 import { CLAUDE_USAGE_URL, CODEX_USAGE_URL } from "../../src/providers/usage";
 import { fakeJwt } from "../support";
 import { DAY, codexMaterial, json, mockUpstream, runnerCaller, sec, setup, signedGrant, value, vault } from "./helpers";
@@ -172,39 +169,5 @@ describe("multiple accounts per provider", () => {
     ]) {
       expect(!result.ok && result.error).toBe("forbidden");
     }
-  });
-
-  it("the single-record layout migrates into one active account that still opens", async () => {
-    const ctx = await setup();
-    const ada = codexLogin("ada@example.com");
-    await putCodex(ctx, ada);
-    await runInDurableObject(accountStub(env, ctx.userId, "codex"), (instance, state) => {
-      const sql = state.storage.sql;
-      const row = sql.exec<Record<string, SqlStorageValue>>("SELECT * FROM accounts").toArray()[0]!;
-      sql.exec(
-        `CREATE TABLE record (id INTEGER PRIMARY KEY CHECK (id = 1), generation INTEGER NOT NULL, status TEXT NOT NULL,
-           account TEXT, authorized_devices TEXT NOT NULL, envelope TEXT NOT NULL, updated_at INTEGER NOT NULL,
-           hard_expires_at INTEGER, last_refresh_at INTEGER, last_attempt_at INTEGER, last_error TEXT,
-           failures INTEGER NOT NULL DEFAULT 0)`
-      );
-      sql.exec(
-        "INSERT INTO record (id, generation, status, account, authorized_devices, envelope, updated_at) VALUES (1, ?, ?, ?, ?, ?, ?)",
-        row.generation,
-        row.status,
-        row.account,
-        row.authorized_devices,
-        row.envelope,
-        row.updated_at
-      );
-      sql.exec("DELETE FROM accounts");
-      sql.exec("DELETE FROM meta WHERE key = 'active'");
-      (instance as unknown as { migrateSingleRecord(): void }).migrateSingleRecord();
-      expect(sql.exec("SELECT name FROM sqlite_master WHERE name = 'record'").toArray()).toHaveLength(0);
-    });
-
-    const accounts = value(await vault().accounts(ctx.caller, "codex"));
-    expect(accounts.map((a) => [a.account, a.active])).toEqual([["ada@example.com", true]]);
-    const grant = value(await grantedToken(ctx));
-    expect(grant).toMatchObject({ accessToken: ada.access_token, generation: 1 });
   });
 });
