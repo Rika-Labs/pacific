@@ -714,6 +714,13 @@ async fn legacy_workspace_doc_migrates_instantly_on_first_boot() {
                 space_id: Some("space-legacy".into()),
                 last_seen_at: Some(now),
                 sleep: None,
+                root_chat_id: None,
+                depth: 0,
+                tree_path: None,
+                isolation: None,
+                stacked_on: None,
+                draft: false,
+                labels: Vec::new(),
             })
             .unwrap();
         legacy

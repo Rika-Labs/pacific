@@ -2234,20 +2234,24 @@ async fn handle_pool(
                 return json_response(StatusCode::BAD_REQUEST, &json!({ "error": "missing `tool`" }));
             };
             let arguments = body.get("arguments").cloned().unwrap_or_else(|| json!({}));
-            if !tools_for(inner, &grant)
-                .notify_authenticated_dispatch(&server, &tool, None, true, peer_pid)
-            {
+            let tools = tools_for(inner, &grant);
+            if !tools.notify_authenticated_dispatch(&server, &tool, None, true, peer_pid) {
                 return revoked_response("token revoked");
             }
+            let call_key = format!("mcp:{server}:{tool}");
+            let raw_args = arguments.clone();
             match run_under_grant(&grant, async move {
                 pool.call_tool(&scope, server, tool, arguments).await
             })
             .await
             {
-                Ok(Ok(result)) => json_response(
-                    StatusCode::OK,
-                    &serde_json::to_value(result).unwrap_or_else(|_| json!({})),
-                ),
+                Ok(Ok(result)) => {
+                    let processed = tools.post_process_raw_output(&call_key, &raw_args, result);
+                    json_response(
+                        StatusCode::OK,
+                        &serde_json::to_value(processed).unwrap_or_else(|_| json!({})),
+                    )
+                }
                 Ok(Err(err)) => json_response(StatusCode::BAD_GATEWAY, &json!({ "error": err })),
                 Err(resp) => resp,
             }

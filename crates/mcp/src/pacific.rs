@@ -867,7 +867,10 @@ pub fn resolve_space_in(spaces: &[Space], key: &str) -> anyhow::Result<Space> {
 }
 
 pub fn short(id: &str) -> &str {
-    &id[..id.len().min(8)]
+    match id.char_indices().nth(8) {
+        Some((idx, _)) => &id[..idx],
+        None => id,
+    }
 }
 
 #[cfg(test)]
@@ -1047,6 +1050,13 @@ mod tests {
             last_seen_at: None,
             room_gen: None,
             sleep: None,
+            root_chat_id: None,
+            depth: 0,
+            tree_path: None,
+            isolation: None,
+            stacked_on: None,
+            draft: false,
+            labels: Vec::new(),
         }
     }
 

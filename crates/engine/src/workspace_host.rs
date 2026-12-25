@@ -108,6 +108,54 @@ pub struct WorkspaceHostConfig {
     pub local_only: bool,
 }
 
+/// Meta-Harness `Chat` metadata update payload applied directly to `RegistryDoc`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChatMetaOverlay {
+    pub root_chat_id: Option<String>,
+    pub depth: Option<u8>,
+    pub tree_path: Option<String>,
+    pub isolation: Option<pacific_proto::ThreadIsolation>,
+    pub stacked_on: Option<String>,
+    pub draft: Option<bool>,
+    pub labels: Option<Vec<String>>,
+}
+
+impl ChatMetaOverlay {
+    fn is_empty(&self) -> bool {
+        self.root_chat_id.is_none()
+            && self.depth.is_none()
+            && self.tree_path.is_none()
+            && self.isolation.is_none()
+            && self.stacked_on.is_none()
+            && self.draft.is_none()
+            && self.labels.is_none()
+    }
+
+    fn apply_to(&self, chat: &mut Chat) {
+        if let Some(root) = &self.root_chat_id {
+            chat.root_chat_id = Some(root.clone());
+        }
+        if let Some(depth) = self.depth {
+            chat.depth = depth;
+        }
+        if let Some(tree_path) = &self.tree_path {
+            chat.tree_path = Some(tree_path.clone());
+        }
+        if let Some(isolation) = self.isolation {
+            chat.isolation = Some(isolation);
+        }
+        if let Some(stacked_on) = &self.stacked_on {
+            chat.stacked_on = Some(stacked_on.clone());
+        }
+        if let Some(draft) = self.draft {
+            chat.draft = draft;
+        }
+        if let Some(labels) = &self.labels {
+            chat.labels = labels.clone();
+        }
+    }
+}
+
 struct WorkspaceHostInner {
     store: Arc<DocsStore>,
     config: WorkspaceHostConfig,
@@ -871,6 +919,32 @@ impl WorkspaceHost {
         parent_chat_id: Option<String>,
         child_kind: Option<pacific_proto::ChildKind>,
     ) -> Result<(), EngineError> {
+        self.create_chat_hosted_with_meta(
+            chat_id,
+            space_id,
+            device_id,
+            host,
+            config,
+            cwd,
+            parent_chat_id,
+            child_kind,
+            ChatMetaOverlay::default(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_chat_hosted_with_meta(
+        &self,
+        chat_id: &str,
+        space_id: Option<&str>,
+        device_id: Option<&str>,
+        host: Option<&str>,
+        config: Option<ChatConfig>,
+        cwd: Option<String>,
+        parent_chat_id: Option<String>,
+        child_kind: Option<pacific_proto::ChildKind>,
+        meta: ChatMetaOverlay,
+    ) -> Result<(), EngineError> {
         if self.read(|doc| doc.chat(chat_id))?.is_some() {
             return Ok(());
         }
@@ -904,32 +978,100 @@ impl WorkspaceHost {
             None => cwd.unwrap_or_default(),
         };
         let parent = parent_chat_id.filter(|p| !p.trim().is_empty());
-        self.mutate(|doc| {
-            doc.upsert_chat(&Chat {
-                id: chat_id.to_string(),
-                device_id: host_device.clone(),
-                title: None,
-                archived: false,
-                cwd: Some(cwd),
-                branch: None,
-                checkout_id: None,
-                source_context: None,
-                config,
-                last_message_preview: None,
-                last_message_at: None,
-                created_at: Utc::now(),
-                harness_session_id: None,
-                room_gen: Some(2),
-                harness_session_cwd: None,
-                harness_session_harness: None,
-                space_id: space.as_ref().map(|s| s.id.clone()),
-                last_seen_at: None,
-                child_kind: child_kind.filter(|_| parent.is_some()),
-                parent_chat_id: parent,
-                sleep: None,
-            })
-        })?;
+        let mut chat = Chat {
+            id: chat_id.to_string(),
+            device_id: host_device.clone(),
+            title: None,
+            archived: false,
+            cwd: Some(cwd),
+            branch: None,
+            checkout_id: None,
+            source_context: None,
+            config,
+            last_message_preview: None,
+            last_message_at: None,
+            created_at: Utc::now(),
+            harness_session_id: None,
+            room_gen: Some(2),
+            harness_session_cwd: None,
+            harness_session_harness: None,
+            space_id: space.as_ref().map(|s| s.id.clone()),
+            last_seen_at: None,
+            child_kind: child_kind.filter(|_| parent.is_some()),
+            parent_chat_id: parent,
+            sleep: None,
+            root_chat_id: None,
+            depth: 0,
+            tree_path: None,
+            isolation: None,
+            stacked_on: None,
+            draft: false,
+            labels: Vec::new(),
+        };
+        if !meta.is_empty() {
+            meta.apply_to(&mut chat);
+        }
+        self.mutate(|doc| doc.upsert_chat(&chat))?;
+        self.inner.refresh_chats_now();
         Ok(())
+    }
+
+    pub fn set_chat_meta(&self, chat_id: &str, meta: ChatMetaOverlay) -> Result<bool, EngineError> {
+        let updated = self.mutate(|doc| {
+            doc.set_chat_meta(
+                chat_id,
+                meta.root_chat_id.as_deref().map(Some),
+                meta.depth,
+                meta.tree_path.as_deref().map(Some),
+                meta.isolation.map(Some),
+                meta.stacked_on.as_deref().map(Some),
+                meta.draft,
+                meta.labels.as_deref(),
+            )
+        })?;
+        if updated {
+            self.inner.refresh_chats_now();
+        }
+        Ok(updated)
+    }
+
+    /// Updates or explicitly clears optional meta-harness fields in `RegistryDoc`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_chat_meta_fields(
+        &self,
+        chat_id: &str,
+        root_chat_id: Option<Option<&str>>,
+        depth: Option<u8>,
+        tree_path: Option<Option<&str>>,
+        isolation: Option<Option<pacific_proto::ThreadIsolation>>,
+        stacked_on: Option<Option<&str>>,
+        draft: Option<bool>,
+        labels: Option<&[String]>,
+    ) -> Result<bool, EngineError> {
+        let updated = self.mutate(|doc| {
+            doc.set_chat_meta(
+                chat_id,
+                root_chat_id,
+                depth,
+                tree_path,
+                isolation,
+                stacked_on,
+                draft,
+                labels,
+            )
+        })?;
+        if updated {
+            self.inner.refresh_chats_now();
+        }
+        Ok(updated)
+    }
+
+    pub fn set_chat_draft(&self, chat_id: &str, draft: bool) -> Result<bool, EngineError> {
+        let updated = self.mutate(|doc| doc.set_chat_draft(chat_id, draft))?;
+        if updated {
+            self.inner.refresh_chats_now();
+        }
+        Ok(updated)
     }
 
     fn hosts_scratch_folders(&self, device_id: &str) -> Result<bool, EngineError> {
@@ -1376,6 +1518,13 @@ impl WorkspaceHostInner {
             };
             true
         });
+    }
+
+    fn refresh_chats_now(&self) {
+        let Ok(chats) = lock(&self.reg).read_chats() else {
+            return;
+        };
+        publish_if_changed(&self.chats_tx, chats);
     }
 
     fn overlay_presence(&self, devices: &mut [Device]) {
@@ -2542,5 +2691,143 @@ mod tests {
         std::fs::create_dir_all(&odd).unwrap();
         std::fs::write(odd.join(".git"), "gitdir: /somewhere/else\n").unwrap();
         assert_eq!(linked_worktree_root(&odd), None);
+    }
+
+    #[tokio::test]
+    async fn nested_draft_labeled_chat_meta_persists_across_reopen() {
+        use super::*;
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = WorkspaceHostConfig {
+            device_id: "test-device".into(),
+            device_name: "Test device".into(),
+            platform: "macos".into(),
+            org_id: "test-org".into(),
+            user_id: "test-user".into(),
+            edge: None,
+            local_only: true,
+        };
+        {
+            let store = Arc::new(DocsStore::open(dir.path()).unwrap());
+            let host = WorkspaceHost::open(store, cfg.clone()).unwrap();
+            host.create_chat_hosted_with_meta(
+                "root-chat",
+                None,
+                Some("test-device"),
+                None,
+                None,
+                None,
+                None,
+                None,
+                ChatMetaOverlay::default(),
+            )
+            .unwrap();
+            host.create_chat_hosted_with_meta(
+                "child-chat",
+                None,
+                Some("test-device"),
+                None,
+                None,
+                None,
+                Some("root-chat".into()),
+                None,
+                ChatMetaOverlay {
+                    root_chat_id: Some("root-chat".into()),
+                    depth: Some(2),
+                    tree_path: Some("1.3".into()),
+                    isolation: Some(pacific_proto::ThreadIsolation::Worktree),
+                    stacked_on: Some("parent-branch".into()),
+                    draft: Some(true),
+                    labels: Some(vec!["wave-1".into(), "urgent".into()]),
+                },
+            )
+            .unwrap();
+            host.flush();
+        }
+        {
+            let store = Arc::new(DocsStore::open(dir.path()).unwrap());
+            let reopened = WorkspaceHost::open(store, cfg).unwrap();
+            let loaded = reopened
+                .read_chats()
+                .unwrap()
+                .into_iter()
+                .find(|c| c.id == "child-chat")
+                .expect("child-chat must survive reopen");
+            assert_eq!(loaded.root_chat_id.as_deref(), Some("root-chat"));
+            assert_eq!(loaded.depth, 2);
+            assert_eq!(loaded.tree_path.as_deref(), Some("1.3"));
+            assert_eq!(loaded.isolation, Some(pacific_proto::ThreadIsolation::Worktree));
+            assert_eq!(loaded.stacked_on.as_deref(), Some("parent-branch"));
+            assert!(loaded.draft);
+            assert_eq!(loaded.labels, vec!["wave-1", "urgent"]);
+
+            // Duplicate create_chat_hosted_with_meta must never overwrite existing metadata.
+            reopened
+                .create_chat_hosted_with_meta(
+                    "child-chat",
+                    None,
+                    Some("test-device"),
+                    None,
+                    None,
+                    None,
+                    Some("hijacker-root".into()),
+                    None,
+                    ChatMetaOverlay {
+                        root_chat_id: Some("hijacker-root".into()),
+                        depth: Some(9),
+                        tree_path: Some("9.9".into()),
+                        isolation: Some(pacific_proto::ThreadIsolation::Shared),
+                        stacked_on: Some("evil".into()),
+                        draft: Some(false),
+                        labels: Some(vec!["hijacked".into()]),
+                    },
+                )
+                .unwrap();
+            let unchanged = reopened.chat("child-chat").unwrap().unwrap();
+            assert_eq!(unchanged.root_chat_id.as_deref(), Some("root-chat"));
+            assert_eq!(unchanged.depth, 2);
+            assert_eq!(unchanged.tree_path.as_deref(), Some("1.3"));
+            assert_eq!(unchanged.labels, vec!["wave-1", "urgent"]);
+            assert!(unchanged.draft);
+
+            assert!(reopened.set_chat_draft("child-chat", false).unwrap());
+            assert!(
+                reopened
+                    .set_chat_meta_fields(
+                        "child-chat",
+                        None,
+                        None,
+                        None,
+                        None,
+                        Some(None),
+                        None,
+                        Some(&[]),
+                    )
+                    .unwrap()
+            );
+            reopened.flush();
+        }
+        {
+            let store = Arc::new(DocsStore::open(dir.path()).unwrap());
+            let reopened = WorkspaceHost::open(store, WorkspaceHostConfig {
+                device_id: "test-device".into(),
+                device_name: "Test device".into(),
+                platform: "macos".into(),
+                org_id: "test-org".into(),
+                user_id: "test-user".into(),
+                edge: None,
+                local_only: true,
+            })
+            .unwrap();
+            let loaded = reopened
+                .read_chats()
+                .unwrap()
+                .into_iter()
+                .find(|c| c.id == "child-chat")
+                .unwrap();
+            assert!(!loaded.draft);
+            assert_eq!(loaded.stacked_on, None);
+            assert!(loaded.labels.is_empty());
+            assert_eq!(loaded.root_chat_id.as_deref(), Some("root-chat"));
+        }
     }
 }

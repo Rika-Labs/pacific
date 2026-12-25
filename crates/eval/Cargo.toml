@@ -1,0 +1,27 @@
+[package]
+name = "pacific-eval"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Strict 6-suite empirical evaluation and hill-climbing harness for Pacific"
+
+[dependencies]
+pacific-proto = { workspace = true }
+pacific-doc = { workspace = true }
+pacific-rpc = { workspace = true }
+pacific-codemode = { workspace = true }
+pacific-mcp = { workspace = true }
+pacific-engine = { workspace = true }
+
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+chrono = { workspace = true }
+clap = { workspace = true }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true }
+uuid = { workspace = true }

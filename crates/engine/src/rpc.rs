@@ -309,6 +309,20 @@ struct RegisterDelegatedParams {
     mode: Option<pacific_proto::DelegationMode>,
     completion_wake: Option<pacific_proto::CompletionWake>,
     title: Option<String>,
+    #[serde(default)]
+    urgent: bool,
+    #[serde(default, deserialize_with = "pacific_proto::lenient_thread_isolation")]
+    isolation: Option<pacific_proto::ThreadIsolation>,
+    /// Accepted on the wire for backwards compatibility; ignored in favor of server-derived parent metadata.
+    #[allow(dead_code)]
+    #[serde(default)]
+    root_chat_id: Option<String>,
+    /// Accepted on the wire for backwards compatibility; ignored in favor of server-derived parent depth.
+    #[allow(dead_code)]
+    #[serde(default)]
+    depth: Option<u8>,
+    #[serde(default)]
+    tree_path: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -728,6 +742,20 @@ enum MutateParams {
         cloud: bool,
         #[serde(default)]
         cloud_reach: Option<pacific_proto::CloudReach>,
+        #[serde(default)]
+        root_chat_id: Option<String>,
+        #[serde(default)]
+        depth: Option<u8>,
+        #[serde(default)]
+        tree_path: Option<String>,
+        #[serde(default, deserialize_with = "pacific_proto::lenient_thread_isolation")]
+        isolation: Option<pacific_proto::ThreadIsolation>,
+        #[serde(default)]
+        stacked_on: Option<String>,
+        #[serde(default)]
+        draft: bool,
+        #[serde(default)]
+        labels: Vec<String>,
     },
     #[serde(rename_all = "camelCase")]
     CreateSpace {
@@ -827,6 +855,7 @@ pub struct EngineRpc {
     viewport_focus: crate::desktop_notify::ViewportFocus,
     plugins: Option<crate::plugins::Plugins>,
     mcp_servers: Option<std::sync::Arc<crate::mcp_servers::McpServers>>,
+    meta_harness: crate::meta_harness_rpc::MetaHarnessServices,
     engine_info: EngineInfo,
 }
 
@@ -863,6 +892,10 @@ impl EngineRpc {
             build: Some(crate::build_id().to_owned()),
         };
         let github = GitHubCli::new().with_store(repos.data_dir());
+        let meta_harness = sessions.meta_harness().unwrap_or_else(|| {
+            crate::meta_harness_rpc::MetaHarnessServices::in_memory()
+                .expect("in-memory meta harness services")
+        });
         Self {
             voice: sessions.voice_manager(),
             sessions,
@@ -890,6 +923,7 @@ impl EngineRpc {
             viewport_focus: Default::default(),
             plugins: None,
             mcp_servers: None,
+            meta_harness,
             engine_info,
         }
     }
@@ -905,6 +939,226 @@ impl EngineRpc {
     ) -> Self {
         self.mcp_servers = Some(mcp_servers);
         self
+    }
+
+    pub fn with_meta_harness(
+        mut self,
+        meta_harness: crate::meta_harness_rpc::MetaHarnessServices,
+    ) -> Self {
+        self.meta_harness = meta_harness;
+        self
+    }
+
+    pub fn meta_harness(&self) -> &crate::meta_harness_rpc::MetaHarnessServices {
+        &self.meta_harness
+    }
+
+    pub(crate) fn workspace(&self) -> &WorkspaceHost {
+        &self.workspace
+    }
+
+    pub(crate) fn sessions(&self) -> &SessionsEngine {
+        &self.sessions
+    }
+
+    pub(crate) fn doc_host(&self) -> &DocHost {
+        &self.doc_host
+    }
+
+    pub(crate) fn registry(&self) -> &std::sync::Arc<HarnessRegistry> {
+        &self.registry
+    }
+
+    pub(crate) fn mcp_servers_opt(&self) -> Option<&std::sync::Arc<crate::mcp_servers::McpServers>> {
+        self.mcp_servers.as_ref()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn derive_chat_meta_overlay(
+        &self,
+        parent_chat_id: Option<&str>,
+        root_chat_id: Option<String>,
+        depth: Option<u8>,
+        tree_path: Option<String>,
+        isolation: Option<pacific_proto::ThreadIsolation>,
+        stacked_on: Option<String>,
+        draft: bool,
+        labels: Vec<String>,
+    ) -> crate::workspace_host::ChatMetaOverlay {
+        let is_agent = matches!(pacific_rpc::caller(), pacific_rpc::Caller::Agent { .. });
+        let parent = parent_chat_id.and_then(|pid| self.workspace.chat(pid).ok().flatten());
+        let (derived_root, derived_depth, derived_tree_path) = if let Some(p) = parent.as_ref() {
+            let all_chats = self.workspace.read_chats().unwrap_or_default();
+            let parent_depth = crate::meta_harness_rpc::effective_depth(&all_chats, &p.id);
+            // Never let caller-supplied tree metadata override parent-derived values.
+            (
+                Some(self.meta_harness.root_id_for_chat(&self.workspace, &p.id)),
+                Some(parent_depth.saturating_add(1)),
+                Some(
+                    self.meta_harness
+                        .governance
+                        .allocate_child_path(&p.id, p.tree_path.as_deref()),
+                ),
+            )
+        } else if parent_chat_id.is_some() || is_agent {
+            // Do not accept spoofed root/depth/tree_path when parent is missing or caller is an agent.
+            (None, None, None)
+        } else {
+            (root_chat_id, depth, tree_path)
+        };
+        crate::workspace_host::ChatMetaOverlay {
+            root_chat_id: derived_root,
+            depth: derived_depth,
+            tree_path: derived_tree_path,
+            isolation,
+            stacked_on,
+            draft: draft.then_some(true),
+            labels: (!labels.is_empty()).then_some(labels),
+        }
+    }
+
+    fn authorize_agent_create_chat(
+        &self,
+        chat_id: &str,
+        parent_chat_id: Option<&str>,
+        space_id: Option<&str>,
+        device_id: Option<&str>,
+        cwd: Option<&str>,
+        config: Option<&ChatConfig>,
+    ) -> Result<
+        (
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<ChatConfig>,
+        ),
+        RpcError,
+    > {
+        let pacific_rpc::Caller::Agent { chat } = pacific_rpc::caller() else {
+            return Ok((
+                parent_chat_id
+                    .filter(|parent| !pacific_proto::voice::is_orchestrator_chat(parent))
+                    .map(str::to_owned),
+                space_id.map(str::to_owned),
+                device_id.map(str::to_owned),
+                cwd.map(str::to_owned),
+                config.cloned(),
+            ));
+        };
+        let agent_chat = chat
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                RpcError::Failed("forbidden: agent caller has no authenticated chat id".into())
+            })?;
+        if self
+            .workspace
+            .chat(chat_id)
+            .map_err(|e| RpcError::Failed(e.to_string()))?
+            .is_some()
+        {
+            return Err(RpcError::Failed("forbidden: chat already exists".into()));
+        }
+        let effective_parent = parent_chat_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !pacific_proto::voice::is_orchestrator_chat(s))
+            .unwrap_or(agent_chat)
+            .to_owned();
+        self.assert_agent_owns_or_descendant(agent_chat, &effective_parent)?;
+        let mut cfg = config.cloned().ok_or_else(|| {
+            RpcError::Failed(
+                "forbidden: an agent's new chat names its config (harness, sandbox, access)".into(),
+            )
+        })?;
+        let caller_chat = if !pacific_proto::voice::is_orchestrator_chat(agent_chat) {
+            let caller = self
+                .workspace
+                .chat(agent_chat)
+                .map_err(|e| RpcError::Failed(e.to_string()))?
+                .ok_or_else(|| RpcError::Failed("forbidden: calling chat not found".into()))?;
+            let ceiling = caller
+                .config
+                .as_ref()
+                .map(|c| (c.sandbox, c.access))
+                .unwrap_or((
+                    pacific_proto::SandboxLevel::WorkspaceWrite,
+                    pacific_proto::AccessMode::FullAccess,
+                ));
+            let (sandbox, access, capped) =
+                pacific_proto::cap_access((cfg.sandbox, cfg.access), ceiling);
+            if capped {
+                tracing::info!(chat = %agent_chat, "agents: createChat access capped at caller ceiling");
+            }
+            cfg.sandbox = sandbox;
+            cfg.access = access;
+            Some(caller)
+        } else {
+            None
+        };
+        let all_chats = self
+            .workspace
+            .read_chats()
+            .map_err(|e| RpcError::Failed(e.to_string()))?;
+        let parent_chat = all_chats.iter().find(|c| c.id == effective_parent);
+        let contained = self.validate_agent_create_chat_containment(
+            agent_chat,
+            parent_chat,
+            caller_chat.as_ref(),
+            space_id,
+            device_id,
+            cwd,
+        )?;
+        if let Some(parent) = parent_chat {
+            let root_chat_id = self
+                .meta_harness
+                .root_id_for_chat(&self.workspace, &effective_parent);
+            let parent_depth =
+                crate::meta_harness_rpc::effective_depth(&all_chats, &effective_parent);
+            let ancestry_chain =
+                crate::meta_harness_rpc::build_ancestry_chain(&effective_parent, &all_chats);
+            let active_children_of_parent = self
+                .sessions
+                .delegations()
+                .of_parent(&effective_parent)
+                .iter()
+                .filter(|t| t.is_open())
+                .count();
+            let total_tree_spawns = all_chats
+                .iter()
+                .filter(|c| {
+                    c.id != root_chat_id
+                        && (c.root_chat_id.as_deref() == Some(root_chat_id.as_str())
+                            || c.parent_chat_id.as_deref() == Some(root_chat_id.as_str())
+                            || crate::meta_harness_rpc::build_ancestry_chain(&c.id, &all_chats)
+                                .iter()
+                                .any(|anc| anc == &root_chat_id))
+                })
+                .count();
+            self.meta_harness
+                .governance
+                .check_spawn_allowed(crate::tree_governance::SpawnCheckRequest {
+                    root_chat_id,
+                    parent_chat_id: effective_parent.clone(),
+                    parent_depth,
+                    parent_tree_path: parent.tree_path.clone(),
+                    ancestry_chain,
+                    active_children_of_parent,
+                    total_tree_spawns,
+                    hop_count: parent_depth,
+                    requested_model: cfg.model.clone(),
+                    child_chat_id: Some(chat_id.to_owned()),
+                })
+                .map_err(|e| RpcError::Failed(e.to_string()))?;
+        }
+        Ok((
+            Some(effective_parent),
+            contained.space_id,
+            contained.device_id,
+            contained.cwd,
+            Some(cfg),
+        ))
     }
 
     pub fn with_previews(mut self, previews: pacific_preview::PreviewService) -> Self {
@@ -2010,8 +2264,43 @@ impl EngineRpc {
             .ok_or(VoiceRejection::Unsupported)
     }
 
-    fn mutate(&self, params: MutateParams) -> Result<(), RpcError> {
+    fn mutate(&self, params: MutateParams, pre_authorized: bool) -> Result<(), RpcError> {
         let failed = |e: crate::EngineError| RpcError::Failed(e.to_string());
+        if let pacific_rpc::Caller::Agent { chat } = pacific_rpc::caller() {
+            let agent_chat = chat
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    RpcError::Failed("forbidden: agent caller has no authenticated chat id".into())
+                })?;
+            match &params {
+                MutateParams::CreateChat { .. } => {}
+                MutateParams::RenameChat { chat_id, .. }
+                | MutateParams::SetChatArchived { chat_id, .. }
+                | MutateParams::MarkChatSeen { chat_id, .. } => {
+                    self.assert_agent_owns_or_descendant(agent_chat, chat_id)?;
+                }
+                MutateParams::SetChatConfig { .. }
+                | MutateParams::SetChatCwd { .. }
+                | MutateParams::CreateSpace { .. }
+                | MutateParams::DeleteSpace { .. }
+                | MutateParams::SetChatHost { .. }
+                | MutateParams::RenameDevice { .. }
+                | MutateParams::RemoveDevice { .. }
+                | MutateParams::RenameSpace { .. }
+                | MutateParams::SetSpaceIcon { .. }
+                | MutateParams::SetChatBranch { .. }
+                | MutateParams::SetChatActivity { .. }
+                | MutateParams::ChangeSidebarPin { .. }
+                | MutateParams::DeleteChat { .. }
+                | MutateParams::SetChatSleep { .. } => {
+                    return Err(RpcError::Failed(
+                        "forbidden: agents cannot perform this workspace mutation".into(),
+                    ));
+                }
+            }
+        }
         match params {
             MutateParams::CreateChat {
                 chat_id,
@@ -2024,12 +2313,39 @@ impl EngineRpc {
                 child_kind,
                 cloud: _,
                 cloud_reach: _,
+                root_chat_id,
+                depth,
+                tree_path,
+                isolation,
+                stacked_on,
+                draft,
+                labels,
             } => {
                 tracing::debug!(target: "first_word", chat = %chat_id, "create chat");
-                let parent_chat_id = parent_chat_id
-                    .filter(|parent| !pacific_proto::voice::is_orchestrator_chat(parent));
+                let (parent_chat_id, space_id, device_id, cwd, config) = if pre_authorized {
+                    (parent_chat_id, space_id, device_id, cwd, config)
+                } else {
+                    self.authorize_agent_create_chat(
+                        &chat_id,
+                        parent_chat_id.as_deref(),
+                        space_id.as_deref(),
+                        device_id.as_deref(),
+                        cwd.as_deref(),
+                        config.as_ref(),
+                    )?
+                };
+                let meta = self.derive_chat_meta_overlay(
+                    parent_chat_id.as_deref(),
+                    root_chat_id,
+                    depth,
+                    tree_path,
+                    isolation,
+                    stacked_on,
+                    draft,
+                    labels,
+                );
                 self.workspace
-                    .create_chat_hosted(
+                    .create_chat_hosted_with_meta(
                         &chat_id,
                         space_id.as_deref(),
                         device_id.as_deref(),
@@ -2038,6 +2354,7 @@ impl EngineRpc {
                         cwd,
                         parent_chat_id,
                         child_kind,
+                        meta,
                     )
                     .map_err(failed)?;
                 if let Some(branch) = branch.as_deref().filter(|b| !b.is_empty()) {
@@ -2208,14 +2525,22 @@ impl EngineRpc {
                     .collect();
                 let children: Vec<String> = children.into_iter().map(|(id, _)| id).collect();
                 self.voice.retire_chat(&chat_id);
+                self.sessions.prune_frozen_context(&chat_id);
                 self.workspace.delete_chat(&chat_id).map_err(failed)?;
                 self.doc_host.purge_chat(&chat_id);
+                if let Err(err) = self.meta_harness.search_index.delete_chat(&chat_id) {
+                    tracing::debug!(chat = %chat_id, error = %err, "search index delete failed");
+                }
                 for child in &children {
                     self.voice.retire_chat(child);
+                    self.sessions.prune_frozen_context(child);
                     if let Err(err) = self.workspace.delete_chat(child) {
                         tracing::warn!(chat = %child, error = %err, "deleting a deleted chat's child failed");
                     }
                     self.doc_host.purge_chat(child);
+                    if let Err(err) = self.meta_harness.search_index.delete_chat(child) {
+                        tracing::debug!(chat = %child, error = %err, "search index delete failed for child");
+                    }
                 }
                 if on_cloud {
                     self.delete_cloud_machines(std::iter::once(chat_id).chain(cloud_children).collect());
@@ -3171,6 +3496,85 @@ impl EngineRpc {
                     .map_err(|e| RpcError::Failed(e.to_string()))?
                     .filter(|child| child.parent_chat_id.as_deref() == Some(p.chat_id.as_str()))
                     .ok_or_else(|| RpcError::Failed("That chat isn't a child of this one".into()))?;
+                let all_chats = self.workspace.read_chats().unwrap_or_default();
+                let parent = all_chats.iter().find(|c| c.id == p.chat_id);
+                let is_agent = matches!(pacific_rpc::caller(), pacific_rpc::Caller::Agent { .. });
+                // Always derive root_chat_id and depth from the server-side parent record.
+                let root_chat_id = if parent.is_some() {
+                    self.meta_harness.root_id_for_chat(&self.workspace, &p.chat_id)
+                } else {
+                    p.chat_id.clone()
+                };
+                let parent_depth = if parent.is_some() {
+                    crate::meta_harness_rpc::effective_depth(&all_chats, &p.chat_id)
+                } else {
+                    0
+                };
+                let parent_tree_path = parent.and_then(|par| par.tree_path.clone());
+                let ancestry_chain =
+                    crate::meta_harness_rpc::build_ancestry_chain(&p.chat_id, &all_chats);
+                let existing_tasks = self.sessions.delegations().of_parent(&p.chat_id);
+                let active_children_of_parent = existing_tasks.iter().filter(|t| t.is_open()).count();
+                let total_tree_spawns = all_chats
+                    .iter()
+                    .filter(|c| {
+                        c.id != root_chat_id
+                            && c.id != child.id
+                            && (c.root_chat_id.as_deref() == Some(root_chat_id.as_str())
+                                || c.parent_chat_id.as_deref() == Some(root_chat_id.as_str())
+                                || crate::meta_harness_rpc::build_ancestry_chain(&c.id, &all_chats)
+                                    .iter()
+                                    .any(|anc| anc == &root_chat_id))
+                    })
+                    .count();
+                let requested_model = child.config.as_ref().and_then(|c| c.model.clone());
+                let spawn_req = crate::tree_governance::SpawnCheckRequest {
+                    root_chat_id: root_chat_id.clone(),
+                    parent_chat_id: p.chat_id.clone(),
+                    parent_depth,
+                    parent_tree_path: parent_tree_path.clone(),
+                    ancestry_chain,
+                    active_children_of_parent,
+                    total_tree_spawns,
+                    hop_count: parent_depth,
+                    requested_model: requested_model.clone(),
+                    child_chat_id: Some(child.id.clone()),
+                };
+                let (grant, slot_guard) = self
+                    .meta_harness
+                    .governance
+                    .reserve_spawn_slot_guard(&spawn_req)
+                    .map_err(|e| RpcError::Failed(e.to_string()))?;
+                // Never allow caller-supplied depth or tree_path to override server-derived parent values.
+                let derived_depth = grant.child_depth;
+                let derived_tree_path = child
+                    .tree_path
+                    .clone()
+                    .or_else(|| {
+                        if is_agent || parent.is_some() {
+                            None
+                        } else {
+                            p.tree_path
+                        }
+                    })
+                    .or_else(|| {
+                        Some(
+                            self.meta_harness
+                                .governance
+                                .allocate_child_path(&p.chat_id, parent_tree_path.as_deref()),
+                        )
+                    });
+                let isolation = p.isolation.or(child.isolation);
+                let _ = self.workspace.set_chat_meta(
+                    &child.id,
+                    crate::workspace_host::ChatMetaOverlay {
+                        root_chat_id: Some(root_chat_id.clone()),
+                        depth: Some(derived_depth),
+                        tree_path: derived_tree_path.clone(),
+                        isolation,
+                        ..Default::default()
+                    },
+                );
                 let sessions = self.workspace.merged_sessions(&self.sessions.watch_sessions());
                 let title = [p.title.as_deref(), child.title.as_deref()]
                     .into_iter()
@@ -3181,23 +3585,46 @@ impl EngineRpc {
                 let task = self
                     .sessions
                     .delegations()
-                    .register(crate::delegation::NewTask {
-                        parent_turn_id: crate::delegation::current_turn(&self.doc_host, &p.chat_id),
-                        parent_chat_id: p.chat_id,
-                        target_device_id: child.device_id.clone(),
-                        message_id: p.message_id,
-                        harness: child
-                            .config
-                            .as_ref()
-                            .map_or_else(|| self.doc_host.harness_for(&child.id), |c| c.harness),
-                        model: child.config.as_ref().and_then(|c| c.model.clone()),
-                        title: title.chars().take(120).collect(),
-                        mode: p.mode.unwrap_or_default(),
-                        completion_wake: p.completion_wake.unwrap_or_default(),
-                        baseline: crate::delegation::baseline_of(&sessions, &child),
-                        child_chat_id: child.id,
-                    })
+                    .register_nested(
+                        crate::delegation::NewTask {
+                            parent_turn_id: crate::delegation::current_turn(&self.doc_host, &p.chat_id),
+                            parent_chat_id: p.chat_id.clone(),
+                            target_device_id: child.device_id.clone(),
+                            message_id: p.message_id,
+                            harness: child
+                                .config
+                                .as_ref()
+                                .map_or_else(|| self.doc_host.harness_for(&child.id), |c| c.harness),
+                            model: requested_model,
+                            title: title.chars().take(120).collect(),
+                            mode: p.mode.unwrap_or_default(),
+                            completion_wake: p.completion_wake.unwrap_or_default(),
+                            baseline: crate::delegation::baseline_of(&sessions, &child),
+                            child_chat_id: child.id.clone(),
+                        },
+                        crate::delegation::NestedTaskMeta {
+                            root_chat_id: Some(root_chat_id.clone()),
+                            depth: derived_depth,
+                            tree_path: derived_tree_path.clone(),
+                            urgent: p.urgent,
+                            isolation,
+                        },
+                    )
                     .map_err(RpcError::Failed)?;
+                slot_guard.commit();
+                self.meta_harness.record_event(
+                    &root_chat_id,
+                    Some(&child),
+                    &child.id,
+                    pacific_proto::RunTelemetryEventKind::DelegationSpawned,
+                    None,
+                    serde_json::json!({
+                        "parentChatId": p.chat_id,
+                        "taskId": task.task_id,
+                        "depth": derived_depth,
+                        "treePath": derived_tree_path,
+                    }),
+                );
                 RpcReply::value(&task)
             }
             methods::UPDATE_DELEGATED_TASK => {
@@ -3206,8 +3633,13 @@ impl EngineRpc {
                 let ok = match p.action.as_str() {
                     "cancel" => match tasks.cancel(&p.chat_id, &p.task_id) {
                         Some(task) => {
+                            let all_chats = self.workspace.read_chats().unwrap_or_default();
+                            let descendants = tasks.stop_tree_cascade(&task.child_chat_id, &all_chats, None);
                             if task.is_open() {
                                 crate::delegation::interrupt(&self.doc_host, &task.child_chat_id);
+                            }
+                            for desc in &descendants {
+                                crate::delegation::interrupt(&self.doc_host, desc);
                             }
                             true
                         }
@@ -4458,7 +4890,32 @@ impl RpcService for EngineRpc {
                 RpcReply::value(&self.harness_updates()?.set_policy(p.harness, p.policy))
             }
             methods::MUTATE => {
-                let p: MutateParams = parse_params(params)?;
+                let mut p: MutateParams = parse_params(params)?;
+                if let MutateParams::CreateChat {
+                    chat_id,
+                    parent_chat_id,
+                    space_id,
+                    device_id,
+                    cwd,
+                    config,
+                    ..
+                } = &mut p
+                {
+                    let (eff_parent, eff_space, eff_device, eff_cwd, eff_config) = self
+                        .authorize_agent_create_chat(
+                            chat_id,
+                            parent_chat_id.as_deref(),
+                            space_id.as_deref(),
+                            device_id.as_deref(),
+                            cwd.as_deref(),
+                            config.as_ref(),
+                        )?;
+                    *parent_chat_id = eff_parent;
+                    *space_id = eff_space;
+                    *device_id = eff_device;
+                    *cwd = eff_cwd;
+                    *config = eff_config;
+                }
                 if let MutateParams::CreateChat {
                     chat_id,
                     space_id,
@@ -4470,6 +4927,13 @@ impl RpcService for EngineRpc {
                     child_kind,
                     cloud,
                     cloud_reach,
+                    root_chat_id,
+                    depth,
+                    tree_path,
+                    isolation,
+                    stacked_on,
+                    draft,
+                    labels,
                 } = &p
                     && let Some(host) = Box::pin(self.cloud_chat_host(
                         chat_id,
@@ -4484,7 +4948,18 @@ impl RpcService for EngineRpc {
                     ))
                     .await?
                 {
+                    let meta = self.derive_chat_meta_overlay(
+                        parent_chat_id.as_deref(),
+                        root_chat_id.clone(),
+                        *depth,
+                        tree_path.clone(),
+                        *isolation,
+                        stacked_on.clone(),
+                        *draft,
+                        labels.clone(),
+                    );
                     if host.row_written {
+                        let _ = self.workspace.set_chat_meta(chat_id, meta);
                         return RpcReply::value(&serde_json::json!({
                             "ok": true, "deviceId": host.device_id, "cwd": host.cwd,
                         }));
@@ -4492,7 +4967,7 @@ impl RpcService for EngineRpc {
                     let failed = |e: crate::EngineError| RpcError::Failed(e.to_string());
                     let cwd = host.cwd.clone().or_else(|| cwd.clone());
                     self.workspace
-                        .create_chat_hosted(
+                        .create_chat_hosted_with_meta(
                             chat_id,
                             space_id.as_deref(),
                             device_id.as_deref(),
@@ -4501,6 +4976,7 @@ impl RpcService for EngineRpc {
                             cwd.clone(),
                             parent_chat_id.clone(),
                             *child_kind,
+                            meta,
                         )
                         .map_err(failed)?;
                     if let Some(branch) = branch.as_deref().filter(|b| !b.is_empty()) {
@@ -4517,7 +4993,7 @@ impl RpcService for EngineRpc {
                     MutateParams::CreateChat { chat_id, .. } => Some(chat_id.clone()),
                     _ => None,
                 };
-                self.mutate(p)?;
+                self.mutate(p, true)?;
                 if let Some(chat_id) = created
                     && let Ok(Some(chat)) = self.workspace.chat(&chat_id)
                 {
@@ -6075,6 +6551,9 @@ impl RpcService for EngineRpc {
                     .await
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
                 RpcReply::value(&serde_json::json!({ "text": text }))
+            }
+            method if crate::meta_harness_rpc::is_meta_harness_method(method) => {
+                self.handle_meta_harness(method, params).await
             }
             other => Err(RpcError::UnknownMethod(other.to_string())),
         }

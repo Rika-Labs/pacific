@@ -19,7 +19,10 @@ pub use device_room::{
     NudgeHandler, PeerLiveness, PeerLivenessProbe, StaticToken, TokenError, TokenSource,
     decode_device_frame, device_room_ws_url, encode_device_frame, is_liveness_probe,
 };
-pub use server::{agent_service, serve_connection, serve_ws_listener, serve_ws_listener_scoped};
+pub use server::{
+    CALLING_CHAT_METHODS, agent_service, serve_connection, serve_ws_listener,
+    serve_ws_listener_scoped,
+};
 
 pub mod methods {
     pub const VOICE_CAPABILITIES_V2: &str = "VoiceCapabilitiesV2";
@@ -306,6 +309,43 @@ pub mod methods {
     pub const CANCEL_MCP_AUTH: &str = "CancelMcpAuth";
     pub const DISCONNECT_MCP_AUTH: &str = "DisconnectMcpAuth";
     pub const REFRESH_MCP_SERVERS: &str = "RefreshMcpServers";
+
+    // Meta-harness discovery, nested delegation, board, artifacts, verification, memory, and telemetry
+    pub const SEARCH_THREADS: &str = "SearchThreads";
+    pub const DISCOVER_SPACES: &str = "DiscoverSpaces";
+    pub const READ_THREAD_VIEW: &str = "ReadThreadView";
+    pub const TREE_POLICY_GET: &str = "TreePolicyGet";
+    pub const TREE_POLICY_SET: &str = "TreePolicySet";
+    pub const RECORD_PROGRESS_NOTE: &str = "RecordProgressNote";
+    pub const INBOX_READ: &str = "InboxRead";
+    pub const INBOX_COUNT: &str = "InboxCount";
+    pub const START_DRAFT_THREADS: &str = "StartDraftThreads";
+    pub const STOP_TREE_CASCADE: &str = "StopTreeCascade";
+    pub const CREATE_ISOLATED_WORKTREE: &str = "CreateIsolatedWorktree";
+    pub const ARTIFACT_READ: &str = "ArtifactRead";
+    pub const ARTIFACT_WRITE: &str = "ArtifactWrite";
+    pub const ARTIFACT_PATCH: &str = "ArtifactPatch";
+    pub const ARTIFACT_LIST: &str = "ArtifactList";
+    pub const ARTIFACT_COPY: &str = "ArtifactCopy";
+    pub const ARTIFACT_EXPORT: &str = "ArtifactExport";
+    pub const BOARD_POST: &str = "BoardPost";
+    pub const BOARD_READ: &str = "BoardRead";
+    pub const BOARD_CLAIM: &str = "BoardClaim";
+    pub const BOARD_RELEASE: &str = "BoardRelease";
+    pub const BOARD_VOTE: &str = "BoardVote";
+    pub const BOARD_TALLY: &str = "BoardTally";
+    pub const VERIFY_THREAD: &str = "VerifyThread";
+    pub const MEMORY_UPSERT: &str = "MemoryUpsert";
+    pub const MEMORY_DELETE: &str = "MemoryDelete";
+    pub const MEMORY_LIST: &str = "MemoryList";
+    pub const MEMORY_SEARCH: &str = "MemorySearch";
+    pub const MEMORY_SNAPSHOT: &str = "MemorySnapshot";
+    pub const REFINE_RECORD: &str = "RefineRecord";
+    pub const REFINE_ROLLBACK: &str = "RefineRollback";
+    pub const COORDINATOR_GOAL: &str = "CoordinatorGoal";
+    pub const EVENT_WAKE_POLICY: &str = "EventWakePolicy";
+    pub const TELEMETRY_SUMMARY: &str = "TelemetrySummary";
+    pub const CODEMODE_EXEC: &str = "CodemodeExec";
 }
 
 pub fn local_only(method: &str) -> bool {
@@ -443,6 +483,39 @@ pub fn agent_allowed(method: &str) -> bool {
             | methods::UPDATE_THEME
             | methods::DELETE_THEME
             | methods::USE_THEME
+            | methods::SEARCH_THREADS
+            | methods::DISCOVER_SPACES
+            | methods::READ_THREAD_VIEW
+            | methods::TREE_POLICY_GET
+            | methods::RECORD_PROGRESS_NOTE
+            | methods::INBOX_READ
+            | methods::INBOX_COUNT
+            | methods::START_DRAFT_THREADS
+            | methods::STOP_TREE_CASCADE
+            | methods::CREATE_ISOLATED_WORKTREE
+            | methods::ARTIFACT_READ
+            | methods::ARTIFACT_WRITE
+            | methods::ARTIFACT_PATCH
+            | methods::ARTIFACT_LIST
+            | methods::ARTIFACT_COPY
+            | methods::ARTIFACT_EXPORT
+            | methods::BOARD_POST
+            | methods::BOARD_READ
+            | methods::BOARD_CLAIM
+            | methods::BOARD_RELEASE
+            | methods::BOARD_VOTE
+            | methods::BOARD_TALLY
+            | methods::VERIFY_THREAD
+            | methods::MEMORY_UPSERT
+            | methods::MEMORY_DELETE
+            | methods::MEMORY_LIST
+            | methods::MEMORY_SEARCH
+            | methods::MEMORY_SNAPSHOT
+            | methods::REFINE_RECORD
+            | methods::COORDINATOR_GOAL
+            | methods::EVENT_WAKE_POLICY
+            | methods::TELEMETRY_SUMMARY
+            | methods::CODEMODE_EXEC
     )
 }
 
@@ -1178,5 +1251,48 @@ mod tests {
         drop(items);
         let echoed = client.call("Echo", serde_json::json!(2)).await.unwrap();
         assert_eq!(echoed, serde_json::json!(2));
+    }
+
+    #[test]
+    fn meta_harness_policy_set_is_not_agent_allowed_while_chat_tools_are() {
+        assert!(!agent_allowed(methods::TREE_POLICY_SET));
+        assert!(!agent_allowed(methods::REFINE_ROLLBACK));
+        for method in [
+            methods::SEARCH_THREADS,
+            methods::DISCOVER_SPACES,
+            methods::READ_THREAD_VIEW,
+            methods::TREE_POLICY_GET,
+            methods::RECORD_PROGRESS_NOTE,
+            methods::INBOX_READ,
+            methods::INBOX_COUNT,
+            methods::START_DRAFT_THREADS,
+            methods::STOP_TREE_CASCADE,
+            methods::CREATE_ISOLATED_WORKTREE,
+            methods::ARTIFACT_READ,
+            methods::ARTIFACT_WRITE,
+            methods::ARTIFACT_PATCH,
+            methods::ARTIFACT_LIST,
+            methods::ARTIFACT_COPY,
+            methods::ARTIFACT_EXPORT,
+            methods::BOARD_POST,
+            methods::BOARD_READ,
+            methods::BOARD_CLAIM,
+            methods::BOARD_RELEASE,
+            methods::BOARD_VOTE,
+            methods::BOARD_TALLY,
+            methods::VERIFY_THREAD,
+            methods::MEMORY_UPSERT,
+            methods::MEMORY_DELETE,
+            methods::MEMORY_LIST,
+            methods::MEMORY_SEARCH,
+            methods::MEMORY_SNAPSHOT,
+            methods::REFINE_RECORD,
+            methods::COORDINATOR_GOAL,
+            methods::EVENT_WAKE_POLICY,
+            methods::TELEMETRY_SUMMARY,
+            methods::CODEMODE_EXEC,
+        ] {
+            assert!(agent_allowed(method), "expected {method} to be agent_allowed");
+        }
     }
 }

@@ -331,6 +331,28 @@ pub struct Chat {
     pub child_kind: Option<ChildKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sleep: Option<ChatSleep>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_chat_id: Option<String>,
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub depth: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree_path: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::lenient_thread_isolation"
+    )]
+    pub isolation: Option<crate::ThreadIsolation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stacked_on: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub draft: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<String>,
+}
+
+fn is_zero_u8(value: &u8) -> bool {
+    *value == 0
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2316,5 +2338,47 @@ mod child_kind_tests {
             assert_eq!(chat.child_kind, None);
             assert!(serde_json::to_value(&chat).unwrap().get("childKind").is_none());
         }
+    }
+
+    #[test]
+    fn meta_harness_chat_fields_default_on_legacy_rows_and_round_trip() {
+        let legacy: Chat = serde_json::from_value(row(serde_json::json!({}))).unwrap();
+        assert_eq!(legacy.root_chat_id, None);
+        assert_eq!(legacy.depth, 0);
+        assert_eq!(legacy.tree_path, None);
+        assert_eq!(legacy.isolation, None);
+        assert_eq!(legacy.stacked_on, None);
+        assert!(!legacy.draft);
+        assert!(legacy.labels.is_empty());
+        let legacy_json = serde_json::to_value(&legacy).unwrap();
+        for omitted in ["rootChatId", "depth", "treePath", "isolation", "stackedOn", "draft", "labels"] {
+            assert!(legacy_json.get(omitted).is_none(), "expected {omitted} omitted");
+        }
+
+        let rich: Chat = serde_json::from_value(row(serde_json::json!({
+            "rootChatId": "root-1",
+            "depth": 2,
+            "treePath": "1.3",
+            "isolation": "worktree",
+            "stackedOn": "child-1",
+            "draft": true,
+            "labels": ["wave-1", "backend"]
+        })))
+        .unwrap();
+        assert_eq!(rich.root_chat_id.as_deref(), Some("root-1"));
+        assert_eq!(rich.depth, 2);
+        assert_eq!(rich.tree_path.as_deref(), Some("1.3"));
+        assert_eq!(rich.isolation, Some(crate::ThreadIsolation::Worktree));
+        assert_eq!(rich.stacked_on.as_deref(), Some("child-1"));
+        assert!(rich.draft);
+        assert_eq!(rich.labels, vec!["wave-1", "backend"]);
+
+        let encoded = serde_json::to_value(&rich).unwrap();
+        assert_eq!(encoded["isolation"], "worktree");
+        assert_eq!(serde_json::from_value::<Chat>(encoded).unwrap(), rich);
+
+        let unknown_iso: Chat =
+            serde_json::from_value(row(serde_json::json!({ "isolation": "quantum-vm" }))).unwrap();
+        assert_eq!(unknown_iso.isolation, None);
     }
 }

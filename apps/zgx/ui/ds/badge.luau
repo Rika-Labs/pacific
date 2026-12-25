@@ -144,6 +144,7 @@ function M.Badge(props: Props): Node
 		tooltip = Tooltip.of(props.tooltip),
 		tooltip_delay = props.tooltip_delay,
 		label = props.label,
+		role = if props.label and not text then "img" else nil,
 		table.unpack(children),
 	}
 end

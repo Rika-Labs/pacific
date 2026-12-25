@@ -2917,12 +2917,15 @@ impl ExternalMcpPool for McpClientPool {
         let Ok(mgr) = self.inner.servers() else {
             return Vec::new();
         };
-        mgr.snapshot()
+        let mut names: Vec<String> = mgr
+            .snapshot()
             .servers
             .into_iter()
             .filter(PoolInner::is_ready)
             .map(|v| display_name(&v).to_owned())
-            .collect()
+            .collect();
+        names.sort();
+        names
     }
 
     fn list_tools(

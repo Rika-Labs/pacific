@@ -40,6 +40,10 @@ Usage:
   pacific tool schema <name> [--json]
   pacific tool call <name> [<json_args>] [--stdin] [--json]";
 
+const EXEC_USAGE: &str = "\
+Usage:
+  pacific exec [--run-id <id>] [--resume-from <id>] [--timeout <secs>] [--types] [<js_code>] [--stdin] [--json]";
+
 pub fn try_fast_path() -> Option<anyhow::Result<()>> {
     let mut os_args = std::env::args_os().skip(1);
     let first = os_args.next()?;
@@ -54,6 +58,13 @@ pub fn try_fast_path() -> Option<anyhow::Result<()>> {
                 return None;
             }
             Some(run_tool_command(&collected))
+        }
+        "exec" => {
+            let collected = match collect_utf8_args(os_args) {
+                Ok(v) => v,
+                Err(err) => return Some(Err(err)),
+            };
+            Some(run_exec_command(&collected))
         }
         "mcp" => {
             let second = os_args.next()?;
@@ -126,6 +137,212 @@ pub fn run_tool_command(args: &[String]) -> anyhow::Result<()> {
     }
     let endpoint = ClientEndpoint::from_env()?;
     exec_tool(&endpoint, args, None, &mut stdout, &mut stderr)
+}
+
+pub fn run_exec_command(args: &[String]) -> anyhow::Result<()> {
+    let mut stdout = std::io::stdout().lock();
+    let mut stderr = std::io::stderr().lock();
+    let exec_wants_help = if args.is_empty() {
+        std::io::stdin().is_terminal()
+    } else {
+        wants_help(args)
+    };
+    if exec_wants_help {
+        writeln!(stdout, "{EXEC_USAGE}")?;
+        return Ok(());
+    }
+    let before_sep = args
+        .iter()
+        .position(|a| a == "--")
+        .map_or(args, |idx| &args[..idx]);
+    if before_sep.iter().any(|a| a == "--types") {
+        let mut as_json = false;
+        for arg in args {
+            match arg.as_str() {
+                "--types" => {}
+                "--json" => as_json = true,
+                other => {
+                    anyhow::bail!("unexpected option with --types: {other}\n{EXEC_USAGE}");
+                }
+            }
+        }
+        return write_sdk_types(as_json, &mut stdout);
+    }
+    let endpoint = ClientEndpoint::from_env()?;
+    exec_code_mode(&endpoint, args, None, &mut stdout, &mut stderr)
+}
+
+fn write_sdk_types(as_json: bool, out: &mut dyn Write) -> anyhow::Result<()> {
+    if as_json {
+        writeln!(
+            out,
+            "{}",
+            serde_json::to_string_pretty(&json!({ "sdkTypes": crate::tools::CODEMODE_SDK_TYPES }))?
+        )?;
+    } else {
+        write!(out, "{}", crate::tools::CODEMODE_SDK_TYPES)?;
+        if !crate::tools::CODEMODE_SDK_TYPES.ends_with('\n') {
+            writeln!(out)?;
+        }
+    }
+    Ok(())
+}
+
+fn parse_exec_args(args: &[String], stdin_override: Option<&str>) -> anyhow::Result<(Value, bool)> {
+    let mut run_id: Option<String> = None;
+    let mut resume_from: Option<String> = None;
+    let mut timeout_secs: Option<u64> = None;
+    let mut sdk_types = false;
+    let mut use_stdin = false;
+    let mut as_json = false;
+    let mut code_parts: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--types" => sdk_types = true,
+            "--stdin" => use_stdin = true,
+            "--json" => as_json = true,
+            "--run-id" => {
+                i += 1;
+                let v = args
+                    .get(i)
+                    .ok_or_else(|| anyhow::anyhow!("--run-id requires a value"))?;
+                run_id = Some(v.clone());
+            }
+            other if other.starts_with("--run-id=") => {
+                run_id = Some(other["--run-id=".len()..].to_owned());
+            }
+            "--resume-from" => {
+                i += 1;
+                let v = args
+                    .get(i)
+                    .ok_or_else(|| anyhow::anyhow!("--resume-from requires a value"))?;
+                resume_from = Some(v.clone());
+            }
+            other if other.starts_with("--resume-from=") => {
+                resume_from = Some(other["--resume-from=".len()..].to_owned());
+            }
+            "--timeout" => {
+                i += 1;
+                let v = args
+                    .get(i)
+                    .ok_or_else(|| anyhow::anyhow!("--timeout requires a value"))?;
+                timeout_secs = Some(
+                    v.parse::<u64>()
+                        .map_err(|_| anyhow::anyhow!("--timeout must be an integer number of seconds: {v:?}"))?,
+                );
+            }
+            other if other.starts_with("--timeout=") => {
+                let v = &other["--timeout=".len()..];
+                timeout_secs = Some(
+                    v.parse::<u64>()
+                        .map_err(|_| anyhow::anyhow!("--timeout must be an integer number of seconds: {v:?}"))?,
+                );
+            }
+            "--" => {
+                code_parts.extend(args[i + 1..].iter().cloned());
+                break;
+            }
+            other if other.starts_with('-') => {
+                anyhow::bail!("unknown option for `pacific exec`: {other}\n{EXEC_USAGE}");
+            }
+            pos => code_parts.push(pos.to_owned()),
+        }
+        i += 1;
+    }
+
+    if let Some(secs) = timeout_secs
+        && secs < 1
+    {
+        anyhow::bail!("--timeout must be >= 1 second");
+    }
+    if use_stdin && !code_parts.is_empty() {
+        anyhow::bail!("cannot combine --stdin with positional JavaScript code\n{EXEC_USAGE}");
+    }
+
+    let mut payload = serde_json::Map::new();
+    if sdk_types {
+        payload.insert("sdk_types".into(), Value::Bool(true));
+    } else {
+        let code = if !code_parts.is_empty() {
+            code_parts.join(" ")
+        } else if let Some(mock) = stdin_override {
+            mock.to_owned()
+        } else if use_stdin || !std::io::stdin().is_terminal() {
+            let mut buf = String::new();
+            std::io::stdin().read_to_string(&mut buf)?;
+            buf
+        } else {
+            anyhow::bail!("missing JavaScript code (pass <js_code>, --stdin, or --types)\n{EXEC_USAGE}");
+        };
+        if code.trim().is_empty() {
+            anyhow::bail!("JavaScript code is empty\n{EXEC_USAGE}");
+        }
+        payload.insert("code".into(), Value::String(code));
+    }
+    if let Some(id) = run_id {
+        payload.insert("run_id".into(), Value::String(id));
+    }
+    if let Some(id) = resume_from {
+        payload.insert("resume_from_run_id".into(), Value::String(id));
+    }
+    if let Some(secs) = timeout_secs {
+        payload.insert("timeout_secs".into(), Value::from(secs));
+    }
+    Ok((Value::Object(payload), as_json))
+}
+
+fn exec_code_mode(
+    endpoint: &ClientEndpoint,
+    args: &[String],
+    stdin_override: Option<&str>,
+    out: &mut dyn Write,
+    err_out: &mut dyn Write,
+) -> anyhow::Result<()> {
+    let (arguments, as_json) = parse_exec_args(args, stdin_override)?;
+    let req_id = Value::String(next_rpc_id());
+    let rpc_body = json!({
+        "jsonrpc": "2.0",
+        "id": &req_id,
+        "method": "tools/call",
+        "params": {
+            "name": crate::tools::PACIFIC_EXEC,
+            "arguments": arguments,
+        },
+    })
+    .to_string();
+    let (status, val) = endpoint.request_expecting_id(
+        "POST",
+        &endpoint.mcp_path,
+        Some(&rpc_body),
+        Some(&req_id),
+    )?;
+    check_http_status(status, &val)?;
+    let result = extract_rpc_result(&val)?;
+    if as_json {
+        writeln!(out, "{}", serde_json::to_string_pretty(result)?)?;
+        if result.get("isError").and_then(Value::as_bool).unwrap_or(false) {
+            anyhow::bail!("pacific_exec returned an error");
+        }
+        return Ok(());
+    }
+    if !result.get("isError").and_then(Value::as_bool).unwrap_or(false)
+        && let Some(sdk_types) = result
+            .get("structuredContent")
+            .and_then(|s| s.get("sdkTypes"))
+            .and_then(Value::as_str)
+    {
+        writeln!(out, "{sdk_types}")?;
+        return Ok(());
+    }
+    let content = result
+        .get("content")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let structured = result.get("structuredContent");
+    let is_error = result.get("isError").and_then(Value::as_bool).unwrap_or(false);
+    write_call_result(&content, structured, is_error, out, err_out)
 }
 
 #[derive(Clone)]
@@ -1090,28 +1307,33 @@ fn exec_tool(
             )?;
             check_http_status(status, &val)?;
             let result = extract_rpc_result(&val)?;
-            let needle = search
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_ascii_lowercase);
-            let mut filtered: Vec<Value> = Vec::new();
-            for tool in result
+            let all_tools = result
                 .get("tools")
                 .and_then(Value::as_array)
                 .map(Vec::as_slice)
-                .unwrap_or_default()
+                .unwrap_or_default();
+            let filtered: Vec<Value> = if let Some(q) = search
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
             {
-                let name = tool.get("name").and_then(Value::as_str).unwrap_or("");
-                let desc = tool.get("description").and_then(Value::as_str).unwrap_or("");
-                if let Some(ref q) = needle
-                    && !name.to_ascii_lowercase().contains(q)
-                    && !desc.to_ascii_lowercase().contains(q)
-                {
-                    continue;
-                }
-                filtered.push(tool.clone());
-            }
+                let searchable: Vec<crate::hygiene::SearchableTool> = all_tools
+                    .iter()
+                    .map(|tool| {
+                        crate::hygiene::SearchableTool::new(
+                            tool.get("name").and_then(Value::as_str).unwrap_or(""),
+                            tool.get("description").and_then(Value::as_str).unwrap_or(""),
+                            tool.get("inputSchema").cloned().unwrap_or_else(|| json!({})),
+                        )
+                    })
+                    .collect();
+                crate::hygiene::rank_tools(q, &searchable)
+                    .into_iter()
+                    .map(|hit| all_tools[hit.index].clone())
+                    .collect()
+            } else {
+                all_tools.to_vec()
+            };
             if as_json {
                 writeln!(out, "{}", serde_json::to_string_pretty(&json!({ "tools": filtered }))?)?;
                 return Ok(());
@@ -1123,11 +1345,13 @@ fn exec_tool(
             for tool in filtered {
                 let name = tool.get("name").and_then(Value::as_str).unwrap_or("");
                 let desc = tool.get("description").and_then(Value::as_str).unwrap_or("");
+                let schema = tool.get("inputSchema").cloned().unwrap_or_else(|| json!({}));
+                let signature = crate::hygiene::format_compact_signature(name, &schema);
                 let summary = summarize_description(desc, SUMMARY_MAX_CHARS);
                 if summary.is_empty() {
-                    writeln!(out, "{name}")?;
+                    writeln!(out, "{name}\t{signature}")?;
                 } else {
-                    writeln!(out, "{name}\t{summary}")?;
+                    writeln!(out, "{name}\t{signature}\t{summary}")?;
                 }
             }
             Ok(())
@@ -1314,14 +1538,19 @@ fn parse_call_arguments(
     use_stdin: bool,
     stdin_override: Option<&str>,
 ) -> anyhow::Result<Value> {
+    if use_stdin && inline.is_some() {
+        anyhow::bail!("cannot combine --stdin with inline JSON arguments");
+    }
     let raw = if let Some(inline) = inline {
         inline.to_owned()
-    } else if let Some(mock) = stdin_override {
-        mock.to_owned()
-    } else if use_stdin || !std::io::stdin().is_terminal() {
-        let mut buf = String::new();
-        std::io::stdin().read_to_string(&mut buf)?;
-        buf
+    } else if use_stdin {
+        if let Some(mock) = stdin_override {
+            mock.to_owned()
+        } else {
+            let mut buf = String::new();
+            std::io::stdin().read_to_string(&mut buf)?;
+            buf
+        }
     } else {
         return Ok(json!({}));
     };
@@ -1696,11 +1925,11 @@ mod tests {
                 .iter()
                 .map(|t| t["name"].as_str().unwrap())
                 .collect();
-            assert_eq!(names, vec!["pacific_discover", "pacific_call"]);
+            assert_eq!(names, vec!["pacific_discover", "pacific_call", "pacific_exec"]);
             let serialized_len = serde_json::to_string(tools_arr).unwrap().len();
             assert!(
-                serialized_len < 1_800,
-                "compact bridge should stay tiny (<1.8 KB), got {serialized_len} bytes"
+                serialized_len < 2_400,
+                "compact bridge should stay tiny (<2.4 KB), got {serialized_len} bytes"
             );
 
             let discover_pacific = post_mcp(json!({
@@ -1713,8 +1942,36 @@ mod tests {
                 "whoami"
             );
             assert_eq!(
+                discover_pacific["result"]["structuredContent"]["tools"][0]["signature"],
+                "whoami()"
+            );
+            assert_eq!(
                 discover_pacific["result"]["structuredContent"]["externalServers"],
                 json!(["slack"])
+            );
+
+            // Fuzzy trigram typo discovery via BM25 + trigram ranking.
+            let discover_typo = post_mcp(json!({
+                "jsonrpc": "2.0", "id": 22, "method": "tools/call",
+                "params": { "name": "pacific_discover", "arguments": { "search": "fnd_threds" } }
+            }));
+            assert_eq!(discover_typo["result"]["isError"], false);
+            assert_eq!(
+                discover_typo["result"]["structuredContent"]["tools"][0]["name"],
+                "find_threads"
+            );
+
+            // pacific_exec returns TS SDK types immediately when sdk_types: true.
+            let exec_types = post_mcp(json!({
+                "jsonrpc": "2.0", "id": 23, "method": "tools/call",
+                "params": { "name": "pacific_exec", "arguments": { "sdk_types": true } }
+            }));
+            assert_eq!(exec_types["result"]["isError"], false);
+            assert!(
+                exec_types["result"]["structuredContent"]["sdkTypes"]
+                    .as_str()
+                    .unwrap()
+                    .contains("declare const pacific:")
             );
 
             let discover_visual = post_mcp(json!({
@@ -1770,9 +2027,28 @@ mod tests {
             let mut err = Vec::new();
             exec_tool(&ep_for_mcp, &["list".into()], Some(""), &mut out, &mut err).unwrap();
             let text = String::from_utf8(out).unwrap();
-            assert!(text.contains("whoami"), "{text}");
-            assert!(text.contains("list_devices"), "{text}");
+            assert!(text.contains("whoami\twhoami()"), "{text}");
+            assert!(text.contains("list_devices\tlist_devices()"), "{text}");
             assert!(!text.contains("pacific_discover"), "{text}");
+
+            // BM25 + fuzzy typo search in `pacific tool list --search`.
+            let mut out = Vec::new();
+            exec_tool(
+                &ep_for_mcp,
+                &["list".into(), "--search".into(), "fnd_threds".into()],
+                Some(""),
+                &mut out,
+                &mut err,
+            )
+            .unwrap();
+            let fuzzy_text = String::from_utf8(out).unwrap();
+            assert!(fuzzy_text.starts_with("find_threads\t"), "{fuzzy_text}");
+
+            // `pacific exec --types` fast-path.
+            let mut out = Vec::new();
+            exec_code_mode(&ep_for_mcp, &["--types".into()], Some(""), &mut out, &mut err).unwrap();
+            let types_text = String::from_utf8(out).unwrap();
+            assert!(types_text.contains("declare const pacific:"), "{types_text}");
 
             let mut out = Vec::new();
             exec_tool(
@@ -1935,5 +2211,77 @@ mod tests {
             assert!(!err.contains("secret=abc"), "error leaked query: {err}");
             assert!(!err.contains("/p"), "error leaked path: {err}");
         }
+    }
+
+    #[test]
+    fn parse_exec_args_supports_flags_inline_and_stdin() {
+        let (val, as_json) = parse_exec_args(
+            &[
+                "--run-id".into(),
+                "r1".into(),
+                "--resume-from".into(),
+                "r0".into(),
+                "--timeout".into(),
+                "30".into(),
+                "--json".into(),
+                "return 1 + 1;".into(),
+            ],
+            None,
+        )
+        .unwrap();
+        assert!(as_json);
+        assert_eq!(val["run_id"], "r1");
+        assert_eq!(val["resume_from_run_id"], "r0");
+        assert_eq!(val["timeout_secs"], 30);
+        assert_eq!(val["code"], "return 1 + 1;");
+
+        let (stdin_val, _) =
+            parse_exec_args(&["--stdin".into()], Some("return await pacific.threads.find();"))
+                .unwrap();
+        assert_eq!(stdin_val["code"], "return await pacific.threads.find();");
+
+        let (types_val, _) = parse_exec_args(&["--types".into()], None).unwrap();
+        assert_eq!(types_val["sdk_types"], true);
+
+        assert!(parse_exec_args(&["--timeout".into(), "abc".into(), "1".into()], None).is_err());
+        assert!(parse_exec_args(&["--timeout".into(), "0".into(), "1".into()], None).is_err());
+        assert!(parse_exec_args(&["--timeout=0".into(), "1".into()], None).is_err());
+        assert!(
+            parse_exec_args(&["--stdin".into(), "return 1;".into()], Some("return 2;")).is_err()
+        );
+        assert!(parse_exec_args(&["--stdin".into()], Some("   ")).is_err());
+    }
+
+    #[test]
+    fn parse_call_arguments_requires_explicit_stdin_and_rejects_conflict() {
+        // Without --stdin, never read stdin (even when non-TTY / mock provided).
+        assert_eq!(
+            parse_call_arguments(None, false, Some(r#"{"should":"ignore"}"#)).unwrap(),
+            json!({})
+        );
+        // With --stdin, reads stdin JSON.
+        assert_eq!(
+            parse_call_arguments(None, true, Some(r#"{"ok":true}"#)).unwrap(),
+            json!({ "ok": true })
+        );
+        // Cannot combine --stdin with inline positional args.
+        assert!(parse_call_arguments(Some(r#"{"a":1}"#), true, Some(r#"{"b":2}"#)).is_err());
+    }
+
+    #[test]
+    fn write_sdk_types_works_offline_without_endpoint() {
+        let mut plain = Vec::new();
+        write_sdk_types(false, &mut plain).unwrap();
+        let text = String::from_utf8(plain).unwrap();
+        assert!(text.contains("declare const pacific:"));
+
+        let mut json_out = Vec::new();
+        write_sdk_types(true, &mut json_out).unwrap();
+        let parsed: Value = serde_json::from_slice(&json_out).unwrap();
+        assert!(
+            parsed["sdkTypes"]
+                .as_str()
+                .is_some_and(|s| s.contains("declare const pacific:"))
+        );
     }
 }

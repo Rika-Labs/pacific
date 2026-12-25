@@ -233,8 +233,33 @@ impl WorkspaceDoc {
         set_opt_str(&row, "spaceId", chat.space_id.as_deref())?;
         set_opt_str(&row, "parentChatId", chat.parent_chat_id.as_deref())?;
         set_opt_ms(&row, "lastSeenAt", chat.last_seen_at)?;
-        set_opt_str(&row, "parentChatId", chat.parent_chat_id.as_deref())?;
         set_opt_str(&row, "childKind", chat.child_kind.map(pacific_proto::ChildKind::as_str))?;
+        set_opt_str(&row, "rootChatId", chat.root_chat_id.as_deref())?;
+        if chat.depth > 0 {
+            row.insert("depth", i64::from(chat.depth))?;
+        } else {
+            row.delete("depth")?;
+        }
+        set_opt_str(&row, "treePath", chat.tree_path.as_deref())?;
+        set_opt_str(
+            &row,
+            "isolation",
+            chat.isolation.as_ref().map(pacific_proto::ThreadIsolation::as_str),
+        )?;
+        set_opt_str(&row, "stackedOn", chat.stacked_on.as_deref())?;
+        if chat.draft {
+            row.insert("draft", true)?;
+        } else {
+            row.delete("draft")?;
+        }
+        if chat.labels.is_empty() {
+            row.delete("labels")?;
+        } else {
+            row.insert(
+                "labels",
+                crate::schema::loro_value_from_json(&serde_json::json!(&chat.labels)),
+            )?;
+        }
         self.doc.commit();
         Ok(())
     }
@@ -653,6 +678,56 @@ pub(crate) struct RawChat {
     slept_at: Option<i64>,
     #[serde(default)]
     sleep_woke_at: Option<i64>,
+    #[serde(default)]
+    root_chat_id: Option<String>,
+    #[serde(default, deserialize_with = "lenient_depth")]
+    depth: i64,
+    #[serde(default)]
+    tree_path: Option<String>,
+    #[serde(default, deserialize_with = "pacific_proto::lenient_thread_isolation")]
+    isolation: Option<pacific_proto::ThreadIsolation>,
+    #[serde(default)]
+    stacked_on: Option<String>,
+    #[serde(default, deserialize_with = "lenient_draft")]
+    draft: bool,
+    #[serde(default, deserialize_with = "lenient_labels")]
+    labels: Vec<String>,
+}
+
+fn lenient_depth<'de, D>(deserializer: D) -> Result<i64, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value
+        .as_ref()
+        .and_then(|v| v.as_i64().or_else(|| v.as_u64().and_then(|u| i64::try_from(u).ok())))
+        .unwrap_or(0))
+}
+
+fn lenient_draft<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.as_ref().and_then(serde_json::Value::as_bool).unwrap_or(false))
+}
+
+fn lenient_labels<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(match value {
+        Some(serde_json::Value::Array(items)) => items
+            .into_iter()
+            .filter_map(|v| match v {
+                serde_json::Value::String(s) => Some(s),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    })
 }
 
 fn lenient_chat_config<'de, D>(deserializer: D) -> Result<Option<ChatConfig>, D::Error>
@@ -697,6 +772,13 @@ impl From<RawChat> for Chat {
                 at: dt(raw.slept_at.unwrap_or(until)),
                 woke_at: raw.sleep_woke_at.map(dt),
             }),
+            root_chat_id: raw.root_chat_id,
+            depth: raw.depth.clamp(0, i64::from(u8::MAX)) as u8,
+            tree_path: raw.tree_path,
+            isolation: raw.isolation,
+            stacked_on: raw.stacked_on,
+            draft: raw.draft,
+            labels: raw.labels,
         }
     }
 }
@@ -838,6 +920,13 @@ mod tests {
             last_seen_at: None,
             room_gen: None,
             sleep: None,
+            root_chat_id: None,
+            depth: 0,
+            tree_path: None,
+            isolation: None,
+            stacked_on: None,
+            draft: false,
+            labels: Vec::new(),
         }
     }
 
@@ -912,6 +1001,85 @@ mod tests {
         assert_eq!(row.config, Some(config.clone()));
         assert!(!ws.set_chat_config("nope", &config).unwrap());
         assert!(ws.chat("nope").unwrap().is_none());
+    }
+
+    #[test]
+    fn meta_harness_chat_fields_round_trip_and_default_on_legacy_rows() {
+        let ws = WorkspaceDoc::new();
+        let mut rich = chat("chat-meta", "dev-a");
+        rich.root_chat_id = Some("root-chat".into());
+        rich.depth = 3;
+        rich.tree_path = Some("1.2.1".into());
+        rich.isolation = Some(pacific_proto::ThreadIsolation::Worktree);
+        rich.stacked_on = Some("child-parent".into());
+        rich.draft = true;
+        rich.labels = vec!["wave-1".into(), "swarm".into()];
+        ws.upsert_chat(&rich).unwrap();
+
+        let restored = ws.chat("chat-meta").unwrap().expect("chat exists");
+        assert_eq!(restored, rich);
+
+        // Clearing fields removes them cleanly on upsert.
+        rich.root_chat_id = None;
+        rich.depth = 0;
+        rich.tree_path = None;
+        rich.isolation = None;
+        rich.stacked_on = None;
+        rich.draft = false;
+        rich.labels.clear();
+        ws.upsert_chat(&rich).unwrap();
+        let cleared = ws.chat("chat-meta").unwrap().expect("chat exists");
+        assert_eq!(cleared, rich);
+
+        // Legacy row lacking all meta-harness keys deserializes with defaults.
+        let legacy = ws.row("chats", "legacy-chat").unwrap();
+        legacy.insert("id", "legacy-chat").unwrap();
+        legacy.insert("deviceId", "dev-a").unwrap();
+        legacy.insert("createdAt", 2_000_i64).unwrap();
+        ws.doc.commit();
+        let parsed = ws.chat("legacy-chat").unwrap().expect("legacy chat exists");
+        assert_eq!(parsed.root_chat_id, None);
+        assert_eq!(parsed.depth, 0);
+        assert_eq!(parsed.tree_path, None);
+        assert_eq!(parsed.isolation, None);
+        assert_eq!(parsed.stacked_on, None);
+        assert!(!parsed.draft);
+        assert!(parsed.labels.is_empty());
+
+        // Unknown isolation value from a newer peer degrades to None without dropping the row.
+        legacy.insert("isolation", "future-vm").unwrap();
+        ws.doc.commit();
+        let future = ws.chat("legacy-chat").unwrap().expect("row preserved");
+        assert_eq!(future.isolation, None);
+
+        // Explicit null or mismatched types on depth/draft/labels fall back cleanly.
+        let malformed: RawChat = serde_json::from_value(serde_json::json!({
+            "id": "malformed",
+            "deviceId": "dev-a",
+            "createdAt": 3000,
+            "depth": null,
+            "draft": "yes",
+            "labels": ["ok", 42, null, "keep"]
+        }))
+        .unwrap();
+        let malformed_chat = Chat::from(malformed);
+        assert_eq!(malformed_chat.depth, 0);
+        assert!(!malformed_chat.draft);
+        assert_eq!(malformed_chat.labels, vec!["ok", "keep"]);
+
+        let null_labels: RawChat = serde_json::from_value(serde_json::json!({
+            "id": "null-labels",
+            "deviceId": "dev-a",
+            "createdAt": 3000,
+            "depth": "deep",
+            "draft": null,
+            "labels": null
+        }))
+        .unwrap();
+        let null_labels_chat = Chat::from(null_labels);
+        assert_eq!(null_labels_chat.depth, 0);
+        assert!(!null_labels_chat.draft);
+        assert!(null_labels_chat.labels.is_empty());
     }
 
     #[test]

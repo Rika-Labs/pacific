@@ -571,6 +571,13 @@ pub(crate) fn seed(
             parent_chat_id: demo.parent.map(str::to_owned),
             child_kind: demo.delegated.then_some(ChildKind::Subagent),
             sleep: None,
+            root_chat_id: None,
+            depth: 0,
+            tree_path: None,
+            isolation: None,
+            stacked_on: None,
+            draft: false,
+            labels: Vec::new(),
         };
         doc.upsert_chat(&chat)?;
         if let Some(status) = demo.status {

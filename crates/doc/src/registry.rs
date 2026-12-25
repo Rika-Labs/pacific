@@ -1457,11 +1457,93 @@ impl RegistryDoc {
                 "roomGen",
                 chat.room_gen.map(|g| json!(g)).unwrap_or(Value::Null),
             ),
-            ("parentChatId", opt_str(chat.parent_chat_id.as_deref())),
             ("childKind", opt_str(chat.child_kind.map(pacific_proto::ChildKind::as_str))),
+            ("rootChatId", opt_str(chat.root_chat_id.as_deref())),
+            ("depth", if chat.depth > 0 { json!(chat.depth) } else { Value::Null }),
+            ("treePath", opt_str(chat.tree_path.as_deref())),
+            (
+                "isolation",
+                opt_str(chat.isolation.as_ref().map(pacific_proto::ThreadIsolation::as_str)),
+            ),
+            ("stackedOn", opt_str(chat.stacked_on.as_deref())),
+            ("draft", if chat.draft { json!(true) } else { Value::Null }),
+            (
+                "labels",
+                if chat.labels.is_empty() {
+                    Value::Null
+                } else {
+                    json!(chat.labels)
+                },
+            ),
         ]);
         self.write(KIND_CHATS, &chat.id.clone(), OpKind::Upsert, set);
         Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_chat_meta(
+        &mut self,
+        chat_id: &str,
+        root_chat_id: Option<Option<&str>>,
+        depth: Option<u8>,
+        tree_path: Option<Option<&str>>,
+        isolation: Option<Option<pacific_proto::ThreadIsolation>>,
+        stacked_on: Option<Option<&str>>,
+        draft: Option<bool>,
+        labels: Option<&[String]>,
+    ) -> Result<bool, DocError> {
+        if !self.row_exists(KIND_CHATS, chat_id) {
+            return Ok(false);
+        }
+        let mut set = BTreeMap::new();
+        if let Some(root) = root_chat_id {
+            set.insert("rootChatId".into(), opt_str(root));
+        }
+        if let Some(d) = depth {
+            set.insert("depth".into(), if d > 0 { json!(d) } else { Value::Null });
+        }
+        if let Some(path) = tree_path {
+            set.insert("treePath".into(), opt_str(path));
+        }
+        if let Some(iso) = isolation {
+            set.insert(
+                "isolation".into(),
+                opt_str(iso.as_ref().map(pacific_proto::ThreadIsolation::as_str)),
+            );
+        }
+        if let Some(stacked) = stacked_on {
+            set.insert("stackedOn".into(), opt_str(stacked));
+        }
+        if let Some(d) = draft {
+            set.insert("draft".into(), if d { json!(true) } else { Value::Null });
+        }
+        if let Some(lbls) = labels {
+            set.insert(
+                "labels".into(),
+                if lbls.is_empty() {
+                    Value::Null
+                } else {
+                    json!(lbls)
+                },
+            );
+        }
+        if !set.is_empty() {
+            self.write(KIND_CHATS, chat_id, OpKind::Update, set);
+        }
+        Ok(true)
+    }
+
+    pub fn set_chat_draft(&mut self, chat_id: &str, draft: bool) -> Result<bool, DocError> {
+        if !self.row_exists(KIND_CHATS, chat_id) {
+            return Ok(false);
+        }
+        self.write(
+            KIND_CHATS,
+            chat_id,
+            OpKind::Update,
+            fields([("draft", if draft { json!(true) } else { Value::Null })]),
+        );
+        Ok(true)
     }
 
     pub fn claim_chat(
@@ -1957,8 +2039,24 @@ impl RegistryDoc {
                     ("spaceId", opt_str(chat.space_id.as_deref())),
                     ("parentChatId", opt_str(chat.parent_chat_id.as_deref())),
                     ("lastSeenAt", opt_ms(chat.last_seen_at)),
-                    ("parentChatId", opt_str(chat.parent_chat_id.as_deref())),
                     ("childKind", opt_str(chat.child_kind.map(pacific_proto::ChildKind::as_str))),
+                    ("rootChatId", opt_str(chat.root_chat_id.as_deref())),
+                    ("depth", if chat.depth > 0 { json!(chat.depth) } else { Value::Null }),
+                    ("treePath", opt_str(chat.tree_path.as_deref())),
+                    (
+                        "isolation",
+                        opt_str(chat.isolation.as_ref().map(pacific_proto::ThreadIsolation::as_str)),
+                    ),
+                    ("stackedOn", opt_str(chat.stacked_on.as_deref())),
+                    ("draft", if chat.draft { json!(true) } else { Value::Null }),
+                    (
+                        "labels",
+                        if chat.labels.is_empty() {
+                            Value::Null
+                        } else {
+                            json!(chat.labels)
+                        },
+                    ),
                 ]),
             );
         }

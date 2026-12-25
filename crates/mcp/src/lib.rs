@@ -1,5 +1,6 @@
 pub mod cli;
 pub mod http;
+pub mod hygiene;
 mod jsonrpc;
 pub mod pool;
 pub mod proxy;

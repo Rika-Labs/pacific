@@ -33,6 +33,13 @@ fn chat(id: &str, device_id: &str) -> Chat {
         last_seen_at: None,
         room_gen: None,
         sleep: None,
+        root_chat_id: None,
+        depth: 0,
+        tree_path: None,
+        isolation: None,
+        stacked_on: None,
+        draft: false,
+        labels: Vec::new(),
     }
 }
 
