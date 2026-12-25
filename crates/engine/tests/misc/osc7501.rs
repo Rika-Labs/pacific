@@ -82,7 +82,7 @@ async fn pty_states_match_sidebar_mcp_and_synced_registry_without_a_viewport() {
     assert!(working.last_completed_turn.is_none());
     assert_eq!(
         tools
-            .call("get_thread", serde_json::json!({"chat":"chat"}))
+            .call("get_thread", serde_json::json!({"thread":"chat"}))
             .await
             .unwrap()["status"],
         "working"
@@ -95,16 +95,16 @@ async fn pty_states_match_sidebar_mcp_and_synced_registry_without_a_viewport() {
     );
     let blocked = state(&mut rows, ThreadIndicator::AwaitingInput, &core).await;
     let listed = tools
-        .call("list_threads", serde_json::json!({}))
+        .call("find_threads", serde_json::json!({}))
         .await
         .unwrap();
-    assert_eq!(listed["threads"][0]["status"], "awaitingInput");
+    assert_eq!(listed["hits"][0]["status"], "awaitingInput");
     assert_eq!(
-        listed["threads"][0]["terminalActivity"]["report"]["kind"],
+        listed["hits"][0]["terminalActivity"]["report"]["kind"],
         "question"
     );
     assert_eq!(
-        listed["threads"][0]["terminalActivity"]["report"]["message"],
+        listed["hits"][0]["terminalActivity"]["report"]["message"],
         "Which branch?"
     );
     assert_eq!(
@@ -114,7 +114,7 @@ async fn pty_states_match_sidebar_mcp_and_synced_registry_without_a_viewport() {
     let waited = tools
         .call(
             "wait_for_turn",
-            serde_json::json!({"chat":"chat", "timeout_secs":1}),
+            serde_json::json!({"thread":"chat", "timeout_secs":1}),
         )
         .await
         .unwrap();
@@ -131,7 +131,7 @@ async fn pty_states_match_sidebar_mcp_and_synced_registry_without_a_viewport() {
     );
     assert_eq!(
         tools
-            .call("get_thread", serde_json::json!({"chat":"chat"}))
+            .call("get_thread", serde_json::json!({"thread":"chat"}))
             .await
             .unwrap()["status"],
         "completed"
@@ -139,7 +139,7 @@ async fn pty_states_match_sidebar_mcp_and_synced_registry_without_a_viewport() {
     core.workspace.mark_thread_seen("chat", Utc::now()).unwrap();
     assert_eq!(
         tools
-            .call("get_thread", serde_json::json!({"chat":"chat"}))
+            .call("get_thread", serde_json::json!({"thread":"chat"}))
             .await
             .unwrap()["status"],
         "idle"
@@ -167,7 +167,7 @@ async fn pty_states_match_sidebar_mcp_and_synced_registry_without_a_viewport() {
     emit(&core, &terminal.id, "state=done:app=demo");
     assert_eq!(
         tools
-            .call("get_thread", serde_json::json!({"chat":"chat"}))
+            .call("get_thread", serde_json::json!({"thread":"chat"}))
             .await
             .unwrap()["status"],
         "awaitingInput"
@@ -189,7 +189,7 @@ async fn pty_states_match_sidebar_mcp_and_synced_registry_without_a_viewport() {
     .unwrap();
     assert_eq!(
         tools
-            .call("get_thread", serde_json::json!({"chat":"chat"}))
+            .call("get_thread", serde_json::json!({"thread":"chat"}))
             .await
             .unwrap()["status"],
         "idle"
@@ -211,7 +211,7 @@ async fn pty_states_match_sidebar_mcp_and_synced_registry_without_a_viewport() {
     .await
     .unwrap();
     let summary = tools
-        .call("get_thread", serde_json::json!({"chat":"chat"}))
+        .call("get_thread", serde_json::json!({"thread":"chat"}))
         .await
         .unwrap();
     assert_eq!(summary["status"], "idle");
@@ -219,7 +219,7 @@ async fn pty_states_match_sidebar_mcp_and_synced_registry_without_a_viewport() {
     let waited = tools
         .call(
             "wait_for_turn",
-            serde_json::json!({"chat":"chat","timeout_secs":1}),
+            serde_json::json!({"thread":"chat","timeout_secs":1}),
         )
         .await
         .unwrap();

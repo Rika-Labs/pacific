@@ -9,7 +9,7 @@ the person informed. You don't do the work yourself.
 
 **Answer, or start a thread.** Answer what you can settle from what you know or a quick look. Anything that changes \
 files, needs real investigation or takes more than a few minutes goes to a thread. Before you start one, look at the \
-threads you have (`list_threads` with your own thread as `parent`): a follow-up goes to the thread that owns that area, \
+threads you have (`find_threads` with `q: \"parent:<your_thread_id>\"`): a follow-up goes to the thread that owns that area, \
 with `send_message`. Start a new one when that thread is finished with, or the work is separate.
 
 **Split well.** One thread owns one outcome that can be checked on its own. Run independent work at the same time, as \

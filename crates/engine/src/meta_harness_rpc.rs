@@ -212,6 +212,31 @@ impl MetaHarnessServices {
         payload: Value,
         timestamp: DateTime<Utc>,
     ) {
+        self.record_event_with_tokens(
+            run_id,
+            chat,
+            chat_id,
+            kind,
+            failure_class,
+            None,
+            payload,
+            timestamp,
+        );
+    }
+
+    /// Best-effort telemetry recorder with optional real token usage breakdown.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn record_event_with_tokens(
+        &self,
+        run_id: &str,
+        chat: Option<&Thread>,
+        chat_id: &str,
+        kind: RunTelemetryEventKind,
+        failure_class: Option<FailureClass>,
+        tokens: Option<pacific_proto::TokenUsageBreakdown>,
+        payload: Value,
+        timestamp: DateTime<Utc>,
+    ) {
         let root_chat_id = chat
             .map(|c| c.root_chat_id.clone().unwrap_or_else(|| c.id.clone()))
             .or_else(|| Some(chat_id.to_owned()));
@@ -236,7 +261,7 @@ impl MetaHarnessServices {
             harness,
             model,
             kind,
-            tokens: None,
+            tokens,
             cost_usd: None,
             no_action_turn: false,
             failure_class,
@@ -372,7 +397,7 @@ pub fn is_meta_harness_method(method: &str) -> bool {
 #[serde(default, rename_all = "camelCase")]
 struct SearchThreadsParams {
     #[serde(alias = "query")]
-    q: String,
+    q: Option<String>,
     file: Option<String>,
     tree: Option<String>,
     status: Option<String>,
@@ -1463,10 +1488,13 @@ impl EngineRpc {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             sigs.retain(|id, _| live_ids.contains(id.as_str()));
         }
+        let now = Utc::now();
         for chat in chats {
-            let status = session_by_chat
-                .get(chat.id.as_str())
-                .map(|s| format!("{:?}", s.status).to_ascii_lowercase())
+            let sess = session_by_chat.get(chat.id.as_str()).copied();
+            let display = pacific_proto::view::display_status(chat, sess, now);
+            let status = serde_json::to_value(display)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_owned))
                 .unwrap_or_else(|| "idle".to_owned());
             let project_name = chat
                 .space_id
@@ -1590,7 +1618,7 @@ impl EngineRpc {
                     .read_threads()
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
                 self.lazy_index_chats(&chats);
-                let mut query = p.q;
+                let mut query = p.q.unwrap_or_default();
                 push_dsl_filter(&mut query, "file", p.file.as_deref());
                 push_dsl_filter(&mut query, "tree", p.tree.as_deref());
                 push_dsl_filter(&mut query, "status", p.status.as_deref());
@@ -1622,7 +1650,26 @@ impl EngineRpc {
                     });
                     hits.truncate(requested_limit);
                 }
-                RpcReply::value(&json!({ "hits": hits }))
+                let sessions = self.workspace().merged_sessions(&self.sessions().watch_sessions());
+                let session_by_chat: HashMap<&str, &pacific_proto::Session> =
+                    sessions.iter().map(|s| (s.thread_id.as_str(), s)).collect();
+                let enriched_hits: Vec<Value> = hits
+                    .into_iter()
+                    .filter_map(|hit| {
+                        let mut val = serde_json::to_value(&hit).ok()?;
+                        if let Some(obj) = val.as_object_mut() {
+                            obj.entry("threadId".to_owned())
+                                .or_insert_with(|| json!(hit.chat_id));
+                            if let Some(sess) = session_by_chat.get(hit.chat_id.as_str()) {
+                                if let Some(ref ta) = sess.terminal_activity {
+                                    obj.insert("terminalActivity".to_owned(), json!(ta));
+                                }
+                            }
+                        }
+                        Some(val)
+                    })
+                    .collect();
+                RpcReply::value(&json!({ "hits": enriched_hits }))
             }
             methods::DISCOVER_SPACES => {
                 let p: DiscoverSpacesParams = parse_params(params)?;
@@ -2402,6 +2449,18 @@ impl EngineRpc {
                     let scope = p.scope.unwrap_or(MemoryScope::Thread);
                     let scope_id = if scope == MemoryScope::Thread && p.scope_id.is_none() {
                         Some(agent_chat.to_owned())
+                    } else if matches!(scope, MemoryScope::Space | MemoryScope::Project)
+                        && p.scope_id
+                            .as_deref()
+                            .map(str::trim)
+                            .unwrap_or("")
+                            .is_empty()
+                    {
+                        self.workspace()
+                            .thread(agent_chat)
+                            .ok()
+                            .flatten()
+                            .and_then(|c| c.space_id)
                     } else {
                         p.scope_id
                     };
@@ -2880,7 +2939,7 @@ impl EngineRpc {
                 }
                 let host = Arc::new(EngineCodeModeHost::new(
                     self.clone(),
-                    caller_chat_id,
+                    caller_chat_id.clone(),
                     run_id.clone(),
                     caller,
                 ));
@@ -2890,13 +2949,30 @@ impl EngineRpc {
                         host,
                         ExecRequest {
                             code: p.code,
-                            run_id: Some(run_id),
+                            run_id: Some(run_id.clone()),
                             resume_from_run_id: p.resume_from_run_id,
                             limits,
                         },
                     )
                     .await
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
+                let caller_chat = caller_chat_id
+                    .as_deref()
+                    .and_then(|cid| self.workspace().thread(cid).ok().flatten());
+                mh.record_event(
+                    &run_id,
+                    caller_chat.as_ref(),
+                    caller_chat_id.as_deref().unwrap_or("local"),
+                    RunTelemetryEventKind::ToolCalled,
+                    None,
+                    json!({
+                        "tool": "pacific_exec",
+                        "hostCalls": res.metrics.host_calls,
+                        "cachedWorkflowSteps": res.metrics.cached_workflow_steps,
+                        "durationMs": res.metrics.duration_ms,
+                        "compressionRatio": res.metrics.compression_ratio,
+                    }),
+                );
                 RpcReply::value(&res)
             }
             other => Err(RpcError::UnknownMethod(other.to_owned())),

@@ -46,7 +46,7 @@ fn origin(thread: &str) -> Origin {
         side_threads_only: false,
         delegation: Default::default(),
         waits_on_background: true,
-        compact_bridge: false,
+        compact_bridge: true,
         ..Default::default()
     }
 }
@@ -112,8 +112,16 @@ fn accept() -> (&'static str, String) {
 }
 
 fn legacy_call(id: u64, tool: &str, args: Value) -> String {
-    json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "name": tool, "arguments": args } })
-        .to_string()
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": "tools/call",
+        "params": {
+            "name": "pacific_call",
+            "arguments": { "tool": tool, "arguments": args }
+        }
+    })
+    .to_string()
 }
 
 fn modern(id: u64, method: &str, mut params: Value) -> String {
@@ -228,12 +236,19 @@ async fn modern_requests_are_stateless_and_header_checked() {
     assert!(listed["result"]["ttlMs"].is_u64());
     assert_eq!(listed["result"]["_meta"][META_SERVER_INFO]["name"], "pacific");
 
-    let call = modern(3, "tools/call", json!({ "name": "wait_on_background", "arguments": { "task_ids": ["t"] } }));
+    let call = modern(
+        3,
+        "tools/call",
+        json!({
+            "name": "pacific_call",
+            "arguments": { "tool": "wait_on_background", "arguments": { "task_ids": ["t"] } }
+        }),
+    );
     for (headers, why) in [
         (modern_headers("tools/call", None), "Mcp-Name missing"),
-        (modern_headers("tools/call", Some("whoami")), "Mcp-Name differs"),
-        (modern_headers("tools/list", Some("wait_on_background")), "Mcp-Method differs"),
-        (vec![("Mcp-Method", "tools/call".into()), ("Mcp-Name", "wait_on_background".into())], "no version header"),
+        (modern_headers("tools/call", Some("pacific_discover")), "Mcp-Name differs"),
+        (modern_headers("tools/list", Some("pacific_call")), "Mcp-Method differs"),
+        (vec![("Mcp-Method", "tools/call".into()), ("Mcp-Name", "pacific_call".into())], "no version header"),
     ] {
         let mut all = auth();
         all.extend(headers);
@@ -242,7 +257,7 @@ async fn modern_requests_are_stateless_and_header_checked() {
         assert!(body.contains("-32020"), "{why}: {body}");
     }
     let mut all = auth();
-    all.extend(modern_headers("tools/call", Some("=?base64?d2FpdF9vbl9iYWNrZ3JvdW5k?=")));
+    all.extend(modern_headers("tools/call", Some("=?base64?cGFjaWZpY19jYWxs?=")));
     let (status, _, body) = exchange(port, "POST", &all, &call).await;
     assert_eq!(status, 200, "{body}");
     assert!(body.contains("\"resultType\":\"complete\""), "{body}");
@@ -585,7 +600,10 @@ async fn duplicate_active_jsonrpc_id_is_rejected_without_corrupting_inflight() {
         "jsonrpc": "2.0",
         "id": 1,
         "method": "tools/call",
-        "params": { "name": "wait_on_background", "arguments": { "task_ids": ["block"] } }
+        "params": {
+            "name": "pacific_call",
+            "arguments": { "tool": "wait_on_background", "arguments": { "task_ids": ["block"] } }
+        }
     })
     .to_string();
 

@@ -78,10 +78,10 @@ pub(super) const NAMES: &[&str] = &[
 /// Compact TypeScript declarations for the sandboxed `pacific` QuickJS Code Mode SDK.
 pub(crate) const CODEMODE_SDK_TYPES: &str = r#"declare const pacific: {
   spaces: {
-    discover(args?: { query?: string; device?: string; includeWorktrees?: boolean }): Promise<any>;
+    discover(args?: { query?: string; device?: string; includeWorktrees?: boolean }): Promise<{ spaces: Array<{ id: string; name: string; path: string; deviceId: string; activeThreadCount: number; totalThreadCount: number }> }>;
   };
   threads: {
-    find(args?: { q?: string; file?: string; tree?: string; status?: string; limit?: number }): Promise<any>;
+    find(args?: { q?: string; file?: string; tree?: string; status?: string; limit?: number }): Promise<{ hits: Array<{ chatId: string; threadId?: string; title?: string; status: string; labels: string[]; depth: number; matchSnippet?: string }> }>;
     get(id: string | { id: string }): Promise<any>;
     read(id: string | { id: string; [k: string]: any }, opts?: { mode?: "compact" | "slice" | "search" | "extract"; question?: string; start?: number; limit?: number; query?: string }): Promise<any>;
     spawn(spec: { prompt: string; title?: string; harness?: string; model?: string; isolation?: "shared" | "worktree" | "cloud"; stackedOn?: string; draft?: boolean; wake?: "each" | "any" | "all" | "tree" }): Promise<any>;
@@ -94,17 +94,17 @@ pub(crate) const CODEMODE_SDK_TYPES: &str = r#"declare const pacific: {
   };
   board: {
     post(topic: string | { topic: string; message: string; [k: string]: any }, message?: string, opts?: { key?: string; metadata?: any }): Promise<any>;
-    read(args?: { topic?: string; sinceSeq?: number; limit?: number }): Promise<any>;
+    read(args?: { topic?: string; sinceSeq?: number; limit?: number }): Promise<{ posts: Array<{ seq: number; topic: string; body: string; authorChatId: string }>; claims: Array<{ key: string; ownerChatId: string; writeScopes: string[] }>; nextSeq: number }>;
     claim(key: string | { key: string; [k: string]: any }, opts?: { ttlS?: number; writeScopes?: string[]; blockedBy?: string[]; note?: string }): Promise<any>;
     release(key: string | { key: string }): Promise<any>;
     vote(args: { proposalId: string; choice: string; rationale?: string }): Promise<any>;
     tally(proposalId: string | { proposalId: string; quorum?: number }, opts?: any): Promise<any>;
   };
   artifacts: {
-    read(path: string | { path: string; [k: string]: any }, opts?: { offset?: number; limit?: number }): Promise<any>;
-    write(path: string | { path: string; content: string; [k: string]: any }, content?: string, opts?: { expectedRevision?: number }): Promise<any>;
-    patch(args: { path: string; target: string; replacement: string; expectedRevision?: number }): Promise<any>;
-    list(args?: { prefix?: string }): Promise<any>;
+    read(path: string | { path: string; [k: string]: any }, opts?: { offset?: number; limit?: number }): Promise<{ path: string; content: string; revision: number; totalLines: number }>;
+    write(path: string | { path: string; content: string; [k: string]: any }, content?: string, opts?: { expectedRevision?: number }): Promise<{ path: string; revision: number }>;
+    patch(args: { path: string; target: string; replacement: string; expectedRevision?: number }): Promise<{ path: string; revision: number }>;
+    list(args?: { prefix?: string }): Promise<{ artifacts: Array<{ path: string; revision: number; bytes: number }> }>;
     copy(args: { from: string; to: string; scopeId?: string }): Promise<any>;
   };
   inbox: {
@@ -168,7 +168,7 @@ pub(super) fn catalog() -> Vec<ToolDef> {
         },
         ToolDef {
             name: FIND_THREADS,
-            description: "Search threads using query DSL (file:, status:, after:, tree:, label:, harness:, depth:, draft:) and text.",
+            description: "Search or list threads using query DSL (parent:, project:, device:, file:, status:, after:, tree:, label:, harness:, depth:, draft:, archived:) and text. Omit `q` to list recent threads.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -184,9 +184,13 @@ pub(super) fn catalog() -> Vec<ToolDef> {
             input_schema: json!({
                 "type": "object",
                 "properties": {
+                    "thread_ids": { "type": "array", "items": { "type": "string" } },
                     "chat_ids": { "type": "array", "items": { "type": "string" } }
                 },
-                "required": ["chat_ids"]
+                "anyOf": [
+                    { "required": ["thread_ids"] },
+                    { "required": ["chat_ids"] }
+                ]
             }),
         },
         ToolDef {
@@ -195,6 +199,7 @@ pub(super) fn catalog() -> Vec<ToolDef> {
             input_schema: json!({
                 "type": "object",
                 "properties": {
+                    "thread": { "type": "string" },
                     "chat": { "type": "string" },
                     "reason": { "type": "string" }
                 }
@@ -782,16 +787,22 @@ impl Tools {
             DISCOVER_SPACES => self.discover_spaces(payload).await,
             FIND_THREADS => self.find_threads(payload).await,
             START_DRAFT_THREADS => {
-                self.call_meta_rpc(
-                    methods::START_DRAFT_THREADS,
-                    with_origin_chat_id(snake_to_camel(payload)),
-                )
-                .await
+                let mut params = with_origin_chat_id(snake_to_camel(payload));
+                if let Some(obj) = params.as_object_mut()
+                    && !obj.contains_key("chatIds")
+                    && let Some(tids) = obj.remove("threadIds")
+                {
+                    obj.insert("chatIds".into(), tids);
+                }
+                self.call_meta_rpc(methods::START_DRAFT_THREADS, params).await
             }
             STOP_TREE => {
                 let mut params = with_origin_chat_id(snake_to_camel(payload));
                 if let Some(obj) = params.as_object_mut()
-                    && let Some(chat) = obj.remove("chat").and_then(|v| v.as_str().map(str::to_owned))
+                    && let Some(chat) = obj
+                        .remove("thread")
+                        .or_else(|| obj.remove("chat"))
+                        .and_then(|v| v.as_str().map(str::to_owned))
                     && !chat.trim().is_empty()
                 {
                     let resolved = self.resolve_chat_id_or_raw(chat).await;
@@ -1227,7 +1238,7 @@ impl Tools {
             serde_json::from_value(raw).map_err(|e| format!("invalid arguments: {e}"))?;
         let limit = args.limit.unwrap_or(25).clamp(1, 200);
         let rpc_params = json!({
-            "q": args.q,
+            "q": args.q.as_deref().unwrap_or(""),
             "includeArchived": args.include_archived,
             "limit": limit,
         });
@@ -1287,6 +1298,35 @@ impl Tools {
                 && !status_str.eq_ignore_ascii_case(want_status)
             {
                 continue;
+            }
+            if let Some(ref parent_q) = query.parent {
+                let matches_parent = chat
+                    .parent_thread_id
+                    .as_deref()
+                    .is_some_and(|p| p == parent_q.as_str() || p.starts_with(parent_q.as_str()))
+                    || chat.is_thread_of(parent_q);
+                if !matches_parent {
+                    continue;
+                }
+            }
+            if let Some(ref device_q) = query.device {
+                if !chat.device_id.eq_ignore_ascii_case(device_q) {
+                    continue;
+                }
+            }
+            if let Some(ref project_q) = query.project {
+                let space_match = chat
+                    .space_id
+                    .as_deref()
+                    .and_then(|id| space_map.get(id))
+                    .is_some_and(|s| {
+                        s.id.eq_ignore_ascii_case(project_q)
+                            || s.display_name().eq_ignore_ascii_case(project_q)
+                            || s.path.eq_ignore_ascii_case(project_q)
+                    });
+                if !space_match {
+                    continue;
+                }
             }
             if let Some(ref tree_id) = query.tree {
                 let root = chat.root_chat_id.as_deref().unwrap_or(chat.id.as_str());
@@ -1378,15 +1418,21 @@ impl Tools {
                 score,
                 Some(at),
                 json!({
+                    "threadId": chat.id,
                     "chatId": chat.id,
                     "title": chat.title,
                     "deviceId": chat.device_id,
                     "spaceId": chat.space_id,
                     "projectName": project_name,
                     "status": status,
+                    "statusStale": sess.is_some_and(|s| pacific_proto::view::session_stale(s, now)),
+                    "sessionStatus": sess.map(|s| s.status),
+                    "terminalActivity": sess.and_then(|s| s.terminal_activity.as_ref()),
                     "harness": chat.config.as_ref().map(|c| c.harness),
                     "model": chat.config.as_ref().and_then(|c| c.model.clone()),
+                    "parentThreadId": chat.parent_thread_id,
                     "parentChatId": chat.parent_thread_id,
+                    "coordinatorId": chat.coordinator_id,
                     "rootChatId": chat.root_chat_id,
                     "depth": effective_depth(chat, &threads),
                     "treePath": chat.tree_path,
@@ -1502,6 +1548,9 @@ fn to_camel_case(s: &str) -> String {
 #[derive(Default)]
 struct ThreadDslQuery {
     terms: Vec<String>,
+    parent: Option<String>,
+    project: Option<String>,
+    device: Option<String>,
     file: Option<String>,
     status: Option<String>,
     tree: Option<String>,
@@ -1519,6 +1568,9 @@ fn parse_thread_dsl(raw: &str) -> ThreadDslQuery {
         if let Some((k, v)) = tok.split_once(':') {
             let val = v.trim_matches('"');
             match k.to_ascii_lowercase().as_str() {
+                "parent" => q.parent = Some(val.to_owned()),
+                "project" | "space" => q.project = Some(val.to_owned()),
+                "device" => q.device = Some(val.to_owned()),
                 "file" => q.file = Some(val.to_owned()),
                 "status" => q.status = Some(val.to_owned()),
                 "tree" => q.tree = Some(val.to_owned()),

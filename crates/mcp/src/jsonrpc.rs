@@ -11,26 +11,6 @@ use crate::tools::Tools;
 const PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const LATEST_PROTOCOL: &str = "2025-06-18";
 
-const INSTRUCTIONS: &str = "\
-Pacific runs coding agents in threads, each on a device and optionally in a project there. \
-These tools find devices, projects, harnesses, models and threads; create threads to delegate \
-work to, on any connected provider (not only your own); and message, wait on, read and \
-answer them, on any of the person's devices. `run_command` runs shell commands on any online \
-device as your own shell tool does here. Threads are named by id, unique id prefix, or exact \
-title; `whoami` gives yours. \
-For parallel work, start every thread before waiting on any: `create_threads` or `send_messages` \
-(or `wait: false`, then `wait_for_turn`).\n\
-\n\
-Where `show_visual` is offered and a chart, table, diagram, dashboard, or 3D view would say \
-more than prose, show one with it before your final reply, and don't restate it there. Show \
-an image file with `show_image`.";
-
-const WAITS_ON_BACKGROUND: &str = "\n\n\
-Before ending a turn while background work you'll come back to is still running (tests, a \
-build), call `wait_on_background` with its task id; never for a dev server or a watcher.";
-
-const PARALLEL: &str = "For parallel work, start every thread before waiting on any: `create_threads` or `send_messages` \
-(or `wait: false`, then `wait_for_turn`).";
 const TREE_DELEGATION: &str = "Subagents nest up to the tree's depth limit (default 3) and report vertically by default: \
 put a whole task in `create_thread` / `create_threads`, carry on, and end your turn to be woken with results (don't poll). \
 When delegated work, your final reply goes back to your parent automatically; don't message siblings directly—use \
@@ -146,62 +126,18 @@ pub(crate) fn instructions_for_mode(
     side_threads_only: bool,
     delegation: crate::Delegation,
     external_servers: &[String],
-    compact_bridge: bool,
+    _compact_bridge: bool,
     allow_external_pool_calls: bool,
 ) -> std::borrow::Cow<'static, str> {
-    if compact_bridge {
-        cli_instructions(
-            waits,
-            side_threads_only,
-            delegation,
-            external_servers,
-            true,
-            allow_external_pool_calls,
-        )
-        .into()
-    } else if allow_external_pool_calls {
-        instructions(waits, side_threads_only, delegation, external_servers)
-    } else {
-        instructions(waits, side_threads_only, delegation, &[])
-    }
-}
-
-pub(crate) fn instructions(
-    waits: bool,
-    side_threads_only: bool,
-    delegation: crate::Delegation,
-    external_servers: &[String],
-) -> std::borrow::Cow<'static, str> {
-    let parallel = match delegation {
-        crate::Delegation::Off => PARALLEL,
-        crate::Delegation::Parent | crate::Delegation::Child | crate::Delegation::SpaceThread => {
-            TREE_DELEGATION
-        }
-        crate::Delegation::Coordinator => COORDINATES,
-    };
-    if !waits
-        && !side_threads_only
-        && delegation == crate::Delegation::Off
-        && external_servers.is_empty()
-    {
-        return INSTRUCTIONS.into();
-    }
-    let waits = if waits { WAITS_ON_BACKGROUND } else { "" };
-    let side_threads = if side_threads_only { SIDE_THREADS_ONLY } else { "" };
-    let external = if external_servers.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "\n\nConnected external MCP servers: {}.\n\
-             Use the `pacific` CLI in your shell for external MCP tools (fast, stateless): \
-             `pacific mcp tools [server] [--search <q>]`, `pacific mcp schema <server> <tool>`, \
-             `pacific mcp call <server> <tool> '<json>'`. \
-             Without shell access, use `mcp_tools` and `mcp_call`.",
-            external_servers.join(", ")
-        )
-    };
-    let base = INSTRUCTIONS.replace(PARALLEL, parallel);
-    format!("{base}{waits}{side_threads}{external}").into()
+    cli_instructions(
+        waits,
+        side_threads_only,
+        delegation,
+        external_servers,
+        true,
+        allow_external_pool_calls,
+    )
+    .into()
 }
 
 const PROGRESS_EVERY: Duration = Duration::from_secs(30);
@@ -437,6 +373,22 @@ pub(crate) async fn handle_request_with_context(
             let Some(name) = params.get("name").and_then(Value::as_str) else {
                 return error_response(id, INVALID_PARAMS, "tools/call needs a tool name");
             };
+            if !full_tool_list
+                && !matches!(
+                    name,
+                    crate::tools::PACIFIC_DISCOVER
+                        | crate::tools::PACIFIC_CALL
+                        | crate::tools::PACIFIC_EXEC
+                )
+            {
+                return error_response(
+                    id,
+                    INVALID_PARAMS,
+                    &format!(
+                        "legacy direct MCP tool `{name}` has been removed; use `pacific_discover`, `pacific_call`, or `pacific_exec`"
+                    ),
+                );
+            }
             if !tools.has(name) && !crate::tools::is_plugin_tool_name(name) {
                 return error_response(id, INVALID_PARAMS, &format!("unknown tool: {name}"));
             }
@@ -444,8 +396,7 @@ pub(crate) async fn handle_request_with_context(
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            match tools
-                .call_mcp_with_source(name, arguments, full_tool_list, peer_pid)
+            match Box::pin(tools.call_mcp_with_source(name, arguments, full_tool_list, peer_pid))
                 .await
             {
                 Ok(crate::tools::ToolOutcome::Value(value)) => ok_response(
@@ -692,39 +643,77 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn initialize_advertises_list_changed_and_the_listing_names_plugin_tools() {
+    async fn initialize_advertises_list_changed_and_enforces_compact_bridge_while_cli_lists_plugins() {
         let tools = watching_tools();
         let init = handle_request(&tools, json!(1), "initialize", json!({})).await;
         assert_eq!(init["result"]["capabilities"]["tools"]["listChanged"], true);
-        let listed = handle_request(&tools, json!(2), "tools/list", json!({})).await;
-        let names: Vec<&str> = listed["result"]["tools"]
+        let init_instructions = init["result"]["instructions"].as_str().unwrap();
+        assert!(init_instructions.contains("pacific_discover"));
+        assert!(init_instructions.contains("pacific_call"));
+        assert!(init_instructions.contains("pacific_exec"));
+
+        // MCP transport exposes ONLY the 3 compact bridge tools (zero legacy tools).
+        let mcp_listed = handle_request(&tools, json!(2), "tools/list", json!({})).await;
+        let mcp_names: Vec<&str> = mcp_listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(mcp_names, vec!["pacific_discover", "pacific_call", "pacific_exec"]);
+
+        // Direct legacy MCP calls are rejected.
+        let direct_legacy = handle_request(
+            &tools,
+            json!(3),
+            "tools/call",
+            json!({ "name": "whoami", "arguments": {} }),
+        )
+        .await;
+        assert_eq!(direct_legacy["error"]["code"], INVALID_PARAMS);
+        assert!(
+            direct_legacy["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("removed")
+        );
+
+        // CLI full tool list exposes current tools + plugin tools (and never list_threads/list_projects).
+        let cli_listed = handle_request_with_options(&tools, json!(4), "tools/list", json!({}), true).await;
+        let names: Vec<&str> = cli_listed["result"]["tools"]
             .as_array()
             .unwrap()
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
         assert!(names.contains(&"whoami"));
+        assert!(names.contains(&"find_threads"));
+        assert!(names.contains(&"discover_spaces"));
+        assert!(names.contains(&"pacific_exec"));
         assert!(names.contains(&"p__one"));
-        for tool in listed["result"]["tools"].as_array().unwrap() {
+        assert!(!names.contains(&"list_threads"));
+        assert!(!names.contains(&"list_projects"));
+        for tool in cli_listed["result"]["tools"].as_array().unwrap() {
             assert_eq!(tool["inputSchema"]["type"], "object", "{tool}");
         }
     }
 
     #[test]
     fn side_threads_only_instructions_add_the_delegation_rule() {
-        assert_eq!(instructions(false, false, crate::Delegation::Off, &[]), INSTRUCTIONS);
-        let side_threads = instructions(false, true, crate::Delegation::Off, &[]);
-        assert!(side_threads.starts_with(INSTRUCTIONS));
+        let base = instructions_for_mode(false, false, crate::Delegation::Off, &[], true, true);
+        assert!(base.contains("pacific_discover") && base.contains("pacific_call") && base.contains("pacific_exec"));
+        let side_threads = instructions_for_mode(false, true, crate::Delegation::Off, &[], true, true);
+        assert!(side_threads.starts_with(base.as_ref()));
         assert!(side_threads.ends_with("with `create_threads` (or `create_thread`)."));
     }
 
     #[test]
     fn background_delegation_replaces_waiting_with_ending_the_turn() {
-        let parent = instructions(false, false, crate::Delegation::Parent, &[]);
-        assert!(!parent.contains(PARALLEL) && parent.contains(TREE_DELEGATION));
+        let parent = instructions_for_mode(false, false, crate::Delegation::Parent, &[], true, true);
+        assert!(parent.contains(TREE_DELEGATION_BRIDGE));
         assert!(parent.contains("show_image"), "the rest stands");
-        let child = instructions(true, false, crate::Delegation::Child, &[]);
-        assert!(child.contains(TREE_DELEGATION) && child.ends_with(WAITS_ON_BACKGROUND));
+        let child = instructions_for_mode(true, false, crate::Delegation::Child, &[], true, true);
+        assert!(child.contains(TREE_DELEGATION_BRIDGE) && child.contains("wait_on_background"));
     }
 
     #[test]
@@ -750,8 +739,8 @@ mod tests {
                 assert!(parent.contains("verify_thread"));
             }
         }
-        let ins_parent = instructions(false, false, crate::Delegation::Parent, &ext);
-        let ins_child = instructions(false, false, crate::Delegation::Child, &ext);
+        let ins_parent = instructions_for_mode(false, false, crate::Delegation::Parent, &ext, true, true);
+        let ins_child = instructions_for_mode(false, false, crate::Delegation::Child, &ext, true, true);
         assert_eq!(ins_parent.as_bytes(), ins_child.as_bytes());
         assert!(!ins_parent.contains("one level deep"));
     }
@@ -820,16 +809,18 @@ mod tests {
 
     #[test]
     fn only_an_agent_offered_wait_on_background_is_told_when_to_use_it() {
-        assert!(!INSTRUCTIONS.contains("wait_on_background"));
-        let waits = instructions(true, false, crate::Delegation::Off, &[]);
-        assert!(waits.starts_with(INSTRUCTIONS));
-        assert!(waits.contains("call `wait_on_background`"));
-        let both = instructions(true, true, crate::Delegation::Off, &[]);
-        assert!(both.contains("call `wait_on_background`"));
+        let base = instructions_for_mode(false, false, crate::Delegation::Off, &[], true, true);
+        assert!(!base.contains("wait_on_background"));
+        let waits = instructions_for_mode(true, false, crate::Delegation::Off, &[], true, true);
+        assert!(waits.starts_with(base.as_ref()));
+        assert!(waits.contains("wait_on_background"));
+        let both = instructions_for_mode(true, true, crate::Delegation::Off, &[], true, true);
+        assert!(both.contains("wait_on_background"));
         assert!(both.ends_with("with `create_threads` (or `create_thread`)."));
-        let with_ext = instructions(false, false, crate::Delegation::Off, &["linear".into(), "slack".into()]);
+        let with_ext = instructions_for_mode(false, false, crate::Delegation::Off, &["linear".into(), "slack".into()], true, true);
         assert!(with_ext.contains("Connected external MCP servers: linear, slack."));
-        assert!(with_ext.contains("pacific mcp tools"));
-        assert!(with_ext.contains("mcp_tools"));
+        assert!(with_ext.contains("pacific_discover"));
+        assert!(with_ext.contains("pacific_call"));
+        assert!(with_ext.contains("pacific_exec"));
     }
 }

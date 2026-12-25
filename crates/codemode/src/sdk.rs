@@ -436,10 +436,10 @@ pub fn bootstrap_js() -> &'static str {
 pub fn sdk_type_definitions() -> &'static str {
     r#"declare const pacific: {
   spaces: {
-    discover(args?: { query?: string; device?: string; includeWorktrees?: boolean }): Promise<any>;
+    discover(args?: { query?: string; device?: string; includeWorktrees?: boolean }): Promise<{ spaces: Array<{ id: string; name: string; path: string; deviceId: string; activeThreadCount: number; totalThreadCount: number }> }>;
   };
   threads: {
-    find(args?: { q?: string; file?: string; tree?: string; status?: string; limit?: number }): Promise<any>;
+    find(args?: { q?: string; file?: string; tree?: string; status?: string; limit?: number }): Promise<{ hits: Array<{ chatId: string; threadId?: string; title?: string; status: string; labels: string[]; depth: number; matchSnippet?: string }> }>;
     get(id: string | { id: string }): Promise<any>;
     read(id: string | { id: string; [k: string]: any }, opts?: { mode?: "compact" | "slice" | "search" | "extract"; question?: string; start?: number; limit?: number; query?: string }): Promise<any>;
     spawn(spec: { prompt: string; title?: string; harness?: string; model?: string; isolation?: "shared" | "worktree" | "cloud"; stackedOn?: string; draft?: boolean; wake?: "each" | "any" | "all" | "tree" }): Promise<any>;
@@ -452,17 +452,17 @@ pub fn sdk_type_definitions() -> &'static str {
   };
   board: {
     post(topic: string | { topic: string; message: string; [k: string]: any }, message?: string, opts?: { key?: string; metadata?: any }): Promise<any>;
-    read(args?: { topic?: string; sinceSeq?: number; limit?: number }): Promise<any>;
+    read(args?: { topic?: string; sinceSeq?: number; limit?: number }): Promise<{ posts: Array<{ seq: number; topic: string; body: string; authorChatId: string }>; claims: Array<{ key: string; ownerChatId: string; writeScopes: string[] }>; nextSeq: number }>;
     claim(key: string | { key: string; [k: string]: any }, opts?: { ttlS?: number; writeScopes?: string[]; blockedBy?: string[]; note?: string }): Promise<any>;
     release(key: string | { key: string }): Promise<any>;
     vote(args: { proposalId: string; choice: string; rationale?: string }): Promise<any>;
     tally(proposalId: string | { proposalId: string; quorum?: number }, opts?: any): Promise<any>;
   };
   artifacts: {
-    read(path: string | { path: string; [k: string]: any }, opts?: { offset?: number; limit?: number }): Promise<any>;
-    write(path: string | { path: string; content: string; [k: string]: any }, content?: string, opts?: { expectedRevision?: number }): Promise<any>;
-    patch(args: { path: string; target: string; replacement: string; expectedRevision?: number }): Promise<any>;
-    list(args?: { prefix?: string }): Promise<any>;
+    read(path: string | { path: string; [k: string]: any }, opts?: { offset?: number; limit?: number }): Promise<{ path: string; content: string; revision: number; totalLines: number }>;
+    write(path: string | { path: string; content: string; [k: string]: any }, content?: string, opts?: { expectedRevision?: number }): Promise<{ path: string; revision: number }>;
+    patch(args: { path: string; target: string; replacement: string; expectedRevision?: number }): Promise<{ path: string; revision: number }>;
+    list(args?: { prefix?: string }): Promise<{ artifacts: Array<{ path: string; revision: number; bytes: number }> }>;
     copy(args: { from: string; to: string; scopeId?: string }): Promise<any>;
   };
   inbox: {

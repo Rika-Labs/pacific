@@ -1435,7 +1435,7 @@ fn parse_pacific_cli_call(
 
 pub fn current_tool_name(tool: &str) -> &str {
     match tool {
-        "list_chats" => "list_threads",
+        "list_chats" | "list_threads" => "find_threads",
         "get_chat" => "get_thread",
         "create_chat" => "create_thread",
         "create_chats" => "create_threads",

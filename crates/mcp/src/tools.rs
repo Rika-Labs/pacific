@@ -6,7 +6,6 @@ use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use pacific_doc::{SessionCommandPayload, TranscriptWindow};
-use pacific_proto::delegation::current_tool_name;
 use pacific_proto::{
     AccessMode, Thread, ThreadConfig, HarnessId, ReasoningLevel, RunRequest, SandboxLevel, Session, SessionStatus,
     Space, UserInputAnswer,
@@ -115,26 +114,6 @@ pub struct Tools {
     blobs_dir: Option<std::path::PathBuf>,
 }
 
-fn in_the_old_words(value: Value) -> Value {
-    match value {
-        Value::Object(fields) => fields
-            .into_iter()
-            .map(|(key, value)| {
-                let key = match key.as_str() {
-                    "thread" => "chat".to_owned(),
-                    "threads" => "chats".to_owned(),
-                    "threadId" => "chatId".to_owned(),
-                    "parentThreadId" => "parentChatId".to_owned(),
-                    _ => key,
-                };
-                (key, in_the_old_words(value))
-            })
-            .collect(),
-        Value::Array(items) => items.into_iter().map(in_the_old_words).collect(),
-        value => value,
-    }
-}
-
 fn thread_key_schema(extra: Value) -> Value {
     let mut properties = json!({
         "thread": {
@@ -174,11 +153,6 @@ fn catalog() -> Vec<ToolDef> {
             input_schema: json!({ "type": "object", "properties": { "device": device_schema() } }),
         },
         ToolDef {
-            name: "list_projects",
-            description: "Projects: folders on specific devices. Filter by device (id or name); omit for all projects. Use ids when names or paths repeat.",
-            input_schema: json!({ "type": "object", "properties": { "device": device_schema() } }),
-        },
-        ToolDef {
             name: "list_harnesses",
             description: "Agent harnesses (claude-code, codex, cursor, …) on the chosen device (local when omitted). `connected` = installed, enabled and not known to be signed out: those are the providers you can delegate to, whichever provider you are. `signedIn` is null when the login state is unknown.",
             input_schema: json!({ "type": "object", "properties": { "device": device_schema() } }),
@@ -193,20 +167,6 @@ fn catalog() -> Vec<ToolDef> {
                     "device": device_schema()
                 },
                 "required": ["harness"]
-            }),
-        },
-        ToolDef {
-            name: "list_threads",
-            description: "Threads with project, device, harness/model, sidebar status, and last activity. Status is working, waiting (its turn ended into waiting on work that wakes it: waitingOn says what), awaitingInput (needs input), completed (unseen result), errored, or idle. statusStale marks expired live reports; terminalActivity explains OSC 7501 reports. sessionStatus is native execution state. Newest activity first.",
-            input_schema: json!({
-                "type": "object",
-                "properties": {
-                    "project": { "type": "string", "description": "Only threads in this project (id, path, or name)." },
-                    "device": { "type": "string", "description": "Only threads hosted on this device (id or name)." },
-                    "include_archived": { "type": "boolean", "default": false },
-                    "parent": { "type": "string", "description": "Only threads created by this thread (id, prefix, or title) — e.g. your own id to list the threads you spawned." },
-                    "limit": { "type": "integer", "minimum": 1, "maximum": 500, "default": 50 }
-                }
             }),
         },
         ToolDef {
@@ -813,16 +773,6 @@ struct ListModelsArgs {
     device: Option<String>,
 }
 
-#[derive(Deserialize, Default)]
-struct ListThreadsArgs {
-    project: Option<String>,
-    device: Option<String>,
-    #[serde(default)]
-    include_archived: bool,
-    parent: Option<String>,
-    limit: Option<usize>,
-}
-
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 enum ThreadKind {
@@ -1271,7 +1221,7 @@ impl Tools {
         {
             return Err("grant revoked".into());
         }
-        if self.is_compact_bridge() && !full_override {
+        if !full_override {
             return Ok(compact_bridge_catalog()
                 .into_iter()
                 .map(ListedTool::from)
@@ -1281,7 +1231,6 @@ impl Tools {
     }
 
     pub fn has(&self, name: &str) -> bool {
-        let name = current_tool_name(name);
         matches!(name, PACIFIC_DISCOVER | PACIFIC_CALL | PACIFIC_EXEC)
             || self.list().iter().any(|t| t.name == name)
     }
@@ -1291,6 +1240,21 @@ impl Tools {
     }
 
     pub(crate) async fn call_mcp_with_source(
+        &self,
+        name: &str,
+        args: Value,
+        from_cli: bool,
+        peer_pid: Option<u32>,
+    ) -> Result<ToolOutcome, String> {
+        if !from_cli && !matches!(name, PACIFIC_DISCOVER | PACIFIC_CALL | PACIFIC_EXEC) {
+            return Err(format!(
+                "legacy direct MCP tool `{name}` has been removed; use `pacific_discover`, `pacific_call`, or `pacific_exec`"
+            ));
+        }
+        Box::pin(self.dispatch_pacific_tool_outcome(name, args, from_cli, peer_pid)).await
+    }
+
+    async fn dispatch_pacific_tool_outcome(
         &self,
         name: &str,
         args: Value,
@@ -1313,7 +1277,7 @@ impl Tools {
                 }
                 let call_key = format!("mcp:{}:{}", parsed.server, parsed.tool);
                 let raw_args = parsed.arguments.clone();
-                self.mcp_call_raw(parsed)
+                Box::pin(self.mcp_call_raw(parsed))
                     .await
                     .map(|res| ToolOutcome::Raw(self.post_process_raw_output(&call_key, &raw_args, res)))
             }
@@ -1327,13 +1291,12 @@ impl Tools {
                 if !self.notify_authenticated_dispatch("pacific", name, badge, from_cli, peer_pid) {
                     return Err("grant revoked".into());
                 }
-                self.call(name, args).await.map(ToolOutcome::Value)
+                Box::pin(self.call(name, args)).await.map(ToolOutcome::Value)
             }
         }
     }
 
     fn validate_tool_args(&self, name: &str, args: &Value) -> Result<(), String> {
-        let name = current_tool_name(name);
         if matches!(
             name,
             PACIFIC_DISCOVER
@@ -1579,79 +1542,73 @@ impl Tools {
     }
 
     pub async fn call(&self, name: &str, args: Value) -> Result<Value, String> {
-        let current = current_tool_name(name);
-        if current != name {
-            return Box::pin(self.call(current, args)).await.map(in_the_old_words);
-        }
         let raw_args = args.clone();
         self.validate_tool_args(name, &raw_args)?;
         let result = match name {
             PACIFIC_DISCOVER => return Box::pin(self.pacific_discover(args)).await,
             PACIFIC_CALL => return Box::pin(self.pacific_call(args)).await,
             PACIFIC_EXEC => {
-                let value = self.pacific_exec(args).await?;
+                let value = Box::pin(self.pacific_exec(args)).await?;
                 return Ok(self.post_process_output(name, &raw_args, value));
             }
-            "whoami" => self.whoami().await,
-            "list_devices" => self.list_devices().await,
-            DEVICE_STATS => self.device_stats(parse(args)?).await,
-            "list_projects" => self.list_projects(parse(args)?).await,
-            "list_harnesses" => self.list_harnesses(parse(args)?).await,
-            "list_models" => self.list_models(parse(args)?).await,
-            "list_threads" => Box::pin(self.list_threads(parse(args)?)).await,
+            "whoami" => Box::pin(self.whoami()).await,
+            "list_devices" => Box::pin(self.list_devices()).await,
+            DEVICE_STATS => Box::pin(self.device_stats(parse(args)?)).await,
+            "list_harnesses" => Box::pin(self.list_harnesses(parse(args)?)).await,
+            "list_models" => Box::pin(self.list_models(parse(args)?)).await,
             "get_thread" => Box::pin(self.get_thread(parse(args)?)).await,
             "create_thread" => Box::pin(self.create_thread(parse(args)?, 0)).await,
             "create_threads" => Box::pin(self.batch(parse(args)?, true)).await,
             "send_messages" => Box::pin(self.batch(parse(args)?, false)).await,
-            "read_thread" => self.read_thread(parse(args)?).await,
+            "read_thread" => Box::pin(self.read_thread(parse(args)?)).await,
             "send_message" => Box::pin(self.send_message(parse(args)?, 0)).await,
             "wait_for_turn" => Box::pin(self.wait_for_turn(parse(args)?)).await,
-            "interrupt_thread" => self.interrupt_thread(parse(args)?).await,
-            "respond_to_input" => self.respond_to_input(parse(args)?).await,
-            "archive_thread" => self.archive_thread(parse(args)?).await,
-            delegation::TASK_STATUS if self.has(name) => self.task_status(parse(args)?).await,
-            delegation::CANCEL_TASK if self.has(name) => self.cancel_task(parse(args)?).await,
-            artifacts::SAVE_ARTIFACT if self.has(name) => self.save_artifact(parse(args)?).await,
-            speaking::REPLY if self.has(name) => self.reply(parse(args)?).await,
-            speaking::REACT if self.has(name) => self.react(parse(args)?).await,
-            speaking::STAY_SILENT if self.has(name) => self.stay_silent(parse(args)?).await,
+            "interrupt_thread" => Box::pin(self.interrupt_thread(parse(args)?)).await,
+            "respond_to_input" => Box::pin(self.respond_to_input(parse(args)?)).await,
+            "archive_thread" => Box::pin(self.archive_thread(parse(args)?)).await,
+            delegation::TASK_STATUS if self.has(name) => Box::pin(self.task_status(parse(args)?)).await,
+            delegation::CANCEL_TASK if self.has(name) => Box::pin(self.cancel_task(parse(args)?)).await,
+            artifacts::SAVE_ARTIFACT if self.has(name) => Box::pin(self.save_artifact(parse(args)?)).await,
+            speaking::REPLY if self.has(name) => Box::pin(self.reply(parse(args)?)).await,
+            speaking::REACT if self.has(name) => Box::pin(self.react(parse(args)?)).await,
+            speaking::STAY_SILENT if self.has(name) => Box::pin(self.stay_silent(parse(args)?)).await,
             artifacts::READ_ARTIFACT if self.has(name) => Box::pin(self.read_artifact(parse(args)?)).await,
-            SHOW_VISUAL => self.show_visual(parse(args)?).await,
-            SHOW_IMAGE => self.show_image(parse(args)?).await,
-            WAIT_ON_BACKGROUND => self.wait_on_background(parse(args)?).await,
-            plugins::CREATE_PLUGIN => return self.create_plugin(args).await,
-            plugins::LIST_PLUGINS => return self.list_plugins().await,
-            plugins::DESCRIBE_ELEMENTS => return self.describe_elements().await,
-            plugins::PLUGIN_STATUS => return self.plugin_status(args).await,
-            plugins::INSTALL_PLUGIN => return self.install_plugin(args).await,
-            plugins::UPDATE_PLUGIN => return self.update_plugin(args).await,
-            plugins::EXPORT_PLUGIN => return self.export_plugin(args).await,
+            SHOW_VISUAL => Box::pin(self.show_visual(parse(args)?)).await,
+            SHOW_IMAGE => Box::pin(self.show_image(parse(args)?)).await,
+            WAIT_ON_BACKGROUND => Box::pin(self.wait_on_background(parse(args)?)).await,
+            plugins::CREATE_PLUGIN => return Box::pin(self.create_plugin(args)).await,
+            plugins::LIST_PLUGINS => return Box::pin(self.list_plugins()).await,
+            plugins::DESCRIBE_ELEMENTS => return Box::pin(self.describe_elements()).await,
+            plugins::PLUGIN_STATUS => return Box::pin(self.plugin_status(args)).await,
+            plugins::INSTALL_PLUGIN => return Box::pin(self.install_plugin(args)).await,
+            plugins::UPDATE_PLUGIN => return Box::pin(self.update_plugin(args)).await,
+            plugins::EXPORT_PLUGIN => return Box::pin(self.export_plugin(args)).await,
             plugins::LIST_TEMPLATES
             | plugins::CREATE_TEMPLATE
             | plugins::USE_TEMPLATE
             | plugins::TEMPLATE_STATUS
             | plugins::DELETE_TEMPLATE
             | plugins::DESCRIBE_APP => {
-                return self.templates(name, args).await;
+                return Box::pin(self.templates(name, args)).await;
             }
             plugins::EXPORT_TEMPLATE | plugins::IMPORT_TEMPLATE => {
-                return self.template_packages(name, args).await;
+                return Box::pin(self.template_packages(name, args)).await;
             }
             command if commands::NAMES.contains(&command) => {
-                return self.commands(command, args).await;
+                return Box::pin(self.commands(command, args)).await;
             }
             theme if themes::NAMES.contains(&theme) => {
-                return self.themes(theme, args).await;
+                return Box::pin(self.themes(theme, args)).await;
             }
             tool if mcp_servers::NAMES.contains(&tool) => {
-                return self.mcp_servers(tool, args).await;
+                return Box::pin(self.mcp_servers(tool, args)).await;
             }
             tool if meta_harness::NAMES.contains(&tool) => {
-                let value = self.meta_harness(tool, args).await?;
+                let value = Box::pin(self.meta_harness(tool, args)).await?;
                 return Ok(self.post_process_output(name, &raw_args, value));
             }
             plugin if is_plugin_tool_name(plugin) => {
-                return self.call_plugin_tool(plugin, args).await;
+                return Box::pin(self.call_plugin_tool(plugin, args)).await;
             }
             other => return Err(format!("unknown tool: {other}")),
         };
@@ -1692,7 +1649,6 @@ impl Tools {
         }
         let all = self.list_all().await;
         if let Some(target) = args.tool.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-            let target = current_tool_name(target);
             let found = all
                 .iter()
                 .find(|t| t.name == target)
@@ -1814,7 +1770,7 @@ impl Tools {
         if !self.has(&tool) && !is_plugin_tool_name(&tool) {
             return Err(format!("unknown Pacific tool: {tool}"));
         }
-        Box::pin(self.call_mcp_with_source(&tool, arguments, from_cli, peer_pid)).await
+        Box::pin(self.dispatch_pacific_tool_outcome(&tool, arguments, from_cli, peer_pid)).await
     }
 
     async fn pacific_call(&self, raw: Value) -> Result<Value, String> {
@@ -1946,25 +1902,6 @@ impl Tools {
         }))
     }
 
-    async fn list_projects(&self, args: DeviceArgs) -> anyhow::Result<Value> {
-        let (mut spaces, devices) = tokio::try_join!(self.pacific.spaces(), self.pacific.devices())?;
-        if let Some(device) = args.device.as_deref() {
-            let device = self.pacific.resolve_device_id(Some(device)).await?;
-            spaces.retain(|s| s.device_id == device);
-        }
-        let device_name = |id: &str| devices.iter().find(|d| d.id == id).map(|d| d.name.clone());
-        Ok(json!({
-            "projects": spaces.iter().map(|s| json!({
-                "id": s.id,
-                "name": s.display_name(),
-                "path": s.path,
-                "deviceId": s.device_id,
-                "deviceName": device_name(&s.device_id),
-                "git": s.git_detected,
-            })).collect::<Vec<_>>()
-        }))
-    }
-
     async fn list_harnesses(&self, args: DeviceArgs) -> anyhow::Result<Value> {
         let device = match args.device.as_deref() {
             Some(key) => Some(self.pacific.resolve_device_id(Some(key)).await?),
@@ -2003,48 +1940,6 @@ impl Tools {
                 "description": m.description,
                 "reasoningLevels": m.reasoning_levels,
             })).collect::<Vec<_>>()
-        }))
-    }
-
-    async fn list_threads(&self, args: ListThreadsArgs) -> anyhow::Result<Value> {
-        let (mut threads, spaces, sessions) = tokio::try_join!(
-            self.pacific.threads(),
-            self.pacific.spaces(),
-            self.pacific.sessions()
-        )?;
-        if let Some(project) = args.project.as_deref() {
-            let (space, _) = self
-                .pacific
-                .resolve_target(Some(project), args.device.as_deref())
-                .await?;
-            let space = space.expect("project provided");
-            threads.retain(|c| c.space_id.as_deref() == Some(space.id.as_str()));
-        }
-        if args.device.is_some() {
-            let device = self.pacific.resolve_device_id(args.device.as_deref()).await?;
-            threads.retain(|c| c.device_id == device);
-        }
-        if !args.include_archived {
-            threads.retain(|c| !c.archived);
-        }
-        if let Some(parent) = args.parent.as_deref() {
-            let parent = self.pacific.resolve_thread(parent).await?;
-            threads.retain(|c| {
-                c.parent_thread_id.as_deref() == Some(parent.id.as_str()) || c.is_thread_of(&parent.id)
-            });
-        }
-        threads.sort_by(|a, b| {
-            let a_at = a.last_message_at.unwrap_or(a.created_at);
-            let b_at = b.last_message_at.unwrap_or(b.created_at);
-            b_at.cmp(&a_at)
-        });
-        let total = threads.len();
-        let limit = args.limit.unwrap_or(50).clamp(1, 500);
-        Ok(json!({
-            "total": total,
-            "threads": threads.iter().take(limit)
-                .map(|c| summarize_thread(c, &spaces, &sessions))
-                .collect::<Vec<_>>()
         }))
     }
 
@@ -3609,14 +3504,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn list_and_read_threads() {
+    async fn find_and_read_threads() {
         let world = Arc::new(World::default());
         let tools = tools(world, Origin::default());
-        let listed = tools.call("list_threads", json!({})).await.unwrap();
+        let listed = tools.call("find_threads", json!({})).await.unwrap();
         assert_eq!(listed["total"], 2);
-        assert_eq!(listed["threads"][0]["title"], "Beta");
-        assert_eq!(listed["threads"][1]["project"]["name"], "comet");
-        assert_eq!(listed["threads"][1]["status"], "idle");
+        assert_eq!(listed["hits"][0]["title"], "Beta");
+        assert_eq!(listed["hits"][1]["projectName"], "comet");
+        assert_eq!(listed["hits"][1]["status"], "idle");
 
         let read = tools
             .call("read_thread", json!({ "thread": "alpha" }))
@@ -3635,16 +3530,26 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_tool_called_by_its_name_from_before_threads_answers_as_it_did() {
+    async fn legacy_tool_names_are_removed_and_rejected() {
         let tools = tools(Arc::new(World::default()), Origin::default());
-        let listed = tools.call("list_chats", json!({})).await.unwrap();
-        let now = tools.call("list_threads", json!({})).await.unwrap();
-        assert_eq!(listed["chats"].as_array().unwrap().len(), now["threads"].as_array().unwrap().len());
-        assert_eq!(listed["chats"][0]["id"], now["threads"][0]["id"]);
-        assert!(listed.get("threads").is_none() && now.get("chats").is_none());
-        let one = tools.call("get_chat", json!({ "chat": "Beta" })).await.unwrap();
-        assert_eq!(one["id"], tools.call("get_thread", json!({ "thread": "Beta" })).await.unwrap()["id"]);
-        assert!(tools.list().iter().all(|t| !t.name.contains("chat")));
+        for legacy in [
+            "list_threads",
+            "list_projects",
+            "list_chats",
+            "get_chat",
+            "create_chat",
+            "read_chat",
+            "archive_chat",
+        ] {
+            assert!(!tools.has(legacy), "legacy tool {legacy} must not exist");
+            assert!(
+                tools.call(legacy, json!({})).await.is_err(),
+                "legacy tool {legacy} must be rejected"
+            );
+        }
+        assert!(tools.list().iter().all(|t| {
+            !t.name.contains("chat") && t.name != "list_threads" && t.name != "list_projects"
+        }));
     }
 
     #[tokio::test]
@@ -4064,9 +3969,12 @@ mod tests {
         assert_eq!(sent["taskId"], "task-thread-one");
         assert!(space.call("archive_thread", json!({ "thread": "Stranger" })).await.is_err());
         space.call("archive_thread", json!({ "thread": "Parser" })).await.unwrap();
-        let listed = space.call("list_threads", json!({ "parent": "space-thread" })).await.unwrap();
+        let listed = space
+            .call("find_threads", json!({ "q": "parent:space-thread" }))
+            .await
+            .unwrap();
         assert_eq!(listed["total"], 1);
-        assert_eq!(listed["threads"][0]["coordinatorId"], "space-thread");
+        assert_eq!(listed["hits"][0]["coordinatorId"], "space-thread");
         let own = space.call("whoami", json!({})).await.unwrap();
         assert_eq!((&own["thread"]["role"], &own["thread"]["goal"]), (&json!("coordinator"), &json!("Ship it")));
 
@@ -4330,7 +4238,10 @@ mod tests {
                     &tools,
                     json!(42),
                     "tools/call",
-                    json!({"name": name, "arguments": {"requests": requests}}),
+                    json!({
+                        "name": "pacific_call",
+                        "arguments": { "tool": name, "arguments": { "requests": requests } }
+                    }),
                 ),
             )
             .await
@@ -4399,10 +4310,20 @@ mod tests {
             &codex,
             json!(1),
             "tools/call",
-            json!({ "name": "wait_on_background", "arguments": { "task_ids": ["b1"] } }),
+            json!({
+                "name": "pacific_call",
+                "arguments": { "tool": "wait_on_background", "arguments": { "task_ids": ["b1"] } }
+            }),
         )
         .await;
-        assert!(call["error"]["message"].as_str().unwrap().contains("unknown tool"), "{call}");
+        assert_eq!(call["result"]["isError"], true, "{call}");
+        assert!(
+            call["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("unknown Pacific tool"),
+            "{call}"
+        );
     }
 
     fn origin(thread: &str) -> Origin {
@@ -4868,19 +4789,19 @@ mod tests {
         let world = Arc::new(World::default());
         let tools = tools(world.clone(), Origin::default());
         assert_eq!(
-            tools.call("list_projects", json!({})).await.unwrap()["projects"]
+            tools.call("discover_spaces", json!({})).await.unwrap()["spaces"]
                 .as_array()
                 .unwrap()
                 .len(),
             3
         );
-        let projects = tools
-            .call("list_projects", json!({"device":"Worker"}))
+        let spaces = tools
+            .call("discover_spaces", json!({"device":"Worker"}))
             .await
             .unwrap();
-        assert_eq!(projects["projects"].as_array().unwrap().len(), 2);
+        assert_eq!(spaces["spaces"].as_array().unwrap().len(), 2);
         assert!(
-            projects["projects"]
+            spaces["spaces"]
                 .as_array()
                 .unwrap()
                 .iter()
@@ -5434,7 +5355,22 @@ mod tests {
         assert_eq!(init["result"]["serverInfo"]["name"], "pacific");
         let list =
             crate::jsonrpc::handle_request(&tools, json!(2), "tools/list", Value::Null).await;
-        assert!(list["result"]["tools"].as_array().unwrap().len() >= 10);
+        let bridge_names: Vec<&str> = list["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        assert_eq!(bridge_names, vec!["pacific_discover", "pacific_call", "pacific_exec"]);
+        let cli_list = crate::jsonrpc::handle_request_with_options(
+            &tools,
+            json!(20),
+            "tools/list",
+            Value::Null,
+            true,
+        )
+        .await;
+        assert!(cli_list["result"]["tools"].as_array().unwrap().len() >= 10);
         let bad = crate::jsonrpc::handle_request(
             &tools,
             json!(3),
@@ -5443,11 +5379,19 @@ mod tests {
         )
         .await;
         assert_eq!(bad["error"]["code"], -32602);
+        let direct_legacy = crate::jsonrpc::handle_request(
+            &tools,
+            json!(31),
+            "tools/call",
+            json!({ "name": "whoami" }),
+        )
+        .await;
+        assert_eq!(direct_legacy["error"]["code"], -32602);
         let whoami = crate::jsonrpc::handle_request(
             &tools,
             json!(4),
             "tools/call",
-            json!({ "name": "whoami" }),
+            json!({ "name": "pacific_call", "arguments": { "tool": "whoami" } }),
         )
         .await;
         assert_eq!(whoami["result"]["isError"], false);
@@ -5591,8 +5535,14 @@ mod tests {
 
         let world = Arc::new(World::default());
         let plain = tools(world.clone(), Origin::default());
-        let plain_list =
-            crate::jsonrpc::handle_request(&plain, json!(1), "tools/list", Value::Null).await;
+        let plain_list = crate::jsonrpc::handle_request_with_options(
+            &plain,
+            json!(1),
+            "tools/list",
+            Value::Null,
+            true,
+        )
+        .await;
         let plain_names: Vec<&str> = plain_list["result"]["tools"]
             .as_array()
             .unwrap()
@@ -5607,13 +5557,29 @@ mod tests {
             Arc::new(Pacific::with_client(client, Origin::default())),
             Some(Arc::new(FakePool)),
         );
-        let pooled_list =
+        let bridge_list =
             crate::jsonrpc::handle_request(&pooled, json!(2), "tools/list", Value::Null).await;
-        let pooled_bytes = serde_json::to_vec(&pooled_list["result"]["tools"]).unwrap().len();
+        let bridge_bytes = serde_json::to_vec(&bridge_list["result"]["tools"]).unwrap().len();
         assert!(
-            pooled_bytes < 48_000,
-            "tools/list with pooled meta-tools must stay well under Antigravity's eager cap, got {pooled_bytes} bytes"
+            bridge_bytes < 4_000,
+            "MCP tools/list must stay compact via 3-tool bridge, got {bridge_bytes} bytes"
         );
+        let bridge_names: Vec<&str> = bridge_list["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        assert_eq!(bridge_names, vec!["pacific_discover", "pacific_call", "pacific_exec"]);
+
+        let pooled_list = crate::jsonrpc::handle_request_with_options(
+            &pooled,
+            json!(21),
+            "tools/list",
+            Value::Null,
+            true,
+        )
+        .await;
         let pooled_names: Vec<&str> = pooled_list["result"]["tools"]
             .as_array()
             .unwrap()
@@ -5630,8 +5596,10 @@ mod tests {
             "connected external server must be named in instructions: {instructions}"
         );
         assert!(
-            instructions.contains("pacific mcp"),
-            "CLI instructions must be included: {instructions}"
+            instructions.contains("pacific_discover")
+                && instructions.contains("pacific_call")
+                && instructions.contains("pacific_exec"),
+            "compact bridge instructions must be included: {instructions}"
         );
 
         let listed = pooled
@@ -5853,7 +5821,7 @@ mod tests {
             Origin::default(),
         )))
         .with_blobs_dir(spill_dir.path().to_path_buf());
-        let spilled = spilling.call("list_threads", json!({ "limit": 50 })).await.unwrap();
+        let spilled = spilling.call("find_threads", json!({ "limit": 50 })).await.unwrap();
         assert_eq!(spilled["truncated"], true, "{spilled}");
         let spill_path = spilled["spillPath"].as_str().unwrap();
         assert!(std::path::Path::new(spill_path).exists());
@@ -6067,8 +6035,8 @@ mod tests {
         for i in 1..=3 {
             let outcome = pooled_for_direct
                 .call_mcp_with_source(
-                    "mcp_call",
-                    json!({ "server": "slack", "tool": "dump", "arguments": { "q": "same" } }),
+                    PACIFIC_CALL,
+                    json!({ "kind": "mcp", "server": "slack", "tool": "dump", "arguments": { "q": "same" } }),
                     false,
                     None,
                 )

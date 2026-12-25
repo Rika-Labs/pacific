@@ -1104,7 +1104,10 @@ mod tests {
             &tools,
             json!(7),
             "tools/call",
-            json!({ "name": "word_count__count_words", "arguments": {} }),
+            json!({
+                "name": "pacific_call",
+                "arguments": { "tool": "word_count__count_words", "arguments": {} }
+            }),
         )
         .await;
         assert_eq!(reply["result"]["isError"], true);

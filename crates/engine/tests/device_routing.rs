@@ -2392,13 +2392,13 @@ async fn mcp_standalone_session_executes_on_the_selected_device() {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
     loop {
         let devices = tools.call("list_devices", json!({})).await.unwrap();
-        let projects = tools
-            .call("list_projects", json!({"device":"device-b"}))
+        let spaces = tools
+            .call("discover_spaces", json!({"device":"device-b"}))
             .await;
         if devices["devices"].as_array().unwrap().len() == 2
-            && projects
+            && spaces
                 .as_ref()
-                .is_ok_and(|p| p["projects"].as_array().unwrap().len() == 1)
+                .is_ok_and(|p| p["spaces"].as_array().unwrap().len() == 1)
             && tools
                 .call("list_harnesses", json!({"device":"device-b"}))
                 .await
@@ -2412,11 +2412,11 @@ async fn mcp_standalone_session_executes_on_the_selected_device() {
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    let projects = tools
-        .call("list_projects", json!({"device":"device-b"}))
+    let spaces = tools
+        .call("discover_spaces", json!({"device":"device-b"}))
         .await
         .unwrap();
-    let project = projects["projects"][0]["id"].as_str().unwrap();
+    let project = spaces["spaces"][0]["id"].as_str().unwrap();
     tools
         .call(
             "list_models",

@@ -41,7 +41,7 @@ impl Default for Origin {
             side_threads_only: false,
             waits_on_background: false,
             delegation: Delegation::Off,
-            compact_bridge: false,
+            compact_bridge: true,
             access: pacific_proto::AccessMode::FullAccess,
             cwd: None,
             allow_external_pool_calls: true,
@@ -115,7 +115,7 @@ impl Origin {
             delegation: Delegation::from_env_value(
                 read(pacific_proto::McpServer::ASYNC_DELEGATION_ENV).as_deref(),
             ),
-            compact_bridge: false,
+            compact_bridge: true,
             access: pacific_proto::AccessMode::FullAccess,
             cwd: std::env::current_dir()
                 .ok()
@@ -830,7 +830,7 @@ pub fn resolve_thread_in(threads: &[Thread], key: &str) -> anyhow::Result<Thread
                 .join(", ")
         );
     }
-    bail!("no thread matches {key:?} (id, id prefix, or exact title); try list_threads")
+    bail!("no thread matches {key:?} (id, id prefix, or exact title); try find_threads")
 }
 
 pub fn resolve_space_in(spaces: &[Space], key: &str) -> anyhow::Result<Space> {
@@ -877,7 +877,7 @@ pub fn resolve_space_in(spaces: &[Space], key: &str) -> anyhow::Result<Space> {
                 .join(", ")
         );
     }
-    bail!("no project matches {key:?} (id, path, or name); try list_projects")
+    bail!("no project matches {key:?} (id, path, or name); try discover_spaces")
 }
 
 pub fn short(id: &str) -> &str {

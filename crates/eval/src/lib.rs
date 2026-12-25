@@ -11,11 +11,16 @@
 //! - Suite F: `ExternalBench` & Harness-Tax Gate (50 tasks)
 
 pub mod harness;
+pub mod live;
 pub mod report;
 pub mod stats;
 pub mod suites;
 pub mod types;
 
+pub use live::{
+    LiveCheck, LiveEvalConfig, LiveEvalReport, LiveTaskResult, LiveTransportMode,
+    render_live_markdown, run_live_campaign,
+};
 pub use report::{render_markdown_scorecard, run_campaign};
 pub use types::{
     ArmOutcome, CampaignReport, EvalConfig, GateCheck, PairedStats, PairedTaskResult, Split,

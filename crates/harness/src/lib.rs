@@ -567,14 +567,17 @@ pub fn apply_run_env(cmd: &mut process::Command, env: &std::collections::BTreeMa
 }
 
 static PREFERRED_NODE_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-static PACIFIC_CLI_BIN_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+static PACIFIC_CLI_BIN_DIR: std::sync::RwLock<Option<std::path::PathBuf>> =
+    std::sync::RwLock::new(None);
 
 pub fn set_pacific_cli_bin_dir(dir: std::path::PathBuf) {
-    let _ = PACIFIC_CLI_BIN_DIR.set(dir);
+    if let Ok(mut slot) = PACIFIC_CLI_BIN_DIR.write() {
+        *slot = Some(dir);
+    }
 }
 
-pub fn pacific_cli_bin_dir() -> Option<&'static std::path::Path> {
-    PACIFIC_CLI_BIN_DIR.get().map(std::path::PathBuf::as_path)
+pub fn pacific_cli_bin_dir() -> Option<std::path::PathBuf> {
+    PACIFIC_CLI_BIN_DIR.read().ok().and_then(|g| g.clone())
 }
 
 pub fn prefer_node_dir(dir: std::path::PathBuf) {
@@ -599,9 +602,13 @@ pub fn newest_node_dir() -> Option<(std::path::PathBuf, (u64, u64, u64))> {
 }
 
 pub fn composed_child_path(extra_path: Option<&std::ffi::OsStr>) -> Option<std::ffi::OsString> {
-    let mut executable_dir: Vec<std::path::PathBuf> = extra_path
-        .map(|p| std::env::split_paths(p).collect())
-        .unwrap_or_default();
+    let mut executable_dir: Vec<std::path::PathBuf> = Vec::new();
+    if let Some(pacific_bin) = pacific_cli_bin_dir() {
+        executable_dir.push(pacific_bin);
+    }
+    if let Some(p) = extra_path {
+        executable_dir.extend(std::env::split_paths(p));
+    }
     if let Some(node) = preferred_node_dir() {
         executable_dir.push(node.to_path_buf());
     }
@@ -628,7 +635,7 @@ fn compose_path<'a>(
     let mut executable_dir: Vec<std::path::PathBuf> =
         executable_dir.into_iter().map(Into::into).collect();
     if let Some(pacific_bin) = pacific_cli_bin_dir() {
-        executable_dir.push(pacific_bin.to_path_buf());
+        executable_dir.insert(0, pacific_bin);
     }
     if let Some(node) = preferred_node_dir() {
         executable_dir.push(node.to_path_buf());

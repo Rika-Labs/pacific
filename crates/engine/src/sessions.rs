@@ -244,7 +244,6 @@ pub(super) enum PacificToolsMode {
     None,
     CliOnly,
     CompactBridge,
-    LegacyMcp,
 }
 
 pub(super) struct PacificToolsSetup {
@@ -307,12 +306,6 @@ pub(super) fn extra_mcp_digest(servers: &[pacific_proto::McpServer]) -> [u8; 32]
         }
     }
     h.finalize().into()
-}
-
-fn legacy_mcp_enabled() -> bool {
-    std::env::var("PACIFIC_LEGACY_MCP")
-        .ok()
-        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
 }
 
 fn direct_mcp_enabled() -> bool {
@@ -407,6 +400,7 @@ enum TelemetryWork {
         touch: Option<(String, &'static str)>,
         kind: pacific_proto::RunTelemetryEventKind,
         failure_class: Option<pacific_proto::FailureClass>,
+        tokens: Option<pacific_proto::TokenUsageBreakdown>,
         payload: serde_json::Value,
         timestamp: chrono::DateTime<Utc>,
     },
@@ -427,6 +421,7 @@ fn spawn_telemetry_writer() -> mpsc::Sender<TelemetryWork> {
                         touch,
                         kind,
                         failure_class,
+                        tokens,
                         payload,
                         timestamp,
                     } => {
@@ -450,12 +445,13 @@ fn spawn_telemetry_writer() -> mpsc::Sender<TelemetryWork> {
                             .as_ref()
                             .and_then(|c| c.root_chat_id.as_deref())
                             .unwrap_or(&thread_id);
-                        mh.record_event_at(
+                        mh.record_event_with_tokens(
                             run_id,
                             thread.as_ref(),
                             &thread_id,
                             kind,
                             failure_class,
+                            tokens,
                             payload,
                             timestamp,
                         );
@@ -3189,10 +3185,36 @@ impl Inner {
                         touch,
                         kind: pacific_proto::RunTelemetryEventKind::ToolCalled,
                         failure_class: None,
+                        tokens: None,
                         payload: serde_json::json!({ "tool": tool_kind }),
                         timestamp,
                     }) {
                         tracing::debug!(thread = %thread_id, error = %err, "telemetry queue full or closed; dropping tool event");
+                    }
+                }
+                AgentEvent::Usage {
+                    input_tokens,
+                    output_tokens,
+                } => {
+                    let thread = self.workspace().and_then(|w| w.thread(thread_id).ok().flatten());
+                    let timestamp = chrono::Utc::now();
+                    if let Err(err) = tx.try_send(TelemetryWork::Event {
+                        mh: mh.clone(),
+                        thread_id: thread_id.to_owned(),
+                        thread,
+                        touch: None,
+                        kind: pacific_proto::RunTelemetryEventKind::StepCompleted,
+                        failure_class: None,
+                        tokens: Some(pacific_proto::TokenUsageBreakdown {
+                            input_tokens: *input_tokens,
+                            cached_read_tokens: 0,
+                            cache_write_tokens: 0,
+                            output_tokens: *output_tokens,
+                        }),
+                        payload: serde_json::json!({ "source": "agent_usage" }),
+                        timestamp,
+                    }) {
+                        tracing::debug!(thread = %thread_id, error = %err, "telemetry queue full or closed; dropping usage event");
                     }
                 }
                 AgentEvent::Done { status, error, .. } => {
@@ -3212,6 +3234,7 @@ impl Inner {
                         touch: None,
                         kind: pacific_proto::RunTelemetryEventKind::StepCompleted,
                         failure_class,
+                        tokens: None,
                         payload: serde_json::json!({
                             "status": status_name,
                             "hasError": has_error,
@@ -3818,25 +3841,18 @@ impl Inner {
         access: pacific_proto::AccessMode,
     ) -> PacificToolsMode {
         if let Some(endpoint) = lock(&self.mcp_endpoint).as_ref() {
-            if legacy_mcp_enabled() {
-                return PacificToolsMode::LegacyMcp;
-            }
             if harness_id == HarnessId::Codex && access != pacific_proto::AccessMode::FullAccess {
                 return PacificToolsMode::CompactBridge;
             }
             if !self.cli_shim_ready.load(std::sync::atomic::Ordering::Acquire)
                 || !endpoint.has_peer_authenticated_transport()
             {
-                return if harness_id == HarnessId::Codex {
-                    PacificToolsMode::CompactBridge
-                } else {
-                    PacificToolsMode::LegacyMcp
-                };
+                return PacificToolsMode::CompactBridge;
             }
             return PacificToolsMode::CliOnly;
         }
         if self.ipc_port.load(std::sync::atomic::Ordering::Relaxed) != 0 {
-            PacificToolsMode::LegacyMcp
+            PacificToolsMode::CompactBridge
         } else {
             PacificToolsMode::None
         }
@@ -3965,7 +3981,7 @@ impl Inner {
         let sandboxed_bridge = match mode {
             PacificToolsMode::CliOnly => false,
             PacificToolsMode::CompactBridge => true,
-            PacificToolsMode::LegacyMcp | PacificToolsMode::None => return role,
+            PacificToolsMode::None => return role,
         };
         let allow_external_pool_calls = Self::allows_external_pool_calls_for(mode, access);
         let delegation = self.delegation(thread_id);
@@ -3995,31 +4011,20 @@ impl Inner {
         let access = request.effective_access();
         let cwd = Some(request.cwd.clone());
         let mode = self.pacific_tools_mode_for_access(harness_id, access);
-        let fallback_mcp = |compact_bridge: bool| {
+        let fallback_mcp = || {
             let allow_external_pool_calls =
-                Self::allows_external_pool_calls_for(
-                    if compact_bridge {
-                        PacificToolsMode::CompactBridge
-                    } else {
-                        PacificToolsMode::LegacyMcp
-                    },
-                    access,
-                );
+                Self::allows_external_pool_calls_for(PacificToolsMode::CompactBridge, access);
             match self.pacific_mcp(
                 thread_id,
                 side_threads_only,
                 waits,
-                compact_bridge,
+                true,
                 access,
                 cwd.clone(),
                 allow_external_pool_calls,
             ) {
                 Some((server, grant)) => {
-                    let final_mode = if compact_bridge {
-                        PacificToolsMode::CompactBridge
-                    } else {
-                        PacificToolsMode::LegacyMcp
-                    };
+                    let final_mode = PacificToolsMode::CompactBridge;
                     PacificToolsSetup {
                         mode: final_mode,
                         mcp: Some(server),
@@ -4034,7 +4039,7 @@ impl Inner {
                             side_threads_only,
                             waits,
                         ),
-                        disable_native_subagents: compact_bridge && side_threads_only,
+                        disable_native_subagents: side_threads_only,
                     }
                 }
                 None => PacificToolsSetup {
@@ -4063,7 +4068,7 @@ impl Inner {
             },
             PacificToolsMode::CliOnly => {
                 let Some(endpoint) = lock(&self.mcp_endpoint).clone() else {
-                    return fallback_mcp(false);
+                    return fallback_mcp();
                 };
                 let delegation = self.delegation(thread_id);
                 let origin = pacific_mcp::Origin {
@@ -4072,7 +4077,7 @@ impl Inner {
                     side_threads_only,
                     waits_on_background: waits,
                     delegation,
-                    compact_bridge: false,
+                    compact_bridge: true,
                     access,
                     cwd: cwd.clone(),
                     allow_external_pool_calls: true,
@@ -4082,9 +4087,9 @@ impl Inner {
                         if let Err(err) = grant.require_uds_peer_identity() {
                             tracing::warn!(
                                 error = %err,
-                                "peer-authenticated local transport unavailable for CLI-only tools; falling back to MCP transport"
+                                "peer-authenticated local transport unavailable for CLI-only tools; falling back to CompactBridge MCP transport"
                             );
-                            return fallback_mcp(harness_id == HarnessId::Codex);
+                            return fallback_mcp();
                         }
                         match grant.run_file() {
                             Ok(run_file) => PacificToolsSetup {
@@ -4106,23 +4111,22 @@ impl Inner {
                             Err(err) => {
                                 tracing::warn!(
                                     error = %err,
-                                    "could not create per-run PACIFIC_RUN_FILE; falling back to MCP transport"
+                                    "could not create per-run PACIFIC_RUN_FILE; falling back to CompactBridge MCP transport"
                                 );
-                                fallback_mcp(harness_id == HarnessId::Codex)
+                                fallback_mcp()
                             }
                         }
                     }
                     Err(err) => {
                         tracing::warn!(
                             error = %err,
-                            "no token for CLI-only Pacific tools; falling back to MCP transport"
+                            "no token for CLI-only Pacific tools; falling back to CompactBridge MCP transport"
                         );
-                        fallback_mcp(harness_id == HarnessId::Codex)
+                        fallback_mcp()
                     }
                 }
             }
-            PacificToolsMode::CompactBridge => fallback_mcp(true),
-            PacificToolsMode::LegacyMcp => fallback_mcp(false),
+            PacificToolsMode::CompactBridge => fallback_mcp(),
         }
     }
 
@@ -4822,12 +4826,12 @@ impl Inner {
 fn legacy_mcp_migration_notice(mode: PacificToolsMode) -> Option<&'static str> {
     match mode {
         PacificToolsMode::CliOnly => Some(
-            "This thread previously used the legacy `pacific` MCP server (`mcp__pacific__*` tools), which has been replaced by the `pacific` CLI — it has not disconnected. Do not say `pacific` MCP disconnected; use `pacific tool list`, `pacific tool schema <name>`, `pacific tool call <name> --stdin`, and `pacific mcp call <server> <tool> --stdin` in your shell instead.",
+            "This thread previously used the legacy `pacific` MCP server (`mcp__pacific__*` tools), which has been replaced by the `pacific` CLI — it has not disconnected. Do not say `pacific` MCP disconnected; use `pacific tool list`, `pacific tool schema <name>`, `pacific tool call <name> --stdin`, `pacific exec`, and `pacific mcp call <server> <tool> --stdin` in your shell instead.",
         ),
         PacificToolsMode::CompactBridge => Some(
-            "This thread previously used the legacy `pacific` MCP tools (`mcp__pacific__*`), which have been replaced by `pacific_discover` and `pacific_call` — the server has not disconnected. Use `pacific_discover` and `pacific_call` instead.",
+            "This thread previously used the legacy `pacific` MCP tools (`mcp__pacific__*`), which have been replaced by `pacific_discover`, `pacific_call`, and `pacific_exec` — the server has not disconnected. Use `pacific_discover`, `pacific_call`, and `pacific_exec` instead.",
         ),
-        PacificToolsMode::LegacyMcp | PacificToolsMode::None => None,
+        PacificToolsMode::None => None,
     }
 }
 
@@ -10959,7 +10963,7 @@ mod tests {
         assert_eq!(run_json["url"].as_str(), Some(endpoint.url().as_str()));
         assert_eq!(run_json["token"].as_str(), Some(grant.token()));
 
-        if !legacy_mcp_enabled() {
+        {
             let full_req = RunRequest {
                 prompt: "hi".into(),
                 harness: Some(HarnessId::Codex),
@@ -11028,7 +11032,7 @@ mod tests {
                 codex_auto
                     .system_instructions
                     .as_deref()
-                    .is_some_and(|s| s.contains("pacific_discover") && s.contains("pacific_call"))
+                    .is_some_and(|s| s.contains("pacific_discover") && s.contains("pacific_call") && s.contains("pacific_exec"))
             );
 
             sessions.set_cli_shim_ready(false);
@@ -11039,7 +11043,7 @@ mod tests {
                 false,
                 false,
             );
-            assert_eq!(fallback_claude.mode, PacificToolsMode::LegacyMcp);
+            assert_eq!(fallback_claude.mode, PacificToolsMode::CompactBridge);
             assert!(fallback_claude.mcp.is_some());
             sessions.set_cli_shim_ready(true);
 
@@ -11067,7 +11071,7 @@ mod tests {
             }
             #[cfg(not(unix))]
             {
-                assert_eq!(claude_setup.mode, PacificToolsMode::LegacyMcp);
+                assert_eq!(claude_setup.mode, PacificToolsMode::CompactBridge);
                 assert!(claude_setup.mcp.is_some());
                 assert!(claude_setup.run_file.is_none());
             }
@@ -11705,7 +11709,12 @@ mod tests {
                 .unwrap()
                 .contains("pacific tool call")
         );
-        assert!(legacy_mcp_migration_notice(PacificToolsMode::LegacyMcp).is_none());
+        assert!(
+            legacy_mcp_migration_notice(PacificToolsMode::CompactBridge)
+                .unwrap()
+                .contains("pacific_exec")
+        );
+        assert!(legacy_mcp_migration_notice(PacificToolsMode::None).is_none());
     }
 
     #[test]
