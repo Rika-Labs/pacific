@@ -953,7 +953,7 @@ local function lanes(props: Props, sid: string): Node
 	local ports = ui.computed(function(): { any }
 		local out = {}
 		for _, sv in held() do
-			local host = string.match(sv.url or "", "^%a+://([^/]+)") or ""
+			local host = string.match(sv.url or "", "^%a+://([^/?#]+)") or ""
 			local name = if sv.name and sv.name ~= "" then sv.name else host
 			local process = if type(sv.process) == "string" and sv.process ~= "" then sv.process else nil
 			table.insert(out, {

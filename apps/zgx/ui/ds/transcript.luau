@@ -264,32 +264,11 @@ local function switch_side(name: string?, mark: Mark.Name?): Node
 	}
 end
 
-local function machine_move_summary(m: Message): (string, string?)
-	local dest = if m.to and m.to ~= "" then m.to else "device"
-	local parts: { string } = { locale.s("ds.transcript.moved_to", { to = dest }) }
-	local h = m.handoff
-	local skipped: string? = nil
-	if h then
-		if h.branch and h.branch ~= "" then
-			table.insert(parts, locale.s("ds.transcript.moved_branch", { branch = h.branch }))
-		end
-		if type(h.unpushed_commits) == "number" and h.unpushed_commits > 0 then
-			table.insert(parts, locale.s("ds.transcript.moved_commits", { n = h.unpushed_commits }))
-		end
-		if type(h.changed_files) == "number" and h.changed_files > 0 then
-			table.insert(parts, locale.s("ds.transcript.moved_files", { n = h.changed_files }))
-		end
-		if type(h.skipped_files) == "table" and #h.skipped_files > 0 then
-			local list = table.concat(h.skipped_files, ", ")
-			skipped = `{locale.s("ds.transcript.moved_skipped", { n = #h.skipped_files })}: {list}`
-		end
-	end
-	return table.concat(parts, " · "), skipped
-end
+local MoveDivider = require("@self/move_divider")
 
 local function seam(m: Message): Node
 	if m.switch_kind == "machine" then
-		local summary, skipped = machine_move_summary(m)
+		local summary, skipped = MoveDivider.format(m)
 		local to_cloud = m.handoff ~= nil and string.sub(m.handoff.to_device_id or "", 1, 6) == "cloud-"
 		return ui.column {
 			role = "group",

@@ -324,10 +324,18 @@ fn move_chat_value(r: &Json) -> Value {
 }
 
 fn setup_run_value(r: &Json) -> Value {
+    let outcome = if r["outcome"].is_string() {
+        &r["outcome"]
+    } else {
+        &r["status"]
+    };
     Value::record([
-        ("status", str_or_nil(&r["status"])),
+        ("ok", r["ok"].as_bool().map_or(Value::Nil, Value::Bool)),
+        ("outcome", str_or_nil(outcome)),
         ("exit_code", num(&r["exitCode"])),
+        ("timed_out", r["timedOut"].as_bool().map_or(Value::Nil, Value::Bool)),
         ("log_path", str_or_nil(&r["logPath"])),
+        ("duration_ms", num(&r["durationMs"])),
     ])
 }
 
@@ -687,6 +695,48 @@ mod tests {
         assert_eq!(out["snapshots"][0]["repo"], "acme/atlas");
         assert_eq!(out["snapshots"][0]["base_branch"], "main");
         assert_eq!(out["snapshots"][0]["built_at"], 1_800_000_000.0);
+    }
+
+    #[test]
+    fn setup_run_value_reads_engine_outcome_and_legacy_status() {
+        let ok = json!({
+            "ok": true,
+            "outcome": "succeeded",
+            "logPath": "/home/user/.pacific/logs/setup.log",
+            "durationMs": 1420,
+        });
+        let out: Json = serde_json::from_str(&setup_run_value(&ok).to_json()).unwrap();
+        assert_eq!(out["ok"], true);
+        assert_eq!(out["outcome"], "succeeded");
+        assert_eq!(out["log_path"], "/home/user/.pacific/logs/setup.log");
+        assert_eq!(out["duration_ms"], 1420.0);
+        assert!(out["exit_code"].is_null());
+        assert!(out["timed_out"].is_null());
+
+        let failed = json!({
+            "ok": false,
+            "outcome": "failed",
+            "exitCode": 127,
+            "timedOut": true,
+            "logPath": "/home/user/.pacific/logs/setup.log",
+            "durationMs": 300000,
+        });
+        let out: Json = serde_json::from_str(&setup_run_value(&failed).to_json()).unwrap();
+        assert_eq!(out["ok"], false);
+        assert_eq!(out["outcome"], "failed");
+        assert_eq!(out["exit_code"], 127.0);
+        assert_eq!(out["timed_out"], true);
+        assert_eq!(out["duration_ms"], 300000.0);
+
+        let legacy = json!({
+            "status": "ok",
+            "exitCode": 0,
+            "logPath": "~/.pacific/logs/setup.log",
+        });
+        let out: Json = serde_json::from_str(&setup_run_value(&legacy).to_json()).unwrap();
+        assert!(out["ok"].is_null());
+        assert_eq!(out["outcome"], "ok");
+        assert_eq!(out["exit_code"], 0.0);
     }
 
     #[test]

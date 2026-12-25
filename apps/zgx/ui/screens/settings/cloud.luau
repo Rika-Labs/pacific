@@ -762,7 +762,7 @@ local function snapshots_section(): Node
 	end
 	return ui.show(
 		function(): boolean
-			return cloud.snapshots_available:get() or #list:get() > 0
+			return cloud.snapshots_available:get() or #list:get() > 0 or cloud.snapshots_failure:get() ~= nil
 		end,
 		ds.Settings.Section {
 			title = ui.t("settings.cloud.snapshots.title"),
@@ -781,7 +781,26 @@ local function snapshots_section(): Node
 					w_full = true,
 					gap = "$space.2",
 					ui.show(function(): boolean
-						return #list:get() == 0
+						return cloud.snapshots_failure:get() ~= nil
+					end, ds.Callout {
+						tone = "warning",
+						title = ui.t("settings.cloud.snapshots.load_failed_title"),
+						body = function(): string
+							local why = cloud.snapshots_failure:get()
+							return if why == "offline"
+								then ui.t("settings.engine.offline"):get()
+								elseif why == "outdated" then ui.t("settings.cloud.snapshots.load_failed_outdated"):get()
+								else ui.t("settings.cloud.snapshots.load_failed"):get()
+						end,
+						action = {
+							label = ui.t("common.retry") :: any,
+							on_click = function()
+								cloud.load_snapshots(true)
+							end,
+						},
+					}),
+					ui.show(function(): boolean
+						return cloud.snapshots_failure:get() == nil and #list:get() == 0
 					end, ds.Settings.Group {
 						ds.Settings.Row {
 							label = ui.t("settings.cloud.snapshots.empty"),

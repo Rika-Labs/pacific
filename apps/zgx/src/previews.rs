@@ -86,6 +86,20 @@ fn waiting(thread: &str) -> Value {
     ])
 }
 
+fn preferred_preview_url(public_url: Option<&str>, hostname: &str, proxy_port: u64, port: u64) -> String {
+    if let Some(url) = public_url
+        .map(str::trim)
+        .filter(|u| u.starts_with("https://") && u.len() <= 1024)
+    {
+        return url.to_string();
+    }
+    if proxy_port > 0 && !hostname.is_empty() {
+        format!("http://{hostname}:{proxy_port}")
+    } else {
+        format!("http://localhost:{port}")
+    }
+}
+
 fn snapshot(thread: &str, item: &Json) -> Value {
     let proxy_port = item["proxyPort"].as_u64().unwrap_or(0);
     let services: Vec<Value> = item["services"]
@@ -95,11 +109,11 @@ fn snapshot(thread: &str, item: &Json) -> Value {
         .map(|s| {
             let hostname = s["hostname"].as_str().unwrap_or_default();
             let port = s["port"].as_u64().unwrap_or(0);
-            let url = if proxy_port > 0 && !hostname.is_empty() {
-                format!("http://{hostname}:{proxy_port}")
-            } else {
-                format!("http://localhost:{port}")
-            };
+            let public_url = s["publicUrl"]
+                .as_str()
+                .map(str::trim)
+                .filter(|u| u.starts_with("https://") && u.len() <= 1024);
+            let url = preferred_preview_url(public_url, hostname, proxy_port, port);
             let pid = s["pid"].as_u64().unwrap_or(0);
             let cwd = s["cwd"].as_str().unwrap_or_default();
             let args = local_args(pid as u32, cwd);
@@ -112,6 +126,10 @@ fn snapshot(thread: &str, item: &Json) -> Value {
                 ("name", Value::from(s["name"].as_str().unwrap_or_default())),
                 ("port", Value::Num(port as f64)),
                 ("url", Value::from(url.as_str())),
+                (
+                    "public_url",
+                    public_url.map_or(Value::Nil, Value::from),
+                ),
                 (
                     "project",
                     Value::from(s["projectName"].as_str().unwrap_or_default()),
@@ -210,8 +228,69 @@ mod tests {
         let Value::List(list) = v.field("services").unwrap() else { panic!("services") };
         assert_eq!(list.len(), 1);
         assert_eq!(crate::auth::text(&list[0].field("url").unwrap()), "http://web.pacific.localhost:27800");
+        assert!(matches!(list[0].field("public_url"), Some(Value::Nil)));
         assert!(v.field("ready").unwrap().truthy());
         assert_eq!(crate::auth::text(&list[0].field("process").unwrap()), "");
+    }
+
+    #[test]
+    fn a_cloud_preview_prefers_its_boat_https_public_url() {
+        let item = json!({
+            "proxyPort": 27800,
+            "services": [
+                {
+                    "id": "cloud-web",
+                    "name": "vite",
+                    "port": 5173,
+                    "hostname": "vite.pacific.localhost",
+                    "publicUrl": "https://abc-5173.on.boat.dev?_token=tok",
+                    "projectName": "site",
+                    "deviceName": "cloud-s1",
+                    "cwd": "/home/user/site"
+                },
+                {
+                    "id": "local-web",
+                    "name": "api",
+                    "port": 3000,
+                    "hostname": "api.pacific.localhost",
+                    "projectName": "site",
+                    "deviceName": "mac",
+                    "cwd": "/w"
+                },
+                {
+                    "id": "bad-public",
+                    "name": "unsafe",
+                    "port": 4000,
+                    "hostname": "unsafe.pacific.localhost",
+                    "publicUrl": "javascript:alert(1)",
+                    "projectName": "site",
+                    "deviceName": "cloud-s1",
+                    "cwd": "/home/user/site"
+                }
+            ],
+            "remote": true
+        });
+        let v = snapshot("c1", &item);
+        let Value::List(list) = v.field("services").unwrap() else { panic!("services") };
+        assert_eq!(list.len(), 3);
+        assert_eq!(
+            crate::auth::text(&list[0].field("url").unwrap()),
+            "https://abc-5173.on.boat.dev?_token=tok"
+        );
+        assert_eq!(
+            crate::auth::text(&list[0].field("public_url").unwrap()),
+            "https://abc-5173.on.boat.dev?_token=tok"
+        );
+        assert_eq!(
+            crate::auth::text(&list[1].field("url").unwrap()),
+            "http://api.pacific.localhost:27800"
+        );
+        assert!(matches!(list[1].field("public_url"), Some(Value::Nil)));
+        assert_eq!(
+            crate::auth::text(&list[2].field("url").unwrap()),
+            "http://unsafe.pacific.localhost:27800"
+        );
+        assert!(matches!(list[2].field("public_url"), Some(Value::Nil)));
     }
 
     #[test]
