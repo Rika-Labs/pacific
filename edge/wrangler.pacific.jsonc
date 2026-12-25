@@ -33,7 +33,8 @@
       { "name": "CLOUD_ACCOUNTS", "class_name": "CloudAccount" },
       { "name": "CLOUD_INDEX", "class_name": "CloudIndex" },
       { "name": "USER_DIRECTORY", "class_name": "UserDirectory" },
-      { "name": "PR_REVIEWERS", "class_name": "PrReviewer" }
+      { "name": "PR_REVIEWERS", "class_name": "PrReviewer" },
+      { "name": "PROJECT_BAKERY", "class_name": "ProjectBakery" }
     ]
   },
   "migrations": [
@@ -43,13 +44,15 @@
     { "tag": "v4", "new_sqlite_classes": ["PreviewRoom"] },
     { "tag": "v5", "new_sqlite_classes": ["CloudAccount", "CloudIndex"] },
     { "tag": "v6", "new_sqlite_classes": ["UserDirectory"] },
-    { "tag": "v7", "new_sqlite_classes": ["PrReviewer"] }
+    { "tag": "v7", "new_sqlite_classes": ["PrReviewer"] },
+    { "tag": "v8", "new_sqlite_classes": ["ProjectBakery"] }
   ],
   "workflows": [
     { "name": "pacific-cloud-provision", "binding": "CLOUD_PROVISION", "class_name": "ProvisionWorkflow" },
     { "name": "pacific-cloud-wake", "binding": "CLOUD_WAKE", "class_name": "WakeWorkflow" },
     { "name": "pacific-cloud-sleep", "binding": "CLOUD_SLEEP", "class_name": "SleepWorkflow" },
     { "name": "pacific-cloud-delete", "binding": "CLOUD_DELETE", "class_name": "DeleteWorkflow" },
+    { "name": "pacific-cloud-snapshot-build", "binding": "CLOUD_SNAPSHOT_BUILD", "class_name": "SnapshotBuildWorkflow" },
     { "name": "pacific-account-purge", "binding": "ACCOUNT_PURGE", "class_name": "AccountPurgeWorkflow" }
   ],
   "services": [{ "binding": "VAULT", "service": "pacific-vault", "entrypoint": "VaultApi" }],
@@ -79,7 +82,7 @@
     "BOAT_API_BASE": "https://boat.dev/api/v1",
     // Boat's trial needs auto-stop (at most 7200); a busy session extends it.
     "CLOUD_TTL_SECONDS": "7200",
-    "CLOUD_IDLE_MINUTES": "10",
+    "CLOUD_IDLE_MINUTES": "5",
     // Everyone has upstream's limits: 5 awake, 50 in all, and no credits to start with, so
     // nobody else runs machines on our Boat account. The secret CLOUD_UNLIMITED names the
     // accounts that have none.

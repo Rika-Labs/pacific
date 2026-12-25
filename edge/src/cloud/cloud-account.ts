@@ -93,7 +93,9 @@ import {
   type UsageWindow
 } from "./models";
 import { activeProviderName, sandboxProvider } from "./providers";
-import { WAKE_STAGE_TTL_MS, wakeTiming, type EngineTiming, type WakeStage, type WakeStages, type WakeTrace } from "./wake";
+import { projectBakeryStub } from "./project-bakery";
+import { WAKE_STAGE_TTL_MS, wakeTiming, type EngineTiming, type WakeKind, type WakeStage, type WakeStages, type WakeTrace } from "./wake";
+import type { SandboxWebhookEvent } from "./webhooks";
 import {
   CREDIT_PACK,
   PLANS,
@@ -108,7 +110,7 @@ import {
   type StripeEnv,
   type SubscriptionState
 } from "./stripe";
-import { SandboxError, effectiveTtl, type SandboxFailure, type SandboxMachine, type SandboxUsage } from "./sandbox-provider";
+import { SandboxError, effectiveTtl, type HostedPortInfo, type SandboxFailure, type SandboxMachine, type SandboxUsage } from "./sandbox-provider";
 import { oldSigned } from "../upstream-names";
 
 export interface CloudCaller {
@@ -188,6 +190,12 @@ export interface CloudSessionView {
   readonly storeRecoveredAt?: number;
   readonly expiresAt?: number;
   readonly stage?: WakeStage;
+  readonly keepAwakeUntil?: number;
+  readonly warmUntil?: number;
+  readonly diskHydrating?: boolean;
+  readonly healthCode?: string;
+  readonly snapshotName?: string;
+  readonly snapshotSha?: string;
 }
 
 export type CloudResult<T> =
@@ -219,6 +227,9 @@ export interface ProvisionParams {
   readonly project: SessionProject;
   readonly sandboxId?: string;
   readonly machine?: SandboxMachine;
+  readonly snapshotName?: string;
+  readonly snapshotSha?: string;
+  readonly handoffEpoch?: number;
 }
 
 export interface LifecycleParams {
@@ -231,6 +242,8 @@ export interface LifecycleParams {
   readonly sandboxId: string;
   readonly force?: boolean;
   readonly machine?: SandboxMachine;
+  readonly wakeKind?: WakeKind;
+  readonly warmUntil?: number;
 }
 
 export interface EnrollRequest extends CloudCaller {
@@ -344,6 +357,11 @@ interface SessionRecord {
   stoppedAt?: number;
   expiryCheckAt?: number;
   refreshing?: boolean;
+  keepAwakeUntil?: number;
+  warmUntil?: number;
+  healthCode?: string;
+  snapshotName?: string;
+  snapshotSha?: string;
 }
 
 const ACCOUNT_KEY = "account";
@@ -363,6 +381,7 @@ const REGISTRY_WRITER = "cloud-edge";
 const CLOUD_SESSION_CAPABILITY = "cloud-session";
 const SWEEP_RETRY_MS = 5 * 60_000;
 const GIB = 1024 ** 3;
+const MAX_KEEP_AWAKE_HOURS = 4;
 const HYDRATION_PROBE_MS = 5 * 60_000;
 const EXPIRY_RETRY_MS = 60 * 60_000;
 const EXPIRY_NO_ROOM_MS = 15 * 60_000;
@@ -635,7 +654,13 @@ export class CloudAccount extends DurableObject<Env> {
       ...(s.wakeStage && Date.now() - s.wakeStage.at < WAKE_STAGE_TTL_MS ? { stage: s.wakeStage.stage } : {}),
       ...(s.wakeBlocked ? { wakeBlocked: { reason: s.wakeBlocked.reason, neededGiB: s.wakeBlocked.neededGiB } } : {}),
       ...(s.storeRecoveredAt === undefined ? {} : { storeRecoveredAt: s.storeRecoveredAt }),
-      ...(expiresAt === undefined ? {} : { expiresAt })
+      ...(expiresAt === undefined ? {} : { expiresAt }),
+      ...(s.keepAwakeUntil === undefined ? {} : { keepAwakeUntil: s.keepAwakeUntil }),
+      ...(s.warmUntil === undefined ? {} : { warmUntil: s.warmUntil }),
+      ...(s.diskHydrating === undefined ? {} : { diskHydrating: s.diskHydrating }),
+      ...(s.healthCode === undefined ? {} : { healthCode: s.healthCode }),
+      ...(s.snapshotName === undefined ? {} : { snapshotName: s.snapshotName }),
+      ...(s.snapshotSha === undefined ? {} : { snapshotSha: s.snapshotSha })
     };
   }
 
@@ -664,7 +689,11 @@ export class CloudAccount extends DurableObject<Env> {
     const index = cloudIndexStub(this.env);
     const { orgId, userId, deviceId } = this.acct;
     if (!index || !orgId || !userId) return;
-    const sandboxes = listSandboxes(this.sql()).map(({ provider, sandboxId }) => ({ provider, sandboxId }));
+    const sandboxes = listSandboxes(this.sql()).map(({ provider, sandboxId, chatId }) => ({
+      provider,
+      sandboxId,
+      ...(chatId ? { chatId } : {})
+    }));
     this.ctx.waitUntil(
       index
         .register({ orgId, userId, deviceId, sandboxes })
@@ -681,7 +710,11 @@ export class CloudAccount extends DurableObject<Env> {
     this.acct.nextReconcileAt = Math.min(this.acct.nextReconcileAt ?? Infinity, at);
   }
 
-  private sendEvent(s: SessionRecord, kind: WorkflowKind, type: "enrolled" | "online"): void {
+  private sendEvent(
+    s: SessionRecord,
+    kind: WorkflowKind,
+    type: "enrolled" | "online" | "sandbox-ready" | "sandbox-archived" | "sandbox-error"
+  ): void {
     const workflow = s.workflow;
     const binding = this.workflowBinding(kind);
     if (!workflow || workflow.kind !== kind || !binding) return;
@@ -743,8 +776,10 @@ export class CloudAccount extends DurableObject<Env> {
     s.wakeBlocked = undefined;
     s.stoppedAt = undefined;
     s.expiryCheckAt = undefined;
+    s.warmUntil = undefined;
+    s.healthCode = undefined;
     s.lastActiveAt = now;
-    s.idleCheckAt = now + this.idleMs();
+    s.idleCheckAt = Math.max(now + this.idleMs(), s.keepAwakeUntil ?? 0);
     this.ledger("ready", s);
     this.scheduleReconcile();
   }
@@ -1278,6 +1313,30 @@ export class CloudAccount extends DurableObject<Env> {
     const { deviceId, sandboxId } = s;
     const provider = s.provider ?? activeProviderName(this.env);
     const machine = s.pendingMachine ?? s.machine ?? this.acct.machine;
+    const branch = s.baseBranch ?? project.defaultBranch;
+    let snapshotName: string | undefined;
+    let snapshotSha: string | undefined;
+    if (!sandboxId) {
+      const bakery = projectBakeryStub(this.env, caller.orgId);
+      if (bakery) {
+        try {
+          const latest = await bakery.latest(project.fullName, branch);
+          if (latest?.status === "ready") {
+            snapshotName = latest.snapshotName;
+            snapshotSha = latest.bakedSha;
+            s.snapshotName = snapshotName;
+            s.snapshotSha = snapshotSha;
+            this.ctx.waitUntil(
+              bakery.markUsed(project.fullName, branch).catch((e: unknown) =>
+                console.warn("project bakery markUsed failed", String(e))
+              )
+            );
+          }
+        } catch (e) {
+          console.warn("project bakery lookup failed", String(e));
+        }
+      }
+    }
     return this.startWorkflow<ProvisionParams>(s, "provision", (generation) => ({
       orgId: caller.orgId,
       userId: caller.userId,
@@ -1288,9 +1347,11 @@ export class CloudAccount extends DurableObject<Env> {
       provider,
       enrollCode: code,
       edgeUrl,
-      project: { cloneUrl: project.cloneUrl, path: project.path, defaultBranch: s.baseBranch ?? project.defaultBranch },
+      project: { cloneUrl: project.cloneUrl, path: project.path, defaultBranch: branch },
       ...(sandboxId ? { sandboxId } : {}),
-      ...(machine ? { machine } : {})
+      ...(machine ? { machine } : {}),
+      ...(snapshotName ? { snapshotName } : {}),
+      ...(snapshotSha ? { snapshotSha } : {})
     }));
   }
 
@@ -1307,24 +1368,29 @@ export class CloudAccount extends DurableObject<Env> {
     }
     if (this.isOut()) return this.outOfCredits();
     if (!(await this.makeRoomFor(s.chatId))) return this.tooManyAwake();
+    const now = Date.now();
+    const machine = s.pendingMachine && s.pendingMachine !== this.currentMachine(s) ? s.pendingMachine : undefined;
+    const wakeKind: WakeKind = !machine && s.warmUntil !== undefined && now < s.warmUntil ? "warm" : "cold";
+    const warmUntil = s.warmUntil;
     s.state = "starting";
-    s.awakeSince = Date.now();
+    s.awakeSince = now;
     s.awaitingOnline = true;
     s.wakeTrace = s.refreshing
       ? undefined
-      : { requested: Date.now(), ...(s.stoppedAt === undefined ? {} : { asleepMs: Date.now() - s.stoppedAt }) };
+      : { requested: now, wakeKind, ...(s.stoppedAt === undefined ? {} : { asleepMs: now - s.stoppedAt }) };
     s.pendingWake = false;
     s.error = undefined;
     s.wakeBlocked = undefined;
     s.diskHydrating = true;
-    s.lastTtlExtendAt = Date.now();
+    s.lastTtlExtendAt = now;
     this.ledger("wake", s);
     this.scheduleReconcile();
-    const machine = s.pendingMachine && s.pendingMachine !== this.currentMachine(s) ? s.pendingMachine : undefined;
     s.pendingMachine = machine;
     return this.startWorkflow<LifecycleParams>(s, "wake", (generation) => ({
       ...params,
       generation,
+      wakeKind,
+      ...(warmUntil !== undefined ? { warmUntil } : {}),
       ...(machine ? { machine } : {})
     }));
   }
@@ -1457,6 +1523,113 @@ export class CloudAccount extends DurableObject<Env> {
       await this.saveSession(s);
     }
     return this.okSession(s);
+  }
+
+  async keepAwake(caller: CloudCaller, chatId: string, hours = MAX_KEEP_AWAKE_HOURS): Promise<CloudResult<CloudSessionView>> {
+    const s = this.session(caller, chatId);
+    if ("ok" in s) return s;
+    if (s.pendingDelete || s.state === "deleting") return fail(409, "deleting", "That Cloud chat is being deleted.");
+    if (typeof hours !== "number" || !Number.isFinite(hours)) {
+      return fail(400, "bad_request", `Expected hours: a number between 0 and ${MAX_KEEP_AWAKE_HOURS}.`);
+    }
+    const now = Date.now();
+    if (hours <= 0) {
+      s.keepAwakeUntil = undefined;
+      if (s.state === "ready") s.idleCheckAt = Math.max(s.lastActiveAt ?? now, now) + this.idleMs();
+      await this.saveSession(s);
+      return this.okSession(s);
+    }
+    if (this.isOut(now)) return this.outOfCredits();
+    const clampedHours = Math.min(hours, MAX_KEEP_AWAKE_HOURS);
+    const until = now + Math.round(clampedHours * 3_600_000);
+    s.keepAwakeUntil = until;
+    s.idleCheckAt = Math.max(s.idleCheckAt ?? 0, until);
+    this.ledger("keep_awake", s, { detail: `${clampedHours}h` });
+    const provider = this.providerOf(s);
+    if (provider && s.sandboxId) {
+      const configuredTtl = parseTtlSeconds(this.env.CLOUD_TTL_SECONDS) ?? 0;
+      const ttlSeconds = effectiveTtl(provider.capabilities, Math.max(configuredTtl, Math.ceil(clampedHours * 3600)));
+      if (ttlSeconds !== null) {
+        s.lastTtlExtendAt = now;
+        const sandboxId = s.sandboxId;
+        this.ctx.waitUntil(
+          provider.extendTtl(sandboxId, ttlSeconds).catch((e: unknown) => console.warn("cloud keep-awake ttl extend failed", explain(e)))
+        );
+      }
+    }
+    await this.saveSession(s);
+    return this.okSession(s);
+  }
+
+  async hostPort(caller: CloudCaller, chatId: string, port: number, title?: string): Promise<CloudResult<HostedPortInfo>> {
+    if (this.acct.orgId !== undefined && !this.matches(caller)) return fail(403, "forbidden", "Not your Cloud.");
+    const s = this.sessions.get(chatId);
+    if (!s) return fail(404, "unknown_session", "No Cloud session for that chat.");
+    // Allowed for the user or strictly that session's own runner.
+    if (caller.deviceId !== undefined && caller.deviceId !== s.deviceId) {
+      return fail(403, "forbidden", "A Cloud machine may only publish preview ports for its own session.");
+    }
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      return fail(400, "bad_request", "Expected port: an integer between 1 and 65535.");
+    }
+    if (!s.sandboxId) return fail(409, "no_sandbox", "This session has no active sandbox.");
+    const provider = this.providerOf(s);
+    if (!provider || !provider.hostPort) {
+      return fail(503, "unavailable", "Hosted preview ports are not supported by this provider.");
+    }
+    try {
+      const hosted = await provider.hostPort(s.sandboxId, port, { localhost: true, ...(title ? { title } : {}) });
+      return { ok: true, value: hosted };
+    } catch (e) {
+      return fail(502, "host_port_failed", explain(e));
+    }
+  }
+
+  async onSandboxWebhook(event: SandboxWebhookEvent): Promise<{ readonly handled: boolean }> {
+    const s =
+      (event.chatId ? this.sessions.get(event.chatId) : undefined) ??
+      [...this.sessions.values()].find((candidate) => candidate.sandboxId === event.sandboxId);
+    if (!s || s.sandboxId !== event.sandboxId) return { handled: false };
+    const now = Date.now();
+    switch (event.type) {
+      case "sandbox.ready":
+        s.healthCode = undefined;
+        if (s.workflow?.kind === "wake") this.sendEvent(s, "wake", "sandbox-ready");
+        if (s.workflow?.kind === "provision") this.sendEvent(s, "provision", "sandbox-ready");
+        break;
+      case "sandbox.archived": {
+        if (s.workflow?.kind === "sleep") this.sendEvent(s, "sleep", "sandbox-archived");
+        else if (s.workflow?.kind === "delete") this.sendEvent(s, "delete", "sandbox-archived");
+        else if (s.workflow?.kind === "wake") this.sendEvent(s, "wake", "sandbox-archived");
+        if (s.state === "ready") {
+          s.state = "sleeping";
+          s.awakeSince = undefined;
+          s.idleCheckAt = undefined;
+          this.noteStopped(s, event.createdAt ?? now);
+          const warmWindow = this.providerOf(s)?.capabilities.warmResumeWindowMs;
+          if (warmWindow !== undefined) s.warmUntil = (event.createdAt ?? now) + warmWindow;
+          this.ledger("stop", s, { detail: "stopped by webhook (sandbox.archived)" });
+          this.scheduleReconcile();
+        }
+        break;
+      }
+      case "sandbox.hydrated":
+        s.diskHydrating = false;
+        break;
+      case "sandbox.degraded":
+        s.healthCode = event.healthCode ?? event.reason ?? "degraded";
+        break;
+      case "sandbox.recovered":
+        s.healthCode = undefined;
+        break;
+      case "sandbox.error":
+        if (event.reason) s.healthCode = event.healthCode ?? event.reason;
+        if (s.workflow) this.sendEvent(s, s.workflow.kind, "sandbox-error");
+        break;
+    }
+    await this.saveSession(s);
+    await this.saveAccount();
+    return { handled: true };
   }
 
   async deleteSession(caller: CloudCaller, chatId: string): Promise<CloudResult<CloudSessionView>> {
@@ -1903,6 +2076,8 @@ export class CloudAccount extends DurableObject<Env> {
     s.awakeSince = undefined;
     s.wakeBlocked = undefined;
     s.expiryCheckAt = undefined;
+    s.warmUntil = undefined;
+    s.keepAwakeUntil = undefined;
     this.ledger("error", s, { detail: "its data expired" });
   }
 
@@ -1984,6 +2159,11 @@ export class CloudAccount extends DurableObject<Env> {
     }
     for (const s of [...this.sessions.values()]) {
       if (s.state !== "ready" || s.idleCheckAt === undefined || now < s.idleCheckAt) continue;
+      if (s.keepAwakeUntil !== undefined && now < s.keepAwakeUntil) {
+        s.idleCheckAt = s.keepAwakeUntil;
+        await this.saveSession(s);
+        continue;
+      }
       const dark = s.lastHeartbeatAt !== undefined && now - s.lastHeartbeatAt >= heartbeatStaleMs(s.beatEveryMs);
       const working =
         s.activeRuns - (s.waitingRuns ?? 0) > 0 ||
@@ -2430,6 +2610,8 @@ export class CloudAccount extends DurableObject<Env> {
     s.idleCheckAt = undefined;
     if (s.stoppedAt === undefined) this.noteStopped(s, Date.now());
     else s.expiryCheckAt = Date.now();
+    const warmWindow = this.providerOf(s)?.capabilities.warmResumeWindowMs;
+    s.warmUntil = warmWindow !== undefined ? Date.now() + warmWindow : undefined;
     this.ledger("stop", s);
     this.scheduleReconcile();
     const wake = s.pendingWake;

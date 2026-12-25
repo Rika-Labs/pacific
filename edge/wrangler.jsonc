@@ -76,7 +76,9 @@
       // users1 — every WorkOS user and organization (user-directory.ts).
       { "name": "USER_DIRECTORY", "class_name": "UserDirectory" },
       // rev/{reviewId} — PR review harness DO with on-demand Boat.dev VM (pr-reviewer-do.ts).
-      { "name": "PR_REVIEWERS", "class_name": "PrReviewer" }
+      { "name": "PR_REVIEWERS", "class_name": "PrReviewer" },
+      // bakery1/{orgId} — per-org project saved snapshot bakery (project-bakery.ts).
+      { "name": "PROJECT_BAKERY", "class_name": "ProjectBakery" }
     ]
   },
   "migrations": [
@@ -99,7 +101,8 @@
     { "tag": "v4", "new_sqlite_classes": ["PreviewRoom"] },
     { "tag": "v5", "new_sqlite_classes": ["CloudAccount", "CloudIndex"] },
     { "tag": "v6", "new_sqlite_classes": ["UserDirectory"] },
-    { "tag": "v7", "new_sqlite_classes": ["PrReviewer"] }
+    { "tag": "v7", "new_sqlite_classes": ["PrReviewer"] },
+    { "tag": "v8", "new_sqlite_classes": ["ProjectBakery"] }
   ],
   // Cloud device lifecycle (src/cloud/workflows.ts). Workflow names are
   // account-wide: the dev/test wrangler configs must never reuse them.
@@ -109,6 +112,7 @@
     { "name": "pacific-cloud-sleep", "binding": "CLOUD_SLEEP", "class_name": "SleepWorkflow" },
     // Explicit delete: stop → final usage read → DELETE (billing-exact).
     { "name": "pacific-cloud-delete", "binding": "CLOUD_DELETE", "class_name": "DeleteWorkflow" },
+    { "name": "pacific-cloud-snapshot-build", "binding": "CLOUD_SNAPSHOT_BUILD", "class_name": "SnapshotBuildWorkflow" },
     { "name": "pacific-account-purge", "binding": "ACCOUNT_PURGE", "class_name": "AccountPurgeWorkflow" }
   ],
   // The credential vault (edge/vault, deployed by its own job BEFORE this
@@ -229,7 +233,7 @@
     // while the device is busy). Remove on a paid plan: idle sleep
     // (CLOUD_IDLE_MINUTES) is ours.
     "CLOUD_TTL_SECONDS": "7200",
-    "CLOUD_IDLE_MINUTES": "10",
+    "CLOUD_IDLE_MINUTES": "5",
     // Most sessions per user whose machines may run at once; waking another
     // first sleeps the least recently active idle one.
     "CLOUD_MAX_AWAKE": "5",
@@ -291,7 +295,8 @@
           { "name": "CLOUD_ACCOUNTS", "class_name": "CloudAccount" },
           { "name": "CLOUD_INDEX", "class_name": "CloudIndex" },
           { "name": "USER_DIRECTORY", "class_name": "UserDirectory" },
-          { "name": "PR_REVIEWERS", "class_name": "PrReviewer" }
+          { "name": "PR_REVIEWERS", "class_name": "PrReviewer" },
+          { "name": "PROJECT_BAKERY", "class_name": "ProjectBakery" }
         ]
       },
       "workflows": [
@@ -299,6 +304,7 @@
         { "name": "pacific-staging-cloud-wake", "binding": "CLOUD_WAKE", "class_name": "WakeWorkflow" },
         { "name": "pacific-staging-cloud-sleep", "binding": "CLOUD_SLEEP", "class_name": "SleepWorkflow" },
         { "name": "pacific-staging-cloud-delete", "binding": "CLOUD_DELETE", "class_name": "DeleteWorkflow" },
+        { "name": "pacific-staging-cloud-snapshot-build", "binding": "CLOUD_SNAPSHOT_BUILD", "class_name": "SnapshotBuildWorkflow" },
         { "name": "pacific-staging-account-purge", "binding": "ACCOUNT_PURGE", "class_name": "AccountPurgeWorkflow" }
       ],
       "services": [{ "binding": "VAULT", "service": "pacific-vault-staging", "entrypoint": "VaultApi" }],
@@ -329,7 +335,7 @@
         "MODEL_LIST": "staging",
         "SANDBOX_PROVIDER": "boat",
         "CLOUD_TTL_SECONDS": "7200",
-        "CLOUD_IDLE_MINUTES": "10",
+        "CLOUD_IDLE_MINUTES": "5",
         "CLOUD_MAX_AWAKE": "5",
         "CLOUD_MACHINE": "default",
         "CLOUD_TEMPLATE": "pacific-cloud-dev",

@@ -70,13 +70,15 @@ export default defineConfig({
           CLOUD_ACCOUNTS: { className: "CloudAccount", useSQLite: true },
           CLOUD_INDEX: { className: "CloudIndex", useSQLite: true },
           USER_DIRECTORY: { className: "UserDirectory", useSQLite: true },
-          PR_REVIEWERS: { className: "PrReviewer", useSQLite: true }
+          PR_REVIEWERS: { className: "PrReviewer", useSQLite: true },
+          PROJECT_BAKERY: { className: "ProjectBakery", useSQLite: true }
         },
         workflows: {
           CLOUD_PROVISION: { name: "test-cloud-provision", className: "ProvisionWorkflow" },
           CLOUD_WAKE: { name: "test-cloud-wake", className: "WakeWorkflow" },
           CLOUD_SLEEP: { name: "test-cloud-sleep", className: "SleepWorkflow" },
           CLOUD_DELETE: { name: "test-cloud-delete", className: "DeleteWorkflow" },
+          CLOUD_SNAPSHOT_BUILD: { name: "test-cloud-snapshot-build", className: "SnapshotBuildWorkflow" },
           ACCOUNT_PURGE: { name: "test-account-purge", className: "AccountPurgeWorkflow" }
         },
         serviceBindings: {
@@ -87,6 +89,7 @@ export default defineConfig({
           WORKOS_CLIENT_ID: "test-only",
           BOAT_API_KEY: "test-boat-key",
           BOAT_API_BASE: "https://boat.test/api/v1",
+          BOAT_WEBHOOK_SECRET: "boat_whsec_test",
           SANDBOX_PROVIDER: "boat",
           CLOUD_TTL_SECONDS: "7200",
           CLOUD_IDLE_MINUTES: "20",

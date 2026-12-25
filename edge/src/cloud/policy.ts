@@ -15,6 +15,8 @@ export type WorkflowKind = "provision" | "wake" | "sleep" | "delete";
 
 export const cloudAccountName = (orgId: string, userId: string): string => `cloud1/${orgId}/${userId}`;
 
+export const projectBakeryName = (orgId: string): string => `bakery1/${orgId}`;
+
 export const CLOUD_DEVICE_PREFIX = "cloud-";
 
 export const newCloudDeviceId = (): string => `${CLOUD_DEVICE_PREFIX}${crypto.randomUUID()}`;
@@ -178,5 +180,5 @@ export const planEviction = (
 
 export const parseIdleMs = (raw: string | undefined): number => {
   const minutes = Number(raw);
-  return (Number.isFinite(minutes) && minutes > 0 ? minutes : 10) * 60_000;
+  return (Number.isFinite(minutes) && minutes > 0 ? minutes : 5) * 60_000;
 };

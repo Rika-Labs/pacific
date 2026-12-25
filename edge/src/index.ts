@@ -17,7 +17,9 @@ import { RegistryRoom } from "./registry-room";
 import { ChatRoom } from "./chat-room";
 import { CloudAccount } from "./cloud/cloud-account";
 import { CloudIndex } from "./cloud/cloud-index";
+import { ProjectBakery, SnapshotBuildWorkflow } from "./cloud/project-bakery";
 import { DeleteWorkflow, ProvisionWorkflow, SleepWorkflow, WakeWorkflow } from "./cloud/workflows";
+import { handleBoatWebhookRoute } from "./cloud/webhooks";
 import { AccountPurgeWorkflow } from "./account-purge";
 import {
   autoWakeCloudDevice,
@@ -44,8 +46,8 @@ import { captureWorkerError, handleErrorIngest, runErrorRetentionCron, withEdgeF
 import installSh from "./install.sh";
 import { withTodaysHeaders } from "./upstream-names";
 
-export { SessionRoom, DeviceRoom, RegistryRoom, ChatRoom, PreviewRoom, CloudAccount, CloudIndex, UserDirectory, PrReviewer };
-export { ProvisionWorkflow, WakeWorkflow, SleepWorkflow, DeleteWorkflow, AccountPurgeWorkflow };
+export { SessionRoom, DeviceRoom, RegistryRoom, ChatRoom, PreviewRoom, CloudAccount, CloudIndex, ProjectBakery, UserDirectory, PrReviewer };
+export { ProvisionWorkflow, WakeWorkflow, SleepWorkflow, DeleteWorkflow, SnapshotBuildWorkflow, AccountPurgeWorkflow };
 
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
@@ -104,6 +106,8 @@ const routeFetch = async (request: Request, env: Env, ctx: ExecutionContext, url
     if (adminRouted) return adminRouted;
     const billingRouted = await handleBillingPublicRoute(request, env, url);
     if (billingRouted) return billingRouted;
+    const boatWebhookRouted = await handleBoatWebhookRoute(request, env, url);
+    if (boatWebhookRouted) return boatWebhookRouted;
     const runnerRouted = await handleRunnerPublicRoute(request, env, url);
     if (runnerRouted) return runnerRouted;
     const usersRouted = await handleUserDirectoryRoute(request, env, url);

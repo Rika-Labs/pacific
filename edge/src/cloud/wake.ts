@@ -16,8 +16,11 @@ export const wakePollMs = (elapsedMs: number): number => {
   return elapsedMs < 30_000 ? 500 : 1_000;
 };
 
+export type WakeKind = "warm" | "cold";
+
 export interface WakeStages {
   readonly started: number;
+  wakeKind?: WakeKind;
   resumed?: number;
   ready?: number;
   engineStarted?: number;
@@ -129,6 +132,7 @@ export const fastWake = async (
 export interface WakeTrace {
   readonly requested: number;
   readonly asleepMs?: number;
+  wakeKind?: WakeKind;
   online?: number;
   stages?: WakeStages;
   engine?: EngineTiming;
@@ -157,7 +161,7 @@ export interface EngineTiming {
   updateResult?: string;
 }
 
-export const WAKE_STAGES = ["updating", "slow"] as const;
+export const WAKE_STAGES = ["updating", "slow", "setup", "resume", "handoff"] as const;
 export type WakeStage = (typeof WAKE_STAGES)[number];
 export const WAKE_STAGE_TTL_MS = 10 * 60_000;
 
@@ -242,6 +246,7 @@ export interface WakeTiming {
   readonly spans: Readonly<Record<string, number>>;
   readonly requestedAt: number;
   readonly asleepMs?: number;
+  readonly wakeKind?: WakeKind;
   readonly engineExit?: number | null;
   readonly engineRetried?: boolean;
   readonly slowReason?: string;
@@ -259,6 +264,7 @@ export const wakeTiming = (trace: WakeTrace, engine?: EngineTiming): WakeTiming 
   }
   const span = (from: string, to: string): [string, number][] =>
     at[from] !== undefined && at[to] !== undefined ? [[`${from}To${to[0]!.toUpperCase()}${to.slice(1)}`, at[to]! - at[from]!]] : [];
+  const wakeKind = trace.stages?.wakeKind ?? trace.wakeKind;
   return {
     at,
     spans: Object.fromEntries([
@@ -281,6 +287,7 @@ export const wakeTiming = (trace: WakeTrace, engine?: EngineTiming): WakeTiming 
     ]),
     requestedAt: trace.requested,
     ...(trace.asleepMs === undefined ? {} : { asleepMs: trace.asleepMs }),
+    ...(wakeKind === undefined ? {} : { wakeKind }),
     ...(trace.stages?.engineExit === undefined ? {} : { engineExit: trace.stages.engineExit }),
     ...(trace.stages?.engineRetried === undefined ? {} : { engineRetried: true }),
     ...(trace.stages?.slowReason === undefined ? {} : { slowReason: trace.stages.slowReason }),
