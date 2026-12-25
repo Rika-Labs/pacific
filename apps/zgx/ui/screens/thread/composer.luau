@@ -1226,8 +1226,9 @@ local function Composer(): Node
 							end
 						end
 					elseif cloud.on() then
+						local existing = cloud.session_for(s.id, nil)
 						local has_dormant = (type((s :: any).dormant_cloud_device_id) == "string" and (s :: any).dormant_cloud_device_id ~= "")
-							or cloud.session_for(s.id, nil) ~= nil
+							or (existing ~= nil and existing.state ~= "deleting" and existing.state ~= "data_expired")
 						local can_cloud = has_dormant
 						if not can_cloud and s.project then
 							for _, p in sessions.projects:get() do

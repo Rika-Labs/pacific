@@ -67,7 +67,9 @@ offer Cloud without asking that computer. A Cloud session's thread row is `{spac
 project>, deviceId: <session device>, cwd: /home/user/{repo}}`. Device lists hide session
 devices. Catalog requests aimed at a Cloud device (`ListHarnesses`, `ListModels`; the picker
 aims at the logical device while Cloud is picked) are answered by the asking engine from its own
-catalog restricted to Codex + Claude Code, so opening a composer never wakes a sandbox.
+catalog restricted to all 11 built-in Cloud agents (`CLOUD_AGENTS` in `edge/src/cloud/models.ts`:
+Claude Code, Codex, Cursor, Devin, Grok, Hermes, fx, Pi, OpenCode, Antigravity and Muse Code),
+so opening a composer never wakes a sandbox.
 
 ### Session lifecycle
 
@@ -226,7 +228,8 @@ its own, on its own machine, recorded with `parentChatId` = the parent's thread.
   runner bearer → `CloudAccount.createChildSession`): `parentChatId` must be the thread the
   runner's device runs (`byDevice`), and that thread must not itself be a delegate (403
   `too_deep`). The delegate takes the parent's project and repository — a machine never names
-  another repository — and `config.harness` must be Codex or Claude Code. The usual limits
+  another repository — and `config.harness` must be one of the 11 built-in Cloud harnesses
+  (`CLOUD_AGENTS`, checked by `isChildConfig`). The usual limits
   hold: credits, and `CLOUD_MAX_AWAKE` machines at once. A runner request without
   `parentChatId` is refused (a machine never acts as the user).
 - **Its thread row** is written by the edge, as the user (`chats/{chatId}`: the new machine as
@@ -317,7 +320,7 @@ waitingRuns, diskUsedBytes, diskTotalBytes}` every 60 s, where
 input, file writes, actions — never requests that only look (lists, reads, searches, watches, status:
 `runner::passive`), and never open links or streams, so an app merely displaying a Cloud thread
 doesn't keep its machine awake.
-The DO alarm puts the device to sleep after `CLOUD_IDLE_MINUTES` (default 10) without activity.
+The DO alarm puts the device to sleep after `CLOUD_IDLE_MINUTES` (default 5) without activity.
 When the provider requires auto-stop (Boat trial: ≤2 h), the DO re-extends the TTL while runs
 are active, and a provider-initiated stop is detected and recorded as sleep.
 
@@ -495,8 +498,9 @@ A Cloud machine keeps the release's `pacific-engine` (78 MB). From 2026-11-07 to
 installer, the updater and the tidy left it out, when the unit's `pacific headless` linked the engine;
 since 0.3.0 the release's `pacific` is the zgx app, whose `pacific headless` runs that `pacific-engine`, so
 a machine without it exited at once and never enrolled. The installer keeps it now, and a repair
-(`~/.pacific/repair-engine`, the unit's `ExecStartPre=-`, set up by the installer and every wake) puts
-it back before each start if an older updater left it out (edge/src/cloud/install-script.ts).
+(`~/.pacific/repair-engine`, the unit's `ExecStartPre=-`, installed at provision/install time rather
+than on hot wake) puts it back before each start if an older updater left it out
+(`edge/src/cloud/install-script.ts`).
 
 A longer wake reads as updating: the engine says so (`POST /runner/wake-stage`), `CloudSession.stage`
 is `updating` while it lasts (a stage nobody clears stops showing after 10 minutes), the desktop's
@@ -517,8 +521,8 @@ agent in under 5 s; today's floor is below.
 | Release check | us | one small request beside the rest of the boot; a newer release is installed first ("Engine updates on Cloud") |
 | Command → agent running | us | grants and git identity primed at boot; for 2 minutes after boot no agent CLI check (its install would hold the run) |
 
-The sleep's stop command brings machines provisioned before these units up to date, since
-nothing re-runs the installer.
+`STOP_ENGINE_COMMAND` runs `sudo systemctl stop ${CLOUD_UNIT_NAME}` (without unit rewrites or
+`repair-engine` injection on hot sleep).
 
 **Measuring.** Every wake writes a `wake_timing` ledger entry (detail: JSON, `WakeTiming` in
 `wake.ts`) and a `cloud.wake_timing` log line: when the machine is up, and again once the engine
@@ -1044,7 +1048,7 @@ provider for orphan sandboxes (logged as `{"event":"cloud.orphan", provider, san
 | `BOAT_API_KEY` | main Worker | Boat API. Scoped key with `sandbox.create`, `.read`, `.update`, `.stop`, `.resume`, `.delete` and `exec` |
 | `SANDBOX_PROVIDER` | main Worker var | provider for new sandboxes (`boat`; `fake` for local dev) |
 | `CLOUD_TTL_SECONDS` | main Worker var | unset on a paid plan (no auto-stop); `7200` on a Boat trial |
-| `CLOUD_IDLE_MINUTES` | main Worker var | idle sleep threshold (default 10) |
+| `CLOUD_IDLE_MINUTES` | main Worker var | idle sleep threshold (default 5) |
 | `RUNNER_JWT_PRIVATE_KEY` / `RUNNER_JWT_PUBLIC_KEY` | main Worker | ES256 runner tokens (JWK JSON; add a `kid` to rotate) |
 | `ADMIN_TOKEN` | main Worker | operator usage export (`/admin/cloud/usage`); route 404s when unset |
 | `VAULT_KEK` / `VAULT_KEK_PREVIOUS` | vault | record-encryption key (base64, 32 bytes) and the one being rotated out; keep an offline backup — secrets can't be read back |
@@ -1110,9 +1114,12 @@ snapshots keyed by `(repo, baseBranch)`:
   snapshot baked (`pproj-*`) storing `bakedSha`, `setupHash`, `baseTemplate`, `status`
   (`ready` / `building` / `failed`), `builtAt`, `lastUsedAt`, `lastError`, and `buildLogTail`.
   New sessions boot from the ready snapshot and pass `PACIFIC_CLOUD_SNAPSHOT_SHA` in session env.
-- **Secret isolation**: Bake sandboxes run with `noEnv: true` and strict prewarm isolation — no
-  user vault credentials or personal API keys are persisted into `ProjectBakery` snapshots.
-  Only repo dependencies and `.agents/setup` outputs are baked.
+- **Secret isolation (two-step `fetch-repo` + `run-setup`)**: Bake sandboxes run with
+  `noEnv: true` and strict prewarm isolation — no user vault credentials or personal API keys are
+  persisted into `ProjectBakery` snapshots. Baking splits repository fetch and setup execution into
+  two isolated steps: `fetch-repo` uses a short-lived clone token that is shredded before exit, and
+  `run-setup` executes untrusted `.agents/setup` with zero token in the script, environment, or
+  process tree. Only repo dependencies and `.agents/setup` outputs are baked.
 - **Management & UI**: `CloudSnapshotStatus` and `CloudRebuildSnapshot` RPCs power **Settings →
   Cloud → Project snapshots**, displaying status badges, commit SHA, build age, last error, and
   manual rebuild. `load_snapshots` failures surface a retryable error callout.

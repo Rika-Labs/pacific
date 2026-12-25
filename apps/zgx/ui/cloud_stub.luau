@@ -590,6 +590,7 @@ local CASES: { [string]: () -> any } = {
 	expires_later = function() return session_of { expires = os.time() + 30 * 86400 } end,
 	expires_today = function() return session_of { expires = os.time() + 3600 } end,
 	expired = function() return session_of { state = "data_expired" } end,
+	deleting = function() return session_of { state = "deleting" } end,
 	gone = function() return nil end,
 }
 for name, make in CASES do

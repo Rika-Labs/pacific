@@ -7381,6 +7381,7 @@ fn session_value(threads: &Threads, open: &Open, offline: bool) -> Value {
         ("queue", Value::List(queue.into())),
         ("waiting", waiting_value(&open.waiting)),
         ("cloud", Value::Bool(thread["cloud"].as_bool() == Some(true))),
+        ("dormant_cloud_device_id", s(&thread["dormantCloudDeviceId"])),
         ("todos", todos(open)),
         ("tasks", Value::List(tasks.into())),
     ];
