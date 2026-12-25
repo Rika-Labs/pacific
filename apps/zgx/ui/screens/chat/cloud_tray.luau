@@ -9,6 +9,16 @@ local M = {}
 
 local PUT_AWAY = ui.persist("cloud_alerts_put_away", {} :: { [string]: { [string]: string } })
 local HOUR = ui.state("cloud_alerts_hour", 0)
+local SETUP_BUSY = ui.state("cloud_setup_busy", false)
+local HOOK_LOG = ui.state("cloud_hook_log", {
+	open = false,
+	hook = "setup",
+	path = nil :: string?,
+	content = "",
+	exists = false,
+	loading = false,
+	error = nil :: string?,
+})
 
 export type Bind = {
 	chat: () -> string?,
@@ -137,11 +147,108 @@ function M.bind(c: Bind): any
 			return nil
 		end
 		local a = b.alert:get()
-		local line = if a and a.kind == "expiring" then nil else logic.line(s, { intent = intent })
+		local line = if a and a.kind == "expiring" then nil else logic.line(s, { intent = intent, now = b.now() })
 		if line and line.boot and c.sending and c.sending() then
 			line = nil
 		end
 		return { line = line }
+	end
+	function b.warm(): boolean
+		return logic.is_warm(b.session(), b.now())
+	end
+	function b.warm_label(): string?
+		return logic.warm_label(b.session(), b.now())
+	end
+	function b.keep_awake_active(): boolean
+		return logic.keep_awake_remaining(b.session(), b.now()) ~= nil
+	end
+	function b.keep_awake_label(): string
+		return logic.keep_awake_label(b.session(), b.now())
+	end
+	function b.keep_awake(hours: number?)
+		local s = b.session()
+		if s then
+			cloud.keep_awake(s.chat, hours or 4)
+		end
+	end
+	function b.moving(): cloud.MovingState?
+		return cloud.moving_state(c.chat())
+	end
+	function b.move_chat(target: string, stop_active_turn: boolean?)
+		local chat = c.chat()
+		if chat then
+			cloud.move_chat(chat, target, { stop_active_turn = stop_active_turn })
+		end
+	end
+	b.setup_busy = SETUP_BUSY
+	function b.run_setup_again()
+		local s = b.session()
+		if not s or SETUP_BUSY:peek() then
+			return
+		end
+		SETUP_BUSY:set(true)
+		cloud.run_setup_again(s.chat):after(function()
+			SETUP_BUSY:set(false)
+			cloud.load_sessions(true)
+		end, function(e: any)
+			SETUP_BUSY:set(false)
+			local toast = require("@ds/toast")
+			local locale = require("@ds/locale")
+			local msg = if type(e) == "table" and type(e.message) == "string" and e.message ~= "failed" then e.message else nil
+			toast.show { title = locale.s("chat.cloud_machine.setup_failed"), body = msg, tone = "danger" }
+		end)
+	end
+	b.hook_log = HOOK_LOG
+	function b.open_hook_log(hook: string)
+		local s = b.session()
+		if not s then
+			return
+		end
+		b.hook_log:set({
+			open = true,
+			hook = hook,
+			path = nil,
+			content = "",
+			exists = false,
+			loading = true,
+			error = nil,
+		})
+		cloud.read_hook_log(s.chat, hook):after(function(res: any)
+			if b.hook_log:peek().hook ~= hook then
+				return
+			end
+			b.hook_log:set({
+				open = true,
+				hook = hook,
+				path = res and res.path,
+				content = (res and res.content) or "",
+				exists = res ~= nil and res.exists == true,
+				loading = false,
+				error = nil,
+			})
+		end, function(e: any)
+			if b.hook_log:peek().hook ~= hook then
+				return
+			end
+			local msg = if type(e) == "table" and type(e.message) == "string" then e.message else "failed"
+			b.hook_log:set({
+				open = true,
+				hook = hook,
+				path = nil,
+				content = "",
+				exists = false,
+				loading = false,
+				error = msg,
+			})
+		end)
+	end
+	function b.close_hook_log()
+		local cur = b.hook_log:peek()
+		if cur.open then
+			local next_log = table.clone(cur)
+			next_log.open = false
+			b.hook_log:set(next_log)
+		end
 	end
 	function b.dismiss()
 		local s, a = b.session(), b.alert:peek()
