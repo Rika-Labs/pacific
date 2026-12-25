@@ -594,7 +594,7 @@ export const handleCloudRoute = async (
         if (typeof parentThreadId !== "string" || !ID_RE.test(parentThreadId)) return jsonError(400, "bad_request", "Bad parentChatId.");
         if (branch !== undefined && (typeof branch !== "string" || branch.length > 255)) return jsonError(400, "bad_request", "Bad branch.");
         if (config !== undefined && !isChildConfig(config)) {
-          return jsonError(400, "bad_request", "Expected config {harness: codex | claude-code, …}.");
+          return jsonError(400, "bad_request", "Expected config with a supported Cloud harness.");
         }
         if (childKind !== undefined && !isChildKind(childKind)) {
           return jsonError(400, "bad_request", "Expected childKind 'side' or 'subagent'.");
@@ -615,7 +615,7 @@ export const handleCloudRoute = async (
         if (typeof parentThreadId !== "string" || !ID_RE.test(parentThreadId)) return jsonError(400, "bad_request", "Bad parentChatId.");
         if (branch !== undefined && (typeof branch !== "string" || branch.length > 255)) return jsonError(400, "bad_request", "Bad branch.");
         if (config !== undefined && !isChildConfig(config)) {
-          return jsonError(400, "bad_request", "Expected config {harness: codex | claude-code, …}.");
+          return jsonError(400, "bad_request", "Expected config with a supported Cloud harness.");
         }
         if (childKind !== undefined && !isChildKind(childKind)) {
           return jsonError(400, "bad_request", "Expected childKind 'side' or 'subagent'.");
@@ -753,7 +753,7 @@ export const autoWakeCloudDevice = (
 
 const isChildConfig = (config: unknown): config is Record<string, unknown> =>
   isObject(config) &&
-  (config.harness === "codex" || config.harness === "claude-code") &&
+  isCloudAgent(config.harness) &&
   JSON.stringify(config).length <= 4096;
 
 const isChildKind = (value: unknown): value is "side" | "subagent" =>

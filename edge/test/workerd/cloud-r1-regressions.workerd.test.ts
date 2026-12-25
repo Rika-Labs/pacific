@@ -4,7 +4,8 @@ import { HANDOFF_SHA256_HEADER } from "../../src/cloud/handoff";
 import { cloudAccountName } from "../../src/cloud/policy";
 import {
   STALE_BUILDING_MS,
-  buildFetchAndSetupCommand,
+  buildFetchRepoCommand,
+  buildRunSetupCommand,
   projectBakeryStub,
   projectSnapshotName,
   redactSecrets,
@@ -174,25 +175,30 @@ describe("R1-Edge regressions: ProjectBakery isolation, SSRF, Vault token, fenci
       .toBe("ready");
   });
 
-  it("hardens buildFetchAndSetupCommand (cleanup before setup, safe PATH quoting, PGID kill, executable check) and scrub/redaction", () => {
-    const cmd = buildFetchAndSetupCommand({
+  it("hardens buildFetchRepoCommand and buildRunSetupCommand (separate steps, safe PATH quoting, PGID kill, executable check) and scrub/redaction", () => {
+    const fetchCmd = buildFetchRepoCommand({
       cloneUrl: "https://github.com/acme/app.git",
       baseBranch: "main",
       repoDir: "app",
       cloneToken: "ghs_test_token_abc"
     });
-    const script = decodeWrappedScript(cmd);
-    const cleanupIdx = script.indexOf("cleanup_tok\nunset GIT_ASKPASS");
-    const setupIdx = script.indexOf('if [ -x ".agents/setup" ]');
-    expect(cleanupIdx).toBeGreaterThan(0);
-    expect(setupIdx).toBeGreaterThan(cleanupIdx);
-    expect(script).toContain("kill -TERM -\"$pgid\"");
-    expect(script).toContain("kill -KILL -\"$pgid\"");
-    expect(script).not.toContain("pkill -P $$");
-    expect(script).toContain("case \"$d\" in /*) ;; *) continue ;; esac");
-    expect(script).toContain("case \"$d\" in *[!A-Za-z0-9._/@+-]*) continue ;; esac");
-    expect(script).toContain("export PATH='%s'");
-    expect(script).toContain("PACIFIC_SETUP_WARNING=");
+    const fetchScript = decodeWrappedScript(fetchCmd);
+    expect(fetchScript).toContain("cleanup_tok\nunset GIT_ASKPASS");
+    expect(fetchScript).not.toContain(".agents/setup");
+    expect(fetchScript).not.toContain("PACIFIC_CLOUD_PREWARM=1");
+
+    const setupCmd = buildRunSetupCommand({ repoDir: "app" });
+    const setupScript = decodeWrappedScript(setupCmd);
+    expect(setupScript).not.toContain("ghs_test_token_abc");
+    expect(setupScript).not.toContain("GIT_ASKPASS");
+    expect(setupScript).toContain('if [ -x ".agents/setup" ]');
+    expect(setupScript).toContain("kill -TERM -\"$pgid\"");
+    expect(setupScript).toContain("kill -KILL -\"$pgid\"");
+    expect(setupScript).not.toContain("pkill -P $$");
+    expect(setupScript).toContain("case \"$d\" in /*) ;; *) continue ;; esac");
+    expect(setupScript).toContain("case \"$d\" in *[!A-Za-z0-9._/@+-]*) continue ;; esac");
+    expect(setupScript).toContain("export PATH='%s'");
+    expect(setupScript).toContain("PACIFIC_SETUP_WARNING=");
 
     // Expanded secret scrub targets and git config check
     for (const target of [
@@ -535,8 +541,16 @@ describe("R1-Edge regressions: hostPort safety, sharedSandbox lifecycle & fork s
             (c) => c.method === "POST" && c.path === `/sandboxes/${main.sandboxId}/fork`
           );
           if (!forkCall) return false;
-          const childSandbox = st.sandboxes.find((sb) => sb.env.PACIFIC_CLOUD_CHAT === forkedChild);
+          const childSandbox = st.sandboxes.find((sb) =>
+            st.calls.some(
+              (c) =>
+                c.sandboxId === sb.id &&
+                c.path.endsWith("/commands") &&
+                String(c.body?.command ?? "").includes(`.${child.deviceId}.`)
+            )
+          );
           if (!childSandbox) return false;
+          expect(childSandbox.env).toEqual({ PACIFIC_FORK_PENDING_SCRUB: "1" });
           const cmds = st.calls
             .filter((c) => c.sandboxId === childSandbox.id && c.path.endsWith("/commands"))
             .map((c) => String(c.body?.command ?? ""));

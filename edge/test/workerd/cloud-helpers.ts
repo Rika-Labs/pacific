@@ -122,12 +122,26 @@ export const createSession = (
     ...(branch !== undefined ? { branch } : {})
   });
 
+const enrollFromCommands = (calls: FakeState["calls"], sandboxId: string, deviceId: string): string | undefined => {
+  const re = new RegExp(`PACIFIC_RUNNER_ENROLL='([^']*\\.${deviceId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.[^']+)'`);
+  for (const c of calls) {
+    if (c.sandboxId !== sandboxId || !c.path.endsWith("/commands")) continue;
+    const cmd = String((c.body as { command?: unknown } | undefined)?.command ?? "");
+    const m = re.exec(cmd);
+    if (m) return m[1];
+  }
+  return undefined;
+};
+
 export const sandboxFor = async (deviceId: string) => {
   let found: FakeState["sandboxes"][number] | undefined;
   await expect
     .poll(
       async () => {
-        found = (await boatState()).sandboxes.find((s) => s.env.PACIFIC_RUNNER_ENROLL?.includes(`.${deviceId}.`));
+        const st = await boatState();
+        found =
+          st.sandboxes.find((s) => s.env.PACIFIC_RUNNER_ENROLL?.includes(`.${deviceId}.`)) ??
+          st.sandboxes.find((s) => enrollFromCommands(st.calls, s.id, deviceId) !== undefined);
         return found !== undefined;
       },
       { timeout: 10_000, interval: 50 }
@@ -136,8 +150,14 @@ export const sandboxFor = async (deviceId: string) => {
   return found!;
 };
 
-export const enrollCodeFor = async (deviceId: string) =>
-  (await sandboxFor(deviceId)).env.PACIFIC_RUNNER_ENROLL!.split(".").at(-1)!;
+export const enrollCodeFor = async (deviceId: string) => {
+  const sb = await sandboxFor(deviceId);
+  if (sb.env.PACIFIC_RUNNER_ENROLL) return sb.env.PACIFIC_RUNNER_ENROLL.split(".").at(-1)!;
+  const st = await boatState();
+  const fromCmd = enrollFromCommands(st.calls, sb.id, deviceId);
+  if (!fromCmd) throw new Error(`No enrollment code found for ${deviceId}`);
+  return fromCmd.split(".").at(-1)!;
+};
 
 export interface RunnerKey {
   readonly publicKey: string;

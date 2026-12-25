@@ -130,6 +130,69 @@ export const ENSURE_REPAIR =
   `{ [ "$c" = 0 ] || sudo systemctl daemon-reload; }; ` +
   `rm -f "$t"; } >/dev/null 2>&1 || true`;
 
+export const SCRUB_TARGETS: readonly string[] = [
+  '"$HOME/.pacific/env"',
+  '"$HOME/.pacific/runner-key"',
+  '"$HOME/.pacific/runner.json"',
+  '"$HOME/.pacific/cloud-session.json"',
+  '"$HOME/.pacific/cloud"',
+  '"$HOME/.pacific/logs/setup.log"',
+  '"$HOME/.gitconfig"',
+  '"$HOME/.git-credentials"',
+  '"$HOME/.netrc"',
+  '"$HOME/.config/gh/hosts.yml"',
+  '"$HOME/.config/gcloud"',
+  '"$HOME/.aws/credentials"',
+  '"$HOME/.azure"',
+  '"$HOME/.kube/config"',
+  '"$HOME/.gnupg"',
+  '"$HOME/.npmrc"',
+  '"$HOME/.pypirc"',
+  '"$HOME/.docker/config.json"',
+  '"$HOME/.claude.json"',
+  '"$HOME/.claude/.credentials.json"',
+  '"$HOME/.codex/auth.json"',
+  '"$HOME/.bash_history"',
+  '"$HOME/.zsh_history"',
+  '"$HOME/.local/share/keyrings"'
+];
+
+export const SCRUB_GLOBS: readonly string[] = [
+  '"$HOME"/.pacific/docs.sqlite*',
+  '"$HOME"/.pacific/logs/*',
+  '"$HOME"/.config/git/*',
+  '"$HOME"/.ssh/*',
+  '/tmp/.pacific-*',
+  '/tmp/*token*',
+  '/var/tmp/*token*'
+];
+
+export const FORK_SCRUB_EXTRA_TARGETS: readonly string[] = [
+  '"$HOME/.pacific/.fork-pending-scrub"',
+  '"$HOME/.pacific/handoff-applied"',
+  '"$HOME/.pacific/snapshot-booted"'
+];
+
+export const CLOUD_SERVICE_UNIT = `[Unit]
+Description=Pacific Cloud engine
+StartLimitIntervalSec=0
+
+[Service]
+User=$run_user
+WorkingDirectory=$home
+Environment=HOME=$home
+EnvironmentFile=$data/env
+ExecStartPre=/bin/sh -c 'if [ "\\\${PACIFIC_FORK_PENDING_SCRUB:-}" = "1" ] || tr "\\\\0" "\\\\n" </proc/1/environ 2>/dev/null | grep -qx "PACIFIC_FORK_PENDING_SCRUB=1"; then exit 78; fi'
+ExecStart=$app/current/pacific headless
+Restart=always
+RestartSec=1
+RestartPreventExitStatus=78
+# A program an agent runs that the kernel kills for memory dies alone: the
+# engine (and every thread on the machine) carries on. systemd's default stops
+# the whole unit, so one runaway build or test restarted the engine.
+OOMPolicy=continue
+`;
+
 export const CLOUD_INSTALL_SCRIPT = `#!/bin/sh
 # Pacific Cloud engine installer (edge/src/cloud/install-script.ts).
 # POSIX sh, idempotent, provider-neutral.
@@ -222,26 +285,7 @@ fi
 
 unit_new="$(mktemp "$data/.unit.XXXXXX")"
 cat >"$unit_new" <<UNIT
-[Unit]
-Description=Pacific Cloud engine
-StartLimitIntervalSec=0
-
-[Service]
-User=$run_user
-WorkingDirectory=$home
-Environment=HOME=$home
-EnvironmentFile=$data/env
-ExecStart=$app/current/pacific headless
-Restart=always
-RestartSec=1
-# A program an agent runs that the kernel kills for memory dies alone: the
-# engine (and every thread on the machine) carries on. systemd's default stops
-# the whole unit, so one runaway build or test restarted the engine.
-OOMPolicy=continue
-
-[Install]
-WantedBy=multi-user.target
-UNIT
+${CLOUD_SERVICE_UNIT}UNIT
 if sudo cmp -s "$unit_new" "$unit"; then
   rm -f "$unit_new"
 else
@@ -285,7 +329,8 @@ rm -f "$data/.fork-pending-scrub"
 # A pacific-engine an update leaves out is put back before each start.
 ${ENSURE_REPAIR}
 sudo systemctl daemon-reload
-sudo systemctl enable ${CLOUD_UNIT_NAME} ${CLOUD_BOOT_UNIT_NAME} >/dev/null
+sudo systemctl disable ${CLOUD_UNIT_NAME} 2>/dev/null || true
+sudo systemctl enable ${CLOUD_BOOT_UNIT_NAME} >/dev/null
 sudo systemctl start ${CLOUD_BOOT_UNIT_NAME}
 if [ "$restart" = 1 ]; then
   sudo systemctl restart ${CLOUD_UNIT_NAME}

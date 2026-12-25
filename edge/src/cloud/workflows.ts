@@ -3,11 +3,14 @@ import { NonRetryableError } from "cloudflare:workflows";
 import type { Env } from "../env";
 import type { LifecycleParams, ProvisionParams } from "./cloud-account";
 import {
+  FORK_SCRUB_EXTRA_TARGETS,
   QUIESCE_ABORT_PARK_COMMAND,
   QUIESCE_BUSY_EXIT,
   QUIESCE_ENGINE_COMMAND,
   QUIESCE_PARK_COMMAND,
   RESTART_ENGINE_COMMAND,
+  SCRUB_GLOBS,
+  SCRUB_TARGETS,
   STOP_ENGINE_COMMAND,
   WAKE_OR_START_COMMAND,
   installCommand,
@@ -86,7 +89,7 @@ const SCRUB_FORK_IDENTITY_COMMAND = [
   `set -eu`,
   `sudo systemctl stop pacific-cloud.service 2>/dev/null || true`,
   `sudo systemctl stop zeron-cloud.service 2>/dev/null || true`,
-  `rm -rf "$HOME/.pacific/runner.json" "$HOME/.pacific/runner-key" "$HOME/.pacific/env" "$HOME/.pacific/cloud" "$HOME"/.pacific/logs/* "$HOME/.pacific/handoff-applied" "$HOME/.pacific/snapshot-booted" "$HOME/.pacific/cloud-session.json" "$HOME/.pacific/.fork-pending-scrub" "$HOME"/.pacific/docs.sqlite* "$HOME"/.ssh/* "$HOME/.netrc" "$HOME/.git-credentials" "$HOME/.config/gh/hosts.yml" "$HOME/.aws/credentials" "$HOME/.npmrc" "$HOME/.pypirc" "$HOME/.docker/config.json" "$HOME/.claude/.credentials.json" "$HOME/.codex/auth.json"`
+  `rm -rf ${[...SCRUB_TARGETS, ...FORK_SCRUB_EXTRA_TARGETS, ...SCRUB_GLOBS].join(" ")}`
 ].join("\n");
 
 const pollSandbox = async (
@@ -250,7 +253,7 @@ export class ProvisionWorkflow extends WorkflowEntrypoint<Env, ProvisionParams> 
                 idempotencyKey: `${p.deviceId}-g${p.generation}-fork`,
                 machine,
                 ttlSeconds,
-                env: { ...env, PACIFIC_FORK_PENDING_SCRUB: "1" },
+                env: { PACIFIC_FORK_PENDING_SCRUB: "1" },
                 noEnv: true
               });
               return { id: forked.sandboxId, createdAt: forked.createdAt ?? Date.now(), forked: true };

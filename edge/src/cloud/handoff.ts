@@ -203,13 +203,17 @@ export const handleHandoffRoute = async (
       await env.BLOBS.delete(key);
       return json({ error: "not_found" }, 404);
     }
+    const storedSha = object.customMetadata?.sha256;
+    if (!storedSha || !SHA256_RE.test(storedSha)) {
+      return json({ error: "missing_sha256", message: "Handoff bundle is missing integrity metadata." }, 500);
+    }
     const headers = new Headers({
       "content-type": "application/octet-stream",
       "content-length": String(object.size),
       "cache-control": "private, no-store",
       "x-content-type-options": "nosniff"
     });
-    if (object.customMetadata?.sha256) headers.set(HANDOFF_SHA256_HEADER, object.customMetadata.sha256);
+    headers.set(HANDOFF_SHA256_HEADER, storedSha);
     if (Number.isFinite(expiresAt)) headers.set(HANDOFF_EXPIRES_HEADER, String(expiresAt));
     return new Response(object.body, { headers });
   }
