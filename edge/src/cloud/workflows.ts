@@ -4,6 +4,7 @@ import type { Env } from "../env";
 import type { LifecycleParams, ProvisionParams } from "./cloud-account";
 import {
   FORK_SCRUB_EXTRA_TARGETS,
+  FORK_SCRUB_MARKER_NAME,
   QUIESCE_ABORT_PARK_COMMAND,
   QUIESCE_BUSY_EXIT,
   QUIESCE_ENGINE_COMMAND,
@@ -89,6 +90,7 @@ const SCRUB_FORK_IDENTITY_COMMAND = [
   `set -eu`,
   `sudo systemctl stop pacific-cloud.service 2>/dev/null || true`,
   `sudo systemctl stop zeron-cloud.service 2>/dev/null || true`,
+  `sudo rm -f /etc/systemd/system/${FORK_SCRUB_MARKER_NAME}`,
   `rm -rf ${[...SCRUB_TARGETS, ...FORK_SCRUB_EXTRA_TARGETS, ...SCRUB_GLOBS].join(" ")}`
 ].join("\n");
 
@@ -253,7 +255,7 @@ export class ProvisionWorkflow extends WorkflowEntrypoint<Env, ProvisionParams> 
                 idempotencyKey: `${p.deviceId}-g${p.generation}-fork`,
                 machine,
                 ttlSeconds,
-                env: { PACIFIC_FORK_PENDING_SCRUB: "1" },
+                env: { PACIFIC_FORK_PENDING_SCRUB: `${p.deviceId}-g${p.generation}` },
                 noEnv: true
               });
               return { id: forked.sandboxId, createdAt: forked.createdAt ?? Date.now(), forked: true };

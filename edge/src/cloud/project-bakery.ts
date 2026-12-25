@@ -181,8 +181,8 @@ git_safe() {
 repo_dir="$HOME/${input.repoDir}"
 mkdir -p "$(dirname "$repo_dir")"
 if [ -d "$repo_dir/.git" ]; then
-  # Neutralize any .git/config, hooks, or attributes from a reused snapshot BEFORE using a live clone token.
-  rm -rf "$repo_dir/.git/config" "$repo_dir/.git/hooks" "$repo_dir/.git/info/attributes"
+  # Neutralize any .git/config, commondir, worktree config, hooks, or attributes from a reused snapshot BEFORE using a live clone token.
+  rm -rf "$repo_dir/.git/config" "$repo_dir/.git/config.worktree" "$repo_dir/.git/commondir" "$repo_dir/.git/hooks" "$repo_dir/.git/info/attributes"
   mkdir -p "$repo_dir/.git/hooks" "$repo_dir/.git/info"
   printf '[core]\\n\\trepositoryformatversion = 0\\n\\tfilemode = true\\n\\tbare = false\\n' >"$repo_dir/.git/config"
   cd "$repo_dir"
@@ -281,7 +281,7 @@ const SCRUB_TARGETS_STR = SCRUB_TARGETS.join(" ");
 const SCRUB_GLOBS_STR = SCRUB_GLOBS.join(" ");
 
 export const GIT_SECRET_PATTERN =
-  "x-access-token|ghs_|ghp_|github_pat_|Authorization:|Bearer |Basic |insteadOf|credential\\..*helper|credential\\.helper|hooksPath|fsmonitor|sshCommand|extraHeader|include\\.|includeIf\\.|filter\\.|alias\\.|gitProxy|http\\..*proxy|sslVerify|askPass|diff\\.external|://[^/\\s]+:[^@\\s]+@";
+  "x-access-token|ghs_|ghp_|github_pat_|Authorization:|Bearer |Basic |insteadOf|credential\\..*helper|credential\\.helper|hooksPath|fsmonitor|sshCommand|extraHeader|include\\.|includeIf\\.|filter\\.|alias\\.|gitProxy|http\\..*proxy|sslVerify|askPass|diff\\.external|://[^/[:space:]]+:[^@[:space:]]+@";
 
 export const SECRET_SCRUB_AND_VERIFY_COMMAND = [
   `set -eu`,
@@ -313,6 +313,10 @@ export const SECRET_SCRUB_AND_VERIFY_COMMAND = [
   `done)"`,
   `if [ -n "$bad_git" ]; then`,
   `  echo "SCRUB_FAILED: git config contains secret or unsafe directive: $bad_git" >&2; exit 1`,
+  `fi`,
+  `bad_commondir="$(find "$HOME" \\( -path '*/.git/commondir' -o -path '*/.git/config.worktree' \\) 2>/dev/null || true)"`,
+  `if [ -n "$bad_commondir" ]; then`,
+  `  echo "SCRUB_FAILED: unsafe git commondir or config.worktree found: $bad_commondir" >&2; exit 1`,
   `fi`,
   `if [ -d ".git" ] && git config --local --list 2>/dev/null | grep -Eiq "$GIT_SECRET_RE"; then`,
   `  echo "SCRUB_FAILED: git local config contains token" >&2; exit 1`,

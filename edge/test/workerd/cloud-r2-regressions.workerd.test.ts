@@ -415,8 +415,9 @@ describe("R2-Edge: webhook strictness, atomic claim & out-of-order guards", () =
 });
 
 describe("R2-Edge: fork noEnv:true, scrub hardening, sharedSandbox retry/attach & Boat URL validation", () => {
-  it("passes noEnv:true and PACIFIC_FORK_PENDING_SCRUB=1 on fork, guards CLOUD_BOOT_UNIT, and expands fork scrub", async () => {
-    expect(CLOUD_BOOT_UNIT).toContain("PACIFIC_FORK_PENDING_SCRUB=1");
+  it("passes noEnv:true and per-fork PACIFIC_FORK_PENDING_SCRUB on fork, guards CLOUD_BOOT_UNIT, and expands fork scrub", async () => {
+    expect(CLOUD_BOOT_UNIT).toContain("PACIFIC_FORK_PENDING_SCRUB");
+    expect(CLOUD_BOOT_UNIT).toContain(".pacific-fork-scrubbed");
     expect(CLOUD_BOOT_UNIT).toContain("/proc/1/environ");
 
     const u = newUser("r2-fork");
@@ -440,7 +441,10 @@ describe("R2-Edge: fork noEnv:true, scrub hardening, sharedSandbox retry/attach 
           const forkCall = st.calls.find((c) => c.method === "POST" && c.path === `/sandboxes/${main.sandboxId}/fork`);
           if (!forkCall) return false;
           expect(forkCall.body?.noEnv).toBe(true);
-          expect(forkCall.body?.env).toEqual({ PACIFIC_FORK_PENDING_SCRUB: "1" });
+          expect(Object.keys((forkCall.body?.env as Record<string, string>) ?? {})).toEqual(["PACIFIC_FORK_PENDING_SCRUB"]);
+          expect((forkCall.body?.env as Record<string, string>).PACIFIC_FORK_PENDING_SCRUB).toMatch(
+            new RegExp(`^${child.deviceId}-g\\d+$`)
+          );
           const childSandbox = st.sandboxes.find((sb) =>
             st.calls.some(
               (c) =>
@@ -450,7 +454,8 @@ describe("R2-Edge: fork noEnv:true, scrub hardening, sharedSandbox retry/attach 
             )
           );
           if (!childSandbox) return false;
-          expect(childSandbox.env).toEqual({ PACIFIC_FORK_PENDING_SCRUB: "1" });
+          expect(Object.keys(childSandbox.env ?? {})).toEqual(["PACIFIC_FORK_PENDING_SCRUB"]);
+          expect(childSandbox.env?.PACIFIC_FORK_PENDING_SCRUB).toMatch(new RegExp(`^${child.deviceId}-g\\d+$`));
           const scrubCmd = st.calls
             .filter((c) => c.sandboxId === childSandbox.id && c.path.endsWith("/commands"))
             .map((c) => String(c.body?.command ?? ""))

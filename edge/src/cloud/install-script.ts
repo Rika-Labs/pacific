@@ -2,6 +2,8 @@ import { installOnEither, quiesceOnEither, restartOnEither, startOnEither, stopO
 
 export const CLOUD_UNIT_NAME = "pacific-cloud.service";
 
+export const FORK_SCRUB_MARKER_NAME = ".pacific-fork-scrubbed";
+
 export const CLOUD_BOOT_UNIT_NAME = "pacific-cloud-boot.service";
 export const CLOUD_BOOT_UNIT = `[Unit]
 Description=Start the Pacific Cloud engine when the machine comes back
@@ -9,7 +11,7 @@ Description=Start the Pacific Cloud engine when the machine comes back
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/sh -c 'if [ "\${PACIFIC_FORK_PENDING_SCRUB:-}" = "1" ] || tr "\\0" "\\n" </proc/1/environ 2>/dev/null | grep -qx "PACIFIC_FORK_PENDING_SCRUB=1"; then exit 0; fi; exec /bin/systemctl start --no-block ${CLOUD_UNIT_NAME}'
+ExecStart=/bin/sh -c 'tok="\${PACIFIC_FORK_PENDING_SCRUB:-}"; [ -n "$tok" ] || tok="$(tr "\\\\0" "\\\\n" </proc/1/environ 2>/dev/null | sed -n "s/^PACIFIC_FORK_PENDING_SCRUB=//p" | head -n 1)"; if [ -n "$tok" ] && [ "$(cat /etc/systemd/system/${FORK_SCRUB_MARKER_NAME} 2>/dev/null || true)" != "$tok" ]; then exit 0; fi; exec /bin/systemctl start --no-block ${CLOUD_UNIT_NAME}'
 
 [Install]
 WantedBy=multi-user.target
@@ -182,7 +184,7 @@ User=$run_user
 WorkingDirectory=$home
 Environment=HOME=$home
 EnvironmentFile=$data/env
-ExecStartPre=/bin/sh -c 'if [ "\\\${PACIFIC_FORK_PENDING_SCRUB:-}" = "1" ] || tr "\\\\0" "\\\\n" </proc/1/environ 2>/dev/null | grep -qx "PACIFIC_FORK_PENDING_SCRUB=1"; then exit 78; fi'
+ExecStartPre=+/bin/sh -c 'tok="\\\${PACIFIC_FORK_PENDING_SCRUB:-}"; [ -n "\\$tok" ] || tok="\\$(tr "\\\\\\\\0" "\\\\\\\\n" </proc/1/environ 2>/dev/null | sed -n "s/^PACIFIC_FORK_PENDING_SCRUB=//p" | head -n 1)"; if [ -n "\\$tok" ] && [ "\\$(cat $unit_dir/${FORK_SCRUB_MARKER_NAME} 2>/dev/null || true)" != "\\$tok" ]; then exit 78; fi'
 ExecStart=$app/current/pacific headless
 Restart=always
 RestartSec=1
@@ -326,6 +328,16 @@ if [ ! -f "$home/.ascii/playbook.json" ]; then
 fi
 
 rm -f "$data/.fork-pending-scrub"
+fork_tok="\${PACIFIC_FORK_PENDING_SCRUB:-}"
+if [ -z "$fork_tok" ]; then
+  fork_tok="$(sudo sh -c 'tr "\\0" "\\n" </proc/1/environ 2>/dev/null | sed -n "s/^PACIFIC_FORK_PENDING_SCRUB=//p" | head -n 1' 2>/dev/null || true)"
+fi
+if [ -n "$fork_tok" ]; then
+  fork_tmp="$(mktemp "$data/.fork-scrub.XXXXXX")"
+  printf '%s\\n' "$fork_tok" >"$fork_tmp"
+  sudo install -m 0644 "$fork_tmp" "$unit_dir/${FORK_SCRUB_MARKER_NAME}"
+  rm -f "$fork_tmp"
+fi
 # A pacific-engine an update leaves out is put back before each start.
 ${ENSURE_REPAIR}
 sudo systemctl daemon-reload

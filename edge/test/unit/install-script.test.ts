@@ -151,7 +151,8 @@ describe("cloud install script", { timeout: 60_000 }, () => {
     expect(unit).toContain(`ExecStart=${join(data, "app", "current", "pacific")} headless`);
     expect(unit).toContain("Restart=always");
     expect(unit).toContain("RestartPreventExitStatus=78");
-    expect(unit).toContain('ExecStartPre=/bin/sh -c \'if [ "${PACIFIC_FORK_PENDING_SCRUB:-}" = "1" ] || tr "\\0" "\\n" </proc/1/environ 2>/dev/null | grep -qx "PACIFIC_FORK_PENDING_SCRUB=1"; then exit 78; fi\'');
+    expect(unit).toContain("ExecStartPre=+/bin/sh -c 'tok=\"${PACIFIC_FORK_PENDING_SCRUB:-}\";");
+    expect(unit).toContain(`.pacific-fork-scrubbed`);
     expect(unit).not.toContain("[Install]");
     expect(unit).not.toContain("WantedBy=multi-user.target");
     expect(calls().filter((c) => c.startsWith("curl"))).toHaveLength(2);
@@ -226,10 +227,54 @@ describe("cloud install script", { timeout: 60_000 }, () => {
     const boot = readFileSync(join(units, "pacific-cloud-boot.service"), "utf8");
     expect(boot).toBe(CLOUD_BOOT_UNIT);
     expect(boot).toContain("RemainAfterExit=yes\n");
-    expect(boot).toContain("PACIFIC_FORK_PENDING_SCRUB=1");
+    expect(boot).toContain("PACIFIC_FORK_PENDING_SCRUB");
+    expect(boot).toContain("/etc/systemd/system/.pacific-fork-scrubbed");
     expect(boot).toContain("/proc/1/environ");
     expect(boot).toContain("exec /bin/systemctl start --no-block pacific-cloud.service");
     expect(boot).toContain("WantedBy=multi-user.target\n");
+  });
+
+  it("blocks ExecStartPre on forked tokens until install writes the matching clearance marker", () => {
+    const { home, units, run } = setup();
+    run("org.user.cloud-1.codeA");
+    const unit = readFileSync(join(units, "pacific-cloud.service"), "utf8");
+    const match = unit.match(/ExecStartPre=\+\/bin\/sh -c '([^']+)'/);
+    expect(match).not.toBeNull();
+    // Simulate systemd unescaping \\ -> \ before passing to /bin/sh -c.
+    const guardCmd = match![1].replace(/\\\\/g, "\\");
+    // Unscrubbed fork token must exit 78.
+    let code = 0;
+    try {
+      execFileSync("/bin/sh", ["-c", guardCmd], { env: { PATH: "/usr/bin:/bin", PACIFIC_FORK_PENDING_SCRUB: "cloud-child-g1" } });
+    } catch (err) {
+      code = (err as { status?: number }).status ?? -1;
+    }
+    expect(code).toBe(78);
+
+    // Running install with that fork token writes the matching clearance marker so ExecStartPre exits 0.
+    execFileSync("sh", [join(root, "install.sh")], {
+      env: {
+        PATH: `${join(root, "bin")}:/usr/bin:/bin`,
+        ...session("org.user.cloud-child.codeChild"),
+        PACIFIC_CLOUD_HOME: home,
+        PACIFIC_CLOUD_UNIT_DIR: units,
+        PACIFIC_FORK_PENDING_SCRUB: "cloud-child-g1"
+      },
+      encoding: "utf8"
+    });
+    expect(readFileSync(join(units, ".pacific-fork-scrubbed"), "utf8").trim()).toBe("cloud-child-g1");
+    expect(() =>
+      execFileSync("/bin/sh", ["-c", guardCmd], { env: { PATH: "/usr/bin:/bin", PACIFIC_FORK_PENDING_SCRUB: "cloud-child-g1" } })
+    ).not.toThrow();
+
+    // A grandchild fork with a new token is blocked again (exits 78).
+    let grandchildCode = 0;
+    try {
+      execFileSync("/bin/sh", ["-c", guardCmd], { env: { PATH: "/usr/bin:/bin", PACIFIC_FORK_PENDING_SCRUB: "cloud-grandchild-g1" } });
+    } catch (err) {
+      grandchildCode = (err as { status?: number }).status ?? -1;
+    }
+    expect(grandchildCode).toBe(78);
   });
 
   describe("the sleep's stop command", () => {

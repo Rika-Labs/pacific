@@ -550,7 +550,8 @@ describe("R1-Edge regressions: hostPort safety, sharedSandbox lifecycle & fork s
             )
           );
           if (!childSandbox) return false;
-          expect(childSandbox.env).toEqual({ PACIFIC_FORK_PENDING_SCRUB: "1" });
+          expect(Object.keys(childSandbox.env ?? {})).toEqual(["PACIFIC_FORK_PENDING_SCRUB"]);
+          expect(childSandbox.env?.PACIFIC_FORK_PENDING_SCRUB).toMatch(new RegExp(`^${child.deviceId}-g\\d+$`));
           const cmds = st.calls
             .filter((c) => c.sandboxId === childSandbox.id && c.path.endsWith("/commands"))
             .map((c) => String(c.body?.command ?? ""));

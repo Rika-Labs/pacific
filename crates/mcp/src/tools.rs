@@ -170,26 +170,26 @@ fn catalog() -> Vec<ToolDef> {
         },
         ToolDef {
             name: DEVICE_STATS,
-            description: "One device's machine stats, asked live of that device (local when omitted): OS (name, version, kernel, architecture), CPU (model, physical and logical cores), memory (total and available bytes), storage (the volumes holding Pacific's data and the home folder, plus every local volume: mount point, filesystem, total/available/used bytes), GPU names where the platform says them cheaply, uptime, load average (Unix), battery, and the Pacific engine version. Any field is null when that machine can't say. Another device answers within about 5 s, or the error says it's offline (with when it was last seen) or its Pacific is too old. Reports are cached for 5 s.",
+            description: "Live machine stats for a device (local if omitted): OS, CPU, memory, storage volumes, GPU, uptime, load, battery, and engine version (null if unavailable; cached 5 s).",
             input_schema: json!({ "type": "object", "properties": { "device": device_schema() } }),
         },
         ToolDef {
             name: "list_projects",
-            description: "Projects: folders on specific devices. Filter by device (id or name); omit for all projects. Use ids when names or paths repeat.",
+            description: "Projects (folders on devices). Filter by device (id or name); omit for all.",
             input_schema: json!({ "type": "object", "properties": { "device": device_schema() } }),
         },
         ToolDef {
             name: "list_harnesses",
-            description: "Agent harnesses (claude-code, codex, cursor, …) on the chosen device (local when omitted). `connected` = installed, enabled and not known to be signed out: those are the providers you can delegate to, whichever provider you are. `signedIn` is null when the login state is unknown.",
+            description: "Agent harnesses on a device (local if omitted). `connected` = installed, enabled, and not signed out; `signedIn` is null if unknown.",
             input_schema: json!({ "type": "object", "properties": { "device": device_schema() } }),
         },
         ToolDef {
             name: "list_models",
-            description: "Models a harness offers on the chosen device (local engine when omitted). Model ids are harness-specific strings; pass one to create_thread.",
+            description: "Models a harness offers on a device (local if omitted) for create_thread.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "harness": { "type": "string", "description": "Harness id, e.g. claude-code or codex." },
+                    "harness": { "type": "string" },
                     "device": device_schema()
                 },
                 "required": ["harness"]
@@ -197,14 +197,14 @@ fn catalog() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "list_threads",
-            description: "Threads with project, device, harness/model, sidebar status, and last activity. Status is working, waiting (its turn ended into waiting on work that wakes it: waitingOn says what), awaitingInput (needs input), completed (unseen result), errored, or idle. statusStale marks expired live reports; terminalActivity explains OSC 7501 reports. sessionStatus is native execution state. Newest activity first.",
+            description: "Threads (newest activity first) with project, device, harness/model, status (working|waiting|awaitingInput|completed|errored|idle), waitingOn, statusStale, terminalActivity, and sessionStatus.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "project": { "type": "string", "description": "Only threads in this project (id, path, or name)." },
-                    "device": { "type": "string", "description": "Only threads hosted on this device (id or name)." },
+                    "project": { "type": "string" },
+                    "device": { "type": "string" },
                     "include_archived": { "type": "boolean", "default": false },
-                    "parent": { "type": "string", "description": "Only threads created by this thread (id, prefix, or title) — e.g. your own id to list the threads you spawned." },
+                    "parent": { "type": "string" },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 500, "default": 50 }
                 }
             }),
@@ -216,7 +216,7 @@ fn catalog() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "create_thread",
-            description: "Create a child thread (kind subagent, default with parent/origin), side thread (kind side), or standalone thread (kind standalone). Subagents nest up to the tree's depth limit (default 3) and report vertically. Supports isolation (shared|worktree|cloud), stacked_on, draft, labels, and wake.",
+            description: "Create a subagent (default with parent/origin), side, or standalone thread. Supports cloud, placement (shared|fresh), isolation (shared|worktree|cloud), stacked_on, draft, labels, and wake.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -234,7 +234,7 @@ fn catalog() -> Vec<ToolDef> {
                     "branch": { "type": "string" },
                     "cwd": { "type": "string" },
                     "cloud": { "type": "boolean", "default": false },
-                    "placement": { "type": "string", "enum": ["shared", "fresh"], "description": "When cloud is true: 'shared' reuses the parent Cloud VM ($0 extra compute, sees uncommitted files); 'fresh' provisions a dedicated Cloud VM." },
+                    "placement": { "type": "string", "enum": ["shared", "fresh"] },
                     "isolation": { "type": "string", "enum": ["shared", "worktree", "cloud"] },
                     "stacked_on": { "type": "string" },
                     "draft": { "type": "boolean", "default": false },
@@ -314,21 +314,21 @@ fn catalog() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "move_thread",
-            description: "Move a chat between this device and Cloud (or another device), transferring git commits, staged/unstaged/untracked changes, and conversation context in place. Must be initiated from a desktop or mobile client; Cloud machines reject initiating moves directly.",
+            description: "Move a thread between this device and Cloud/another device in place (git + context). Desktop/mobile only; Cloud rejects direct moves.",
             input_schema: thread_key_schema(json!({
-                "target": { "type": "string", "description": "Destination: 'cloud', 'local', or a device id/exact name." },
-                "stop_active_turn": { "type": "boolean", "default": false, "description": "Interrupt an active turn on the source host before moving." }
+                "target": { "type": "string" },
+                "stop_active_turn": { "type": "boolean", "default": false }
             })),
         },
         ToolDef {
             name: "read_terminal",
-            description: "Read the rendered screen buffer (and recent scrollback lines) from an open terminal session.",
+            description: "Read rendered screen buffer and scrollback (default 120, max 500 lines) from an open terminal.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "terminal_id": { "type": "string", "description": "Specific terminal id to read." },
-                    "thread_id": { "type": "string", "description": "Thread id whose most recently active open terminal should be read." },
-                    "lines": { "type": "integer", "minimum": 1, "maximum": 500, "default": 120, "description": "Maximum number of trailing lines to return (default 120, max 500)." }
+                    "terminal_id": { "type": "string" },
+                    "thread_id": { "type": "string" },
+                    "lines": { "type": "integer", "minimum": 1, "maximum": 500, "default": 120 }
                 }
             }),
         },
@@ -337,12 +337,12 @@ fn catalog() -> Vec<ToolDef> {
         (
             "create_threads",
             "create_thread",
-            "Create multiple threads concurrently: subagents of your thread by default, or side/standalone threads (kind per request, as create_thread). Put each thread's prompt in its request to start all work together. Prefer this for parallel delegation, including harnesses that execute tool calls sequentially. Each request has create_thread arguments; wait defaults to false. Results preserve request order and include per-request errors; successful requests are not rolled back.",
+            "Create multiple threads concurrently (same args per request as create_thread; wait defaults to false). Results preserve order with per-request errors.",
         ),
         (
             "send_messages",
             "send_message",
-            "Send messages to multiple independent threads concurrently. Prefer this to delegate parallel work to existing threads. Each request has send_message arguments; wait defaults to false. If wait=true, requests still run concurrently. Results preserve request order and include per-request errors; successful sends are not rolled back. Do not include dependent messages to the same thread.",
+            "Send messages to multiple independent threads concurrently (same args per request as send_message; wait defaults to false). Results preserve order.",
         ),
     ] {
         let mut item_schema = tools
