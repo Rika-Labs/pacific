@@ -118,7 +118,7 @@ describe("sessions get their own machines", () => {
       (c) => c.method === "POST" && c.path === "/sandboxes" && c.headers["idempotency-key"]?.startsWith(first.deviceId)
     );
     expect(creates).toHaveLength(1);
-    expect(creates[0]!.headers["idempotency-key"]).toMatch(new RegExp(`^${first.deviceId}-g\\d+$`));
+    expect(creates[0]!.headers["idempotency-key"]).toMatch(new RegExp(`^${first.deviceId}-g\\d+-create$`));
     expect(creates[0]!.body).toMatchObject({ noEnv: true, ttlSeconds: 7200, type: "default" });
     expect(sandbox.env).toMatchObject({
       PACIFIC_EDGE_URL: "https://edge.test",

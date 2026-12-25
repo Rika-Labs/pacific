@@ -369,6 +369,7 @@ interface SessionRecord {
   detached?: boolean;
   handoffEpoch?: number;
   sharedSandbox?: boolean;
+  lastWebhookAt?: number;
 }
 
 const ACCOUNT_KEY = "account";
@@ -417,6 +418,18 @@ const fail = <T>(
   message,
   ...(details ? { details } : {})
 });
+
+const BOAT_RESERVED_PORTS = new Set([22, 6080, 8090, 8911]);
+const isBoatReservedPort = (port: number): boolean =>
+  BOAT_RESERVED_PORTS.has(port) || (port >= 47984 && port <= 48010);
+
+const isHttpsUrl = (raw: string): boolean => {
+  try {
+    return new URL(raw).protocol === "https:";
+  } catch {
+    return false;
+  }
+};
 
 const roundGiB = (value: number): number => Math.round(value * 10) / 10;
 
@@ -642,21 +655,30 @@ export class CloudAccount extends DurableObject<Env> {
     return fail(402, "no_credits", "You're out of Cloud credits. Add more in Settings → Billing.");
   }
 
+  private resolveHostSession(s: SessionRecord): SessionRecord | undefined {
+    if (!s.sharedSandbox || !s.parentChatId) return s;
+    return this.sessions.get(s.parentChatId);
+  }
+
   private sessionView(s: SessionRecord): CloudSessionView {
     const disk = this.diskView(s);
-    const expiresAt = this.expiresAt(s);
-    const parent = s.sharedSandbox && s.parentChatId ? this.sessions.get(s.parentChatId) : undefined;
-    const sandboxProviderName = s.sharedSandbox ? parent?.provider : s.provider;
-    const sandboxId = s.sharedSandbox ? parent?.sandboxId : s.sandboxId;
+    const host = this.resolveHostSession(s);
+    const state =
+      s.sharedSandbox && s.state !== "deleting" && !s.pendingDelete
+        ? (host?.state ?? "error")
+        : s.state;
+    const expiresAt = this.expiresAt(s.sharedSandbox && host ? host : s);
+    const sandboxProviderName = s.sharedSandbox ? host?.provider : s.provider;
+    const sandboxId = s.sharedSandbox ? host?.sandboxId : s.sandboxId;
     return {
       chatId: s.chatId,
       deviceId: s.deviceId,
       spaceId: s.spaceId,
       repo: s.repo.fullName,
       path: s.repo.path,
-      state: s.state,
+      state,
       ...(s.error ? { error: s.error } : {}),
-      ...(s.state === "error" && s.failedAction ? { failedAction: s.failedAction } : {}),
+      ...(state === "error" && s.failedAction ? { failedAction: s.failedAction } : {}),
       ...(s.lastActiveAt ? { lastActiveAt: s.lastActiveAt } : {}),
       createdAt: s.createdAt,
       ...(sandboxProviderName && sandboxId ? { sandbox: { provider: sandboxProviderName, id: sandboxId } } : {}),
@@ -1199,6 +1221,17 @@ export class CloudAccount extends DurableObject<Env> {
     if (existing) {
       started = this.okSession(existing);
     } else if (placement === "shared") {
+      if (parent.pendingDelete || parent.state === "deleting") {
+        return fail(409, "deleting", "The parent Cloud thread is being deleted.");
+      }
+      if (parent.state === "data_expired") {
+        return fail(409, "data_expired", DATA_EXPIRED_MESSAGE);
+      }
+      if (this.isOut()) return this.outOfCredits();
+      const live = [...this.sessions.values()].filter((x) => x.state !== "deleting").length;
+      if (live >= this.maxSessions()) {
+        return fail(429, "too_many_sessions", `You have ${live} Cloud threads. Delete some to start another.`);
+      }
       const now = Date.now();
       const s: SessionRecord = {
         chatId: threadId,
@@ -1386,20 +1419,15 @@ export class CloudAccount extends DurableObject<Env> {
     let snapshotName: string | undefined;
     let snapshotSha: string | undefined;
     if (!sandboxId) {
-      const bakery = projectBakeryStub(this.env, caller.orgId);
+      const bakery = projectBakeryStub(this.env, caller.orgId, caller.userId);
       if (bakery) {
         try {
-          const latest = await bakery.latest(project.fullName, branch);
+          const latest = await bakery.claimForProvision(project.fullName, branch);
           if (latest?.status === "ready") {
             snapshotName = latest.snapshotName;
             snapshotSha = latest.bakedSha;
             s.snapshotName = snapshotName;
             s.snapshotSha = snapshotSha;
-            this.ctx.waitUntil(
-              bakery.markUsed(project.fullName, branch).catch((e: unknown) =>
-                console.warn("project bakery markUsed failed", String(e))
-              )
-            );
           }
         } catch (e) {
           console.warn("project bakery lookup failed", String(e));
@@ -1496,6 +1524,20 @@ export class CloudAccount extends DurableObject<Env> {
   ): Promise<CloudResult<CloudSessionView>> {
     const s = this.session(caller, threadId);
     if ("ok" in s) return s;
+    const host = this.resolveHostSession(s);
+    if (!host) return fail(404, "unknown_session", "The parent Cloud session no longer exists.");
+    if (host !== s) {
+      const res = await this.wakeHostRecord(caller, host, options);
+      return res.ok ? this.okSession(s) : res;
+    }
+    return this.wakeHostRecord(caller, s, options);
+  }
+
+  private async wakeHostRecord(
+    caller: CloudCaller,
+    s: SessionRecord,
+    options: { readonly machine?: SandboxMachine; readonly wake?: boolean } = {}
+  ): Promise<CloudResult<CloudSessionView>> {
     const { machine } = options;
     if (machine && caller.deviceId !== undefined) {
       return fail(403, "forbidden", "A Cloud machine can't choose a machine size.");
@@ -1587,11 +1629,16 @@ export class CloudAccount extends DurableObject<Env> {
   async sleepSession(caller: CloudCaller, threadId: string): Promise<CloudResult<CloudSessionView>> {
     const s = this.session(caller, threadId);
     if ("ok" in s) return s;
-    if (s.pendingDelete) return this.okSession(s);
-    if (s.state === "ready" || (s.state === "error" && s.runnerKey)) return this.beginSleep(s, "user");
-    if (s.pendingWake) {
-      s.pendingWake = false;
-      await this.saveSession(s);
+    const host = this.resolveHostSession(s);
+    if (!host) return fail(404, "unknown_session", "The parent Cloud session no longer exists.");
+    if (host.pendingDelete) return this.okSession(s);
+    if (host.state === "ready" || (host.state === "error" && host.runnerKey)) {
+      const res = await this.beginSleep(host, "user");
+      return res.ok ? this.okSession(s) : res;
+    }
+    if (host.pendingWake) {
+      host.pendingWake = false;
+      await this.saveSession(host);
     }
     return this.okSession(s);
   }
@@ -1709,8 +1756,10 @@ export class CloudAccount extends DurableObject<Env> {
   }
 
   async keepAwake(caller: CloudCaller, threadId: string, hours = MAX_KEEP_AWAKE_HOURS): Promise<CloudResult<CloudSessionView>> {
-    const s = this.session(caller, threadId);
-    if ("ok" in s) return s;
+    const raw = this.session(caller, threadId);
+    if ("ok" in raw) return raw;
+    const s = this.resolveHostSession(raw);
+    if (!s) return fail(404, "unknown_session", "The parent Cloud session no longer exists.");
     if (s.pendingDelete || s.state === "deleting") return fail(409, "deleting", "That Cloud thread is being deleted.");
     if (typeof hours !== "number" || !Number.isFinite(hours)) {
       return fail(400, "bad_request", `Expected hours: a number between 0 and ${MAX_KEEP_AWAKE_HOURS}.`);
@@ -1720,7 +1769,7 @@ export class CloudAccount extends DurableObject<Env> {
       s.keepAwakeUntil = undefined;
       if (s.state === "ready") s.idleCheckAt = Math.max(s.lastActiveAt ?? now, now) + this.idleMs();
       await this.saveSession(s);
-      return this.okSession(s);
+      return this.okSession(raw);
     }
     if (this.isOut(now)) return this.outOfCredits();
     const clampedHours = Math.min(hours, MAX_KEEP_AWAKE_HOURS);
@@ -1741,27 +1790,38 @@ export class CloudAccount extends DurableObject<Env> {
       }
     }
     await this.saveSession(s);
-    return this.okSession(s);
+    return this.okSession(raw);
   }
 
   async hostPort(caller: CloudCaller, threadId: string, port: number, title?: string): Promise<CloudResult<HostedPortInfo>> {
     if (this.acct.orgId !== undefined && !this.matches(caller)) return fail(403, "forbidden", "Not your Cloud.");
     const s = this.sessions.get(threadId);
     if (!s) return fail(404, "unknown_session", "No Cloud session for that thread.");
+    const host = this.resolveHostSession(s);
+    if (!host) return fail(404, "unknown_session", "The parent Cloud session no longer exists.");
     // Allowed for the user or strictly that session's own runner.
-    if (caller.deviceId !== undefined && caller.deviceId !== s.deviceId) {
+    if (caller.deviceId !== undefined && caller.deviceId !== host.deviceId) {
       return fail(403, "forbidden", "A Cloud machine may only publish preview ports for its own session.");
     }
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
       return fail(400, "bad_request", "Expected port: an integer between 1 and 65535.");
     }
-    if (!s.sandboxId) return fail(409, "no_sandbox", "This session has no active sandbox.");
-    const provider = this.providerOf(s);
+    if (isBoatReservedPort(port)) {
+      return fail(400, "reserved_port", `Port ${port} is reserved by Boat and cannot be published.`);
+    }
+    if (caller.deviceId !== undefined && port < 1024) {
+      return fail(403, "forbidden", "Runners cannot publish privileged ports below 1024.");
+    }
+    if (!host.sandboxId) return fail(409, "no_sandbox", "This session has no active sandbox.");
+    const provider = this.providerOf(host);
     if (!provider || !provider.hostPort) {
       return fail(503, "unavailable", "Hosted preview ports are not supported by this provider.");
     }
     try {
-      const hosted = await provider.hostPort(s.sandboxId, port, { localhost: true, ...(title ? { title } : {}) });
+      const hosted = await provider.hostPort(host.sandboxId, port, { localhost: true, ...(title ? { title } : {}) });
+      if (!isHttpsUrl(hosted.url)) {
+        return fail(502, "host_port_failed", "Provider returned a non-HTTPS hosted port URL.");
+      }
       return { ok: true, value: hosted };
     } catch (e) {
       return fail(502, "host_port_failed", explain(e));
@@ -1774,13 +1834,18 @@ export class CloudAccount extends DurableObject<Env> {
       [...this.sessions.values()].find((candidate) => candidate.sandboxId === event.sandboxId);
     if (!s || s.sandboxId !== event.sandboxId) return { handled: false };
     const now = Date.now();
+    const eventAt = event.createdAt ?? now;
     switch (event.type) {
       case "sandbox.ready":
         s.healthCode = undefined;
+        s.warmUntil = undefined;
         if (s.workflow?.kind === "wake") this.sendEvent(s, "wake", "sandbox-ready");
         if (s.workflow?.kind === "provision") this.sendEvent(s, "provision", "sandbox-ready");
         break;
       case "sandbox.archived": {
+        if (eventAt < (s.awakeSince ?? 0) || eventAt < (s.lastWebhookAt ?? 0)) {
+          return { handled: false };
+        }
         if (s.workflow?.kind === "sleep") this.sendEvent(s, "sleep", "sandbox-archived");
         else if (s.workflow?.kind === "delete") this.sendEvent(s, "delete", "sandbox-archived");
         else if (s.workflow?.kind === "wake") this.sendEvent(s, "wake", "sandbox-archived");
@@ -1788,9 +1853,18 @@ export class CloudAccount extends DurableObject<Env> {
           s.state = "sleeping";
           s.awakeSince = undefined;
           s.idleCheckAt = undefined;
-          this.noteStopped(s, event.createdAt ?? now);
+          s.activeRuns = 0;
+          s.clients = 0;
+          s.backgroundRuns = 0;
+          s.waitingRuns = 0;
+          s.beatEveryMs = undefined;
+          s.awaitingOnline = false;
+          s.wakeTrace = undefined;
+          s.wakeStage = undefined;
+          this.noteStopped(s, eventAt);
           const warmWindow = this.providerOf(s)?.capabilities.warmResumeWindowMs;
-          if (warmWindow !== undefined) s.warmUntil = (event.createdAt ?? now) + warmWindow;
+          const warmUntil = warmWindow !== undefined ? eventAt + warmWindow : undefined;
+          s.warmUntil = warmUntil !== undefined && warmUntil > now ? warmUntil : undefined;
           this.ledger("stop", s, { detail: "stopped by webhook (sandbox.archived)" });
           this.scheduleReconcile();
         }
@@ -1810,6 +1884,7 @@ export class CloudAccount extends DurableObject<Env> {
         if (s.workflow) this.sendEvent(s, s.workflow.kind, "sandbox-error");
         break;
     }
+    s.lastWebhookAt = Math.max(s.lastWebhookAt ?? 0, eventAt);
     await this.saveSession(s);
     await this.saveAccount();
     return { handled: true };
@@ -1860,8 +1935,20 @@ export class CloudAccount extends DurableObject<Env> {
       }
     }
     if (!params) {
+      if (!s.sharedSandbox) {
+        const sharedChildren = [...this.sessions.values()].filter(
+          (child) => child.sharedSandbox && child.parentChatId === s.chatId
+        );
+        for (const child of sharedChildren) await this.finishSessionDelete(child);
+      }
       await this.finishSessionDelete(s);
       return { ok: true, value: { ...this.sessionView(s), state: "off" } };
+    }
+    if (!s.sharedSandbox) {
+      const sharedChildren = [...this.sessions.values()].filter(
+        (child) => child.sharedSandbox && child.parentChatId === s.chatId
+      );
+      for (const child of sharedChildren) await this.finishSessionDelete(child);
     }
     return this.startWorkflow<LifecycleParams>(s, "delete", (generation) => ({ ...params, generation }));
   }
@@ -1885,7 +1972,16 @@ export class CloudAccount extends DurableObject<Env> {
   async autoWake(caller: CloudCaller, deviceId: string, edgeUrl?: string): Promise<boolean> {
     const threadId = this.byDevice.get(deviceId);
     const s = threadId ? this.sessions.get(threadId) : undefined;
-    if (!s || !this.matches(caller) || s.pendingDelete || s.state === "deleting" || s.detached) return false;
+    if (!s || !this.matches(caller) || s.pendingDelete || s.state === "deleting") return false;
+    const hasLiveSharedChild = [...this.sessions.values()].some(
+      (child) =>
+        child.sharedSandbox &&
+        child.parentChatId === s.chatId &&
+        !child.detached &&
+        !child.pendingDelete &&
+        child.state !== "deleting"
+    );
+    if (s.detached && !hasLiveSharedChild) return false;
     if (caller.deviceId !== undefined) {
       const from = this.sessionByDevice(caller.deviceId);
       if (!from || ((from.reach ?? "devices") === "isolated" && s.parentChatId !== from.chatId)) return false;
@@ -1896,11 +1992,11 @@ export class CloudAccount extends DurableObject<Env> {
       s.idleCheckAt = Math.min(s.idleCheckAt ?? Infinity, now + HEARTBEAT_STALE_MS);
       await this.saveSession(s);
     }
-    return this.wake(s, edgeUrl);
+    return this.wake(s, edgeUrl, hasLiveSharedChild);
   }
 
-  private async wake(s: SessionRecord, edgeUrl = this.env.CLOUD_EDGE_URL): Promise<boolean> {
-    if (s.detached) return false;
+  private async wake(s: SessionRecord, edgeUrl = this.env.CLOUD_EDGE_URL, allowDetached = false): Promise<boolean> {
+    if (s.detached && !allowDetached) return false;
     s.refreshing = false;
     if (this.blockedOnDisk(s)) return false;
     if (s.state === "sleeping") return (await this.beginWake(s)).ok;
@@ -2023,6 +2119,26 @@ export class CloudAccount extends DurableObject<Env> {
   async repoOfDevice(caller: CloudCaller, deviceId: string): Promise<string | undefined> {
     if (!this.matches(caller)) return undefined;
     return this.sessionByDevice(deviceId)?.repo.fullName;
+  }
+
+  sessionForRunnerDevice(
+    caller: CloudCaller & { deviceId: string }
+  ): { readonly repoFullName: string; readonly cloneUrl: string; readonly baseBranch: string } | undefined {
+    if (!this.matches(caller)) return undefined;
+    const s = this.sessionByDevice(caller.deviceId);
+    if (!s || s.pendingDelete || s.state === "deleting") return undefined;
+    return {
+      repoFullName: s.repo.fullName,
+      cloneUrl: s.repo.cloneUrl,
+      baseBranch: s.baseBranch ?? s.repo.defaultBranch
+    };
+  }
+
+  hasHandoffTarget(caller: CloudCaller & { deviceId: string }, chatId: string, epoch: number): boolean {
+    if (!this.matches(caller)) return false;
+    const s = this.sessions.get(chatId);
+    if (!s || s.pendingDelete || s.state === "deleting") return false;
+    return s.deviceId === caller.deviceId && s.handoffEpoch === epoch;
   }
 
   async wakeTimingReport(runner: CloudCaller & { deviceId: string }, engine: EngineTiming): Promise<CloudResult<{ ok: true }>> {
@@ -2199,7 +2315,7 @@ export class CloudAccount extends DurableObject<Env> {
     const diskOverheadGiB = provider?.capabilities.diskOverheadGiB ?? 0;
     if (beat.diskUsedBytes !== undefined) this.noteDisk(s, Math.max(0, beat.diskUsedBytes / GIB - diskOverheadGiB), now);
     if (s.state === "ready") {
-      s.idleCheckAt = (s.lastActiveAt ?? now) + this.idleMs();
+      s.idleCheckAt = Math.max((s.lastActiveAt ?? now) + this.idleMs(), s.keepAwakeUntil ?? 0);
       if (working) s.idleCheckAt = Math.min(s.idleCheckAt, now + heartbeatStaleMs(s.beatEveryMs));
     }
     const ttlSeconds = provider ? effectiveTtl(provider.capabilities, parseTtlSeconds(this.env.CLOUD_TTL_SECONDS)) : null;
@@ -2268,6 +2384,7 @@ export class CloudAccount extends DurableObject<Env> {
   }
 
   private async checkExpiry(s: SessionRecord, now: number): Promise<boolean> {
+    if (s.detached) return false;
     const provider = this.providerOf(s);
     const retention = this.retentionMs(s);
     if (!provider || retention === undefined || !s.sandboxId) {
@@ -2792,12 +2909,18 @@ export class CloudAccount extends DurableObject<Env> {
     s.wakeStage = undefined;
     s.activeRuns = 0;
     s.clients = 0;
+    s.backgroundRuns = 0;
+    s.waitingRuns = 0;
+    s.awaitingOnline = false;
     s.beatEveryMs = undefined;
     s.idleCheckAt = undefined;
-    if (s.stoppedAt === undefined) this.noteStopped(s, Date.now());
-    else s.expiryCheckAt = Date.now();
+    const now = Date.now();
+    if (s.stoppedAt === undefined) this.noteStopped(s, now);
+    else s.expiryCheckAt = now;
     const warmWindow = this.providerOf(s)?.capabilities.warmResumeWindowMs;
-    s.warmUntil = warmWindow !== undefined ? Date.now() + warmWindow : undefined;
+    const stoppedAt = s.stoppedAt ?? now;
+    const warmUntil = warmWindow !== undefined ? stoppedAt + warmWindow : undefined;
+    s.warmUntil = warmUntil !== undefined && warmUntil > now ? warmUntil : undefined;
     this.ledger("stop", s);
     this.scheduleReconcile();
     const wake = s.pendingWake;

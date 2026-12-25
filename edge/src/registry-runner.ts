@@ -46,6 +46,7 @@ export const runnerOpRefusal = (
     }
     if (op.kind !== "chats") return "hosted by another device";
     const keys = [...Object.keys(op.set ?? {}), ...Object.keys(op.clocks ?? {})];
+    if (keys.includes("parentChatId")) return "runners cannot modify parentChatId";
     if (reach === "isolated") {
       if (!child) return "hosted by another device";
       return keys.every((key) => CHILD_FIELDS.has(key)) ? null : "a parent may only rename, archive or delete its child threads";

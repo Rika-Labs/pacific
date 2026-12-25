@@ -80,6 +80,10 @@
     "CHAT_RELAY_LAYER": "1",
     "SANDBOX_PROVIDER": "boat",
     "BOAT_API_BASE": "https://boat.dev/api/v1",
+    // Set secrets with `wrangler secret put`:
+    //   BOAT_WEBHOOK_SECRET           HMAC-SHA256 signing secret for POST /webhooks/boat
+    //                                 (requires Boat $250+/mo plan).
+    //   BOAT_WEBHOOK_SECRET_PREVIOUS  optional previous secret during dual-secret rotation.
     // Boat's trial needs auto-stop (at most 7200); a busy session extends it.
     "CLOUD_TTL_SECONDS": "7200",
     "CLOUD_IDLE_MINUTES": "5",

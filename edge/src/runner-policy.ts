@@ -56,7 +56,7 @@ export const runnerRefusal = (auth: Verified, method: string, url: URL): string 
     case "blob":
       return undefined;
     case "handoff":
-      if (parts.length === 4 && (method === "PUT" || method === "GET")) return undefined;
+      if (parts.length === 4 && parts[1] === auth.orgId && (method === "PUT" || method === "GET")) return undefined;
       return "runner tokens may only transfer handoff bundles";
     case "runner":
       return undefined;

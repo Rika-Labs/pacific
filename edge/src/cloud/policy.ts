@@ -15,7 +15,7 @@ export type WorkflowKind = "provision" | "wake" | "sleep" | "delete";
 
 export const cloudAccountName = (orgId: string, userId: string): string => `cloud1/${orgId}/${userId}`;
 
-export const projectBakeryName = (orgId: string): string => `bakery1/${orgId}`;
+export const projectBakeryName = (orgId: string, userId: string): string => `bakery1/${orgId}/${userId}`;
 
 export const CLOUD_DEVICE_PREFIX = "cloud-";
 

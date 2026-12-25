@@ -5,10 +5,13 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   BOAT_PRE_STOP_SCRIPT,
+  BOATIGNORE_END,
+  BOATIGNORE_START,
   CLOUD_BOOT_UNIT,
   CLOUD_INSTALL_SCRIPT,
-  DEFAULT_BOATIGNORE,
   DEFAULT_PLAYBOOK_JSON,
+  DEFAULT_PLAYBOOK_PATHS,
+  MANAGED_BOATIGNORE_BLOCK,
   QUIESCE_ABORT_PARK_COMMAND,
   QUIESCE_PARK_COMMAND,
   REPAIR_ENGINE_SCRIPT,
@@ -16,6 +19,8 @@ import {
   STOP_ENGINE_COMMAND,
   WAKE_OR_START_COMMAND,
   installCommand,
+  isBranch,
+  isSnapshotRepoUrl,
   type SessionEnv
 } from "../../src/cloud/install-script";
 
@@ -113,7 +118,10 @@ describe("cloud install script", { timeout: 60_000 }, () => {
       `[Service]\nExecStartPre=-${join(data, "repair-engine")}\n`
     );
     expect(readFileSync(join(units, "pacific-cloud.service"), "utf8")).toContain("\nOOMPolicy=continue\n");
-    expect(readFileSync(join(home, ".boatignore"), "utf8")).toBe(DEFAULT_BOATIGNORE);
+    expect(readFileSync(join(home, ".boatignore"), "utf8")).toBe(MANAGED_BOATIGNORE_BLOCK);
+    expect(DEFAULT_PLAYBOOK_PATHS).toContain(".pacific/docs.sqlite3");
+    expect(DEFAULT_PLAYBOOK_PATHS).toContain(".pacific/docs.sqlite3-wal");
+    expect(DEFAULT_PLAYBOOK_PATHS).not.toContain(".pacific/docs.sqlite");
     expect(readFileSync(join(home, ".boat", "pre-stop"), "utf8")).toBe(BOAT_PRE_STOP_SCRIPT);
     expect(statSync(join(home, ".boat", "pre-stop")).mode & 0o777).toBe(0o755);
     expect(readFileSync(join(home, ".ascii", "playbook.json"), "utf8")).toBe(DEFAULT_PLAYBOOK_JSON);
@@ -147,8 +155,10 @@ describe("cloud install script", { timeout: 60_000 }, () => {
     expect(calls()).toContain("systemctl restart pacific-cloud.service");
 
     clearCalls();
+    writeFileSync(join(home, ".boatignore"), `my-custom-dir/\n${BOATIGNORE_START}\nold-managed/\n${BOATIGNORE_END}\nmy-footer/\n`);
     writeFileSync(join(home, ".ascii", "playbook.json"), '{"paths":["learned.file"]}\n');
     run("org.user.cloud-1.codeA");
+    expect(readFileSync(join(home, ".boatignore"), "utf8")).toBe(`my-custom-dir/\nmy-footer/\n${MANAGED_BOATIGNORE_BLOCK}`);
     expect(readFileSync(join(home, ".ascii", "playbook.json"), "utf8")).toBe('{"paths":["learned.file"]}\n');
     expect(calls().filter((c) => c.startsWith("curl"))).toHaveLength(1);
     expect(calls()).toContain("systemctl start pacific-cloud.service");
@@ -253,7 +263,9 @@ describe("cloud install script", { timeout: 60_000 }, () => {
     expect(WAKE_OR_START_COMMAND).not.toContain("base64 -d");
     expect(WAKE_OR_START_COMMAND).toContain("wake");
     expect(QUIESCE_PARK_COMMAND).toContain("quiesce --park");
-    expect(QUIESCE_ABORT_PARK_COMMAND).toContain("wake --abort-sleep || true");
+    expect(QUIESCE_ABORT_PARK_COMMAND).toContain("wake --abort-sleep");
+    expect(QUIESCE_ABORT_PARK_COMMAND).not.toContain("|| true");
+    expect(QUIESCE_ABORT_PARK_COMMAND).toContain("then true; else");
 
     clearCalls();
     start();
@@ -306,5 +318,29 @@ describe("cloud install script", { timeout: 60_000 }, () => {
       encoding: "utf8"
     });
     expect(readFileSync(join(home, ".pacific", "env"), "utf8")).toContain("PACIFIC_RUNNER_ENROLL=org.user.cloud-1.codeC\n");
+  });
+
+  it("rejects dangerous git branch names and non-GitHub/SSRF snapshot cloneUrls", () => {
+    expect(isBranch("main")).toBe(true);
+    expect(isBranch("feat/cloud-v2")).toBe(true);
+    expect(isBranch("-evil")).toBe(false);
+    expect(isBranch("/main")).toBe(false);
+    expect(isBranch("main/")).toBe(false);
+    expect(isBranch("feat//x")).toBe(false);
+    expect(isBranch("refs/heads/main.lock")).toBe(false);
+    expect(isBranch("a..b")).toBe(false);
+
+    expect(isSnapshotRepoUrl("https://github.com/acme/app.git")).toBe(true);
+    expect(isSnapshotRepoUrl("https://github.com/acme/app")).toBe(true);
+    expect(isSnapshotRepoUrl("https://localhost/acme/app.git")).toBe(false);
+    expect(isSnapshotRepoUrl("https://127.0.0.1/acme/app.git")).toBe(false);
+    expect(isSnapshotRepoUrl("https://169.254.169.254/latest/meta-data")).toBe(false);
+    expect(isSnapshotRepoUrl("https://10.0.0.1/acme/app.git")).toBe(false);
+    expect(isSnapshotRepoUrl("https://2130706433/acme/app.git")).toBe(false);
+    expect(isSnapshotRepoUrl("https://[::1]/acme/app.git")).toBe(false);
+    expect(isSnapshotRepoUrl("https://evil.example/acme/app.git")).toBe(false);
+    expect(isSnapshotRepoUrl("http://github.com/acme/app.git")).toBe(false);
+    expect(isSnapshotRepoUrl("https://user:pass@github.com/acme/app.git")).toBe(false);
+    expect(isSnapshotRepoUrl("https://github.com/acme/app.git/extra")).toBe(false);
   });
 });

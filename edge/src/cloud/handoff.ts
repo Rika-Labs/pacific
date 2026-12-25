@@ -1,8 +1,8 @@
 import type { Verified } from "../auth";
-import type { Env } from "../env";
+import { AUTH_USER_HEADER, type Env } from "../env";
 import { json } from "../http";
 import { readCapped } from "../read-capped";
-import { runnerThreadGate } from "../runner-access";
+import { cloudAccountName } from "./policy";
 
 export const MAX_HANDOFF_BYTES = 64 * 1024 * 1024;
 export const HANDOFF_TTL_MS = 24 * 3600_000;
@@ -33,9 +33,54 @@ const sha256Hex = async (bytes: Uint8Array): Promise<string> => {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 };
 
+const verifyRunnerHandoff = async (
+  env: Pick<Env, "REGISTRY_ROOMS" | "CLOUD_ACCOUNTS">,
+  auth: Verified,
+  chatId: string,
+  epoch: number,
+  method: "PUT" | "GET"
+): Promise<Response | undefined> => {
+  if (!auth.orgId || !auth.deviceId) {
+    return json({ error: "forbidden", message: "Runner device identity required." }, 403);
+  }
+  const room = env.REGISTRY_ROOMS.get(env.REGISTRY_ROOMS.idFromName(`reg1/${auth.orgId}/${auth.userId}`));
+  let admitted = false;
+  try {
+    const query = `device=${encodeURIComponent(auth.deviceId)}&chat=${encodeURIComponent(chatId)}&method=${method}&epoch=${epoch}`;
+    const reply = await room.fetch(`https://registry/handoff-admit?${query}`, {
+      headers: { [AUTH_USER_HEADER]: auth.userId }
+    });
+    if (!reply.ok) throw new Error(`registry ${reply.status}`);
+    const body = (await reply.json()) as { ok?: unknown };
+    admitted = body.ok === true;
+  } catch (e) {
+    console.warn("handoff: registry check failed", String(e));
+    return json({ error: "unavailable", message: "Couldn't verify handoff authorization; retry." }, 503);
+  }
+
+  if (admitted) return undefined;
+
+  // For GET, also permit the designated target Cloud device with matching handoffEpoch in CloudAccount.
+  if (method === "GET" && env.CLOUD_ACCOUNTS) {
+    try {
+      const account = env.CLOUD_ACCOUNTS.get(env.CLOUD_ACCOUNTS.idFromName(cloudAccountName(auth.orgId, auth.userId)));
+      const targetOk = await account.hasHandoffTarget(
+        { orgId: auth.orgId, userId: auth.userId, deviceId: auth.deviceId },
+        chatId,
+        epoch
+      );
+      if (targetOk) return undefined;
+    } catch (e) {
+      console.warn("handoff: CloudAccount target check failed", String(e));
+    }
+  }
+
+  return json({ error: "forbidden", message: "This runner is not authorized for that handoff bundle." }, 403);
+};
+
 export const handleHandoffRoute = async (
   request: Request,
-  env: Pick<Env, "BLOBS" | "REGISTRY_ROOMS">,
+  env: Pick<Env, "BLOBS" | "REGISTRY_ROOMS" | "CLOUD_ACCOUNTS">,
   auth: Verified,
   url: URL,
   nowMs = Date.now()
@@ -63,8 +108,8 @@ export const handleHandoffRoute = async (
     if (method === "DELETE") {
       return json({ error: "forbidden", message: "Runner tokens cannot delete handoff bundles." }, 403);
     }
-    const admission = await runnerThreadGate(env, auth, chatId, nowMs);
-    if (admission.refused) return admission.refused;
+    const refused = await verifyRunnerHandoff(env, auth, chatId, epoch, method);
+    if (refused) return refused;
   } else if (auth.kind !== "user") {
     return json({ error: "forbidden" }, 403);
   }
@@ -100,8 +145,29 @@ export const handleHandoffRoute = async (
       }
     }
 
+    // Write-once semantics: reject overwriting an existing object with a different SHA-256.
+    const existing = await env.BLOBS.head(key);
+    if (existing) {
+      const existingExpiresRaw = existing.customMetadata?.expiresAt;
+      const existingExpires = existingExpiresRaw !== undefined ? Number(existingExpiresRaw) : NaN;
+      const isExpired = Number.isFinite(existingExpires) && nowMs >= existingExpires;
+      if (!isExpired) {
+        if (existing.customMetadata?.sha256 === computedSha) {
+          return json({
+            ok: true,
+            sha256: computedSha,
+            sizeBytes: existing.size,
+            expiresAt: Number.isFinite(existingExpires) ? existingExpires : nowMs + HANDOFF_TTL_MS
+          });
+        }
+        return json({ error: "handoff_exists", message: "Handoff bundle already exists for this epoch." }, 409);
+      }
+      await env.BLOBS.delete(key);
+    }
+
     const expiresAt = nowMs + HANDOFF_TTL_MS;
-    await env.BLOBS.put(key, bytes, {
+    const putResult = await env.BLOBS.put(key, bytes, {
+      onlyIf: { etagDoesNotMatch: "*" },
       httpMetadata: { contentType: "application/octet-stream" },
       customMetadata: {
         sha256: computedSha,
@@ -111,6 +177,19 @@ export const handleHandoffRoute = async (
         uploadedBy: auth.deviceId ?? auth.userId
       }
     });
+    if (putResult === null) {
+      const raced = await env.BLOBS.head(key);
+      if (raced?.customMetadata?.sha256 === computedSha) {
+        const exp = Number(raced.customMetadata?.expiresAt);
+        return json({
+          ok: true,
+          sha256: computedSha,
+          sizeBytes: raced.size,
+          expiresAt: Number.isFinite(exp) ? exp : expiresAt
+        });
+      }
+      return json({ error: "handoff_exists", message: "Handoff bundle already exists for this epoch." }, 409);
+    }
 
     return json({ ok: true, sha256: computedSha, sizeBytes: bytes.byteLength, expiresAt });
   }

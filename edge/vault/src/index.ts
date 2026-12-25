@@ -204,6 +204,10 @@ export class VaultApi extends WorkerEntrypoint<Env> implements VaultRpc {
   adminGithubRefreshUserToken(refreshToken: string): Promise<VaultResult<AdminGithubUserTokens>> {
     return this.vault().adminGithubRefreshUserToken(refreshToken);
   }
+
+  githubCloneToken(caller: VaultCaller, repo: string): Promise<VaultResult<Grant>> {
+    return this.vault().githubCloneToken(caller, repo);
+  }
 }
 
 export default {

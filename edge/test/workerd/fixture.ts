@@ -352,6 +352,14 @@ export class VaultStub extends WorkerEntrypoint {
       }
     };
   }
+  githubCloneToken(caller: Caller, repo: string) {
+    return this.answer("githubCloneToken", [caller, repo], {
+      provider: "github",
+      accessToken: "ghs_vault_ro_clone_tok",
+      expiresAt: Date.now() + 3600_000,
+      generation: 1
+    });
+  }
   calls() { return vaultCalls; }
 }
 

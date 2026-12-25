@@ -60,23 +60,38 @@ export class CloudIndex extends DurableObject<Env> {
     sql.exec(`CREATE TABLE IF NOT EXISTS exports (month TEXT PRIMARY KEY, written_at INTEGER NOT NULL)`);
     sql.exec(`CREATE TABLE IF NOT EXISTS webhook_deliveries (
       delivery_id TEXT PRIMARY KEY, received_at INTEGER NOT NULL)`);
-    sql.exec(`CREATE TABLE IF NOT EXISTS bakery_orgs (
-      org_id TEXT PRIMARY KEY, updated_at INTEGER NOT NULL)`);
+    sql.exec("CREATE INDEX IF NOT EXISTS webhook_deliveries_received ON webhook_deliveries (received_at)");
+    sql.exec(`CREATE TABLE IF NOT EXISTS bakery_accounts (
+      org_id TEXT NOT NULL, user_id TEXT NOT NULL, updated_at INTEGER NOT NULL,
+      PRIMARY KEY (org_id, user_id))`);
+    const oldBakeryTable = [
+      ...sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'bakery_orgs'")
+    ];
+    if (oldBakeryTable.length > 0) {
+      sql.exec(`INSERT OR IGNORE INTO bakery_accounts (org_id, user_id, updated_at)
+        SELECT d.org_id, d.user_id, b.updated_at
+        FROM bakery_orgs b
+        JOIN devices d ON d.org_id = b.org_id`);
+    }
   }
 
-  registerBakeryOrg(orgId: string, nowMs = Date.now()): void {
+  registerBakeryAccount(orgId: string, userId: string, nowMs = Date.now()): void {
     this.ctx.storage.sql.exec(
-      `INSERT INTO bakery_orgs (org_id, updated_at) VALUES (?, ?)
-       ON CONFLICT (org_id) DO UPDATE SET updated_at = excluded.updated_at`,
+      `INSERT INTO bakery_accounts (org_id, user_id, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT (org_id, user_id) DO UPDATE SET updated_at = excluded.updated_at`,
       orgId,
+      userId,
       nowMs
     );
   }
 
-  bakeryOrgs(): string[] {
-    return [...this.ctx.storage.sql.exec("SELECT org_id FROM bakery_orgs ORDER BY org_id")].map(
-      (row) => row.org_id as string
-    );
+  bakeryAccounts(): { orgId: string; userId: string }[] {
+    return [
+      ...this.ctx.storage.sql.exec("SELECT org_id, user_id FROM bakery_accounts ORDER BY org_id, user_id")
+    ].map((row) => ({
+      orgId: row.org_id as string,
+      userId: row.user_id as string
+    }));
   }
 
   register(request: RegisterRequest): void {
@@ -119,6 +134,15 @@ export class CloudIndex extends DurableObject<Env> {
       userId: row.user_id as string,
       ...(row.chat_id === null || row.chat_id === undefined ? {} : { chatId: row.chat_id as string })
     };
+  }
+
+  hasWebhookDelivery(deliveryId: string, nowMs = Date.now()): boolean {
+    const sql = this.ctx.storage.sql;
+    sql.exec("DELETE FROM webhook_deliveries WHERE received_at < ?", nowMs - WEBHOOK_DELIVERY_TTL_MS);
+    const existing = [
+      ...sql.exec("SELECT 1 FROM webhook_deliveries WHERE delivery_id = ?", deliveryId)
+    ];
+    return existing.length > 0;
   }
 
   recordWebhookDelivery(deliveryId: string, nowMs = Date.now()): boolean {

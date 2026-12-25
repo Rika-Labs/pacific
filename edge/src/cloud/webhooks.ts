@@ -1,5 +1,6 @@
 import type { Env } from "../env";
 import { json, jsonError } from "../http";
+import { readCapped } from "../read-capped";
 import { cloudIndexStub } from "./cloud-index";
 import { cloudAccountName } from "./policy";
 import { verifyBoatWebhookSignature } from "./providers/boat";
@@ -36,7 +37,7 @@ const KNOWN_EVENTS = new Set<string>([
 
 const MAX_WEBHOOK_BYTES = 256 * 1024;
 
-type WebhookEnv = Pick<Env, "BOAT_WEBHOOK_SECRET" | "CLOUD_ACCOUNTS" | "CLOUD_INDEX">;
+type WebhookEnv = Pick<Env, "BOAT_WEBHOOK_SECRET" | "BOAT_WEBHOOK_SECRET_PREVIOUS" | "CLOUD_ACCOUNTS" | "CLOUD_INDEX">;
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -58,15 +59,18 @@ export const handleBoatWebhookRoute = async (
   if (Number.isFinite(contentLength) && contentLength > MAX_WEBHOOK_BYTES) {
     return jsonError(413, "too_large", "Body too large.");
   }
-  const rawBytes = new Uint8Array(await request.arrayBuffer());
-  if (rawBytes.byteLength > MAX_WEBHOOK_BYTES) {
+  const rawBytes = await readCapped(request, MAX_WEBHOOK_BYTES);
+  if (rawBytes === undefined) {
     return jsonError(413, "too_large", "Body too large.");
   }
 
   const deliveryId = request.headers.get("x-ascii-delivery") ?? "";
   const timestamp = request.headers.get("x-ascii-timestamp") ?? "";
   const signature = request.headers.get("x-ascii-signature");
-  const ok = await verifyBoatWebhookSignature(env.BOAT_WEBHOOK_SECRET, deliveryId, timestamp, rawBytes, signature);
+  let ok = await verifyBoatWebhookSignature(env.BOAT_WEBHOOK_SECRET, deliveryId, timestamp, rawBytes, signature);
+  if (!ok && env.BOAT_WEBHOOK_SECRET_PREVIOUS) {
+    ok = await verifyBoatWebhookSignature(env.BOAT_WEBHOOK_SECRET_PREVIOUS, deliveryId, timestamp, rawBytes, signature);
+  }
   if (!ok) {
     return jsonError(401, "invalid_signature", "Invalid or stale webhook signature.");
   }
@@ -79,7 +83,12 @@ export const handleBoatWebhookRoute = async (
   }
   if (!isObject(parsed)) return jsonError(400, "bad_request", "Body must be a JSON object.");
 
-  const eventType = str(parsed.type) ?? str(request.headers.get("x-ascii-event"));
+  const bodyEvent = str(parsed.type);
+  const headerEvent = str(request.headers.get("x-ascii-event"));
+  if (bodyEvent && headerEvent && bodyEvent !== headerEvent) {
+    return jsonError(400, "bad_request", "Event type header does not match payload type.");
+  }
+  const eventType = bodyEvent ?? headerEvent;
   if (!eventType || !KNOWN_EVENTS.has(eventType)) {
     return json({ received: true, ignored: true });
   }
@@ -96,8 +105,7 @@ export const handleBoatWebhookRoute = async (
     return jsonError(503, "unavailable", "Cloud index is not configured.");
   }
 
-  const fresh = await index.recordWebhookDelivery(deliveryId, Date.now());
-  if (!fresh) {
+  if (await index.hasWebhookDelivery(deliveryId, Date.now())) {
     return json({ received: true, duplicate: true });
   }
 
@@ -123,5 +131,6 @@ export const handleBoatWebhookRoute = async (
 
   const account = env.CLOUD_ACCOUNTS.get(env.CLOUD_ACCOUNTS.idFromName(cloudAccountName(owner.orgId, owner.userId)));
   const result = await account.onSandboxWebhook(event);
+  await index.recordWebhookDelivery(deliveryId, Date.now());
   return json({ received: true, handled: result.handled });
 };

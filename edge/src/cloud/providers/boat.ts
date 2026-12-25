@@ -196,8 +196,9 @@ export const verifyBoatWebhookSignature = async (
   nowMs = Date.now()
 ): Promise<boolean> => {
   if (!secret || !deliveryId || !timestamp || !signatureHeader) return false;
+  if (!/^\d{1,12}$/.test(timestamp)) return false;
   const issuedAt = Number(timestamp);
-  if (!Number.isFinite(issuedAt) || Math.abs(nowMs / 1000 - issuedAt) > WEBHOOK_TOLERANCE_SECONDS) return false;
+  if (!Number.isSafeInteger(issuedAt) || Math.abs(nowMs / 1000 - issuedAt) > WEBHOOK_TOLERANCE_SECONDS) return false;
   if (!signatureHeader.startsWith("v1=")) return false;
   const suppliedHex = signatureHeader.slice(3);
   if (!HEX64_RE.test(suppliedHex)) return false;

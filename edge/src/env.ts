@@ -70,7 +70,7 @@ export interface Env {
   CLOUD_ACCOUNTS?: DurableObjectNamespace<CloudAccount>;
   /** The billing walk list (`index1`). */
   CLOUD_INDEX?: DurableObjectNamespace<CloudIndex>;
-  /** Per-org project snapshot bakery (`bakery1/{orgId}`). */
+  /** Per-user project snapshot bakery (`bakery1/{orgId}/{userId}`). */
   PROJECT_BAKERY?: DurableObjectNamespace<ProjectBakery>;
   CLOUD_PROVISION?: Workflow<ProvisionParams>;
   CLOUD_WAKE?: Workflow<LifecycleParams>;
@@ -93,6 +93,8 @@ export interface Env {
   BOAT_API_BASE?: string;
   /** Signing secret for Boat signed webhooks (`POST /webhooks/boat`). */
   BOAT_WEBHOOK_SECRET?: string;
+  /** Optional previous Boat webhook signing secret during dual-secret rotation. */
+  BOAT_WEBHOOK_SECRET_PREVIOUS?: string;
   /** Idle minutes before an unused Cloud session sleeps (default 5). */
   CLOUD_IDLE_MINUTES?: string;
   /** Seconds before a wake reads `slow` and a stuck resume is kicked (default 45). */

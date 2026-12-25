@@ -103,7 +103,7 @@ describe("isolated reach: acts as its device alone", () => {
 
   it("may only rename, archive or delete a delegate", () => {
     expect(runnerOpRefusal(CLOUD, child, upsert("chats", "child", { archived: true }), "isolated", children)).toBeNull();
-    expect(runnerOpRefusal(CLOUD, child, upsert("chats", "child", { parentChatId: null }), "isolated", children)).toMatch(/only rename/);
+    expect(runnerOpRefusal(CLOUD, child, upsert("chats", "child", { parentChatId: null }), "isolated", children)).toMatch(/parentChatId/);
     expect(runnerOpRefusal(CLOUD, child, upsert("chats", "child", { config: {} }), "isolated", children)).toMatch(/only rename/);
     expect(runnerOpRefusal(CLOUD, child, upsert("chats", "child", { title: "x" }), "isolated")).toMatch(/another device/);
   });

@@ -12,7 +12,7 @@ import { json, jsonError, readJsonBody } from "../http";
 import { isRunnerReach } from "../registry-runner";
 import type { CloudResult, RepoInput } from "./cloud-account";
 import type { SandboxMachine } from "./sandbox-provider";
-import { isEdgeOrigin } from "./install-script";
+import { isEdgeOrigin, isSnapshotRepoUrl } from "./install-script";
 import { DAY_MS, dayKey, isDayKey } from "./metering";
 import {
   MAX_PUBLISH_BODY,
@@ -84,8 +84,8 @@ const reply = <T>(result: CloudResult<T>): Response =>
 const accountStub = (ns: NonNullable<Env["CLOUD_ACCOUNTS"]>, orgId: string, userId: string) =>
   ns.get(ns.idFromName(cloudAccountName(orgId, userId)));
 
-const bakeryStub = (ns: Env["PROJECT_BAKERY"], orgId: string) =>
-  ns ? ns.get(ns.idFromName(projectBakeryName(orgId))) : undefined;
+const bakeryStub = (ns: Env["PROJECT_BAKERY"], orgId: string, userId: string) =>
+  ns ? ns.get(ns.idFromName(projectBakeryName(orgId, userId))) : undefined;
 
 export const cloudAvailable = (env: CloudEnv): boolean =>
   Boolean(
@@ -492,7 +492,7 @@ export const handleCloudRoute = async (
   }
 
   if (rest[0] === "snapshots") {
-    const bakery = bakeryStub(env.PROJECT_BAKERY, orgId);
+    const bakery = bakeryStub(env.PROJECT_BAKERY, orgId, auth.userId);
     if (!bakery) return jsonError(503, "unavailable", "Project snapshots are not configured on this server.");
     if (rest.length === 1 && request.method === "GET") {
       if (auth.kind === "runner") return jsonError(403, "forbidden", "Runner tokens cannot list snapshots.");
@@ -504,7 +504,39 @@ export const handleCloudRoute = async (
       const body = await readJsonBody(request, MAX_RUNNER_BODY);
       if (!isObject(body)) return jsonError(400, "bad_request", "Body must be a JSON object.");
       const repoObj = isObject(body.repo) ? body.repo : undefined;
-      const repoFullName = typeof repoObj?.fullName === "string" ? repoObj.fullName : typeof body.repo === "string" ? body.repo : undefined;
+      const bodyRepoFullName =
+        typeof repoObj?.fullName === "string" ? repoObj.fullName : typeof body.repo === "string" ? body.repo : undefined;
+
+      if (auth.kind === "runner") {
+        if (!auth.deviceId) return jsonError(403, "forbidden", "Runner deviceId required.");
+        const sessionInfo = await stub.sessionForRunnerDevice({
+          orgId,
+          userId: auth.userId,
+          deviceId: auth.deviceId
+        });
+        if (!sessionInfo) {
+          return jsonError(403, "forbidden", "Unknown or inactive runner session.");
+        }
+        if (bodyRepoFullName && bodyRepoFullName !== sessionInfo.repoFullName) {
+          return jsonError(403, "forbidden", "Runner may only notify snapshots for its own repository.");
+        }
+        if (!isSnapshotRepoUrl(sessionInfo.cloneUrl)) {
+          return jsonError(400, "bad_request", "Snapshot cloneUrl must be https://github.com/<owner>/<repo>(.git)?.");
+        }
+        // Never trust cloneUrl, cloneToken, or machine from a runner token.
+        return rpc(() =>
+          bakery.requestBuild({
+            orgId,
+            userId: auth.userId,
+            repoFullName: sessionInfo.repoFullName,
+            cloneUrl: sessionInfo.cloneUrl,
+            baseBranch: sessionInfo.baseBranch,
+            force: false
+          })
+        );
+      }
+
+      const repoFullName = bodyRepoFullName;
       const cloneUrl =
         typeof repoObj?.cloneUrl === "string"
           ? repoObj.cloneUrl
@@ -518,19 +550,21 @@ export const handleCloudRoute = async (
             ? repoObj.defaultBranch
             : "main";
       if (!repoFullName || !cloneUrl) {
-        return jsonError(400, "bad_request", "Expected {repo: {fullName, cloneUrl, defaultBranch?}, branch?}.");
+        return jsonError(400, "bad_request", "Expected {repo: {fullName, cloneUrl?, defaultBranch?}, branch?}.");
       }
-      const cloneToken = typeof body.cloneToken === "string" && body.cloneToken.length > 0 ? body.cloneToken : undefined;
+      if (!isSnapshotRepoUrl(cloneUrl)) {
+        return jsonError(400, "bad_request", "Snapshot cloneUrl must be https://github.com/<owner>/<repo>(.git)?.");
+      }
       const picked = machineOfBody(body);
       if (picked === "bad") return jsonError(400, "bad_request", BAD_MACHINE);
       return rpc(() =>
         bakery.requestBuild({
           orgId,
+          userId: auth.userId,
           repoFullName,
           cloneUrl,
           baseBranch,
           force,
-          ...(cloneToken ? { cloneToken } : {}),
           ...(picked.machine ? { machine: picked.machine } : {})
         })
       );

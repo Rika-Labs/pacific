@@ -195,12 +195,12 @@ export const createBoatFake = () => {
           sandboxId: src.id,
           sizeBytes: 123_456,
           createdAt: new Date().toISOString(),
-          state: "ready",
+          state: "saving",
           env: { ...src.env },
           ...(src.noEnv === undefined ? {} : { noEnv: src.noEnv })
         };
         savedSnapshots.set(snap.name, snap);
-        return reply(202, { ok: true, type: "saved_snapshot.saved", snapshot: snap });
+        return reply(202, { ok: true, type: "saved_snapshot.saved", snapshot: { ...snap, status: "saving" } });
       }
       if (!snapName && request.method === "GET") {
         return reply(200, { ok: true, snapshots: [...savedSnapshots.values()] });
@@ -208,7 +208,8 @@ export const createBoatFake = () => {
       if (snapName && request.method === "GET") {
         const snap = savedSnapshots.get(snapName);
         if (!snap) return error(404, "snapshot_not_found");
-        return reply(200, { ok: true, snapshot: snap });
+        if (snap.state === "saving") snap.state = "ready";
+        return reply(200, { ok: true, snapshot: { ...snap, status: snap.state } });
       }
       if (snapName && request.method === "DELETE") {
         if (!savedSnapshots.has(snapName)) return error(404, "snapshot_not_found");
@@ -396,8 +397,10 @@ export const createBoatFake = () => {
           });
         }
         const quiesce = cmd.includes(" quiesce");
+        const isPark = cmd.includes("quiesce --park");
         const exitCode = quiesce ? (sandbox.quiesceExit ?? 0) : 0;
-        return reply(200, { ok: true, type: "command.finished", success: exitCode === 0, exitCode, stdout: "ok", stderr: exitCode === 0 ? "" : "busy: a turn is in flight", timedOut: false });
+        const stdout = exitCode === 0 ? (isPark ? "parked\n" : "ok") : "";
+        return reply(200, { ok: true, type: "command.finished", success: exitCode === 0, exitCode, stdout, stderr: exitCode === 0 ? "" : "busy: a turn is in flight", timedOut: false });
       }
       case "GET usage": {
         const since = Math.max(

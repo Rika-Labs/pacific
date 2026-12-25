@@ -77,7 +77,7 @@
       { "name": "USER_DIRECTORY", "class_name": "UserDirectory" },
       // rev/{reviewId} — PR review harness DO with on-demand Boat.dev VM (pr-reviewer-do.ts).
       { "name": "PR_REVIEWERS", "class_name": "PrReviewer" },
-      // bakery1/{orgId} — per-org project saved snapshot bakery (project-bakery.ts).
+      // bakery1/{orgId}/{userId} — per-user project saved snapshot bakery (project-bakery.ts).
       { "name": "PROJECT_BAKERY", "class_name": "ProjectBakery" }
     ]
   },
@@ -184,6 +184,11 @@
     //                           also list for the orphan scan); account.read is
     //                           not needed. A missing action surfaces as
     //                           "Cloud isn't configured to … sandboxes".
+    //   BOAT_WEBHOOK_SECRET     HMAC-SHA256 signing secret for Boat signed
+    //                           webhooks (`POST /webhooks/boat`). Requires Boat
+    //                           $250+/mo plan for webhook delivery. Optional
+    //                           BOAT_WEBHOOK_SECRET_PREVIOUS supports dual-secret
+    //                           rotation.
     //   RUNNER_JWT_PRIVATE_KEY  ES256 private JWK (JSON) that signs runner JWTs
     //   RUNNER_JWT_PUBLIC_KEY   the matching public JWK (JSON); add a "kid" to
     //                           rotate later

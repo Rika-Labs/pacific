@@ -82,6 +82,12 @@ const gone = (state: SandboxState): never => {
 
 type SandboxWebhookWaitEvent = "sandbox-ready" | "sandbox-archived";
 
+const SCRUB_FORK_IDENTITY_COMMAND = [
+  `set -eu`,
+  `sudo systemctl stop pacific-cloud.service 2>/dev/null || true`,
+  `rm -rf "$HOME/.pacific/env" "$HOME/.pacific/runner.json" "$HOME/.pacific/runner-key" "$HOME/.pacific/cloud-session.json" "$HOME"/.pacific/docs.sqlite3* "$HOME/.pacific/handoff-applied" "$HOME/.git-credentials"`
+].join("\n");
+
 const pollSandbox = async (
   step: WorkflowStep,
   provider: SandboxProvider,
@@ -99,7 +105,10 @@ const pollSandbox = async (
     if (i < maxPolls) {
       if (i === 1 && waitEvent && provider.capabilities.webhooks) {
         try {
-          await step.waitForEvent(`${label}-evt`, { type: waitEvent, timeout: "5 seconds" });
+          await Promise.race([
+            step.waitForEvent(`${label}-evt`, { type: waitEvent, timeout: "5 seconds" }),
+            step.waitForEvent(`${label}-err-evt`, { type: "sandbox-error", timeout: "5 seconds" })
+          ]);
         } catch {
           // Webhook did not arrive in time; fall back to polling.
         }
@@ -231,34 +240,36 @@ export class ProvisionWorkflow extends WorkflowEntrypoint<Env, ProvisionParams> 
       const template = p.snapshotName ?? parseTemplate(this.env.CLOUD_TEMPLATE);
       const env = sessionEnv(p);
       let sandboxId = p.sandboxId;
+      let forkedFromParent = false;
       if (!sandboxId) {
         const created = await step.do("create-sandbox", { ...PROVIDER_STEP, sensitive: "output" }, async () => {
           if (p.forkFromSandboxId && provider.fork) {
             try {
               const forked = await provider.fork(p.forkFromSandboxId, {
-                idempotencyKey: `${p.deviceId}-g${p.generation}`,
+                idempotencyKey: `${p.deviceId}-g${p.generation}-fork`,
                 machine,
                 ttlSeconds,
                 env: { ...env },
                 noEnv: false
               });
-              return { id: forked.sandboxId, createdAt: forked.createdAt ?? Date.now() };
+              return { id: forked.sandboxId, createdAt: forked.createdAt ?? Date.now(), forked: true };
             } catch (e) {
               console.warn("cloud provision: fork failed, falling back to create", p.forkFromSandboxId, String(e));
             }
           }
           const sandbox = await providerCall("create the Cloud sandbox", () =>
             provider.create({
-              idempotencyKey: `${p.deviceId}-g${p.generation}`,
+              idempotencyKey: `${p.deviceId}-g${p.generation}-create`,
               machine,
               ttlSeconds,
               env: { ...env },
               ...(template ? { from: template } : {})
             })
           );
-          return { id: sandbox.sandboxId, createdAt: sandbox.createdAt ?? Date.now() };
+          return { id: sandbox.sandboxId, createdAt: sandbox.createdAt ?? Date.now(), forked: false };
         });
         sandboxId = created.id;
+        forkedFromParent = created.forked;
         const current = await step.do("record-sandbox", DO_STEP, () =>
           account.wfSandboxCreated(p.chatId, p.generation, p.provider, created.id, machine, created.createdAt)
         );
@@ -283,6 +294,21 @@ export class ProvisionWorkflow extends WorkflowEntrypoint<Env, ProvisionParams> 
       const id = sandboxId;
       const refused = await ensureRunning(step, provider, id, ttlSeconds, "boot");
       if (refused) throw new NonRetryableError(refused.kind === "data_expired" ? "The Cloud sandbox's data was deleted." : "The Cloud sandbox's disk doesn't fit its machine size.");
+      if (forkedFromParent) {
+        await step.do(
+          "scrub-fork-identity",
+          { retries: { limit: 2, delay: "5 seconds", backoff: "constant" }, timeout: "2 minutes" },
+          async () => {
+            const result = await providerCall("scrub forked sandbox identity", () =>
+              provider.exec(id, { command: SCRUB_FORK_IDENTITY_COMMAND, timeoutSeconds: 60 })
+            );
+            if (result.exitCode !== 0) {
+              throw new Error(`Fork identity scrub failed (exit ${result.exitCode ?? "?"}): ${tail(result.stderr || result.stdout)}`);
+            }
+            return { scrubbed: true };
+          }
+        );
+      }
       await step.do(
         "install-engine",
         { retries: { limit: 3, delay: "15 seconds", backoff: "exponential" }, timeout: "11 minutes", sensitive: "output" },
@@ -465,9 +491,9 @@ export class SleepWorkflow extends WorkflowEntrypoint<Env, LifecycleParams> {
               command: supportsWarm ? QUIESCE_PARK_COMMAND : QUIESCE_ENGINE_COMMAND,
               timeoutSeconds: 60
             });
-            return { exitCode: result.exitCode, output: tail(result.stderr || result.stdout) };
+            return { exitCode: result.exitCode, stdout: result.stdout, output: tail(result.stderr || result.stdout) };
           } catch (e) {
-            return { exitCode: null, output: failureMessage(e) };
+            return { exitCode: null, stdout: "", output: failureMessage(e) };
           }
         }
       );
@@ -475,7 +501,7 @@ export class SleepWorkflow extends WorkflowEntrypoint<Env, LifecycleParams> {
         await step.do("decline-sleep", DO_STEP, () => account.wfSleepDeclined(p.chatId, p.generation, quiesce.output));
         return;
       }
-      const parked = supportsWarm && quiesce.exitCode === 0;
+      const parked = supportsWarm && quiesce.exitCode === 0 && quiesce.stdout.includes("parked");
       if (quiesce.exitCode !== 0) {
         console.warn("cloud sleep: the engine didn't quiesce; stopping it anyway", quiesce.exitCode, quiesce.output);
       }
@@ -495,14 +521,29 @@ export class SleepWorkflow extends WorkflowEntrypoint<Env, LifecycleParams> {
         stopped = await stopSandbox(step, provider, p.sandboxId, "put Cloud to sleep");
       } catch (stopErr) {
         if (parked) {
-          await step.do("abort-park", { retries: { limit: 1, delay: "2 seconds", backoff: "constant" }, timeout: "1 minute" }, async () => {
-            try {
-              await provider.exec(p.sandboxId, { command: QUIESCE_ABORT_PARK_COMMAND, timeoutSeconds: 30 });
-            } catch (abortErr) {
-              console.warn("cloud sleep: aborting park failed", failureMessage(abortErr));
-            }
-            return true;
-          });
+          let abortSucceeded = false;
+          try {
+            await step.do("abort-park", { retries: { limit: 1, delay: "2 seconds", backoff: "constant" }, timeout: "1 minute" }, async () => {
+              const res = await provider.exec(p.sandboxId, { command: QUIESCE_ABORT_PARK_COMMAND, timeoutSeconds: 30 });
+              if (res.exitCode !== 0) {
+                throw new Error(`abort-park exited ${res.exitCode ?? "?"}: ${tail(res.stderr || res.stdout)}`);
+              }
+              return true;
+            });
+            abortSucceeded = true;
+          } catch (abortErr) {
+            console.warn("cloud sleep: aborting park failed; escalating to stop-engine", failureMessage(abortErr));
+          }
+          if (!abortSucceeded) {
+            await step.do("stop-engine-after-abort-fail", { retries: { limit: 1, delay: "2 seconds", backoff: "constant" }, timeout: "1 minute" }, async () => {
+              try {
+                await provider.exec(p.sandboxId, { command: STOP_ENGINE_COMMAND, timeoutSeconds: 60 });
+              } catch (e) {
+                console.warn("cloud sleep: stop-engine after abort failure failed", failureMessage(e));
+              }
+              return true;
+            });
+          }
         }
         throw stopErr;
       }

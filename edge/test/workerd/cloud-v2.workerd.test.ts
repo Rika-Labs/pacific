@@ -221,18 +221,18 @@ describe("ProjectBakery and SnapshotBuildWorkflow", () => {
     const orgId = `org-bake-${crypto.randomUUID().slice(0, 6)}`;
     const u = { userId: `u-bake-${crypto.randomUUID().slice(0, 6)}`, orgId };
     const repo = { fullName: "acme/bakery-app", cloneUrl: "https://github.com/acme/bakery-app.git", defaultBranch: "main" };
-    const expectedName = await projectSnapshotName(orgId, repo.fullName, repo.defaultBranch);
+    const expectedBase = await projectSnapshotName(orgId, u.userId, repo.fullName, repo.defaultBranch);
+    const expectedName = `${expectedBase}-g1`;
 
     const rebuild = await call("POST", `/cloud/${orgId}/snapshots/rebuild`, userBearer(u), {
-      repo,
-      cloneToken: "ghs_ephemeral_clone_tok"
+      repo
     });
     expect(rebuild.status).toBe(200);
     const started = (await rebuild.json()) as { snapshot: ProjectSnapshotRecord; started: boolean };
     expect(started.started).toBe(true);
     expect(started.snapshot.snapshotName).toBe(expectedName);
 
-    const bakery = projectBakeryStub(typedEnv(), orgId)!;
+    const bakery = projectBakeryStub(typedEnv(), orgId, u.userId)!;
     await expect
       .poll(async () => (await bakery.latest(repo.fullName, repo.defaultBranch))?.status, { timeout: 15_000, interval: 50 })
       .toBe("ready");
@@ -304,7 +304,7 @@ describe("ProjectBakery and SnapshotBuildWorkflow", () => {
     const orgId = `org-fail-${crypto.randomUUID().slice(0, 6)}`;
     const u = { userId: `u-fail-${crypto.randomUUID().slice(0, 6)}`, orgId };
     const repo = { fullName: "acme/fail-app", cloneUrl: "https://github.com/acme/fail-app.git", defaultBranch: "main" };
-    const bakery = projectBakeryStub(typedEnv(), orgId)!;
+    const bakery = projectBakeryStub(typedEnv(), orgId, u.userId)!;
 
     // First build succeeds.
     await call("POST", `/cloud/${orgId}/snapshots/rebuild`, userBearer(u), { repo });
@@ -330,8 +330,8 @@ describe("ProjectBakery and SnapshotBuildWorkflow", () => {
     const orgId = `org-scrub-${crypto.randomUUID().slice(0, 6)}`;
     const u = { userId: `u-scrub-${crypto.randomUUID().slice(0, 6)}`, orgId };
     const repo = { fullName: "acme/scrub-app", cloneUrl: "https://github.com/acme/scrub-app.git", defaultBranch: "main" };
-    const expectedName = await projectSnapshotName(orgId, repo.fullName, repo.defaultBranch);
-    const bakery = projectBakeryStub(typedEnv(), orgId)!;
+    const expectedName = `${await projectSnapshotName(orgId, u.userId, repo.fullName, repo.defaultBranch)}-g1`;
+    const bakery = projectBakeryStub(typedEnv(), orgId, u.userId)!;
 
     await boatControl("__fail", { op: "commands", match: "SCRUB_VERIFIED=ok", status: 400, code: "scrub_failed", times: 1 });
     const res = await call("POST", `/cloud/${orgId}/snapshots/rebuild`, userBearer(u), { repo });

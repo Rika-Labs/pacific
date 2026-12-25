@@ -15,6 +15,16 @@ ExecStart=/bin/systemctl start --no-block ${CLOUD_UNIT_NAME}
 WantedBy=multi-user.target
 `;
 
+export const toBase64Utf8 = (input: string): string => {
+  const bytes = new TextEncoder().encode(input);
+  let bin = "";
+  for (const byte of bytes) bin += String.fromCharCode(byte);
+  return btoa(bin);
+};
+
+export const BOATIGNORE_START = "# pacific-managed-start";
+export const BOATIGNORE_END = "# pacific-managed-end";
+
 export const DEFAULT_BOATIGNORE = [
   ".pacific/cloud/codex-home/cache/",
   ".pacific/cloud/codex-home/plugins/cache/",
@@ -32,6 +42,27 @@ export const DEFAULT_BOATIGNORE = [
   ""
 ].join("\n");
 
+export const MANAGED_BOATIGNORE_BLOCK = `${BOATIGNORE_START}\n${DEFAULT_BOATIGNORE}${BOATIGNORE_END}\n`;
+
+export const BOATIGNORE_MERGE_COMMAND = (destExpr: string): string => [
+  `bi_target=${destExpr}`,
+  `bi_tmp="$(mktemp)"`,
+  `bi_block="$(mktemp)"`,
+  `printf %s '${toBase64Utf8(MANAGED_BOATIGNORE_BLOCK)}' | base64 -d >"$bi_block"`,
+  `if [ -f "$bi_target" ]; then`,
+  `  awk 'BEGIN{skip=0} $0=="${BOATIGNORE_START}"{skip=1;next} $0=="${BOATIGNORE_END}"{skip=0;next} !skip{print}' "$bi_target" >"$bi_tmp"`,
+  `else`,
+  `  : >"$bi_tmp"`,
+  `fi`,
+  `cat "$bi_block" >>"$bi_tmp"`,
+  `if cmp -s "$bi_tmp" "$bi_target" 2>/dev/null; then`,
+  `  rm -f "$bi_tmp" "$bi_block"`,
+  `else`,
+  `  install -m 0644 "$bi_tmp" "$bi_target"`,
+  `  rm -f "$bi_tmp" "$bi_block"`,
+  `fi`
+].join("\n");
+
 export const BOAT_PRE_STOP_SCRIPT = `#!/bin/sh
 # Pacific Cloud: Boat native pre-stop hook (edge/src/cloud/install-script.ts).
 "$HOME/.pacific/app/current/pacific" quiesce --park --force-checkpoint || true
@@ -43,8 +74,8 @@ export const DEFAULT_PLAYBOOK_PATHS: readonly string[] = [
   ".pacific/runner.json",
   ".pacific/runner-key",
   ".pacific/cloud-session.json",
-  ".pacific/docs.sqlite",
-  ".pacific/docs.sqlite-wal",
+  ".pacific/docs.sqlite3",
+  ".pacific/docs.sqlite3-wal",
   ".pacific/env",
   ".agents/resume"
 ];
@@ -229,16 +260,10 @@ else
   rm -f "$boot_new"
 fi
 
-# Boat-native snapshot speed: ignore rebuildable caches, park cleanly on
-# provider auto-stop, and seed the hydration playbook without overwriting it.
-bi_new="$(mktemp "$data/.boatignore.XXXXXX")"
-printf %s '${DEFAULT_BOATIGNORE}' >"$bi_new"
-if cmp -s "$bi_new" "$home/.boatignore"; then
-  rm -f "$bi_new"
-else
-  install -m 0644 "$bi_new" "$home/.boatignore"
-  rm -f "$bi_new"
-fi
+# Boat-native snapshot speed: ignore rebuildable caches (preserving user lines
+# outside the managed markers), park cleanly on provider auto-stop, and seed
+# the hydration playbook without overwriting it.
+${BOATIGNORE_MERGE_COMMAND('"$home/.boatignore"')}
 
 mkdir -p "$home/.boat"
 ps_new="$(mktemp "$data/.pre-stop.XXXXXX")"
@@ -273,15 +298,46 @@ const ENROLL_RE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-
 const ORIGIN_RE = /^https?:\/\/[A-Za-z0-9.-]+(:\d{1,5})?$/;
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const REPO_RE = /^https:\/\/[A-Za-z0-9.-]+(\/[A-Za-z0-9._-]+)+$/;
+const GITHUB_SNAPSHOT_REPO_RE = /^https:\/\/github\.com\/[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}(?:\.git)?$/;
 const PATH_RE = /^\/[A-Za-z0-9._\/-]{1,255}$/;
 const BRANCH_RE = /^[A-Za-z0-9._\/-]{1,200}$/;
 const SHA_RE = /^[A-Fa-f0-9]{7,64}$/;
 const EPOCH_RE = /^[0-9]{1,20}$/;
 
+const isIpOrLocalhost = (hostname: string): boolean => {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return true;
+  if (/^\d+$/.test(host)) return true; // decimal IP literal
+  if (/^0x[0-9a-f]+$/i.test(host)) return true; // hex IP literal
+  if (host.includes(":")) return true; // IPv6 literal
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) return true; // IPv4 literal
+  return false;
+};
+
 export const isEdgeOrigin = (value: string): boolean => ORIGIN_RE.test(value);
 export const isRepoUrl = (value: string): boolean => REPO_RE.test(value) && !value.includes("..");
+export const isSnapshotRepoUrl = (value: string): boolean => {
+  if (!GITHUB_SNAPSHOT_REPO_RE.test(value) || value.includes("..")) return false;
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.port) return false;
+    if (parsed.hostname.toLowerCase() !== "github.com" || isIpOrLocalhost(parsed.hostname)) return false;
+    const parts = parsed.pathname.split("/").filter(Boolean);
+    if (parts.length !== 2) return false;
+    return !parts.some((p) => p === "." || p === ".." || p === ".git");
+  } catch {
+    return false;
+  }
+};
 export const isCheckoutPath = (value: string): boolean => PATH_RE.test(value) && !value.split("/").includes("..");
-export const isBranch = (value: string): boolean => BRANCH_RE.test(value) && !value.includes("..");
+export const isBranch = (value: string): boolean =>
+  BRANCH_RE.test(value) &&
+  !value.includes("..") &&
+  !value.includes("//") &&
+  !value.startsWith("-") &&
+  !value.startsWith("/") &&
+  !value.endsWith("/") &&
+  !value.endsWith(".lock");
 export const isSnapshotSha = (value: string): boolean => SHA_RE.test(value);
 export const isHandoffEpoch = (value: string): boolean => EPOCH_RE.test(value);
 
@@ -355,8 +411,10 @@ export const WAKE_OR_START_COMMAND = startOnEither(
 );
 
 export const QUIESCE_ENGINE_COMMAND = quiesceOnEither(`"$HOME/.pacific/app/current/pacific" quiesce`);
-export const QUIESCE_PARK_COMMAND = quiesceOnEither(`"$HOME/.pacific/app/current/pacific" quiesce --park`);
-export const QUIESCE_ABORT_PARK_COMMAND = quiesceOnEither(`"$HOME/.pacific/app/current/pacific" wake --abort-sleep || true`);
+export const QUIESCE_PARK_COMMAND =
+  `if [ -f "\${PACIFIC_CLOUD_UNIT_DIR:-/etc/systemd/system}/zeron-cloud.service" ]; then "$HOME/.zeron/app/current/zeron" quiesce; else "$HOME/.pacific/app/current/pacific" quiesce --park; fi`;
+export const QUIESCE_ABORT_PARK_COMMAND =
+  `if [ -f "\${PACIFIC_CLOUD_UNIT_DIR:-/etc/systemd/system}/zeron-cloud.service" ]; then true; else "$HOME/.pacific/app/current/pacific" wake --abort-sleep; fi`;
 export const QUIESCE_BUSY_EXIT = 75;
 
 export const STOP_ENGINE_COMMAND = stopOnEither(

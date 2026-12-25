@@ -515,7 +515,8 @@ describe("Strict Eval 3: ProjectBakery & SnapshotBuildWorkflow zero-secret & rel
     const orgId = `org-s3-${rand()}`;
     const u: TestUser = { userId: `u-s3-${rand()}`, orgId };
     const repo = { fullName: "acme/strict-bake", cloneUrl: "https://github.com/acme/strict-bake.git", defaultBranch: "main" };
-    const expectedName = await projectSnapshotName(orgId, repo.fullName, repo.defaultBranch);
+    const expectedBase = await projectSnapshotName(orgId, u.userId, repo.fullName, repo.defaultBranch);
+    const expectedName = `${expectedBase}-g1`;
     const secretToken = "ghs_super_secret_ephemeral_token_999";
 
     const rebuild = await call("POST", `/cloud/${orgId}/snapshots/rebuild`, userBearer(u), {
@@ -524,7 +525,7 @@ describe("Strict Eval 3: ProjectBakery & SnapshotBuildWorkflow zero-secret & rel
     });
     expect(rebuild.status).toBe(200);
 
-    const bakery = projectBakeryStub(typedEnv(), orgId)!;
+    const bakery = projectBakeryStub(typedEnv(), orgId, u.userId)!;
     await expect
       .poll(async () => (await bakery.latest(repo.fullName, repo.defaultBranch))?.status, { timeout: 15_000, interval: 50 })
       .toBe("ready");
@@ -558,6 +559,14 @@ describe("Strict Eval 3: ProjectBakery & SnapshotBuildWorkflow zero-secret & rel
     expect(setupScript).toBeDefined();
     expect(setupScript).toContain("PACIFIC_CLOUD=1");
     expect(setupScript).toContain("PACIFIC_CLOUD_PREWARM=1");
+    // Caller-supplied cloneToken must NEVER be used; token is minted via Vault inside fetch-and-setup
+    expect(setupScript).not.toContain(btoa(secretToken));
+    expect(setupScript).toContain(btoa("ghs_vault_ro_clone_tok"));
+    // Token cleanup must run BEFORE .agents/setup
+    const cleanupIdx = setupScript.indexOf("cleanup_tok\nunset GIT_ASKPASS");
+    const setupIdx = setupScript.indexOf("PACIFIC_CLOUD_PREWARM=1");
+    expect(cleanupIdx).toBeGreaterThan(0);
+    expect(cleanupIdx).toBeLessThan(setupIdx);
     expect(buildCmds.join("\n")).not.toContain("AMP_ORB");
     expect(SECRET_SCRUB_AND_VERIFY_COMMAND).not.toContain("AMP_ORB");
 
@@ -586,8 +595,10 @@ describe("Strict Eval 3: ProjectBakery & SnapshotBuildWorkflow zero-secret & rel
     const orgId = `org-s3-scrub-${rand()}`;
     const u: TestUser = { userId: `u-s3-scrub-${rand()}`, orgId };
     const repo = { fullName: "acme/strict-scrub", cloneUrl: "https://github.com/acme/strict-scrub.git", defaultBranch: "main" };
-    const expectedName = await projectSnapshotName(orgId, repo.fullName, repo.defaultBranch);
-    const bakery = projectBakeryStub(typedEnv(), orgId)!;
+    const expectedBase = await projectSnapshotName(orgId, u.userId, repo.fullName, repo.defaultBranch);
+    const expectedName = `${expectedBase}-g1`;
+    const expectedName2 = `${expectedBase}-g2`;
+    const bakery = projectBakeryStub(typedEnv(), orgId, u.userId)!;
 
     // Seed initial ready snapshot
     await call("POST", `/cloud/${orgId}/snapshots/rebuild`, userBearer(u), { repo });
@@ -598,11 +609,11 @@ describe("Strict Eval 3: ProjectBakery & SnapshotBuildWorkflow zero-secret & rel
 
     const prevScrubBuildKeys = new Set(
       (await boatState()).calls
-        .filter((c) => c.method === "POST" && c.path === "/sandboxes" && c.headers["idempotency-key"]?.startsWith(`snap-build-${expectedName}`))
+        .filter((c) => c.method === "POST" && c.path === "/sandboxes" && c.headers["idempotency-key"]?.startsWith(`snap-build-${expectedBase}`))
         .map((c) => c.headers["idempotency-key"]!)
     );
     const savesBefore = (await boatState()).calls.filter(
-      (c) => c.method === "POST" && c.path === "/saved-snapshots" && c.body?.name === expectedName
+      (c) => c.method === "POST" && c.path === "/saved-snapshots" && String(c.body?.name ?? "").startsWith(expectedBase)
     ).length;
 
     await boatControl("__fail", { op: "commands", match: "SCRUB_VERIFIED=ok", status: 400, code: "SCRUB_FAILED", times: 1 });
@@ -616,7 +627,7 @@ describe("Strict Eval 3: ProjectBakery & SnapshotBuildWorkflow zero-secret & rel
       sandboxes: { id: string; deleted: boolean }[];
     };
     const savesAfter = st.calls.filter(
-      (c) => c.method === "POST" && c.path === "/saved-snapshots" && c.body?.name === expectedName
+      (c) => c.method === "POST" && c.path === "/saved-snapshots" && String(c.body?.name ?? "").startsWith(expectedBase)
     ).length;
     expect(savesAfter).toBe(savesBefore);
 
@@ -624,7 +635,7 @@ describe("Strict Eval 3: ProjectBakery & SnapshotBuildWorkflow zero-secret & rel
       (c) =>
         c.method === "POST" &&
         c.path === "/sandboxes" &&
-        c.headers["idempotency-key"]?.startsWith(`snap-build-${expectedName}`) &&
+        c.headers["idempotency-key"]?.startsWith(`snap-build-${expectedName2}`) &&
         !prevScrubBuildKeys.has(c.headers["idempotency-key"]!)
     )!;
     expect(newBuildCall).toBeDefined();
@@ -652,7 +663,7 @@ describe("Strict Eval 3: ProjectBakery & SnapshotBuildWorkflow zero-secret & rel
     const orgId = `org-s3-setup-${rand()}`;
     const u: TestUser = { userId: `u-s3-setup-${rand()}`, orgId };
     const repo = { fullName: "acme/strict-setup", cloneUrl: "https://github.com/acme/strict-setup.git", defaultBranch: "main" };
-    const bakery = projectBakeryStub(typedEnv(), orgId)!;
+    const bakery = projectBakeryStub(typedEnv(), orgId, u.userId)!;
 
     await call("POST", `/cloud/${orgId}/snapshots/rebuild`, userBearer(u), { repo });
     await expect
@@ -691,9 +702,9 @@ describe("Strict Eval 3: ProjectBakery & SnapshotBuildWorkflow zero-secret & rel
     const u: TestUser = { userId: `u-s3-gc-${rand()}`, orgId };
     const staleRepo = { fullName: "acme/gc-stale", cloneUrl: "https://github.com/acme/gc-stale.git", defaultBranch: "main" };
     const freshRepo = { fullName: "acme/gc-fresh", cloneUrl: "https://github.com/acme/gc-fresh.git", defaultBranch: "main" };
-    const staleName = await projectSnapshotName(orgId, staleRepo.fullName, staleRepo.defaultBranch);
-    const freshName = await projectSnapshotName(orgId, freshRepo.fullName, freshRepo.defaultBranch);
-    const bakery = projectBakeryStub(typedEnv(), orgId)!;
+    const staleName = `${await projectSnapshotName(orgId, u.userId, staleRepo.fullName, staleRepo.defaultBranch)}-g1`;
+    const freshName = `${await projectSnapshotName(orgId, u.userId, freshRepo.fullName, freshRepo.defaultBranch)}-g1`;
+    const bakery = projectBakeryStub(typedEnv(), orgId, u.userId)!;
 
     await call("POST", `/cloud/${orgId}/snapshots/rebuild`, userBearer(u), { repo: staleRepo });
     await call("POST", `/cloud/${orgId}/snapshots/rebuild`, userBearer(u), { repo: freshRepo });
@@ -732,6 +743,8 @@ describe("Strict Eval 4: MoveChatHost CAS, immediate revocation, dormant VMs & R
     const macA = `mac-a-${rand()}`;
     const macB = `mac-b-${rand()}`;
     await pushRegistry(u.orgId, user, [
+      upsert("devices", macA, { name: "Mac A" }, macA),
+      upsert("devices", macB, { name: "Mac B" }, macB),
       upsert("chats", main.chatId, { deviceId: main.deviceId, spaceId: main.spaceId, title: "race" }, macA)
     ], macA);
 
@@ -765,6 +778,7 @@ describe("Strict Eval 4: MoveChatHost CAS, immediate revocation, dormant VMs & R
     const main = await readySession(u);
     const mac = `mac-${rand()}`;
     await pushRegistry(u.orgId, user, [
+      upsert("devices", mac, { name: "Mac" }, mac),
       upsert("chats", main.chatId, { deviceId: main.deviceId, spaceId: main.spaceId, title: "hosted" }, mac)
     ], mac);
     const runner = `Bearer ${await runnerToken(u, main.deviceId, main.key)}`;
