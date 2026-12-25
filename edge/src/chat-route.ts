@@ -15,7 +15,8 @@ export function chatRoute(
   env: Pick<Env, "CHAT_ROOMS">,
   userId: string,
   orgId?: string,
-  runner?: RunnerDrop
+  runner?: RunnerDrop,
+  runnerDevice?: string
 ): Promise<Response> | Response | undefined {
   const url = new URL(request.url);
   const parts = url.pathname.split("/").filter(Boolean);
@@ -54,6 +55,8 @@ export function chatRoute(
   if (runner) {
     headers.set(RUNNER_DEVICE_HEADER, runner.device);
     headers.set(RUNNER_EPOCH_HEADER, String(runner.epoch));
+  } else if (runnerDevice) {
+    headers.set(RUNNER_DEVICE_HEADER, runnerDevice);
   }
   headers.set(AUTH_USER_HEADER, userId);
   headers.delete(AUTH_ORG_HEADER);

@@ -7,6 +7,7 @@ export const isRunnerReach = (value: unknown): value is RunnerReach => value ===
 const HOSTED_KINDS = new Set(["chats", "spaces", "sessions"]);
 
 const HOST_FIELD = "deviceId";
+const PROTECTED_HOST_FIELDS = new Set(["hostEpoch", "dormantCloudDeviceId"]);
 
 const CHILD_FIELDS = new Set(["title", "archived"]);
 
@@ -32,6 +33,11 @@ export const runnerOpRefusal = (
 ): string | null => {
   if (op.kind === "devices") return op.id === device ? null : "not this runner's device row";
   if (!HOSTED_KINDS.has(op.kind)) return `kind ${op.kind} is not writable by a runner`;
+  if (op.kind === "chats" && op.op !== "delete") {
+    const keys = [...Object.keys(op.set ?? {}), ...Object.keys(op.clocks ?? {})];
+    const protectedField = keys.find((key) => PROTECTED_HOST_FIELDS.has(key));
+    if (protectedField !== undefined) return `runners cannot modify ${protectedField}`;
+  }
   const live = before !== undefined && !before.deleted ? before : undefined;
   if (live && hostOf(live) !== device) {
     const child = children.has(op.id);

@@ -1,4 +1,4 @@
-import { applyOp, validateKindFields, validateShape, type Op, type Row } from "./registry-core";
+import { applyOp, encodeHlc, maxClock, validateKindFields, validateShape, type FieldValue, type Op, type Row } from "./registry-core";
 import {
   NO_SCOPE,
   chatHost,
@@ -28,6 +28,7 @@ const RUNNER_FULL_TRIES = 3;
 const runnerSentKey = (device: string): string => `runnerSentAll:${device}`;
 const runnerReachKey = (device: string): string => `runnerReach:${device}`;
 const runnerEpochKey = (device: string): string => `runnerEpoch:${device}`;
+const runnerMovedKey = (device: string, chatId: string): string => `runnerMoved:${device}:${chatId}`;
 const MAX_DROPS_PER_CALL = 200;
 const REACH_CHANGED = 1012;
 
@@ -269,11 +270,15 @@ export class RegistryRoom implements DurableObject {
 
   private admitRunner(device: string, ask: { chat: string } | { target: string }): { ok: boolean; epoch?: number } {
     if ("chat" in ask) {
+      if (this.getMeta(runnerMovedKey(device, ask.chat)) !== undefined) return { ok: false };
       const row = this.loadRow("chats", ask.chat);
       const host = chatHost(row);
       if (host === undefined) return { ok: false };
       const parent = parentOf(row);
-      if (host === device || (parent !== undefined && chatHost(this.loadRow("chats", parent)) === device)) return { ok: true };
+      if (host === device || (parent !== undefined && chatHost(this.loadRow("chats", parent)) === device)) {
+        const epoch = this.runnerEpoch(device);
+        return epoch > 0 ? { ok: true, epoch } : { ok: true };
+      }
       if (this.runnerReach(device) === "isolated") return { ok: false };
     } else {
       if (this.delegatesTo(device, ask.target)) return { ok: true };
@@ -486,6 +491,136 @@ export class RegistryRoom implements DurableObject {
       return json({
         deviceId: chatHost(row) ?? null,
         known: row !== undefined
+      });
+    }
+
+    if (url.pathname === "/move-host" && request.method === "POST") {
+      if (runner !== undefined) return json({ error: "forbidden" }, 403);
+      let body: Record<string, unknown>;
+      try {
+        body = (await request.json()) as Record<string, unknown>;
+      } catch {
+        return json({ error: "bad_request", message: "malformed body" }, 400);
+      }
+      const chatId = typeof body.chatId === "string" ? body.chatId : "";
+      const fromDeviceId = typeof body.fromDeviceId === "string" ? body.fromDeviceId : "";
+      const toDeviceId = typeof body.toDeviceId === "string" ? body.toDeviceId : "";
+      const expectedEpoch = body.expectedEpoch;
+      if (
+        !ID_RE.test(chatId) ||
+        !ID_RE.test(fromDeviceId) ||
+        !ID_RE.test(toDeviceId) ||
+        typeof expectedEpoch !== "number" ||
+        !Number.isSafeInteger(expectedEpoch) ||
+        expectedEpoch < 0
+      ) {
+        return json({ error: "bad_request", message: "Expected {chatId, fromDeviceId, toDeviceId, expectedEpoch}." }, 400);
+      }
+      const cwd = body.cwd;
+      const branch = body.branch;
+      const spaceId = body.spaceId;
+      const dormantCloudDeviceId = body.dormantCloudDeviceId;
+      if (cwd !== undefined && (typeof cwd !== "string" || cwd.length > 4096)) {
+        return json({ error: "bad_request", message: "Invalid cwd." }, 400);
+      }
+      if (branch !== undefined && (typeof branch !== "string" || branch.length > 255)) {
+        return json({ error: "bad_request", message: "Invalid branch." }, 400);
+      }
+      if (spaceId !== undefined && (typeof spaceId !== "string" || !ID_RE.test(spaceId))) {
+        return json({ error: "bad_request", message: "Invalid spaceId." }, 400);
+      }
+      if (
+        dormantCloudDeviceId !== undefined &&
+        dormantCloudDeviceId !== null &&
+        (typeof dormantCloudDeviceId !== "string" || !ID_RE.test(dormantCloudDeviceId))
+      ) {
+        return json({ error: "bad_request", message: "Invalid dormantCloudDeviceId." }, 400);
+      }
+
+      const existing = this.loadRow("chats", chatId);
+      if (!existing || existing.deleted) return json({ error: "not_found" }, 404);
+      const currentDeviceId = typeof existing.fields.deviceId === "string" ? existing.fields.deviceId : undefined;
+      const currentEpoch =
+        typeof existing.fields.hostEpoch === "number" &&
+        Number.isSafeInteger(existing.fields.hostEpoch) &&
+        existing.fields.hostEpoch >= 0
+          ? existing.fields.hostEpoch
+          : 0;
+      if (currentDeviceId !== fromDeviceId || currentEpoch !== expectedEpoch) {
+        return json(
+          { error: "host_epoch_conflict", currentDeviceId: currentDeviceId ?? null, currentEpoch },
+          409
+        );
+      }
+
+      const nextEpoch = currentEpoch + 1;
+      const prevMax = maxClock(existing);
+      const prevMs = prevMax ? Number(prevMax.slice(0, 13)) : 0;
+      const hlcMs = Math.max(Date.now(), Number.isFinite(prevMs) ? prevMs + 1 : 0);
+      const hlc = encodeHlc(hlcMs, 0, "edge-move");
+      const set: Record<string, FieldValue | null> = {
+        deviceId: toDeviceId,
+        hostEpoch: nextEpoch,
+        ...(cwd !== undefined ? { cwd } : {}),
+        ...(branch !== undefined ? { branch } : {}),
+        ...(spaceId !== undefined ? { spaceId } : {}),
+        ...(dormantCloudDeviceId !== undefined ? { dormantCloudDeviceId } : {})
+      };
+      const op: Op = { kind: "chats", id: chatId, op: "update", set, hlc };
+      const { row: updated } = applyOp(existing, op);
+      if (!updated) return json({ error: "not_found" }, 404);
+      const nextSeq = this.seq() + 1;
+      updated.seq = nextSeq;
+      this.saveRow(updated);
+      if (this.env.REGISTRY_ROOM_WRITE_THROUGH === "1") this.setMeta("seq", String(nextSeq));
+      this.markBackupDirty();
+
+      if (toDeviceId.startsWith(CLOUD_DEVICE_PREFIX)) {
+        this.sql.exec("DELETE FROM meta WHERE key = ?", runnerMovedKey(toDeviceId, chatId));
+      }
+
+      let revokeEpoch: number | undefined;
+      if (fromDeviceId.startsWith(CLOUD_DEVICE_PREFIX) && toDeviceId !== fromDeviceId) {
+        revokeEpoch = this.runnerEpoch(fromDeviceId) + 1;
+        this.setMeta(runnerEpochKey(fromDeviceId), String(revokeEpoch));
+        this.setMeta(runnerMovedKey(fromDeviceId, chatId), String(revokeEpoch));
+        for (const socket of this.ctx.getWebSockets()) {
+          if ((socket.deserializeAttachment() as SocketState | null)?.runner !== fromDeviceId) continue;
+          try {
+            socket.close(REACH_CHANGED, "chat moved to another host");
+          } catch {
+          }
+        }
+      }
+
+      const views = new Map<string, RunnerView>();
+      for (const socket of this.ctx.getWebSockets()) {
+        const socketState = socket.deserializeAttachment() as SocketState | null;
+        if (!socketState?.ready) continue;
+        const socketRunner = socketState.runner;
+        let view: RunnerView | undefined;
+        if (socketRunner !== undefined) {
+          view = views.get(socketRunner) ?? this.runnerView(socketRunner);
+          views.set(socketRunner, view);
+        }
+        send(socket, { t: "rows", seq: nextSeq, rows: this.visible([updated], socketRunner, view) });
+      }
+
+      if (revokeEpoch !== undefined) {
+        try {
+          await this.dropRunner(userId, `chat:${chatId}`, { device: fromDeviceId, epoch: revokeEpoch });
+        } catch (e) {
+          console.warn("registry: dropping moved Cloud runner from chat room failed", chatId, fromDeviceId, String(e));
+        }
+      }
+
+      return json({
+        ok: true,
+        chatId,
+        fromDeviceId,
+        toDeviceId,
+        hostEpoch: nextEpoch,
+        seq: nextSeq
       });
     }
 

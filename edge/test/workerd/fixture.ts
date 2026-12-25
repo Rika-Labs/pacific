@@ -12,10 +12,12 @@ import {
   handleRunnerPublicRoute
 } from "../../src/cloud/routes";
 import { handleBoatWebhookRoute } from "../../src/cloud/webhooks";
+import { handleHandoffRoute } from "../../src/cloud/handoff";
+import { CLOUD_DEVICE_PREFIX } from "../../src/cloud/policy";
 import type { Env } from "../../src/env";
 import { dialDeviceRoom } from "../../src/device-link";
 import { deviceParam, forward, isRegistryRowsSafeToRetry } from "../../src/forward";
-import { runnerChatGate, runnerDeviceGate } from "../../src/runner-access";
+import { invalidateRunnerChatCache, runnerChatGate, runnerDeviceGate } from "../../src/runner-access";
 import type { RunnerDrop } from "../../src/runner-revocation";
 import { previewRoute } from "../../src/preview-route";
 import { releaseRoute } from "../../src/releases";
@@ -397,6 +399,8 @@ const routeFixture = async (request: Request, env: Env, ctx: ExecutionContext, u
     if (pluginKeys) return pluginKeys;
     const cloud = await handleCloudRoute(request, env, auth, url);
     if (cloud) return cloud;
+    const handoff = await handleHandoffRoute(request, env, auth, url);
+    if (handoff) return handoff;
     const vault = await handleVaultRoute(request, env, auth, url);
     if (vault) return vault;
     const preview = previewRoute(request, env, auth);
@@ -425,6 +429,23 @@ const routeFixture = async (request: Request, env: Env, ctx: ExecutionContext, u
     if (parts[0] === "registry" && parts[1] === auth.orgId) {
       const room = `reg1/${parts[1]}/${auth.userId}`;
       if (parts[2] === "ws") return forward(env.REGISTRY_ROOMS, room, request, auth, "/ws", `?${deviceParam(url).replace(/^&/, "")}`);
+      if (parts[2] === "move-host" && request.method === "POST") {
+        const res = await forward(env.REGISTRY_ROOMS, room, request, auth, "/move-host", url.search);
+        if (res.ok) {
+          const moved = (await res.clone().json().catch(() => null)) as
+            | { chatId?: unknown; fromDeviceId?: unknown; toDeviceId?: unknown }
+            | null;
+          if (
+            typeof moved?.chatId === "string" &&
+            typeof moved.fromDeviceId === "string" &&
+            moved.fromDeviceId.startsWith(CLOUD_DEVICE_PREFIX) &&
+            moved.fromDeviceId !== moved.toDeviceId
+          ) {
+            invalidateRunnerChatCache(parts[1]!, auth.userId, moved.fromDeviceId, moved.chatId);
+          }
+        }
+        return res;
+      }
       if (parts[2] === "rows" || parts[2] === "push" || parts[2] === "stats") {
         return forward(
           env.REGISTRY_ROOMS,
@@ -448,7 +469,14 @@ const routeFixture = async (request: Request, env: Env, ctx: ExecutionContext, u
       if (admission.refused) return admission.refused;
       if (admission.epoch !== undefined && auth.deviceId) chatRunner = { device: auth.deviceId, epoch: admission.epoch };
     }
-    const chat = chatRoute(request, env, auth.userId, undefined, chatRunner);
+    const chat = chatRoute(
+      request,
+      env,
+      auth.userId,
+      undefined,
+      chatRunner,
+      auth.kind === "runner" ? auth.deviceId : undefined
+    );
     if (chat) return chat;
     if (parts[0] === "blob" && parts.length === 4 && parts[2] === "attachments" && id.test(parts[1]) && id.test(parts[3])) {
       return handleAttachmentBlob(request, env, auth, parts[1], parts[3]);

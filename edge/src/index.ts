@@ -20,6 +20,8 @@ import { CloudIndex } from "./cloud/cloud-index";
 import { ProjectBakery, SnapshotBuildWorkflow } from "./cloud/project-bakery";
 import { DeleteWorkflow, ProvisionWorkflow, SleepWorkflow, WakeWorkflow } from "./cloud/workflows";
 import { handleBoatWebhookRoute } from "./cloud/webhooks";
+import { handleHandoffRoute } from "./cloud/handoff";
+import { CLOUD_DEVICE_PREFIX } from "./cloud/policy";
 import { AccountPurgeWorkflow } from "./account-purge";
 import {
   autoWakeCloudDevice,
@@ -32,7 +34,7 @@ import { cleanupExpiredMcpLoginStates } from "./admin-auth";
 import { sandboxProvider } from "./cloud/providers";
 import { FakeProvider } from "./cloud/providers/fake";
 import { handleAttachmentBlob, handleToolSidecarBlob } from "./attachment-blobs";
-import { runnerChatGate, runnerDeviceGate } from "./runner-access";
+import { invalidateRunnerChatCache, runnerChatGate, runnerDeviceGate } from "./runner-access";
 import type { RunnerDrop } from "./runner-revocation";
 import { runnerRefusal } from "./runner-policy";
 import { handleOnboardingRoute } from "./onboarding-routes";
@@ -135,6 +137,8 @@ const routeFetch = async (request: Request, env: Env, ctx: ExecutionContext, url
 
     const cloudRouted = await handleCloudRoute(request, env, auth, url);
     if (cloudRouted) return cloudRouted;
+    const handoffRouted = await handleHandoffRoute(request, env, auth, url);
+    if (handoffRouted) return handoffRouted;
     const vaultRouted = await handleVaultRoute(request, env, auth, url);
     if (vaultRouted) return vaultRouted;
 
@@ -176,7 +180,14 @@ const routeFetch = async (request: Request, env: Env, ctx: ExecutionContext, url
       if (admission.refused) return admission.refused;
       if (admission.epoch !== undefined && auth.deviceId) chatRunner = { device: auth.deviceId, epoch: admission.epoch };
     }
-    const chatResponse = chatRoute(request, env, auth.userId, auth.orgId, chatRunner);
+    const chatResponse = chatRoute(
+      request,
+      env,
+      auth.userId,
+      auth.orgId,
+      chatRunner,
+      auth.kind === "runner" ? auth.deviceId : undefined
+    );
     if (chatResponse) return chatResponse;
 
     if (parts[0] === "workspace" && parts[1] && ID_RE.test(parts[1])) {
@@ -244,6 +255,23 @@ const routeFetch = async (request: Request, env: Env, ctx: ExecutionContext, url
       }
       if (parts[2] === "push" && request.method === "POST") {
         return forward(env.REGISTRY_ROOMS, room, request, auth, "/push", url.search);
+      }
+      if (parts[2] === "move-host" && request.method === "POST") {
+        const res = await forward(env.REGISTRY_ROOMS, room, request, auth, "/move-host", url.search);
+        if (res.ok) {
+          const moved = (await res.clone().json().catch(() => null)) as
+            | { chatId?: unknown; fromDeviceId?: unknown; toDeviceId?: unknown }
+            | null;
+          if (
+            typeof moved?.chatId === "string" &&
+            typeof moved.fromDeviceId === "string" &&
+            moved.fromDeviceId.startsWith(CLOUD_DEVICE_PREFIX) &&
+            moved.fromDeviceId !== moved.toDeviceId
+          ) {
+            invalidateRunnerChatCache(orgId, auth.userId, moved.fromDeviceId, moved.chatId);
+          }
+        }
+        return res;
       }
       if (parts[2] === "push-target" && (request.method === "POST" || request.method === "DELETE")) {
         return forward(env.REGISTRY_ROOMS, room, request, auth, "/push-target", url.search);
