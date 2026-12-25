@@ -189,8 +189,8 @@ impl Drop for TerminalLink {
 }
 
 impl Client {
-    pub async fn open_terminal(&self, chat_id: &str, cols: u16, rows: u16) -> Result<TerminalInfo> {
-        let device_id = self.chat_host(chat_id)?;
+    pub async fn open_terminal(&self, thread_id: &str, cols: u16, rows: u16) -> Result<TerminalInfo> {
+        let device_id = self.thread_host(thread_id)?;
         if let Some(direct) = self.inner.live().and_then(|live| live.direct()) {
             direct.warm(&device_id);
         }
@@ -199,7 +199,7 @@ impl Client {
             .host_rpc(
                 &device_id,
                 methods::OPEN_TERMINAL,
-                json!({ "chatId": chat_id, "cols": cols.max(2), "rows": rows.max(1) }),
+                json!({ "chatId": thread_id, "cols": cols.max(2), "rows": rows.max(1) }),
             )
             .await?;
         let session: pacific_proto::TerminalSession = serde_json::from_value(reply)
@@ -241,12 +241,12 @@ impl Client {
         }
     }
 
-    pub(crate) fn chat_host(&self, chat_id: &str) -> Result<String> {
+    pub(crate) fn thread_host(&self, thread_id: &str) -> Result<String> {
         self.inner
             .workspace
-            .chat(chat_id)
+            .thread(thread_id)
             .map(|c| c.device_id)
-            .ok_or_else(|| ClientError::NotFound(chat_id.to_owned()))
+            .ok_or_else(|| ClientError::NotFound(thread_id.to_owned()))
     }
 }
 

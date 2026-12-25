@@ -18,7 +18,7 @@ use pacific_proto::{
 };
 use pacific_sync::DocsStore;
 
-const CHAT: &str = "chat-e2e";
+const THREAD: &str = "thread-e2e";
 const VIEWER: &str = "viewer-device";
 
 fn run_request(prompt: &str) -> RunRequest {
@@ -278,10 +278,10 @@ async fn update_deferred_steering_preserves_the_active_turn_and_queued_prompt() 
     let registry = registry_with(harness.clone());
     let dir = tempfile::tempdir().unwrap();
     let core = EngineCore::assemble(dir.path(), registry.clone(), HarnessId::Mock, None).unwrap();
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
     core.sessions
         .dispatch(
-            CHAT,
+            THREAD,
             HarnessId::Mock,
             run_request("opening"),
             Some("opening".into()),
@@ -314,7 +314,7 @@ async fn update_deferred_steering_preserves_the_active_turn_and_queued_prompt() 
     )
     .await;
     assert_eq!(harness.starts.load(Ordering::SeqCst), 1);
-    assert!(core.sessions.turn_in_flight(CHAT));
+    assert!(core.sessions.turn_in_flight(THREAD));
     assert!(
         handle
             .doc()
@@ -333,7 +333,7 @@ async fn update_deferred_steering_preserves_the_active_turn_and_queued_prompt() 
     );
     assert!(
         core.doc_host
-            .steer_queued_now(CHAT, "follow-up")
+            .steer_queued_now(THREAD, "follow-up")
             .await
             .is_err()
     );
@@ -500,13 +500,13 @@ where
 }
 
 fn entries(core: &EngineCore) -> Vec<SessionMessageEntry> {
-    entries_for(core, CHAT)
+    entries_for(core, THREAD)
 }
 
-fn entries_for(core: &EngineCore, chat_id: &str) -> Vec<SessionMessageEntry> {
+fn entries_for(core: &EngineCore, thread_id: &str) -> Vec<SessionMessageEntry> {
     core.doc_host
-        .open(chat_id)
-        .expect("open chat")
+        .open(thread_id)
+        .expect("open thread")
         .doc()
         .read_entries()
         .expect("read entries")
@@ -514,7 +514,7 @@ fn entries_for(core: &EngineCore, chat_id: &str) -> Vec<SessionMessageEntry> {
 
 fn entries_now(core: &EngineCore) -> Vec<SessionMessageEntry> {
     core.doc_host
-        .open(CHAT)
+        .open(THREAD)
         .ok()
         .and_then(|h| h.doc().read_entries().ok())
         .unwrap_or_default()
@@ -522,8 +522,8 @@ fn entries_now(core: &EngineCore) -> Vec<SessionMessageEntry> {
 
 fn command_status(core: &EngineCore, id: &str) -> Option<(SessionCommandStatus, Option<String>)> {
     core.doc_host
-        .open(CHAT)
-        .expect("open chat")
+        .open(THREAD)
+        .expect("open thread")
         .doc()
         .read_commands()
         .expect("read commands")
@@ -541,9 +541,9 @@ async fn queued_run_command_executes_end_to_end() {
             script: mock_script(),
         }),
     );
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
 
-    let (replayed, mut live) = core.sessions.subscribe(CHAT, 0).unwrap();
+    let (replayed, mut live) = core.sessions.subscribe(THREAD, 0).unwrap();
     assert!(replayed.is_empty());
 
     queue_as_viewer(
@@ -608,7 +608,7 @@ async fn queued_run_command_executes_end_to_end() {
         Some((SessionCommandStatus::Applied, None))
     );
 
-    let replay = core.sessions.subscribe(CHAT, 0).unwrap().0;
+    let replay = core.sessions.subscribe(THREAD, 0).unwrap().0;
     assert_eq!(replay.len(), mock_script().len());
     assert!(matches!(
         replay.last().map(|j| &j.event),
@@ -628,7 +628,7 @@ async fn queued_run_command_executes_end_to_end() {
     assert_eq!(broadcast_count, mock_script().len());
 
     assert_eq!(
-        core.sessions.session_status(CHAT).map(|s| s.status),
+        core.sessions.session_status(THREAD).map(|s| s.status),
         Some(SessionStatus::Idle)
     );
 }
@@ -647,7 +647,7 @@ async fn session_status_transitions_idle_working_idle() {
     let mut watch = core.sessions.watch_sessions();
     assert!(watch.borrow().is_empty(), "no sessions before dispatch");
 
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
     queue_as_viewer(
         handle.doc(),
         "cmd-run-status",
@@ -690,7 +690,7 @@ async fn interrupt_stamps_streaming_entry_aborted() {
             hang_until_interrupt: true,
         }),
     );
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
     queue_as_viewer(
         handle.doc(),
         "cmd-run-hang",
@@ -742,12 +742,12 @@ async fn interrupt_stamps_streaming_entry_aborted() {
     let journal = RunJournal::open(dir.path().join("orgs/dev-org/dev-user/journals")).unwrap();
     assert!(journal.stale_sessions().unwrap().is_empty());
     assert_eq!(
-        core.sessions.session_status(CHAT).map(|s| s.status),
+        core.sessions.session_status(THREAD).map(|s| s.status),
         Some(SessionStatus::Idle)
     );
     assert_eq!(
         core.sessions
-            .session_status(CHAT)
+            .session_status(THREAD)
             .unwrap()
             .last_turn_outcome.map(|o| o.status),
         Some(DoneStatus::Interrupted)
@@ -758,7 +758,7 @@ async fn interrupt_stamps_streaming_entry_aborted() {
                 .watch_sessions()
                 .borrow()
                 .iter()
-                .any(|s| s.chat_id == CHAT && s.last_turn_outcome.is_some_and(|o| o.status == DoneStatus::Interrupted))
+                .any(|s| s.thread_id == THREAD && s.last_turn_outcome.is_some_and(|o| o.status == DoneStatus::Interrupted))
         },
         "interrupted activity projection",
     )
@@ -770,7 +770,7 @@ async fn interrupt_stamps_streaming_entry_aborted() {
     let waited = tools
         .call(
             "wait_for_turn",
-            serde_json::json!({"chat":CHAT,"timeout_secs":1}),
+            serde_json::json!({"chat":THREAD,"timeout_secs":1}),
         )
         .await
         .unwrap();
@@ -780,9 +780,9 @@ async fn interrupt_stamps_streaming_entry_aborted() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn interrupt_is_scoped_to_the_target_chat() {
-    const CHAT_A: &str = "chat-interrupt-a";
-    const CHAT_B: &str = "chat-interrupt-b";
+async fn interrupt_is_scoped_to_the_target_thread() {
+    const THREAD_A: &str = "thread-interrupt-a";
+    const THREAD_B: &str = "thread-interrupt-b";
 
     let dir = tempfile::tempdir().unwrap();
     let release_b = Arc::new(tokio::sync::Notify::new());
@@ -793,11 +793,11 @@ async fn interrupt_is_scoped_to_the_target_chat() {
         }),
     );
 
-    for (chat_id, command_id, message_id, prompt) in [
-        (CHAT_A, "cmd-run-a", "message-a", "run-a"),
-        (CHAT_B, "cmd-run-b", "message-b", "run-b"),
+    for (thread_id, command_id, message_id, prompt) in [
+        (THREAD_A, "cmd-run-a", "message-a", "run-a"),
+        (THREAD_B, "cmd-run-b", "message-b", "run-b"),
     ] {
-        let handle = core.doc_host.open(chat_id).unwrap();
+        let handle = core.doc_host.open(thread_id).unwrap();
         queue_as_viewer(
             handle.doc(),
             command_id,
@@ -810,55 +810,55 @@ async fn interrupt_is_scoped_to_the_target_chat() {
 
     wait_for(
         || {
-            [CHAT_A, CHAT_B].into_iter().all(|chat_id| {
-                core.sessions.session_status(chat_id).map(|s| s.status)
+            [THREAD_A, THREAD_B].into_iter().all(|thread_id| {
+                core.sessions.session_status(thread_id).map(|s| s.status)
                     == Some(SessionStatus::Working)
-                    && entries_for(&core, chat_id)
+                    && entries_for(&core, thread_id)
                         .iter()
                         .any(|entry| entry.status == Some(MessageStatus::Streaming))
             })
         },
-        "both chats to be streaming",
+        "both threads to be streaming",
     )
     .await;
 
-    assert!(core.sessions.interrupt(CHAT_A).await.unwrap());
+    assert!(core.sessions.interrupt(THREAD_A).await.unwrap());
     assert_eq!(
-        core.sessions.session_status(CHAT_A).map(|s| s.status),
+        core.sessions.session_status(THREAD_A).map(|s| s.status),
         Some(SessionStatus::Idle)
     );
     assert!(
-        entries_for(&core, CHAT_A)
+        entries_for(&core, THREAD_A)
             .iter()
             .any(|entry| entry.status == Some(MessageStatus::Aborted))
     );
     assert!(
-        !core.sessions.interrupt(CHAT_A).await.unwrap(),
-        "a settled chat must report that there is no live run to interrupt"
+        !core.sessions.interrupt(THREAD_A).await.unwrap(),
+        "a settled thread must report that there is no live run to interrupt"
     );
 
     assert_eq!(
-        core.sessions.session_status(CHAT_B).map(|s| s.status),
+        core.sessions.session_status(THREAD_B).map(|s| s.status),
         Some(SessionStatus::Working),
-        "interrupting chat A must leave chat B running"
+        "interrupting thread A must leave thread B running"
     );
     assert!(
-        entries_for(&core, CHAT_B)
+        entries_for(&core, THREAD_B)
             .iter()
             .any(|entry| entry.status == Some(MessageStatus::Streaming))
     );
     release_b.notify_one();
 
     wait_for(
-        || core.sessions.session_status(CHAT_B).map(|s| s.status) == Some(SessionStatus::Idle),
-        "chat B to complete independently",
+        || core.sessions.session_status(THREAD_B).map(|s| s.status) == Some(SessionStatus::Idle),
+        "thread B to complete independently",
     )
     .await;
 
-    let assistant_b = entries_for(&core, CHAT_B)
+    let assistant_b = entries_for(&core, THREAD_B)
         .into_iter()
         .find(|entry| entry.role == MessageRole::Assistant)
-        .expect("chat B assistant entry");
+        .expect("thread B assistant entry");
     assert_eq!(assistant_b.status, Some(MessageStatus::Complete));
     assert!(assistant_b.parts.iter().any(|part| {
         matches!(part, MessagePart::Text { text, .. } if text.contains("completed independently"))
@@ -874,7 +874,7 @@ async fn steer_with_no_live_run_falls_back_to_new_turn() {
             script: mock_script(),
         }),
     );
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
 
     queue_as_viewer(
         handle.doc(),
@@ -895,7 +895,7 @@ async fn steer_with_no_live_run_falls_back_to_new_turn() {
     )
     .await;
     wait_for(
-        || core.sessions.session_status(CHAT).map(|s| s.status) == Some(SessionStatus::Idle),
+        || core.sessions.session_status(THREAD).map(|s| s.status) == Some(SessionStatus::Idle),
         "first run settled",
     )
     .await;
@@ -1001,7 +1001,7 @@ async fn steer_into_unsteerable_live_turn_holds_instead_of_interrupting() {
             interrupted: interrupted.clone(),
         }),
     );
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
 
     queue_as_viewer(
         handle.doc(),
@@ -1012,7 +1012,7 @@ async fn steer_into_unsteerable_live_turn_holds_instead_of_interrupting() {
         },
     );
     wait_for(
-        || core.sessions.session_status(CHAT).map(|s| s.status) == Some(SessionStatus::Working),
+        || core.sessions.session_status(THREAD).map(|s| s.status) == Some(SessionStatus::Working),
         "turn running",
     )
     .await;
@@ -1038,7 +1038,7 @@ async fn steer_into_unsteerable_live_turn_holds_instead_of_interrupting() {
     assert_eq!(resolution.as_deref(), Some("held until the turn ends"));
     assert!(!interrupted.load(std::sync::atomic::Ordering::SeqCst));
     assert_eq!(
-        core.sessions.session_status(CHAT).map(|s| s.status),
+        core.sessions.session_status(THREAD).map(|s| s.status),
         Some(SessionStatus::Working)
     );
     let queue = handle.doc().read_queue().unwrap();
@@ -1064,7 +1064,7 @@ async fn processed_commands_are_skipped_on_redelivery() {
             script: mock_script(),
         }),
     );
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
     queue_as_viewer(
         handle.doc(),
         "cmd-crashed",
@@ -1089,7 +1089,7 @@ async fn processed_commands_are_skipped_on_redelivery() {
         "crash-window command terminalized as Rejected",
     )
     .await;
-    assert!(core.sessions.session_status(CHAT).is_none());
+    assert!(core.sessions.session_status(THREAD).is_none());
 
     let store = DocsStore::open(dir.path().join("orgs/dev-org/dev-user")).unwrap();
     let commands = handle.doc().read_commands().unwrap();
@@ -1122,7 +1122,7 @@ async fn retry_reissues_a_swallowed_send() {
             script: mock_script(),
         }),
     );
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
     queue_as_viewer(
         handle.doc(),
         "cmd-dead",
@@ -1143,7 +1143,7 @@ async fn retry_reissues_a_swallowed_send() {
     .await;
     assert!(entries(&core).is_empty(), "dead attempt must not execute");
 
-    core.doc_host.retry_delivery(CHAT).unwrap();
+    core.doc_host.retry_delivery(THREAD).unwrap();
     wait_for(
         || {
             entries_now(&core)
@@ -1175,7 +1175,7 @@ async fn retry_reissues_a_swallowed_send() {
         2,
         "original + exactly one re-issue"
     );
-    core.doc_host.retry_delivery(CHAT).unwrap();
+    core.doc_host.retry_delivery(THREAD).unwrap();
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(
         run_attempts(&handle.doc().read_commands().unwrap()),
@@ -1195,14 +1195,14 @@ async fn recover_stale_journal_stamps_aborted_on_boot() {
         let journal = RunJournal::open(dir.path().join("orgs/dev-org/dev-user/journals")).unwrap();
         journal
             .append(
-                CHAT,
+                THREAD,
                 &AgentEvent::TextDelta {
                     text: "doomed".into(),
                 },
             )
             .unwrap();
 
-        let doc = SessionDoc::init(CHAT).unwrap();
+        let doc = SessionDoc::init(THREAD).unwrap();
         doc.push_message(&SessionMessageEntry {
             id: "m-user".into(),
             role: MessageRole::User,
@@ -1215,6 +1215,7 @@ async fn recover_stale_journal_stamps_aborted_on_boot() {
             status: Some(MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         })
         .unwrap();
         let mut writer = SegmentWriter::begin(&doc, "m-assist", device_id, 2).unwrap();
@@ -1226,7 +1227,7 @@ async fn recover_stale_journal_stamps_aborted_on_boot() {
             .unwrap();
         let store = DocsStore::open(dir.path().join("orgs/dev-org/dev-user")).unwrap();
         store
-            .save_snapshot(CHAT, &doc.export_snapshot().unwrap())
+            .save_snapshot(THREAD, &doc.export_snapshot().unwrap())
             .unwrap();
     }
 
@@ -1248,7 +1249,7 @@ async fn recover_stale_journal_stamps_aborted_on_boot() {
 
     let journal = RunJournal::open(dir.path().join("orgs/dev-org/dev-user/journals")).unwrap();
     assert!(journal.stale_sessions().unwrap().is_empty());
-    let (_, last) = journal.last_event(CHAT).unwrap().unwrap();
+    let (_, last) = journal.last_event(THREAD).unwrap().unwrap();
     assert!(matches!(
         last,
         AgentEvent::Done {
@@ -1257,7 +1258,7 @@ async fn recover_stale_journal_stamps_aborted_on_boot() {
         }
     ));
     assert_eq!(
-        core.sessions.session_status(CHAT).map(|s| s.status),
+        core.sessions.session_status(THREAD).map(|s| s.status),
         Some(SessionStatus::Idle)
     );
 }
@@ -1277,7 +1278,7 @@ fn spawn_chip(id: &str, status: SubagentStatus) -> MessagePart {
         output_bytes: None,
         diff_ref: None,
         diff_stats: None,
-        subagent_ref: Some(format!("{CHAT}--sub--{id}")),
+        subagent_ref: Some(format!("{THREAD}--sub--{id}")),
         subagent_status: Some(status),
         subagent_tail: None,
         preview_paths: Vec::new(),
@@ -1285,7 +1286,7 @@ fn spawn_chip(id: &str, status: SubagentStatus) -> MessagePart {
         output_truncated: false,
         output_lines: None,
         review: None,
-        chats: Vec::new(),
+        threads: Vec::new(),
         privacy_suppressed: false,
         execution_key: None,
     }
@@ -1299,7 +1300,7 @@ async fn recover_stale_journal_settles_chips_in_completed_local_entries() {
     let journal = RunJournal::open(dir.path().join("orgs/dev-org/dev-user/journals")).unwrap();
     journal
         .append(
-            CHAT,
+            THREAD,
             &AgentEvent::Subagent {
                 parent_tool_use_id: "spawn-running".into(),
                 event: Box::new(AgentEvent::TextDelta {
@@ -1309,7 +1310,7 @@ async fn recover_stale_journal_settles_chips_in_completed_local_entries() {
         )
         .unwrap();
     drop(journal);
-    let doc = SessionDoc::init(CHAT).unwrap();
+    let doc = SessionDoc::init(THREAD).unwrap();
     for (id, device) in [("local", device_id), ("remote", "other-device")] {
         doc.push_message(&SessionMessageEntry {
             id: id.into(),
@@ -1323,12 +1324,13 @@ async fn recover_stale_journal_settles_chips_in_completed_local_entries() {
             status: Some(MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         })
         .unwrap();
     }
     let store = DocsStore::open(dir.path().join("orgs/dev-org/dev-user")).unwrap();
     store
-        .save_snapshot(CHAT, &doc.export_snapshot().unwrap())
+        .save_snapshot(THREAD, &doc.export_snapshot().unwrap())
         .unwrap();
     let core = assemble(
         dir.path(),
@@ -1379,7 +1381,7 @@ async fn subagent_done_without_a_live_sink_updates_a_persisted_chip() {
         }),
     );
     core.doc_host
-        .open(CHAT)
+        .open(THREAD)
         .unwrap()
         .doc()
         .push_message(&SessionMessageEntry {
@@ -1391,16 +1393,17 @@ async fn subagent_done_without_a_live_sink_updates_a_persisted_chip() {
             status: Some(MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         })
         .unwrap();
     core.sessions
-        .dispatch(CHAT, HarnessId::Mock, run_request("resume"), None)
+        .dispatch(THREAD, HarnessId::Mock, run_request("resume"), None)
         .await
         .unwrap();
     wait_for(
         || {
             core.sessions
-                .session_status(CHAT)
+                .session_status(THREAD)
                 .is_some_and(|s| s.status == SessionStatus::Idle)
         },
         "resumed turn completes",
@@ -1463,7 +1466,7 @@ async fn rpc_surface_over_in_memory_transport() {
     let mut messages_stream = client
         .subscribe(
             pacific_rpc::methods::WATCH_DOC_MESSAGES,
-            serde_json::json!({"chatId": CHAT}),
+            serde_json::json!({"chatId": THREAD}),
         )
         .await
         .unwrap();
@@ -1484,7 +1487,7 @@ async fn rpc_surface_over_in_memory_transport() {
     let queued = client
         .call(
             pacific_rpc::methods::QUEUE_COMMAND,
-            serde_json::json!({"chatId": CHAT, "command": command}),
+            serde_json::json!({"chatId": THREAD, "command": command}),
         )
         .await
         .unwrap();
@@ -1598,7 +1601,7 @@ fn recorded_answers(core: &EngineCore) -> Option<Vec<pacific_proto::UserInputAns
 async fn closing_a_question_unanswered_declines_and_records_it() {
     let dir = tempfile::tempdir().unwrap();
     let core = assemble(dir.path(), Arc::new(EchoAnswerHarness));
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
     queue_as_viewer(
         handle.doc(),
         "cmd-run-close",
@@ -1609,7 +1612,7 @@ async fn closing_a_question_unanswered_declines_and_records_it() {
     );
     wait_for(
         || {
-            core.sessions.session_status(CHAT).map(|s| s.status)
+            core.sessions.session_status(THREAD).map(|s| s.status)
                 == Some(SessionStatus::AwaitingInput)
         },
         "awaiting input",
@@ -1658,7 +1661,7 @@ async fn closing_a_question_unanswered_declines_and_records_it() {
     );
     assert_eq!(recorded_answers(&core), Some(vec![]));
     wait_for(
-        || core.sessions.session_status(CHAT).map(|s| s.status) == Some(SessionStatus::Idle),
+        || core.sessions.session_status(THREAD).map(|s| s.status) == Some(SessionStatus::Idle),
         "session to settle idle",
     )
     .await;
@@ -1673,7 +1676,7 @@ async fn closing_a_dead_runs_question_records_it_without_a_new_turn() {
             script: mock_script(),
         }),
     );
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
     handle
         .doc()
         .push_message(&SessionMessageEntry {
@@ -1700,6 +1703,7 @@ async fn closing_a_dead_runs_question_records_it_without_a_new_turn() {
             status: Some(MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         })
         .unwrap();
     queue_as_viewer(
@@ -1735,7 +1739,7 @@ async fn closing_a_dead_runs_question_records_it_without_a_new_turn() {
 async fn respond_input_resolves_pending_question() {
     let dir = tempfile::tempdir().unwrap();
     let core = assemble(dir.path(), Arc::new(EchoAnswerHarness));
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
     queue_as_viewer(
         handle.doc(),
         "cmd-run-ask",
@@ -1747,7 +1751,7 @@ async fn respond_input_resolves_pending_question() {
 
     wait_for(
         || {
-            core.sessions.session_status(CHAT).map(|s| s.status)
+            core.sessions.session_status(THREAD).map(|s| s.status)
                 == Some(SessionStatus::AwaitingInput)
         },
         "awaiting input",
@@ -1816,7 +1820,7 @@ async fn respond_input_resolves_pending_question() {
         }])
     );
     wait_for(
-        || core.sessions.session_status(CHAT).map(|s| s.status) == Some(SessionStatus::Idle),
+        || core.sessions.session_status(THREAD).map(|s| s.status) == Some(SessionStatus::Idle),
         "session to settle idle",
     )
     .await;
@@ -1884,7 +1888,7 @@ async fn wrong_id_respond_is_rejected_and_correct_answer_still_resumes() {
 
     let dir = tempfile::tempdir().unwrap();
     let core = assemble(dir.path(), Arc::new(AskingHarness));
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
     queue_as_viewer(
         handle.doc(),
         "cmd-run-wrong",
@@ -1895,7 +1899,7 @@ async fn wrong_id_respond_is_rejected_and_correct_answer_still_resumes() {
     );
     wait_for(
         || {
-            core.sessions.session_status(CHAT).map(|s| s.status)
+            core.sessions.session_status(THREAD).map(|s| s.status)
                 == Some(SessionStatus::AwaitingInput)
         },
         "awaiting input",
@@ -1946,7 +1950,7 @@ async fn wrong_id_respond_is_rejected_and_correct_answer_still_resumes() {
         ))
     );
     assert_eq!(
-        core.sessions.session_status(CHAT).map(|s| s.status),
+        core.sessions.session_status(THREAD).map(|s| s.status),
         Some(SessionStatus::AwaitingInput)
     );
     let request_id = entries(&core)
@@ -1987,7 +1991,7 @@ async fn wrong_id_respond_is_rejected_and_correct_answer_still_resumes() {
     )
     .await;
     assert_eq!(
-        core.sessions.session_status(CHAT).map(|s| s.status),
+        core.sessions.session_status(THREAD).map(|s| s.status),
         Some(SessionStatus::Idle)
     );
 }
@@ -2057,7 +2061,7 @@ async fn interrupt_unblocks_a_run_awaiting_input() {
 
     let dir = tempfile::tempdir().unwrap();
     let core = assemble(dir.path(), Arc::new(BlockingHarness));
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
     queue_as_viewer(
         handle.doc(),
         "cmd-run-block",
@@ -2068,7 +2072,7 @@ async fn interrupt_unblocks_a_run_awaiting_input() {
     );
     wait_for(
         || {
-            core.sessions.session_status(CHAT).map(|s| s.status)
+            core.sessions.session_status(THREAD).map(|s| s.status)
                 == Some(SessionStatus::AwaitingInput)
         },
         "awaiting input",
@@ -2093,7 +2097,7 @@ async fn interrupt_unblocks_a_run_awaiting_input() {
     .await;
 
     let start = std::time::Instant::now();
-    core.sessions.interrupt(CHAT).await.unwrap();
+    core.sessions.interrupt(THREAD).await.unwrap();
     assert!(
         start.elapsed() < std::time::Duration::from_secs(3),
         "interrupt settled via the unparked resolver, not the grace timeout"
@@ -2210,7 +2214,7 @@ async fn harness_emitted_input_twin_is_dropped_and_answer_resumes() {
 
     let dir = tempfile::tempdir().unwrap();
     let core = assemble(dir.path(), Arc::new(DoubleEmitHarness));
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
     queue_as_viewer(
         handle.doc(),
         "cmd-run-twin",
@@ -2222,7 +2226,7 @@ async fn harness_emitted_input_twin_is_dropped_and_answer_resumes() {
 
     wait_for(
         || {
-            core.sessions.session_status(CHAT).map(|s| s.status)
+            core.sessions.session_status(THREAD).map(|s| s.status)
                 == Some(SessionStatus::AwaitingInput)
         },
         "awaiting input",
@@ -2306,7 +2310,7 @@ async fn harness_emitted_input_twin_is_dropped_and_answer_resumes() {
             .any(|p| matches!(p, MessagePart::Input { resolved: true, .. }))
     }));
     wait_for(
-        || core.sessions.session_status(CHAT).map(|s| s.status) == Some(SessionStatus::Idle),
+        || core.sessions.session_status(THREAD).map(|s| s.status) == Some(SessionStatus::Idle),
         "session to settle idle",
     )
     .await;
@@ -2397,7 +2401,7 @@ async fn attachment_upload_then_run_threads_refs_and_paths() {
     );
     let mut request = run_request(&prompt);
     request.attachments = vec![path.clone()];
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
     queue_as_viewer(
         handle.doc(),
         "cmd-att-1",
@@ -2428,12 +2432,12 @@ async fn attachment_upload_then_run_threads_refs_and_paths() {
     }
 
     let requests = seen.lock().unwrap().clone();
-    let chat_run = requests
+    let thread_run = requests
         .iter()
         .find(|r| r.prompt.contains("what color is this?") && !r.prompt.contains("word title"))
-        .expect("chat run reached the harness");
-    assert_eq!(chat_run.attachments, vec![path.clone()]);
-    assert!(chat_run.prompt.contains(&path));
+        .expect("thread run reached the harness");
+    assert_eq!(thread_run.attachments, vec![path.clone()]);
+    assert!(thread_run.prompt.contains(&path));
 
     let chunk = client
         .call(
@@ -2464,11 +2468,11 @@ async fn real_claude_sees_uploaded_image_inline() {
     )
     .expect("engine core assembles");
     core.workspace
-        .create_chat(CHAT, None, Some(&core.device_id), None, Some("/tmp".into()))
-        .expect("create chat row");
+        .create_thread(THREAD, None, Some(&core.device_id), None, Some("/tmp".into()))
+        .expect("create thread row");
     core.workspace
-        .rename_chat(CHAT, "Pre-titled")
-        .expect("rename chat");
+        .rename_thread(THREAD, "Pre-titled")
+        .expect("rename thread");
 
     const RED_PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEklEQVR4nGP4z8CAB+GTG2wAAJP0GeGuMDBnAAAAAElFTkSuQmCC";
     let client = pacific_rpc::memory_client(core.rpc_service());
@@ -2521,7 +2525,7 @@ async fn real_claude_sees_uploaded_image_inline() {
     };
     core.doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Run {
                 request,
                 message_id: "msg-img-1".into(),
@@ -2600,7 +2604,7 @@ async fn empty_reasoning_deltas_are_heartbeats_not_journal_noise() {
     });
     let dir = tempfile::tempdir().unwrap();
     let core = assemble(dir.path(), Arc::new(MockHarness { script }));
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
     queue_as_viewer(
         handle.doc(),
         "cmd-hb-1",
@@ -2618,7 +2622,7 @@ async fn empty_reasoning_deltas_are_heartbeats_not_journal_noise() {
         "run completes",
     )
     .await;
-    let replay = core.sessions.subscribe(CHAT, 0).unwrap().0;
+    let replay = core.sessions.subscribe(THREAD, 0).unwrap().0;
     let empties = replay
         .iter()
         .filter(|j| matches!(&j.event, AgentEvent::ReasoningDelta { text } if text.is_empty()))
@@ -2652,7 +2656,7 @@ async fn parked_session_ignores_trailing_frames_and_stays_idle() {
     script.push(done(DoneStatus::Interrupted));
     let dir = tempfile::tempdir().unwrap();
     let core = assemble(dir.path(), Arc::new(MockHarness { script }));
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
     queue_as_viewer(
         handle.doc(),
         "cmd-run-parked",
@@ -2663,19 +2667,19 @@ async fn parked_session_ignores_trailing_frames_and_stays_idle() {
     );
 
     wait_for(
-        || core.sessions.session_status(CHAT).map(|s| s.status) == Some(SessionStatus::Idle),
+        || core.sessions.session_status(THREAD).map(|s| s.status) == Some(SessionStatus::Idle),
         "session to complete",
     )
     .await;
     let deadline = tokio::time::Instant::now() + Duration::from_millis(600);
     while tokio::time::Instant::now() < deadline {
         assert_eq!(
-            core.sessions.session_status(CHAT).map(|s| s.status),
+            core.sessions.session_status(THREAD).map(|s| s.status),
             Some(SessionStatus::Idle),
             "trailing frames must not re-arm Working"
         );
         assert_eq!(
-            core.sessions.session_status(CHAT).unwrap().last_turn_outcome.map(|o| o.status),
+            core.sessions.session_status(THREAD).unwrap().last_turn_outcome.map(|o| o.status),
             Some(DoneStatus::Completed),
             "parked teardown must preserve the real turn outcome"
         );
@@ -2738,7 +2742,7 @@ async fn stale_tool_echo_after_steer_boundary_does_not_split_text() {
     ];
     let dir = tempfile::tempdir().unwrap();
     let core = assemble(dir.path(), Arc::new(MockHarness { script }));
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
     queue_as_viewer(
         handle.doc(),
         "cmd-run-echo",
@@ -2751,7 +2755,7 @@ async fn stale_tool_echo_after_steer_boundary_does_not_split_text() {
     wait_for(
         || {
             entries_now(&core).len() == 3
-                && core.sessions.session_status(CHAT).map(|s| s.status) == Some(SessionStatus::Idle)
+                && core.sessions.session_status(THREAD).map(|s| s.status) == Some(SessionStatus::Idle)
         },
         "both segments to land",
     )
@@ -2829,7 +2833,7 @@ async fn parked_steer_restamps_started_at_and_idle_clears_it() {
 
     let dir = tempfile::tempdir().unwrap();
     let core = assemble(dir.path(), Arc::new(ParkingHarness));
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
     queue_as_viewer(
         handle.doc(),
         "cmd-run-park-timer",
@@ -2839,11 +2843,11 @@ async fn parked_steer_restamps_started_at_and_idle_clears_it() {
         },
     );
     wait_for(
-        || core.sessions.session_status(CHAT).map(|s| s.status) == Some(SessionStatus::Idle),
+        || core.sessions.session_status(THREAD).map(|s| s.status) == Some(SessionStatus::Idle),
         "turn one to park",
     )
     .await;
-    let parked = core.sessions.session_status(CHAT).unwrap();
+    let parked = core.sessions.session_status(THREAD).unwrap();
     assert_eq!(
         parked.started_at, None,
         "a settled session must drop its timer base"
@@ -2859,11 +2863,11 @@ async fn parked_steer_restamps_started_at_and_idle_clears_it() {
         },
     );
     wait_for(
-        || core.sessions.session_status(CHAT).map(|s| s.status) == Some(SessionStatus::Working),
+        || core.sessions.session_status(THREAD).map(|s| s.status) == Some(SessionStatus::Working),
         "turn two working",
     )
     .await;
-    let working = core.sessions.session_status(CHAT).unwrap();
+    let working = core.sessions.session_status(THREAD).unwrap();
     let started = working.started_at.expect("Working carries a timer base");
     assert!(
         started >= before_steer,
@@ -2871,11 +2875,11 @@ async fn parked_steer_restamps_started_at_and_idle_clears_it() {
     );
 
     wait_for(
-        || core.sessions.session_status(CHAT).map(|s| s.status) == Some(SessionStatus::Idle),
+        || core.sessions.session_status(THREAD).map(|s| s.status) == Some(SessionStatus::Idle),
         "turn two to settle",
     )
     .await;
-    assert_eq!(core.sessions.session_status(CHAT).unwrap().started_at, None);
+    assert_eq!(core.sessions.session_status(THREAD).unwrap().started_at, None);
 }
 
 #[tokio::test]
@@ -2909,7 +2913,7 @@ async fn context_usage_settles_after_done_without_reopening_the_turn() {
             hang_until_interrupt: false,
         }),
     );
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
     queue_as_viewer(
         handle.doc(),
         "context-run",
@@ -2936,7 +2940,7 @@ async fn context_usage_settles_after_done_without_reopening_the_turn() {
         })
     );
     assert_eq!(
-        core.sessions.session_status(CHAT).map(|s| s.status),
+        core.sessions.session_status(THREAD).map(|s| s.status),
         Some(SessionStatus::Idle)
     );
     assert_eq!(
@@ -2992,7 +2996,7 @@ async fn pending_steer_handoff_does_not_publish_a_completion() {
             dir.path(),
             Arc::new(ControlledHarness(std::sync::Mutex::new(Some(rx)))),
         );
-        let handle = core.doc_host.open(CHAT).unwrap();
+        let handle = core.doc_host.open(THREAD).unwrap();
         queue_as_viewer(
             handle.doc(),
             "cmd-completion",
@@ -3003,14 +3007,14 @@ async fn pending_steer_handoff_does_not_publish_a_completion() {
         );
         tx.send(mock_script()[0].clone()).unwrap();
         wait_for(
-            || core.sessions.session_status(CHAT).map(|s| s.status) == Some(SessionStatus::Working),
+            || core.sessions.session_status(THREAD).map(|s| s.status) == Some(SessionStatus::Working),
             "opening run",
         )
         .await;
         if routed_dispatch {
             core.sessions
                 .dispatch(
-                    CHAT,
+                    THREAD,
                     HarnessId::Mock,
                     run_request("redirect"),
                     Some("user-steer".into()),
@@ -3020,30 +3024,30 @@ async fn pending_steer_handoff_does_not_publish_a_completion() {
         } else {
             assert_eq!(
                 core.sessions
-                    .steer(CHAT, "redirect", Some("user-steer".into()))
+                    .steer(THREAD, "redirect", Some("user-steer".into()))
                     .await
                     .unwrap(),
                 pacific_engine::sessions::SteerOutcome::Accepted
             );
         }
-        let before_done = core.sessions.session_status(CHAT).unwrap().updated_at;
+        let before_done = core.sessions.session_status(THREAD).unwrap().updated_at;
         tx.send(done(DoneStatus::Completed)).unwrap();
         wait_for(
             || {
                 core.sessions
-                    .session_status(CHAT)
+                    .session_status(THREAD)
                     .is_some_and(|s| s.updated_at > before_done)
             },
             "internal handoff",
         )
         .await;
         assert_eq!(
-            core.sessions.session_status(CHAT).unwrap().status,
+            core.sessions.session_status(THREAD).unwrap().status,
             SessionStatus::Working
         );
         assert_eq!(
             core.sessions
-                .session_status(CHAT)
+                .session_status(THREAD)
                 .unwrap()
                 .last_completed_turn,
             None
@@ -3061,7 +3065,7 @@ async fn pending_steer_handoff_does_not_publish_a_completion() {
         wait_for(
             || {
                 core.sessions
-                    .session_status(CHAT)
+                    .session_status(THREAD)
                     .and_then(|s| s.last_completed_turn)
                     .as_deref()
                     == Some("a-steered")
@@ -3069,7 +3073,7 @@ async fn pending_steer_handoff_does_not_publish_a_completion() {
             "real completion",
         )
         .await;
-        let (_, mut events) = core.sessions.subscribe(CHAT, 0).unwrap();
+        let (_, mut events) = core.sessions.subscribe(THREAD, 0).unwrap();
         tx.send(done(DoneStatus::Completed)).unwrap();
         let duplicate = tokio::time::timeout(Duration::from_secs(2), events.recv())
             .await
@@ -3080,7 +3084,7 @@ async fn pending_steer_handoff_does_not_publish_a_completion() {
         drop(tx);
         assert_eq!(
             core.sessions
-                .session_status(CHAT)
+                .session_status(THREAD)
                 .unwrap()
                 .last_completed_turn
                 .as_deref(),
@@ -3142,19 +3146,19 @@ async fn generated_image_is_materialized_before_publication_and_survives_reopen(
     );
     sessions.set_doc_host(host.clone());
     sessions
-        .dispatch(CHAT, HarnessId::Mock, run_request("image"), None)
+        .dispatch(THREAD, HarnessId::Mock, run_request("image"), None)
         .await
         .unwrap();
     wait_for(
         || {
             sessions
-                .session_status(CHAT)
+                .session_status(THREAD)
                 .is_some_and(|s| s.status == SessionStatus::Idle)
         },
         "image completion",
     )
     .await;
-    let handle = host.open(CHAT).unwrap();
+    let handle = host.open(THREAD).unwrap();
     let entries = handle.doc().read_entries().unwrap();
     let images: Vec<_> = entries
         .iter()
@@ -3169,7 +3173,7 @@ async fn generated_image_is_materialized_before_publication_and_survives_reopen(
         .collect();
     assert_eq!(images.len(), 1);
     assert!(std::path::Path::new(&images[0]).starts_with(uploads.dir().canonicalize().unwrap()));
-    let serialized = serde_json::to_string(&journal.replay(CHAT, 0).unwrap()).unwrap();
+    let serialized = serde_json::to_string(&journal.replay(THREAD, 0).unwrap()).unwrap();
     assert!(!serialized.contains(source.to_str().unwrap()));
     assert!(!serialized.contains("BASE64_SENTINEL"));
     let doc_json = serde_json::to_string(&entries).unwrap();
@@ -3186,13 +3190,13 @@ async fn generated_image_is_materialized_before_publication_and_survives_reopen(
         entries
     );
     sessions
-        .dispatch(CHAT, HarnessId::Mock, run_request("resume"), None)
+        .dispatch(THREAD, HarnessId::Mock, run_request("resume"), None)
         .await
         .unwrap();
     wait_for(
         || {
             sessions
-                .session_status(CHAT)
+                .session_status(THREAD)
                 .is_some_and(|s| s.status == SessionStatus::Idle)
         },
         "resume completion",
@@ -3234,7 +3238,7 @@ async fn real_image_generation_profile_smoke() {
     .unwrap();
     core.sessions
         .dispatch(
-            CHAT,
+            THREAD,
             HarnessId::Codex,
             run_request("Generate an image of a small green goblin using image generation."),
             None,
@@ -3307,7 +3311,7 @@ async fn start_failure_lands_in_the_transcript() {
 
     let dir = tempfile::tempdir().unwrap();
     let core = assemble(dir.path(), Arc::new(FailsToStart));
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
     queue_as_viewer(
         handle.doc(),
         "cmd-run-fails",
@@ -3317,7 +3321,7 @@ async fn start_failure_lands_in_the_transcript() {
         },
     );
     wait_for(
-        || core.sessions.session_status(CHAT).map(|s| s.status) == Some(SessionStatus::Errored),
+        || core.sessions.session_status(THREAD).map(|s| s.status) == Some(SessionStatus::Errored),
         "errored",
     )
     .await;
@@ -3373,10 +3377,10 @@ async fn session_row_counts_running_subagents_until_the_run_ends() {
     );
     let running = || {
         core.sessions
-            .session_status(CHAT)
+            .session_status(THREAD)
             .map(|s| s.running_subagents)
     };
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
     queue_as_viewer(
         handle.doc(),
         "subagents-run",
@@ -3395,7 +3399,7 @@ async fn session_row_counts_running_subagents_until_the_run_ends() {
         SessionCommandPayload::Interrupt {},
     );
     wait_for(
-        || core.sessions.session_status(CHAT).map(|s| s.status) == Some(SessionStatus::Idle),
+        || core.sessions.session_status(THREAD).map(|s| s.status) == Some(SessionStatus::Idle),
         "run to end",
     )
     .await;
@@ -3464,20 +3468,20 @@ async fn publish_visual_lands_in_the_live_turn() {
     );
     let client = pacific_rpc::memory_client(core.rpc_service());
     const SCRIPT: &str = r#"return ui.text { "chart", size = "lg" }"#;
-    let publish = |chat: &str, script: &str| {
+    let publish = |thread: &str, script: &str| {
         client.call(
             pacific_rpc::methods::PUBLISH_VISUAL,
             serde_json::json!({
-                "chatId": chat,
+                "chatId": thread,
                 "title": "  Latency  ",
                 "script": script,
             }),
         )
     };
-    assert!(publish(CHAT, SCRIPT).await.is_err(), "no live turn yet");
+    assert!(publish(THREAD, SCRIPT).await.is_err(), "no live turn yet");
 
     core.sessions
-        .dispatch(CHAT, HarnessId::Mock, run_request("chart please"), None)
+        .dispatch(THREAD, HarnessId::Mock, run_request("chart please"), None)
         .await
         .unwrap();
     tx.send(mock_script()[0].clone()).unwrap();
@@ -3485,13 +3489,13 @@ async fn publish_visual_lands_in_the_live_turn() {
         text: "Building it.".into(),
     })
     .unwrap();
-    wait_for(|| core.sessions.turn_in_flight(CHAT), "turn starts").await;
-    let broken = publish(CHAT, "return ui.text { 'x', color = '#f00' }")
+    wait_for(|| core.sessions.turn_in_flight(THREAD), "turn starts").await;
+    let broken = publish(THREAD, "return ui.text { 'x', color = '#f00' }")
         .await
         .unwrap_err()
         .to_string();
     assert!(broken.contains("theme tokens"), "{broken}");
-    let shown = publish(CHAT, SCRIPT).await.expect("PublishVisual");
+    let shown = publish(THREAD, SCRIPT).await.expect("PublishVisual");
     assert_eq!(shown["title"], "Latency");
     tx.send(AgentEvent::TextDelta {
         text: "Uploads dominate.".into(),
@@ -3504,7 +3508,7 @@ async fn publish_visual_lands_in_the_live_turn() {
                 e.parts
                     .iter()
                     .any(|p| matches!(p, MessagePart::Visual { .. }))
-            }) && !core.sessions.turn_in_flight(CHAT)
+            }) && !core.sessions.turn_in_flight(THREAD)
         },
         "visual folded",
     )
@@ -3565,7 +3569,7 @@ async fn publish_image_lands_in_the_live_turn() {
         client.call(
             pacific_rpc::methods::PUBLISH_IMAGE,
             serde_json::json!({
-                "chatId": CHAT,
+                "chatId": THREAD,
                 "name": "before.png",
                 "data": base64::engine::general_purpose::STANDARD.encode(bytes),
             }),
@@ -3574,7 +3578,7 @@ async fn publish_image_lands_in_the_live_turn() {
     assert!(publish(&png).await.is_err(), "no live turn yet");
 
     core.sessions
-        .dispatch(CHAT, HarnessId::Mock, run_request("show me"), None)
+        .dispatch(THREAD, HarnessId::Mock, run_request("show me"), None)
         .await
         .unwrap();
     tx.send(mock_script()[0].clone()).unwrap();
@@ -3582,7 +3586,7 @@ async fn publish_image_lands_in_the_live_turn() {
         text: "Here it is.".into(),
     })
     .unwrap();
-    wait_for(|| core.sessions.turn_in_flight(CHAT), "turn starts").await;
+    wait_for(|| core.sessions.turn_in_flight(THREAD), "turn starts").await;
     let refused = publish(b"plain text").await.unwrap_err().to_string();
     assert!(refused.contains("not a PNG"), "{refused}");
     let shown = publish(&png).await.expect("PublishImage");
@@ -3599,7 +3603,7 @@ async fn publish_image_lands_in_the_live_turn() {
                 e.parts
                     .iter()
                     .any(|p| matches!(p, MessagePart::Image { .. }))
-            }) && !core.sessions.turn_in_flight(CHAT)
+            }) && !core.sessions.turn_in_flight(THREAD)
         },
         "image folded",
     )
@@ -3655,7 +3659,7 @@ async fn publish_image_lands_in_the_live_turn() {
 }
 
 #[tokio::test]
-async fn chat_images_come_only_from_their_chats_own_folder() {
+async fn thread_images_come_only_from_their_threads_own_folder() {
     use base64::Engine as _;
     let dir = tempfile::tempdir().unwrap();
     let core = assemble(
@@ -3679,7 +3683,7 @@ async fn chat_images_come_only_from_their_chats_own_folder() {
     std::fs::write(&after, &png).unwrap();
     let here = core.device_id.clone();
     let folder = |path: &std::path::Path| Some(path.to_string_lossy().into_owned());
-    for (chat, device, cwd) in [
+    for (thread, device, cwd) in [
         ("ours", here.as_str(), folder(ours.path())),
         ("theirs", here.as_str(), folder(theirs.path())),
         (
@@ -3696,13 +3700,13 @@ async fn chat_images_come_only_from_their_chats_own_folder() {
         ),
     ] {
         core.workspace
-            .create_chat(chat, None, Some(device), None, cwd)
+            .create_thread(thread, None, Some(device), None, cwd)
             .unwrap();
     }
-    let read = |chat: &str, path: &std::path::Path| {
+    let read = |thread: &str, path: &std::path::Path| {
         client.call(
-            pacific_rpc::methods::READ_CHAT_IMAGE_CHUNK,
-            serde_json::json!({ "chatId": chat, "path": path, "offset": 0 }),
+            pacific_rpc::methods::READ_THREAD_IMAGE_CHUNK,
+            serde_json::json!({ "chatId": thread, "path": path, "offset": 0 }),
         )
     };
     let chunk = read("ours", &before).await.expect("its own folder");
@@ -3722,16 +3726,16 @@ async fn chat_images_come_only_from_their_chats_own_folder() {
     std::fs::create_dir_all(&scratch).unwrap();
     std::fs::write(scratch.join("x.png"), &png).unwrap();
     assert!(read("scratch", &scratch.join("x.png")).await.is_ok());
-    for (chat, path, why) in [
-        ("ours", after.as_path(), "outside the chat's folder"),
-        ("theirs", before.as_path(), "outside the chat's folder"),
+    for (thread, path, why) in [
+        ("ours", after.as_path(), "outside the thread's folder"),
+        ("theirs", before.as_path(), "outside the thread's folder"),
         ("root", before.as_path(), "home folder, above it"),
         ("data", before.as_path(), "around Pacific's data"),
         ("remote", before.as_path(), "another device"),
-        ("missing", before.as_path(), "chat not found"),
+        ("missing", before.as_path(), "thread not found"),
     ] {
-        let error = read(chat, path).await.expect_err(chat).to_string();
-        assert!(error.contains(why), "{chat}: {error}");
+        let error = read(thread, path).await.expect_err(thread).to_string();
+        assert!(error.contains(why), "{thread}: {error}");
     }
     core.shutdown().await;
 }
@@ -3785,12 +3789,12 @@ async fn a_commands_whole_output_is_read_from_its_hosts_journal() {
     );
     let here = core.device_id.clone();
     core.workspace
-        .create_chat(CHAT, None, Some(&here), None, None)
+        .create_thread(THREAD, None, Some(&here), None, None)
         .unwrap();
     core.workspace
-        .create_chat("remote", None, Some("another-device"), None, None)
+        .create_thread("remote", None, Some("another-device"), None, None)
         .unwrap();
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
     queue_as_viewer(
         handle.doc(),
         "cmd-run-output",
@@ -3827,28 +3831,28 @@ async fn a_commands_whole_output_is_read_from_its_hosts_journal() {
     assert_eq!(*lines, 301);
 
     let client = pacific_rpc::memory_client(core.rpc_service());
-    let read = |chat: &str, tool: &str| {
+    let read = |thread: &str, tool: &str| {
         client.call(
             pacific_rpc::methods::READ_TOOL_OUTPUT,
-            serde_json::json!({ "chatId": chat, "toolId": tool, "offset": 0 }),
+            serde_json::json!({ "chatId": thread, "toolId": tool, "offset": 0 }),
         )
     };
     let chunk: pacific_proto::ToolOutputChunk =
-        serde_json::from_value(read(CHAT, "t1").await.expect("the whole output")).unwrap();
+        serde_json::from_value(read(THREAD, "t1").await.expect("the whole output")).unwrap();
     assert!(chunk.done && !chunk.trimmed);
     assert_eq!((chunk.lines, chunk.exit_code), (301, Some(0)));
     assert!(chunk.text.starts_with("test case_1 ... ok\n"));
     assert!(chunk.text.contains("test case_300 ... ok"));
     assert!(!chunk.text.contains("ghp_abcdef"), "{}", chunk.text);
     assert!(chunk.text.ends_with(tail.as_str()));
-    for (chat, tool, why) in [
-        (CHAT, "r1", "Only a command's output"),
-        (CHAT, "nope", "tool_output.unavailable"),
+    for (thread, tool, why) in [
+        (THREAD, "r1", "Only a command's output"),
+        (THREAD, "nope", "tool_output.unavailable"),
         ("remote", "t1", "another device"),
-        ("missing", "t1", "chat not found"),
+        ("missing", "t1", "thread not found"),
     ] {
-        let error = read(chat, tool).await.expect_err(tool).to_string();
-        assert!(error.contains(why), "{chat}/{tool}: {error}");
+        let error = read(thread, tool).await.expect_err(tool).to_string();
+        assert!(error.contains(why), "{thread}/{tool}: {error}");
     }
     core.shutdown().await;
 }

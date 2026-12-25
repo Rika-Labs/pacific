@@ -717,7 +717,7 @@ local function fixed_work_in(corridor: Menu.Corridor, fixed: () -> Fixed?, on_re
 							ui.text {
 								function(): string
 									return if moving_busy and moving_busy()
-										then locale.s("chat.cloud_machine.moving_chat")
+										then locale.s("thread.cloud_machine.moving_chat")
 										else t:get().label
 								end,
 								text_size = "$font.size.md",
@@ -749,7 +749,7 @@ local function fixed_work_in(corridor: Menu.Corridor, fixed: () -> Fixed?, on_re
 					Menu.Rule {},
 					if on_run_setup
 						then ui.menu_item(Menu.look {
-							label = locale.t("chat.cloud_machine.run_setup_again"),
+							label = locale.t("thread.cloud_machine.run_setup_again"),
 							disabled = function(): boolean
 								return setup_busy ~= nil and setup_busy()
 							end,
@@ -758,8 +758,8 @@ local function fixed_work_in(corridor: Menu.Corridor, fixed: () -> Fixed?, on_re
 							ui.text {
 								function(): string
 									return if setup_busy and setup_busy()
-										then locale.s("chat.cloud_machine.running_setup")
-										else locale.s("chat.cloud_machine.run_setup_again")
+										then locale.s("thread.cloud_machine.running_setup")
+										else locale.s("thread.cloud_machine.run_setup_again")
 								end,
 								text_size = "$font.size.md",
 								color = "$text.primary",
@@ -769,13 +769,13 @@ local function fixed_work_in(corridor: Menu.Corridor, fixed: () -> Fixed?, on_re
 						else nil,
 					if on_view_log
 						then ui.menu_item(Menu.look {
-							label = locale.t("chat.cloud_machine.view_setup_log"),
+							label = locale.t("thread.cloud_machine.view_setup_log"),
 							on_click = function()
 								on_view_log("setup")
 							end,
 							glyph("file-code", "$text.secondary"),
 							ui.text {
-								locale.t("chat.cloud_machine.view_setup_log"),
+								locale.t("thread.cloud_machine.view_setup_log"),
 								text_size = "$font.size.md",
 								color = "$text.primary",
 								grow = 1,
@@ -784,13 +784,13 @@ local function fixed_work_in(corridor: Menu.Corridor, fixed: () -> Fixed?, on_re
 						else nil,
 					if on_view_log
 						then ui.menu_item(Menu.look {
-							label = locale.t("chat.cloud_machine.view_resume_log"),
+							label = locale.t("thread.cloud_machine.view_resume_log"),
 							on_click = function()
 								on_view_log("resume")
 							end,
 							glyph("terminal", "$text.secondary"),
 							ui.text {
-								locale.t("chat.cloud_machine.view_resume_log"),
+								locale.t("thread.cloud_machine.view_resume_log"),
 								text_size = "$font.size.md",
 								color = "$text.primary",
 								grow = 1,
@@ -2432,7 +2432,7 @@ return ui.component(function(props: Props): Node
 				on_press = to_draft,
 			},
 			ui.row {
-				hook = "chat.composer.toolbar.start",
+				hook = "thread.composer.toolbar.start",
 				pointer_events = "none",
 				gap = "$space.1",
 				items = "center",
@@ -2442,7 +2442,7 @@ return ui.component(function(props: Props): Node
 				table.unpack(left),
 			},
 			ui.row {
-				hook = "chat.composer.toolbar.end",
+				hook = "thread.composer.toolbar.end",
 				pointer_events = "none",
 				on_resize = measure(right_w, "w"),
 				items = "center",

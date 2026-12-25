@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use pacific_client::events::NullListener;
 use pacific_client::{
-    ChatIndicator, Client, ClientConfig, Credentials, DemoFixture, DemoOptions, MessageRole,
+    ThreadIndicator, Client, ClientConfig, Credentials, DemoFixture, DemoOptions, MessageRole,
     MessageStatus, SendOutcome, SendRequest, StreamSpeed, TranscriptScale,
 };
 
@@ -40,7 +40,8 @@ fn front_page_mirrors_the_desktop_sidebar() {
     let (client, _dir) = demo(fast());
     let ws = client.workspace();
     assert!(ws.synced && ws.pins_ready);
-    assert_eq!(ids(&ws.front.pinned), ["chat-veil", "chat-picker"]);
+    assert_eq!(ids(&ws.front.spaces), ["space-lead-pacific", "space-lead-edge"]);
+    assert_eq!(ids(&ws.front.pinned), ["thread-veil", "thread-picker"]);
     let sections: Vec<(&str, Vec<&str>)> = ws
         .front
         .sections
@@ -50,29 +51,29 @@ fn front_page_mirrors_the_desktop_sidebar() {
     assert_eq!(
         sections,
         [
-            ("P0", vec!["chat-tabs", "chat-errored"]),
-            ("Mobile", vec!["chat-ios-scroll", "chat-ios-keyboard"]),
+            ("P0", vec!["thread-tabs", "thread-errored"]),
+            ("Mobile", vec!["thread-ios-scroll", "thread-ios-keyboard"]),
         ]
     );
     assert_eq!(
         ids(&ws.front.recent),
         [
-            "chat-visuals",
-            "chat-release",
-            "chat-cjk",
-            "chat-home",
-            "chat-deploy",
-            "chat-blog"
+            "thread-visuals",
+            "thread-release",
+            "thread-cjk",
+            "thread-home",
+            "thread-deploy",
+            "thread-blog"
         ]
     );
-    assert_eq!(ids(&ws.archived), ["chat-oklch", "chat-presence"]);
+    assert_eq!(ids(&ws.archived), ["thread-oklch", "thread-presence"]);
     assert_eq!(
-        ids(ws.children("chat-veil")),
-        ["chat-side-easing", "chat-side"]
+        ids(ws.children("thread-veil")),
+        ["thread-side-easing", "thread-side"]
     );
 
-    let veil = ws.session("chat-veil").unwrap();
-    assert_eq!(veil.indicator, ChatIndicator::Working);
+    let veil = ws.session("thread-veil").unwrap();
+    assert_eq!(veil.indicator, ThreadIndicator::Working);
     assert!(veil.working_since_ms.is_some());
     assert!(veil.pinned);
     assert_eq!(veil.project.as_ref().unwrap().name, "pacific");
@@ -82,65 +83,65 @@ fn front_page_mirrors_the_desktop_sidebar() {
     assert_eq!(veil.branch.as_deref(), Some("veil-fade"));
     assert_eq!(veil.time_label, "now");
     assert_eq!(
-        ws.session("chat-picker").unwrap().indicator,
-        ChatIndicator::AwaitingInput
+        ws.session("thread-picker").unwrap().indicator,
+        ThreadIndicator::AwaitingInput
     );
     assert_eq!(
-        ws.session("chat-errored").unwrap().indicator,
-        ChatIndicator::Errored
+        ws.session("thread-errored").unwrap().indicator,
+        ThreadIndicator::Errored
     );
     assert_eq!(
-        ws.session("chat-tabs").unwrap().section_id.as_deref(),
+        ws.session("thread-tabs").unwrap().section_id.as_deref(),
         Some("section-p0")
     );
 
     let prs = &ws.pull_requests;
-    assert_eq!(ids(&prs.open), ["chat-veil", "chat-ios-scroll"]);
-    assert_eq!(ids(&prs.merged), ["chat-picker"]);
-    assert_eq!(ids(&prs.closed), ["chat-tabs"]);
+    assert_eq!(ids(&prs.open), ["thread-veil", "thread-ios-scroll"]);
+    assert_eq!(ids(&prs.merged), ["thread-picker"]);
+    assert_eq!(ids(&prs.closed), ["thread-tabs"]);
 
     let pacific = ws.project("space-pacific").unwrap();
-    assert_eq!(pacific.indicator, ChatIndicator::AwaitingInput);
+    assert_eq!(pacific.indicator, ThreadIndicator::AwaitingInput);
     assert!(pacific.unseen_count >= 2);
     let clone = ws.project("space-pacific-vps").unwrap();
     assert_eq!(clone.group_key, pacific.group_key);
     assert_eq!(clone.group_name, "pacific");
     assert_eq!(clone.color_index, pacific.color_index);
-    let cjk = ws.session("chat-cjk").unwrap();
+    let cjk = ws.session("thread-cjk").unwrap();
     assert_eq!(cjk.project.as_ref().unwrap().color_index, pacific.color_index);
     assert_ne!(ws.project("space-edge").unwrap().group_key, pacific.group_key);
-    assert_eq!(ids(&ws.projectless), ["chat-visuals", "chat-home"]);
+    assert_eq!(ids(&ws.projectless), ["thread-visuals", "thread-home"]);
     assert!(ws.devices.iter().any(|d| d.is_self && d.id == "ios-test"));
     assert!(!ws.device("dev-studio").unwrap().online);
 
     let hits = client.search("scroll", 5);
-    assert_eq!(hits[0].session.id, "chat-ios-scroll");
+    assert_eq!(hits[0].session.id, "thread-ios-scroll");
 }
 
 #[test]
 fn sidebar_writes_reorder_the_front_page() {
     let (client, _dir) = demo(fast());
-    client.pin_session("chat-home").unwrap();
+    client.pin_session("thread-home").unwrap();
     assert_eq!(
         ids(&client.workspace().front.pinned),
-        ["chat-veil", "chat-picker", "chat-home"]
+        ["thread-veil", "thread-picker", "thread-home"]
     );
     client
-        .move_pin("chat-home", None, Some("chat-veil".into()))
+        .move_pin("thread-home", None, Some("thread-veil".into()))
         .unwrap();
     assert_eq!(
         ids(&client.workspace().front.pinned),
-        ["chat-home", "chat-veil", "chat-picker"]
+        ["thread-home", "thread-veil", "thread-picker"]
     );
-    client.unpin_session("chat-veil").unwrap();
+    client.unpin_session("thread-veil").unwrap();
     let section = client.create_section("Later").unwrap();
     client
-        .assign_section("chat-deploy", Some(section.clone()))
+        .assign_section("thread-deploy", Some(section.clone()))
         .unwrap();
     let ws = client.workspace();
     let later = ws.front.sections.iter().find(|s| s.id == section).unwrap();
-    assert_eq!(ids(&later.sessions), ["chat-deploy"]);
-    assert!(!ids(&ws.front.recent).contains(&"chat-deploy"));
+    assert_eq!(ids(&later.sessions), ["thread-deploy"]);
+    assert!(!ids(&ws.front.recent).contains(&"thread-deploy"));
     let members = |client: &Client| {
         let ws = client.workspace();
         ids(&ws
@@ -156,31 +157,31 @@ fn sidebar_writes_reorder_the_front_page() {
     };
     client
         .place_session(
-            "chat-home",
+            "thread-home",
             Some(section.clone()),
             None,
-            Some("chat-deploy".into()),
+            Some("thread-deploy".into()),
         )
         .unwrap();
-    assert_eq!(members(&client), ["chat-home", "chat-deploy"]);
-    assert!(!ids(&client.workspace().front.pinned).contains(&"chat-home"));
+    assert_eq!(members(&client), ["thread-home", "thread-deploy"]);
+    assert!(!ids(&client.workspace().front.pinned).contains(&"thread-home"));
     client
         .place_session(
-            "chat-home",
+            "thread-home",
             Some(section.clone()),
-            Some("chat-deploy".into()),
+            Some("thread-deploy".into()),
             None,
         )
         .unwrap();
-    assert_eq!(members(&client), ["chat-deploy", "chat-home"]);
+    assert_eq!(members(&client), ["thread-deploy", "thread-home"]);
     client
-        .pin_session_at("chat-home", None, Some("chat-picker".into()))
+        .pin_session_at("thread-home", None, Some("thread-picker".into()))
         .unwrap();
     assert_eq!(
         ids(&client.workspace().front.pinned),
-        ["chat-home", "chat-picker"]
+        ["thread-home", "thread-picker"]
     );
-    assert_eq!(members(&client), ["chat-deploy"]);
+    assert_eq!(members(&client), ["thread-deploy"]);
     client.set_section_collapsed(&section, true).unwrap();
     client.rename_section(&section, "Someday").unwrap();
     let ws = client.workspace();
@@ -188,27 +189,27 @@ fn sidebar_writes_reorder_the_front_page() {
     assert!(later.collapsed);
     assert_eq!(later.name, "Someday");
     client.delete_section(&section).unwrap();
-    assert!(ids(&client.workspace().front.recent).contains(&"chat-deploy"));
+    assert!(ids(&client.workspace().front.recent).contains(&"thread-deploy"));
 
-    client.archive_session("chat-cjk").unwrap();
-    assert!(ids(&client.workspace().archived).contains(&"chat-cjk"));
-    client.unarchive_session("chat-cjk").unwrap();
-    client.rename_session("chat-cjk", "Renamed").unwrap();
+    client.archive_session("thread-cjk").unwrap();
+    assert!(ids(&client.workspace().archived).contains(&"thread-cjk"));
+    client.unarchive_session("thread-cjk").unwrap();
+    client.rename_session("thread-cjk", "Renamed").unwrap();
     assert_eq!(
-        client.workspace().session("chat-cjk").unwrap().title,
+        client.workspace().session("thread-cjk").unwrap().title,
         "Renamed"
     );
-    assert!(client.workspace().session("chat-tabs").unwrap().unseen);
-    client.mark_seen("chat-tabs");
-    assert!(!client.workspace().session("chat-tabs").unwrap().unseen);
-    client.delete_session("chat-blog").unwrap();
-    assert!(client.workspace().session("chat-blog").is_none());
+    assert!(client.workspace().session("thread-tabs").unwrap().unseen);
+    client.mark_seen("thread-tabs");
+    assert!(!client.workspace().session("thread-tabs").unwrap().unseen);
+    client.delete_session("thread-blog").unwrap();
+    assert!(client.workspace().session("thread-blog").is_none());
 }
 
 #[test]
 fn send_streams_a_reply_and_adopts_the_echo() {
     let (client, _dir) = demo(fast());
-    let session = client.open_session("chat-home").unwrap();
+    let session = client.open_session("thread-home").unwrap();
     session.set_view_attached(true);
     let before = session.snapshot();
     assert!(before.hydrated);
@@ -219,7 +220,7 @@ fn send_streams_a_reply_and_adopts_the_echo() {
         .send(SendRequest::text("Explain the pipeline"))
         .unwrap();
     let SendOutcome::Started { message_id } = outcome else {
-        panic!("idle chat starts a turn: {outcome:?}");
+        panic!("idle thread starts a turn: {outcome:?}");
     };
     let echo = session.snapshot();
     assert_eq!(echo.pending.len(), 1);
@@ -259,23 +260,23 @@ fn send_streams_a_reply_and_adopts_the_echo() {
     let reply = after.transcript().last().unwrap();
     assert!(reply.message.parts.len() >= 4, "reasoning + text + tools");
     wait_for("row idle", Duration::from_secs(5), || {
-        client.workspace().session("chat-home").unwrap().indicator == ChatIndicator::Idle
+        client.workspace().session("thread-home").unwrap().indicator == ThreadIndicator::Idle
     });
-    let row = client.workspace().session("chat-home").unwrap().clone();
+    let row = client.workspace().session("thread-home").unwrap().clone();
     assert_eq!(row.preview.as_deref(), Some("| Stage | Per token |"));
 }
 
 #[test]
 fn sends_while_working_park_on_the_queue_and_drain() {
     let (client, _dir) = demo(fast());
-    let session = client.open_session("chat-deploy").unwrap();
+    let session = client.open_session("thread-deploy").unwrap();
     session.send(SendRequest::text("first")).unwrap();
     wait_for("working", Duration::from_secs(5), || {
-        session.composer().live.indicator == ChatIndicator::Working && session.snapshot().streaming
+        session.composer().live.indicator == ThreadIndicator::Working && session.snapshot().streaming
     });
     let outcome = session.send(SendRequest::text("second")).unwrap();
     let SendOutcome::Queued { queue_id } = outcome else {
-        panic!("busy chat queues: {outcome:?}");
+        panic!("busy thread queues: {outcome:?}");
     };
     assert_eq!(session.composer().queue.len(), 1);
     assert_eq!(session.composer().queue[0].id, queue_id);
@@ -291,7 +292,7 @@ fn sends_while_working_park_on_the_queue_and_drain() {
 #[test]
 fn questions_answer_through_respond_input() {
     let (client, _dir) = demo(fast());
-    let session = client.open_session("chat-deploy").unwrap();
+    let session = client.open_session("thread-deploy").unwrap();
     session
         .send(SendRequest::text("please ?ask first"))
         .unwrap();
@@ -299,7 +300,7 @@ fn questions_answer_through_respond_input() {
         session.composer().open_input.is_some()
     });
     wait_for("awaiting input", Duration::from_secs(5), || {
-        client.workspace().session("chat-deploy").unwrap().indicator == ChatIndicator::AwaitingInput
+        client.workspace().session("thread-deploy").unwrap().indicator == ThreadIndicator::AwaitingInput
     });
     let input = session.composer().open_input.clone().unwrap();
     session
@@ -328,7 +329,7 @@ fn interrupt_aborts_the_live_turn() {
         stream_speed: StreamSpeed::Realistic,
         ..Default::default()
     });
-    let session = client.open_session("chat-deploy").unwrap();
+    let session = client.open_session("thread-deploy").unwrap();
     session.send(SendRequest::text("long one")).unwrap();
     wait_for("streaming", Duration::from_secs(5), || {
         session.snapshot().streaming
@@ -342,9 +343,9 @@ fn interrupt_aborts_the_live_turn() {
 }
 
 #[test]
-fn opening_the_live_chat_finishes_its_stream() {
+fn opening_the_live_thread_finishes_its_stream() {
     let (client, _dir) = demo(fast());
-    let session = client.open_session("chat-veil").unwrap();
+    let session = client.open_session("thread-veil").unwrap();
     assert!(session.snapshot().streaming);
     wait_for("veil completes", Duration::from_secs(20), || {
         !session.snapshot().streaming && !session.snapshot().working
@@ -357,7 +358,7 @@ fn synthetic_transcripts_scale() {
         transcript_scale: TranscriptScale::Huge,
         ..fast()
     });
-    let session = client.open_session("chat-veil").unwrap();
+    let session = client.open_session("thread-veil").unwrap();
     assert_eq!(session.snapshot().transcript_len, 1200);
 }
 
@@ -378,7 +379,7 @@ fn empty_fixtures() {
 }
 
 #[test]
-fn new_sessions_are_born_on_chat2() {
+fn new_sessions_are_born_on_thread2() {
     let (client, _dir) = demo(fast());
     let id = client
         .create_session(pacific_client::NewSession {
@@ -393,7 +394,7 @@ fn new_sessions_are_born_on_chat2() {
         .unwrap();
     let row = client.workspace().session(&id).unwrap().clone();
     assert_eq!(row.room_gen, 2);
-    assert_eq!(row.title, "New session");
+    assert_eq!(row.title, "New thread");
     assert_eq!(client.workspace().front.recent[0].id, id);
     let session = client.open_session(&id).unwrap();
     assert_eq!(session.snapshot().transcript_len, 0);
@@ -413,17 +414,17 @@ fn warm_sessions_are_capped_and_preload_follows_the_front_page() {
     client.preload_sessions();
     let open = client.open_session_ids();
     assert_eq!(open.len(), pacific_client::PRELOAD_CAP);
-    for id in ["chat-veil", "chat-picker", "chat-tabs", "chat-errored"] {
+    for id in ["thread-veil", "thread-picker", "thread-tabs", "thread-errored"] {
         assert!(open.iter().any(|o| o == id), "{id} preloaded");
     }
-    let attached = client.open_session("chat-home").unwrap();
+    let attached = client.open_session("thread-home").unwrap();
     attached.set_view_attached(true);
     for id in [
-        "chat-cjk",
-        "chat-deploy",
-        "chat-blog",
-        "chat-ios-scroll",
-        "chat-ios-keyboard",
+        "thread-cjk",
+        "thread-deploy",
+        "thread-blog",
+        "thread-ios-scroll",
+        "thread-ios-keyboard",
     ] {
         client.open_session(id).unwrap();
         client.close_session(id);
@@ -431,11 +432,11 @@ fn warm_sessions_are_capped_and_preload_follows_the_front_page() {
     let open = client.open_session_ids();
     assert!(open.len() <= pacific_client::WARM_SESSION_CAP + 2, "{open:?}");
     assert!(
-        open.iter().any(|o| o == "chat-home"),
+        open.iter().any(|o| o == "thread-home"),
         "attached sessions stay"
     );
     assert!(
-        open.iter().any(|o| o == "chat-veil"),
+        open.iter().any(|o| o == "thread-veil"),
         "streaming sessions stay"
     );
 }
@@ -443,7 +444,7 @@ fn warm_sessions_are_capped_and_preload_follows_the_front_page() {
 #[test]
 fn offline_sends_queue_durably_and_deliver_on_recovery() {
     let (client, _dir) = demo(fast());
-    let session = client.open_session("chat-deploy").unwrap();
+    let session = client.open_session("thread-deploy").unwrap();
     client.set_network_online(false);
     wait_for("graced offline", Duration::from_secs(8), || {
         client.connectivity().state == pacific_client::ConnectivityState::Offline
@@ -451,7 +452,7 @@ fn offline_sends_queue_durably_and_deliver_on_recovery() {
     let SendOutcome::Started { message_id } =
         session.send(SendRequest::text("while offline")).unwrap()
     else {
-        panic!("idle chat starts a turn");
+        panic!("idle thread starts a turn");
     };
     std::thread::sleep(Duration::from_millis(400));
     let composer = session.composer();
@@ -460,7 +461,7 @@ fn offline_sends_queue_durably_and_deliver_on_recovery() {
     assert_eq!(
         client
             .workspace()
-            .session("chat-deploy")
+            .session("thread-deploy")
             .unwrap()
             .send_state,
         Some(pacific_client::SendState::Queued)
@@ -486,9 +487,9 @@ fn offline_sends_queue_durably_and_deliver_on_recovery() {
 }
 
 #[test]
-fn idle_chat_send_completes_and_stops_working() {
+fn idle_thread_send_completes_and_stops_working() {
     let (client, _dir) = demo(fast());
-    let session = client.open_session("chat-deploy").unwrap();
+    let session = client.open_session("thread-deploy").unwrap();
     session.set_view_attached(true);
     assert!(!session.snapshot().working);
     session
@@ -513,14 +514,14 @@ fn idle_chat_send_completes_and_stops_working() {
         },
     );
     wait_for("row idle", Duration::from_secs(5), || {
-        client.workspace().session("chat-deploy").unwrap().indicator == ChatIndicator::Idle
+        client.workspace().session("thread-deploy").unwrap().indicator == ThreadIndicator::Idle
     });
 }
 
 #[test]
 fn steering_while_busy_sends_a_steer_not_a_queue_row() {
     let (client, _dir) = demo(DemoOptions::default());
-    let session = client.open_session("chat-home").unwrap();
+    let session = client.open_session("thread-home").unwrap();
     let host = session.composer().host.device_id.clone();
     pacific_client::runtime::shared().block_on(client.list_harnesses(&host));
     session.send(SendRequest::text("first")).unwrap();
@@ -544,7 +545,7 @@ fn steering_while_busy_sends_a_steer_not_a_queue_row() {
 #[test]
 fn queueing_while_busy_at_realistic_speed() {
     let (client, _dir) = demo(DemoOptions::default());
-    let session = client.open_session("chat-home").unwrap();
+    let session = client.open_session("thread-home").unwrap();
     session.send(SendRequest::text("first")).unwrap();
     wait_for("turn running", Duration::from_secs(5), || {
         session.composer().live.turn_running
@@ -565,12 +566,12 @@ fn queueing_while_busy_at_realistic_speed() {
 #[test]
 fn sends_to_an_offline_host_park_as_queued_not_working() {
     let (client, _dir) = demo(fast());
-    let session = client.open_session("chat-blog").unwrap();
+    let session = client.open_session("thread-blog").unwrap();
     assert!(!session.composer().host.online);
     let SendOutcome::Started { message_id } =
         session.send(SendRequest::text("Pick a tone ?ask")).unwrap()
     else {
-        panic!("idle chat starts a turn");
+        panic!("idle thread starts a turn");
     };
     std::thread::sleep(Duration::from_millis(400));
     let snap = session.snapshot();
@@ -580,18 +581,18 @@ fn sends_to_an_offline_host_park_as_queued_not_working() {
     assert!(!snap.working, "a parked send is not a running turn");
     assert!(!composer.live.turn_running && !composer.live.can_interrupt);
     assert!(composer.delivery_degraded);
-    let row = client.workspace().session("chat-blog").unwrap().clone();
+    let row = client.workspace().session("thread-blog").unwrap().clone();
     assert_eq!(row.send_state, Some(pacific_client::SendState::Queued));
-    assert_eq!(row.host_indicator, ChatIndicator::Idle);
+    assert_eq!(row.host_indicator, ThreadIndicator::Idle);
 }
 
 #[test]
 fn provider_switch_needs_a_host_that_switches() {
     let (client, _dir) = demo(fast());
-    let switched = |chat: &str| {
+    let switched = |thread: &str| {
         let mut config = client
-            .session_config(chat)
-            .expect("demo chats have a config");
+            .session_config(thread)
+            .expect("demo threads have a config");
         use pacific_proto::HarnessId;
         config.harness = if config.harness == HarnessId::Codex {
             HarnessId::ClaudeCode
@@ -599,101 +600,101 @@ fn provider_switch_needs_a_host_that_switches() {
             HarnessId::Codex
         };
         config.model = None;
-        (client.set_session_config(chat, &config), config.harness)
+        (client.set_session_config(thread, &config), config.harness)
     };
-    let (result, harness) = switched("chat-veil");
+    let (result, harness) = switched("thread-veil");
     result.expect("a host that switches takes the change");
-    assert_eq!(client.session_config("chat-veil").unwrap().harness, harness);
-    let before = client.session_config("chat-blog").unwrap();
-    let (result, _) = switched("chat-blog");
+    assert_eq!(client.session_config("thread-veil").unwrap().harness, harness);
+    let before = client.session_config("thread-blog").unwrap();
+    let (result, _) = switched("thread-blog");
     let error = result.expect_err("an older host refuses").to_string();
     assert!(error.contains("newer Pacific"), "{error}");
-    assert_eq!(client.session_config("chat-blog").unwrap(), before);
+    assert_eq!(client.session_config("thread-blog").unwrap(), before);
     let mut model = before.clone();
     model.model = Some("another-model".into());
-    client.set_session_config("chat-blog", &model).unwrap();
+    client.set_session_config("thread-blog", &model).unwrap();
 }
 
 #[test]
 fn activity_sleep_wake_and_stop_waiting() {
     let (client, _dir) = demo(fast());
     let ws = client.workspace();
-    let keyboard = ws.session("chat-ios-keyboard").unwrap();
-    assert_eq!(keyboard.indicator, ChatIndicator::Waiting);
+    let keyboard = ws.session("thread-ios-keyboard").unwrap();
+    assert_eq!(keyboard.indicator, ThreadIndicator::Waiting);
     assert!(keyboard.waits_on_process);
-    let blog = ws.session("chat-blog").unwrap();
+    let blog = ws.session("thread-blog").unwrap();
     let now = chrono::Utc::now().timestamp_millis();
     let until = blog.sleep_until_ms.expect("the demo's sleeper");
     assert!(until > now && blog.woke_at_ms.is_none());
-    let scroll = ws.session("chat-ios-scroll").unwrap();
+    let scroll = ws.session("thread-ios-scroll").unwrap();
     assert!(scroll.sleep_until_ms.is_none());
     assert!(scroll.woke_at_ms.is_some_and(|at| at < now), "its time came");
-    assert!(ws.session("chat-deploy").unwrap().sleep_until_ms.is_none());
-    assert!(!ws.session("chat-veil").unwrap().waits_on_process);
+    assert!(ws.session("thread-deploy").unwrap().sleep_until_ms.is_none());
+    assert!(!ws.session("thread-veil").unwrap().waits_on_process);
 
     let later = now + 3_600_000;
-    client.sleep_session("chat-deploy", Some(later)).unwrap();
-    let row = client.workspace().session("chat-deploy").unwrap().clone();
+    client.sleep_session("thread-deploy", Some(later)).unwrap();
+    let row = client.workspace().session("thread-deploy").unwrap().clone();
     assert_eq!(row.sleep_until_ms, Some(later));
-    assert!(row.revision != ws.session("chat-deploy").unwrap().revision);
-    client.sleep_session("chat-deploy", None).unwrap();
-    let row = client.workspace().session("chat-deploy").unwrap().clone();
+    assert!(row.revision != ws.session("thread-deploy").unwrap().revision);
+    client.sleep_session("thread-deploy", None).unwrap();
+    let row = client.workspace().session("thread-deploy").unwrap().clone();
     assert!(row.sleep_until_ms.is_none() && row.woke_at_ms.is_none());
-    assert!(client.sleep_session("no-such-chat", Some(later)).is_err());
+    assert!(client.sleep_session("no-such-thread", Some(later)).is_err());
 
-    client.mark_seen("chat-ios-scroll");
+    client.mark_seen("thread-ios-scroll");
     wait_for("woke settles once seen", Duration::from_secs(5), || {
-        client.workspace().session("chat-ios-scroll").unwrap().woke_at_ms.is_none()
+        client.workspace().session("thread-ios-scroll").unwrap().woke_at_ms.is_none()
     });
 
-    let stopped = pacific_client::runtime::shared().block_on(client.stop_waiting("chat-ios-keyboard")).unwrap();
+    let stopped = pacific_client::runtime::shared().block_on(client.stop_waiting("thread-ios-keyboard")).unwrap();
     assert!(stopped);
     wait_for("the wait ends", Duration::from_secs(5), || {
-        let row = client.workspace().session("chat-ios-keyboard").unwrap().clone();
-        row.indicator != ChatIndicator::Waiting && !row.waits_on_process
+        let row = client.workspace().session("thread-ios-keyboard").unwrap().clone();
+        row.indicator != ThreadIndicator::Waiting && !row.waits_on_process
     });
-    let again = pacific_client::runtime::shared().block_on(client.stop_waiting("chat-ios-keyboard")).unwrap();
+    let again = pacific_client::runtime::shared().block_on(client.stop_waiting("thread-ios-keyboard")).unwrap();
     assert!(!again, "nothing left to stop");
 }
 
 #[test]
-fn delegation_lists_its_children_as_subagents_and_answers_them_in_their_own_chats() {
+fn delegation_lists_its_children_as_subagents_and_answers_them_in_their_own_threads() {
     let (client, _dir) = demo(fast());
     let ws = client.workspace();
-    let parent = ws.session("chat-release").unwrap().clone();
+    let parent = ws.session("thread-release").unwrap().clone();
     assert!(parent.child_asks);
-    assert_eq!(parent.indicator, ChatIndicator::AwaitingInput);
+    assert_eq!(parent.indicator, ThreadIndicator::AwaitingInput);
     assert_eq!(parent.waiting_on.len(), 3, "{:?}", parent.waiting_on);
     assert!(parent.waiting_on[0].starts_with("Codex · "), "another device, named: {:?}", parent.waiting_on);
     assert!(parent.waiting_on.iter().any(|w| w.ends_with("Draft the release notes")));
-    let children = ws.children("chat-release");
+    let children = ws.children("thread-release");
     assert_eq!(children.len(), 4);
     assert!(children.iter().all(|c| c.delegated));
-    assert!(ws.children("chat-veil").iter().all(|c| !c.delegated));
-    assert!(!ws.front.recent.iter().any(|r| r.id.starts_with("chat-release-")));
+    assert!(ws.children("thread-veil").iter().all(|c| !c.delegated));
+    assert!(!ws.front.recent.iter().any(|r| r.id.starts_with("thread-release-")));
 
-    let session = client.open_session("chat-release").unwrap();
+    let session = client.open_session("thread-release").unwrap();
     let subagents = session.subagents();
     let listed: Vec<(&str, bool)> = subagents
         .iter()
         .filter_map(|s| match &s.origin {
-            pacific_client::SubagentOrigin::Delegated { chat_id, asks, .. } => Some((chat_id.as_str(), *asks)),
+            pacific_client::SubagentOrigin::Delegated { thread_id, asks, .. } => Some((thread_id.as_str(), *asks)),
             pacific_client::SubagentOrigin::Native => None,
         })
         .collect();
     assert_eq!(
         listed,
         [
-            ("chat-release-audit", true),
-            ("chat-release-notes", false),
-            ("chat-release-branch", true),
-            ("chat-release-bench", false),
+            ("thread-release-audit", true),
+            ("thread-release-notes", false),
+            ("thread-release-branch", true),
+            ("thread-release-bench", false),
         ]
     );
     assert!(matches!(&subagents[0].origin, pacific_client::SubagentOrigin::Delegated { device_name: Some(_), .. }));
     assert_eq!(subagents[3].state, pacific_client::SubagentState::Done);
 
-    let child = client.open_session("chat-release-audit").unwrap();
+    let child = client.open_session("thread-release-audit").unwrap();
     wait_for("the child's ask", Duration::from_secs(10), || child.composer().open_input.is_some());
     let input = child.composer().open_input.clone().unwrap();
     assert!(pacific_proto::is_approval(&input.questions));
@@ -701,7 +702,7 @@ fn delegation_lists_its_children_as_subagents_and_answers_them_in_their_own_chat
         .respond_input(&input.request_id, vec![pacific_proto_answer(&input.questions[0].id, "Yes")])
         .unwrap();
     wait_for("answered", Duration::from_secs(10), || child.composer().open_input.is_none());
-    let child = client.open_session("chat-release-branch").unwrap();
+    let child = client.open_session("thread-release-branch").unwrap();
     wait_for("the question", Duration::from_secs(10), || child.composer().open_input.is_some());
     let input = child.composer().open_input.clone().unwrap();
     assert!(!pacific_proto::is_approval(&input.questions));

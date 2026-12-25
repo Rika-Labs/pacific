@@ -350,13 +350,13 @@ mod tests {
         std::fs::write(&file, "return 2").unwrap();
         assert!(heard(&mut events, SOON));
         quiet(&mut events);
-        std::fs::write(screens.join("chat.luau"), "return 3").unwrap();
+        std::fs::write(screens.join("thread.luau"), "return 3").unwrap();
         assert!(heard(&mut events, SOON));
         quiet(&mut events);
         std::fs::create_dir(screens.join("shell")).unwrap();
         assert!(heard(&mut events, SOON));
         quiet(&mut events);
-        std::fs::remove_file(screens.join("chat.luau")).unwrap();
+        std::fs::remove_file(screens.join("thread.luau")).unwrap();
         assert!(heard(&mut events, SOON));
         quiet(&mut events);
         events.poke().send(());

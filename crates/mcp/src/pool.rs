@@ -99,7 +99,7 @@ impl GrantRevocation {
 
 #[derive(Clone, Default)]
 pub struct SessionScope {
-    pub chat_id: Option<String>,
+    pub thread_id: Option<String>,
     pub cwd: Option<String>,
     pub revocation: Option<Arc<GrantRevocation>>,
 }
@@ -107,7 +107,7 @@ pub struct SessionScope {
 impl std::fmt::Debug for SessionScope {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SessionScope")
-            .field("chat_id", &self.chat_id)
+            .field("chat_id", &self.thread_id)
             .field("cwd", &self.cwd)
             .field("has_revocation", &self.revocation.is_some())
             .finish()
@@ -116,7 +116,7 @@ impl std::fmt::Debug for SessionScope {
 
 impl PartialEq for SessionScope {
     fn eq(&self, other: &Self) -> bool {
-        self.chat_id == other.chat_id && self.cwd == other.cwd
+        self.thread_id == other.thread_id && self.cwd == other.cwd
     }
 }
 
@@ -124,7 +124,7 @@ impl Eq for SessionScope {}
 
 impl std::hash::Hash for SessionScope {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.chat_id.hash(state);
+        self.thread_id.hash(state);
         self.cwd.hash(state);
     }
 }
@@ -132,7 +132,7 @@ impl std::hash::Hash for SessionScope {
 impl SessionScope {
     pub fn from_origin(origin: &crate::pacific::Origin) -> Self {
         Self {
-            chat_id: origin.chat_id.clone(),
+            thread_id: origin.thread_id.clone(),
             cwd: origin.cwd.clone(),
             revocation: None,
         }
@@ -143,14 +143,14 @@ impl SessionScope {
         revocation: Arc<GrantRevocation>,
     ) -> Self {
         Self {
-            chat_id: origin.chat_id.clone(),
+            thread_id: origin.thread_id.clone(),
             cwd: origin.cwd.clone(),
             revocation: Some(revocation),
         }
     }
 
     pub fn partition_key(&self) -> &str {
-        self.chat_id
+        self.thread_id
             .as_deref()
             .filter(|s| !s.is_empty())
             .unwrap_or("_standalone")

@@ -12,6 +12,8 @@ export type Props = {
 	read can_forward: (() -> boolean)?,
 	read on_back: (() -> ())?,
 	read on_forward: (() -> ())?,
+	read on_new: (() -> ())?,
+	read on_search: (() -> ())?,
 	read lights: boolean?,
 	read island: (() -> boolean)?,
 	read actions: Node?,
@@ -76,12 +78,16 @@ local function toggle_in(full: boolean, tracked: boolean?): number
 	return if lights then lights.x + lights.width + LIGHTS_GAP else TOGGLE_IN
 end
 
+local uniform_bar = false
 local function controls_tail(start: number): number
 	return if not on_macos() and start == ROW_PAD then ROW_PAD - island.metrics().inset else ROW_PAD
 end
-local function controls_w(start: number): number
+local function controls_w(start: number, uniform: boolean?): number
 	local m = island.metrics()
-	return m.control + m.group + m.control + m.gap + m.control + controls_tail(start)
+	local even = if uniform ~= nil then uniform else uniform_bar
+	local first_gap = if even then m.bar_gap else m.group
+	local second_gap = if even then m.bar_gap else m.gap
+	return m.control + first_gap + m.control + second_gap + m.control + controls_tail(start)
 end
 
 local function full_screen_now(): boolean
@@ -178,7 +184,7 @@ local function bar_height(tracked: boolean?): number
 end
 
 local ARROW = 21
-local function control(label: Label, glyph: Node, enabled: (() -> boolean)?, on_click: (() -> ())?): Node
+local function control(label: Label, glyph: Node, enabled: (() -> boolean)?, on_click: (() -> ())?, tip: string?): Node
 	local function able(): boolean
 		return enabled == nil or enabled()
 	end
@@ -188,6 +194,7 @@ local function control(label: Label, glyph: Node, enabled: (() -> boolean)?, on_
 		w = size,
 		h = size,
 		tone = "bar",
+		tooltip = tip,
 		tooltip_side = "bottom",
 		disabled = function(): boolean
 			return not able()
@@ -203,11 +210,15 @@ end
 
 local TitleBar = ui.component(function(props: Props): Node
 	local m = island.metrics()
+	local actions_bar = props.on_new ~= nil and props.on_search ~= nil
+	uniform_bar = actions_bar
 	local CONTROL, GROUP_GAP, CONTROL_GAP = m.control, m.group, m.gap
+	local FIRST_GAP = if actions_bar then m.bar_gap else GROUP_GAP
+	local SECOND_GAP = if actions_bar then m.bar_gap else CONTROL_GAP
 	local ISLAND_LEFT = m.inset
 	local function island_w(full: boolean, tracked: boolean?): number
 		local start = toggle_in(full, tracked)
-		return start + controls_w(start) - ISLAND_LEFT
+		return start + controls_w(start, actions_bar) - ISLAND_LEFT
 	end
 	local ISLAND_TO = island.thickness()
 	local ISLAND_FROM = ISLAND_TO - m.pad
@@ -277,6 +288,26 @@ local TitleBar = ui.component(function(props: Props): Node
 			return island_w(full)
 		end,
 	})
+	local first, second: Node
+	if actions_bar then
+		first = control(
+			locale.t("ds.sidebar.new_thread"),
+			Icon { name = "pen-new-square", size = 14, glyph_stroke = true },
+			nil,
+			props.on_new,
+			`{locale.s("ds.sidebar.new_thread")}  {ui.shortcut_text("cmd+n")}`
+		)
+		second = control(
+			locale.t("ds.sidebar.search"),
+			Icon { name = "search", size = 17, glyph_stroke = true },
+			nil,
+			props.on_search,
+			`{locale.s("ds.sidebar.search")}  {ui.shortcut_text("cmd+k")}`
+		)
+	else
+		first = control(locale.t("common.back"), Icon { name = "arrow-left", size = ARROW, glyph_stroke = true }, props.can_back, props.on_back)
+		second = control(locale.t("ds.title_bar.forward"), Icon { name = "arrow-right", size = ARROW, glyph_stroke = true }, props.can_forward, props.on_forward)
+	end
 	table.insert(
 		bar,
 		ui.row {
@@ -305,10 +336,10 @@ local TitleBar = ui.component(function(props: Props): Node
 					end
 				end
 			),
-			ui.div { w = GROUP_GAP, shrink = 0 },
-			control(locale.t("common.back"), Icon { name = "arrow-left", size = ARROW, glyph_stroke = true }, props.can_back, props.on_back),
-			ui.div { w = CONTROL_GAP, shrink = 0 },
-			control(locale.t("ds.title_bar.forward"), Icon { name = "arrow-right", size = ARROW, glyph_stroke = true }, props.can_forward, props.on_forward),
+			ui.div { w = FIRST_GAP, shrink = 0 },
+			first,
+			ui.div { w = SECOND_GAP, shrink = 0 },
+			second,
 		}
 	)
 	if props.actions then

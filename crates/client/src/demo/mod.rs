@@ -173,10 +173,10 @@ impl DemoHost {
         lock(&self.cancel).clone().unwrap_or_default()
     }
 
-    fn host_of(&self, client: &ClientInner, chat_id: &str) -> String {
+    fn host_of(&self, client: &ClientInner, thread_id: &str) -> String {
         client
             .workspace
-            .chat(chat_id)
+            .thread(thread_id)
             .map(|c| c.device_id)
             .unwrap_or_else(|| fixtures::MAC.to_owned())
     }
@@ -190,17 +190,17 @@ impl DemoHost {
         )
     }
 
-    pub(crate) fn session_doc(&self, chat_id: &str) -> Result<SessionDoc> {
+    pub(crate) fn session_doc(&self, thread_id: &str) -> Result<SessionDoc> {
         let client = self.client()?;
-        let doc = SessionDoc::init(chat_id).map_err(doc_err)?;
-        let host = self.host_of(&client, chat_id);
-        let chat = client.workspace.chat(chat_id);
-        let last = chat
+        let doc = SessionDoc::init(thread_id).map_err(doc_err)?;
+        let host = self.host_of(&client, thread_id);
+        let thread = client.workspace.thread(thread_id);
+        let last = thread
             .as_ref()
             .and_then(|c| c.last_message_at)
             .map_or_else(now_ms, |t| t.timestamp_millis());
-        let fork_of = lock(&self.forks).get(chat_id).cloned();
-        let entries = match (chat_id, self.options.transcript_scale.turns()) {
+        let fork_of = lock(&self.forks).get(thread_id).cloned();
+        let entries = match (thread_id, self.options.transcript_scale.turns()) {
             _ if fork_of.is_some() => {
                 let source = fork_of.unwrap_or_default();
                 let mut entries = transcripts::fixture(&source, &host, last);
@@ -211,10 +211,33 @@ impl DemoHost {
                 }
                 entries
             }
-            ("chat-veil", Some(turns)) => {
+            ("thread-veil", Some(turns)) => {
                 transcripts::synthetic(turns, &host, now_ms() - turns as i64 * 60_000)
             }
-            _ => transcripts::fixture(chat_id, &host, last),
+            _ => {
+                let mut entries = transcripts::fixture(thread_id, &host, last);
+                if entries.is_empty()
+                    && let Some(t) = thread.as_ref().filter(|t| t.is_coordinator() && t.opening)
+                {
+                    let name = t.title.as_deref().unwrap_or("this space");
+                    let body = match t.goal.as_deref().filter(|g| !g.trim().is_empty()) {
+                        Some(goal) => format!(
+                            "Ready in **{name}** — I'll keep focused on: _{goal}_. What should we start with?"
+                        ),
+                        None => format!(
+                            "Ready in **{name}**. Tell me what you'd like to coordinate and I'll spin up threads as needed."
+                        ),
+                    };
+                    entries.push(transcripts::entry(
+                        &format!("opening-reply-{}", t.id),
+                        MessageRole::Assistant,
+                        &host,
+                        last,
+                        vec![transcripts::text("reply:opening", &body)],
+                    ));
+                }
+                entries
+            }
         };
         for entry in &entries {
             doc.push_message(entry).map_err(doc_err)?;
@@ -231,7 +254,7 @@ impl DemoHost {
         else {
             return;
         };
-        if !last.is_streaming() || lock(&self.turns).contains_key(&core.chat_id) {
+        if !last.is_streaming() || lock(&self.turns).contains_key(&core.thread_id) {
             return;
         }
         let steps = vec![Step::Text(transcripts::VEIL_LIVE_REST.to_owned())];
@@ -242,42 +265,42 @@ impl DemoHost {
             .get_list("messages")
             .len()
             .saturating_sub(1);
-        self.spawn_turn(core.chat_id.clone(), None, steps, Some((index, written)));
+        self.spawn_turn(core.thread_id.clone(), None, steps, Some((index, written)));
     }
 
-    pub(crate) fn on_command(self: &Arc<Self>, chat_id: &str) {
+    pub(crate) fn on_command(self: &Arc<Self>, thread_id: &str) {
         let host = self.clone();
-        let chat_id = chat_id.to_owned();
+        let thread_id = thread_id.to_owned();
         let cancel = self.cancel_token();
         crate::runtime::shared().spawn(async move {
             tokio::select! {
                 _ = cancel.cancelled() => return,
                 _ = tokio::time::sleep(ADOPT_DELAY) => {}
             }
-            host.drain(&chat_id);
+            host.drain(&thread_id);
         });
     }
 
     pub(crate) fn network_recovered(self: &Arc<Self>) {
         let Ok(client) = self.client() else { return };
         let (state, _) = client.workspace.state();
-        for chat in &state.chats {
-            if client.session_core(&chat.id).is_some() {
-                self.on_command(&chat.id);
+        for thread in &state.threads {
+            if client.session_core(&thread.id).is_some() {
+                self.on_command(&thread.id);
             }
         }
     }
 
-    fn drain(self: &Arc<Self>, chat_id: &str) {
+    fn drain(self: &Arc<Self>, thread_id: &str) {
         let Ok(client) = self.client() else { return };
         if !client.network_online() {
             return;
         }
-        let host = self.host_of(&client, chat_id);
+        let host = self.host_of(&client, thread_id);
         if !self.host_online(&client, &host) {
             return;
         }
-        let Some(core) = client.session_core(chat_id) else {
+        let Some(core) = client.session_core(thread_id) else {
             return;
         };
         let commands = core.doc().read_commands().unwrap_or_default();
@@ -296,7 +319,7 @@ impl DemoHost {
                     message_id,
                 } if request.prompt.contains("pending://") => {
                     let this = self.clone();
-                    let chat = chat_id.to_owned();
+                    let thread = thread_id.to_owned();
                     let issued_by = command.issued_by.clone();
                     let core = core.clone();
                     crate::runtime::shared().spawn(async move {
@@ -307,10 +330,10 @@ impl DemoHost {
                         }
                         core.set_transfer_progress(None);
                         let Ok(client) = this.client() else { return };
-                        let host = this.host_of(&client, &chat);
+                        let host = this.host_of(&client, &thread);
                         let prompt = this.adopt_attachments(&client, &host, &request.prompt);
                         let steps = this.reply_for(&prompt);
-                        this.spawn_turn(chat, Some((message_id, prompt, issued_by)), steps, None);
+                        this.spawn_turn(thread, Some((message_id, prompt, issued_by)), steps, None);
                     });
                 }
                 SessionCommandPayload::Run {
@@ -320,7 +343,7 @@ impl DemoHost {
                     let prompt = self.adopt_attachments(&client, &host, &request.prompt);
                     let steps = self.reply_for(&prompt);
                     self.spawn_turn(
-                        chat_id.to_owned(),
+                        thread_id.to_owned(),
                         Some((message_id, prompt, command.issued_by.clone())),
                         steps,
                         None,
@@ -331,17 +354,17 @@ impl DemoHost {
                     let steps = self.reply_for(&prompt);
                     let id = message_id.unwrap_or_else(crate::new_id);
                     self.spawn_turn(
-                        chat_id.to_owned(),
+                        thread_id.to_owned(),
                         Some((id, prompt, command.issued_by.clone())),
                         steps,
                         None,
                     );
                 }
                 SessionCommandPayload::Interrupt {} => {
-                    if let Some((_, token)) = lock(&self.turns).remove(chat_id) {
+                    if let Some((_, token)) = lock(&self.turns).remove(thread_id) {
                         token.cancel();
                     } else {
-                        self.set_status(&client, chat_id, SessionStatus::Idle, None);
+                        self.set_status(&client, thread_id, SessionStatus::Idle, None);
                     }
                 }
                 SessionCommandPayload::RespondInput {
@@ -350,12 +373,12 @@ impl DemoHost {
                 } => {
                     let _ = core.write(|doc| doc.resolve_input(&request_id, &answers));
                     if answers.is_empty() {
-                        self.set_status(&client, chat_id, SessionStatus::Idle, None);
+                        self.set_status(&client, thread_id, SessionStatus::Idle, None);
                     } else {
                         let labels: Vec<String> =
                             answers.into_iter().flat_map(|a| a.labels).collect();
                         self.spawn_turn(
-                            chat_id.to_owned(),
+                            thread_id.to_owned(),
                             None,
                             transcripts::answered(&labels),
                             None,
@@ -364,8 +387,8 @@ impl DemoHost {
                 }
             }
         }
-        if !lock(&self.turns).contains_key(chat_id) {
-            self.drain_queue(chat_id);
+        if !lock(&self.turns).contains_key(thread_id) {
+            self.drain_queue(thread_id);
         }
     }
 
@@ -396,15 +419,15 @@ impl DemoHost {
         out
     }
 
-    fn drain_queue(self: &Arc<Self>, chat_id: &str) {
+    fn drain_queue(self: &Arc<Self>, thread_id: &str) {
         let Ok(client) = self.client() else { return };
-        let Some(core) = client.session_core(chat_id) else {
+        let Some(core) = client.session_core(thread_id) else {
             return;
         };
         let Ok(Some(item)) = core.write(|doc| doc.take_queue_head()) else {
             return;
         };
-        let host = self.host_of(&client, chat_id);
+        let host = self.host_of(&client, thread_id);
         let text = if item.attachments.is_empty()
             || item.text.contains(crate::attachments::ATTACHMENT_MARKER)
         {
@@ -415,7 +438,7 @@ impl DemoHost {
         let prompt = self.adopt_attachments(&client, &host, &text);
         let steps = self.reply_for(&prompt);
         self.spawn_turn(
-            chat_id.to_owned(),
+            thread_id.to_owned(),
             Some((item.id, prompt, item.issued_by)),
             steps,
             None,
@@ -425,11 +448,11 @@ impl DemoHost {
     fn set_status(
         &self,
         client: &Arc<ClientInner>,
-        chat_id: &str,
+        thread_id: &str,
         status: SessionStatus,
         completed: Option<&str>,
     ) {
-        let host = self.host_of(client, chat_id);
+        let host = self.host_of(client, thread_id);
         let now = Utc::now();
         let started = client
             .workspace
@@ -437,7 +460,7 @@ impl DemoHost {
             .0
             .sessions
             .iter()
-            .find(|s| s.chat_id == chat_id)
+            .find(|s| s.thread_id == thread_id)
             .and_then(|s| s.started_at);
         let _ = client.registry_write(|doc| {
             doc.upsert_session(&Session {
@@ -446,7 +469,7 @@ impl DemoHost {
                 terminal_activity: None,
                 running_subagents: 0,
                 background_tasks: Vec::new(),
-                chat_id: chat_id.to_owned(),
+                thread_id: thread_id.to_owned(),
                 device_id: host,
                 status,
                 started_at: match status {
@@ -471,7 +494,7 @@ impl DemoHost {
 
     fn spawn_turn(
         self: &Arc<Self>,
-        chat_id: String,
+        thread_id: String,
         user: Option<(String, String, String)>,
         steps: Vec<Step>,
         resume: Option<(usize, Vec<MessagePart>)>,
@@ -483,43 +506,43 @@ impl DemoHost {
         let token = root.child_token();
         let turn_id = self.turn_seq.fetch_add(1, Ordering::Relaxed);
         if let Some((_, previous)) =
-            lock(&self.turns).insert(chat_id.clone(), (turn_id, token.clone()))
+            lock(&self.turns).insert(thread_id.clone(), (turn_id, token.clone()))
         {
             previous.cancel();
         }
         let gate = lock(&self.turn_gates)
-            .entry(chat_id.clone())
+            .entry(thread_id.clone())
             .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
             .clone();
         let host = self.clone();
         crate::runtime::shared().spawn(async move {
             let _serial = gate.lock().await;
             if !token.is_cancelled() {
-                host.run_turn(&chat_id, turn_id, user, steps, resume, token)
+                host.run_turn(&thread_id, turn_id, user, steps, resume, token)
                     .await;
             }
             let idle = {
                 let mut turns = lock(&host.turns);
-                if turns.get(&chat_id).is_some_and(|(id, _)| *id == turn_id) {
-                    turns.remove(&chat_id);
+                if turns.get(&thread_id).is_some_and(|(id, _)| *id == turn_id) {
+                    turns.remove(&thread_id);
                 }
-                !turns.contains_key(&chat_id)
+                !turns.contains_key(&thread_id)
             };
             if idle && !root.is_cancelled() {
-                host.drain_queue(&chat_id);
+                host.drain_queue(&thread_id);
             }
         });
     }
 
-    fn is_current_turn(&self, chat_id: &str, turn_id: u64) -> bool {
+    fn is_current_turn(&self, thread_id: &str, turn_id: u64) -> bool {
         lock(&self.turns)
-            .get(chat_id)
+            .get(thread_id)
             .is_none_or(|(id, _)| *id == turn_id)
     }
 
     async fn run_turn(
         self: &Arc<Self>,
-        chat_id: &str,
+        thread_id: &str,
         turn_id: u64,
         user: Option<(String, String, String)>,
         steps: Vec<Step>,
@@ -527,10 +550,10 @@ impl DemoHost {
         token: CancellationToken,
     ) {
         let Ok(client) = self.client() else { return };
-        let Some(core) = client.session_core(chat_id) else {
+        let Some(core) = client.session_core(thread_id) else {
             return;
         };
-        let host = self.host_of(&client, chat_id);
+        let host = self.host_of(&client, thread_id);
         let now = now_ms();
 
         if let Some((message_id, prompt, author)) = &user {
@@ -551,11 +574,11 @@ impl DemoHost {
             let preview = crate::attachments::parse_user_message(prompt).text;
             let untitled = client
                 .workspace
-                .chat(chat_id)
+                .thread(thread_id)
                 .is_some_and(|c| c.title.is_none());
             let _ = client.registry_write(|doc| {
-                doc.set_chat_last_message(
-                    chat_id,
+                doc.set_thread_last_message(
+                    thread_id,
                     &pacific_proto::view::single_line(&preview),
                     Utc::now(),
                 )?;
@@ -564,12 +587,12 @@ impl DemoHost {
                         .chars()
                         .take(48)
                         .collect();
-                    doc.rename_chat(chat_id, if title.is_empty() { "Image" } else { &title })?;
+                    doc.rename_thread(thread_id, if title.is_empty() { "Image" } else { &title })?;
                 }
                 Ok(())
             });
         }
-        self.set_status(&client, chat_id, SessionStatus::Working, None);
+        self.set_status(&client, thread_id, SessionStatus::Working, None);
 
         let (entry_id, (mut index, mut written)) = match resume {
             Some(state) => {
@@ -719,14 +742,14 @@ impl DemoHost {
         let viewing = core.snapshot().revision > 0 && self.is_viewing(&core);
         let _ = client.registry_write(|doc| {
             if !preview.is_empty() {
-                doc.set_chat_last_message(chat_id, &preview, Utc::now())?;
+                doc.set_thread_last_message(thread_id, &preview, Utc::now())?;
             }
             if viewing {
-                doc.set_chat_seen(chat_id, Utc::now() + chrono::Duration::milliseconds(1))?;
+                doc.set_thread_seen(thread_id, Utc::now() + chrono::Duration::milliseconds(1))?;
             }
             Ok(())
         });
-        if !self.is_current_turn(chat_id, turn_id) {
+        if !self.is_current_turn(thread_id, turn_id) {
             return;
         }
         let status = if awaiting {
@@ -736,7 +759,7 @@ impl DemoHost {
         };
         self.set_status(
             &client,
-            chat_id,
+            thread_id,
             status,
             (!aborted && !awaiting).then_some(entry_id.as_str()),
         );
@@ -761,11 +784,11 @@ impl DemoHost {
         if let Some(reply) = self.companion_rpc(&client, method, &params)? {
             return Ok(reply);
         }
-        let chat_id = params["chatId"].as_str().unwrap_or_default().to_owned();
+        let thread_id = params["chatId"].as_str().unwrap_or_default().to_owned();
         let id = params["id"].as_str().unwrap_or_default().to_owned();
         let core = client
-            .session_core(&chat_id)
-            .ok_or_else(|| ClientError::NotFound(chat_id.clone()))?;
+            .session_core(&thread_id)
+            .ok_or_else(|| ClientError::NotFound(thread_id.clone()))?;
         let row = core
             .doc()
             .read_queue()
@@ -857,8 +880,8 @@ impl DemoHost {
                                 "released"
                             }
                         };
-                        if !lock(&self.turns).contains_key(&chat_id) {
-                            self.drain_queue(&chat_id);
+                        if !lock(&self.turns).contains_key(&thread_id) {
+                            self.drain_queue(&thread_id);
                         }
                         serde_json::json!({ "outcome": outcome })
                     }
@@ -868,7 +891,7 @@ impl DemoHost {
                 let taken = core.write(|doc| doc.take_queued(&id))?;
                 match taken {
                     Some(item) => {
-                        let host = self.host_of(&client, &chat_id);
+                        let host = self.host_of(&client, &thread_id);
                         let text = if item.attachments.is_empty() {
                             item.text.clone()
                         } else {
@@ -877,7 +900,7 @@ impl DemoHost {
                         let prompt = self.adopt_attachments(&client, &host, &text);
                         let steps = self.reply_for(&prompt);
                         self.spawn_turn(
-                            chat_id.clone(),
+                            thread_id.clone(),
                             Some((item.id, prompt, item.issued_by)),
                             steps,
                             None,
@@ -907,10 +930,10 @@ impl DemoHost {
         let ok = serde_json::json!({ "ok": true });
         Ok(Some(match method {
             m::OPEN_TERMINAL => {
-                let chat_id = params["chatId"].as_str().unwrap_or_default();
+                let thread_id = params["chatId"].as_str().unwrap_or_default();
                 let cwd = client
                     .workspace
-                    .chat(chat_id)
+                    .thread(thread_id)
                     .and_then(|c| c.cwd)
                     .unwrap_or_else(|| "/Users/dev".into());
                 self.terminals.open(&cwd)
@@ -930,43 +953,43 @@ impl DemoHost {
             m::FETCH_TOOL_BLOB => {
                 let blob = params["blobRef"].as_str().unwrap_or_default();
                 let doc_id = blob.split_once('/').map_or(blob, |(_, doc)| doc);
-                let host = self.host_of(client, "chat-veil");
+                let host = self.host_of(client, "thread-veil");
                 let entries = transcripts::subagent_transcript(doc_id, &host, now_ms(), None)
                     .ok_or_else(|| ClientError::HostError("FetchToolBlob: no such blob".into()))?;
                 serde_json::json!({ "text": serde_json::to_string(&entries).unwrap_or_default() })
             }
-            m::FORK_SIDE_CHAT => {
+            m::FORK_SIDE_THREAD => {
                 let source_id = params["sourceChatId"].as_str().unwrap_or_default();
-                let chat_id = params["chatId"].as_str().unwrap_or_default().to_owned();
+                let thread_id = params["chatId"].as_str().unwrap_or_default().to_owned();
                 let parent = params["parentChatId"]
                     .as_str()
                     .unwrap_or(source_id)
                     .to_owned();
-                let mut chat = client
+                let mut thread = client
                     .workspace
-                    .chat(source_id)
-                    .ok_or_else(|| ClientError::HostError("Source chat no longer exists".into()))?;
-                lock(&self.forks).insert(chat_id.clone(), source_id.to_owned());
-                chat.title = chat.title.map(|t| format!("Fork of {t}"));
-                chat.id = chat_id;
-                chat.parent_chat_id = Some(parent);
-                chat.created_at = Utc::now();
-                chat.last_message_at = Some(Utc::now());
-                chat.last_seen_at = Some(Utc::now());
+                    .thread(source_id)
+                    .ok_or_else(|| ClientError::HostError("Source thread no longer exists".into()))?;
+                lock(&self.forks).insert(thread_id.clone(), source_id.to_owned());
+                thread.title = thread.title.map(|t| format!("Fork of {t}"));
+                thread.id = thread_id;
+                thread.parent_thread_id = Some(parent);
+                thread.created_at = Utc::now();
+                thread.last_message_at = Some(Utc::now());
+                thread.last_seen_at = Some(Utc::now());
                 client
-                    .registry_write(|doc| doc.upsert_chat(&chat))
+                    .registry_write(|doc| doc.upsert_thread(&thread))
                     .map_err(|e| ClientError::Internal(e.to_string()))?;
-                serde_json::to_value(&chat).unwrap_or_default()
+                serde_json::to_value(&thread).unwrap_or_default()
             }
             m::STOP_WAITING => {
-                let chat_id = params["chatId"].as_str().unwrap_or_default();
+                let thread_id = params["chatId"].as_str().unwrap_or_default();
                 let session = client
                     .workspace
                     .state()
                     .0
                     .sessions
                     .iter()
-                    .find(|s| s.chat_id == chat_id && s.waiting.is_some())
+                    .find(|s| s.thread_id == thread_id && s.waiting.is_some())
                     .cloned();
                 let stopped = session.is_some();
                 if let Some(mut session) = session {
@@ -1004,7 +1027,7 @@ impl DemoHost {
             }
             m::WATCH_DOC_MESSAGES => {
                 let doc_id = params["chatId"].as_str().unwrap_or_default().to_owned();
-                let host = self.host_of(&client, "chat-veil");
+                let host = self.host_of(&client, "thread-veil");
                 let running = transcripts::VEIL_AGENTS
                     .iter()
                     .any(|(id, running)| *running && doc_id.ends_with(id));

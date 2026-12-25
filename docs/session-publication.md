@@ -12,7 +12,7 @@ republication when reopening. Snapshot replay proved the causal blockage;
 historical relay/drop records were insufficient to attribute the original loss
 to one specific lifecycle event.
 
-The SQLite `chat_outbox` now journals each local update before network admission.
+The SQLite `thread_outbox` now journals each local update before network admission.
 Stable batch IDs survive client recreation and make lost-ACK replay idempotent.
 Opening a document imports pending updates before attaching writers, including
 updates newer than its last debounced snapshot. The local subscription survives
@@ -52,7 +52,7 @@ failure followed by ordinary or cursor-bearing snapshot persistence.
 covers actual LRU eviction, disconnected cleanup before snapshot debounce,
 engine restart/resume, command queues, and profile lifecycle. The Codex adapter
 fixture reproduces a successful-but-invisible resumed turn, then validates full
-transcript equality through real ChatClients and EngineChatSinks over a loopback
+transcript equality through real ThreadClients and EngineThreadSinks over a loopback
 WebSocket relay. The relay withholds ACKs to test client recreation and rejects
 the first checkpoint POST to verify retry and retirement after success.
 

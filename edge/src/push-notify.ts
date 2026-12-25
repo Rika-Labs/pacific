@@ -39,13 +39,22 @@ export const notificationFor = (before: Row | undefined, after: Row, now: number
 export const bodyFor = (category: Category): string =>
   category === "done" ? "Run finished" : category === "input" ? "Waiting on your input" : "Run failed";
 
-export const chatForNotification = (chat: Row | undefined): { title: string } | null => {
-  if (chat?.deleted) return null;
-  if (str(chat?.fields.parentChatId) !== undefined) return null;
-  if (chat?.fields.archived === true) return null;
-  const title = str(chat?.fields.title)?.trim();
+export const threadForNotification = (thread: Row | undefined): { title: string } | null => {
+  if (thread?.deleted) return null;
+  if (str(thread?.fields.parentChatId) !== undefined) return null;
+  if (thread?.fields.archived === true) return null;
+  const title = str(thread?.fields.title)?.trim();
   return { title: title ? title : "New session" };
 };
+
+/** A space tells the person how its threads did, so a thread pings only when it needs an answer. */
+export const heardBySpace = (thread: Row | undefined, space: Row | undefined, category: Category): boolean =>
+  category !== "input" &&
+  str(thread?.fields.coordinatorId) !== undefined &&
+  space !== undefined &&
+  !space.deleted &&
+  space.fields.role === "coordinator" &&
+  space.fields.archived !== true;
 
 export interface PushPrefs {
   done: boolean;
@@ -64,12 +73,12 @@ export const parsePrefs = (raw: unknown): PushPrefs => {
   };
 };
 
-export const apnsPayload = (chatId: string, title: string, category: Category) => ({
+export const apnsPayload = (threadId: string, title: string, category: Category) => ({
   aps: {
     alert: { title, body: bodyFor(category) },
     sound: "default",
-    "thread-id": chatId
+    "thread-id": threadId
   },
-  chatId,
+  chatId: threadId,
   category
 });

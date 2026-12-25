@@ -4,7 +4,7 @@ use zgx_script::{ScriptHost, Shared, Value};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
-    Chat(String),
+    Thread(String),
     Settings(&'static str),
 }
 
@@ -13,11 +13,11 @@ pub fn parse(url: &str) -> Option<(Target, Option<String>)> {
         return Some(if target == pacific_notify::AGENT_UPDATES_TARGET {
             (Target::Settings("providers"), None)
         } else {
-            (Target::Chat(target.to_owned()), None)
+            (Target::Thread(target.to_owned()), None)
         });
     }
     let link = pacific_notify::links::parse_conversation_link(url).ok()?;
-    Some((Target::Chat(link.chat_id), Some(link.workspace)))
+    Some((Target::Thread(link.thread_id), Some(link.workspace)))
 }
 
 thread_local! {
@@ -81,7 +81,7 @@ fn tell(target: Target) {
     });
     let mut fields = vec![("seq", Value::from(seq as f64))];
     match target {
-        Target::Chat(id) => fields.push(("chat", Value::from(id.as_str()))),
+        Target::Thread(id) => fields.push(("thread", Value::from(id.as_str()))),
         Target::Settings(page) => fields.push(("settings", Value::from(page))),
     }
     let value = Value::record(fields);
@@ -105,27 +105,27 @@ mod tests {
                 Some(Value::Text(s)) => Some(s.to_string()),
                 _ => None,
             };
-            (text("chat"), text("settings"))
+            (text("thread"), text("settings"))
         })
     }
 
     #[test]
-    fn a_clicked_banner_opens_its_chat() {
-        clicked("chat-42");
-        assert_eq!(last(), (Some("chat-42".into()), None));
+    fn a_clicked_banner_opens_its_thread() {
+        clicked("thread-42");
+        assert_eq!(last(), (Some("thread-42".into()), None));
         clicked(pacific_notify::AGENT_UPDATES_TARGET);
         assert_eq!(last(), (None, Some("providers".into())));
     }
 
     #[test]
-    fn banners_and_chat_links_open_where_pacific_s_do() {
-        assert_eq!(parse(&pacific_notify::link("chat-1")), Some((Target::Chat("chat-1".into()), None)));
+    fn banners_and_thread_links_open_where_pacific_s_do() {
+        assert_eq!(parse(&pacific_notify::link("thread-1")), Some((Target::Thread("thread-1".into()), None)));
         assert_eq!(
             parse(&pacific_notify::link(pacific_notify::AGENT_UPDATES_TARGET)),
             Some((Target::Settings("providers"), None))
         );
         let link = pacific_notify::links::conversation_link("c 1", "abc");
-        assert_eq!(parse(&link), Some((Target::Chat("c 1".into()), Some("abc".into()))));
+        assert_eq!(parse(&link), Some((Target::Thread("c 1".into()), Some("abc".into()))));
         assert_eq!(parse("https://example.com"), None);
         assert_eq!(parse("pacific://open/chat/id"), None);
     }

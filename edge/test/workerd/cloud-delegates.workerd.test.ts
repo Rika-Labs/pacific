@@ -16,9 +16,9 @@ import {
 } from "./cloud-helpers";
 
 const readyChild = async (u: TestUser, runner: string, parent: string) => {
-  const chatId = `child-${crypto.randomUUID().slice(0, 8)}`;
+  const threadId = `child-${crypto.randomUUID().slice(0, 8)}`;
   const started = await call("POST", `/cloud/${u.orgId}/sessions`, runner, {
-    chatId,
+    chatId: threadId,
     parentChatId: parent,
     config: { harness: "codex" }
   });
@@ -27,8 +27,8 @@ const readyChild = async (u: TestUser, runner: string, parent: string) => {
   const key = await runnerKey();
   expect((await enroll(u, deviceId, await enrollCodeFor(deviceId), key.publicKey)).status).toBe(200);
   const bearer = `Bearer ${await runnerToken(u, deviceId, key)}`;
-  await waitForSession(u, chatId, "ready");
-  return { chatId, deviceId, bearer };
+  await waitForSession(u, threadId, "ready");
+  return { chatId: threadId, deviceId, bearer };
 };
 
 const rand = () => crypto.randomUUID().slice(0, 8);
@@ -78,18 +78,18 @@ const world = async () => {
   return { u, user, main, other, runner };
 };
 
-const startChild = (u: TestUser, runner: string, chatId: string, parentChatId: string, body: Record<string, unknown> = {}) =>
-  call("POST", `/cloud/${u.orgId}/sessions`, runner, { chatId, parentChatId, config: { harness: "codex" }, ...body });
+const startChild = (u: TestUser, runner: string, threadId: string, parentThreadId: string, body: Record<string, unknown> = {}) =>
+  call("POST", `/cloud/${u.orgId}/sessions`, runner, { chatId: threadId, parentChatId: parentThreadId, config: { harness: "codex" }, ...body });
 
 describe("Cloud delegates", () => {
-  it("a delegate never takes an existing or deleted chat's id", async () => {
+  it("a delegate never takes an existing or deleted thread's id", async () => {
     const { u, user, main, other, runner } = await world();
-    const laptopChat = `laptop-${rand()}`;
+    const laptopThread = `laptop-${rand()}`;
     const gone = `gone-${rand()}`;
     const push = await call("POST", "/registry/org1/push?device=laptop", user, {
       batch: `b-${rand()}`,
       ops: [
-        upsert("chats", laptopChat, { deviceId: "laptop", spaceId: main.spaceId, title: "on the laptop" }, "laptop"),
+        upsert("chats", laptopThread, { deviceId: "laptop", spaceId: main.spaceId, title: "on the laptop" }, "laptop"),
         upsert("chats", gone, { deviceId: "laptop", spaceId: main.spaceId, title: "deleted" }, "laptop")
       ]
     });
@@ -99,15 +99,15 @@ describe("Cloud delegates", () => {
       ops: [{ kind: "chats", id: gone, op: "delete", hlc: encodeHlc(Date.now(), clock++, "laptop") }]
     });
     expect(del.status, await del.clone().text()).toBe(200);
-    for (const taken of [laptopChat, gone, other.chatId]) {
+    for (const taken of [laptopThread, gone, other.chatId]) {
       expect((await startChild(u, runner, taken, main.chatId)).status, taken).toBe(409);
     }
     const after = await rows(user);
-    expect(find(after, "chats", laptopChat)?.fields.deviceId).toBe("laptop");
+    expect(find(after, "chats", laptopThread)?.fields.deviceId).toBe("laptop");
     expect(find(after, "chats", gone)).toBeUndefined();
   });
 
-  it("a main chat's machine starts a child on a machine of its own, with its chat row", async () => {
+  it("a main thread's machine starts a child on a machine of its own, with its thread row", async () => {
     const { u, user, main, runner } = await world();
     const child = `child-${rand()}`;
     const started = await startChild(u, runner, child, main.chatId);
@@ -136,7 +136,7 @@ describe("Cloud delegates", () => {
     expect(find(await rows(user), "chats", side)?.fields.childKind).toBe("side");
   });
 
-  it("sees and reaches its children and every other chat, but hosts only its own room", async () => {
+  it("sees and reaches its children and every other thread, but hosts only its own room", async () => {
     const { u, main, other, runner } = await world();
     const child = `child-${rand()}`;
     const { deviceId } = (await (await startChild(u, runner, child, main.chatId)).json()) as { deviceId: string };
@@ -171,7 +171,7 @@ describe("Cloud delegates", () => {
     expect((await call("DELETE", `/cloud/${u.orgId}`, runner)).status).toBe(403);
   });
 
-  it("starts children only for the chat it hosts, and children start none", async () => {
+  it("starts children only for the thread it hosts, and children start none", async () => {
     const { u, main, other, runner } = await world();
     expect((await startChild(u, runner, `x-${rand()}`, other.chatId)).status).toBe(403);
     const asUser = await call("POST", `/cloud/${u.orgId}/sessions`, runner, {
@@ -192,7 +192,7 @@ describe("Cloud delegates", () => {
     expect(await grandchild.json()).toMatchObject({ error: "too_deep" });
   });
 
-  it("wakes a sleeping Cloud chat when it sends to it, as a person's send would", async () => {
+  it("wakes a sleeping Cloud thread when it sends to it, as a person's send would", async () => {
     const { u, main, runner } = await world();
     const child = await readyChild(u, runner, main.chatId);
     expect((await call("POST", `/cloud/${u.orgId}/sessions/${child.chatId}/sleep`, runner, {})).status).toBe(200);
@@ -201,7 +201,7 @@ describe("Cloud delegates", () => {
     await waitForSession(u, child.chatId, "starting");
   });
 
-  it("wakes another of the person's sleeping Cloud chats it sends to, not only its children", async () => {
+  it("wakes another of the person's sleeping Cloud threads it sends to, not only its children", async () => {
     const { u, other, runner } = await world();
     expect((await session(u, other.chatId))?.state).toBe("sleeping");
     expect((await call("POST", `/device/${other.deviceId}/nudge`, runner, { chatId: other.chatId })).status).toBe(200);
@@ -224,7 +224,7 @@ describe("Cloud delegates", () => {
     await waitForSession(u, main.chatId, "starting");
   });
 
-  it("a delegate's GitHub grant names its parent's machine; a main chat's names none, and no body can", async () => {
+  it("a delegate's GitHub grant names its parent's machine; a main thread's names none, and no body can", async () => {
     const { u, main, runner } = await world();
     const github = { provider: "github", ts: Date.now(), sig: "c2ln", repo: "acme/app" };
     const lastGrant = async () => (await env.VAULT.calls()).filter((c) => c.method === "grant").at(-1)!.args[1];

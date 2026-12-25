@@ -7,23 +7,24 @@ enum Palette {
         }
     }
 
-    static let background = dynamic(0xF3F3F5, 0x060606)
-    static let rowActive = dual(UIColor(white: 1, alpha: 0.9), UIColor(white: 1, alpha: 0.06))
-    static let elevated = dynamic(0xFFFFFF, 0x111113)
-    static let text = dynamic(0x27272C, 0xE8E8EA)
-    static let secondary = dynamic(0x62626A, 0xA9A9AE)
-    static let tertiary = dynamic(0x97979F, 0x6B6B72)
-    static let hairline = dynamic(0xE2E2E6, 0x1E1E22)
+    static let background = dynamic(0xF5F5F7, 0x0E0F12)
+    static let drawer = dynamic(0xF8F8FA, 0x111216)
+    static let rowActive = dual(UIColor(white: 0, alpha: 0.055), UIColor(white: 1, alpha: 0.065))
+    static let elevated = dynamic(0xFFFFFF, 0x16171C)
+    static let text = dynamic(0x1F2026, 0xE6E7EC)
+    static let secondary = dynamic(0x63646E, 0x9B9DA8)
+    static let tertiary = dynamic(0x9899A3, 0x676975)
+    static let hairline = dynamic(0xE4E5EA, 0x22242B)
     static let accent = dynamic(0x5B43E8, 0x8B7CF6)
-    static let controlFill = dynamic(0x27272C, 0xE8E8EA, alpha: 0.075)
+    static let controlFill = dynamic(0x27272C, 0xE6E7EC, alpha: 0.07)
     static let accentSoft = dynamic(0x5B43E8, 0x8B7CF6, alpha: 0.12)
     static let danger = dynamic(0xDC2626, 0xF87171)
     static let success = dynamic(0x15803D, 0x34D399)
     static let warning = dynamic(0xA16207, 0xFACC15)
-    static let userBubble = dynamic(0xFFFFFF, 0x19191C)
-    static let codeBackground = dynamic(0xFAFAFB, 0x0B0B0D)
-    static let codeBorder = dynamic(0xE4E4E8, 0x1F1F23)
-    static let chip = dynamic(0xE7E7EB, 0x1C1C20)
+    static let userBubble = dynamic(0xFFFFFF, 0x1B1D23)
+    static let codeBackground = dynamic(0xFAFAFB, 0x121318)
+    static let codeBorder = dynamic(0xE4E5EA, 0x23252C)
+    static let chip = dynamic(0xE8E9EE, 0x1C1E24)
 
     static let projectDots: [UIColor] = [
         dynamic(0x475569, 0x94A3B8), dynamic(0x2563EB, 0x93C5FD), dynamic(0x7C3AED, 0xC4B5FD),

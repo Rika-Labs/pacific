@@ -14,8 +14,8 @@ local function focused(app: any): (string?, number, number)
 	return nil, 0, 0
 end
 
-local function long_chat(): any
-	local app = mount("chat_fixture.luau")
+local function long_thread(): any
+	local app = mount("thread_fixture.luau")
 	app:resize(960, 700)
 	app:frames(40)
 	return app
@@ -49,12 +49,12 @@ local function walk(app: any)
 	expect(seen).to_be(27)
 end
 
-test("Tab and ⇧Tab through a long chat bring each focused row clear of the title fade and the composer", function()
-	walk(long_chat())
+test("Tab and ⇧Tab through a long thread bring each focused row clear of the title fade and the composer", function()
+	walk(long_thread())
 end)
 
-test("after a chat switched away and back, ⇧Tab goes on up through every row", function()
-	local app = long_chat()
+test("after a thread switched away and back, ⇧Tab goes on up through every row", function()
+	local app = long_thread()
 	app:command("go_s2")
 	app:frames(20)
 	app:command("go_s1")

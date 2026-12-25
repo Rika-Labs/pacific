@@ -40,49 +40,52 @@ impl TitleGenerator {
         }
     }
 
-    pub fn maybe_generate(&self, chat_id: &str, harness: HarnessId, prompt: &str, cwd: &str) {
+    pub fn maybe_generate(&self, thread_id: &str, harness: HarnessId, prompt: &str, cwd: &str) {
+        if pacific_proto::delegation::is_opening(prompt) {
+            return;
+        }
         if !self
             .inner
             .in_flight
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(chat_id.to_string())
+            .insert(thread_id.to_string())
         {
             return;
         }
         let this = self.clone();
-        let chat_id = chat_id.to_string();
+        let thread_id = thread_id.to_string();
         let prompt = prompt.to_string();
         let cwd = cwd.to_string();
         tokio::spawn(async move {
-            if let Err(err) = this.generate(&chat_id, harness, &prompt, &cwd).await {
-                tracing::debug!(chat = %chat_id, error = %err, "chat auto-titling skipped");
+            if let Err(err) = this.generate(&thread_id, harness, &prompt, &cwd).await {
+                tracing::debug!(thread = %thread_id, error = %err, "thread auto-titling skipped");
             }
             this.inner
                 .in_flight
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .remove(&chat_id);
+                .remove(&thread_id);
         });
     }
 
     async fn generate(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         harness_id: HarnessId,
         prompt: &str,
         cwd: &str,
     ) -> Result<(), EngineError> {
-        let chat = self
+        let thread = self
             .inner
             .workspace
-            .chat(chat_id)?
-            .ok_or_else(|| EngineError::Other("chat has no workspace row".into()))?;
-        if chat.title.as_deref().is_some_and(|t| !t.trim().is_empty()) {
+            .thread(thread_id)?
+            .ok_or_else(|| EngineError::Other("thread has no workspace row".into()))?;
+        if thread.title.as_deref().is_some_and(|t| !t.trim().is_empty()) {
             return Ok(());
         }
 
-        tracing::debug!(target: "first_word", chat = %chat_id, "title: start");
+        tracing::debug!(target: "first_word", thread = %thread_id, "title: start");
         let generated = self.run_title_model(harness_id, prompt, cwd).await;
         let fallback: String = prompt
             .split_whitespace()
@@ -97,7 +100,7 @@ impl TitleGenerator {
             return Ok(());
         }
 
-        let latest = self.inner.workspace.chat(chat_id)?.unwrap_or(chat);
+        let latest = self.inner.workspace.thread(thread_id)?.unwrap_or(thread);
         if latest
             .title
             .as_deref()
@@ -106,29 +109,29 @@ impl TitleGenerator {
             return Ok(());
         }
 
-        if let (Some(chat_cwd), Some(branch)) = (&latest.cwd, &latest.branch)
+        if let (Some(thread_cwd), Some(branch)) = (&latest.cwd, &latest.branch)
             && branch.starts_with("pacific/")
         {
             match self
                 .inner
                 .repos
-                .rename_worktree_branch(std::path::Path::new(chat_cwd), branch, &title)
+                .rename_worktree_branch(std::path::Path::new(thread_cwd), branch, &title)
                 .await
             {
                 Ok(renamed) if &renamed != branch => {
-                    if let Err(err) = self.inner.workspace.set_chat_branch(chat_id, &renamed) {
-                        tracing::warn!(chat = %chat_id, error = %err, "chat branch update failed");
+                    if let Err(err) = self.inner.workspace.set_thread_branch(thread_id, &renamed) {
+                        tracing::warn!(thread = %thread_id, error = %err, "thread branch update failed");
                     }
                 }
                 Ok(_) => {}
                 Err(err) => {
-                    tracing::warn!(chat = %chat_id, error = %err, "automatic worktree branch rename failed");
+                    tracing::warn!(thread = %thread_id, error = %err, "automatic worktree branch rename failed");
                 }
             }
         }
 
-        self.inner.workspace.rename_chat(chat_id, &title)?;
-        tracing::info!(chat = %chat_id, title = %title, "chat auto-titled");
+        self.inner.workspace.rename_thread(thread_id, &title)?;
+        tracing::info!(thread = %thread_id, title = %title, "thread auto-titled");
         Ok(())
     }
 
@@ -224,7 +227,7 @@ impl TitleGenerator {
                 }
                 Err(err) => {
                     tracing::warn!(attempt = attempt + 1, error = %err,
-                        "automatic chat title generation attempt failed");
+                        "automatic thread title generation attempt failed");
                 }
             }
             if let Some(delay) = RETRY_DELAYS_MS.get(attempt) {
@@ -237,7 +240,7 @@ impl TitleGenerator {
 
 pub(crate) struct TitleAfterFirstOutput {
     titles: TitleGenerator,
-    chat_id: String,
+    thread_id: String,
     harness: HarnessId,
     prompt: String,
     cwd: String,
@@ -245,10 +248,10 @@ pub(crate) struct TitleAfterFirstOutput {
 }
 
 impl TitleAfterFirstOutput {
-    pub(crate) fn new(titles: TitleGenerator, chat_id: &str, harness: HarnessId, prompt: &str, cwd: &str) -> Self {
+    pub(crate) fn new(titles: TitleGenerator, thread_id: &str, harness: HarnessId, prompt: &str, cwd: &str) -> Self {
         Self {
             titles,
-            chat_id: chat_id.to_owned(),
+            thread_id: thread_id.to_owned(),
             harness,
             prompt: prompt.to_owned(),
             cwd: cwd.to_owned(),
@@ -263,9 +266,9 @@ impl TitleAfterFirstOutput {
         if tokio::runtime::Handle::try_current().is_err() {
             return;
         }
-        tracing::debug!(target: "first_word", chat = %self.chat_id, "title: released");
+        tracing::debug!(target: "first_word", thread = %self.thread_id, "title: released");
         self.titles
-            .maybe_generate(&self.chat_id, self.harness, &self.prompt, &self.cwd);
+            .maybe_generate(&self.thread_id, self.harness, &self.prompt, &self.cwd);
     }
 }
 

@@ -1,6 +1,6 @@
 local function width(app: any, id: string): number
 	for line in app:tree("#shell"):gmatch("[^\n]+") do
-		if line:find(" " .. id, 1, true) then
+		if line:find(" " .. id, 1, true) and not line:find(" hidden", 1, true) then
 			return tonumber(line:match(" %-?%d+,%-?%d+ (%d+)x%d+")) or 0
 		end
 	end
@@ -52,12 +52,12 @@ test("with motion reduced, the panel opens and closes at once", function()
 	local app = reduced_shell()
 	app:click('#shell-sidebar >> role:button "Write the docs"')
 	app:frames(20)
-	local shut, opened = lands_at_once(app, "#shell-files", function()
-		app:click('#titlebar >> role:button "Panel"')
+	local shut, opened = lands_at_once(app, "#panel-pane-", function()
+		app:click("#titlebar-split")
 	end)
 	expect(opened > 300).to_be(true)
-	local _, closed = lands_at_once(app, "#shell-files", function()
-		app:click('#titlebar >> role:button "Panel"')
+	local _, closed = lands_at_once(app, "#panel-pane-", function()
+		app:click("#titlebar-split")
 	end)
 	expect(closed).to_be(shut)
 end)
@@ -83,7 +83,7 @@ local function prompt_ys(app: any, words: string): { number }
 	for _ = 1, 40 do
 		app:wait("#never-shown", { timeout_ms = 4 })
 		if not id then
-			local ms = app:state("chat.messages")
+			local ms = app:state("thread.messages")
 			local last = ms and ms[#ms]
 			if last and last.text == words then
 				id = last.id
@@ -101,7 +101,7 @@ local function prompt_ys(app: any, words: string): { number }
 end
 
 test("with motion reduced, a send's prompt lands at the top without gliding", function()
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	app:command("go_s1")
 	app:frames(30)

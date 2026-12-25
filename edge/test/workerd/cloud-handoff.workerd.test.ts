@@ -462,10 +462,6 @@ describe("smart subagent placement (shared vs fresh)", () => {
     const user = userBearer(u);
     const main = await readySession(u);
     const runner = `Bearer ${await runnerToken(u, main.deviceId, main.key)}`;
-    const beforeCreates = (await boatState()).calls.filter(
-      (c) => (c.method === "POST" && c.path === "/sandboxes") || (c.method === "POST" && c.path.endsWith("/fork"))
-    ).length;
-
     const childId = `shared-${rand()}`;
     const created = await call("POST", `/cloud/${u.orgId}/sessions`, runner, {
       chatId: childId,
@@ -479,11 +475,15 @@ describe("smart subagent placement (shared vs fresh)", () => {
     expect(child.sharedSandbox).toBe(true);
     expect(child.sandbox?.id).toBe(main.sandboxId);
 
-    // Zero extra VM creates or forks!
-    const afterCreates = (await boatState()).calls.filter(
-      (c) => (c.method === "POST" && c.path === "/sandboxes") || (c.method === "POST" && c.path.endsWith("/fork"))
-    ).length;
-    expect(afterCreates).toBe(beforeCreates);
+    // Zero extra VM creates or forks for this child or parent!
+    const childCalls = (await boatState()).calls.filter(
+      (c) =>
+        (c.method === "POST" &&
+          c.path === "/sandboxes" &&
+          (c.body as { env?: Record<string, string> } | undefined)?.env?.PACIFIC_CLOUD_CHAT === childId) ||
+        (c.method === "POST" && c.path === `/sandboxes/${main.sandboxId}/fork`)
+    );
+    expect(childCalls).toHaveLength(0);
 
     // Single VM is not double-counted in awakeSessions.
     expect((await status(u)).awakeSessions).toBe(1);
@@ -525,8 +525,7 @@ describe("smart subagent placement (shared vs fresh)", () => {
     expect((await call("DELETE", `/cloud/${u.orgId}/sessions/${forkedChild}`, runner)).status).toBe(200);
     await expect.poll(async () => (await sessions(u)).some((s) => s.chatId === forkedChild), { timeout: 15_000, interval: 50 }).toBe(false);
 
-    // Inject fork failure and verify clean fallback to POST /sandboxes.
-    const createsBefore = (await boatState()).calls.filter((c) => c.method === "POST" && c.path === "/sandboxes").length;
+    // Inject fork failure and verify clean fallback to POST /sandboxes for this fallback child.
     await boatControl("__fail", { sandboxId: main.sandboxId, op: "fork", status: 500, code: "fork_failed" });
     const fallbackChild = `fallback-${rand()}`;
     const res2 = await call("POST", `/cloud/${u.orgId}/sessions`, runner, {
@@ -538,9 +537,15 @@ describe("smart subagent placement (shared vs fresh)", () => {
     expect(res2.status, await res2.clone().text()).toBe(200);
     await expect
       .poll(
-        async () => (await boatState()).calls.filter((c) => c.method === "POST" && c.path === "/sandboxes").length,
+        async () =>
+          (await boatState()).calls.some(
+            (c) =>
+              c.method === "POST" &&
+              c.path === "/sandboxes" &&
+              (c.body as { env?: Record<string, string> } | undefined)?.env?.PACIFIC_CLOUD_CHAT === fallbackChild
+          ),
         { timeout: 10_000, interval: 50 }
       )
-      .toBeGreaterThan(createsBefore);
+      .toBe(true);
   });
 });

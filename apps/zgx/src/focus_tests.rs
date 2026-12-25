@@ -53,7 +53,7 @@ fn escape(
     app.frames(30);
     if app.find(shows).is_none() {
         let tree = app.tree();
-        let near: Vec<&str> = tree.lines().filter(|l| l.contains("Access") || l.contains(" tab ") || l.contains("#chat-") || l.contains("dialog")).collect();
+        let near: Vec<&str> = tree.lines().filter(|l| l.contains("Access") || l.contains(" tab ") || l.contains("#thread-") || l.contains("dialog")).collect();
         faults.push(format!("{what}: never opened ({shows})\n{}", near.join("\n")));
         return;
     }

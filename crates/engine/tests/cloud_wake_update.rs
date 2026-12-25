@@ -19,7 +19,7 @@ use pacific_proto::{
 };
 use pacific_sync::DocsStore;
 
-const CHAT: &str = "chat-wake-update";
+const THREAD: &str = "thread-wake-update";
 const DEVICE: &str = "dev-cloud";
 
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -125,7 +125,7 @@ impl Rig {
         wake_update::force_armed(true);
         let core = self.boot();
         wake_update::force_armed(false);
-        create_chat(&core).await;
+        create_thread(&core).await;
         core
     }
 
@@ -147,7 +147,7 @@ async fn a_message_waiting_at_a_start_is_answered_with_pacifics_tools() {
     let core = EngineCore::assemble(&rig.dir, Arc::new(registry), HarnessId::Mock, None)
         .expect("engine core assembles");
     pacific_engine::sessions::expect_ipc_port(false);
-    create_chat(&core).await;
+    create_thread(&core).await;
     send(&core, "waited", "waited");
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(rig.answers(), 0, "not before its tools are served");
@@ -159,21 +159,21 @@ async fn a_message_waiting_at_a_start_is_answered_with_pacifics_tools() {
     core.shutdown().await;
 }
 
-async fn create_chat(core: &EngineCore) {
+async fn create_thread(core: &EngineCore) {
     let client = pacific_rpc::memory_client(core.rpc_service());
     let _ = client
         .call(
             pacific_rpc::methods::MUTATE,
-            serde_json::json!({ "op": "createChat", "chatId": CHAT, "deviceId": core.device_id }),
+            serde_json::json!({ "op": "createChat", "chatId": THREAD, "deviceId": core.device_id }),
         )
         .await;
-    let _ = core.workspace.rename_chat(CHAT, "Pre-titled");
+    let _ = core.workspace.rename_thread(THREAD, "Pre-titled");
 }
 
 fn send(core: &EngineCore, id: &str, prompt: &str) {
     core.doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Run {
                 request: RunRequest {
                     mcp: None,
@@ -206,7 +206,7 @@ fn send(core: &EngineCore, id: &str, prompt: &str) {
 fn answered(core: &EngineCore, prompt: &str) -> bool {
     let text = format!("answered: {prompt}");
     core.doc_host
-        .open(CHAT)
+        .open(THREAD)
         .ok()
         .and_then(|h| h.doc().read_entries().ok())
         .unwrap_or_default()
@@ -350,7 +350,7 @@ async fn an_update_answers_from_the_new_start_and_only_once() {
     drop(old);
 
     let new = rig.boot_held().await;
-    let _ = new.doc_host.open(CHAT);
+    let _ = new.doc_host.open(THREAD);
     settle().await;
     assert_eq!(rig.answers(), 0, "held again, as a trial holds it");
     let after = Script::finding(Found::Current);
@@ -435,7 +435,7 @@ async fn an_update_arriving_mid_turn_waits_for_it() {
     let _serial = SERIAL.lock().await;
     let rig = Rig::new();
     let core = rig.boot();
-    create_chat(&core).await;
+    create_thread(&core).await;
     let quiet_on_cloud = core.update_quiescence(true);
     let quiet_elsewhere = core.update_quiescence(false);
     assert!(quiet_on_cloud(), "nothing going on");
@@ -486,7 +486,7 @@ async fn a_killed_turn_waits_for_the_check_too() {
     let _serial = SERIAL.lock().await;
     let rig = Rig::new();
     let now = chrono::Utc::now().timestamp_millis();
-    let doc = SessionDoc::init(CHAT).unwrap();
+    let doc = SessionDoc::init(THREAD).unwrap();
     for (id, role, status, created_at) in [
         (
             "m1",
@@ -513,18 +513,19 @@ async fn a_killed_turn_waits_for_the_check_too() {
             status: Some(status),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         })
         .unwrap();
     }
     let store = DocsStore::open(rig.store_dir()).unwrap();
     store
-        .save_snapshot(CHAT, &doc.export_snapshot().unwrap())
+        .save_snapshot(THREAD, &doc.export_snapshot().unwrap())
         .unwrap();
     drop(store);
     RunJournal::open(rig.store_dir().join("journals"))
         .unwrap()
         .append(
-            CHAT,
+            THREAD,
             &AgentEvent::SessionStarted {
                 harness: HarnessId::Mock,
                 model: "mock-1".into(),

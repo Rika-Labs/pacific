@@ -79,7 +79,7 @@ struct Proof {
 impl Proof {
     async fn run(&self) -> Result<(), String> {
         self.workspace
-            .read_chats()
+            .read_threads()
             .map_err(|err| format!("it couldn't read its data ({err})"))?;
         answers_on_its_port(self.port, &self.data_dir).await?;
         if self.scope != WorkspaceScope::Synced {

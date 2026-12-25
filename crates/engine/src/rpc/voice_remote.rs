@@ -48,25 +48,25 @@ impl EngineRpc {
                     let engine = self.clone();
                     tokio::spawn(async move {
                         let key = request.attempt_key.clone();
-                        let mut chat = None;
+                        let mut thread = None;
                         let result = tokio::select! {biased;
                             _=cancel.cancelled()=>Err(VoiceRejection::InvalidLease),
-                            r=tokio::time::timeout(Duration::from_secs(60),engine.prepare_remote_voice(request,&mut chat,cancel.clone()))=>r.unwrap_or(Err(VoiceRejection::Protocol)),
+                            r=tokio::time::timeout(Duration::from_secs(60),engine.prepare_remote_voice(request,&mut thread,cancel.clone()))=>r.unwrap_or(Err(VoiceRejection::Protocol)),
                         };
-                        if let Some(chat) = chat.filter(|chat| {
-                            result.is_err() && engine.workspace.chat(chat).ok().flatten().is_some()
+                        if let Some(thread) = thread.filter(|thread| {
+                            result.is_err() && engine.workspace.thread(thread).ok().flatten().is_some()
                         }) {
-                            engine.voice.retire_chat(&chat);
-                            if !engine.sessions.turn_in_flight(&chat) {
-                                let _ = engine.sessions.interrupt(&chat).await;
+                            engine.voice.retire_thread(&thread);
+                            if !engine.sessions.turn_in_flight(&thread) {
+                                let _ = engine.sessions.interrupt(&thread).await;
                             }
                             if engine
                                 .doc_host
-                                .open(&chat)
+                                .open(&thread)
                                 .ok()
                                 .is_some_and(|d| d.watch_messages().borrow().entries.is_empty())
                             {
-                                let _ = engine.workspace.delete_chat(&chat);
+                                let _ = engine.workspace.delete_thread(&thread);
                             }
                         }
                         engine.voice.complete_attempt(&key, result);
@@ -143,9 +143,9 @@ impl EngineRpc {
         if cancel.is_cancelled() {
             return Err(VoiceRejection::InvalidLease);
         }
-        let chat = self.voice_chat(p.config).await?;
-        *resolved = Some(chat.clone());
-        let (bridge, events, active) = self.prepare_voice_bridge(&chat).await?;
+        let thread = self.voice_thread(p.config).await?;
+        *resolved = Some(thread.clone());
+        let (bridge, events, active) = self.prepare_voice_bridge(&thread).await?;
         let eligibility = bridge.probe_external().await?;
         if p.voice
             .as_ref()
@@ -158,17 +158,17 @@ impl EngineRpc {
         }
         let expected = self
             .workspace
-            .chat(&chat)
+            .thread(&thread)
             .map_err(|_| VoiceRejection::Protocol)?
             .ok_or(VoiceRejection::InvalidLease)?;
         let doc = self
             .doc_host
-            .open(&chat)
+            .open(&thread)
             .map_err(|_| VoiceRejection::Protocol)?;
         self.voice
             .connect_remote(
                 self.engine_info.device_id.clone(),
-                chat,
+                thread,
                 p.voice,
                 eligibility.voices,
                 bridge,

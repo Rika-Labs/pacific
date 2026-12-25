@@ -78,6 +78,7 @@ class FadingScrollView: UIScrollView {
 final class EdgeFadeOverlay: UIView {
     override class var layerClass: AnyClass { CAGradientLayer.self }
     private var gradient: CAGradientLayer { layer as! CAGradientLayer }
+    var fadeColor: UIColor = Palette.background { didSet { restyle() } }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -96,7 +97,7 @@ final class EdgeFadeOverlay: UIView {
     }
 
     private func restyle() {
-        let bg = Palette.background.resolvedColor(with: traitCollection)
+        let bg = fadeColor.resolvedColor(with: traitCollection)
         let stops: [(CGFloat, CGFloat)] = [(0, 0), (0.12, 0.18), (0.24, 0.5), (0.36, 0.82), (0.46, 0.96), (0.55, 1), (1, 1)]
         gradient.colors = stops.map { bg.withAlphaComponent($0.1).cgColor }
         gradient.locations = stops.map { NSNumber(value: Double($0.0)) }

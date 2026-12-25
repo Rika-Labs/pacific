@@ -4,7 +4,7 @@ use std::{
     time::Duration,
 };
 use pacific_preview::{PreviewService, Scope};
-use pacific_proto::{ORIGIN_ENV, chat_origin, terminal_origin};
+use pacific_proto::{ORIGIN_ENV, thread_origin, terminal_origin};
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 struct Child(std::process::Child);
 impl Drop for Child {
@@ -14,11 +14,11 @@ impl Drop for Child {
     }
 }
 const HTTP_SERVER: &str = "import http.server,socketserver; socketserver.TCPServer(('127.0.0.1',0),http.server.SimpleHTTPRequestHandler).serve_forever()";
-fn scope(chats: &[(&str, &Path)]) -> Scope {
+fn scope(threads: &[(&str, &Path)]) -> Scope {
     Scope {
-        chats: chats
+        threads: threads
             .iter()
-            .map(|(chat, cwd)| ((*chat).to_owned(), cwd.to_path_buf()))
+            .map(|(thread, cwd)| ((*thread).to_owned(), cwd.to_path_buf()))
             .collect(),
         ..Default::default()
     }
@@ -26,8 +26,8 @@ fn scope(chats: &[(&str, &Path)]) -> Scope {
 fn unique(name: &str) -> String {
     format!("{name}-{}", uuid::Uuid::new_v4())
 }
-fn launch(cwd: &Path, http: bool, chat: Option<&str>) -> Child {
-    launch_from(cwd, http, chat.map(chat_origin))
+fn launch(cwd: &Path, http: bool, thread: Option<&str>) -> Child {
+    launch_from(cwd, http, thread.map(thread_origin))
 }
 fn launch_from(cwd: &Path, http: bool, origin: Option<String>) -> Child {
     let mut command = std::process::Command::new("python3");
@@ -69,20 +69,20 @@ async fn wait(service: &PreviewService, expected_pid: Option<u32>) {
 #[tokio::test]
 async fn only_agent_started_http_processes_are_exposed_and_removals_are_live() {
     let _serial = SERIAL.lock().await;
-    let (chat_a, chat_b) = (unique("chat-a"), unique("chat-b"));
-    let (foreign, stray) = (unique("another-engines-chat"), unique("terminal"));
+    let (thread_a, thread_b) = (unique("thread-a"), unique("thread-b"));
+    let (foreign, stray) = (unique("another-engines-thread"), unique("terminal"));
     let temp = tempfile::tempdir().unwrap();
     let a = temp.path().join("app");
     let b = temp.path().join("unrelated");
     std::fs::create_dir(&a).unwrap();
     std::fs::create_dir(&b).unwrap();
-    let local = launch(&a, true, Some(chat_a.as_str()));
-    let other = launch(&b, true, Some(chat_b.as_str()));
-    let _non_http = launch(&a, false, Some(chat_a.as_str()));
+    let local = launch(&a, true, Some(thread_a.as_str()));
+    let other = launch(&b, true, Some(thread_b.as_str()));
+    let _non_http = launch(&a, false, Some(thread_a.as_str()));
     let _users = launch(&a, true, None);
     let _foreign = launch(&a, true, Some(foreign.as_str()));
     let _stray_terminal = launch_from(&a, true, Some(terminal_origin(&stray)));
-    let roots = Arc::new(Mutex::new(scope(&[(chat_a.as_str(), &a)])));
+    let roots = Arc::new(Mutex::new(scope(&[(thread_a.as_str(), &a)])));
     let projects = roots.clone();
     let service = PreviewService::new(
         temp.path().join("names.json"),
@@ -113,10 +113,10 @@ async fn only_agent_started_http_processes_are_exposed_and_removals_are_live() {
     wait(&service, Some(local.0.id())).await;
     let found = &service.catalog().snapshot().services[0];
     assert!(found.pacific_owned);
-    assert_eq!(found.chat_id.as_deref(), Some(chat_a.as_str()));
+    assert_eq!(found.thread_id.as_deref(), Some(thread_a.as_str()));
     assert_eq!(std::path::Path::new(&found.cwd), a.canonicalize().unwrap());
     assert!(found.started_at > 0);
-    *roots.lock().unwrap() = scope(&[(chat_b.as_str(), &b)]);
+    *roots.lock().unwrap() = scope(&[(thread_b.as_str(), &b)]);
     wait(&service, Some(other.0.id())).await;
     drop(other);
     wait(&service, None).await;
@@ -135,7 +135,7 @@ async fn only_agent_started_http_processes_are_exposed_and_removals_are_live() {
 #[tokio::test]
 async fn a_discovered_server_is_probed_once_not_every_cycle() {
     let _serial = SERIAL.lock().await;
-    let chat = unique("chat");
+    let thread = unique("chat");
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
     std::fs::create_dir(&app).unwrap();
@@ -153,7 +153,7 @@ async fn a_discovered_server_is_probed_once_not_every_cycle() {
     let server = Child(
         std::process::Command::new("python3")
             .args(["-c", &script])
-            .env(ORIGIN_ENV, chat_origin(&chat))
+            .env(ORIGIN_ENV, thread_origin(&thread))
             .current_dir(&app)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::inherit())
@@ -166,7 +166,7 @@ async fn a_discovered_server_is_probed_once_not_every_cycle() {
         "Laptop".into(),
     )
     .unwrap();
-    let roots = scope(&[(chat.as_str(), &app)]);
+    let roots = scope(&[(thread.as_str(), &app)]);
     service
         .start(Arc::new(move || roots.clone()), None)
         .await
@@ -192,7 +192,7 @@ async fn authentication_callbacks_receive_no_discovery_connections() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     let _serial = SERIAL.lock().await;
-    let chat = unique("chat");
+    let thread = unique("chat");
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
     std::fs::create_dir(&app).unwrap();
@@ -232,7 +232,7 @@ c.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK'
                 "--domain",
                 "https://app.infisical.com",
             ])
-            .env(ORIGIN_ENV, chat_origin(&chat))
+            .env(ORIGIN_ENV, thread_origin(&thread))
             .current_dir(&app)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::inherit())
@@ -252,14 +252,14 @@ c.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK'
     })
     .await
     .expect("callback did not start");
-    let server = launch(&app, true, Some(chat.as_str()));
+    let server = launch(&app, true, Some(thread.as_str()));
     let service = PreviewService::new(
         temp.path().join("names.json"),
         "local".into(),
         "Laptop".into(),
     )
     .unwrap();
-    let roots = scope(&[(chat.as_str(), &app)]);
+    let roots = scope(&[(thread.as_str(), &app)]);
     service
         .start(Arc::new(move || roots.clone()), None)
         .await
@@ -305,7 +305,7 @@ c.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK'
 async fn backgrounded_scrubbed_terminal_and_out_of_tree_servers_stay_attributed() {
     use std::os::unix::process::CommandExt;
     let _serial = SERIAL.lock().await;
-    let chat = unique("chat");
+    let thread = unique("chat");
     let terminal = unique("terminal");
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
@@ -328,7 +328,7 @@ async fn backgrounded_scrubbed_terminal_and_out_of_tree_servers_stay_attributed(
             "-c",
             &format!("( {python} -c \"{HTTP_SERVER}\" >/dev/null 2>&1 & echo $! > {pidfile:?} ) &"),
         ])
-        .env(ORIGIN_ENV, chat_origin(&chat))
+        .env(ORIGIN_ENV, thread_origin(&thread))
         .current_dir(&app)
         .status()
         .unwrap();
@@ -370,14 +370,14 @@ async fn backgrounded_scrubbed_terminal_and_out_of_tree_servers_stay_attributed(
                 "-c",
                 HTTP_SERVER,
             ])
-            .env(ORIGIN_ENV, chat_origin(&chat))
+            .env(ORIGIN_ENV, thread_origin(&thread))
             .current_dir(&app)
             .stdout(std::process::Stdio::null())
             .process_group(0)
             .spawn()
             .unwrap(),
     );
-    let outside = launch(&elsewhere, true, Some(chat.as_str()));
+    let outside = launch(&elsewhere, true, Some(thread.as_str()));
     let from_terminal = launch_from(&app, true, Some(terminal_origin(&terminal)));
     let service = PreviewService::new(
         temp.path().join("names.json"),
@@ -385,8 +385,8 @@ async fn backgrounded_scrubbed_terminal_and_out_of_tree_servers_stay_attributed(
         "Laptop".into(),
     )
     .unwrap();
-    let mut roots = scope(&[(chat.as_str(), &app)]);
-    roots.terminals.insert(terminal.clone(), chat.clone());
+    let mut roots = scope(&[(thread.as_str(), &app)]);
+    roots.terminals.insert(terminal.clone(), thread.clone());
     service
         .start(Arc::new(move || roots.clone()), None)
         .await
@@ -408,7 +408,7 @@ async fn backgrounded_scrubbed_terminal_and_out_of_tree_servers_stay_attributed(
             .snapshot()
             .services
             .iter()
-            .map(|s| (s.pid, s.port, s.name.clone(), s.chat_id.clone()))
+            .map(|s| (s.pid, s.port, s.name.clone(), s.thread_id.clone()))
             .collect();
         panic!("discovery did not find every agent server: found {found:?}")
     });
@@ -416,7 +416,7 @@ async fn backgrounded_scrubbed_terminal_and_out_of_tree_servers_stay_attributed(
     assert!(services.iter().any(|s| s.pid == outside.0.id()));
     assert!(services.iter().any(|s| s.pid == from_terminal.0.id()));
     for service in &services {
-        assert_eq!(service.chat_id.as_deref(), Some(chat.as_str()));
+        assert_eq!(service.thread_id.as_deref(), Some(thread.as_str()));
         assert_eq!(PathBuf::from(&service.project_cwd), app);
     }
     service.shutdown().await;

@@ -41,9 +41,10 @@ pub struct TranscriptInput {
     pub working_since_ms: Option<i64>,
     pub streaming: bool,
     pub workspace: Option<Arc<pacific_client::workspace::WorkspaceSnapshot>>,
+    pub is_space: bool,
 }
 
-pub const OPEN_CHAT_SCHEME: &str = "pacific-chat";
+pub const OPEN_THREAD_SCHEME: &str = "pacific-chat";
 
 pub(crate) fn row_key(id: &str) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -64,6 +65,7 @@ pub(crate) struct UserBubble {
     pub text: PText,
     pub images: Vec<String>,
     pub files: Vec<(String, PText)>,
+    pub reactions: Vec<PText>,
     pub pending: bool,
     pub expanded: bool,
     pub more: PText,
@@ -88,6 +90,7 @@ pub(crate) enum Content {
     Chip(Chip),
     Notice(Notice),
     Caption { text: PText, pending: bool },
+    Reactions { pills: Vec<PText> },
     Image { reference: String },
     Working { since_ms: Option<i64>, streaming: bool },
     Visual(Arc<crate::visual::VisualSlot>),
@@ -199,7 +202,7 @@ impl RowBuilder {
         for entry in &input.entries {
             live_entries.insert(entry.id.as_str());
             let first = out.is_empty();
-            let sig = self.entry_sig(entry, first, prev_role, input.workspace.as_deref());
+            let sig = self.entry_sig(entry, first, prev_role, input.workspace.as_deref(), input.is_space);
             let reuse = self
                 .entries
                 .get(&entry.id)
@@ -208,14 +211,16 @@ impl RowBuilder {
             let rows = match reuse {
                 Some(rows) => {
                     for part in &entry.parts {
-                        if matches!(part, MessagePart::Text { .. } | MessagePart::Reasoning { .. }) {
+                        if matches!(part, MessagePart::Text { .. })
+                            || (!input.is_space && matches!(part, MessagePart::Reasoning { .. }))
+                        {
                             live_parts.insert(format!("{}#{}", entry.id, part.id()));
                         }
                     }
                     rows
                 }
                 None => {
-                    let rows = self.entry_rows(ctx, entry, first, prev_role, input.workspace.as_deref(), &mut live_parts);
+                    let rows = self.entry_rows(ctx, entry, first, prev_role, input.workspace.as_deref(), input.is_space, &mut live_parts);
                     self.entries.insert(
                         entry.id.clone(),
                         EntryState {
@@ -249,7 +254,7 @@ impl RowBuilder {
                 .filter(|(text, _)| *text == p.text)
                 .map(|(_, row)| row.clone());
             let core = cached.unwrap_or_else(|| {
-                let row = Arc::new(self.user_row(ctx, &p.id, &p.text, true, None));
+                let row = Arc::new(self.user_row(ctx, &p.id, &p.text, &[], true, None));
                 self.pending.insert(p.id.clone(), (p.text.clone(), row.clone()));
                 row
             });
@@ -257,7 +262,7 @@ impl RowBuilder {
         }
         self.pending.retain(|id, _| live_pending.contains(id));
 
-        if input.working {
+        if input.working && !input.is_space {
             let stale = self
                 .working
                 .as_ref()
@@ -286,22 +291,45 @@ impl RowBuilder {
         self.pending.retain(|_, (_, row)| row.key != key);
     }
 
-    fn entry_sig(&self, entry: &SessionMessageEntry, first: bool, prev: Option<MessageRole>, workspace: Option<&WorkspaceSnapshot>) -> u64 {
-        let gaps = (first as u64) | ((prev.map_or(0, |r| r as u64 + 1)) << 1);
+    fn entry_sig(&self, entry: &SessionMessageEntry, first: bool, prev: Option<MessageRole>, workspace: Option<&WorkspaceSnapshot>, is_space: bool) -> u64 {
+        let gaps = (first as u64) | ((prev.map_or(0, |r| r as u64 + 1)) << 1) | ((is_space as u64) << 4);
         use std::hash::{Hash, Hasher};
+        let hash_reactions = |h: &mut std::collections::hash_map::DefaultHasher| {
+            entry.reactions.len().hash(h);
+            for r in &entry.reactions {
+                r.hash(h);
+            }
+        };
         if entry.role != MessageRole::User {
+            if is_space {
+                if entry.reactions.is_empty() {
+                    return gaps;
+                }
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                gaps.hash(&mut h);
+                hash_reactions(&mut h);
+                return h.finish();
+            }
             let mut h = None::<std::collections::hash_map::DefaultHasher>;
+            if !entry.reactions.is_empty() {
+                let h = h.get_or_insert_with(|| {
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    gaps.hash(&mut h);
+                    h
+                });
+                hash_reactions(h);
+            }
             for part in &entry.parts {
-                let MessagePart::Tool { call, chats, .. } = part else { continue };
+                let MessagePart::Tool { call, threads, .. } = part else { continue };
                 if pacific_proto::delegation::delegating(call).is_some() {
                     let h = h.get_or_insert_with(|| {
                         let mut h = std::collections::hash_map::DefaultHasher::new();
                         gaps.hash(&mut h);
                         h
                     });
-                    for chat in chats {
-                        recipient_chat(chat, workspace).hash(h);
-                        delegated_state(chat, workspace).hash(h);
+                    for thread in threads {
+                        recipient_thread(thread, workspace).hash(h);
+                        delegated_state(thread, workspace).hash(h);
                     }
                 }
                 for message in pacific_proto::agent_messages::outgoing_messages(call).into_iter().flatten() {
@@ -310,20 +338,27 @@ impl RowBuilder {
                         gaps.hash(&mut h);
                         h
                     });
-                    recipient_chat(&message.chat, workspace).hash(h);
+                    recipient_thread(&message.thread, workspace).hash(h);
                 }
             }
             return h.map_or(gaps, |h| h.finish());
         }
-        let Some(MessagePart::Text { text, .. }) = entry.parts.iter().find(|p| matches!(p, MessagePart::Text { .. })) else {
+        let sender = entry
+            .parts
+            .iter()
+            .find_map(|p| match p {
+                MessagePart::Text { text, .. } => pacific_proto::agent_messages::agent_message_sender(text),
+                _ => None,
+            });
+        if sender.is_none() && entry.reactions.is_empty() {
             return gaps;
-        };
-        let Some((sender, _)) = pacific_proto::agent_messages::agent_message_sender(text) else {
-            return gaps;
-        };
+        }
         let mut h = std::collections::hash_map::DefaultHasher::new();
         gaps.hash(&mut h);
-        sender_chat(&sender, workspace).hash(&mut h);
+        if let Some((sender, _)) = sender {
+            sender_thread(&sender, workspace).hash(&mut h);
+        }
+        hash_reactions(&mut h);
         h.finish()
     }
 
@@ -334,6 +369,7 @@ impl RowBuilder {
         first: bool,
         prev: Option<MessageRole>,
         workspace: Option<&WorkspaceSnapshot>,
+        is_space: bool,
         live_parts: &mut HashSet<String>,
     ) -> Vec<Placed> {
         let mut rows: Vec<Placed> = Vec::new();
@@ -366,7 +402,7 @@ impl RowBuilder {
             if pacific_proto::delegation::wake_notice(&text).is_some() {
                 return rows;
             }
-            rows.push(Placed { core: Arc::new(self.user_row(ctx, &entry.id, &text, false, workspace)), gap });
+            rows.push(Placed { core: Arc::new(self.user_row(ctx, &entry.id, &text, &entry.reactions, false, workspace)), gap });
             return rows;
         }
         let streaming = entry.status == Some(MessageStatus::Streaming);
@@ -387,6 +423,7 @@ impl RowBuilder {
         let nparts = entry.parts.len();
         for (pi, part) in entry.parts.iter().enumerate() {
             match part {
+                MessagePart::Tool { .. } | MessagePart::Reasoning { .. } if is_space => {}
                 MessagePart::Tool { id, call, is_error, resolved, .. }
                     if let Some(sent) = pacific_proto::agent_messages::outgoing_messages(call) =>
                 {
@@ -397,21 +434,21 @@ impl RowBuilder {
                         rows.push(Placed { core: Arc::new(row), gap });
                     }
                 }
-                MessagePart::Tool { id, call, is_error, resolved, chats, .. }
+                MessagePart::Tool { id, call, is_error, resolved, threads, .. }
                     if let Some((kind, started)) = pacific_proto::delegation::delegating(call) =>
                 {
                     flush_tools(self, ctx, &mut rows, &mut tools, &mut group_ix, false);
                     for (mi, one) in started.iter().enumerate() {
                         let gap = gap_for(&rows, false);
-                        let chat = chats.get(mi).filter(|chat| !chat.is_empty());
-                        let failed = *is_error || (!chats.is_empty() && chat.is_none());
+                        let thread = threads.get(mi).filter(|thread| !thread.is_empty());
+                        let failed = *is_error || (!threads.is_empty() && thread.is_none());
                         let lead = delegated_lead(kind, failed);
                         let core = delegated_row_core(
                             ctx,
                             &entry.id,
                             &format!("{id}.d{mi}"),
                             lead,
-                            chat.or(one.chat.as_ref()),
+                            thread.or(one.thread.as_ref()),
                             one,
                             !*resolved,
                             workspace,
@@ -419,6 +456,7 @@ impl RowBuilder {
                         rows.push(Placed { core: Arc::new(core), gap });
                     }
                 }
+                MessagePart::Tool { call, .. } if pacific_proto::delegation::is_speaking(call) => {}
                 MessagePart::Tool { call, .. } => {
                     let spawn = call.is_subagent_spawn();
                     let genus_flip = tools.iter().any(|p| match p {
@@ -519,6 +557,21 @@ impl RowBuilder {
             }
         }
         flush_tools(self, ctx, &mut rows, &mut tools, &mut group_ix, true);
+        if !entry.reactions.is_empty() && !rows.is_empty() {
+            let pills = prepare_reactions(ctx, &entry.reactions);
+            let copy = entry.reactions.join(" ");
+            rows.push(Placed {
+                core: Arc::new(RowCore {
+                    key: row_key(&format!("{}#reactions", entry.id)),
+                    version: next_version(),
+                    kind: RowKind::Markdown,
+                    entry_id: Arc::from(entry.id.as_str()),
+                    content: Content::Reactions { pills },
+                    copy_text: copy,
+                }),
+                gap: Gap::Block,
+            });
+        }
         rows
     }
 
@@ -577,19 +630,19 @@ impl RowBuilder {
         failed: bool,
         workspace: Option<&WorkspaceSnapshot>,
     ) -> RowCore {
-        let (title, harness, id) = recipient_chat(&message.chat, workspace);
+        let (title, harness, id) = recipient_thread(&message.thread, workspace);
         let lead = if failed { "Couldn't message" } else { "Message to" };
         RowCore {
             key: row_key(&format!("{entry_id}#{part_id}")),
             version: next_version(),
             kind: RowKind::Markdown,
             entry_id: Arc::from(entry_id),
-            content: Content::Caption { text: chat_caption(ctx, lead, &title, harness.as_deref(), id.as_deref()), pending },
+            content: Content::Caption { text: thread_caption(ctx, lead, &title, harness.as_deref(), id.as_deref()), pending },
             copy_text: format!("{lead} {title}"),
         }
     }
 
-    fn user_row(&mut self, ctx: &mut Ctx, id: &str, content: &str, pending: bool, workspace: Option<&WorkspaceSnapshot>) -> RowCore {
+    fn user_row(&mut self, ctx: &mut Ctx, id: &str, content: &str, reactions: &[String], pending: bool, workspace: Option<&WorkspaceSnapshot>) -> RowCore {
         let key = row_key(&format!("{id}#u"));
         let (sender, content) = match pacific_proto::agent_messages::agent_message_sender(content) {
             Some((sender, body)) => (Some(sender_caption(ctx, &sender, workspace)), body),
@@ -648,6 +701,7 @@ impl RowBuilder {
                 text,
                 images,
                 files,
+                reactions: prepare_reactions(ctx, reactions),
                 pending,
                 expanded,
                 more,
@@ -830,8 +884,8 @@ fn delegated_lead(kind: pacific_proto::delegation::DelegatingKind, failed: bool)
     match (kind, failed) {
         (DelegatingKind::Subagents, false) => "Delegated to",
         (DelegatingKind::Subagents, true) => "Couldn't delegate to",
-        (DelegatingKind::Chats, false) => "Started",
-        (DelegatingKind::Chats, true) => "Couldn't start",
+        (DelegatingKind::Threads, false) => "Started",
+        (DelegatingKind::Threads, true) => "Couldn't start",
         (DelegatingKind::Message, false) => "Message to",
         (DelegatingKind::Message, true) => "Couldn't message",
     }
@@ -843,12 +897,12 @@ fn delegated_row_core(
     entry_id: &str,
     part: &str,
     lead: &str,
-    chat: Option<&String>,
+    thread: Option<&String>,
     one: &pacific_proto::delegation::Delegating,
     pending: bool,
     workspace: Option<&WorkspaceSnapshot>,
 ) -> RowCore {
-    let listed = chat.map(|chat| recipient_chat(chat, workspace));
+    let listed = thread.map(|thread| recipient_thread(thread, workspace));
     let opens = listed.as_ref().and_then(|(_, _, id)| id.clone());
     let called = one.title.clone();
     let (title, harness) = match listed {
@@ -866,25 +920,25 @@ fn delegated_row_core(
         kind: RowKind::Markdown,
         entry_id: Arc::from(entry_id),
         content: Content::Caption {
-            text: chat_caption_with(ctx, lead, &title, harness.as_deref(), opens.as_deref(), note),
+            text: thread_caption_with(ctx, lead, &title, harness.as_deref(), opens.as_deref(), note),
             pending,
         },
         copy_text: copy,
     }
 }
 
-fn delegated_state(chat: &str, workspace: Option<&WorkspaceSnapshot>) -> Option<(&'static str, ColorRole)> {
-    let row = workspace?.session(chat)?;
+fn delegated_state(thread: &str, workspace: Option<&WorkspaceSnapshot>) -> Option<(&'static str, ColorRole)> {
+    let row = workspace?.session(thread)?;
     match row.indicator {
-        pacific_proto::ChatIndicator::Working | pacific_proto::ChatIndicator::Waiting => Some(("Working", ColorRole::TextTertiary)),
-        pacific_proto::ChatIndicator::AwaitingInput => Some(("Needs you", ColorRole::Warning)),
-        pacific_proto::ChatIndicator::Errored => Some(("Failed", ColorRole::Danger)),
-        pacific_proto::ChatIndicator::Completed | pacific_proto::ChatIndicator::Idle => None,
+        pacific_proto::ThreadIndicator::Working | pacific_proto::ThreadIndicator::Waiting => Some(("Working", ColorRole::TextTertiary)),
+        pacific_proto::ThreadIndicator::AwaitingInput => Some(("Needs you", ColorRole::Warning)),
+        pacific_proto::ThreadIndicator::Errored => Some(("Failed", ColorRole::Danger)),
+        pacific_proto::ThreadIndicator::Completed | pacific_proto::ThreadIndicator::Idle => None,
     }
 }
 
-fn sender_chat(sender: &pacific_proto::agent_messages::AgentSender, workspace: Option<&WorkspaceSnapshot>) -> (String, Option<String>, bool) {
-    let row = workspace.and_then(|ws| ws.session(&sender.chat_id));
+fn sender_thread(sender: &pacific_proto::agent_messages::AgentSender, workspace: Option<&WorkspaceSnapshot>) -> (String, Option<String>, bool) {
+    let row = workspace.and_then(|ws| ws.session(&sender.thread_id));
     let title = row
         .filter(|row| row.has_title)
         .map(|row| row.title.split_whitespace().collect::<Vec<_>>().join(" "))
@@ -893,14 +947,14 @@ fn sender_chat(sender: &pacific_proto::agent_messages::AgentSender, workspace: O
     (title, row.and_then(|row| row.harness.clone()).filter(|h| !h.is_empty()), row.is_some())
 }
 
-fn recipient_chat(key: &str, workspace: Option<&WorkspaceSnapshot>) -> (String, Option<String>, Option<String>) {
+fn recipient_thread(key: &str, workspace: Option<&WorkspaceSnapshot>) -> (String, Option<String>, Option<String>) {
     let row = workspace.and_then(|ws| {
-        let chats: Vec<(&str, Option<&str>)> = ws
+        let threads: Vec<(&str, Option<&str>)> = ws
             .sessions
             .values()
             .map(|row| (row.id.as_str(), row.has_title.then_some(row.title.as_str())))
             .collect();
-        ws.session(pacific_proto::agent_messages::resolve_chat_key(key, &chats)?)
+        ws.session(pacific_proto::agent_messages::resolve_thread_key(key, &threads)?)
     });
     let Some(row) = row else {
         return (key.split_whitespace().collect::<Vec<_>>().join(" "), None, None);
@@ -912,15 +966,15 @@ fn recipient_chat(key: &str, workspace: Option<&WorkspaceSnapshot>) -> (String, 
 }
 
 fn sender_caption(ctx: &mut Ctx, sender: &pacific_proto::agent_messages::AgentSender, workspace: Option<&WorkspaceSnapshot>) -> PText {
-    let (title, harness, known) = sender_chat(sender, workspace);
-    chat_caption(ctx, "Message from", &title, harness.as_deref(), known.then_some(sender.chat_id.as_str()))
+    let (title, harness, known) = sender_thread(sender, workspace);
+    thread_caption(ctx, "Message from", &title, harness.as_deref(), known.then_some(sender.thread_id.as_str()))
 }
 
-fn chat_caption(ctx: &mut Ctx, lead: &str, title: &str, harness: Option<&str>, open: Option<&str>) -> PText {
-    chat_caption_with(ctx, lead, title, harness, open, None)
+fn thread_caption(ctx: &mut Ctx, lead: &str, title: &str, harness: Option<&str>, open: Option<&str>) -> PText {
+    thread_caption_with(ctx, lead, title, harness, open, None)
 }
 
-fn chat_caption_with(
+fn thread_caption_with(
     ctx: &mut Ctx,
     lead: &str,
     title: &str,
@@ -966,7 +1020,7 @@ fn chat_caption_with(
         lh,
         base: super::style::baseline(lh, regular),
         paints,
-        links: open.map(|id| format!("{OPEN_CHAT_SCHEME}://open?id={id}")).into_iter().collect(),
+        links: open.map(|id| format!("{OPEN_THREAD_SCHEME}://open?id={id}")).into_iter().collect(),
         chip: (0.0, 0.0),
         badges: Vec::new(),
         marks: vec![(1, icon)],
@@ -1102,6 +1156,7 @@ pub(crate) fn place_row(
             }
             text.lh
         }
+        Content::Reactions { pills } => place_reactions(pills, px, x, top, cw, false, out),
         Content::Notice(n) => {
             let pad = px.v(NOTICE_PAD);
             let icon = px.v(16.0);
@@ -1216,7 +1271,13 @@ fn place_user(u: &UserBubble, px: Px, x: f32, y: f32, cw: f32, out: Option<&mut 
     let attach_h = (files_y + u.files.len() as f32 * (pill_h + gap) - gap).max(0.0);
     let thumbs_h = if attach_h > 0.0 { attach_h + if bubble_h > 0.0 { px.v(8.0) } else { 0.0 } } else { 0.0 };
     let caption_h = u.sender.as_ref().map_or(0.0, |c| c.lh + px.v(CAPTION_GAP));
-    let h = caption_h + thumbs_h + bubble_h;
+    let react_gap = if u.reactions.is_empty() { 0.0 } else { px.v(6.0) };
+    let react_h = if u.reactions.is_empty() {
+        0.0
+    } else {
+        place_reactions(&u.reactions, px, x, 0.0, cw, true, None)
+    };
+    let h = caption_h + thumbs_h + bubble_h + react_gap + react_h;
     let Some(out) = out else { return h };
     if let Some(caption) = &u.sender {
         let under = if bubble_h > 0.0 { bubble_w } else { max_w };
@@ -1260,7 +1321,57 @@ fn place_user(u: &UserBubble, px: Px, x: f32, y: f32, cw: f32, out: Option<&mut 
             }
         }
     }
+    if !u.reactions.is_empty() {
+        place_reactions(&u.reactions, px, x, y + thumbs_h + bubble_h + react_gap, cw, true, Some(out));
+    }
     h
+}
+
+fn prepare_reactions(ctx: &mut Ctx, reactions: &[String]) -> Vec<PText> {
+    if reactions.is_empty() {
+        return Vec::new();
+    }
+    let style = ctx.typo.style(Family::Sans, Weight::Regular, false, 13.0);
+    let lh = ctx.typo.px(18.0);
+    reactions
+        .iter()
+        .filter(|r| !r.trim().is_empty())
+        .map(|emoji| prepare_plain(ctx, emoji, style, lh, ColorRole::Text, WhiteSpace::Pre))
+        .collect()
+}
+
+fn place_reactions(
+    pills: &[PText],
+    px: Px,
+    x: f32,
+    y: f32,
+    cw: f32,
+    align_end: bool,
+    mut out: Option<&mut DisplayBuilder>,
+) -> f32 {
+    if pills.is_empty() {
+        return 0.0;
+    }
+    let pill_h = px.v(24.0);
+    let radius = pill_h / 2.0;
+    let pad_x = px.v(8.0);
+    let gap = px.v(6.0);
+    let widths: Vec<f32> = pills
+        .iter()
+        .map(|p| (p.p.max_content_width().ceil() + pad_x * 2.0).max(px.v(30.0)))
+        .collect();
+    let total_w: f32 = widths.iter().sum::<f32>() + gap * widths.len().saturating_sub(1) as f32;
+    let mut rx = if align_end { (x + cw - total_w).max(x) } else { x };
+    if let Some(out) = out.as_deref_mut() {
+        for (pill, pw) in pills.iter().zip(&widths) {
+            out.fill(rx, y, *pw, pill_h, radius, ColorRole::ChipBackground);
+            out.hairline(rx, y, *pw, pill_h, radius, ColorRole::CodeBorder);
+            let tw = pill.p.max_content_width().ceil();
+            place_text_lines(pill, rx + (*pw - tw) / 2.0, y + (pill_h - pill.lh) / 2.0, tw + 2.0, 1, px, out);
+            rx += *pw + gap;
+        }
+    }
+    pill_h
 }
 
 pub(crate) fn content_heap_bytes(content: &Content) -> usize {
@@ -1286,10 +1397,17 @@ pub(crate) fn content_heap_bytes(content: &Content) -> usize {
     }
     match content {
         Content::Block(b) => block(b),
-        Content::User(u) => u.sender.as_ref().map_or(0, |c| c.p.heap_bytes()) + u.text.p.heap_bytes() + u.more.p.heap_bytes() + u.files.iter().map(|(_, n)| n.p.heap_bytes()).sum::<usize>(),
+        Content::User(u) => {
+            u.sender.as_ref().map_or(0, |c| c.p.heap_bytes())
+                + u.text.p.heap_bytes()
+                + u.more.p.heap_bytes()
+                + u.files.iter().map(|(_, n)| n.p.heap_bytes()).sum::<usize>()
+                + u.reactions.iter().map(|r| r.p.heap_bytes()).sum::<usize>()
+        }
         Content::Tools(t) => super::tools::heap_bytes(t),
         Content::Chip(c) => c.text.p.heap_bytes(),
         Content::Caption { text, .. } => text.p.heap_bytes(),
+        Content::Reactions { pills } => pills.iter().map(|r| r.p.heap_bytes()).sum(),
         Content::Notice(n) => n.text.p.heap_bytes(),
         Content::Image { reference } => reference.len(),
         Content::Working { .. } | Content::Visual(_) => 0,

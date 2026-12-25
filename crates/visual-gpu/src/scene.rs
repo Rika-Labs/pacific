@@ -351,7 +351,7 @@ const GLASS: &str = r#"
     let reflection = environment(r) * 1.2 + vec3<f32>(glint);
     let through = seen * tint;
     // Where nothing stands behind the glass, it shows its reflection and a
-    // faint body tint over the chat.
+    // faint body tint over the thread.
     let body = 0.12 + 0.25 * (1.0 - glass);
     let alpha = clamp(max(cover, fr + body + glint), 0.0, 1.0);
     let color = through + (reflection - through) * fr + albedo * body * (1.0 - cover)

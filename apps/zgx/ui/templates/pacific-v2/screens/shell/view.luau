@@ -14,14 +14,14 @@ local function owner(c: any): string?
 	return if c.name == "session" then c.session else nil
 end
 local function session(): string?
-	return owner(route.chat:get())
+	return owner(route.thread:get())
 end
 M.files = ui.computed(function(): boolean
 	local id = session()
 	return id ~= nil and M.panels:get()[id] == true
 end)
 function M.set_files(on: boolean)
-	local id = owner(route.chat:peek())
+	local id = owner(route.thread:peek())
 	if not id then
 		return
 	end
@@ -40,7 +40,7 @@ M.expanded = ui.computed(function(): boolean
 	return id ~= nil and M.panels:get()[id] == true and M.expanded_panels:get()[id] == true
 end)
 function M.toggle_expanded()
-	local id = owner(route.chat:peek())
+	local id = owner(route.thread:peek())
 	if not id or not M.files:peek() then
 		return
 	end

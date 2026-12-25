@@ -26,10 +26,10 @@ enum TerminalProbe {
         }
     }
 
-    private static func sessionScreen(_ chatId: String) -> SessionViewController? {
+    private static func sessionScreen(_ threadId: String) -> SessionViewController? {
         func search(_ vc: UIViewController?) -> SessionViewController? {
             guard let vc else { return nil }
-            if let session = vc as? SessionViewController, session.chatId == chatId { return session }
+            if let session = vc as? SessionViewController, session.threadId == threadId { return session }
             for child in vc.children { if let found = search(child) { return found } }
             return search(vc.presentedViewController)
         }
@@ -51,22 +51,22 @@ enum TerminalProbe {
         var draft = NewSessionDraft()
         draft.hostId = host.id
         draft.harness = "mock"
-        guard let chatId = app.createSession(draft: draft, text: "e2e terminal", images: []) else {
-            return note("couldn't create a chat", since: start)
+        guard let threadId = app.createSession(draft: draft, text: "e2e terminal", images: []) else {
+            return note("couldn't create a thread", since: start)
         }
-        note("chat \(chatId)", since: start)
+        note("thread \(threadId)", since: start)
         let opened = Date()
         let tab: TerminalTab
         do {
-            tab = try await app.terminals.open(chatId: chatId, cols: 80, rows: 24)
+            tab = try await app.terminals.open(threadId: threadId, cols: 80, rows: 24)
         } catch {
             return note("open failed: \(error)", since: start)
         }
         note("terminal open (\(Int(Date().timeIntervalSince(opened) * 1000))ms)", since: start)
-        router?.openSession(chatId)
+        router?.openSession(threadId)
         Task {
             try? await Task.sleep(for: .milliseconds(700))
-            sessionScreen(chatId)?.openTerminal()
+            sessionScreen(threadId)?.openTerminal()
         }
         var firstOutput = false
         var direct = false

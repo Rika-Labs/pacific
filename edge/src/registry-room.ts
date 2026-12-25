@@ -1,7 +1,7 @@
 import { applyOp, encodeHlc, maxClock, validateKindFields, validateShape, type FieldValue, type Op, type Row } from "./registry-core";
 import {
   NO_SCOPE,
-  chatHost,
+  threadHost,
   isRunnerReach,
   parentOf,
   runnerCanSee,
@@ -17,7 +17,8 @@ import { WriteMeter } from "./write-meter";
 import { isPurged, PURGE_INVENTORY_PATH, PURGE_PATH, purgedResponse, wipeRoom } from "./room-purge";
 import {
   apnsPayload,
-  chatForNotification,
+  threadForNotification,
+  heardBySpace,
   notificationFor,
   parsePrefs,
   type Category,
@@ -247,7 +248,7 @@ export class RegistryRoom implements DurableObject {
       try {
         const fields = JSON.parse(raw.fields) as Record<string, unknown>;
         if (fields.deviceId !== target || typeof fields.parentChatId !== "string") continue;
-        if (chatHost(this.loadRow("chats", fields.parentChatId)) === device) return true;
+        if (threadHost(this.loadRow("chats", fields.parentChatId)) === device) return true;
       } catch {
       }
     }
@@ -272,10 +273,10 @@ export class RegistryRoom implements DurableObject {
     if ("chat" in ask) {
       if (this.getMeta(runnerMovedKey(device, ask.chat)) !== undefined) return { ok: false };
       const row = this.loadRow("chats", ask.chat);
-      const host = chatHost(row);
+      const host = threadHost(row);
       if (host === undefined) return { ok: false };
       const parent = parentOf(row);
-      if (host === device || (parent !== undefined && chatHost(this.loadRow("chats", parent)) === device)) {
+      if (host === device || (parent !== undefined && threadHost(this.loadRow("chats", parent)) === device)) {
         const epoch = this.runnerEpoch(device);
         return epoch > 0 ? { ok: true, epoch } : { ok: true };
       }
@@ -301,7 +302,7 @@ export class RegistryRoom implements DurableObject {
       for (const socket of this.ctx.getWebSockets()) {
         if ((socket.deserializeAttachment() as SocketState | null)?.runner !== device) continue;
         try {
-          socket.close(REACH_CHANGED, "this Cloud chat's reach changed");
+          socket.close(REACH_CHANGED, "this Cloud thread's reach changed");
         } catch {
         }
       }
@@ -486,10 +487,10 @@ export class RegistryRoom implements DurableObject {
     }
 
     if (url.pathname === "/chat-host" && request.method === "GET") {
-      const chat = url.searchParams.get("chat") ?? "";
-      const row = this.loadRow("chats", chat);
+      const thread = url.searchParams.get("chat") ?? "";
+      const row = this.loadRow("chats", thread);
       return json({
-        deviceId: chatHost(row) ?? null,
+        deviceId: threadHost(row) ?? null,
         known: row !== undefined
       });
     }
@@ -640,10 +641,10 @@ export class RegistryRoom implements DurableObject {
 
     if (url.pathname === "/runner-admit" && request.method === "GET") {
       const device = url.searchParams.get("device") ?? "";
-      const chat = url.searchParams.get("chat");
+      const thread = url.searchParams.get("chat");
       const target = url.searchParams.get("target");
-      if (!ID_RE.test(device) || (chat === null) === (target === null)) return json({ error: "bad_request" }, 400);
-      return json(this.admitRunner(device, chat !== null ? { chat } : { target: target! }));
+      if (!ID_RE.test(device) || (thread === null) === (target === null)) return json({ error: "bad_request" }, 400);
+      return json(this.admitRunner(device, thread !== null ? { chat: thread } : { target: target! }));
     }
 
     if (url.pathname === "/push" && request.method === "POST") {
@@ -869,14 +870,20 @@ export class RegistryRoom implements DurableObject {
     if (before.size === 0) return;
     const now = Date.now();
     const notes: Notification[] = [];
-    for (const [chatId, prev] of before) {
-      const next = touched.get(`sessions ${chatId}`);
+    for (const [threadId, prev] of before) {
+      const next = touched.get(`sessions ${threadId}`);
       if (!next) continue;
       const category = notificationFor(prev, next, now);
       if (category === null) continue;
-      const chat = chatForNotification(touched.get(`chats ${chatId}`) ?? this.loadRow("chats", chatId));
-      if (chat === null) continue;
-      notes.push({ chatId, title: chat.title, category });
+      const row = touched.get(`chats ${threadId}`) ?? this.loadRow("chats", threadId);
+      const thread = threadForNotification(row);
+      if (thread === null) continue;
+      const spaceId = row?.fields.coordinatorId;
+      if (typeof spaceId === "string") {
+        const space = touched.get(`chats ${spaceId}`) ?? this.loadRow("chats", spaceId);
+        if (heardBySpace(row, space, category)) continue;
+      }
+      notes.push({ chatId: threadId, title: thread.title, category });
     }
     if (notes.length === 0) return;
     const targets = this.pushTargets();

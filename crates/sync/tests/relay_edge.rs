@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 use futures::future::BoxFuture;
 use loro::{ExportMode, LoroDoc, VersionVector};
 use pacific_sync::SyncError;
-use pacific_sync::chat_client::{ChatClient, ChatDocSink, ChatTransport, CheckpointFetcher, RowImportOutcome};
-use pacific_sync::chat_relay::{RelayEvent, RelayHandle, RelayImport, RelayPolicy};
+use pacific_sync::thread_client::{ThreadClient, ThreadDocSink, ThreadTransport, CheckpointFetcher, RowImportOutcome};
+use pacific_sync::thread_relay::{RelayEvent, RelayHandle, RelayImport, RelayPolicy};
 
 const TOKEN: &str = "relay-e2e@org1";
 
@@ -23,7 +23,7 @@ struct Sink {
     cursor: AtomicU64,
 }
 
-impl ChatDocSink for Sink {
+impl ThreadDocSink for Sink {
     fn cursor_is_verified(&self) -> bool {
         true
     }
@@ -76,13 +76,13 @@ impl ChatDocSink for Sink {
 }
 
 struct Http {
-    chat: String,
+    thread: String,
     device: String,
 }
 
 impl Http {
     fn url(&self, path: &str) -> String {
-        format!("{}/chat2/{}/{path}", http_base(), self.chat)
+        format!("{}/chat2/{}/{path}", http_base(), self.thread)
     }
 }
 
@@ -104,7 +104,7 @@ impl CheckpointFetcher for Http {
     }
 }
 
-impl ChatTransport for Http {
+impl ThreadTransport for Http {
     fn fetch_rows(&self, after: u64) -> BoxFuture<'static, Result<Vec<u8>, SyncError>> {
         let url = format!("{}?after={after}&device={}&relay=1", self.url("rows"), self.device);
         Box::pin(async move {
@@ -135,26 +135,26 @@ impl ChatTransport for Http {
 struct Peer {
     name: String,
     sink: Arc<Sink>,
-    client: ChatClient,
+    client: ThreadClient,
     relay: Option<RelayHandle>,
     sent: std::sync::Mutex<VersionVector>,
 }
 
 impl Peer {
-    async fn relay(chat: &str, name: &str, host: bool) -> Self {
+    async fn relay(thread: &str, name: &str, host: bool) -> Self {
         let sink = Arc::new(Sink { doc: LoroDoc::new(), cursor: AtomicU64::new(0) });
-        Self::relay_with(chat, name, host, sink).await
+        Self::relay_with(thread, name, host, sink).await
     }
 
-    async fn relay_with(chat: &str, name: &str, host: bool, sink: Arc<Sink>) -> Self {
+    async fn relay_with(thread: &str, name: &str, host: bool, sink: Arc<Sink>) -> Self {
         let policy = RelayPolicy { confirm_queue: host };
         let relay = RelayHandle::spawn(name, sink.clone(), policy);
-        let http = Arc::new(Http { chat: chat.into(), device: name.into() });
+        let http = Arc::new(Http { thread: thread.into(), device: name.into() });
         let url = Arc::new(pacific_sync::StaticUrl(format!(
-            "{}/chat2/{chat}/ws?device={name}&token={TOKEN}",
+            "{}/chat2/{thread}/ws?device={name}&token={TOKEN}",
             ws_base()
         )));
-        let client = ChatClient::connect_via_relay(
+        let client = ThreadClient::connect_via_relay(
             url,
             sink.clone(),
             http.clone(),
@@ -170,11 +170,11 @@ impl Peer {
         Self { name: name.into(), sink, client, relay: Some(relay), sent }
     }
 
-    async fn old(chat: &str, name: &str) -> Self {
+    async fn old(thread: &str, name: &str) -> Self {
         let sink = Arc::new(Sink { doc: LoroDoc::new(), cursor: AtomicU64::new(0) });
-        let http = Arc::new(Http { chat: chat.into(), device: name.into() });
-        let client = ChatClient::connect(
-            &format!("{}/chat2/{chat}/ws?device={name}&token={TOKEN}", ws_base()),
+        let http = Arc::new(Http { thread: thread.into(), device: name.into() });
+        let client = ThreadClient::connect(
+            &format!("{}/chat2/{thread}/ws?device={name}&token={TOKEN}", ws_base()),
             sink.clone(),
             http,
             name,
@@ -217,12 +217,12 @@ impl Peer {
         }
     }
 
-    async fn post_checkpoint(&self, chat: &str, floor: u64) {
+    async fn post_checkpoint(&self, thread: &str, floor: u64) {
         use base64::Engine as _;
         let snapshot = self.sink.doc.export(ExportMode::Snapshot).unwrap();
         let frontier = self.sink.doc.oplog_vv().encode();
         let res = reqwest::Client::new()
-            .post(format!("{}/chat2/{chat}/checkpoint?seqCovered={floor}", http_base()))
+            .post(format!("{}/chat2/{thread}/checkpoint?seqCovered={floor}", http_base()))
             .bearer_auth(TOKEN)
             .header("x-chat2-frontier", base64::engine::general_purpose::STANDARD.encode(frontier))
             .body(snapshot)
@@ -233,9 +233,9 @@ impl Peer {
     }
 }
 
-async fn stats(chat: &str) -> serde_json::Value {
+async fn stats(thread: &str) -> serde_json::Value {
     reqwest::Client::new()
-        .get(format!("{}/chat2/{chat}/stats", http_base()))
+        .get(format!("{}/chat2/{thread}/stats", http_base()))
         .bearer_auth(TOKEN)
         .send()
         .await
@@ -271,17 +271,17 @@ async fn until(what: &str, mut check: impl AsyncFnMut() -> bool) {
     }
 }
 
-fn chat_id() -> String {
+fn thread_id() -> String {
     format!("relay-e2e-{}", uuid::Uuid::new_v4())
 }
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
 async fn two_devices_and_a_host_with_nothing_stored() {
-    let chat = chat_id();
-    let host = Peer::relay(&chat, "host", true).await;
-    let a = Peer::relay(&chat, "a", false).await;
-    let b = Peer::relay(&chat, "b", false).await;
+    let thread = thread_id();
+    let host = Peer::relay(&thread, "host", true).await;
+    let a = Peer::relay(&thread, "a", false).await;
+    let b = Peer::relay(&thread, "b", false).await;
     for peer in [&host, &a, &b] {
         peer.caught_up().await;
     }
@@ -293,7 +293,7 @@ async fn two_devices_and_a_host_with_nothing_stored() {
     }
     converged(&[&host, &a, &b]).await;
     assert!(a.body().contains("chunk 99"));
-    let stats = stats(&chat).await;
+    let stats = stats(&thread).await;
     assert_eq!(stats["headSeq"], 0, "{stats}");
     assert_eq!(stats["rowCount"], 0, "{stats}");
     assert_eq!(stats["relayQueue"], 0, "{stats}");
@@ -303,8 +303,8 @@ async fn two_devices_and_a_host_with_nothing_stored() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
 async fn a_late_joiner_catches_up_from_the_host_through_the_room() {
-    let chat = chat_id();
-    let host = Peer::relay(&chat, "host", true).await;
+    let thread = thread_id();
+    let host = Peer::relay(&thread, "host", true).await;
     host.caught_up().await;
     let mut text = String::new();
     for i in 0..400_000u64 {
@@ -312,10 +312,10 @@ async fn a_late_joiner_catches_up_from_the_host_through_the_room() {
     }
     host.stream(&text);
     tokio::time::sleep(Duration::from_millis(300)).await;
-    let late = Peer::relay(&chat, "late", false).await;
+    let late = Peer::relay(&thread, "late", false).await;
     converged(&[&host, &late]).await;
     assert_eq!(late.body().len(), text.len());
-    let stats = stats(&chat).await;
+    let stats = stats(&thread).await;
     assert_eq!(stats["rowCount"], 0, "{stats}");
     assert_eq!(stats["checkpointSize"], 0, "{stats}");
 }
@@ -323,31 +323,31 @@ async fn a_late_joiner_catches_up_from_the_host_through_the_room() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
 async fn a_message_to_an_offline_host_is_held_then_deleted() {
-    let chat = chat_id();
-    let phone = Peer::relay(&chat, "phone", false).await;
+    let thread = thread_id();
+    let phone = Peer::relay(&thread, "phone", false).await;
     phone.caught_up().await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     phone.send("sent while the host slept");
-    until("the queue to hold it", async || stats(&chat).await["relayQueue"] == 1).await;
+    until("the queue to hold it", async || stats(&thread).await["relayQueue"] == 1).await;
     assert_eq!(phone.client.stats().pending_pushes, 0, "acked means durable");
     drop(phone);
 
-    let host = Peer::relay(&chat, "host", true).await;
+    let host = Peer::relay(&thread, "host", true).await;
     until("the host to get it", async || host.body() == "sent while the host slept").await;
-    until("the queue to empty", async || stats(&chat).await["relayQueue"] == 0).await;
-    let late = Peer::relay(&chat, "late", false).await;
+    until("the queue to empty", async || stats(&thread).await["relayQueue"] == 0).await;
+    let late = Peer::relay(&thread, "late", false).await;
     converged(&[&host, &late]).await;
     assert_eq!(late.body(), "sent while the host slept");
-    let stats = stats(&chat).await;
+    let stats = stats(&thread).await;
     assert_eq!(stats["rowCount"], 0, "{stats}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
 async fn a_reconnecting_viewer_recovers_what_it_missed() {
-    let chat = chat_id();
-    let host = Peer::relay(&chat, "host", true).await;
-    let viewer = Peer::relay(&chat, "viewer", false).await;
+    let thread = thread_id();
+    let host = Peer::relay(&thread, "host", true).await;
+    let viewer = Peer::relay(&thread, "viewer", false).await;
     host.caught_up().await;
     viewer.caught_up().await;
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -359,7 +359,7 @@ async fn a_reconnecting_viewer_recovers_what_it_missed() {
         host.stream(&format!("missed {i} "));
     }
     tokio::time::sleep(Duration::from_millis(200)).await;
-    let back = Peer::relay_with(&chat, "viewer", false, doc).await;
+    let back = Peer::relay_with(&thread, "viewer", false, doc).await;
     converged(&[&host, &back]).await;
     assert!(back.body().contains("missed 19"));
 }
@@ -367,9 +367,9 @@ async fn a_reconnecting_viewer_recovers_what_it_missed() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
 async fn the_host_going_offline_mid_stream_loses_nothing() {
-    let chat = chat_id();
-    let host = Peer::relay(&chat, "host", true).await;
-    let viewer = Peer::relay(&chat, "viewer", false).await;
+    let thread = thread_id();
+    let host = Peer::relay(&thread, "host", true).await;
+    let viewer = Peer::relay(&thread, "viewer", false).await;
     host.caught_up().await;
     viewer.caught_up().await;
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -382,32 +382,32 @@ async fn the_host_going_offline_mid_stream_loses_nothing() {
     body.insert(body.len_unicode(), "written offline ").unwrap();
     doc.doc.commit();
     viewer.send("sent meanwhile ");
-    until("the queue to hold it", async || stats(&chat).await["relayQueue"] == 1).await;
+    until("the queue to hold it", async || stats(&thread).await["relayQueue"] == 1).await;
     assert!(!viewer.body().contains("written offline"));
-    let back = Peer::relay_with(&chat, "host", true, doc).await;
+    let back = Peer::relay_with(&thread, "host", true, doc).await;
     *back.sent.lock().unwrap() = sent;
     converged(&[&back, &viewer]).await;
     assert!(viewer.body().contains("written offline"));
     assert!(back.body().contains("sent meanwhile"));
-    until("the queue to empty", async || stats(&chat).await["relayQueue"] == 0).await;
+    until("the queue to empty", async || stats(&thread).await["relayQueue"] == 0).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
 async fn an_old_client_joining_is_healed_by_the_downgrade_rule() {
-    let chat = chat_id();
-    let host = Peer::relay(&chat, "host", true).await;
-    let viewer = Peer::relay(&chat, "viewer", false).await;
+    let thread = thread_id();
+    let host = Peer::relay(&thread, "host", true).await;
+    let viewer = Peer::relay(&thread, "viewer", false).await;
     host.caught_up().await;
     viewer.caught_up().await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     host.stream("relayed before the old client came back ");
     viewer.send("queued too ");
     converged(&[&host, &viewer]).await;
-    until("the queue to empty", async || stats(&chat).await["relayQueue"] == 0).await;
+    until("the queue to empty", async || stats(&thread).await["relayQueue"] == 0).await;
 
     let mut events = host.relay.as_ref().unwrap().events();
-    let old = Peer::old(&chat, "old").await;
+    let old = Peer::old(&thread, "old").await;
     let event = loop {
         let event = tokio::time::timeout(Duration::from_secs(10), events.recv())
             .await
@@ -421,7 +421,7 @@ async fn an_old_client_joining_is_healed_by_the_downgrade_rule() {
     assert_eq!(old.body(), "", "nothing stored yet: it can't see relayed ops");
 
     host.client.enqueue_update(host.commit("stored after the switch "));
-    host.post_checkpoint(&chat, 0).await;
+    host.post_checkpoint(&thread, 0).await;
     host.client.enqueue_update(host.commit("and more after the checkpoint "));
     old.client.redial();
     converged(&[&host, &old]).await;
@@ -434,14 +434,14 @@ async fn an_old_client_joining_is_healed_by_the_downgrade_rule() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
 async fn an_old_clients_message_reaches_everyone_in_a_relay_room() {
-    let chat = chat_id();
-    let host = Peer::relay(&chat, "host", true).await;
-    let viewer = Peer::relay(&chat, "viewer", false).await;
-    let old = Peer::old(&chat, "old").await;
+    let thread = thread_id();
+    let host = Peer::relay(&thread, "host", true).await;
+    let viewer = Peer::relay(&thread, "viewer", false).await;
+    let old = Peer::old(&thread, "old").await;
     host.caught_up().await;
     viewer.caught_up().await;
     old.send("from the old client");
-    until("the row to land", async || stats(&chat).await["rowCount"] == 1).await;
+    until("the row to land", async || stats(&thread).await["rowCount"] == 1).await;
     converged(&[&host, &viewer, &old]).await;
     assert_eq!(viewer.body(), "from the old client");
 }
@@ -449,25 +449,25 @@ async fn an_old_clients_message_reaches_everyone_in_a_relay_room() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
 async fn existing_rows_and_checkpoints_survive_the_whole_flow() {
-    let chat = chat_id();
-    let old = Peer::old(&chat, "old").await;
+    let thread = thread_id();
+    let old = Peer::old(&thread, "old").await;
     old.send("a stored row ");
-    until("the row to land", async || stats(&chat).await["rowCount"] == 1).await;
+    until("the row to land", async || stats(&thread).await["rowCount"] == 1).await;
     drop(old);
-    let host = Peer::relay(&chat, "host", true).await;
+    let host = Peer::relay(&thread, "host", true).await;
     host.caught_up().await;
     assert_eq!(host.body(), "a stored row ");
     tokio::time::sleep(Duration::from_millis(200)).await;
-    let phone = Peer::relay(&chat, "phone", false).await;
+    let phone = Peer::relay(&thread, "phone", false).await;
     phone.caught_up().await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     phone.send("queued ");
     until("the queue to empty", async || {
-        stats(&chat).await["relayQueue"] == 0 && host.body().contains("queued")
+        stats(&thread).await["relayQueue"] == 0 && host.body().contains("queued")
     })
     .await;
-    host.post_checkpoint(&chat, 0).await;
-    let stats = stats(&chat).await;
+    host.post_checkpoint(&thread, 0).await;
+    let stats = stats(&thread).await;
     assert_eq!(stats["rowCount"], 1, "the stored row is still there: {stats}");
     assert_eq!(stats["headSeq"], 1, "{stats}");
 }
@@ -475,9 +475,9 @@ async fn existing_rows_and_checkpoints_survive_the_whole_flow() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
 async fn a_stored_row_that_depends_on_relayed_ops_doesnt_wedge_its_reader() {
-    let chat = chat_id();
-    let host = Peer::relay(&chat, "host", true).await;
-    let viewer = Peer::relay(&chat, "viewer", false).await;
+    let thread = thread_id();
+    let host = Peer::relay(&thread, "host", true).await;
+    let viewer = Peer::relay(&thread, "viewer", false).await;
     host.caught_up().await;
     viewer.caught_up().await;
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -485,8 +485,8 @@ async fn a_stored_row_that_depends_on_relayed_ops_doesnt_wedge_its_reader() {
     converged(&[&host, &viewer]).await;
     viewer.client.set_queue_pushes(false);
     viewer.send("stored, on top of it");
-    until("the row to land", async || stats(&chat).await["rowCount"] == 1).await;
-    let late = Peer::relay(&chat, "late", false).await;
+    until("the row to land", async || stats(&thread).await["rowCount"] == 1).await;
+    let late = Peer::relay(&thread, "late", false).await;
     converged(&[&host, &viewer, &late]).await;
     assert_eq!(late.body(), host.body());
     until("its cursor to walk past the row", async || late.client.stats().cursor == 1).await;
@@ -496,13 +496,13 @@ async fn a_stored_row_that_depends_on_relayed_ops_doesnt_wedge_its_reader() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
 async fn a_wake_counts_as_read_only_once_the_queue_has_been() {
-    let chat = chat_id();
-    let phone = Peer::relay(&chat, "phone", false).await;
+    let thread = thread_id();
+    let phone = Peer::relay(&thread, "phone", false).await;
     phone.caught_up().await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     phone.send("wake me");
-    until("the queue to hold it", async || stats(&chat).await["relayQueue"] == 1).await;
-    let host = Peer::relay(&chat, "host", true).await;
+    until("the queue to hold it", async || stats(&thread).await["relayQueue"] == 1).await;
+    let host = Peer::relay(&thread, "host", true).await;
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if host.client.caught_up() {

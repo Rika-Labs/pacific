@@ -6,10 +6,10 @@ test("Back goes more than 100 places back, to where the window started", functio
 	app:resize(1200, 800)
 	app:frames(30)
 	local start = app:state("shell_route_path")
-	local chats = { "Fix the build", "Write the docs" }
+	local threads = { "Fix the build", "Write the docs" }
 	local paths = {}
 	for i = 1, MOVES do
-		app:click(`{SIDE} >> role:button "{chats[(i - 1) % 2 + 1]}"`)
+		app:click(`{SIDE} >> role:button "{threads[(i - 1) % 2 + 1]}"`)
 		app:frames(2)
 		paths[i] = app:state("shell_route_path")
 	end

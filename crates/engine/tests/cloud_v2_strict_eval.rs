@@ -215,7 +215,7 @@ fn queue_run(
 }
 
 fn push_text(
-    handle: &pacific_engine::ChatDocHandle,
+    handle: &pacific_engine::ThreadDocHandle,
     id: &str,
     role: MessageRole,
     text: &str,
@@ -236,6 +236,7 @@ fn push_text(
             status: Some(MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         })
         .unwrap();
 }
@@ -279,9 +280,9 @@ async fn inv1_park_refuses_busy_holds_while_parked_checkpoints_wal_and_wakes_los
     let harness = Arc::new(RecordingHarness::new(HarnessId::Mock, "sess-park"));
     let core = assemble_core(tmp.path(), "cloud-park-1", vec![harness.clone()]);
     core.workspace
-        .create_chat_hosted(chat, None, Some("cloud-park-1"), None, None, None, None, None)
+        .create_thread_hosted(chat, None, Some("cloud-park-1"), None, None, None, None, None)
         .unwrap();
-    core.workspace.rename_chat(chat, "Park Eval").unwrap();
+    core.workspace.rename_thread(chat, "Park Eval").unwrap();
 
     // Busy engine: queue a waiting command while work is held so it sits pending in the chat doc.
     core.doc_host.hold_work();
@@ -1172,7 +1173,7 @@ async fn inv5_tier_b_all_11_cloud_harnesses_and_latest_switch_and_dedupe() {
     for (idx, (id, rec)) in harness_impls.into_iter().enumerate() {
         let chat = format!("chat-tier-b-{idx}-{}", id.as_str());
         core.workspace
-            .create_chat_hosted(&chat, None, Some("mac-tier-b"), None, None, None, None, None)
+            .create_thread_hosted(&chat, None, Some("mac-tier-b"), None, None, None, None, None)
             .unwrap();
         let handle = core.doc_host.open(&chat).unwrap();
         push_text(
@@ -1299,7 +1300,7 @@ async fn inv5_host_epoch_fences_cloud_host_and_drops_command_draining() {
     let harness = Arc::new(RecordingHarness::new(HarnessId::Mock, "sess-fence"));
     let core = assemble_core(tmp.path(), "cloud-1", vec![harness.clone()]);
     core.workspace
-        .create_chat_hosted(chat, None, Some("cloud-1"), None, None, None, None, None)
+        .create_thread_hosted(chat, None, Some("cloud-1"), None, None, None, None, None)
         .unwrap();
     let handle = core.doc_host.open(chat).unwrap();
 
@@ -1532,7 +1533,7 @@ async fn inv5_tier_a_claude_and_codex_jsonl_roundtrip_corrupt_fallback_and_conci
     let core = assemble_core(core_dir.path(), "mac-tier-a", vec![claude.clone()]);
     let chat = "chat-tier-a-prompt";
     core.workspace
-        .create_chat_hosted(chat, None, Some("mac-tier-a"), None, None, None, None, None)
+        .create_thread_hosted(chat, None, Some("mac-tier-a"), None, None, None, None, None)
         .unwrap();
     let handle = core.doc_host.open(chat).unwrap();
     push_text(
@@ -1642,7 +1643,7 @@ fn inv6_preview_catalog_validates_public_urls_and_preserves_across_replace_local
         address: ([127, 0, 0, 1], 5173).into(),
         pacific_owned: true,
         origin: Some("chat:c1".into()),
-        chat_id: Some("c1".into()),
+        thread_id: Some("c1".into()),
         signing_in: false,
         test_run: false,
     };

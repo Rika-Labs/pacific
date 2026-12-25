@@ -1,0 +1,160 @@
+local function settle(app: any)
+	app:frames(30)
+end
+
+local function go(app: any, where: string)
+	app:command(where)
+	settle(app)
+end
+
+local function shown(app: any): string
+	local o = app:state("thread_options") or {}
+	local opts: { string } = {}
+	for k, v in o do
+		table.insert(opts, `{k}={v}`)
+	end
+	table.sort(opts)
+	return `{app:state("thread_model") or "-"}|{app:state("thread_effort") or "-"}|{tostring(app:state("thread_fast"))}|{table.concat(opts, ",")}|{app:state("thread_access") or "-"}|{tostring(app:state("thread_plan"))}|{app:state("thread_device") or "-"}|{app:state("thread_project") or "-"}|{app:state("thread_checkout") or "-"}|{app:state("thread_branch") or "-"}`
+end
+
+local function open(): any
+	local app = mount("thread_fixture.luau")
+	app:resize(900, 700)
+	go(app, "go_new")
+	return app
+end
+
+local function pick(app: any)
+	app:set_state("thread_model", "sonnet")
+	app:set_state("thread_effort", "low")
+	app:set_state("thread_access", "edits")
+	app:set_state("thread_plan", true)
+	app:set_state("thread_project", "notes")
+	app:set_state("thread_checkout", "local")
+	settle(app)
+	app:wait("#never-shown", { timeout_ms = 200 })
+	settle(app)
+end
+
+test("the new page's settings come back after visiting a thread", function()
+	local app = open()
+	pick(app)
+	local mine = shown(app)
+	go(app, "go_s1")
+	expect(app:state("thread_model")).to_be("opus")
+	go(app, "go_new")
+	expect(shown(app)).to_be((mine:gsub("|notes|local|%-$", "|atlas|local|main")))
+end)
+
+test("a model never picked on the new page doesn't become the last thread's", function()
+	local app = open()
+	local mine = shown(app)
+	expect(app:state("thread_model")).to_be("opus")
+	go(app, "go_s1")
+	go(app, "go_s2")
+	go(app, "go_new")
+	expect(shown(app)).to_be(mine)
+end)
+
+test("a model's options picked in a thread stay that thread's", function()
+	local app = open()
+	pick(app)
+	local mine = shown(app)
+	go(app, "go_s2")
+	app:set_state("thread_model", "fusion")
+	app:set_state("thread_options", { lead = "sol" })
+	settle(app)
+	go(app, "go_new")
+	expect(shown(app)).to_be((mine:gsub("|notes|local|%-$", "|atlas|local|main")))
+end)
+
+test("a thread made from the new page leaves the new page's settings as they were", function()
+	local app = open()
+	pick(app)
+	local mine = shown(app)
+	app:type('role:textbox "Message"', "Start something")
+	app:key("Enter")
+	settle(app)
+	expect(string.find(app:state("calls"), "send:[%w%-]+:Start something") ~= nil).to_be(true)
+	app:set_state("thread_model", "opus")
+	app:set_state("thread_access", "full")
+	settle(app)
+	go(app, "go_s1")
+	go(app, "go_new")
+	expect(shown(app)).to_be((mine:gsub("|notes|local|%-$", "|atlas|local|main")))
+end)
+
+test("the new page's project, picked there, outlasts the project the route last asked for", function()
+	local app = mount("thread_fixture.luau")
+	app:resize(900, 700)
+	go(app, "go_home")
+	expect(app:state("thread_project")).to_be("atlas")
+	app:set_state("thread_project", "notes")
+	settle(app)
+	go(app, "go_s1")
+	go(app, "go_new")
+	expect(app:state("thread_project")).to_be("atlas")
+	go(app, "go_home")
+	expect(app:state("thread_project")).to_be("atlas")
+end)
+
+test("the new page's draft and what it carries come back after visiting a thread", function()
+	local app = open()
+	app:type('role:textbox "Message"', "Half a thought")
+	app:command("attach_passage")
+	settle(app)
+	local cargo = #(app:state("thread.composer.cargo") or {})
+	expect(cargo > 0).to_be(true)
+	go(app, "go_s1")
+	expect(app:text('role:textbox "Message"')).to_be("")
+	go(app, "go_new")
+	expect(app:text('role:textbox "Message"')).to_be("Half a thought")
+	expect(#(app:state("thread.composer.cargo") or {})).to_be(cargo)
+end)
+
+test("the new page's settings, draft and what it carries survive a relaunch", function()
+	local first = open()
+	pick(first)
+	local mine = shown(first)
+	first:type('role:textbox "Message"', "Half a thought")
+	first:command("attach_passage")
+	settle(first)
+	local cargo = #(first:state("thread.composer.cargo") or {})
+	go(first, "go_s1")
+	go(first, "go_new")
+
+	local app = mount("thread_fixture.luau")
+	app:resize(900, 700)
+	go(app, "go_new")
+	expect(shown(app)).to_be((mine:gsub("|notes|local|%-$", "|atlas|local|main")))
+	expect(app:text('role:textbox "Message"')).to_be("Half a thought")
+	expect(#(app:state("thread.composer.cargo") or {})).to_be(cargo)
+end)
+
+local function saved_text(app: any): string?
+	local saved = app:state("chat_new_draft")
+	return if type(saved) == "table" then saved.text else nil
+end
+
+test("the new page's last keystrokes are saved as the window closes", function()
+	local app = open()
+	app:fill('role:textbox "Message"', "Half")
+	settle(app)
+	expect(saved_text(app)).to_be("Half")
+	app:fill('role:textbox "Message"', "Half a thought")
+	expect(saved_text(app)).to_be("Half")
+	app:set_state("app.closing", true)
+	expect(saved_text(app)).to_be("Half a thought")
+end)
+
+test("a message sent from the new page is no longer its saved draft, at once", function()
+	local app = open()
+	app:fill('role:textbox "Message"', "Start something")
+	settle(app)
+	expect(saved_text(app)).to_be("Start something")
+	app:key("Enter")
+	expect(saved_text(app)).to_be_nil()
+	settle(app)
+	expect(string.find(app:state("calls"), "send:[%w%-]+:Start something") ~= nil).to_be(true)
+	expect(saved_text(app)).to_be_nil()
+end)

@@ -2670,7 +2670,7 @@ async fn mcp_injection_all_acp_harnesses_new_resume_and_fallback() {
                 command: "/path with spaces/pacific".into(),
                 args: vec!["mcp".into()],
                 env: [
-                    ("PACIFIC_CHAT_ID".into(), "origin-chat".into()),
+                    ("PACIFIC_CHAT_ID".into(), "origin-thread".into()),
                     ("PACIFIC_IPC_PORT".into(), "27699".into()),
                 ]
                 .into(),
@@ -2957,9 +2957,9 @@ async fn a_warm_start_is_taken_by_its_run() {
     req.env.insert("FAKE_LAUNCH_LOG".into(), log.path().to_string_lossy().into_owned());
     let mut early = req.clone();
     early.prompt.clear();
-    harness.prewarm("chat-w#1", early).await.expect("prewarms");
+    harness.prewarm("thread-w#1", early).await.expect("prewarms");
     warm_until("the warm launch", || launches(log.path()).len() == 1).await;
-    let events = warm_run(&harness, "chat-w#1", req).await;
+    let events = warm_run(&harness, "thread-w#1", req).await;
     assert!(events.iter().any(|e| matches!(e, AgentEvent::Done { status: DoneStatus::Completed, .. })), "{events:?}");
     assert_eq!(launches(log.path()).len(), 1, "the warm process ran it");
 }
@@ -2980,9 +2980,9 @@ async fn a_warm_start_launched_otherwise_is_not_used() {
                 early.env.insert("GH_TOKEN".into(), "another".into());
             }
         }
-        harness.prewarm("chat-x#1", early).await.expect("prewarms");
+        harness.prewarm("thread-x#1", early).await.expect("prewarms");
         warm_until("the warm launch", || launches(log.path()).len() == 1).await;
-        warm_run(&harness, "chat-x#1", req).await;
+        warm_run(&harness, "thread-x#1", req).await;
         let pids = launches(log.path());
         assert_eq!(pids.len(), 2, "{what}: a fresh launch ran it");
         warm_until(&format!("{what}: the unused one ends"), || !warm_alive(pids[0])).await;
@@ -2996,9 +2996,9 @@ async fn a_discarded_warm_start_is_ended() {
     let mut req = request("");
     req.cwd = "/tmp".into();
     req.env.insert("FAKE_LAUNCH_LOG".into(), log.path().to_string_lossy().into_owned());
-    harness.prewarm("chat-y#1", req).await.expect("prewarms");
+    harness.prewarm("thread-y#1", req).await.expect("prewarms");
     warm_until("the warm launch", || launches(log.path()).len() == 1).await;
-    harness.discard_warm("chat-y#1").await;
+    harness.discard_warm("thread-y#1").await;
     assert!(!warm_alive(launches(log.path())[0]));
 }
 

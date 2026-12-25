@@ -5,13 +5,13 @@ local function col(open: boolean, at: number): fit.Column
 end
 local CLOSED = col(false, 0)
 
-test("the panel's ceiling keeps the chat's least", function()
-	expect(fit.right_pane_max_width(1200, 256, fit.CHAT_PANEL_MIN)).to_be(644)
-	expect(1200 - 256 - 644).to_be(fit.CHAT_PANEL_MIN)
-	expect(fit.right_pane_max_width(800, 256, fit.CHAT_PANEL_MIN)).to_be(244)
+test("the panel's ceiling keeps the thread's least", function()
+	expect(fit.right_pane_max_width(1200, 256, fit.THREAD_PANEL_MIN)).to_be(644)
+	expect(1200 - 256 - 644).to_be(fit.THREAD_PANEL_MIN)
+	expect(fit.right_pane_max_width(800, 256, fit.THREAD_PANEL_MIN)).to_be(244)
 end)
 
-test("expanded, the panel takes all of the chat's room", function()
+test("expanded, the panel takes all of the thread's room", function()
 	expect(fit.right_pane_takeover_width(1200, 256)).to_be(944)
 end)
 
@@ -56,7 +56,7 @@ test("an expanded panel goes last, whatever its age", function()
 	expect(f.sidebar).to_be(true)
 end)
 
-test("expanded in a window too narrow for chat and panel, the panel alone shows", function()
+test("expanded in a window too narrow for thread and panel, the panel alone shows", function()
 	local f = fit.panels(600, 256, col(true, 5), col(true, 1), col(true, 2), true)
 	expect(f.right).to_be(true)
 	expect(f.sidebar).to_be(false)
@@ -80,8 +80,8 @@ local function floor(n: number): number
 	return fit.page_floor(n, GAP)
 end
 
-test("the page wants its panes' least and the gaps; one pane is the chat's least", function()
-	expect(floor(1)).to_be(fit.CHAT_PANEL_MIN)
+test("the page wants its panes' least and the gaps; one pane is the thread's least", function()
+	expect(floor(1)).to_be(fit.THREAD_PANEL_MIN)
 	expect(floor(2)).to_be(598)
 	expect(floor(3)).to_be(890)
 	expect(floor(4)).to_be(1182)

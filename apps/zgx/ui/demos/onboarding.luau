@@ -114,7 +114,7 @@ return {
 							{
 								value = "worktree",
 								title = "In a worktree",
-								description = "Each chat on a branch of its own. Your checkout stays as you left it.",
+								description = "Each thread on a branch of its own. Your checkout stays as you left it.",
 								icon = "worktree",
 								badge = badge.Badge { "Recommended", tone = "accent" },
 							},

@@ -10,15 +10,33 @@ local function pane_w(app: any, id: string): number
 	return w
 end
 local function panel_w(app: any): number
-	local _, w = box(app, "#shell-files")
-	return w
+	local most = 0
+	for line in app:tree("#shell-files"):gmatch("[^\n]+") do
+		if line:find(" #panel-pane-", 1, true) and not line:find(" hidden", 1, true) then
+			most = math.max(most, tonumber(line:match(" %-?%d+,%-?%d+ (%d+)x%d+")) or 0)
+		end
+	end
+	return most
+end
+local function at_its_least(app: any): string
+	local w = panel_w(app)
+	return `{w}: {w >= 360 and w <= 366}`
 end
 local function sidebar_shows(app: any): boolean
 	local _, w = box(app, "#shell-sidebar")
 	return w > 1
 end
 local function expanded(app: any, id: string): boolean
-	return (app:state("shell_panel_expanded") :: any)[id] == true
+	local s = ((app:state("panel_sessions") :: any) or {})[`thread:{id}`]
+	if not s or not s.active then
+		return false
+	end
+	for _, g in s.groups or {} do
+		if table.find(g.ids, s.active) and table.find(g.ids, "") then
+			return false
+		end
+	end
+	return true
 end
 local function leaf(id: string): any
 	return { kind = "leaf", id = id }
@@ -31,12 +49,21 @@ local function row(ids: { string }): any
 	return { kind = "row", children = kids }
 end
 local function toggle(app: any)
-	app:click('#titlebar >> role:button "Panel"')
+	app:click("#titlebar-split")
 	app:frames(60)
 end
 local function toggle_sidebar(app: any)
-	app:click('#titlebar >> role:button "Toggle sidebar"')
+	app:click('role:button "Toggle sidebar"')
 	app:frames(60)
+end
+local function beside(app: any, act: () -> ())
+	act()
+	app:frames(40)
+	app:click("#titlebar-split")
+	app:frames(60)
+end
+local function files_key(app: any)
+	app:command("shell.toggle_files_tab")
 end
 local function split(w: number, tree: any?): any
 	local app = mount("shell_fixture.luau")
@@ -61,7 +88,7 @@ test("the panel opened when the panes would go under their least: the sidebar gi
 	local app = split(1100, row(PAIR))
 	expect(sidebar_shows(app)).to_be(true)
 	toggle(app)
-	expect(panel_w(app)).to_be(360)
+	expect(at_its_least(app)).to_contain(": true")
 	expect_panes_keep_their_least(app, PAIR, "1100")
 	expect(sidebar_shows(app)).to_be(false)
 	expect(app:state("shell_collapsed")).to_be(false)
@@ -85,7 +112,7 @@ test("the sidebar opened when the panes would go under their least: the panel gi
 	expect(panel_w(app) <= 1).to_be(true)
 	toggle_sidebar(app)
 	expect(sidebar_shows(app)).to_be(false)
-	expect(panel_w(app)).to_be(360)
+	expect(at_its_least(app)).to_contain(": true")
 	toggle(app)
 	toggle_sidebar(app)
 	toggle_sidebar(app)
@@ -109,7 +136,7 @@ test("under their least with only one side open, the panes narrow: the panel is 
 	local app = split(1100, row(TRIO))
 	toggle(app)
 	expect(sidebar_shows(app)).to_be(false)
-	expect(panel_w(app)).to_be(360)
+	expect(at_its_least(app)).to_contain(": true")
 	expect(expanded(app, "a1")).to_be(false)
 	for _, id in TRIO do
 		local w = pane_w(app, id)
@@ -130,7 +157,7 @@ test("the sidebar opened beside panes under their least with the panel closed: t
 	expect(pane_w(app, "a1") < PANE_MIN).to_be(true)
 end)
 
-test("a chat alone goes as it always has: the sidebar stays, or hides for room and comes back", function()
+test("a thread alone goes as it always has: the sidebar stays, or hides for room and comes back", function()
 	local app = split(1100)
 	toggle(app)
 	expect(sidebar_shows(app)).to_be(true)
@@ -146,44 +173,46 @@ test("a chat alone goes as it always has: the sidebar stays, or hides for room a
 	expect(sidebar_shows(app)).to_be(true)
 end)
 
-test("a chat alone in a narrow window: anything opening its panel shows it, as its toggle does", function()
+test("a thread alone in a narrow window: Files split from it shows, the sidebar giving way", function()
 	local app = split(880)
 	expect(sidebar_shows(app)).to_be(true)
-	app:command("shell.toggle_files_tab")
+	files_key(app)
 	app:frames(60)
+	expect(expanded(app, "a1")).to_be(true)
+	expect(sidebar_shows(app)).to_be(true)
+	toggle(app)
+	expect(expanded(app, "a1")).to_be(false)
 	expect(panel_w(app)).to_be(433)
 	expect(sidebar_shows(app)).to_be(false)
 	toggle(app)
-	expect(panel_w(app) <= 1).to_be(true)
+	expect(expanded(app, "a1")).to_be(true)
 	expect(sidebar_shows(app)).to_be(true)
+	toggle(app)
 	app:resize(1000, 800)
-	app:frames(30)
-	app:command("shell.toggle_files_tab")
 	app:frames(60)
-	expect(panel_w(app)).to_be(360)
+	expect(at_its_least(app)).to_contain(": true")
 	expect(sidebar_shows(app)).to_be(true)
 end)
 
-test("the Files shortcut brings its second active Files tab back when fit hid the panel", function()
+test("the sidebar opened over a split with no room for both: the active side stays, and the split is back as it folds", function()
 	local app = split(880)
-	app:command("shell.toggle_files_tab")
-	app:frames(60)
-	expect(panel_w(app) > 1).to_be(true)
-	app:click('#panel-strip >> role:button "New Tab"')
-	app:click("#panel-open-files")
-	local session = (app:state("panel_sessions") :: any)["chat:a1"]
-	local second = session.tabs[2].id
-	expect(session.active).to_be(second)
+	files_key(app)
+	app:frames(30)
+	toggle(app)
+	expect(sidebar_shows(app)).to_be(false)
+	local half = panel_w(app)
+	expect(half > 360 and half < 500).to_be(true)
 	toggle_sidebar(app)
-	expect(panel_w(app) <= 1).to_be(true)
-	expect((app:state("shell_panel_open") :: any).a1).to_be(true)
-	app:command("shell.toggle_files_tab")
-	app:frames(60)
-	expect(panel_w(app) > 1).to_be(true)
-	expect((app:state("panel_sessions") :: any)["chat:a1"].active).to_be(second)
+	expect(sidebar_shows(app)).to_be(true)
+	expect(panel_w(app) > half).to_be(true)
+	local _, page = box(app, "#shell-page-side")
+	expect(page).to_be(0)
+	toggle_sidebar(app)
+	expect(sidebar_shows(app)).to_be(false)
+	expect(panel_w(app)).to_be(half)
 end)
 
-test("panes stacked are as wide as the page: one across, as a chat alone", function()
+test("panes stacked are as wide as the page: one across, as a thread alone", function()
 	local app = split(1100, { kind = "col", children = { leaf("a1"), leaf("a2") } })
 	toggle(app)
 	expect(sidebar_shows(app)).to_be(true)
@@ -193,7 +222,7 @@ end)
 test("the window narrowed: the panel gives its width, then the sidebar hides, then the panes narrow; widened, the sidebar's back", function()
 	local app = split(1500, row(PAIR))
 	toggle(app)
-	app:click('role:slider "Resize files"')
+	app:click('role:slider "Resize sides"')
 	app:frames(5)
 	for _ = 1, 8 do
 		app:key("shift+ArrowLeft")
@@ -227,34 +256,33 @@ test("the window narrowed: the panel gives its width, then the sidebar hides, th
 	expect(sidebar_shows(app)).to_be(true)
 end)
 
-test("the window widened beside a split: the panes take it all, the panel keeps its width", function()
+test("the window widened beside a split: every side has its share of the room", function()
 	local app = split(1100, row(PAIR))
 	toggle(app)
-	expect(panel_w(app)).to_be(360)
+	expect(at_its_least(app)).to_contain(": true")
 	local was = pane_w(app, "a1")
 	app:resize(1800, 800)
 	app:frames(60)
-	expect(panel_w(app)).to_be(360)
+	expect(panel_w(app) > 460).to_be(true)
 	expect(pane_w(app, "a1") > was).to_be(true)
+	expect(math.abs(pane_w(app, "a1") - panel_w(app)) <= 8).to_be(true)
 end)
 
-test("beside a split it opens at its least, whatever width was chosen before", function()
-	local app = split(1800, leaf("a1"))
+test("a thread split again beside a tab: its panes keep their least, whatever width was chosen before", function()
+	local app = split(1500, leaf("a1"))
 	toggle(app)
-	app:click('role:slider "Resize files"')
+	app:click('role:slider "Resize sides"')
 	app:frames(5)
 	for _ = 1, 20 do
 		app:key("shift+ArrowLeft")
 		app:frames(2)
 	end
 	app:frames(40)
-	local alone = panel_w(app)
-	expect(alone > 360).to_be(true)
-	toggle(app)
+	expect(panel_w(app) > 600).to_be(true)
 	app:set_state("inset_split_trees", { row(PAIR) })
-	app:frames(40)
-	toggle(app)
-	expect(panel_w(app)).to_be(360)
+	app:frames(60)
+	expect_panes_keep_their_least(app, PAIR, "split again")
+	expect(panel_w(app) >= 360).to_be(true)
 end)
 
 test("the sidebar hidden for room: its toggle shows it, the panel closing, and it's the panes that narrow", function()
@@ -275,7 +303,7 @@ end)
 test("a pane added beside the panel: its width goes first, then the sidebar; a pane closed, the panes have the room", function()
 	local app = split(1500, row(PAIR))
 	toggle(app)
-	app:click('role:slider "Resize files"')
+	app:click('role:slider "Resize sides"')
 	app:frames(5)
 	for _ = 1, 30 do
 		app:key("shift+ArrowLeft")
@@ -283,21 +311,22 @@ test("a pane added beside the panel: its width goes first, then the sidebar; a p
 	end
 	app:frames(40)
 	expect_panes_keep_their_least(app, PAIR, "two")
+	local chosen = panel_w(app)
 	app:set_state("inset_split_trees", { row({ "a1", "a2", "a3", "b1" }) })
 	app:frames(60)
-	expect(panel_w(app)).to_be(360)
+	expect(at_its_least(app)).to_contain(": true")
 	expect(sidebar_shows(app)).to_be(false)
 	expect(expanded(app, "a1")).to_be(false)
 	app:set_state("inset_split_trees", { row(PAIR) })
 	app:frames(60)
-	expect(panel_w(app)).to_be(360)
+	expect(panel_w(app)).to_be(chosen)
 	expect(sidebar_shows(app)).to_be(true)
 end)
 
 test("its edge stops at the panes' least, and its width restored keeps to it", function()
 	local app = split(1440, row(PAIR))
 	toggle(app)
-	app:click('role:slider "Resize files"')
+	app:click('role:slider "Resize sides"')
 	app:frames(5)
 	for _ = 1, 30 do
 		app:key("shift+ArrowLeft")
@@ -306,7 +335,7 @@ test("its edge stops at the panes' least, and its width restored keeps to it", f
 	app:frames(40)
 	expect_panes_keep_their_least(app, PAIR, "dragged wide")
 	local w = pane_w(app, "a1")
-	expect(`{w} {w <= PANE_MIN + 1}`).to_be(`{w} true`)
+	expect(`{w} {w <= PANE_MIN + 12}`).to_be(`{w} true`)
 	toggle(app)
 	toggle(app)
 	expect_panes_keep_their_least(app, PAIR, "restored")
@@ -315,35 +344,36 @@ test("its edge stops at the panes' least, and its width restored keeps to it", f
 	expect(pane_w(app, "a1") > w).to_be(true)
 end)
 
-test("beside a split its tree floats, however wide the window: the panel never grows for it", function()
+test("Files beside a split thread leaves its panes their least", function()
 	local app = split(1440, row(PAIR))
-	toggle(app)
-	app:click("#panel-open-files")
-	app:frames(40)
-	expect_panes_keep_their_least(app, PAIR, "floating")
-	expect(panel_w(app)).to_be(360)
+	beside(app, function()
+		files_key(app)
+	end)
+	expect_panes_keep_their_least(app, PAIR, "beside")
+	expect(panel_w(app) >= 360).to_be(true)
 	app:resize(1800, 800)
 	app:frames(40)
-	expect(panel_w(app)).to_be(360)
+	expect(panel_w(app) >= 360).to_be(true)
 	expect_panes_keep_their_least(app, PAIR, "wide")
 end)
 
-test("opened by anything else: Files' key hides the sidebar too, and it's back as the panel closes", function()
+test("Files' key opens it over the whole view; split from there it hides the sidebar, back as it's whole again", function()
 	local app = split(1100, row(PAIR))
-	app:command("shell.toggle_files_tab")
+	files_key(app)
 	app:frames(60)
-	expect(panel_w(app)).to_be(360)
+	expect(panel_w(app) > 700).to_be(true)
+	expect(sidebar_shows(app)).to_be(true)
+	toggle(app)
+	expect(at_its_least(app)).to_contain(": true")
 	expect(sidebar_shows(app)).to_be(false)
 	toggle(app)
+	expect(panel_w(app) > 700).to_be(true)
 	expect(sidebar_shows(app)).to_be(true)
 end)
 
-test("Expand is only ever the person's: the sidebar that gave way is back over it, and folding it closes nothing", function()
+test("a tab over the whole view keeps the sidebar, and folding it closes nothing", function()
 	local app = split(1100, row(TRIO))
-	toggle(app)
-	expect(sidebar_shows(app)).to_be(false)
-	expect(expanded(app, "a1")).to_be(false)
-	app:click("#panel-expand")
+	files_key(app)
 	app:frames(60)
 	expect(expanded(app, "a1")).to_be(true)
 	expect(sidebar_shows(app)).to_be(true)
@@ -384,7 +414,7 @@ test("a pane added as the sidebar steps aside: the panes and the composer keep t
 	expect(app:error()).to_be_nil()
 end)
 
-test("a chat landing on a lone chat: that chat eases down from the whole page, the new one opening beside it", function()
+test("a thread landing on a lone thread: that thread eases down from the whole page, the new one opening beside it", function()
 	local app = split(1440)
 	local page_x, page_w = box(app, "#shell-page")
 	expect(page_w > 600).to_be(true)
@@ -418,7 +448,7 @@ test("a split with more panes shown: the sidebar steps aside for room, and isn't
 	app:frames(60)
 	expect(sidebar_shows(app)).to_be(false)
 	expect(app:state("shell_collapsed")).to_be(false)
-	expect(panel_w(app)).to_be(360)
+	expect(at_its_least(app)).to_contain(": true")
 	expect(app:has("#split-pane-a3")).to_be(true)
 end)
 

@@ -85,18 +85,18 @@ export const CURRENT_CLIENT = { "x-pacific-cloud-states": "data_expired" };
 export const sessions = async (u: TestUser) =>
   ((await (await call("GET", `/cloud/${u.orgId}/sessions`, userBearer(u), undefined, CURRENT_CLIENT)).json()) as { sessions: SessionView[] }).sessions;
 
-export const session = async (u: TestUser, chatId: string) => (await sessions(u)).find((s) => s.chatId === chatId);
+export const session = async (u: TestUser, threadId: string) => (await sessions(u)).find((s) => s.chatId === threadId);
 
 export const waitForState = async (u: TestUser, state: string, timeout = 15_000) => {
   await expect.poll(async () => (await status(u)).state, { timeout, interval: 50 }).toBe(state);
   return status(u);
 };
 
-export const waitForSession = async (u: TestUser, chatId: string, state: string, timeout = 15_000) => {
+export const waitForSession = async (u: TestUser, threadId: string, state: string, timeout = 15_000) => {
   await expect
-    .poll(async () => (await session(u, chatId))?.state ?? "gone", { timeout, interval: 50 })
+    .poll(async () => (await session(u, threadId))?.state ?? "gone", { timeout, interval: 50 })
     .toBe(state);
-  return session(u, chatId);
+  return session(u, threadId);
 };
 
 export const REPO = { fullName: "acme/app", cloneUrl: "https://github.com/acme/app.git", defaultBranch: "main" };
@@ -110,13 +110,13 @@ export const enableCloud = async (u: TestUser, spaceId = `sp-${crypto.randomUUID
 
 export const createSession = (
   u: TestUser,
-  chatId: string,
+  threadId: string,
   spaceId: string,
   branch?: string,
   repo: Record<string, unknown> = REPO
 ) =>
   call("POST", `/cloud/${u.orgId}/sessions`, userBearer(u), {
-    chatId,
+    chatId: threadId,
     spaceId,
     repo,
     ...(branch !== undefined ? { branch } : {})
@@ -167,19 +167,19 @@ export const requestToken = async (u: TestUser, deviceId: string, key: RunnerKey
 
 export const readySession = async (
   u: TestUser,
-  chatId = `chat-${crypto.randomUUID().slice(0, 8)}`,
+  threadId = `thread-${crypto.randomUUID().slice(0, 8)}`,
   project?: { accountDeviceId: string; spaceId: string }
 ) => {
   const { accountDeviceId, spaceId } = project ?? (await enableCloud(u));
-  const created = await createSession(u, chatId, spaceId);
+  const created = await createSession(u, threadId, spaceId);
   expect(created.status, await created.clone().text()).toBe(200);
   const { deviceId } = (await created.json()) as SessionView;
   const code = await enrollCodeFor(deviceId);
   const key = await runnerKey();
   const enrolled = await enroll(u, deviceId, code, key.publicKey);
   expect(enrolled.status, await enrolled.clone().text()).toBe(200);
-  const ready = (await waitForSession(u, chatId, "ready"))!;
-  return { chatId, spaceId, accountDeviceId, deviceId, code, key, sandboxId: ready.sandbox!.id };
+  const ready = (await waitForSession(u, threadId, "ready"))!;
+  return { chatId: threadId, spaceId, accountDeviceId, deviceId, code, key, sandboxId: ready.sandbox!.id };
 };
 
 export const runnerToken = async (u: TestUser, deviceId: string, key: RunnerKey) => {

@@ -29,8 +29,8 @@ async fn quiet_acp_prompt_stays_working_until_response() {
     registry.register(Arc::new(AcpHarness::devin().with_executable(fixture)));
     let core =
         EngineCore::assemble(dir.path(), Arc::new(registry), HarnessId::Devin, None).unwrap();
-    let chat = "acp-quiet-regression";
-    let handle = core.doc_host.open(chat).unwrap();
+    let thread = "acp-quiet-regression";
+    let handle = core.doc_host.open(thread).unwrap();
     let doc = handle.doc();
     let queue = |id: &str, payload| {
         doc.queue_command(&SessionCommandEntry {
@@ -84,7 +84,7 @@ async fn quiet_acp_prompt_stays_working_until_response() {
     for _ in 0..8 {
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert_eq!(
-            core.sessions.session_status(chat).unwrap().status,
+            core.sessions.session_status(thread).unwrap().status,
             SessionStatus::Working
         );
         assert!(
@@ -114,7 +114,7 @@ async fn quiet_acp_prompt_stays_working_until_response() {
     .await;
     wait_for(|| {
         core.sessions
-            .session_status(chat)
+            .session_status(thread)
             .is_some_and(|s| s.status == SessionStatus::Idle)
     })
     .await;
@@ -168,7 +168,7 @@ async fn quiet_acp_prompt_stays_working_until_response() {
     })
     .await;
     assert_eq!(
-        core.sessions.session_status(chat).unwrap().status,
+        core.sessions.session_status(thread).unwrap().status,
         SessionStatus::Idle
     );
 }

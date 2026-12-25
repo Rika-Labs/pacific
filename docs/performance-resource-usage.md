@@ -140,7 +140,7 @@ OpenCode automatic model discovery is included, so some memory savings depend
 on its catalog workload. Sampling starts after window configure/focus and does
 not capture the complete startup peak.
 
-Every matched run uses a fresh profile, project and chat, 10 seconds before the
+Every matched run uses a fresh profile, project and thread, 10 seconds before the
 prompt, a fixed replay cadence and 45 seconds after completion. The last ten
 seconds are reported separately from scroll/fade settling. Runs are sequential,
 with no concurrent task builds or manual interaction. Frame diagnostics are off.

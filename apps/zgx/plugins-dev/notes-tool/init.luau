@@ -16,7 +16,7 @@ pacific.tool {
 }
 
 pacific.tool {
-	name = "open_chat",
+	name = "open_thread",
 	run = function(): any
 		local session = pacific.context("session")
 		if not session then

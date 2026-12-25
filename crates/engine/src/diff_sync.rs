@@ -11,7 +11,7 @@ use tokio::io::AsyncReadExt;
 use tokio::sync::{Notify, mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
-use pacific_proto::{Chat, CheckoutDiff, DiffFileSummary};
+use pacific_proto::{Thread, CheckoutDiff, DiffFileSummary};
 
 use crate::EngineError;
 use crate::doc_host::EdgeConfig;
@@ -36,7 +36,8 @@ const EMPTY_TREE_SHA: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiffSidecar {
-    pub chat_id: String,
+    #[serde(rename = "chatId")]
+    pub thread_id: String,
     pub device_id: String,
     pub checkout_path: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -76,7 +77,7 @@ pub struct DiffFileTextPair {
 
 struct CheckoutEntry {
     identity: CheckoutIdentity,
-    chats: Mutex<Vec<Chat>>,
+    threads: Mutex<Vec<Thread>>,
     checksum: Mutex<Option<String>>,
     orphaned_since: Mutex<Option<std::time::Instant>>,
     skipped_while_orphaned: AtomicBool,
@@ -130,19 +131,19 @@ struct Interest {
     released_at: Option<Instant>,
 }
 
-pub struct ChatInterest {
+pub struct ThreadInterest {
     inner: Weak<DiffSyncInner>,
-    chat_id: String,
+    thread_id: String,
 }
 
-impl Drop for ChatInterest {
+impl Drop for ThreadInterest {
     fn drop(&mut self) {
         let Some(inner) = self.inner.upgrade() else {
             return;
         };
         {
             let mut interest = lock(&inner.interest);
-            let Some(state) = interest.get_mut(&self.chat_id) else {
+            let Some(state) = interest.get_mut(&self.thread_id) else {
                 return;
             };
             state.holders = state.holders.saturating_sub(1);
@@ -162,7 +163,7 @@ impl Drop for ChatInterest {
     }
 }
 
-fn interested_chats(inner: &DiffSyncInner) -> HashSet<String> {
+fn interested_threads(inner: &DiffSyncInner) -> HashSet<String> {
     let mut interest = lock(&inner.interest);
     interest.retain(|_, state| {
         state.holders > 0
@@ -246,7 +247,7 @@ impl CheckoutDiffSync {
         };
         let task = tokio::spawn(diff_sync_task(
             Arc::downgrade(&sync.inner),
-            workspace.watch_chats(),
+            workspace.watch_threads(),
             sync.inner.interest_changed.clone(),
             sync.inner.cancel.clone(),
         ));
@@ -271,14 +272,14 @@ impl CheckoutDiffSync {
     }
 
     pub async fn reconcile_now(&self) {
-        let chats = self.inner.workspace.watch_chats().borrow().clone();
-        reconcile(&self.inner, chats, false).await;
+        let threads = self.inner.workspace.watch_threads().borrow().clone();
+        reconcile(&self.inner, threads, false).await;
     }
 
     #[doc(hidden)]
     pub async fn repair_now(&self) {
-        let chats = self.inner.workspace.watch_chats().borrow().clone();
-        reconcile(&self.inner, chats, true).await;
+        let threads = self.inner.workspace.watch_threads().borrow().clone();
+        reconcile(&self.inner, threads, true).await;
         self.sync_all();
     }
 
@@ -295,10 +296,10 @@ impl CheckoutDiffSync {
         tracked
     }
 
-    pub fn retain_chat(&self, chat_id: &str) -> ChatInterest {
+    pub fn retain_thread(&self, thread_id: &str) -> ThreadInterest {
         let first = {
             let mut interest = lock(&self.inner.interest);
-            let state = interest.entry(chat_id.to_string()).or_default();
+            let state = interest.entry(thread_id.to_string()).or_default();
             state.holders += 1;
             let lapsed = state
                 .released_at
@@ -309,27 +310,27 @@ impl CheckoutDiffSync {
         if first {
             self.inner.interest_changed.notify_one();
         }
-        ChatInterest {
+        ThreadInterest {
             inner: Arc::downgrade(&self.inner),
-            chat_id: chat_id.to_string(),
+            thread_id: thread_id.to_string(),
         }
     }
 
-    pub(crate) fn retain_checkout(&self, root: &Path) -> Vec<ChatInterest> {
+    pub(crate) fn retain_checkout(&self, root: &Path) -> Vec<ThreadInterest> {
         let Ok(root) = std::fs::canonicalize(root) else {
             return Vec::new();
         };
-        let chats = self.inner.workspace.watch_chats().borrow().clone();
-        chats
+        let threads = self.inner.workspace.watch_threads().borrow().clone();
+        threads
             .iter()
-            .filter(|chat| chat.device_id == self.inner.device_id && !chat.archived)
-            .filter(|chat| {
-                chat.cwd
+            .filter(|thread| thread.device_id == self.inner.device_id && !thread.archived)
+            .filter(|thread| {
+                thread.cwd
                     .as_deref()
                     .and_then(|cwd| std::fs::canonicalize(cwd).ok())
                     .is_some_and(|cwd| cwd.starts_with(&root))
             })
-            .map(|chat| self.retain_chat(&chat.id))
+            .map(|thread| self.retain_thread(&thread.id))
             .collect()
     }
 
@@ -339,23 +340,23 @@ impl CheckoutDiffSync {
         }
     }
 
-    pub fn note_turn_start(&self, chat_id: &str, cwd: &str) {
+    pub fn note_turn_start(&self, thread_id: &str, cwd: &str) {
         let inner = Arc::downgrade(&self.inner);
-        let chat_id = chat_id.to_string();
+        let thread_id = thread_id.to_string();
         let cwd = PathBuf::from(cwd);
         tokio::spawn(async move {
             let Some(inner) = inner.upgrade() else { return };
             let identity = match inner.repos.checkout_identity(&cwd).await {
                 Ok(identity) => identity,
                 Err(_) => {
-                    lock(&inner.turn_trees).remove(&chat_id);
+                    lock(&inner.turn_trees).remove(&thread_id);
                     return;
                 }
             };
             match snapshot_tree(&inner.repos, &identity.root).await {
                 Ok(tree) => {
                     lock(&inner.turn_trees).insert(
-                        chat_id,
+                        thread_id,
                         TurnSnapshot {
                             root: identity.root,
                             tree,
@@ -364,16 +365,16 @@ impl CheckoutDiffSync {
                     );
                 }
                 Err(err) => {
-                    lock(&inner.turn_trees).remove(&chat_id);
-                    tracing::debug!(chat = %chat_id, error = %err,
+                    lock(&inner.turn_trees).remove(&thread_id);
+                    tracing::debug!(thread = %thread_id, error = %err,
                         "diff-sync: turn snapshot failed");
                 }
             }
         });
     }
 
-    pub fn turn_snapshot(&self, chat_id: &str) -> Option<TurnSnapshot> {
-        lock(&self.inner.turn_trees).get(chat_id).cloned()
+    pub fn turn_snapshot(&self, thread_id: &str) -> Option<TurnSnapshot> {
+        lock(&self.inner.turn_trees).get(thread_id).cloned()
     }
 
     pub async fn discard_working_tree(
@@ -437,21 +438,21 @@ async fn resolve_identity(
     }
 }
 
-async fn reconcile(inner: &Arc<DiffSyncInner>, chats: Vec<Chat>, fresh: bool) {
+async fn reconcile(inner: &Arc<DiffSyncInner>, threads: Vec<Thread>, fresh: bool) {
     let _gate = inner.reconcile_gate.lock().await;
-    let mut groups: HashMap<String, (CheckoutIdentity, Vec<Chat>)> = HashMap::new();
+    let mut groups: HashMap<String, (CheckoutIdentity, Vec<Thread>)> = HashMap::new();
     let mut resolved: HashMap<String, Option<CheckoutIdentity>> = HashMap::new();
-    let interested = interested_chats(inner);
+    let interested = interested_threads(inner);
     let mut inactive: HashSet<String> = HashSet::new();
-    for chat in chats {
-        if chat.device_id != inner.device_id {
+    for thread in threads {
+        if thread.device_id != inner.device_id {
             continue;
         }
-        if !interested.contains(&chat.id) {
-            inactive.insert(chat.id);
+        if !interested.contains(&thread.id) {
+            inactive.insert(thread.id);
             continue;
         }
-        let Some(cwd) = chat.cwd.clone() else {
+        let Some(cwd) = thread.cwd.clone() else {
             continue;
         };
         let identity = match resolved.get(&cwd) {
@@ -465,26 +466,26 @@ async fn reconcile(inner: &Arc<DiffSyncInner>, chats: Vec<Chat>, fresh: bool) {
         let Some(identity) = identity else {
             continue;
         };
-        if chat.checkout_id.as_deref() != Some(identity.id.as_str())
-            && let Err(err) = inner.workspace.set_chat_checkout(&chat.id, &identity.id)
+        if thread.checkout_id.as_deref() != Some(identity.id.as_str())
+            && let Err(err) = inner.workspace.set_thread_checkout(&thread.id, &identity.id)
         {
-            tracing::debug!(chat = %chat.id, error = %err, "diff-sync: checkoutId write failed");
+            tracing::debug!(thread = %thread.id, error = %err, "diff-sync: checkoutId write failed");
         }
         groups
             .entry(identity.id.clone())
             .or_insert_with(|| (identity, Vec::new()))
             .1
-            .push(chat);
+            .push(thread);
     }
     {
-        let current = inner.workspace.watch_chats();
+        let current = inner.workspace.watch_threads();
         let current = current.borrow();
         let live: HashSet<&str> = current
             .iter()
-            .filter(|chat| !chat.archived || interested.contains(&chat.id))
-            .map(|chat| chat.id.as_str())
+            .filter(|thread| !thread.archived || interested.contains(&thread.id))
+            .map(|thread| thread.id.as_str())
             .collect();
-        lock(&inner.turn_trees).retain(|chat_id, _| live.contains(chat_id.as_str()));
+        lock(&inner.turn_trees).retain(|thread_id, _| live.contains(thread_id.as_str()));
     }
 
     let removed: Vec<String> = {
@@ -500,8 +501,8 @@ async fn reconcile(inner: &Arc<DiffSyncInner>, chats: Vec<Chat>, fresh: bool) {
                 continue;
             }
             let inactive_away = {
-                let held = lock(&entry.chats);
-                !held.is_empty() && held.iter().all(|chat| inactive.contains(&chat.id))
+                let held = lock(&entry.threads);
+                !held.is_empty() && held.iter().all(|thread| inactive.contains(&thread.id))
             };
             if inactive_away {
                 removed.push(id.clone());
@@ -527,22 +528,22 @@ async fn reconcile(inner: &Arc<DiffSyncInner>, chats: Vec<Chat>, fresh: bool) {
         publish_watch(inner);
     }
 
-    for (checkout_id, (identity, chats)) in groups {
+    for (checkout_id, (identity, threads)) in groups {
         let existing = lock(&inner.entries).get(&checkout_id).cloned();
         match existing {
             Some(entry) => {
                 let has_new = {
-                    let mut held = lock(&entry.chats);
+                    let mut held = lock(&entry.threads);
                     let previous: HashSet<String> = held.iter().map(|c| c.id.clone()).collect();
-                    let has_new = chats.iter().any(|c| !previous.contains(&c.id));
-                    *held = chats;
+                    let has_new = threads.iter().any(|c| !previous.contains(&c.id));
+                    *held = threads;
                     has_new
                 };
                 if has_new {
                     let _ = entry.kick_tx.send(());
                 }
             }
-            None => add_entry(inner, identity, chats),
+            None => add_entry(inner, identity, threads),
         }
     }
 }
@@ -583,11 +584,11 @@ fn watch_targets(identity: &CheckoutIdentity) -> Vec<PathBuf> {
     targets
 }
 
-fn add_entry(inner: &Arc<DiffSyncInner>, identity: CheckoutIdentity, chats: Vec<Chat>) {
+fn add_entry(inner: &Arc<DiffSyncInner>, identity: CheckoutIdentity, threads: Vec<Thread>) {
     let (kick_tx, kick_rx) = mpsc::unbounded_channel();
     let entry = Arc::new(CheckoutEntry {
         identity,
-        chats: Mutex::new(chats),
+        threads: Mutex::new(threads),
         checksum: Mutex::new(None),
         orphaned_since: Mutex::new(None),
         skipped_while_orphaned: AtomicBool::new(false),
@@ -739,15 +740,15 @@ async fn sync_entry(inner: &Arc<DiffSyncInner>, entry: &Arc<CheckoutEntry>) {
     }
     publish_watch_with(inner, Some(diff));
 
-    let chats = lock(&entry.chats).clone();
+    let threads = lock(&entry.threads).clone();
     if let Some(edge) = inner
         .edge
         .as_ref()
         .filter(|_| !crate::runner::is_cloud_platform())
     {
-        for chat in &chats {
+        for thread in &threads {
             let sidecar = DiffSidecar {
-                chat_id: chat.id.clone(),
+                thread_id: thread.id.clone(),
                 device_id: inner.device_id.clone(),
                 checkout_path: entry.identity.root.to_string_lossy().to_string(),
                 branch: Some(snapshot.branch.clone()),
@@ -759,9 +760,9 @@ async fn sync_entry(inner: &Arc<DiffSyncInner>, entry: &Arc<CheckoutEntry>) {
                 truncated: snapshot.truncated,
                 published_at: chrono::Utc::now().timestamp_millis(),
             };
-            let url = format!("{}/diff/{}", edge.url.trim_end_matches('/'), chat.id);
+            let url = format!("{}/diff/{}", edge.url.trim_end_matches('/'), thread.id);
             let Ok(bearer) = edge.bearer().await else {
-                tracing::debug!(chat = %chat.id, "diff-sync: sidecar skipped (token unavailable)");
+                tracing::debug!(thread = %thread.id, "diff-sync: sidecar skipped (token unavailable)");
                 continue;
             };
             let result = inner
@@ -773,11 +774,11 @@ async fn sync_entry(inner: &Arc<DiffSyncInner>, entry: &Arc<CheckoutEntry>) {
                 .await;
             match result {
                 Ok(response) if !response.status().is_success() => {
-                    tracing::debug!(chat = %chat.id, status = %response.status(),
+                    tracing::debug!(thread = %thread.id, status = %response.status(),
                         "diff-sync: sidecar publish rejected");
                 }
                 Err(err) => {
-                    tracing::debug!(chat = %chat.id, error = %err, "diff-sync: sidecar publish failed");
+                    tracing::debug!(thread = %thread.id, error = %err, "diff-sync: sidecar publish failed");
                 }
                 Ok(_) => {}
             }
@@ -814,7 +815,7 @@ fn publish_watch(inner: &Arc<DiffSyncInner>) {
 
 async fn diff_sync_task(
     inner: Weak<DiffSyncInner>,
-    mut chats_rx: watch::Receiver<Vec<Chat>>,
+    mut threads_rx: watch::Receiver<Vec<Thread>>,
     interest_changed: Arc<Notify>,
     cancel: CancellationToken,
 ) {
@@ -822,23 +823,23 @@ async fn diff_sync_task(
     loop {
         tokio::select! {
             _ = cancel.cancelled() => break,
-            changed = chats_rx.changed() => {
+            changed = threads_rx.changed() => {
                 if changed.is_err() {
                     break;
                 }
                 let Some(inner) = inner.upgrade() else { break };
-                let chats = chats_rx.borrow_and_update().clone();
-                reconcile(&inner, chats, false).await;
+                let threads = threads_rx.borrow_and_update().clone();
+                reconcile(&inner, threads, false).await;
             }
             _ = interest_changed.notified() => {
                 let Some(inner) = inner.upgrade() else { break };
-                let chats = chats_rx.borrow().clone();
-                reconcile(&inner, chats, false).await;
+                let threads = threads_rx.borrow().clone();
+                reconcile(&inner, threads, false).await;
             }
             _ = repair.tick() => {
                 let Some(inner) = inner.upgrade() else { break };
-                let chats = chats_rx.borrow().clone();
-                reconcile(&inner, chats, true).await;
+                let threads = threads_rx.borrow().clone();
+                reconcile(&inner, threads, true).await;
                 for entry in lock(&inner.entries).values() {
                     if !entry.watched_live() {
                         let _ = entry.kick_tx.send(());

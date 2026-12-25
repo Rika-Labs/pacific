@@ -2,7 +2,7 @@ use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConversationDeepLink {
-    pub chat_id: String,
+    pub thread_id: String,
     pub workspace: String,
 }
 
@@ -12,20 +12,20 @@ pub fn workspace_locator_of(scope: &str, identity: &str) -> String {
     format!("{:x}", hash.finalize())[..16].to_string()
 }
 
-pub fn conversation_link(chat_id: &str, workspace: &str) -> String {
+pub fn conversation_link(thread_id: &str, workspace: &str) -> String {
     format!(
         "pacific://open/chat/{}?workspace={}",
-        encode_component(chat_id),
+        encode_component(thread_id),
         encode_component(workspace)
     )
 }
 
 /// Where a conversation opens from anywhere, a commit on GitHub say, which only links `https`: a
 /// page that hands `conversation_link` to the app.
-pub fn conversation_page(chat_id: &str, workspace: &str) -> String {
+pub fn conversation_page(thread_id: &str, workspace: &str) -> String {
     format!(
         "https://pacific.rikalabs.sh/open/chat/{}?workspace={}",
-        encode_component(chat_id),
+        encode_component(thread_id),
         encode_component(workspace)
     )
 }
@@ -34,8 +34,8 @@ pub fn parse_conversation_link(url: &str) -> Result<ConversationDeepLink, &'stat
     let rest = url
         .strip_prefix("pacific://open/chat/")
         .ok_or("not a Pacific conversation link")?;
-    let (chat_id, query) = rest.split_once('?').ok_or("missing workspace locator")?;
-    if chat_id.is_empty() || chat_id.contains('/') {
+    let (thread_id, query) = rest.split_once('?').ok_or("missing workspace locator")?;
+    if thread_id.is_empty() || thread_id.contains('/') {
         return Err("invalid conversation id");
     }
     let workspace = query
@@ -43,7 +43,7 @@ pub fn parse_conversation_link(url: &str) -> Result<ConversationDeepLink, &'stat
         .find_map(|part| part.strip_prefix("workspace="))
         .ok_or("missing workspace locator")?;
     Ok(ConversationDeepLink {
-        chat_id: decode_component(chat_id)?,
+        thread_id: decode_component(thread_id)?,
         workspace: decode_component(workspace)?,
     })
 }
@@ -91,7 +91,7 @@ mod tests {
         assert_eq!(
             parse_conversation_link(&link).unwrap(),
             ConversationDeepLink {
-                chat_id: "chat/with space".into(),
+                thread_id: "chat/with space".into(),
                 workspace: "workspace:one".into(),
             }
         );

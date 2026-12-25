@@ -2,7 +2,7 @@ import type { Verified } from "../auth";
 import type { Env } from "../env";
 import { json } from "../http";
 import { readCapped } from "../read-capped";
-import { runnerChatGate } from "../runner-access";
+import { runnerThreadGate } from "../runner-access";
 
 export const MAX_HANDOFF_BYTES = 64 * 1024 * 1024;
 export const HANDOFF_TTL_MS = 24 * 3600_000;
@@ -63,7 +63,7 @@ export const handleHandoffRoute = async (
     if (method === "DELETE") {
       return json({ error: "forbidden", message: "Runner tokens cannot delete handoff bundles." }, 403);
     }
-    const admission = await runnerChatGate(env, auth, chatId, nowMs);
+    const admission = await runnerThreadGate(env, auth, chatId, nowMs);
     if (admission.refused) return admission.refused;
   } else if (auth.kind !== "user") {
     return json({ error: "forbidden" }, 403);

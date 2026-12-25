@@ -1,6 +1,6 @@
-# Bounded chat synchronization
+# Bounded thread synchronization
 
-Historical chat count must not determine concurrent network resource use. Local
+Historical thread count must not determine concurrent network resource use. Local
 inspection, a document's lifetime, and its sync client's lifetime are separate.
 The changes require no manual data cleanup. They do not change the OS file limit.
 
@@ -18,17 +18,17 @@ Before reserving a slot, the dispatcher selects an operation using snapshot
 epoch metadata and current registry ownership. Cold snapshots are loaded only
 after a slot is available, then eligibility is checked again against the opened
 document. A saturated host can scan durable jobs without deserializing their
-histories. Modern chats
-join normally; only the owning host seeds a legacy chat. Wakes for an explicitly
-foreign legacy chat retire by captured version without touching outgoing batches
-or consuming a slot. A missing registry row still represents a possible new chat,
+histories. Modern threads
+join normally; only the owning host seeds a legacy thread. Wakes for an explicitly
+foreign legacy thread retire by captured version without touching outgoing batches
+or consuming a slot. A missing registry row still represents a possible new thread,
 and a local chat2 epoch still overrides stale legacy registry metadata. A modern
 registry row overtaking an old handle defers admission until cutover replaces it,
 without retiring its wake.
 
 A single dispatcher per host admits at most 28 clients, up to four per 100 ms tick.
 It gives a background selection one in every four admissions, with oldest-service
-ordering within each class. The disk backlog is paged by chat ID, rather than
+ordering within each class. The disk backlog is paged by thread ID, rather than
 materialized as thousands of documents or semaphore-waiting tasks. A served quiet
 background client releases its slot; a warm interactive client has a 10 s reuse
 grace after catch-up completes. Incomplete catch-up cannot be retired by that
@@ -39,7 +39,7 @@ snapshot; actor ownership is retained throughout shutdown so a cancelled close
 cannot detach the actor.
 All session waits, including handshake, backfill and backpressured sends, are
 interruptible by shutdown. Local rotation requires all 28 slots to be occupied and an
-eligible chat without a client to be waiting. Pending batches on an existing
+eligible thread without a client to be waiting. Pending batches on an existing
 client do not count as contention. Each rotation retires one client and waits
 for its teardown before another handoff. Transcript/queue views
 and agent writer leases protect resident documents, but transport ownership is
@@ -47,7 +47,7 @@ now scheduled separately.
 
 ## Focus and service turns
 
-`FocusChat {chatId}` records explicit viewport navigation, including returning to
+`FocusThread {chatId}` records explicit viewport navigation, including returning to
 an already open thread or live subagent panel. It uses a monotonic sequence,
 separate from the cache's access timestamp. Automatic opens, MCP reads, agent
 output, watch retries and socket reconnects do not refresh this priority. Frozen
@@ -83,7 +83,7 @@ per profile. The same teardown accounting and service safeguards apply. No
 rotation runs solely because an already-connected document has pending updates.
 
 A live subagent's independent transcript consumes one of the same slots as a
-parent chat. Thus 20 parent chats plus 28 live subagent transcripts request 48
+parent thread. Thus 20 parent threads plus 28 live subagent transcripts request 48
 clients and share 28 slots in one profile. Twenty agents is a measured workload
 recommendation, not an agent-launch limit or a reservation of 20 sync slots.
 
@@ -93,16 +93,16 @@ a one-shot MCP read releases its lease without waiting for another document
 event. `subscribe_scoped` owns cancellation without waiting for the first item;
 `subscribe_checked` additionally waits for server acknowledgement.
 
-Process-wide chat data budgets allow 32 socket lifetimes, four simultaneous dials
+Process-wide thread data budgets allow 32 socket lifetimes, four simultaneous dials
 and eight HTTP requests. At most six background HTTP requests hold slots, leaving
 two for interactive requests. Socket permits live in the pump until teardown;
 HTTP permits cover the response body. Dial starts are spaced by 50 ms. HTTP idle
 pool retention is bounded separately. Registry/device control links are outside
-the chat budget; Git, terminal processes, DNS, Happy Eyeballs connection attempts
+the thread budget; Git, terminal processes, DNS, Happy Eyeballs connection attempts
 and other features still consume descriptors outside it. These caps leave room
 for them but cannot guarantee headroom against arbitrary unrelated resource use.
 
-A typed EMFILE/ENFILE cause pauses chat admission for two seconds. Reconnects use
+A typed EMFILE/ENFILE cause pauses thread admission for two seconds. Reconnects use
 jitter and the same budgets, including the HTTP fallback. Admission has at most
 128 queued permit requests. Cancelling client construction aborts its actor and
 fallback; it cannot detach a socket-owning task.
@@ -139,13 +139,13 @@ durable job and use the existing transport recovery deadlines.
 
 New hosts advertise `nudgeAck=1`. The edge persists a wake before sending it and
 keeps it until the host confirms local durable admission. An opaque token fences
-old ACKs against newer wakes for the same chat. Delivery uses a 64-receipt window
+old ACKs against newer wakes for the same thread. Delivery uses a 64-receipt window
 and a five-second alarm for retry. A reconnect starts a fresh window.
 
-The edge keeps at most 4096 distinct queued chat wakes. At capacity it returns 503
+The edge keeps at most 4096 distinct queued thread wakes. At capacity it returns 503
 without discarding accepted work, and persists an overflow reconciliation marker.
 The host accepts that marker durably, waits for registry synchronization, and
-scans owned chat IDs in resumable pages of 32. The sender's command/outbox remains
+scans owned thread IDs in resumable pages of 32. The sender's command/outbox remains
 the source of truth; a wake is only a notification to look for work.
 
 Deploying the edge before or after the engine is supported: old edges omit tokens,
@@ -159,9 +159,9 @@ the new delivery/resource guarantees.
 
 `SyncStatus.resources` exposes process budget use/limits, pending admissions, open
 documents, cumulative document loads, retention reasons, durable batch/job counts, Linux descriptor count
-and the Unix soft descriptor limit. A per-chat `state` and additive
-`ChatConnectivity.syncState` distinguish local, queued, connecting, synchronized,
-offline and storage-error states. The selected chat's connection caption displays
+and the Unix soft descriptor limit. A per-thread `state` and additive
+`ThreadConnectivity.syncState` distinguish local, queued, connecting, synchronized,
+offline and storage-error states. The selected thread's connection caption displays
 queued sync or persistence trouble without exposing internal limits.
 
 Relevant checks:
@@ -178,7 +178,7 @@ npm test
 ```
 
 The resource regression lowers RLIMIT_NOFILE to 256 only in an isolated child,
-queues 1000 chats, serves real loopback WebSockets, drops connections together,
+queues 1000 threads, serves real loopback WebSockets, drops connections together,
 checks bounded documents/transports, repeatedly launches Git, waits for durable
 work to drain, and checks socket release on shutdown. It measures a two-worker
 headless test process, not the complete desktop application's platform baseline.
@@ -186,14 +186,14 @@ The workerd tests use real DO SQLite and sockets for old ACKs, retry, overflow a
 more-than-256-wake delivery. Other coverage checks restart publication, lost ACKs,
 checkpoint rejection, constructor/shutdown cancellation and the view-attachment
 race. Loopback lifecycle tests hold 28 valid checkpoints beyond the idle
-grace, verify durable snapshots after release, and admit an unrelated chat while
+grace, verify durable snapshots after release, and admit an unrelated thread while
 a renewed wake waits on a peer stalled before ROWS_DONE without replacing it.
-The 48-chat regression runs three waves of wake receipts and local edits with
+The 48-thread regression runs three waves of wake receipts and local edits with
 eight viewed/writer clients, checking zero reconnects for those clients,
 the 28-client cap, and complete durable backlog drainage. Additional tests cover
 spare capacity, active outboxes at capacity, retiring only one client for one
 waiter, and stale socket/HTTP replies arriving after a newer wake.
-Another 48-chat case fills all 28 slots with fresh views and drains the waiting
+Another 48-thread case fills all 28 slots with fresh views and drains the waiting
 jobs after one view closes. Lifecycle tests serialize their process-wide budget
 use while the normal test runner stays parallel. Regressions cover metadata-only
 cold discovery before a service turn, focus handoffs without immediate reconnect

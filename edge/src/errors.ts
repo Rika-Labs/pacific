@@ -132,7 +132,7 @@ const STILL_MOVING_NODES_RE = /\(still moving:[ \t]*@\d+(?:[ \t]+@\d+)*[ \t]*\)/
 const LOADED_PLUGIN_HASH_RE =
   /((?:^|[/\\])\.loaded[/\\][^/\\\s:"'`<>]+[/\\])[0-9a-f]{8,64}(?=[/\\:\s"'`<>)]|$)/gi;
 
-/** Normalize volatile tokens (UUIDs, subagent chat IDs, hex pointers,
+/** Normalize volatile tokens (UUIDs, subagent thread IDs, hex pointers,
  * timestamps, Cloudflare reference ids, plugin snapshot hashes, layout node
  * lists, large ints, temp paths) so recurring instances of the same crash
  * group into one issue. */

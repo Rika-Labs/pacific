@@ -10,12 +10,13 @@ local function eventually(app: any, ok: () -> boolean, ms: number?): boolean
 end
 
 local function panel_width(app: any): number
-	for line in app:tree("#shell"):gmatch("[^\n]+") do
-		if line:find(" #shell-files", 1, true) then
-			return tonumber(line:match(" %-?%d+,%-?%d+ (%d+)x%d+")) or 0
+	local most = 0
+	for line in app:tree("#shell-files"):gmatch("[^\n]+") do
+		if line:find(" #panel-pane-", 1, true) and not line:find(" hidden", 1, true) then
+			most = math.max(most, tonumber(line:match(" %-?%d+,%-?%d+ (%d+)x%d+")) or 0)
 		end
 	end
-	return 0
+	return most
 end
 
 local function open(): any
@@ -38,63 +39,63 @@ local function settled(app: any): number
 	return last
 end
 
-local function show_chat(app: any, title: string)
+local function show_thread(app: any, title: string)
 	app:click(`#shell-sidebar >> role:button "{title}"`)
 end
 
-test("switching to a chat with its panel open or closed lands at once, no step", function()
+test("switching to a thread with its panel open or closed lands at once, no step", function()
 	local app = open()
-	show_chat(app, "Fix the build")
+	show_thread(app, "Fix the build")
 	app:frames(20)
-	app:click('#titlebar >> role:button "Panel"')
+	app:click("#titlebar-split")
 	local open_w = settled(app)
 	expect(open_w > 300).to_be(true)
-	show_chat(app, "Write the docs")
+	show_thread(app, "Write the docs")
 	app:frames(1)
 	expect(panel_width(app)).to_be(0)
-	show_chat(app, "Fix the build")
+	show_thread(app, "Fix the build")
 	app:frames(1)
 	expect(panel_width(app)).to_be(open_w)
-	app:click('#shell-sidebar >> role:button "New chat"')
+	app:click('#titlebar >> role:button "New thread"')
 	app:frames(1)
 	expect(panel_width(app)).to_be(0)
-	show_chat(app, "Fix the build")
+	show_thread(app, "Fix the build")
 	app:frames(1)
 	expect(panel_width(app)).to_be(open_w)
 end)
 
 test("the person's own toggle of the panel still eases open and shut", function()
 	local app = open()
-	show_chat(app, "Fix the build")
+	show_thread(app, "Fix the build")
 	app:frames(20)
-	app:click('#titlebar >> role:button "Panel"')
+	app:click("#titlebar-split")
 	app:frames(3)
 	local mid = panel_width(app)
 	local open_w = settled(app)
 	expect(mid > 0 and mid < open_w).to_be(true)
-	app:click('#titlebar >> role:button "Panel"')
+	app:click("#titlebar-split")
 	app:frames(3)
 	local closing = panel_width(app)
 	expect(closing > 0 and closing < open_w).to_be(true)
 end)
 
-test("arriving at a chat whose panel is open at a chosen width, it's that width from the first frame", function()
+test("arriving at a thread whose panel is open at a chosen width, it's that width from the first frame", function()
 	local app = open()
 	app:resize(1283, 800)
 	app:frames(30)
-	show_chat(app, "Fix the build")
+	show_thread(app, "Fix the build")
 	app:frames(20)
-	app:click('#titlebar >> role:button "Panel"')
+	app:click("#titlebar-split")
 	settled(app)
-	app:click('#shell-chats >> role:slider "Resize files"')
+	app:click('#shell-threads >> role:slider "Resize sides"')
 	for _ = 1, 12 do
 		app:key("ArrowRight")
 	end
 	local chosen = settled(app)
 	for _ = 1, 3 do
-		show_chat(app, "Write the docs")
+		show_thread(app, "Write the docs")
 		expect(settled(app)).to_be(0)
-		show_chat(app, "Fix the build")
+		show_thread(app, "Fix the build")
 		local seen = {}
 		local wrong = false
 		for _ = 1, 20 do
@@ -109,25 +110,25 @@ test("arriving at a chat whose panel is open at a chosen width, it's that width 
 	end
 end)
 
-test("arriving after the window resized on a chat with no panel, the panel stands at its width from the first frame", function()
+test("arriving after the window resized on a thread with no panel, the panel stands at its width from the first frame", function()
 	local app = open()
 	app:resize(1400, 800)
 	app:frames(30)
-	show_chat(app, "Fix the build")
+	show_thread(app, "Fix the build")
 	app:frames(20)
-	app:click('#titlebar >> role:button "Panel"')
+	app:click("#titlebar-split")
 	settled(app)
-	app:click('#shell-chats >> role:slider "Resize files"')
+	app:click('#shell-threads >> role:slider "Resize sides"')
 	for _ = 1, 4 do
 		app:key("ArrowLeft")
 	end
 	settled(app)
 	for _, w in { 1150, 1000, 1300 } do
-		show_chat(app, "Write the docs")
+		show_thread(app, "Write the docs")
 		expect(settled(app)).to_be(0)
 		app:resize(w, 800)
 		app:frames(10)
-		show_chat(app, "Fix the build")
+		show_thread(app, "Fix the build")
 		local seen = {}
 		for _ = 1, 20 do
 			app:frames(1)
@@ -150,19 +151,18 @@ local function width_of(app: any, id: string): number?
 	end
 	return nil
 end
-test("the panel's content keeps one width as the panel opens and closes, follows it as it expands and collapses, and the page under it keeps one", function()
+test("a split tab's content keeps one width as it opens and closes", function()
 	local app = open()
-	show_chat(app, "Fix the build")
+	show_thread(app, "Fix the build")
 	app:frames(20)
-	local function widths(click: string, ids: { string }): { [string]: { number } }
+	local CONTENT, PAGE = "panel-empty", "shell-page-side"
+	local function widths(click: string): { [string]: { number } }
 		app:click(click)
-		local seen: { [string]: { number } } = {}
+		local seen: { [string]: { number } } = { [CONTENT] = {}, [PAGE] = {} }
 		for _ = 1, 30 do
 			app:frames(1)
-			for _, id in ids do
+			for id, list in seen do
 				local w = width_of(app, id)
-				local list = seen[id] or {}
-				seen[id] = list
 				if w and list[#list] ~= w then
 					table.insert(list, w)
 				end
@@ -170,40 +170,37 @@ test("the panel's content keeps one width as the panel opens and closes, follows
 		end
 		return seen
 	end
-	local function one(seen: { [string]: { number } }, id: string, step: string): number
-		local list = seen[id] or {}
-		expect(`{step}: {id} at {table.concat(list, ", ")}`).to_be(`{step}: {id} at {list[1]}`)
-		return list[1]
-	end
-	local CONTENT, PAGE = "shell-files-content", "shell-page-room"
-	local opening = widths('#titlebar >> role:button "Panel"', { CONTENT, PAGE })
-	local rest = one(opening, CONTENT, "opening")
+	local opening = widths("#titlebar-split")
+	expect(table.concat(opening[CONTENT], ", ")).to_be(tostring(opening[CONTENT][1]))
 	expect(#opening[PAGE] > 4).to_be(true)
-	local beside = opening[PAGE][#opening[PAGE]]
-	local function follows(seen: { [string]: { number } }, step: string, from: number, to: number)
-		local list = seen[CONTENT] or {}
-		local all = `{step}: {table.concat(list, ", ")}`
-		expect(#list >= 4).to_be(true)
-		expect(list[#list]).to_be(to)
-		local was = from
-		for _, w in list do
-			expect(math.abs(w - was) <= math.abs(to - from) / 2 and (w - was) * (to - from) >= 0 and all or "").to_be(all)
-			was = w
-		end
-	end
-	local expanding = widths("#panel-expand", { CONTENT, PAGE })
-	local wide = (expanding[CONTENT] or {})[#(expanding[CONTENT] or {})] or 0
-	expect(wide > rest + 200).to_be(true)
-	follows(expanding, "expanding", rest, wide)
-	expect(one(expanding, PAGE, "expanding")).to_be(beside)
-	local collapsing = widths("#panel-expand", { CONTENT, PAGE })
-	follows(collapsing, "collapsing", wide, rest)
-	expect(one(collapsing, PAGE, "collapsing")).to_be(beside)
-	local closing = widths('#titlebar >> role:button "Panel"', { CONTENT })
-	expect(one(closing, CONTENT, "closing")).to_be(rest)
+	local rest = opening[CONTENT][1]
+	local closing = widths("#titlebar-split")
+	expect(table.concat(closing[CONTENT], ", ")).to_be(tostring(rest))
 	expect(panel_width(app)).to_be(0)
 	expect(width_of(app, CONTENT)).to_be_nil()
-	widths('#titlebar >> role:button "Panel"', { CONTENT })
-	widths("#panel-expand", { CONTENT })
-	expect(one(widths('#titlebar >> role:button "Panel"', { CONTENT }), CONTENT, "closing expanded")).to_be(wide)
+end)
+
+test("a tab over the whole view, split, eases beside its thread, never past where it ends", function()
+	local app = open()
+	show_thread(app, "Fix the build")
+	app:frames(20)
+	app:click('role:button "New Tab"')
+	app:frames(20)
+	app:click("#panel-open-browser")
+	app:frames(2)
+	local whole = panel_width(app)
+	expect(whole > 800).to_be(true)
+	app:click("#titlebar-split")
+	local last, steps = whole, 0
+	for _ = 1, 40 do
+		app:frames(1)
+		local w = panel_width(app)
+		expect(w <= last).to_be(true)
+		if w < last then
+			steps += 1
+		end
+		last = w
+	end
+	expect(steps > 4).to_be(true)
+	expect(last < 600).to_be(true)
 end)

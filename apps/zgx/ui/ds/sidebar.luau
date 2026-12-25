@@ -49,6 +49,8 @@ export type Session = {
 	shelf: string?,
 	rank: number?,
 	project: string?,
+	space_hue: string?,
+	needs: number?,
 }
 export type PullRequest = { number: number, state: ("open" | "merged" | "closed" | "draft")?, title: string? }
 export type Project = { id: string, name: string, hue: string?, src: string?, emoji: string?, icon: string?, empty: boolean?, unused: boolean?, sessions: { Session } }
@@ -93,10 +95,15 @@ export type Props = {
 	projects: Live<{ Project }>,
 	user: Live<User>?,
 	top: (number | () -> number)?,
+	head: (() -> number)?,
 	on_new: ((project: string?, device: string?) -> ())?,
+	spaces: Live<{ Session }>?,
+	on_new_space: (() -> ())?,
 	on_search: (() -> ())?,
+	actions: boolean?,
 	pages: State<{ any }>?,
 	on_page: ((page: any) -> ())?,
+	on_again: (() -> ())?,
 	on_archive: ((id: string) -> ())?,
 	activity: State<boolean>?,
 	on_activity_settings: (() -> ())?,
@@ -216,6 +223,7 @@ type Index = {
 	by_id: { [string]: Session },
 	archived: { [string]: Session },
 	pinned_ids: { string },
+	spaces: { Session },
 	everything: { Session },
 	devices: { string },
 	here: string?,
@@ -733,7 +741,7 @@ return ui.component(function(props: Props): Node
 	local index = ui.computed(function(): Index
 		local projects = follow(props.projects, {} :: { Project })
 		local here: string? = follow(props.here, nil :: string?)
-		local out: Index = { projects = projects, project_of = {}, by_project = {}, by_id = {}, archived = {}, pinned_ids = {}, everything = {}, devices = {}, here = here }
+		local out: Index = { projects = projects, project_of = {}, by_project = {}, by_id = {}, archived = {}, pinned_ids = {}, spaces = {}, everything = {}, devices = {}, here = here }
 		for _, p in follow(props.known, {} :: { Project }) do
 			out.by_project[p.id] = p
 		end
@@ -751,6 +759,10 @@ return ui.component(function(props: Props): Node
 		for _, s in follow(props.pinned, {} :: { Session }) do
 			out.by_id[s.id] = s
 			table.insert(out.pinned_ids, s.id)
+		end
+		for _, s in follow(props.spaces, {} :: { Session }) do
+			out.by_id[s.id] = s
+			table.insert(out.spaces, s)
 		end
 		local seen: { [string]: boolean } = {}
 		if here then
@@ -1351,6 +1363,11 @@ return ui.component(function(props: Props): Node
 					subagents_pill(function(): number
 						return cur().subagents or 0
 					end),
+					if s.space_hue
+						then SessionRow.needs(function(): number
+							return cur().needs or 0
+						end)
+						else nil,
 					SessionRow.Corner {
 						cur = cur,
 						hovered = hovered,
@@ -1395,6 +1412,9 @@ return ui.component(function(props: Props): Node
 					return
 				end
 				mark.clear()
+				if selected:peek() == s.id and props.on_again then
+					props.on_again()
+				end
 				selected:set(s.id)
 				if on_pick then
 					on_pick()
@@ -1576,7 +1596,7 @@ return ui.component(function(props: Props): Node
 		return false
 	end
 
-	local function section(title: Message, open: State<boolean>?, count: (() -> number)?): Node
+	local function section(title: Message, open: State<boolean>?, count: (() -> number)?, trail: Node?): Node
 		local foldable = open ~= nil
 		return ui.div(folds({
 			class = "section-header",
@@ -1588,6 +1608,12 @@ return ui.component(function(props: Props): Node
 					return (open :: State<boolean>):get()
 				end else nil,
 				count = count,
+				trail = trail,
+				trail_shown = if trail
+					then function(): boolean
+						return true
+					end
+					else nil,
 				on_toggle = if foldable
 					then function()
 						(open :: State<boolean>):set(not (open :: State<boolean>):peek())
@@ -1814,9 +1840,9 @@ return ui.component(function(props: Props): Node
 
 	local function new_corner(g: Group, now: () -> Group): Node
 		local project_name = g.project_name or g.name :: string
-		local key, args = "ds.sidebar.new_chat_in", { name = project_name } :: { [string]: any }
+		local key, args = "ds.sidebar.new_thread_in", { name = project_name } :: { [string]: any }
 		if g.device then
-			key, args = "ds.sidebar.new_chat_in_on", { name = project_name, device = g.device }
+			key, args = "ds.sidebar.new_thread_in_on", { name = project_name, device = g.device }
 		end
 		return corner(key, "plus", function()
 			if props.on_new then
@@ -1906,27 +1932,33 @@ return ui.component(function(props: Props): Node
 		}, tall
 	end
 
-	local top = ui.column {
+	local top_rows: { [any]: any } = {
 		hook = if is_island then "rail.actions" else "sidebar.actions",
 		id = if is_island then nil else "sidebar-actions",
 		w_full = true,
 		gap = "$pacific.list.gap",
 		shrink = 0,
-		row {
+		mb = function(): any
+			local rows = is_island or props.actions ~= false or (props.pages ~= nil and #props.pages:get() > 0)
+			return if rows then 0 else ui.raw(-((ui.theme.get("space.2") :: number?) or 8), "no rows here, so no gap after them")
+		end,
+	}
+	if is_island or props.actions ~= false then
+		table.insert(top_rows, row {
 			name = function(): string
-				return locale.s("ds.sidebar.new_chat")
+				return locale.s("ds.sidebar.new_thread")
 			end,
 			lead = Icon { name = "plus", size = 16 },
 			words = line(label(function(): string
-				return locale.s("ds.sidebar.new_chat")
+				return locale.s("ds.sidebar.new_thread")
 			end, nil, "$font.weight.medium"), hint(ui.shortcut_text("cmd+n"))),
 			on_click = function()
 				if props.on_new then
 					props.on_new(nil)
 				end
 			end,
-		},
-		row {
+		})
+		table.insert(top_rows, row {
 			name = function(): string
 				return locale.s("ds.sidebar.search")
 			end,
@@ -1935,36 +1967,37 @@ return ui.component(function(props: Props): Node
 				return locale.s("ds.sidebar.search")
 			end), hint(ui.shortcut_text("cmd+k"))),
 			on_click = props.on_search,
-		},
-		if props.pages
-			then ui.each(props.pages, function(_: any, _i: number, now: State<any>): Node
-				local function title(): string
-					return now:get().title or ""
-				end
-				return row {
-					name = title,
-					class = "plugin-page-row",
-					lead = ui.presence(function(): string
-						return now:get().icon or "widget"
-					end, function(icon: string): Node
-						return Icon { name = icon :: any, size = 16 }
-					end),
-					words = line(label(title)),
-					on_click = function()
-						if props.on_page then
-							props.on_page(now:peek())
-						end
-					end,
-				}
-			end, {
-				key = function(p: any): string
-					return `{p.plugin}/{p.id}`
+		})
+	end
+	if props.pages then
+		table.insert(top_rows, ui.each(props.pages, function(_: any, _i: number, now: State<any>): Node
+			local function title(): string
+				return now:get().title or ""
+			end
+			return row {
+				name = title,
+				class = "plugin-page-row",
+				lead = ui.presence(function(): string
+					return now:get().icon or "widget"
+				end, function(icon: string): Node
+					return Icon { name = icon :: any, size = 16 }
+				end),
+				words = line(label(title)),
+				on_click = function()
+					if props.on_page then
+						props.on_page(now:peek())
+					end
 				end,
-				w_full = true,
-				gap = "$pacific.list.gap",
-			})
-			else nil,
-	}
+			}
+		end, {
+			key = function(p: any): string
+				return `{p.plugin}/{p.id}`
+			end,
+			w_full = true,
+			gap = "$pacific.list.gap",
+		}))
+	end
+	local top = ui.column(top_rows)
 
 	local function sessions_of(ids: { string }): { Session }
 		local out: { Session } = {}
@@ -1982,6 +2015,7 @@ return ui.component(function(props: Props): Node
 		local pins_open = opened["::pinned"]
 		local archived_open = opened["::archived"]
 		local activity_open = opened["::activity"]
+		local spaces_open = opened["::spaces"]
 		local function shelf_open(key: string): State<boolean>
 			local k = `::shelf:{key}`
 			return {
@@ -2112,6 +2146,7 @@ return ui.component(function(props: Props): Node
 			pins_open = pins_open,
 			archived_open = archived_open,
 			activity_open = activity_open,
+			spaces_open = spaces_open,
 			groups_open = groups_open,
 			empties_open = empties_open,
 			shelf_open = shelf_open,
@@ -2143,6 +2178,13 @@ return ui.component(function(props: Props): Node
 				end, function(on: boolean)
 					empties_open:set(on)
 				end, true, FLY)
+			end,
+			spaces = function(): Fold
+				return fold_of("spaces", function(): boolean
+					return spaces_open:peek()
+				end, function(on: boolean)
+					spaces_open:set(on)
+				end)
 			end,
 			activity = function(): Fold
 				return fold_of("activity", function(): boolean
@@ -2466,6 +2508,20 @@ return ui.component(function(props: Props): Node
 					drop_row(zoned({ f }, for_drag), "pinned", "ds.sidebar.drop_to_pin")
 				end
 				room(zoned({ f }, for_drag), "pinned", "pinned")
+			end
+		end
+		if props.on_new_space then
+			local own: { Session } = {}
+			for _, s in index:get().spaces do
+				if not placed[s.id] then
+					table.insert(own, s)
+				end
+			end
+			local f = fold.spaces()
+			add({ kind = "title", key = "title:spaces", place = "regular", chain = {}, title = "ds.sidebar.spaces", n = #own, fold = fold.spaces, open = fold.spaces_open, base = title_h })
+			sessions_rows("spaces", own, "none", { f }, "regular", nil, folding({}, f))
+			if f.present and #own > 0 then
+				room({ f }, "regular", "spaces")
 			end
 		end
 		if act then
@@ -3625,7 +3681,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 			if it.kind == "title" then
 				node = section(locale.t(it.title :: string), fold.switch(it.fold :: () -> Fold, it.open :: State<boolean>), function(): number
 					return now().n or 0
-				end)
+				end, if it.key == "title:spaces" then corner("ds.sidebar.new_space", "plus", props.on_new_space) else nil)
 			elseif it.kind == "own" then
 				node = own_title((it.sec :: Section).id, function(): (Section, number)
 					local cur = now()
@@ -3927,6 +3983,16 @@ fn layer(input:LayerInput)->vec4<f32> {
 				if #p.pinned > 0 then
 					table.insert(out, { key = "pinned", name = "Pinned", sessions = sessions_of(p.pinned) })
 				end
+				local held_spaces: { Session } = {}
+				local put_by = placed_in(p)
+				for _, s in index:get().spaces do
+					if not put_by[s.id] then
+						table.insert(held_spaces, s)
+					end
+				end
+				if #held_spaces > 0 then
+					table.insert(out, { key = "section:::spaces", name = locale.s("ds.sidebar.spaces"), sessions = held_spaces })
+				end
 				local narrow = props.narrowed ~= nil and props.narrowed()
 				for _, sec in p.sections do
 					local own = sessions_of(sec.sessions)
@@ -4118,6 +4184,8 @@ fn layer(input:LayerInput)->vec4<f32> {
 			icon = "more-horizontal",
 			label = locale.t("ds.sidebar.view.options"),
 			tooltip = locale.s("ds.sidebar.view.options"),
+			w = if props.card then im.control else nil,
+			h = if props.card then im.control else nil,
 			tone = "bar",
 			lit = view_open,
 			on_click = function()
@@ -4469,6 +4537,9 @@ fn layer(input:LayerInput)->vec4<f32> {
 			return t or 0
 		end
 		local top_prop: any = if type(props.top) == "function" then props.top else (props.top or 0)
+		local function head(): number
+			return if props.head then props.head() else 0
+		end
 		local body: { [any]: any } = {
 			id = if is_island then nil else "sidebar-content",
 			w = function(): number
@@ -4484,7 +4555,9 @@ fn layer(input:LayerInput)->vec4<f32> {
 			shrink = 0,
 			px = ui.raw(PAD, "its inset, counted in its rows' widths"),
 			pt = if props.card
-				then ui.raw(PAD, "the card's own inset")
+				then function(): number
+					return ui.raw(math.max(head(), PAD), "the title bar's controls over it, or the card's own inset")
+				end
 				else function(): number
 					return ui.raw(top_inset() + 4, "the title bar's strip over it, then its own inset")
 				end,
@@ -4590,6 +4663,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 			relative = true,
 			if props.card
 				then ui.div {
+					id = "sidebar-card",
 					absolute = true,
 					left = 0,
 					right = 0,
@@ -4597,9 +4671,9 @@ fn layer(input:LayerInput)->vec4<f32> {
 					bottom = 5,
 					overflow = "hidden",
 					rounded = "$pacific.inset.radius",
-					bg = "$pacific.inset.bg",
+					bg = "$pacific.sidebar.bg",
 					border = 1,
-					border_color = "$pacific.inset.edge",
+					border_color = "$pacific.sidebar.edge",
 					ui.column(body),
 				}
 				else ui.column(body),
@@ -4610,7 +4684,9 @@ fn layer(input:LayerInput)->vec4<f32> {
 					left = 0,
 					right = 0,
 					top = 0,
-					h = top_prop,
+					h = function(): number
+						return ui.raw(top_inset() + head(), "the title bar's line")
+					end,
 					window_drag = true,
 				}
 				else ui.div {},
@@ -4618,14 +4694,14 @@ fn layer(input:LayerInput)->vec4<f32> {
 				absolute = true,
 				left = function(): number
 					if props.card then
-						return ui.raw(TitleBar.controls_end() - 10 + 8 - 5, "past the title bar's controls, by its group gap")
+						return ui.raw(TitleBar.last_control_end() + island.metrics().bar_gap - before, "past the title bar's controls, by its uniform control gap")
 					end
 					local button = (ui.theme.get("pacific.icon_button.md") :: number?) or 24
 					return room() - PAD - button
 				end,
 				top = if props.top
 					then function(): number
-						return TitleBar.middle() - 12
+						return TitleBar.middle() - island.metrics().control / 2
 					end
 					else PAD,
 				opacity = shown_wide,

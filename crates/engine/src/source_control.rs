@@ -68,6 +68,19 @@ pub fn valid_pr_repository(repository: &str) -> bool {
         })
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchPullRequest {
+    pub number: u64,
+    pub url: String,
+    pub title: String,
+    pub state: pacific_proto::ChangeRequestState,
+    pub branch: String,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merged_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
 type PrResult = Result<serde_json::Value, ChangeRequestError>;
 type PrFetch = futures::future::Shared<futures::future::BoxFuture<'static, PrResult>>;
 
@@ -407,6 +420,84 @@ impl GitHubCli {
             .map_err(|_| ChangeRequestError::Decode)
     }
 
+    pub(crate) async fn branch_pull_requests(
+        &self,
+        repository: &str,
+        refresh: bool,
+    ) -> Result<Vec<BranchPullRequest>, ChangeRequestError> {
+        if !valid_pr_repository(repository) {
+            return Err(ChangeRequestError::UnsupportedRepository);
+        }
+        let github = self.clone();
+        let repository = repository.to_owned();
+        let value = self
+            .cached_pr_request(format!("branches:{repository}"), refresh, async move {
+                github.fetch_branch_pull_requests(&repository).await
+            })
+            .await?;
+        serde_json::from_value(value).map_err(|_| ChangeRequestError::Decode)
+    }
+
+    async fn fetch_branch_pull_requests(&self, repository: &str) -> PrResult {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Listed {
+            number: u64,
+            url: String,
+            title: String,
+            state: String,
+            head_ref_name: String,
+            created_at: chrono::DateTime<chrono::Utc>,
+            merged_at: Option<chrono::DateTime<chrono::Utc>>,
+        }
+        let output = self
+            .runner
+            .run(ProcessRequest {
+                args: [
+                    "pr",
+                    "list",
+                    "--repo",
+                    repository,
+                    "--state",
+                    "all",
+                    "--limit",
+                    "200",
+                    "--json",
+                    "number,url,title,state,headRefName,createdAt,mergedAt",
+                ]
+                .map(str::to_owned)
+                .to_vec(),
+                ..github_request()
+            })
+            .await
+            .map_err(classify_run_error)?;
+        if !output.success {
+            return Err(classify_github_failure(&output.stderr));
+        }
+        if output.stdout_truncated {
+            return Err(ChangeRequestError::Decode);
+        }
+        let listed: Vec<Listed> =
+            serde_json::from_slice(&output.stdout).map_err(|_| ChangeRequestError::Decode)?;
+        let found: Vec<BranchPullRequest> = listed
+            .into_iter()
+            .map(|pr| BranchPullRequest {
+                number: pr.number,
+                url: pr.url,
+                title: pr.title,
+                state: match pr.state.to_ascii_uppercase().as_str() {
+                    "MERGED" => pacific_proto::ChangeRequestState::Merged,
+                    "CLOSED" => pacific_proto::ChangeRequestState::Closed,
+                    _ => pacific_proto::ChangeRequestState::Open,
+                },
+                branch: pr.head_ref_name,
+                created_at: pr.created_at,
+                merged_at: pr.merged_at,
+            })
+            .collect();
+        serde_json::to_value(found).map_err(|_| ChangeRequestError::Decode)
+    }
+
     pub(crate) async fn detail_request(
         &self,
         url: &str,
@@ -538,17 +629,17 @@ impl GitHubCli {
     pub async fn reply_to_thread(
         &self,
         url: &str,
-        thread: &str,
+        review_thread: &str,
         body: &str,
     ) -> Result<pacific_proto::ChangeRequestComment, ChangeRequestError> {
         let url = validated_pull_request_url(url)?;
-        if !valid_node_id(thread) || !valid_comment_body(body) {
+        if !valid_node_id(review_thread) || !valid_comment_body(body) {
             return Err(ChangeRequestError::Decode);
         }
         let value = self
             .graphql_write(
                 "mutation($thread:ID!,$body:String!) { addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$thread,body:$body}) { comment { id url body createdAt author { login } } } }",
-                serde_json::json!({ "thread": thread, "body": body }),
+                serde_json::json!({ "thread": review_thread, "body": body }),
             )
             .await;
         self.evict_detail(&url).await;
@@ -565,16 +656,16 @@ impl GitHubCli {
         })
     }
 
-    pub async fn set_thread_resolved(&self, url: &str, thread: &str, resolved: bool) -> Result<bool, ChangeRequestError> {
+    pub async fn set_thread_resolved(&self, url: &str, review_thread: &str, resolved: bool) -> Result<bool, ChangeRequestError> {
         let url = validated_pull_request_url(url)?;
-        if !valid_node_id(thread) {
+        if !valid_node_id(review_thread) {
             return Err(ChangeRequestError::Decode);
         }
         let mutation = if resolved { "resolveReviewThread" } else { "unresolveReviewThread" };
         let value = self
             .graphql_write(
                 &format!("mutation($thread:ID!) {{ {mutation}(input:{{threadId:$thread}}) {{ thread {{ isResolved }} }} }}"),
-                serde_json::json!({ "thread": thread }),
+                serde_json::json!({ "thread": review_thread }),
             )
             .await;
         self.evict_detail(&url).await;
@@ -2274,6 +2365,24 @@ mod tests {
 
     fn stdin_json(request: &ProcessRequest) -> serde_json::Value {
         serde_json::from_slice(request.stdin.as_deref().unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_repositorys_pull_requests_are_listed_once_by_branch() {
+        let reply = br#"[{"number":7,"url":"https://github.com/acme/pacific/pull/7","title":"Fix","state":"MERGED","headRefName":"pacific/oak","createdAt":"2026-11-01T12:00:00Z","mergedAt":"2026-11-02T12:00:00Z"},{"number":8,"url":"https://github.com/acme/pacific/pull/8","title":"More","state":"OPEN","headRefName":"pacific/elm","createdAt":"2026-11-03T12:00:00Z","mergedAt":null}]"#;
+        let runner = FakeProcessRunner::with_responses([command_success(reply.to_vec())]);
+        let github = GitHubCli::with_runner(runner.clone());
+        for _ in 0..2 {
+            let found = github.branch_pull_requests("acme/pacific", false).await.unwrap();
+            assert_eq!(found.len(), 2);
+            assert_eq!((found[0].branch.as_str(), found[0].merged_at.is_some()), ("pacific/oak", true));
+            assert_eq!(found[1].state, pacific_proto::ChangeRequestState::Open);
+        }
+        assert_eq!(runner.requests.lock().unwrap().len(), 1);
+        assert_eq!(
+            github.branch_pull_requests("--json", false).await,
+            Err(ChangeRequestError::UnsupportedRepository)
+        );
     }
 
     #[tokio::test]
@@ -4756,7 +4865,7 @@ mod measure {
     #[tokio::test(flavor = "multi_thread")]
     #[ignore]
     async fn measure_pull_request_watches() {
-        let chats: Vec<(PathBuf, Option<String>)> = std::env::var("MEASURE_CHATS")
+        let threads: Vec<(PathBuf, Option<String>)> = std::env::var("MEASURE_CHATS")
             .expect("MEASURE_CHATS")
             .split(',')
             .map(|c| match c.split_once('@') {
@@ -4779,9 +4888,9 @@ mod measure {
         let cpu0 = children_cpu();
         let started = std::time::Instant::now();
         let end = tokio::time::Instant::now() + Duration::from_secs(secs);
-        let churn_from = chats.len() * 2 / 3;
+        let churn_from = threads.len() * 2 / 3;
         let mut tasks = Vec::new();
-        for (i, (cwd, branch)) in chats.iter().cloned().enumerate() {
+        for (i, (cwd, branch)) in threads.iter().cloned().enumerate() {
             for _ in 0..2 {
                 let (service, cwd, branch) = (service.clone(), cwd.clone(), branch.clone());
                 let churns = i >= churn_from;
@@ -4811,7 +4920,7 @@ mod measure {
         let launches = counting.launches.lock().unwrap().clone();
         let mut launches: Vec<_> = launches.into_iter().collect();
         launches.sort();
-        println!("MEASURE {} chats, {:.1} min", chats.len(), minutes);
+        println!("MEASURE {} threads, {:.1} min", threads.len(), minutes);
         for (what, n) in &launches {
             println!("MEASURE   {what}: {n} ({:.1}/min)", *n as f64 / minutes);
         }

@@ -63,7 +63,7 @@ return {
 						tone = "success",
 						title = `Merged #{git.PR.number} into main`,
 						body = `Squashed into one commit. {git.PR.branch} was deleted; your checkout is on main.`,
-						action = { label = "Start a chat on main", primary = true },
+						action = { label = "Start a thread on main", primary = true },
 					},
 				}
 			end
@@ -105,7 +105,7 @@ return {
 						},
 						ds.Settings.Row {
 							label = "Delete the branch after",
-							description = `{git.PR.branch} goes from GitHub and from this Mac. Its chats keep their history.`,
+							description = `{git.PR.branch} goes from GitHub and from this Mac. Its threads keep their history.`,
 							control = ds.Switch { value = delete_branch, label = "Delete the branch after", disabled = blocked },
 						},
 					},

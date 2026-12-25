@@ -84,16 +84,16 @@ const tables = (stub: DurableObjectStub) =>
       .sort()
   );
 
-const chatStub = (chatId: string) => env.CHAT_ROOMS.get(env.CHAT_ROOMS.idFromName(`chat2/${chatId}`));
+const threadStub = (threadId: string) => env.CHAT_ROOMS.get(env.CHAT_ROOMS.idFromName(`chat2/${threadId}`));
 const registryStub = (orgId: string, userId: string) => env.REGISTRY_ROOMS.get(env.REGISTRY_ROOMS.idFromName(`reg1/${orgId}/${userId}`));
 const deviceStub = (deviceId: string) => env.DEVICE_ROOMS.get(env.DEVICE_ROOMS.idFromName(`d2/${deviceId}`));
 
-const seedChat = (chatId: string, owner: string) =>
-  runInDurableObject(chatStub(chatId), (_i, state) => {
+const seedThread = (threadId: string, owner: string) =>
+  runInDurableObject(threadStub(threadId), (_i, state) => {
     state.storage.sql.exec("INSERT INTO meta (key, value) VALUES ('owner', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", owner);
     state.storage.sql.exec(
       "INSERT INTO rows (seq, device, batch_id, bytes, received_at) VALUES (1, 'laptop', 'b1', ?, ?)",
-      new TextEncoder().encode("my secret chat"),
+      new TextEncoder().encode("my secret thread"),
       Date.now()
     );
     return state.id.toString();
@@ -168,7 +168,7 @@ describe("admin account deletion", () => {
     expect((await workosState()).users.some((u) => u.id === userId)).toBe(true);
   });
 
-  it("looks a user up, deletes them, and purges chats, devices, blobs, backups, credentials and error reports", async () => {
+  it("looks a user up, deletes them, and purges threads, devices, blobs, backups, credentials and error reports", async () => {
     const userId = newId("user");
     const otherUser = newId("user");
     const email = `${newId("doomed")}@example.net`;
@@ -181,23 +181,23 @@ describe("admin account deletion", () => {
     await workosControl("__memberships", { user_id: otherUser, organization_id: sharedOrg, role: "admin" });
 
     const mine = [newId("chat"), newId("chat")];
-    const sharedChat = newId("chat");
-    const foreignChat = newId("chat");
+    const sharedThread = newId("chat");
+    const foreignThread = newId("chat");
     const device = newId("laptop");
-    const chatDoIds = await Promise.all(mine.map((c) => seedChat(c, userId)));
-    await seedChat(sharedChat, userId);
-    await seedChat(foreignChat, otherUser);
+    const threadDoIds = await Promise.all(mine.map((c) => seedThread(c, userId)));
+    await seedThread(sharedThread, userId);
+    await seedThread(foreignThread, otherUser);
     await seedDevice(device, userId);
     const registryDoId = await seedRegistry(soloOrg, userId, [
       ...mine.map((id) => ({ kind: "chats", id })),
-      { kind: "chats", id: foreignChat },
+      { kind: "chats", id: foreignThread },
       { kind: "devices", id: device }
     ]);
-    await seedRegistry(sharedOrg, userId, [{ kind: "chats", id: sharedChat }]);
+    await seedRegistry(sharedOrg, userId, [{ kind: "chats", id: sharedThread }]);
 
     await env.BLOBS.put(`attachments/${userId}/${mine[0]}/up1`, "file");
     await env.BLOBS.put(`blob/${userId}/${mine[0]}/part1`, "tool output");
-    await env.BLOBS.put(`backup/chat2/${chatDoIds[0]}/latest.json`, "{}");
+    await env.BLOBS.put(`backup/chat2/${threadDoIds[0]}/latest.json`, "{}");
     await env.BLOBS.put(`backup/registry/${registryDoId}/latest.json`, "{}");
     await env.BLOBS.put(`attachments/${otherUser}/c/keep`, "not theirs");
 
@@ -240,15 +240,15 @@ describe("admin account deletion", () => {
     const [instance] = await purges.get();
     await instance!.waitForStatus("complete");
 
-    for (const chatId of [...mine, sharedChat]) expect(await tables(chatStub(chatId))).toEqual(["purge_marker"]);
-    expect(await tables(chatStub(foreignChat))).not.toEqual(["purge_marker"]);
+    for (const threadId of [...mine, sharedThread]) expect(await tables(threadStub(threadId))).toEqual(["purge_marker"]);
+    expect(await tables(threadStub(foreignThread))).not.toEqual(["purge_marker"]);
     expect(await tables(deviceStub(device))).toEqual(["purge_marker"]);
     expect(await tables(registryStub(soloOrg, userId))).toEqual(["purge_marker"]);
     expect(await tables(registryStub(sharedOrg, userId))).toEqual(["purge_marker"]);
 
     expect(await bucketKeys(`attachments/${userId}/`)).toEqual([]);
     expect(await bucketKeys(`blob/${userId}/`)).toEqual([]);
-    expect(await bucketKeys(`backup/chat2/${chatDoIds[0]}/`)).toEqual([]);
+    expect(await bucketKeys(`backup/chat2/${threadDoIds[0]}/`)).toEqual([]);
     expect(await bucketKeys(`backup/registry/${registryDoId}/`)).toEqual([]);
     expect(await bucketKeys(`attachments/${otherUser}/`)).toHaveLength(1);
 

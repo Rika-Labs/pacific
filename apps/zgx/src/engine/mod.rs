@@ -234,20 +234,20 @@ impl Engine {
         self.follow_session();
     }
 
-    pub fn keeps_chats_local(&self) -> bool {
-        self.data_dir().is_some_and(|dir| pacific_proto::keeps_chats_local(&dir))
+    pub fn keeps_threads_local(&self) -> bool {
+        self.data_dir().is_some_and(|dir| pacific_proto::keeps_threads_local(&dir))
     }
 
-    pub fn keep_chats_local(&self, on: bool) -> Result<(), String> {
+    pub fn keep_threads_local(&self, on: bool) -> Result<(), String> {
         let dir = self.data_dir().ok_or("offline")?;
-        pacific_proto::set_keep_chats_local(&dir, on).map_err(|error| error.to_string())?;
+        pacific_proto::set_keep_threads_local(&dir, on).map_err(|error| error.to_string())?;
         self.follow_session();
         Ok(())
     }
 
     fn follow_session(&self) {
         let scope = self.scope.borrow().clone();
-        let keep_local = self.keeps_chats_local();
+        let keep_local = self.keeps_threads_local();
         if self.restarting.get() || !manager::needs_restart(scope.as_deref(), self.signed_in.get(), keep_local) {
             return;
         }
@@ -256,7 +256,7 @@ impl Engine {
         };
         self.restarting.set(true);
         if keep_local {
-            eprintln!("pacific-zgx: engine: chats kept on this device; starting it again on the local workspace");
+            eprintln!("pacific-zgx: engine: threads kept on this device; starting it again on the local workspace");
         } else {
             eprintln!("pacific-zgx: engine: signed in on a local workspace; starting it again to sync");
         }

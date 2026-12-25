@@ -21,7 +21,7 @@ local delete_all_ids = ui.state("settings_archived_delete_all_ids", {} :: { stri
 local busy = ui.state("settings_archived_busy", 0)
 
 
-local function all(): { sessions.Chat }
+local function all(): { sessions.Thread }
 	return sessions.now:get().archived or {}
 end
 local function device_of(id: string?): sessions.Device?
@@ -40,11 +40,11 @@ local function project_of(id: string?): sessions.Project?
 	end
 	return nil
 end
-function M.on_cloud(c: sessions.Chat): boolean
+function M.on_cloud(c: sessions.Thread): boolean
 	local d = device_of(c.device)
 	return string.sub(c.device or "", 1, 6) == "cloud-" or (d ~= nil and (d.cloud == true or d.platform == "cloud"))
 end
-function M.where(c: sessions.Chat): string
+function M.where(c: sessions.Thread): string
 	local parts: { string } = {}
 	local p = project_of(c.project)
 	if p then
@@ -76,7 +76,7 @@ function M.group_of(at: number, now: number): string
 	return "earlier"
 end
 
-local matching = ui.computed(function(): { sessions.Chat }
+local matching = ui.computed(function(): { sessions.Thread }
 	local q = string.lower(string.match(query:get(), "^%s*(.-)%s*$") or "")
 	if q == "" then
 		return all()
@@ -89,7 +89,7 @@ local matching = ui.computed(function(): { sessions.Chat }
 	end
 	return out
 end)
-type Group = { key: string, chats: { sessions.Chat } }
+type Group = { key: string, threads: { sessions.Thread } }
 local groups = ui.computed(function(): { Group }
 	local now = os.time()
 	local by: { [string]: Group } = {}
@@ -100,10 +100,10 @@ local groups = ui.computed(function(): { Group }
 		local key = M.group_of(c.updated, now)
 		local g = by[key]
 		if not g then
-			g = { key = key, chats = {} }
+			g = { key = key, threads = {} }
 			by[key] = g
 		end
-		table.insert(g.chats, c)
+		table.insert(g.threads, c)
 	end
 	local out: { Group } = {}
 	for _, key in M.GROUPS do
@@ -114,7 +114,7 @@ local groups = ui.computed(function(): { Group }
 	return out
 end)
 
-local function title_of(c: sessions.Chat): string
+local function title_of(c: sessions.Thread): string
 	return if c.title ~= "" then (string.gsub(c.title, "%s+", " ")) else locale.s("settings.archived.untitled")
 end
 local function ask_delete(id: string)
@@ -125,11 +125,11 @@ end
 local Row = ui.component(function(props: { now: State<any> }): Node
 	local now = props.now
 	local over = ui.use_state(false)
-	local last: sessions.Chat = now:peek() :: sessions.Chat
-	local function c(): sessions.Chat
+	local last: sessions.Thread = now:peek() :: sessions.Thread
+	local function c(): sessions.Thread
 		local cur = now:get()
 		if type(cur) == "table" then
-			last = cur :: sessions.Chat
+			last = cur :: sessions.Thread
 		end
 		return last
 	end
@@ -240,24 +240,24 @@ local Row = ui.component(function(props: { now: State<any> }): Node
 end)
 
 local function group(g: Group, _i: number, now: State<any>): Node
-	local chats = ui.computed(function(): { sessions.Chat }
-		return (now:get() :: Group).chats
+	local threads = ui.computed(function(): { sessions.Thread }
+		return (now:get() :: Group).threads
 	end)
 	local row_h = ui.computed(function(): number
 		return ds.Settings.truncated_row_h(28)
 	end)
 	return ds.Settings.Section {
 		title = ui.t(`settings.archived.group.{g.key}`),
-		ds.Settings.EachList(chats, function(_c: sessions.Chat, _j: State<number>, n: State<any>): Node
+		ds.Settings.EachList(threads, function(_c: sessions.Thread, _j: State<number>, n: State<any>): Node
 			return Row { now = n }
 		end, {
-			key = function(x: sessions.Chat): string
+			key = function(x: sessions.Thread): string
 				return x.id
 			end,
-			height = function(_x: sessions.Chat): number
+			height = function(_x: sessions.Thread): number
 				return row_h:get()
 			end,
-			text = function(x: sessions.Chat): string
+			text = function(x: sessions.Thread): string
 				return `{title_of(x)}\t{M.where(x)}`
 			end,
 		}),

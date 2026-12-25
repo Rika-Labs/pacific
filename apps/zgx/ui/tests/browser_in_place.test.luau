@@ -14,7 +14,7 @@ local function open_panel(): any
 	app:resize(900, 640)
 	app:frames(10)
 	expect(app:error()).to_be_nil()
-	expect(app:wait("#panel-empty", { timeout_ms = 15000 })).to_be(true)
+	expect(app:wait('role:button "New Tab"', { timeout_ms = 15000 })).to_be(true)
 	return app
 end
 
@@ -34,6 +34,8 @@ local function web_calls(app: any): string
 end
 
 local function open_browser(app: any)
+	app:click('role:button "New Tab"')
+	expect(app:wait("#panel-open-browser", { timeout_ms = 15000 })).to_be(true)
 	app:click("#panel-open-browser")
 	expect(app:wait('role:combobox "Address"', { timeout_ms = 15000 })).to_be(true)
 end
@@ -135,21 +137,21 @@ test("annotation mode: the picker runs, a pick is a chip and a mark, the end han
 	expect(nonce).to_be_truthy()
 	pick(app, nonce, "button#save", 7)
 	expect(string.find(web_calls(app), "run:label(7, 1)", 1, true) ~= nil).to_be(true)
-	local cargo = app:state("chat.composer.cargo") or {}
+	local cargo = app:state("thread.composer.cargo") or {}
 	expect(#cargo).to_be(1)
 	expect(cargo[1].kind).to_be("annotation")
 	expect(cargo[1].element).to_be("button#save")
 	expect(cargo[1].index).to_be(1)
 	pick(app, nonce, "a.more", 8)
 	expect(string.find(web_calls(app), "run:label(8, 2)", 1, true) ~= nil).to_be(true)
-	local focus_before = app:state("chat_focus") or 0
+	local focus_before = app:state("thread_focus") or 0
 	ended(app, nonce, "done")
 	app:frames(5)
 	expect(app:has('role:textbox "Note"')).to_be(false)
-	expect((app:state("chat_focus") or 0) > focus_before).to_be(true)
+	expect((app:state("thread_focus") or 0) > focus_before).to_be(true)
 	expect(app:tree('role:checkbox "Annotate"')).to_contain("unchecked")
-	cargo = app:state("chat.composer.cargo") or {}
-	app:set_state("chat.composer.cargo", { cargo[2] })
+	cargo = app:state("thread.composer.cargo") or {}
+	app:set_state("thread.composer.cargo", { cargo[2] })
 	app:frames(3)
 	expect(string.find(web_calls(app), "run:sync[[2,2]]", 1, true) ~= nil).to_be(true)
 end)
@@ -161,7 +163,6 @@ test("the keys: ⌘T opens a browser tab beside, Open Location takes the address
 	app:command("panel.new_browser_tab")
 	app:frames(5)
 	expect(tab_titles(app)).to_be("Page at example.com,Browser")
-	expect(app:has("#panel-empty")).to_be(false)
 	app:click("#outside")
 	app:command("panel.focus_address")
 	app:frames(3)
@@ -186,8 +187,8 @@ end)
 
 test("⌘F falls through while the panel holds its closing browser tab", function()
 	local app = open_panel()
-	app:set_state("settings_close_panel_with_last_tab", true)
-	app:set_state("shell_panel_open", { home = true })
+	app:set_state("test_panel_holds", true)
+	app:set_state("test_panel_generation", 0)
 	open_browser(app)
 	go(app, "example.com")
 	app:command("test.close_active_tab")
@@ -195,7 +196,7 @@ test("⌘F falls through while the panel holds its closing browser tab", functio
 	app:key("cmd+f")
 	expect(app:state("test_find_in_browser")).to_be("false")
 	expect(app:has('role:textbox "Find in page"')).to_be(false)
-	expect(#app:state("panel_sessions")["chat:chat-1"].tabs).to_be(1)
+	expect(#app:state("panel_sessions")["thread:thread-1"].tabs).to_be(0)
 end)
 
 test("find in page: ⌘F with the tab's keyboard opens the bar, the words light the page and step, Escape closes it", function()
@@ -234,9 +235,9 @@ end)
 test("the start page lists no dev servers and says no engine trouble: the panel's home has the session's ports", function()
 	local app = open_panel()
 	open_browser(app)
-	expect(app:has('~"Browse beside the chat"')).to_be(true)
+	expect(app:has('~"Browse the web"')).to_be(true)
 	app:set_state("previews", {
-		chat = "chat-1",
+		thread = "thread-1",
 		ready = true,
 		error = "Local previews could not start: Address already in use (os error 48)",
 		services = {
@@ -245,7 +246,7 @@ test("the start page lists no dev servers and says no engine trouble: the panel'
 		},
 	})
 	app:frames(10)
-	expect(app:has('~"Browse beside the chat"')).to_be(true)
+	expect(app:has('~"Browse the web"')).to_be(true)
 	expect(app:has('role:button "Open web preview"')).to_be(false)
 	expect(app:has('~"Preview your work"')).to_be(false)
 	expect(app:has('~"os error"')).to_be(false)

@@ -241,7 +241,7 @@ local function reviews_page(): CommandPalette.Page
 end
 
 local COMMANDS: { Item } = {
-	{ id = "a-new", label = "New chat", section = "Actions", icon = "pen-new-square", shortcut = "cmd+n", keywords = "session start", run = say("Started a new chat"), alt = { label = "New chat in Cloud", run = say("Started a new chat in Cloud") } },
+	{ id = "a-new", label = "New thread", section = "Actions", icon = "pen-new-square", shortcut = "cmd+n", keywords = "session start", run = say("Started a new thread"), alt = { label = "New thread in Cloud", run = say("Started a new thread in Cloud") } },
 	{ id = "a-project", label = "New project", section = "Actions", icon = "folder", shortcut = "cmd+shift+n", keywords = "add folder repository", run = say("Opened New project") },
 	{
 		id = "a-model",
@@ -305,7 +305,7 @@ ui.command {
 }
 
 local TRY = {
-	{ "nc", "letters of words' starts find New chat" },
+	{ "nc", "letters of words' starts find New thread" },
 	{ "metal fix", "every word somewhere: the device, then the title" },
 	{ "model", "→ or Tab opens Switch model; Backspace comes back" },
 	{ "branch", "a page that loads: its rows' shapes, then its branches" },

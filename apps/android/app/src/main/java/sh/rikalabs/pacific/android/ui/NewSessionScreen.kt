@@ -69,6 +69,7 @@ fun NewSessionScreen(
     onClose: (() -> Unit)?,
     onCreated: (String) -> Unit,
     onOpenBilling: () -> Unit = {},
+    onOpenDrawer: (() -> Unit)? = null,
     focusOnAppear: Boolean = true,
 ) {
     val workspace by model.workspace.collectAsState()
@@ -204,8 +205,17 @@ fun NewSessionScreen(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
-                title = { Text("New session", style = MaterialTheme.typography.titleLargeEmphasized, modifier = Modifier.padding(start = 12.dp)) },
-                navigationIcon = { onClose?.let { TonalCircleButton(ZIcons.Close, "Close", onClick = it, modifier = Modifier.padding(start = 8.dp), size = 44.dp) } },
+                title = {
+                    if (onOpenDrawer == null && onClose != null) {
+                        Text("New thread", style = MaterialTheme.typography.titleLargeEmphasized, modifier = Modifier.padding(start = 12.dp))
+                    }
+                },
+                navigationIcon = {
+                    when {
+                        onOpenDrawer != null -> TonalCircleButton(ZIcons.Menu, "Threads and Spaces", onClick = onOpenDrawer, modifier = Modifier.padding(start = 8.dp), size = 42.dp)
+                        onClose != null -> TonalCircleButton(ZIcons.Close, "Close", onClick = onClose, modifier = Modifier.padding(start = 8.dp), size = 42.dp)
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
             )
         },
@@ -219,11 +229,12 @@ fun NewSessionScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    HarnessMark(draft.harness, 40.dp, tint = MaterialTheme.colorScheme.onSurface)
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    HarnessMark(draft.harness, 28.dp, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(
                         "What are we building?",
                         style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
                         textAlign = TextAlign.Center,
                         modifier = Modifier.padding(horizontal = 32.dp),
                     )
@@ -248,7 +259,7 @@ fun NewSessionScreen(
             )
             ComposerSurface(
                 model = composer,
-                placeholder = "Describe the task",
+                placeholder = "Write a prompt…",
                 action = ComposerAction.Send,
                 onAction = ::create,
                 alwaysCard = true,

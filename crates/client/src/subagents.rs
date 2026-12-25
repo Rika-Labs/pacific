@@ -5,7 +5,7 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 use pacific_doc::parts::SubagentStatus;
 use pacific_doc::{MessagePart, SessionMessageEntry, TranscriptUpdate, apply_transcript_frame};
-use pacific_proto::{ChatIndicator, ToolCall};
+use pacific_proto::{ThreadIndicator, ToolCall};
 use pacific_rpc::methods;
 
 use crate::client::{Client, ClientInner};
@@ -23,7 +23,7 @@ pub enum SubagentState {
 pub enum SubagentOrigin {
     Native,
     Delegated {
-        chat_id: String,
+        thread_id: String,
         device_id: String,
         device_name: Option<String>,
         harness: Option<String>,
@@ -60,14 +60,14 @@ pub fn all_subagents(
     delegated.sort_by(|a, b| a.created_at_ms.cmp(&b.created_at_ms).then_with(|| a.id.cmp(&b.id)));
     out.extend(delegated.into_iter().map(|row| SubagentInfo {
         origin: SubagentOrigin::Delegated {
-            chat_id: row.id.clone(),
+            thread_id: row.id.clone(),
             device_id: row.device_id.clone(),
             device_name: row
                 .device_name
                 .clone()
                 .filter(|_| home != Some(row.device_id.as_str())),
             harness: row.harness.clone(),
-            asks: row.indicator == ChatIndicator::AwaitingInput,
+            asks: row.indicator == ThreadIndicator::AwaitingInput,
         },
         id: row.id.clone(),
         doc_id: None,
@@ -75,9 +75,9 @@ pub fn all_subagents(
         model: row.model.clone(),
         kind: row.harness_label.clone(),
         state: match row.indicator {
-            ChatIndicator::Working | ChatIndicator::Waiting | ChatIndicator::AwaitingInput => SubagentState::Running,
-            ChatIndicator::Errored => SubagentState::Failed,
-            ChatIndicator::Completed | ChatIndicator::Idle => SubagentState::Done,
+            ThreadIndicator::Working | ThreadIndicator::Waiting | ThreadIndicator::AwaitingInput => SubagentState::Running,
+            ThreadIndicator::Errored => SubagentState::Failed,
+            ThreadIndicator::Completed | ThreadIndicator::Idle => SubagentState::Done,
         },
         tail: row.preview.clone(),
         started_at_ms: row.working_since_ms.unwrap_or(row.created_at_ms),
@@ -149,10 +149,10 @@ fn spawn_kind(call: &ToolCall) -> Option<String> {
         .map(str::to_owned)
 }
 
-pub(crate) fn source_chat<'a>(doc_id: &'a str, chat_id: &'a str) -> &'a str {
+pub(crate) fn source_thread<'a>(doc_id: &'a str, thread_id: &'a str) -> &'a str {
     doc_id
         .split_once("--sub--")
-        .map_or(chat_id, |(source, _)| source)
+        .map_or(thread_id, |(source, _)| source)
 }
 
 pub trait SubagentSink: Send + Sync {
@@ -173,13 +173,13 @@ impl Drop for SubagentWatch {
 impl Client {
     pub fn watch_subagent(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         doc_id: &str,
         frozen: bool,
         sink: Arc<dyn SubagentSink>,
     ) -> Result<SubagentWatch> {
-        let source = source_chat(doc_id, chat_id).to_owned();
-        let device_id = self.chat_host(&source)?;
+        let source = source_thread(doc_id, thread_id).to_owned();
+        let device_id = self.thread_host(&source)?;
         let cancel = CancellationToken::new();
         crate::runtime::shared().spawn(follow(
             Arc::downgrade(&self.inner),
@@ -311,7 +311,7 @@ mod tests {
             output_truncated: false,
             output_lines: None,
             review: None,
-            chats: Vec::new(),
+            threads: Vec::new(),
             privacy_suppressed: false,
             execution_key: None,
         }
@@ -341,6 +341,7 @@ mod tests {
             status: Some(MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         });
         let list = subagents(&[entry]);
         assert_eq!(list.len(), 3);
@@ -356,8 +357,8 @@ mod tests {
     }
 
     #[test]
-    fn nested_docs_resolve_to_the_root_chat() {
-        assert_eq!(source_chat("chat-1--sub--t9", "chat-1--sub--t1"), "chat-1");
-        assert_eq!(source_chat("plain", "chat-2"), "chat-2");
+    fn nested_docs_resolve_to_the_root_thread() {
+        assert_eq!(source_thread("thread-1--sub--t9", "thread-1--sub--t1"), "thread-1");
+        assert_eq!(source_thread("plain", "thread-2"), "thread-2");
     }
 }

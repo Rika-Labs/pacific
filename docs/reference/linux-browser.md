@@ -36,6 +36,6 @@ Development builds on Linux install `libwebkit2gtk-4.1-dev` and
 
 ## Links
 
-HTTP(S) links in chat open new Browser tabs in their conversation's companion
+HTTP(S) links in thread open new Browser tabs in their conversation's companion
 panel. If the WebKitGTK runtime is unavailable, use **Open in external browser**
 from the link's context menu or the browser toolbar.

@@ -1,6 +1,6 @@
 /**
  * The models Cloud offers, per agent: what the phone (or any client without an
- * engine of its own) shows in a Cloud chat's model picker. Kept by hand, so a
+ * engine of its own) shows in a Cloud thread's model picker. Kept by hand, so a
  * new model ships with an edge deploy, not an app release. Match it to the
  * CLIs Cloud machines install (last checked: Claude Code 2.1.354, Codex
  * 0.177.1). Each agent's first model is its default.

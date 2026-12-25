@@ -67,7 +67,7 @@ describe("runner policy", () => {
     }
   });
 
-  it("allows grants, its own device room, other devices as a client, chats, and row sync", () => {
+  it("allows grants, its own device room, other devices as a client, threads, and row sync", () => {
     for (const [method, path] of [
       ["POST", "/vault/o/grant"],
       ["POST", "/vault/o/grants"],

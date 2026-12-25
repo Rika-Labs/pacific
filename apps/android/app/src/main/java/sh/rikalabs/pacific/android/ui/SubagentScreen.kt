@@ -90,13 +90,13 @@ fun SubagentScreen(
 ) {
     val client by model.client.collectAsState()
     val core = client ?: return
-    val rootChatId = remember(docId) { docId.substringBefore("--sub--").ifEmpty { parentId } }
+    val rootThreadId = remember(docId) { docId.substringBefore("--sub--").ifEmpty { parentId } }
     val transcript = remember(docId) { TranscriptState() }
     var unavailable by remember { mutableStateOf(false) }
     val density = LocalDensity.current.density
     DisposableEffect(docId) {
         if (!transcript.engine.attachSubagent(core, parentId, docId, !running)) unavailable = true
-        model.row(rootChatId)?.deviceId?.let { transcript.setVisualSource(core, it, maxOf(2f, density)) }
+        model.row(rootThreadId)?.deviceId?.let { transcript.setVisualSource(core, it, maxOf(2f, density)) }
         onDispose { transcript.close() }
     }
     val seenRows by remember { derivedStateOf { (transcript.frame?.rowCount() ?: 0u) > 0u } }
@@ -105,8 +105,8 @@ fun SubagentScreen(
         if (!seenRows) unavailable = true
     }
     var revision by remember { mutableIntStateOf(0) }
-    LaunchedEffect(rootChatId) { model.sessionEvents.collect { if (it == rootChatId) revision++ } }
-    val spawn = remember(revision) { model.sessionSubagents(rootChatId).firstOrNull { it.docId == docId } }
+    LaunchedEffect(rootThreadId) { model.sessionEvents.collect { if (it == rootThreadId) revision++ } }
+    val spawn = remember(revision) { model.sessionSubagents(rootThreadId).firstOrNull { it.docId == docId } }
     val detail = spawn?.let(SubagentFormat::detail).orEmpty()
     val state = when {
         !seenRows && unavailable -> null

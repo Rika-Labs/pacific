@@ -10,7 +10,7 @@ local function accounts(): { any }
 end
 
 local function with_accounts(on_device: { [string]: any }): any
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	app:frames(30)
 	app:set_state("private_text_hidden", false)
@@ -59,7 +59,7 @@ test("the fullest window is the figure shown, whichever and however many", funct
 	expect(app:tree("#model-picker-account")).to_contain("80%")
 end)
 
-test("a chat on another computer reads that computer's accounts", function()
+test("a thread on another computer reads that computer's accounts", function()
 	local app = with_accounts({
 		[""] = { ["claude-code"] = accounts() },
 		box = {
@@ -69,7 +69,7 @@ test("a chat on another computer reads that computer's accounts", function()
 			},
 		},
 	})
-	app:set_state("chat_device", "box")
+	app:set_state("thread_device", "box")
 	app:frames(10)
 	expect(app:has("#model-picker-usage")).to_be(true)
 	app:click('role:button "Model"')
@@ -85,7 +85,7 @@ test("a chat on another computer reads that computer's accounts", function()
 	expect(app:state("calls")).to_contain("switch_on:box:claude-code:b2")
 end)
 
-test("a chat on a Cloud machine reads and switches Cloud's accounts", function()
+test("a thread on a Cloud machine reads and switches Cloud's accounts", function()
 	local app = with_accounts({
 		[""] = { ["claude-code"] = accounts() },
 		cloud = {
@@ -95,7 +95,7 @@ test("a chat on a Cloud machine reads and switches Cloud's accounts", function()
 			},
 		},
 	})
-	app:set_state("chat_device", "cloud-f60cde46")
+	app:set_state("thread_device", "cloud-f60cde46")
 	app:frames(10)
 	expect(app:state("calls")).to_contain("watch_device:cloud")
 	expect(string.find(app:state("calls"), "watch_device:cloud-f60cde46", 1, true)).to_be(nil)
@@ -111,7 +111,7 @@ end)
 
 test("a computer whose accounts haven't come has neither, and is asked", function()
 	local app = with_accounts(here(accounts()))
-	app:set_state("chat_device", "somewhere-else")
+	app:set_state("thread_device", "somewhere-else")
 	app:frames(10)
 	expect(app:has("#model-picker-usage")).to_be(false)
 	expect(app:state("calls")).to_contain("watch_device:somewhere-else")
@@ -163,14 +163,14 @@ test("the chip's model doesn't roll for a change from elsewhere, and does for a 
 	app:key("Escape")
 	app:frames(60)
 	local at_rest = letters(app)
-	app:set_state("chat_model", "sonnet")
+	app:set_state("thread_model", "sonnet")
 	app:frames(3)
 	expect(letters(app)).to_be(at_rest)
 	expect(app:tree('role:button "Model"')).to_contain("Sonnet")
 	app:frames(60)
 	app:click('role:button "Model"')
 	app:frames(30)
-	app:set_state("chat_model", "opus")
+	app:set_state("thread_model", "opus")
 	app:frames(3)
 	expect(letters(app) > at_rest).to_be(true)
 end)

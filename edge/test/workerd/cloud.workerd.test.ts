@@ -36,9 +36,9 @@ const accountStub = (u: { orgId: string; userId: string }) =>
 const vaultCalls = async (method: string) => (await env.VAULT.calls()).filter((c) => c.method === method);
 
 type SessionInternals = Record<string, number | string | boolean | undefined>;
-const withSession = (u: TestUser, chatId: string, fn: (s: SessionInternals) => void) =>
+const withSession = (u: TestUser, threadId: string, fn: (s: SessionInternals) => void) =>
   runInDurableObject(accountStub(u), (instance) => {
-    fn((instance as unknown as { sessions: Map<string, SessionInternals> }).sessions.get(chatId)!);
+    fn((instance as unknown as { sessions: Map<string, SessionInternals> }).sessions.get(threadId)!);
   });
 
 const registryRows = async (u: TestUser) =>
@@ -102,7 +102,7 @@ describe("models", () => {
 });
 
 describe("sessions get their own machines", () => {
-  it("provisions a noEnv sandbox per chat with the project, idempotently per chat", async () => {
+  it("provisions a noEnv sandbox per thread with the project, idempotently per thread", async () => {
     const u = newUser();
     const { accountDeviceId, spaceId } = await enableCloud(u);
 
@@ -161,9 +161,9 @@ describe("sessions get their own machines", () => {
     expect((await call("POST", "/admin/cloud/machine", undefined, { orgId: big.orgId, userId: big.userId, machine: "xlarge" })).status).toBe(401);
     expect(await (await setSize(big, "xlarge")).json()).toEqual({ machine: "xlarge" });
 
-    const sizeOf = async (u: TestUser, chatId: string) => {
+    const sizeOf = async (u: TestUser, threadId: string) => {
       const { spaceId } = await enableCloud(u);
-      const view = (await (await createSession(u, chatId, spaceId)).json()) as SessionView;
+      const view = (await (await createSession(u, threadId, spaceId)).json()) as SessionView;
       await sandboxFor(view.deviceId);
       const create = (await boatState()).calls.find(
         (c) => c.method === "POST" && c.path === "/sandboxes" && c.headers["idempotency-key"]?.startsWith(view.deviceId)
@@ -184,7 +184,7 @@ describe("sessions get their own machines", () => {
     expect((await sandboxFor(session.deviceId)).env.PACIFIC_CLOUD_BRANCH).toBe("feature/x");
   });
 
-  it("gives two chats two machines, two devices and two keys", async () => {
+  it("gives two threads two machines, two devices and two keys", async () => {
     const u = newUser();
     const project = await enableCloud(u);
     const a = await readySession(u, "chat-a", project);
@@ -338,7 +338,7 @@ describe("credits", () => {
     expect(await spent("SET-AT-DEPLOY")).toBeCloseTo(60);
   });
 
-  it("caps how many Cloud chats one account keeps", async () => {
+  it("caps how many Cloud threads one account keeps", async () => {
     const u = newUser();
     const project = await enableCloud(u);
     const { spaceId } = await readySession(u, "chat-cap-0", project);
@@ -365,16 +365,16 @@ describe("credits", () => {
   it("holds an unlimited account back by nothing, in any organization, and leaves everyone else theirs", async () => {
     for (const orgId of ["org1", "org2"]) {
       const u = { userId: "no-limits-user", orgId };
-      const chat = `chat-free-${orgId}`;
+      const thread = `chat-free-${orgId}`;
       const project = await enableCloud(u);
-      const { spaceId } = await readySession(u, `${chat}-0`, project);
+      const { spaceId } = await readySession(u, `${thread}-0`, project);
       await runInDurableObject(accountStub(u), (instance) => {
         const account = instance as unknown as { sessions: Map<string, Record<string, unknown>>; grantCredits(n: number, why: string): unknown };
-        const one = account.sessions.get(`${chat}-0`)!;
-        for (let i = 1; i < 60; i++) account.sessions.set(`${chat}-${i}`, { ...one, chatId: `${chat}-${i}`, state: "sleeping" });
+        const one = account.sessions.get(`${thread}-0`)!;
+        for (let i = 1; i < 60; i++) account.sessions.set(`${thread}-${i}`, { ...one, chatId: `${thread}-${i}`, state: "sleeping" });
         account.grantCredits(-5000, "spent");
       });
-      expect((await createSession(u, `${chat}-60`, spaceId)).status).toBeLessThan(300);
+      expect((await createSession(u, `${thread}-60`, spaceId)).status).toBeLessThan(300);
       expect(await status(u)).toMatchObject({ credits: 1_000_000_000, maxAwakeSessions: 1_000_000 });
       const billing = await call("GET", `/cloud/${u.orgId}/billing`, userBearer(u));
       expect(await billing.json()).toMatchObject({ unlimited: true, credits: { total: 1_000_000_000 } });
@@ -563,13 +563,13 @@ describe("runner tokens", () => {
 describe("idle sleep, waking on sends and the awake cap", () => {
   it("extends the TTL while busy, sleeps after the idle window, never wakes on a dial, and wakes on its owner's send", async () => {
     const u = newUser();
-    const { chatId, deviceId, key, sandboxId } = await readySession(u);
+    const { chatId: threadId, deviceId, key, sandboxId } = await readySession(u);
     const bearer = `Bearer ${await runnerToken(u, deviceId, key)}`;
 
     expect((await call("POST", "/runner/heartbeat", userBearer(u), { activeRuns: 0, clients: 0 })).status).toBe(403);
     expect((await call("POST", "/runner/heartbeat", bearer, { activeRuns: -1, clients: 0 })).status).toBe(400);
 
-    await withSession(u, chatId, (s) => {
+    await withSession(u, threadId, (s) => {
       s.lastTtlExtendAt = Date.now() - 11 * 60_000;
     });
     expect((await call("POST", "/runner/heartbeat", bearer, { activeRuns: 1, clients: 1 })).status).toBe(200);
@@ -580,35 +580,35 @@ describe("idle sleep, waking on sends and the awake cap", () => {
     expect((await call("POST", "/runner/heartbeat", bearer, { activeRuns: 2, clients: 1 })).status).toBe(200);
     expect((await boatState()).calls.filter((c) => c.method === "PATCH" && c.sandboxId === sandboxId)).toHaveLength(1);
     const backdate = () =>
-      withSession(u, chatId, (s) => {
+      withSession(u, threadId, (s) => {
         s.lastActiveAt = Date.now() - 25 * 60_000;
         s.idleCheckAt = Date.now() - 1;
       });
     await backdate();
     await runDurableObjectAlarm(accountStub(u));
-    expect((await session(u, chatId))?.state).toBe("ready");
+    expect((await session(u, threadId))?.state).toBe("ready");
 
     expect((await call("POST", "/runner/heartbeat", bearer, { activeRuns: 0, clients: 0, backgroundRuns: 1 })).status).toBe(200);
     await backdate();
     await runDurableObjectAlarm(accountStub(u));
-    expect((await session(u, chatId))?.state).toBe("ready");
+    expect((await session(u, threadId))?.state).toBe("ready");
 
     expect((await call("POST", "/runner/heartbeat", bearer, { activeRuns: 0, clients: 0 })).status).toBe(200);
     await backdate();
     await runDurableObjectAlarm(accountStub(u));
-    await waitForSession(u, chatId, "sleeping");
+    await waitForSession(u, threadId, "sleeping");
     expect((await boatState()).sandboxes.find((s) => s.id === sandboxId)?.state).toBe("archived");
 
     await call("GET", `/device/${deviceId}/ws?role=client`, userBearer(u), undefined, { upgrade: "websocket" });
     await new Promise((r) => setTimeout(r, 200));
-    expect((await session(u, chatId))?.state).toBe("sleeping");
+    expect((await session(u, threadId))?.state).toBe("sleeping");
     const stranger = newUser();
-    await call("POST", `/device/${deviceId}/nudge`, userBearer(stranger), { chatId });
+    await call("POST", `/device/${deviceId}/nudge`, userBearer(stranger), { chatId: threadId });
     await new Promise((r) => setTimeout(r, 200));
-    expect((await session(u, chatId))?.state).toBe("sleeping");
+    expect((await session(u, threadId))?.state).toBe("sleeping");
 
-    await call("POST", `/device/${deviceId}/nudge`, userBearer(u), { chatId });
-    await waitForSession(u, chatId, "starting");
+    await call("POST", `/device/${deviceId}/nudge`, userBearer(u), { chatId: threadId });
+    await waitForSession(u, threadId, "starting");
     await expect
       .poll(async () => (await boatState()).calls.some((c) => c.path.endsWith("/resume") && c.sandboxId === sandboxId))
       .toBe(true);
@@ -622,7 +622,7 @@ describe("idle sleep, waking on sends and the awake cap", () => {
       })
       .toBe(true);
     await runnerToken(u, deviceId, key);
-    await waitForSession(u, chatId, "ready");
+    await waitForSession(u, threadId, "ready");
   });
 
   it("caps awake sessions: evicts the least recently active idle one, refuses when all are busy", async () => {
@@ -661,22 +661,22 @@ describe("idle sleep, waking on sends and the awake cap", () => {
     }
     const wakesOf = async (u: TestUser) =>
       ((await (await SELF.fetch(`https://edge.test/admin/cloud/wakes?orgId=${u.orgId}&userId=${u.userId}`, { headers: admin })).json()) as { wakes: Wake[] }).wakes;
-    const sleepThenSend = async (u: TestUser, chatId: string, deviceId: string) => {
-      expect((await call("POST", `/cloud/org1/sessions/${chatId}/sleep`, userBearer(u), {})).status).toBe(200);
-      await waitForSession(u, chatId, "sleeping");
-      await call("POST", `/device/${deviceId}/nudge`, userBearer(u), { chatId });
-      await waitForSession(u, chatId, "starting");
+    const sleepThenSend = async (u: TestUser, threadId: string, deviceId: string) => {
+      expect((await call("POST", `/cloud/org1/sessions/${threadId}/sleep`, userBearer(u), {})).status).toBe(200);
+      await waitForSession(u, threadId, "sleeping");
+      await call("POST", `/device/${deviceId}/nudge`, userBearer(u), { chatId: threadId });
+      await waitForSession(u, threadId, "starting");
     };
 
     it("is there for an operator from the moment the machine is up, and completed by its engine's report", async () => {
       const u = newUser();
-      const { chatId, deviceId, key } = await readySession(u);
-      await sleepThenSend(u, chatId, deviceId);
+      const { chatId: threadId, deviceId, key } = await readySession(u);
+      await sleepThenSend(u, threadId, deviceId);
       const bearer = `Bearer ${await runnerToken(u, deviceId, key)}`;
-      await waitForSession(u, chatId, "ready");
+      await waitForSession(u, threadId, "ready");
 
       const [up] = await wakesOf(u);
-      expect(up).toMatchObject({ chatId, engineExit: 0 });
+      expect(up).toMatchObject({ chatId: threadId, engineExit: 0 });
       expect(up!.asleepMs).toBeGreaterThanOrEqual(0);
       for (const stage of ["requested", "workflowStarted", "resumed", "ready", "engineStarted", "online"]) {
         expect(up!.at[stage], stage).toBeGreaterThanOrEqual(0);
@@ -700,12 +700,12 @@ describe("idle sleep, waking on sends and the awake cap", () => {
 
     it("keeps an engine's report that beats the workflow to its end", async () => {
       const u = newUser();
-      const { chatId, deviceId, key } = await readySession(u);
-      await sleepThenSend(u, chatId, deviceId);
+      const { chatId: threadId, deviceId, key } = await readySession(u);
+      await sleepThenSend(u, threadId, deviceId);
       const runner = { orgId: u.orgId, userId: u.userId, deviceId };
       await accountStub(u).wakeTimingReport(runner, { firstOutput: Date.now() + 5_000 });
       await runnerToken(u, deviceId, key);
-      await waitForSession(u, chatId, "ready");
+      await waitForSession(u, threadId, "ready");
       const wakes = await wakesOf(u);
       expect(wakes).toHaveLength(1);
       expect(wakes[0]!.at.firstOutput).toBeGreaterThan(0);
@@ -714,33 +714,33 @@ describe("idle sleep, waking on sends and the awake cap", () => {
 
     it("tells the app a longer wake is updating, until the engine says otherwise", async () => {
       const u = newUser();
-      const { chatId, deviceId, key } = await readySession(u);
-      await sleepThenSend(u, chatId, deviceId);
+      const { chatId: threadId, deviceId, key } = await readySession(u);
+      await sleepThenSend(u, threadId, deviceId);
       const bearer = `Bearer ${await runnerToken(u, deviceId, key)}`;
-      await waitForSession(u, chatId, "ready");
-      expect((await session(u, chatId)) as unknown as { stage?: string }).not.toHaveProperty("stage");
+      await waitForSession(u, threadId, "ready");
+      expect((await session(u, threadId)) as unknown as { stage?: string }).not.toHaveProperty("stage");
 
       expect((await call("POST", "/runner/wake-stage", userBearer(u), { stage: "updating" })).status).toBe(403);
       expect((await call("POST", "/runner/wake-stage", bearer, { stage: "anything" })).status).toBe(400);
       expect((await call("POST", "/runner/wake-stage", bearer, { stage: "updating" })).status).toBe(200);
-      expect(((await session(u, chatId)) as unknown as { stage?: string }).stage).toBe("updating");
+      expect(((await session(u, threadId)) as unknown as { stage?: string }).stage).toBe("updating");
 
-      await withSession(u, chatId, (s) => {
+      await withSession(u, threadId, (s) => {
         (s as unknown as { wakeStage: { at: number } }).wakeStage.at = Date.now() - 11 * 60_000;
       });
-      expect((await session(u, chatId)) as unknown as { stage?: string }).not.toHaveProperty("stage");
+      expect((await session(u, threadId)) as unknown as { stage?: string }).not.toHaveProperty("stage");
 
       expect((await call("POST", "/runner/wake-stage", bearer, { stage: "updating" })).status).toBe(200);
       expect((await call("POST", "/runner/wake-stage", bearer, { stage: null })).status).toBe(200);
-      expect((await session(u, chatId)) as unknown as { stage?: string }).not.toHaveProperty("stage");
+      expect((await session(u, threadId)) as unknown as { stage?: string }).not.toHaveProperty("stage");
     });
 
     it("records which version answered, across an update's restart", async () => {
       const u = newUser();
-      const { chatId, deviceId, key } = await readySession(u);
-      await sleepThenSend(u, chatId, deviceId);
+      const { chatId: threadId, deviceId, key } = await readySession(u);
+      await sleepThenSend(u, threadId, deviceId);
       const bearer = `Bearer ${await runnerToken(u, deviceId, key)}`;
-      await waitForSession(u, chatId, "ready");
+      await waitForSession(u, threadId, "ready");
       const [up] = await wakesOf(u);
       const body = {
         updateStarted: up!.requestedAt + 1_000,
@@ -775,18 +775,18 @@ describe("idle sleep, waking on sends and the awake cap", () => {
 
     it("runs the start again when it can't be sent during the resume, and says so", async () => {
       const u = newUser();
-      const { chatId, deviceId, key, sandboxId } = await readySession(u);
+      const { chatId: threadId, deviceId, key, sandboxId } = await readySession(u);
       await boatControl("__fail", { sandboxId, op: "commands", status: 403, code: "api_key_action_forbidden", action: "exec", times: 1 });
-      expect((await call("POST", `/cloud/org1/sessions/${chatId}/sleep`, userBearer(u), {})).status).toBe(200);
-      await waitForSession(u, chatId, "sleeping");
+      expect((await call("POST", `/cloud/org1/sessions/${threadId}/sleep`, userBearer(u), {})).status).toBe(200);
+      await waitForSession(u, threadId, "sleeping");
       await boatControl("__fail", { sandboxId, op: "commands", status: 403, code: "api_key_action_forbidden", action: "exec", times: 1 });
-      await call("POST", `/device/${deviceId}/nudge`, userBearer(u), { chatId });
-      await waitForSession(u, chatId, "starting");
+      await call("POST", `/device/${deviceId}/nudge`, userBearer(u), { chatId: threadId });
+      await waitForSession(u, threadId, "starting");
       await expect
         .poll(async () => (await boatState()).calls.filter((c) => c.sandboxId === sandboxId && c.path.endsWith("/commands") && c.body?.command === WAKE_OR_START_COMMAND).length, { timeout: 15_000 })
         .toBeGreaterThanOrEqual(2);
       await runnerToken(u, deviceId, key);
-      await waitForSession(u, chatId, "ready");
+      await waitForSession(u, threadId, "ready");
       const [wake] = await wakesOf(u);
       expect(wake!.engineExit).toBeNull();
       expect(wake!.engineRetried).toBe(true);
@@ -795,17 +795,17 @@ describe("idle sleep, waking on sends and the awake cap", () => {
 
   it("surfaces a Boat key that cannot resume as a configuration error, and retries the exact action", async () => {
     const u = newUser();
-    const { chatId, deviceId, sandboxId } = await readySession(u);
-    expect((await call("POST", `/cloud/org1/sessions/${chatId}/sleep`, userBearer(u), {})).status).toBe(200);
-    await waitForSession(u, chatId, "sleeping");
+    const { chatId: threadId, deviceId, sandboxId } = await readySession(u);
+    expect((await call("POST", `/cloud/org1/sessions/${threadId}/sleep`, userBearer(u), {})).status).toBe(200);
+    await waitForSession(u, threadId, "sleeping");
 
     await boatControl("__fail", { sandboxId, op: "resume", status: 403, code: "api_key_action_forbidden", action: "sandbox.resume" });
-    await call("POST", `/device/${deviceId}/nudge`, userBearer(u), { chatId });
-    const failed = (await waitForSession(u, chatId, "error"))!;
+    await call("POST", `/device/${deviceId}/nudge`, userBearer(u), { chatId: threadId });
+    const failed = (await waitForSession(u, threadId, "error"))!;
     expect(failed.error).toBe("Cloud isn't configured to wake sandboxes (the Boat API key lacks sandbox.resume).");
     expect(failed).toMatchObject({ failedAction: "wake" });
 
-    const retried = (await (await call("POST", `/cloud/org1/sessions/${chatId}/wake`, userBearer(u), {})).json()) as SessionView;
+    const retried = (await (await call("POST", `/cloud/org1/sessions/${threadId}/wake`, userBearer(u), {})).json()) as SessionView;
     expect(retried.state).toBe("starting");
     expect(retried.failedAction).toBeUndefined();
   });
@@ -816,7 +816,7 @@ describe("delete", () => {
     const u = newUser();
     const project = await enableCloud(u);
     const keep = await readySession(u, "chat-keep", project);
-    const { chatId, deviceId, key, sandboxId } = await readySession(u, "chat-del", project);
+    const { chatId: threadId, deviceId, key, sandboxId } = await readySession(u, "chat-del", project);
     await using deletes = await introspectWorkflow(env.CLOUD_DELETE);
     await deletes.modifyAll(async (m) => {
       await m.disableSleeps();
@@ -841,10 +841,10 @@ describe("delete", () => {
     });
     expect(wrote.status).toBe(200);
 
-    const deleting = (await (await call("DELETE", `/cloud/org1/sessions/${chatId}`, userBearer(u))).json()) as SessionView;
+    const deleting = (await (await call("DELETE", `/cloud/org1/sessions/${threadId}`, userBearer(u))).json()) as SessionView;
     expect(deleting.state).toBe("deleting");
     expect((await requestToken(u, deviceId, key)).status).toBe(403);
-    await waitForSession(u, chatId, "gone");
+    await waitForSession(u, threadId, "gone");
 
     const calls = (await boatState()).calls.filter((c) => c.sandboxId === sandboxId);
     const stopAt = calls.findIndex((c) => c.path.endsWith("/stop"));
@@ -861,8 +861,8 @@ describe("delete", () => {
       const rows = listUsage(state.storage.sql).filter((r) => r.sandboxId === sandboxId);
       expect(rows.length).toBeGreaterThan(0);
       expect(rows.every((r) => r.closed && !r.running)).toBe(true);
-      expect(listSandboxes(state.storage.sql).find((s) => s.sandboxId === sandboxId)?.chatId).toBe(chatId);
-      const ledger = listLedger(state.storage.sql).filter((e) => e.chatId === chatId).map((e) => e.event);
+      expect(listSandboxes(state.storage.sql).find((s) => s.sandboxId === sandboxId)?.chatId).toBe(threadId);
+      const ledger = listLedger(state.storage.sql).filter((e) => e.chatId === threadId).map((e) => e.event);
       expect(ledger).toEqual(expect.arrayContaining(["create", "ready", "delete"]));
     });
     expect((await vaultCalls("revokeDevice")).some((c) => c.args[1] === deviceId)).toBe(true);
@@ -878,15 +878,15 @@ describe("delete", () => {
 
   it("does not delete when the stop is refused for good; the error stays retryable", async () => {
     const u = newUser();
-    const { chatId, sandboxId } = await readySession(u);
+    const { chatId: threadId, sandboxId } = await readySession(u);
     await boatControl("__fail", { sandboxId, op: "stop", status: 403, code: "api_key_action_forbidden", action: "sandbox.stop" });
-    await call("DELETE", `/cloud/org1/sessions/${chatId}`, userBearer(u));
-    const failed = (await waitForSession(u, chatId, "error"))!;
+    await call("DELETE", `/cloud/org1/sessions/${threadId}`, userBearer(u));
+    const failed = (await waitForSession(u, threadId, "error"))!;
     expect(failed.error).toBe("Cloud isn't configured to stop sandboxes (the Boat API key lacks sandbox.stop).");
     expect(failed).toMatchObject({ failedAction: "delete" });
     expect((await boatState()).calls.some((c) => c.sandboxId === sandboxId && c.method === "DELETE")).toBe(false);
-    await call("DELETE", `/cloud/org1/sessions/${chatId}`, userBearer(u));
-    await waitForSession(u, chatId, "gone");
+    await call("DELETE", `/cloud/org1/sessions/${threadId}`, userBearer(u));
+    await waitForSession(u, threadId, "gone");
     expect((await boatState()).sandboxes.find((s) => s.id === sandboxId)?.deleted).toBe(true);
   });
 

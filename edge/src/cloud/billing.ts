@@ -171,9 +171,9 @@ const listWakes = async (request: Request, env: BillingEnv, url: URL): Promise<R
   }
   const entries = await deviceStub(env, orgId, userId).wakeTimings();
   const wakes = new Map<string, unknown>();
-  for (const { at, chatId, sandboxId, detail } of entries) {
+  for (const { at, chatId: threadId, sandboxId, detail } of entries) {
     const timing = JSON.parse(detail ?? "{}") as { requestedAt?: number };
-    wakes.set(`${chatId}:${timing.requestedAt}`, { at, chatId, sandboxId, ...timing });
+    wakes.set(`${threadId}:${timing.requestedAt}`, { at, chatId: threadId, sandboxId, ...timing });
   }
   return json({ wakes: [...wakes.values()] });
 };

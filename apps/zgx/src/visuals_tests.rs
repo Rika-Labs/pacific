@@ -580,7 +580,7 @@ fn cost_together() {
 }
 
 fn transcript_of(entry: serde_json::Value) -> TestApp {
-    let shown = crate::chat::message(&entry, None).expect("a reply shows");
+    let shown = crate::thread::message(&entry, None).expect("a reply shows");
     let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui/display_tools_fixture.luau");
     let mut app = TestApp::new(|runtime| {
         let host = ScriptHost::new(runtime, path);

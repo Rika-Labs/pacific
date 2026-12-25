@@ -35,10 +35,10 @@ local function settle(app: any)
 end
 
 local function opened_again(up: number): any
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(960, 700)
 	app:frames(20)
-	app:command("long_chat_cross")
+	app:command("long_thread_cross")
 	app:command("go_s7")
 	app:frames(30)
 	settle(app)

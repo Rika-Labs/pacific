@@ -63,9 +63,9 @@ pub mod methods {
     pub const TAKE_PROJECT_ACTION_SETUP: &str = "TakeProjectActionSetup";
     pub const RELAY_COMMAND: &str = "RelayCommand";
     pub const RETRY_DELIVERY: &str = "RetryDelivery";
-    pub const FORK_SIDE_CHAT: &str = "ForkSideChat";
+    pub const FORK_SIDE_THREAD: &str = "ForkSideChat";
     pub const WATCH_DOC_MESSAGES: &str = "WatchDocMessages";
-    pub const FOCUS_CHAT: &str = "FocusChat";
+    pub const FOCUS_THREAD: &str = "FocusChat";
     pub const SET_VIEWPORT_FOCUS: &str = "SetViewportFocus";
     pub const WATCH_QUEUE: &str = "WatchQueue";
     pub const QUEUE_MESSAGE: &str = "QueueMessage";
@@ -84,7 +84,7 @@ pub mod methods {
     pub const WATCH_HELD_SENDS: &str = "WatchHeldSends";
     pub const WATCH_WAITING_MESSAGES: &str = "WatchWaitingMessages";
     pub const REMOVE_HELD_SEND: &str = "RemoveHeldSend";
-    pub const WATCH_CHATS: &str = "WatchChats";
+    pub const WATCH_THREADS: &str = "WatchChats";
     pub const WATCH_SIDEBAR_PREFERENCES: &str = "WatchSidebarPreferences";
     pub const WATCH_DEVICES: &str = "WatchDevices";
     pub const WATCH_SESSIONS: &str = "WatchSessions";
@@ -161,6 +161,9 @@ pub mod methods {
     pub const GET_ASYNC_DELEGATION: &str = "GetAsyncDelegation";
     pub const SET_ASYNC_DELEGATION: &str = "SetAsyncDelegation";
     pub const READ_TOOL_OUTPUT: &str = "ReadToolOutput";
+    pub const SAVE_ARTIFACT: &str = "SaveArtifact";
+    pub const READ_ARTIFACT: &str = "ReadArtifact";
+    pub const THREAD_OUTCOMES: &str = "ThreadOutcomes";
     pub const OPEN_TERMINAL: &str = "OpenTerminal";
     pub const SUBSCRIBE_TERMINAL: &str = "SubscribeTerminal";
     pub const WRITE_TERMINAL: &str = "WriteTerminal";
@@ -201,9 +204,12 @@ pub mod methods {
     pub const UPLOAD_CHUNK: &str = "UploadChunk";
     pub const UPLOAD_COMMIT: &str = "UploadCommit";
     pub const READ_ATTACHMENT_CHUNK: &str = "ReadAttachmentChunk";
-    pub const READ_CHAT_IMAGE_CHUNK: &str = "ReadChatImageChunk";
+    pub const READ_THREAD_IMAGE_CHUNK: &str = "ReadChatImageChunk";
     pub const PUBLISH_VISUAL: &str = "PublishVisual";
     pub const PUBLISH_IMAGE: &str = "PublishImage";
+    pub const REPLY: &str = "Reply";
+    pub const REACT: &str = "React";
+    pub const STAY_SILENT: &str = "StaySilent";
     pub const FETCH_TOOL_BLOB: &str = "FetchToolBlob";
     pub const UPDATE_STATUS: &str = "UpdateStatus";
     pub const APPLY_UPDATE: &str = "ApplyUpdate";
@@ -412,7 +418,7 @@ pub fn agent_allowed(method: &str) -> bool {
             | methods::WATCH_DEVICES
             | methods::DEVICE_STATS
             | methods::WATCH_SPACES
-            | methods::WATCH_CHATS
+            | methods::WATCH_THREADS
             | methods::WATCH_SESSIONS
             | methods::WATCH_DOC_MESSAGES
             | methods::LIST_HARNESSES
@@ -423,11 +429,17 @@ pub fn agent_allowed(method: &str) -> bool {
             | methods::QUEUE_COMMAND
             | methods::PUBLISH_VISUAL
             | methods::PUBLISH_IMAGE
+            | methods::REPLY
+            | methods::REACT
+            | methods::STAY_SILENT
             | methods::AWAIT_BACKGROUND
             | methods::REGISTER_DELEGATED_TASK
             | methods::UPDATE_DELEGATED_TASK
             | methods::NOTE_HANDED
             | methods::LIST_DELEGATED_TASKS
+            | methods::SAVE_ARTIFACT
+            | methods::READ_ARTIFACT
+            | methods::THREAD_OUTCOMES
             | methods::RUN_COMMAND
             | methods::READ_COMMAND_OUTPUT
             | methods::STOP_COMMAND
@@ -635,7 +647,16 @@ mod tests {
     }
 
     #[test]
-    fn what_a_cloud_chat_reaches_is_set_by_this_devices_app_alone() {
+    fn the_names_older_devices_call_threads_by_never_change() {
+        use super::methods::{FOCUS_THREAD, FORK_SIDE_THREAD, READ_THREAD_IMAGE_CHUNK, WATCH_THREADS};
+        assert_eq!(
+            [FORK_SIDE_THREAD, FOCUS_THREAD, WATCH_THREADS, READ_THREAD_IMAGE_CHUNK],
+            ["ForkSideChat", "FocusChat", "WatchChats", "ReadChatImageChunk"]
+        );
+    }
+
+    #[test]
+    fn what_a_cloud_thread_reaches_is_set_by_this_devices_app_alone() {
         for method in [methods::CLOUD_SET_REACH, methods::CLOUD_SESSION_SET_REACH] {
             assert!(local_only(method), "{method}");
             assert!(peer_refused(method, &serde_json::Value::Null), "{method}");

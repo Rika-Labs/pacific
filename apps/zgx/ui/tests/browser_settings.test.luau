@@ -154,7 +154,8 @@ local function panel(): any
 	app:resize(900, 640)
 	app:frames(10)
 	expect(app:error()).to_be_nil()
-	expect(app:wait("#panel-empty", { timeout_ms = 15000 })).to_be(true)
+	app:click('role:button "New Tab"')
+	expect(app:wait("#panel-open-browser", { timeout_ms = 15000 })).to_be(true)
 	app:click("#panel-open-browser")
 	expect(app:wait('role:combobox "Address"', { timeout_ms = 15000 })).to_be(true)
 	return app

@@ -1410,7 +1410,7 @@ async fn run_session(session: Session) {
                 || request
                     .mcp
                     .as_ref()
-                    .is_some_and(pacific_proto::McpServer::side_chats_only))
+                    .is_some_and(pacific_proto::McpServer::side_threads_only))
         {
             p.entry("config")
                 .or_insert_with(|| json!({}))
@@ -3318,7 +3318,7 @@ mod mcp_injection_tests {
             name: "pacific".into(),
             command: "/opt/pacific/pacific".into(),
             args: vec!["mcp".into()],
-            env: [("PACIFIC_CHAT_ID".to_owned(), "chat-1".to_owned())]
+            env: [("PACIFIC_CHAT_ID".to_owned(), "thread-1".to_owned())]
                 .into_iter()
                 .collect(),
             http: None,
@@ -3329,7 +3329,7 @@ mod mcp_injection_tests {
         assert_eq!(overrides["mcp_servers.pacific.args"], json!(["mcp"]));
         assert_eq!(
             overrides["mcp_servers.pacific.env"],
-            json!({ "PACIFIC_CHAT_ID": "chat-1" })
+            json!({ "PACIFIC_CHAT_ID": "thread-1" })
         );
         assert_eq!(
             overrides["mcp_servers.pacific.default_tools_approval_mode"],

@@ -1,4 +1,4 @@
--- Settings → MCP: the MCP servers every agent gets in every chat, on any provider (the engine's gateway hands them to each harness).
+-- Settings → MCP: the MCP servers every agent gets in every thread, on any provider (the engine's gateway hands them to each harness).
 
 local ds = require("@ds")
 local ds_select = require("@ds/select")
@@ -1819,14 +1819,14 @@ local function request_title(r: mcp.Request): string
 end
 
 local function request_line(r: mcp.Request): string
-	local chat: any = nil
-	for _, c in sessions.now:get().chats or {} do
+	local thread: any = nil
+	for _, c in sessions.now:get().threads or {} do
 		if c.id == r.chatId then
-			chat = c
+			thread = c
 		end
 	end
-	local who = if chat
-		then ui.t("settings.mcp.requests.from_chat", { agent = chat.agent or ui.t("settings.mcp.requests.an_agent"):get(), chat = chat.title }):get()
+	local who = if thread
+		then ui.t("settings.mcp.requests.from_thread", { agent = thread.agent or ui.t("settings.mcp.requests.an_agent"):get(), thread = thread.title }):get()
 		else ui.t("settings.mcp.requests.from_agent"):get()
 	local reason = r.reason
 	return if reason and reason ~= "" then ui.t("settings.mcp.requests.because", { who = who, reason = reason }):get() else who

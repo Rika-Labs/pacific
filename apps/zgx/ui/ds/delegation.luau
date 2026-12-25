@@ -17,7 +17,7 @@ export type Row = {
 	state: Standing,
 	detail: string?,
 	wordless: boolean?,
-	chat: string?,
+	thread: string?,
 }
 export type Props = {
 	key: string,
@@ -26,7 +26,7 @@ export type Props = {
 	said: () -> string,
 	note: (() -> string?)?,
 	rows: () -> { Row },
-	on_open: ((chat: string, title: string) -> ())?,
+	on_open: ((thread: string, title: string) -> ())?,
 }
 
 local T = tree_line.TREE
@@ -71,7 +71,7 @@ local function mark(now: () -> Row): Node
 				local name = string.sub(kind, 4)
 				inside = ui.div {
 					color = "$text.secondary",
-					if name ~= "" then Mark { name = name :: any, size = GLYPH, bare = true } else Icon { name = "side-chat", size = GLYPH },
+					if name ~= "" then Mark { name = name :: any, size = GLYPH, bare = true } else Icon { name = "side-thread", size = GLYPH },
 				}
 			else
 				inside = status.StatusIcon { kind = kind :: any, size = GLYPH }
@@ -84,9 +84,9 @@ local function mark(now: () -> Row): Node
 	}
 end
 
-local function row(now: () -> Row, below: () -> boolean, on_open: ((chat: string, title: string) -> ())?): Node
+local function row(now: () -> Row, below: () -> boolean, on_open: ((thread: string, title: string) -> ())?): Node
 	local r = now()
-	local opens = r.chat ~= nil and on_open ~= nil
+	local opens = r.thread ~= nil and on_open ~= nil
 	local inside: { [any]: any } = {
 		ml = ui.raw(PRESS, "past the tree's branch"),
 		grow = 1,
@@ -150,7 +150,7 @@ local function row(now: () -> Row, below: () -> boolean, on_open: ((chat: string
 	}
 	if opens then
 		inside.label = function(): string
-			return locale.s("ds.transcript.delegated.open_chat", { title = now().title })
+			return locale.s("ds.transcript.delegated.open_thread", { title = now().title })
 		end
 		inside.hover = { bg = "$hover" }
 		inside.active = { bg = "$pressed" }
@@ -158,8 +158,8 @@ local function row(now: () -> Row, below: () -> boolean, on_open: ((chat: string
 		inside.cursor = "pointer"
 		inside.on_click = function()
 			local n = now()
-			if n.chat and on_open then
-				on_open(n.chat, n.title)
+			if n.thread and on_open then
+				on_open(n.thread, n.title)
 			end
 		end
 	end
@@ -263,7 +263,7 @@ M.Delegation = ui.component(function(props: Props): Node
 						end, props.on_open)
 					end, {
 						key = function(r: Row): string
-							return `{r.id}:{r.chat or ""}`
+							return `{r.id}:{r.thread or ""}`
 						end,
 						enter = motion.transition(ENTER),
 					}),

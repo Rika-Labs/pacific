@@ -334,26 +334,26 @@ ui.command {
 	id = "make_file",
 	title = "Make src/0-made.txt",
 	run = function()
-		Workspace.create(Workspace.get("here:/proj", { chat = "chat-1", root = "/proj" }, "proj"), "src/0-made.txt", false)
+		Workspace.create(Workspace.get("here:/proj", { thread = "thread-1", root = "/proj" }, "proj"), "src/0-made.txt", false)
 	end,
 }
 ui.command {
 	id = "many_folders",
 	title = "Open many folders",
 	run = function()
-		local pane = Workspace.get("here:/proj", { chat = "chat-1", root = "/proj" }, "proj")
-		local first = Workspace.get("away:/one", { chat = "chat-x", root = "/one" }, "one")
+		local pane = Workspace.get("here:/proj", { thread = "thread-1", root = "/proj" }, "proj")
+		local first = Workspace.get("away:/one", { thread = "thread-x", root = "/one" }, "one")
 		first.drafts:set_key("a.txt", { text = "edited", base = "orig" })
 		local shared = 0
 		for n = 1, 30 do
-			local w = Workspace.get(`away:/f{n}`, { chat = `chat-{n}`, root = `/f{n}` }, `f{n}`)
+			local w = Workspace.get(`away:/f{n}`, { thread = `thread-{n}`, root = `/f{n}` }, `f{n}`)
 			if w.drafts == first.drafts then
 				shared += 1
 			end
 		end
-		local again = Workspace.get("away:/one", { chat = "chat-x", root = "/one" }, "one")
+		local again = Workspace.get("away:/one", { thread = "thread-x", root = "/one" }, "one")
 		local kept = again.drafts:peek()["a.txt"]
-		local same = Workspace.get("here:/proj", { chat = "chat-1", root = "/proj" }, "proj") == pane
+		local same = Workspace.get("here:/proj", { thread = "thread-1", root = "/proj" }, "proj") == pane
 		ui.state("test_files_kept", ""):set(`{if kept then kept.text else "lost"},shared:{shared},pane:{same}`)
 	end,
 }
@@ -389,7 +389,7 @@ ui.command {
 	id = "open_file",
 	title = "Open long.txt",
 	run = function()
-		local w = Workspace.get("here:/proj", { chat = "chat-1", root = "/proj" }, "proj")
+		local w = Workspace.get("here:/proj", { thread = "thread-1", root = "/proj" }, "proj")
 		Workspace.view(w, "pane:here:/proj").active:set("long.txt")
 	end,
 }
@@ -397,7 +397,7 @@ ui.command {
 	id = "ask_delete",
 	title = "Ask to delete zeta.txt",
 	run = function()
-		local w = Workspace.get("here:/proj", { chat = "chat-1", root = "/proj" }, "proj")
+		local w = Workspace.get("here:/proj", { thread = "thread-1", root = "/proj" }, "proj")
 		Workspace.delete(w, { "zeta.txt" }, false)
 	end,
 }

@@ -36,13 +36,13 @@ idle CPU increase. Individual summaries and executable/source identities are in
 ## Functional regression coverage
 
 All **611 release-mode UI tests** passed, including ten new headless GPUI layout
-and handler tests. The initial new tests failed on v0.2.40/main: the short-chat
+and handler tests. The initial new tests failed on v0.2.40/main: the short-thread
 animation jumped from 660 px to 0 px in one frame, and a three-row append increased
 the scroll range from 2 px to 230 px before the corrective frame.
 
 The new coverage checks:
 
-- Smooth, monotonic short-chat glides and first echoes arriving after send.
+- Smooth, monotonic short-thread glides and first echoes arriving after send.
 - First-paint geometry when multiple rows consume a runway.
 - Real transcript streaming through overflow, tail-following, and completion.
 - Real wheel events at the end, without entering a gap or reversing direction.

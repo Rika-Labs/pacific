@@ -1130,7 +1130,7 @@ struct CallParams {
     #[serde(default)]
     args: serde_json::Value,
     #[serde(default, rename = "chatId", alias = "chat_id")]
-    chat_id: Option<String>,
+    thread_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1779,9 +1779,9 @@ impl Plugins {
         &self,
         accounts: watch::Receiver<Option<pacific_proto::AgentAccountsSnapshot>>,
         sessions: watch::Receiver<Vec<pacific_proto::Session>>,
-        chats: watch::Receiver<Vec<pacific_proto::Chat>>,
+        threads: watch::Receiver<Vec<pacific_proto::Thread>>,
     ) {
-        let tasks = agents::follow(&self.inner.agents, accounts, sessions, chats);
+        let tasks = agents::follow(&self.inner.agents, accounts, sessions, threads);
         lock(&self.inner.tasks).extend(tasks);
     }
 
@@ -6441,7 +6441,8 @@ impl Plugins {
             let call = serde_json::json!({
                 "kind": "tool",
                 "from": self.here(),
-                "chat": p.chat_id,
+                "thread": p.thread_id,
+                "chat": p.thread_id,
             });
             match self
                 .inner
@@ -6463,7 +6464,7 @@ impl Plugins {
                 &plugin,
                 &tool,
                 args,
-                p.chat_id.as_deref(),
+                p.thread_id.as_deref(),
                 broker::TOOL_TIMEOUT,
             )
             .await

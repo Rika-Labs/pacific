@@ -19,8 +19,8 @@ impl DocHost {
                         _ = kick.notified() => {}
                         Ok(()) = jobs.changed() => {}
                         Some(result) = tasks.join_next(), if !tasks.is_empty() => {
-                            if let Ok(chat) = result {
-                                active.remove(&chat);
+                            if let Ok(thread) = result {
+                                active.remove(&thread);
                             }
                         }
                     }
@@ -29,8 +29,8 @@ impl DocHost {
                 last_pass = Some(tokio::time::Instant::now());
                 jobs.borrow_and_update();
                 while let Some(result) = tasks.try_join_next() {
-                    if let Ok(chat) = result {
-                        active.remove(&chat);
+                    if let Ok(thread) = result {
+                        active.remove(&thread);
                     }
                 }
                 let Some(inner) = weak.upgrade() else { return };
@@ -51,23 +51,23 @@ impl DocHost {
                         Ok(page) => {
                             let full = page.len() == 32;
                             let mut capped = false;
-                            for chat in page {
+                            for thread in page {
                                 if active.len() >= 8 {
                                     capped = true;
                                     break;
                                 }
-                                after = chat.clone();
-                                if !active.insert(chat.clone()) {
+                                after = thread.clone();
+                                if !active.insert(thread.clone()) {
                                     continue;
                                 }
                                 let weak = weak.clone();
                                 tasks.spawn(async move {
                                     let _ = tokio::time::timeout(
                                         std::time::Duration::from_secs(12),
-                                        deliver(weak, &chat),
+                                        deliver(weak, &thread),
                                     )
                                     .await;
-                                    chat
+                                    thread
                                 });
                             }
                             if capped {
@@ -95,14 +95,14 @@ impl DocHost {
     }
 }
 
-async fn deliver(weak: std::sync::Weak<DocHostInner>, chat: &str) {
+async fn deliver(weak: std::sync::Weak<DocHostInner>, thread: &str) {
     const AWAITING_CREDITS: std::time::Duration = std::time::Duration::from_secs(60);
     let mut backoff = std::time::Duration::from_millis(500);
     let mut awaiting_credits = false;
     loop {
         let Some(inner) = weak.upgrade() else { return };
         let host = DocHost { inner };
-        let Ok(Some(version)) = host.inner.store.sync_job_version(chat, "remote-wake") else {
+        let Ok(Some(version)) = host.inner.store.sync_job_version(thread, "remote-wake") else {
             return;
         };
         let Some(edge) = host.inner.config.edge.clone() else {
@@ -111,7 +111,7 @@ async fn deliver(weak: std::sync::Weak<DocHostInner>, chat: &str) {
         if host.inner.edge_disconnected.load(Ordering::Acquire) {
             return;
         }
-        let Some(target) = host.remote_host_for(chat) else {
+        let Some(target) = host.remote_host_for(thread) else {
             if host
                 .workspace()
                 .is_some_and(|w| w.sync_status().is_some_and(|s| s.synced))
@@ -119,14 +119,14 @@ async fn deliver(weak: std::sync::Weak<DocHostInner>, chat: &str) {
                 let _ = host
                     .inner
                     .store
-                    .complete_sync_job(chat, "remote-wake", version);
+                    .complete_sync_job(thread, "remote-wake", version);
                 return;
             }
             drop(host);
             tokio::time::sleep(backoff).await;
             continue;
         };
-        let rows_flushed = host.inner.store.has_pending_chat_updates(chat).ok() == Some(false);
+        let rows_flushed = host.inner.store.has_pending_thread_updates(thread).ok() == Some(false);
         let sent = async {
             let bearer = edge.bearer().await?;
             let url = format!("{}/device/{target}/nudge", edge.url.trim_end_matches('/'));
@@ -134,7 +134,7 @@ async fn deliver(weak: std::sync::Weak<DocHostInner>, chat: &str) {
                 .http
                 .post(url)
                 .bearer_auth(bearer)
-                .json(&serde_json::json!({ "chatId": chat }))
+                .json(&serde_json::json!({ "chatId": thread }))
                 .timeout(std::time::Duration::from_secs(10))
                 .send()
                 .await
@@ -147,42 +147,42 @@ async fn deliver(weak: std::sync::Weak<DocHostInner>, chat: &str) {
                 true
             }
             Ok(response) if matches!(response.status().as_u16(), 400 | 403) => {
-                tracing::warn!(%chat, device = %target, status = response.status().as_u16(), "remote host wake refused; not retrying");
+                tracing::warn!(%thread, device = %target, status = response.status().as_u16(), "remote host wake refused; not retrying");
                 true
             }
             Ok(response) if response.status().as_u16() == 402 => {
                 if !awaiting_credits {
-                    tracing::warn!(%chat, device = %target, "Cloud wake refused: out of credits; retrying once credits are added");
+                    tracing::warn!(%thread, device = %target, "Cloud wake refused: out of credits; retrying once credits are added");
                 }
                 awaiting_credits = true;
                 false
             }
             Ok(response) => {
-                tracing::debug!(%chat, device = %target, status = response.status().as_u16(), "remote host wake retrying");
+                tracing::debug!(%thread, device = %target, status = response.status().as_u16(), "remote host wake retrying");
                 false
             }
             Err(err) => {
-                tracing::debug!(%chat, device = %target, %err, "remote host wake retrying");
+                tracing::debug!(%thread, device = %target, %err, "remote host wake retrying");
                 false
             }
         };
         if rows_flushed
             && accepted
-            && host.inner.store.has_pending_chat_updates(chat).ok() == Some(false)
+            && host.inner.store.has_pending_thread_updates(thread).ok() == Some(false)
         {
             match host
                 .inner
                 .store
-                .complete_sync_job(chat, "remote-wake", version)
+                .complete_sync_job(thread, "remote-wake", version)
             {
                 Ok(())
-                    if host.inner.store.sync_job_version(chat, "remote-wake").ok()
+                    if host.inner.store.sync_job_version(thread, "remote-wake").ok()
                         == Some(None) =>
                 {
                     return;
                 }
                 Ok(()) => {}
-                Err(err) => tracing::warn!(%err, %chat, "remote wake completion failed"),
+                Err(err) => tracing::warn!(%err, %thread, "remote wake completion failed"),
             }
         }
         drop(host);
@@ -207,8 +207,8 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     #[tokio::test]
-    async fn remote_chat_transports_carry_the_host_on_both_paths() {
-        use pacific_sync::chat_client::ChatTransport;
+    async fn remote_thread_transports_carry_the_host_on_both_paths() {
+        use pacific_sync::thread_client::ThreadTransport;
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let edge = EdgeConfig::with_static_token(
@@ -247,7 +247,7 @@ mod tests {
                 .await
                 .unwrap();
         });
-        crate::chat2_host::EdgeChatTransport::new(reqwest::Client::new(), edge, "chat", "sender")
+        crate::thread2_host::EdgeThreadTransport::new(reqwest::Client::new(), edge, "chat", "sender")
             .with_host_device(Some("remote-host".into()))
             .push("batch".into(), vec![1])
             .await
@@ -273,7 +273,7 @@ mod tests {
         )
         .unwrap();
         workspace
-            .create_chat("hosted", None, Some("here"), None, None)
+            .create_thread("hosted", None, Some("here"), None, None)
             .unwrap();
         let host = DocHost::new(
             store.clone(),
@@ -308,7 +308,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn eight_dead_hosts_cannot_starve_a_ninth_chat() {
+    async fn eight_dead_hosts_cannot_starve_a_ninth_thread() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let edge = format!("http://{}", listener.local_addr().unwrap());
         let alive = Arc::new(AtomicUsize::new(0));
@@ -353,12 +353,12 @@ mod tests {
         .unwrap();
         for n in 0..8 {
             workspace
-                .create_chat(&format!("a{n}"), None, Some("dead"), None, None)
+                .create_thread(&format!("a{n}"), None, Some("dead"), None, None)
                 .unwrap();
         }
-        workspace.create_chat("b", None, Some("alive"), None, None).unwrap();
-        for chat in (0..8).map(|n| format!("a{n}")).chain(["b".to_string()]) {
-            store.schedule_sync_job(&chat, "remote-wake").unwrap();
+        workspace.create_thread("b", None, Some("alive"), None, None).unwrap();
+        for thread in (0..8).map(|n| format!("a{n}")).chain(["b".to_string()]) {
+            store.schedule_sync_job(&thread, "remote-wake").unwrap();
         }
         let host = DocHost::new(
             store.clone(),
@@ -375,7 +375,7 @@ mod tests {
             }
         })
         .await
-        .expect("the ninth chat's wake waited behind eight dead hosts");
+        .expect("the ninth thread's wake waited behind eight dead hosts");
         assert!(alive.load(Ordering::SeqCst) >= 1);
         host.shutdown_workers().await;
         server.abort();
@@ -435,7 +435,7 @@ mod tests {
         )
         .unwrap();
         workspace
-            .create_chat("outgoing", None, Some("remote"), None, None)
+            .create_thread("outgoing", None, Some("remote"), None, None)
             .unwrap();
         let config = DocHostConfig {
             device_id: "sender".into(),
@@ -443,10 +443,10 @@ mod tests {
             edge: Some(EdgeConfig::with_static_token(&edge, "test")),
         };
         store
-            .enqueue_chat_update("outgoing", "acked-row", b"command bytes")
+            .enqueue_thread_update("outgoing", "acked-row", b"command bytes")
             .unwrap();
         store
-            .acknowledge_chat_update("outgoing", "acked-row")
+            .acknowledge_thread_update("outgoing", "acked-row")
             .unwrap();
         let host = DocHost::new(store.clone(), config.clone());
         host.set_workspace(workspace.clone());
@@ -465,7 +465,7 @@ mod tests {
                 .is_some()
         );
         assert!(
-            !store.has_pending_chat_updates("outgoing").unwrap(),
+            !store.has_pending_thread_updates("outgoing").unwrap(),
             "row delivery and wake delivery are independent"
         );
         host.shutdown_workers().await;

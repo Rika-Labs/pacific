@@ -40,21 +40,21 @@ test("the panel's edge is a Tab stop only while the panel shows", function()
 	app:click('#shell-sidebar >> role:button "Fix the build"')
 	app:frames(30)
 	local closed = walk(app, 60)
-	expect(find(closed, "Resize files")).to_be_nil()
-	app:click('#titlebar >> role:button "Panel"')
+	expect(find(closed, "Resize sides")).to_be_nil()
+	app:click("#titlebar-split")
 	app:frames(60)
 	local opened = walk(app, 80)
-	expect(find(opened, "Resize files")).never.to_be_nil()
+	expect(find(opened, "Resize sides")).never.to_be_nil()
 end)
 
 test("Tab reads each part of the shell in its order: the sidebar's rows, the page, its panel, the title bar left to right", function()
 	local app = open()
 	app:click('#shell-sidebar >> role:button "Fix the build"')
 	app:frames(30)
-	app:click('#titlebar >> role:button "Panel"')
+	app:click("#titlebar-split")
 	app:frames(60)
 	local stops = walk(app, 90)
-	local from = find(stops, '"New chat"') :: number
+	local from = find(stops, '"Spaces"') or find(stops, '"Fix the build"') :: number
 	local round = table.move(stops, from, #stops, 1, {})
 	local function at(what: string): number
 		local i = find(round, what)
@@ -64,15 +64,14 @@ test("Tab reads each part of the shell in its order: the sidebar's rows, the pag
 		return i :: number
 	end
 	local order = {
-		'"New chat"',
 		'"Fix the build"',
 		'"Local"',
 		'textbox "Message"',
-		'"Browser"',
-		'"Resize files"',
+		'"Resize sides"',
 		'"Toggle sidebar"',
-		'"Back"',
-		'"Panel"',
+		'"New thread"',
+		'"Search"',
+		'"Full view"',
 	}
 	for i = 2, #order do
 		if at(order[i - 1]) >= at(order[i]) then
@@ -97,14 +96,14 @@ test("I with no text field holding the keyboard goes into the composer; Escape t
 	app:frames(5)
 	expect(focused(app)).to_contain("textbox")
 end)
-test("⌘F with nothing focused taking it opens a session's find bar, and nothing on a new chat", function()
+test("⌘F with nothing focused taking it opens a session's find bar, and nothing on a new thread", function()
 	local app = open()
 	app:command("shell.find")
 	app:frames(20)
-	expect(app:state("chat.find.shown") == true).to_be(false)
+	expect(app:state("thread.find.shown") == true).to_be(false)
 	app:click('#shell-sidebar >> role:button "Fix the build"')
 	app:frames(30)
 	app:command("shell.find")
 	app:frames(20)
-	expect(app:state("chat.find.shown")).to_be(true)
+	expect(app:state("thread.find.shown")).to_be(true)
 end)

@@ -4,7 +4,7 @@ local function settle(app: any)
 end
 
 local function offset(app: any): number
-	return app:state("chat.transcript.offset")
+	return app:state("thread.transcript.offset")
 end
 
 local function from_end(app: any): number
@@ -15,10 +15,10 @@ local function from_end(app: any): number
 end
 
 local function open(): any
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(960, 700)
 	app:frames(20)
-	app:command("long_chat_sent")
+	app:command("long_thread_sent")
 	app:command("go_s7")
 	app:frames(30)
 	settle(app)
@@ -53,7 +53,7 @@ test("scrolled up just after a resize, a later resize leaves the view where it w
 	app:frames(40)
 	settle(app)
 	for _ = 1, 60 do
-		app:command("long_chat_streams")
+		app:command("long_thread_streams")
 		app:frames(2)
 	end
 	app:frames(10)

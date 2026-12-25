@@ -3,6 +3,7 @@ local M = {}
 function M.setup()
 	ui.theme.tokens { palette = require("@self/palette") }
 	local material = require("@self/material")
+	local locale = require("@self/locale")
 	ui.effect(function()
 		local through = material.menus_see_through()
 		ui.theme.tokens {
@@ -20,17 +21,27 @@ function M.setup()
 				gap = 4,
 				radius = "{radius.xl}",
 				bg = "{surface.raised}",
-				edge = "{border.subtle}",
+				edge = "#00000000",
 				edge_hover = "{border.strong}",
 				dim = "alpha({background}, 0.4)",
 				dim_hover = "alpha({background}, 0.2)",
 				pane_dim = "alpha({background}, 0.3)",
-				focus_edge = "{border.subtle}",
+				focus_edge = "#00000000",
 				drop = "alpha({accent}, 0.14)",
 				drop_edge = "alpha({accent}, 0.7)",
 			},
 			panel = { tint = "{pacific.inset.bg}" },
-			sidebar = { tint = "{pacific.inset.bg}", solid = "{pacific.inset.bg}" },
+			sidebar = { tint = "{pacific.inset.bg}", solid = "{pacific.inset.bg}", bg = "#00000000", edge = "#00000000" },
+			tabs = {
+				height = 32,
+				width = 180,
+				radius = "{radius.lg}",
+				corner = 10,
+				pad_left = 10,
+				pad_right = 6,
+				label = 160,
+				group = { bg = "{hover}", edge = "#00000000", divider = "{border.strong}", inset = 2, dim = 0.6 },
+			},
 			list = { gap = 2 },
 			icon_button = {
 				sm = 22,
@@ -58,6 +69,7 @@ function M.setup()
 				tint = "{surface.overlay}",
 				solid = "{surface.overlay}",
 				shadow = "{shadow.lg}",
+				popover_shadow = if locale.platform() == "macos" then "0 10 14 0 #00000052" else "{pacific.menu.shadow}",
 				selected = "{pacific.selected.flat.bg}",
 				danger = "alpha({danger}, 0.14)",
 				row = 28,
@@ -74,6 +86,7 @@ function M.setup()
 				control = 24,
 				gap = 2,
 				group = 8,
+				bar_gap = 5,
 				tint = "{pacific.menu.tint}",
 				blur = 20,
 				shadow = "{shadow.sm}",
@@ -431,9 +444,9 @@ function M.setup()
 		ui.theme.tokens {
 			pacific = {
 				inset = {
-					bg = if dark then "alpha({text.primary}, 0.035)" else "alpha({background}, 0.55)",
-					active = if dark then "alpha({text.primary}, 0.06)" else "alpha({background}, 0.85)",
-					inactive = if dark then "alpha({text.primary}, 0.035)" else "alpha({background}, 0.55)",
+					bg = if dark then "alpha({text.primary}, 0.035)" else "#ffffffa6",
+					active = if dark then "alpha({text.primary}, 0.06)" else "#ffffffd9",
+					inactive = if dark then "alpha({text.primary}, 0.035)" else "#ffffffa6",
 					dim = "#00000000",
 					dim_hover = "#00000000",
 					pane_dim = "#00000000",

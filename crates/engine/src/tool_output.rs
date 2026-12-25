@@ -16,10 +16,10 @@ pub enum ToolOutputError {
     Journal(#[from] JournalError),
 }
 
-pub fn journal_chat(doc_id: &str) -> &str {
+pub fn journal_thread(doc_id: &str) -> &str {
     doc_id
         .split_once("--sub--")
-        .map_or(doc_id, |(chat, _)| chat)
+        .map_or(doc_id, |(thread, _)| thread)
 }
 
 pub fn read(
@@ -32,9 +32,9 @@ pub fn read(
     if execution_key.is_empty() {
         return Err(ToolOutputError::NotAvailable);
     }
-    let chat = journal_chat(doc_id);
+    let thread = journal_thread(doc_id);
     let exchange = journal
-        .tool_exchange_for_key(chat, tool_id, execution_key)?
+        .tool_exchange_for_key(thread, tool_id, execution_key)?
         .ok_or(ToolOutputError::NotAvailable)?;
     let ToolCall::Exec { command } = &exchange.call else {
         return Err(ToolOutputError::NotACommand);
@@ -43,7 +43,7 @@ pub fn read(
         return Err(ToolOutputError::NotACommand);
     }
     let result = exchange.result.ok_or(ToolOutputError::NotFinished)?;
-    match journal.tool_output_decision(chat, execution_key)? {
+    match journal.tool_output_decision(thread, execution_key)? {
         Some(ToolOutputDecision::Allowed) => {}
         Some(ToolOutputDecision::Suppressed) => return Err(ToolOutputError::NotACommand),
         None => return Err(ToolOutputError::NotAvailable),
@@ -126,7 +126,7 @@ mod tests {
                 _ => None,
             };
             journal
-                .append_with_execution_key("chat-1", event, key.as_deref())
+                .append_with_execution_key("thread-1", event, key.as_deref())
                 .unwrap();
         }
         (dir, journal)
@@ -141,7 +141,7 @@ mod tests {
             }
             if let AgentEvent::ToolResult { id, .. } = inner {
                 journal
-                    .record_tool_output_decision("chat-1", &key_for(id), ToolOutputDecision::Allowed)
+                    .record_tool_output_decision("thread-1", &key_for(id), ToolOutputDecision::Allowed)
                     .unwrap();
             }
         }
@@ -183,7 +183,7 @@ mod tests {
                 session_id: None,
             },
         ]);
-        let (text, last, chunks) = read_all(&journal, "chat-1", "t1");
+        let (text, last, chunks) = read_all(&journal, "thread-1", "t1");
         assert_eq!(chunks, 1);
         assert_eq!(text, output.trim_end());
         assert_eq!(last.lines, 300);
@@ -211,11 +211,11 @@ mod tests {
                 event: Box::new(result("s1", "a.rs\nb.rs\n", Some(0))),
             },
         ]);
-        let chunk = read(&journal, "chat-1", "t1", &key_for("t1"), 0).unwrap();
+        let chunk = read(&journal, "thread-1", "t1", &key_for("t1"), 0).unwrap();
         assert_eq!((chunk.text.as_str(), chunk.exit_code), ("second", Some(0)));
-        let chunk = read(&journal, "chat-1--sub--spawn", "s1", &key_for("s1"), 0).unwrap();
+        let chunk = read(&journal, "thread-1--sub--spawn", "s1", &key_for("s1"), 0).unwrap();
         assert_eq!(chunk.text, "a.rs\nb.rs");
-        assert_eq!(journal_chat("chat-1--sub--spawn--sub--x"), "chat-1");
+        assert_eq!(journal_thread("thread-1--sub--spawn--sub--x"), "thread-1");
     }
 
     #[test]
@@ -226,7 +226,7 @@ mod tests {
                       -----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----\n\
                       done\n";
         let (_dir, journal) = journal(&[exec("t1", "./deploy.sh"), result("t1", output, Some(0))]);
-        let (text, _, _) = read_all(&journal, "chat-1", "t1");
+        let (text, _, _) = read_all(&journal, "thread-1", "t1");
         for secret in ["hunter2", "ghp_abcdef", "sk-ant-api03", "b3BlbnNzaC1rZXkt"] {
             assert!(!text.contains(secret), "{secret} survived: {text}");
         }
@@ -248,7 +248,7 @@ mod tests {
                 Some(0),
             ),
         ]);
-        let chunk = read(&journal, "chat-1", "t1", &key_for("t1"), 0).unwrap();
+        let chunk = read(&journal, "thread-1", "t1", &key_for("t1"), 0).unwrap();
         assert_eq!(chunk.text, pacific_proto::redact::SECRET_OUTPUT_WITHHELD);
         assert!(chunk.done && !chunk.trimmed);
         assert_eq!(chunk.exit_code, Some(0));
@@ -266,7 +266,7 @@ mod tests {
             result("r1", "SECRET=1", None),
         ]);
         assert!(matches!(
-            read(&journal, "chat-1", "r1", &key_for("r1"), 0),
+            read(&journal, "thread-1", "r1", &key_for("r1"), 0),
             Err(ToolOutputError::NotACommand)
         ));
     }
@@ -276,9 +276,9 @@ mod tests {
         let line = format!("{}\n", "é ".repeat(60));
         let output = line.repeat(TOOL_OUTPUT_MAX_BYTES / line.len() + 500);
         let (_dir, journal) = journal(&[exec("t1", "yes é"), result("t1", &output, Some(0))]);
-        let first = read(&journal, "chat-1", "t1", &key_for("t1"), 0).unwrap();
+        let first = read(&journal, "thread-1", "t1", &key_for("t1"), 0).unwrap();
         assert!(!first.done && first.text.len() <= TOOL_OUTPUT_CHUNK_BYTES);
-        let (text, last, chunks) = read_all(&journal, "chat-1", "t1");
+        let (text, last, chunks) = read_all(&journal, "thread-1", "t1");
         assert!(last.trimmed);
         assert!(text.len() <= TOOL_OUTPUT_MAX_BYTES);
         assert_eq!(last.bytes, text.len() as u64);
@@ -286,11 +286,11 @@ mod tests {
         assert!(output.trim_end().ends_with(&text));
         assert!(chunks >= text.len().div_ceil(TOOL_OUTPUT_CHUNK_BYTES));
         assert!(matches!(
-            read(&journal, "chat-1", "t1", &key_for("t1"), 1),
+            read(&journal, "thread-1", "t1", &key_for("t1"), 1),
             Err(ToolOutputError::BadOffset)
         ));
         assert!(matches!(
-            read(&journal, "chat-1", "t1", &key_for("t1"), last.bytes + 1),
+            read(&journal, "thread-1", "t1", &key_for("t1"), last.bytes + 1),
             Err(ToolOutputError::BadOffset)
         ));
     }
@@ -299,15 +299,15 @@ mod tests {
     fn a_missing_journal_or_call_or_result_says_so() {
         let (_dir, journal) = journal(&[exec("t1", "sleep 100")]);
         assert!(matches!(
-            read(&journal, "old-chat", "t1", &key_for("t1"), 0),
+            read(&journal, "old-thread", "t1", &key_for("t1"), 0),
             Err(ToolOutputError::NotAvailable)
         ));
         assert!(matches!(
-            read(&journal, "chat-1", "t9", &key_for("t9"), 0),
+            read(&journal, "thread-1", "t9", &key_for("t9"), 0),
             Err(ToolOutputError::NotAvailable)
         ));
         assert!(matches!(
-            read(&journal, "chat-1", "t1", &key_for("t1"), 0),
+            read(&journal, "thread-1", "t1", &key_for("t1"), 0),
             Err(ToolOutputError::NotFinished)
         ));
         assert_eq!(
@@ -319,7 +319,7 @@ mod tests {
     #[test]
     fn a_command_that_printed_nothing_answers_empty_and_done() {
         let (_dir, journal) = journal(&[exec("t1", "true"), result("t1", "  \n", Some(0))]);
-        let chunk = read(&journal, "chat-1", "t1", &key_for("t1"), 0).unwrap();
+        let chunk = read(&journal, "thread-1", "t1", &key_for("t1"), 0).unwrap();
         assert!(chunk.text.is_empty() && chunk.done);
         assert_eq!((chunk.bytes, chunk.lines), (0, 0));
     }
@@ -334,7 +334,7 @@ mod tests {
                 Some(0),
             ),
         ]);
-        let chunk = read(&journal, "chat-1", "t1", &key_for("t1"), 0).unwrap();
+        let chunk = read(&journal, "thread-1", "t1", &key_for("t1"), 0).unwrap();
         assert!(chunk.text.contains("ubuntu-xeon online"), "{}", chunk.text);
         assert!(!chunk.text.contains("sk-secret-123456"), "{}", chunk.text);
         assert_eq!(chunk.exit_code, Some(0));
@@ -350,16 +350,16 @@ mod tests {
             result("t1", "PRIVATE_DELEGATION_RESULT", Some(0)),
             exec(
                 "t2",
-                r#"bash -c 'pacific tool call create_chat "{\"prompt\":\"secret task\"}"'"#,
+                r#"bash -c 'pacific tool call create_thread "{\"prompt\":\"secret task\"}"'"#,
             ),
             result("t2", "PRIVATE_WRAPPED_RESULT", Some(0)),
         ]);
         assert!(matches!(
-            read(&journal, "chat-1", "t1", &key_for("t1"), 0),
+            read(&journal, "thread-1", "t1", &key_for("t1"), 0),
             Err(ToolOutputError::NotACommand)
         ));
         assert!(matches!(
-            read(&journal, "chat-1", "t2", &key_for("t2"), 0),
+            read(&journal, "thread-1", "t2", &key_for("t2"), 0),
             Err(ToolOutputError::NotACommand)
         ));
     }
@@ -372,44 +372,44 @@ mod tests {
         ]);
         let k_pending = key_for("t-pending");
         assert!(matches!(
-            read(&journal, "chat-1", "t-pending", &k_pending, 0),
+            read(&journal, "thread-1", "t-pending", &k_pending, 0),
             Err(ToolOutputError::NotAvailable)
         ));
 
         journal
-            .record_tool_output_decision("chat-1", &k_pending, ToolOutputDecision::Suppressed)
+            .record_tool_output_decision("thread-1", &k_pending, ToolOutputDecision::Suppressed)
             .unwrap();
         assert!(matches!(
-            read(&journal, "chat-1", "t-pending", &k_pending, 0),
+            read(&journal, "thread-1", "t-pending", &k_pending, 0),
             Err(ToolOutputError::NotACommand)
         ));
 
         let k_mono = key_for("t-mono");
         journal
-            .append_with_execution_key("chat-1", &exec("t-mono", "./earlier.sh"), Some(&k_mono))
+            .append_with_execution_key("thread-1", &exec("t-mono", "./earlier.sh"), Some(&k_mono))
             .unwrap();
         journal
             .append_with_execution_key(
-                "chat-1",
+                "thread-1",
                 &result("t-mono", "EARLIER_SECRET", Some(0)),
                 Some(&k_mono),
             )
             .unwrap();
         journal
-            .record_tool_output_decision("chat-1", &k_mono, ToolOutputDecision::Allowed)
+            .record_tool_output_decision("thread-1", &k_mono, ToolOutputDecision::Allowed)
             .unwrap();
-        assert!(read(&journal, "chat-1", "t-mono", &k_mono, 0).is_ok());
+        assert!(read(&journal, "thread-1", "t-mono", &k_mono, 0).is_ok());
         journal
-            .record_tool_output_decision("chat-1", &k_mono, ToolOutputDecision::Suppressed)
+            .record_tool_output_decision("thread-1", &k_mono, ToolOutputDecision::Suppressed)
             .unwrap();
         assert!(matches!(
-            read(&journal, "chat-1", "t-mono", &k_mono, 0),
+            read(&journal, "thread-1", "t-mono", &k_mono, 0),
             Err(ToolOutputError::NotACommand)
         ));
 
-        std::fs::write(dir.path().join("chat-1.tool-policy"), "{corrupt\n").unwrap();
+        std::fs::write(dir.path().join("thread-1.tool-policy"), "{corrupt\n").unwrap();
         assert!(matches!(
-            read(&journal, "chat-1", "t-mono", &k_mono, 0),
+            read(&journal, "thread-1", "t-mono", &k_mono, 0),
             Err(ToolOutputError::Journal(_))
         ));
     }
@@ -421,7 +421,7 @@ mod tests {
 
         journal
             .append_with_execution_key(
-                "chat-1",
+                "thread-1",
                 &AgentEvent::Subagent {
                     parent_tool_use_id: "sub-a".into(),
                     event: Box::new(exec("call_1", "echo from-sub-a")),
@@ -431,7 +431,7 @@ mod tests {
             .unwrap();
         journal
             .append_with_execution_key(
-                "chat-1",
+                "thread-1",
                 &AgentEvent::Subagent {
                     parent_tool_use_id: "sub-a".into(),
                     event: Box::new(result("call_1", "PUBLIC_SUB_A", Some(0))),
@@ -440,12 +440,12 @@ mod tests {
             )
             .unwrap();
         journal
-            .record_tool_output_decision("chat-1", "key-sub-a", ToolOutputDecision::Allowed)
+            .record_tool_output_decision("thread-1", "key-sub-a", ToolOutputDecision::Allowed)
             .unwrap();
 
         journal
             .append_with_execution_key(
-                "chat-1",
+                "thread-1",
                 &AgentEvent::Subagent {
                     parent_tool_use_id: "sub-b".into(),
                     event: Box::new(exec("call_1", "./opaque-sub-b.sh")),
@@ -455,7 +455,7 @@ mod tests {
             .unwrap();
         journal
             .append_with_execution_key(
-                "chat-1",
+                "thread-1",
                 &AgentEvent::Subagent {
                     parent_tool_use_id: "sub-b".into(),
                     event: Box::new(result("call_1", "PRIVATE_SUB_B_SECRET", Some(0))),
@@ -464,16 +464,16 @@ mod tests {
             )
             .unwrap();
 
-        let chunk_a = read(&journal, "chat-1--sub--sub-a", "call_1", "key-sub-a", 0).unwrap();
+        let chunk_a = read(&journal, "thread-1--sub--sub-a", "call_1", "key-sub-a", 0).unwrap();
         assert_eq!(chunk_a.text, "PUBLIC_SUB_A");
 
         assert!(matches!(
-            read(&journal, "chat-1--sub--sub-b", "call_1", "key-sub-b", 0),
+            read(&journal, "thread-1--sub--sub-b", "call_1", "key-sub-b", 0),
             Err(ToolOutputError::NotAvailable)
         ));
 
         assert!(matches!(
-            read(&journal, "chat-1--sub--sub-b", "call_1", "", 0),
+            read(&journal, "thread-1--sub--sub-b", "call_1", "", 0),
             Err(ToolOutputError::NotAvailable)
         ));
     }

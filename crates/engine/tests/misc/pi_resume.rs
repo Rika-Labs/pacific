@@ -17,8 +17,8 @@ async fn pi_idle_crash_next_dispatch_loads_stored_session() {
             .with_graces(Duration::from_millis(50), Duration::from_millis(100)),
     ));
     let core = EngineCore::assemble(dir.path(), Arc::new(registry), HarnessId::Pi, None).unwrap();
-    let chat = "pi-idle-crash";
-    let handle = core.doc_host.open(chat).unwrap();
+    let thread = "pi-idle-crash";
+    let handle = core.doc_host.open(thread).unwrap();
     for prompt in ["idle-crash", "require-resume"] {
         let req = RunRequest {
             mcp: None,
@@ -43,7 +43,7 @@ async fn pi_idle_crash_next_dispatch_loads_stored_session() {
             disable_native_subagents: false,
         };
         core.sessions
-            .dispatch(chat, HarnessId::Pi, req, None)
+            .dispatch(thread, HarnessId::Pi, req, None)
             .await
             .unwrap();
         tokio::time::timeout(Duration::from_secs(10), async {
@@ -73,11 +73,11 @@ async fn timed_out_native_question_resolves_and_finishes_without_user_input() {
             .with_graces(Duration::from_millis(50), Duration::from_millis(100)),
     ));
     let core = EngineCore::assemble(dir.path(), Arc::new(registry), HarnessId::Pi, None).unwrap();
-    let chat = "pi-question-timeout";
-    let handle = core.doc_host.open(chat).unwrap();
+    let thread = "pi-question-timeout";
+    let handle = core.doc_host.open(thread).unwrap();
     core.sessions
         .dispatch(
-            chat,
+            thread,
             HarnessId::Pi,
             RunRequest {
                 prompt: "/question".into(),
@@ -108,7 +108,7 @@ async fn timed_out_native_question_resolves_and_finishes_without_user_input() {
     tokio::time::timeout(Duration::from_secs(5), async {
         while !core
             .sessions
-            .session_status(chat)
+            .session_status(thread)
             .is_some_and(|s| s.status == pacific_proto::SessionStatus::AwaitingInput)
         {
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -121,7 +121,7 @@ async fn timed_out_native_question_resolves_and_finishes_without_user_input() {
                 })
             }) && core
                 .sessions
-                .session_status(chat)
+                .session_status(thread)
                 .is_some_and(|s| s.status == pacific_proto::SessionStatus::Idle)
             {
                 break;

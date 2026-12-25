@@ -1,5 +1,5 @@
 import { handleAttachmentBlob, handleToolSidecarBlob } from "../../src/attachment-blobs";
-import { chatRoute } from "../../src/chat-route";
+import { threadRoute } from "../../src/thread-route";
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import { authenticate } from "../../src/auth";
 import { handlePublicCardRoute, handleUsernameRoute } from "../../src/card-routes";
@@ -17,7 +17,7 @@ import { CLOUD_DEVICE_PREFIX } from "../../src/cloud/policy";
 import type { Env } from "../../src/env";
 import { dialDeviceRoom } from "../../src/device-link";
 import { deviceParam, forward, isRegistryRowsSafeToRetry } from "../../src/forward";
-import { invalidateRunnerChatCache, runnerChatGate, runnerDeviceGate } from "../../src/runner-access";
+import { invalidateRunnerChatCache, runnerThreadGate, runnerDeviceGate } from "../../src/runner-access";
 import type { RunnerDrop } from "../../src/runner-revocation";
 import { previewRoute } from "../../src/preview-route";
 import { releaseRoute } from "../../src/releases";
@@ -31,7 +31,7 @@ import { handleAdminDashboard, isAdminHost } from "../../src/admin-ui";
 import { handleAuthRoute } from "../../src/auth-routes";
 import { handleErrorIngest, withEdgeFetchErrorHandling } from "../../src/errors";
 export { DeviceRoom } from "../../src/device-room";
-export { ChatRoom } from "../../src/chat-room";
+export { ThreadRoom as ChatRoom } from "../../src/thread-room";
 export { PreviewRoom } from "../../src/preview-room";
 export { RegistryRoom } from "../../src/registry-room";
 export { CloudAccount } from "../../src/cloud/cloud-account";
@@ -463,21 +463,21 @@ const routeFixture = async (request: Request, env: Env, ctx: ExecutionContext, u
         );
       }
     }
-    let chatRunner: RunnerDrop | undefined;
+    let threadRunner: RunnerDrop | undefined;
     if (parts[0] === "chat2" && parts[1] && id.test(parts[1])) {
-      const admission = await runnerChatGate(env, auth, parts[1]);
+      const admission = await runnerThreadGate(env, auth, parts[1]);
       if (admission.refused) return admission.refused;
-      if (admission.epoch !== undefined && auth.deviceId) chatRunner = { device: auth.deviceId, epoch: admission.epoch };
+      if (admission.epoch !== undefined && auth.deviceId) threadRunner = { device: auth.deviceId, epoch: admission.epoch };
     }
-    const chat = chatRoute(
+    const thread = threadRoute(
       request,
       env,
       auth.userId,
       undefined,
-      chatRunner,
+      threadRunner,
       auth.kind === "runner" ? auth.deviceId : undefined
     );
-    if (chat) return chat;
+    if (thread) return thread;
     if (parts[0] === "blob" && parts.length === 4 && parts[2] === "attachments" && id.test(parts[1]) && id.test(parts[3])) {
       return handleAttachmentBlob(request, env, auth, parts[1], parts[3]);
     }

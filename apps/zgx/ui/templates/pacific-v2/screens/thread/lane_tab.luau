@@ -1,0 +1,929 @@
+--!strict
+
+local ds = require("@ds")
+local Dictation = require("@app/screens/thread/dictation")
+local T = require("@ds/transcript")
+local lanes = require("@app/screens/thread/lanes")
+local TurnGlue = require("@app/screens/thread/turn_glue")
+local store = require("@app/screens/thread/store")
+local prefs = require("@app/screens/settings/prefs")
+local locale = require("@ds/locale")
+local sessions = require("@account/sessions")
+local spaces = require("@account/spaces")
+local route = require("@app/screens/shell/route")
+local Where = require("@app/screens/thread/where")
+local Dock = require("@app/screens/thread/dock")
+local CloudTray = require("@app/screens/thread/cloud_tray")
+local LinkNotice = require("@app/screens/thread/link_notice")
+local ReplyImages = require("@app/screens/thread/reply_images")
+local FileLinks = require("@app/screens/thread/file_links")
+local LinkChips = require("@app/screens/thread/link_chips")
+local LinkMenu = require("@app/screens/thread/link_menu")
+local Shared = require("@app/screens/thread/shared")
+local boundary = require("@app/screens/shell/boundary")
+local Quote = require("@ds/quote")
+local Draft = require("@ds/draft_text")
+local ComposerAtoms = require("@ds/composer_atoms")
+local Carried = require("@app/screens/thread/carried")
+local Completions = require("@app/screens/thread/completions")
+local Find = require("@app/screens/thread/find")
+local Invocations = require("@app/screens/thread/invocations")
+local PacificCommands = require("@app/screens/thread/pacific_commands")
+local Asks = require("@app/screens/thread/asks")
+local Appshots = require("@app/screens/thread/appshots")
+local DropOverlay = require("@ds/drop_overlay")
+
+local function same(a: any, b: any): boolean
+	if a == b then
+		return true
+	end
+	if type(a) ~= "table" or type(b) ~= "table" then
+		return false
+	end
+	for k, v in a do
+		if not same(v, b[k]) then
+			return false
+		end
+	end
+	for k in b do
+		if a[k] == nil then
+			return false
+		end
+	end
+	return true
+end
+
+local M = {}
+
+function M.title(tab: any): string
+	if tab.kind == "side_thread" then
+		for _, list in sessions.now:get().children or {} do
+			for _, c in list do
+				if c.id == tab.thread and c.title and c.title ~= "" then
+					return c.title
+				end
+			end
+		end
+	end
+	if tab.title and tab.title ~= "" then
+		return tab.title
+	end
+	return locale.s(if tab.kind == "subagent" then "thread.lane_tab.subagent" else "thread.lane_tab.side_thread")
+end
+
+function M.icon(_tab: any): string
+	return "side-thread"
+end
+
+local finders: { [string]: any } = {}
+local pickers: { [string]: State<number> } = {}
+local focusers: { [string]: State<number> } = {}
+local composing: { [State<number>]: {} } = {}
+
+function M.open_find(tab: any): boolean
+	local find = finders[tab.id]
+	return find ~= nil and find.open()
+end
+
+function M.open_model(tab: any): boolean
+	local picker = pickers[tab.id]
+	if not picker then
+		return false
+	end
+	picker:add(1)
+	return true
+end
+
+function M.focus_composer(tab: any): boolean
+	local focus = focusers[tab.id]
+	if not focus or not composing[focus] then
+		return false
+	end
+	focus:add(1)
+	return true
+end
+
+local function composer(thread: string, view: any, name: string, focus: State<number>, open_model: State<number>, own_draft: State<string>?, own_atoms: State<{ ComposerAtoms.AtomEntry }>?, dock_target: State<number>?): Node
+	local draft = own_draft or ui.state(`thread_lane_draft_{thread}`, "")
+	local atoms = own_atoms or ui.state(`thread_lane_atoms_{thread}`, {} :: { ComposerAtoms.AtomEntry })
+	local carried = ui.use_state({} :: { any })
+	ui.effect(function()
+		carried:set(Shared.cargo_of(thread))
+	end)
+	local quotes = ui.state(`thread_lane_quotes_{thread}`, {} :: { [string]: string })
+	local function remove_carried(cid: string)
+		Shared.remove_cargo_of(thread, cid)
+		local next_text, next_atoms, changed = ComposerAtoms.remove_by_cargo(draft:peek(), ComposerAtoms.live(atoms), cid)
+		if changed then
+			ComposerAtoms.apply(draft, atoms, next_text, next_atoms)
+		end
+	end
+	local notice = ui.use_state(nil :: any)
+	local asks = Asks.bind {
+		id = function(): string?
+			return thread
+		end,
+		session = function(): any
+			return view.session:get()
+		end,
+		chosen = ui.state(`thread_lane_chosen_{thread}`, {} :: { [string]: boolean }),
+		asked = ui.state(`thread_split_asked_{thread}`, nil :: any),
+		name = name,
+		say = function(tone: string, key: string)
+			notice:set({ tone = tone, text = locale.s(key), dismissable = true })
+		end,
+	}
+	local made = {}
+	composing[focus] = made
+	ui.on_cleanup(function()
+		if composing[focus] == made then
+			composing[focus] = nil
+		end
+	end)
+	local tray = ui.state(`thread_split_tray_{thread}`, nil :: any)
+	local session = view.session
+	local machine = CloudTray.bind {
+		thread = function(): string?
+			return thread
+		end,
+		device = function(): string?
+			local s = session:get()
+			return s and s.device
+		end,
+		running = function(): boolean
+			local s = session:get()
+			return s ~= nil and s.running == true
+		end,
+	}
+	local editing = ui.state(`thread_lane_editing_{thread}`, nil :: { item: string, aside: string, aside_cargo: { any }?, aside_atoms: { any }? }?)
+	local edits = Asks.queue_edits {
+		id = function(): string?
+			return thread
+		end,
+		text = draft,
+		atoms = atoms,
+		editing = editing,
+		focus = function()
+			focus:add(1)
+		end,
+		say = function(tone: string, key: string)
+			notice:set({ tone = tone, text = locale.s(key), dismissable = true })
+		end,
+		cargo = function(): { any }
+			return Shared.peek_cargo(thread)
+		end,
+		set_cargo = function(list: { any })
+			Shared.set_cargo_of(thread, list)
+		end,
+	}
+	ui.effect(function()
+		local e = editing:get()
+		local s = session:get()
+		if not e or not s or s.state == "loading" then
+			return
+		end
+		for _, row in s.queue or {} do
+			if row.id == e.item and not row.editing then
+				ui.batch(function()
+					editing:set(nil)
+					ComposerAtoms.apply(draft, atoms, e.aside, e.aside_atoms or {})
+					if e.aside_cargo then
+						Shared.set_cargo_of(thread, e.aside_cargo)
+					end
+				end)
+			end
+		end
+	end)
+	local running = ui.computed(function(): boolean
+		local s = session:get()
+		return s ~= nil and s.running == true
+	end)
+	local model = ui.state(`thread_lane_model_{thread}`, nil :: string?)
+	local effort = ui.state(`thread_lane_effort_{thread}`, nil :: string?)
+	local access = ui.state(`thread_lane_access_{thread}`, nil :: string?)
+	local project = ui.state(`thread_lane_project_{thread}`, nil :: string?)
+	local device = ui.state(`thread_lane_device_{thread}`, nil :: string?)
+	local checkout = ui.state(`thread_lane_checkout_{thread}`, nil :: string?)
+	local fast = ui.state(`thread_lane_fast_{thread}`, false)
+	local options = ui.state(`thread_lane_options_{thread}`, nil :: { [string]: any }?)
+	local plan = ui.state(`thread_lane_plan_{thread}`, false)
+	local branch = ui.state(`thread_lane_branch_{thread}`, nil :: string?)
+	local seed = ui.state(`thread_lane_place_{thread}`, nil :: { [string]: any }?)
+	local function unsent(): boolean
+		return lanes.unsent:get()[thread] ~= nil
+	end
+	local function parent_of(): (any?, any?)
+		local parent = lanes.unsent:get()[thread]
+		if not parent then
+			return nil, nil
+		end
+		local row: any = nil
+		for _, c in sessions.now:get().threads do
+			if c.id == parent then
+				row = c
+			end
+		end
+		local open = store.session:get()
+		return row, if open and open.id == parent then open else nil
+	end
+	local function as_made(): (string?, string?, string?, string?)
+		local s = session:get()
+		if s and s.harness then
+			return s.harness, s.model, s.effort, s.access
+		end
+		local row, open = parent_of()
+		if open and open.harness then
+			return open.harness, open.model, open.effort, open.access
+		end
+		if row then
+			local m = row.model
+			if m and row.harness and not string.find(m, "/", 1, true) then
+				m = `{row.harness}/{m}`
+			end
+			return row.harness, m, nil, nil
+		end
+		return nil, nil, nil, nil
+	end
+	local seeded = ui.state(`thread_lane_seeded_{thread}`, {} :: { [string]: any })
+	ui.effect(function()
+		local harness, want, eff, acc = as_made()
+		if not want and harness then
+			for _, m in store.catalog:get().models do
+				if m.harness == harness then
+					want = m.value
+					break
+				end
+			end
+		end
+		acc = acc or "full"
+		local was = seeded:peek()
+		local now = table.clone(was)
+		local first = next(was) == nil
+		if want then
+			if (first or model:peek() == was.model) and model:peek() ~= want then
+				model:set(want)
+			end
+			now.model = want
+		end
+		if (first or effort:peek() == was.effort) and effort:peek() ~= eff then
+			effort:set(eff)
+		end
+		now.effort = eff
+		if (first or access:peek() == was.access) and access:peek() ~= acc then
+			access:set(acc)
+		end
+		now.access = acc
+		local made = session:get()
+		if not made or not made.harness then
+			local _, open = parent_of()
+			made = open
+		end
+		for key, st in { fast = fast, options = options, plan = plan } :: { [string]: any } do
+			local v = if made then made[key] else nil
+			local before = if was[key] ~= nil then was[key] elseif key == "options" then nil else false
+			if v ~= nil and (first or same(st:peek(), before)) and not same(st:peek(), v) then
+				st:set(v)
+			end
+			now[key] = v
+		end
+		if not same(now, was) then
+			seeded:set(now)
+		end
+	end)
+	ui.effect(function()
+		if not unsent() or seed:peek() ~= nil then
+			return
+		end
+		local row = parent_of()
+		if not row then
+			return
+		end
+		local place = {
+			project = row.project or Where.NO_PROJECT,
+			device = row.device,
+			checkout = "local",
+			branch = row.branch,
+		}
+		local at = lanes.starts:peek()[thread]
+		local start_project = if at and at.project then at.project elseif at and at.device and at.device ~= place.device then nil else place.project
+		local start_device = if at and at.device then at.device else place.device
+		local moved = start_project ~= place.project or start_device ~= place.device
+		project:set(start_project)
+		device:set(start_device)
+		checkout:set(place.checkout)
+		branch:set(if moved then nil else place.branch)
+		seed:set(place)
+	end)
+	local where = Where.bind {
+		device = device,
+		project = project,
+		checkout = checkout,
+		branch = branch,
+		active = unsent,
+		slot = `lane.{thread}`,
+		remember = false,
+	}
+	local devices = ui.computed(function(): { any }
+		local out = {}
+		for _, d in where.devices:get() do
+			if not d.cloud then
+				table.insert(out, d)
+			end
+		end
+		return out
+	end)
+	local function branch_fixed(): any
+		if unsent() then
+			return nil
+		end
+		local s = session:get()
+		local function project_row(id: string?): any?
+			for _, p in sessions.projects:get() do
+				if p.id == id then
+					return p
+				end
+			end
+			return nil
+		end
+		if not s or s.harness == nil then
+			local p = project_row(project:get())
+			return {
+				name = branch:get(),
+				worktree = checkout:get() == "worktree",
+				project = if p then p.name else nil,
+				hue = if p then (route.look(p.id) or { hue = route.hue(p.id) }).hue else nil,
+				src = if p then (route.look(p.id) or {}).src else nil,
+				emoji = if p then (route.look(p.id) or {}).emoji else nil,
+			}
+		end
+		local p = project_row(s.project)
+		local on: string? = nil
+		for _, d in sessions.devices:get() do
+			if d.id == s.device then
+				on = d.name
+			end
+		end
+		return {
+			device = on,
+			name = s.branch,
+			worktree = p ~= nil and s.cwd ~= nil and s.cwd ~= p.path,
+			project = if p then p.name else nil,
+			hue = if p then (route.look(p.id) or { hue = route.hue(p.id) }).hue else nil,
+			src = if p then (route.look(p.id) or {}).src else nil,
+			emoji = if p then (route.look(p.id) or {}).emoji else nil,
+		}
+	end
+	local function picks(): { [string]: any }
+		local m = model:peek()
+		local out: { [string]: any } = { model = m, effort = effort:peek(), access = access:peek(), fast = fast:peek(), options = options:peek(), plan = plan:peek() }
+		for _, c in store.catalog:peek().models do
+			if c.value == m then
+				out.harness = c.harness
+			end
+		end
+		if not out.harness and type(m) == "string" then
+			out.harness = string.match(m, "^([^/]+)/")
+		end
+		return out
+	end
+	local function place(): { [string]: any }?
+		local was = seed:peek()
+		if
+			was
+			and project:peek() == was.project
+			and device:peek() == was.device
+			and checkout:peek() == was.checkout
+			and branch:peek() == was.branch
+		then
+			return nil
+		end
+		return where.plan() :: any
+	end
+	local accounts = Shared.model_accounts(function(): string?
+		if unsent() then
+			return device:get()
+		end
+		local s = session:get()
+		return if s then s.device else nil
+	end)
+	if lanes.take_keys:peek()[thread] then
+		ui.on_mount(function()
+			local left = table.clone(lanes.take_keys:peek())
+			left[thread] = nil
+			lanes.take_keys:set(left)
+			focus:add(1)
+		end)
+	end
+	local function run_command(command: string)
+		if command == "model" then
+			open_model:add(1)
+		else
+			PacificCommands.run(command, if unsent() then nil else thread)
+		end
+	end
+	local completions = Completions.bind {
+		key = `thread_lane_{thread}`,
+		text = draft,
+		agent = function(): string?
+			return Completions.agent_of(model:get(), if unsent() then nil else session:get())
+		end,
+		target = function(): any
+			if unsent() then
+				local p = project:get()
+				return if p and p ~= Where.NO_PROJECT then { space = p, device = device:get() } else nil
+			end
+			local s = session:get()
+			return { thread = thread, device = if s then s.device else nil }
+		end,
+		files = function(): any
+			if unsent() then
+				local p = project:peek()
+				return if p and p ~= Where.NO_PROJECT then { space = p, device = device:peek() } else nil
+			end
+			local s = session:peek()
+			return { thread = thread, device = if s then s.device else nil }
+		end,
+		in_thread = function(): boolean
+			return not unsent()
+		end,
+		run = run_command,
+		cargo = function(): { any }
+			return carried:get()
+		end,
+		thread = function(): string?
+			return thread
+		end,
+	}
+	local dictation = Dictation.bind(draft, function(): string
+		local edit = editing:get()
+		return `{thread}|{name}|{if edit then edit.item else ""}`
+	end, function(): boolean
+		local current = session:get()
+		return asks.question:get() ~= nil or asks.approval:get() ~= nil
+			or (current ~= nil and (current.state == "missing" or current.state == "offline"))
+	end, name)
+	return ds.Composer {
+		dictation = dictation,
+		on_sizes = if dock_target
+			then function(sizes: ds.ComposerSizes)
+				if math.abs(dock_target:peek() - sizes.target) > 0.01 then
+					dock_target:set(sizes.target)
+				end
+			end
+			else nil,
+		value = draft,
+		atoms = atoms,
+		aside = function(): number?
+			return Shared.pill_width_of("jump", name):get()
+		end,
+		on_pill_width = Shared.pill_teller("waiting", name),
+		cargo = carried,
+		on_remove_cargo = remove_carried,
+		cargo_chip = Carried.chip_spec,
+		drop_overlay = false,
+		on_attach = function()
+			ui.open_files({ title = ui.t("thread.composer.attach_files"):get(), multiple = true }):after(function(files: any)
+				if files and #files > 0 then
+					Shared.attach_files(files, thread)
+					focus:add(1)
+				end
+			end, function() end)
+		end,
+		on_paste_image = function(): boolean
+			store.paste_image():after(function(path: string?)
+				if type(path) == "string" and path ~= "" then
+					Shared.attach_pasted_image(path, thread)
+					focus:add(1)
+				end
+			end, function() end)
+			return true
+		end,
+		focus = focus,
+		placeholder = locale.s("thread.lane_tab.placeholder"),
+		running = running,
+		access = access,
+		access_auto = function(): boolean
+			return store.offers_auto(model:get())
+		end,
+		plan = plan,
+		model = model,
+		effort = effort,
+		fast = fast,
+		options = options,
+		open_model = open_model,
+		send_with = function(): string
+			return prefs.send_with:get()
+		end,
+		on_escape = function(): boolean
+			return store.escape_thread(thread, running:peek())
+		end,
+		disabled = function(): boolean
+			local s = session:get()
+			return s ~= nil and (s.state == "missing" or s.state == "offline")
+		end,
+		mentions = completions.lists,
+		on_mention = completions.on_mention,
+		mention_enabled = completions.enabled,
+		mention_empty = completions.empty,
+		mention_sections = completions.sections,
+		notice = ui.computed(function(): any
+			local mine = notice:get()
+			if mine then
+				return mine
+			end
+			local link = machine.cloud_link(Draft.has_text(draft))
+			return if link then LinkNotice.of { cloud = link } else nil
+		end),
+		on_dismiss_notice = function()
+			notice:set(nil)
+		end,
+		on_notice_action = machine.wake,
+		alerts = machine.alerts,
+		on_alert_action = machine.on_alert,
+		on_dismiss_alert = machine.dismiss,
+		harnesses = function(): { any }
+			return store.catalog:get().harnesses
+		end,
+		models_loading = function(): boolean
+			return store.catalog:get().complete ~= true
+		end,
+		models = function(): { any }
+			return store.catalog:get().models
+		end,
+		accounts = accounts.accounts,
+		account_group = accounts.account_group,
+		on_account = accounts.on_account,
+		on_accounts_open = accounts.on_accounts_open,
+		usage = function(): any
+			local s = session:get()
+			if not s or (s.context_tokens == nil and s.context_window == nil) then
+				return nil
+			end
+			return { tokens = s.context_tokens, window = s.context_window }
+		end,
+		project = project,
+		projects = where.projects,
+		device = device,
+		devices = devices,
+		checkout = checkout,
+		branch = branch,
+		branches = where.branches,
+		branches_empty = where.branches_empty,
+		branch_fixed = branch_fixed,
+		on_new_project = function()
+			local add: any = boundary.load("@app/screens/shell/add_project")
+			if add then
+				add.open()
+			end
+		end,
+		on_send = function(text: string)
+			if editing:peek() then
+				edits.finish("commit")
+				return
+			end
+			local command = completions.command_of(draft:peek())
+			if command then
+				ui.batch(function()
+					draft:set("")
+					atoms:set({})
+				end)
+				run_command(command)
+				return
+			end
+			local said_quotes = quotes:peek()
+			local said_atoms = ComposerAtoms.live(atoms)
+			local encoded = ComposerAtoms.encode(text, said_atoms)
+			local words = string.match(Quote.expand(encoded, Quote.kept(encoded, said_quotes)), "^%s*(.-)%s*$") or ""
+			if words == "" and #carried:peek() == 0 then
+				return
+			end
+			local is_unsent = lanes.unsent:peek()[thread] ~= nil
+			if is_unsent and where.blocked:peek() then
+				notice:set({ tone = "danger", text = where.blocked:peek(), dismissable = true })
+				return
+			end
+			ui.batch(function()
+				draft:set("")
+				atoms:set({})
+				quotes:set({})
+			end)
+			notice:set(nil)
+			local chips = Shared.take_cargo_of(thread)
+			local pack = Carried.pack(chips, words, words)
+			local typed = Carried.settle(Invocations.encode(pack.typed), chips)
+			local prompt = Carried.text(typed, pack)
+			local queued = not is_unsent and running:peek()
+			local req: { [string]: any } = picks()
+			req.attachments = pack.attachments
+			req.appshots = Appshots.of_cargo(chips)
+			local function failed(err: any)
+				ui.batch(function()
+					ComposerAtoms.apply(draft, atoms, text, said_atoms)
+					quotes:set(said_quotes)
+				end)
+				Shared.restore_cargo_of(thread, chips)
+				local why = if type(err) == "table" and err.message then tostring(err.message) elseif type(err) == "string" then err else nil
+				notice:set({
+					tone = "danger",
+					text = if why == "too_large"
+						then locale.s("thread.lane_tab.file_too_large")
+						elseif is_unsent and why then why
+						else locale.s("thread.lane_tab.didnt_send"),
+					dismissable = true,
+				})
+			end
+			if queued then
+				req.session, req.text = thread, prompt
+				store.send(req :: any):after(function() end, failed)
+				return
+			end
+			local mid = store.new_id()
+			req.message_id = mid
+			local catalog = store.catalog:peek()
+			local from_h = T.session_harness(catalog, session:peek())
+			local to_h = req.harness or (if type(req.model) == "string" then string.match(req.model, "^([^/]+)/") else nil)
+			local sw = if not is_unsent then T.switch_row(catalog, from_h, to_h, mid) else nil
+			local sent: any = nil
+			T.send(function()
+				local here = view.messages:index_of("id", mid) ~= nil
+				if not here then
+					if sw and view.messages:len() > 0 then
+						local tail = view.messages:at(view.messages:len())
+						if (not tail or tail.role ~= "switch") and view.messages:index_of("id", sw.id) == nil then
+							view.messages:push(sw)
+						end
+					end
+					view.messages:push { id = mid, role = "user", text = typed, attachments = Carried.shown(pack), waiting = "sending" }
+				end
+			end, mid, name)
+			if is_unsent then
+				sent = lanes.send_first(thread, prompt, req, place())
+			else
+				req.session, req.text = thread, prompt
+				sent = store.send(req :: any)
+			end
+			sent:after(function() end, failed)
+		end,
+		on_stop = function()
+			store.interrupt(thread)
+		end,
+		question = asks.question,
+		chosen = asks.chosen,
+		on_pick = asks.on_pick,
+		on_answer = asks.on_answer,
+		on_close_question = asks.on_close_question,
+		on_back = asks.on_back,
+		approval = asks.approval,
+		can_always = asks.can_always,
+		on_approve = asks.on_approve,
+		on_deny = asks.on_deny,
+		queue = asks.queue,
+		can_steer = function(): boolean
+			local s = session:get()
+			return running:get() and s ~= nil and s.steers == true
+		end,
+		turn_running = function(): boolean
+			return running:get()
+		end,
+		on_queue_send = asks.on_queue_send,
+		on_queue_edit = edits.on_queue_edit,
+		on_queue_save = edits.on_queue_save,
+		on_queue_cancel = edits.on_queue_cancel,
+		on_queue_remove = asks.on_queue_remove,
+		on_queue_reorder = asks.on_queue_reorder,
+		todos = asks.todos,
+		tasks = asks.tasks,
+		on_stop_task = function(task: string)
+			store.stop_task(thread, task):after(function() end, function()
+				notice:set({ tone = "danger", text = locale.s("thread.composer.couldnt_stop_task"), dismissable = true })
+			end)
+		end,
+		tray = tray,
+	}
+end
+
+local function forking(thread: string): Node
+	return ui.presence(function(): string?
+		local f = lanes.forks:get()[thread]
+		return if f then f.state else nil
+	end, function(state: string): Node
+		if state == "failed" then
+			return ds.EmptyState {
+				icon = "git-branch",
+				size = "sm",
+				fill = true,
+				title = ui.t("thread.lane_tab.couldnt_fork") :: any,
+				body = function(): string
+					local f = lanes.forks:get()[thread]
+					return if f and f.error then f.error else ""
+				end,
+				action = {
+					label = ui.t("thread.lane_tab.retry") :: any,
+					on_click = function()
+						lanes.retry_fork(thread)
+					end,
+				},
+			}
+		end
+		return ds.EmptyState { icon = "git-branch", size = "sm", fill = true, title = ui.t("thread.lane_tab.forking") :: any }
+	end, { grow = 1, w_full = true })
+end
+
+M.Tab = ui.component(function(props: { tab: any }): Node
+	local tab = props.tab
+	local slot, thread = tab.id, tab.thread
+	local data = tab.data or {}
+	local view = lanes.view(slot)
+	local focus = ui.use_state(0)
+	local open_model = ui.use_state(0)
+	local find = Find.bind(`thread.lane.{slot}.find`, view.messages, function(): boolean
+		return true
+	end, `lane-find-{slot}`)
+	finders[slot], pickers[slot] = find, open_model
+	focusers[slot] = if tab.kind == "side_thread" then focus else nil
+	ui.on_cleanup(function()
+		if finders[slot] == find then
+			finders[slot], pickers[slot], focusers[slot] = nil, nil, nil
+		end
+	end)
+	local lane_draft = ui.state(`thread_lane_draft_{thread}`, "")
+	local lane_atoms = ui.state(`thread_lane_atoms_{thread}`, {} :: { ComposerAtoms.AtomEntry })
+	local zone, carrying, carrying_session = Shared.own_drop_zone(`lane.{slot}`, thread, function()
+		focus:add(1)
+	end, { text = lane_draft, atoms = lane_atoms })
+	local kind = ui.computed(function(): string
+		local f = lanes.forks:get()[thread]
+		if f then
+			return "fork"
+		end
+		return if lanes.unsent:get()[thread] then "unsent" else "thread"
+	end)
+	ui.effect(function()
+		if kind:get() == "thread" then
+			lanes.watch(slot, thread, data.frozen == true, data.parent)
+		end
+	end)
+	local offset = ui.state(`thread_lane_offset_{slot}`, T.PAST_END)
+	local anchor = ui.state(`thread_lane_anchor_{slot}`, nil :: any)
+	local dock_h = ui.state(`thread_lane_dock_h_{slot}`, Dock.REST)
+	local dock_target = ui.state(`thread_lane_dock_target_{slot}`, Dock.REST)
+	local room = Dock.room(function(): number
+		return dock_h:get()
+	end, function(): number
+		return dock_target:get()
+	end)
+	local function lane_session(): any
+		local s = view.session:get()
+		return if s and s.state ~= "missing" then s else nil
+	end
+	local pictures = ReplyImages.for_session(lane_session)
+	local sent_pictures = ReplyImages.for_attachments(function(): any
+		local s = lane_session()
+		if s then
+			return { id = s.id, device = s.device, cwd = s.cwd, here = sessions.here:get() }
+		end
+		local parent = data.parent
+		local open = store.session:get()
+		if not parent or not open or open.id ~= parent or open.state == "missing" then
+			return nil
+		end
+		return { id = open.id, device = open.device, cwd = open.cwd, here = sessions.here:get() }
+	end)
+	local function home_session(): string?
+		local s = route.session:peek()
+		return if s then s.id else nil
+	end
+	local function open_link(target: string)
+		local other = string.match(target, "^pacific%-chat:([%w%-_]+)$")
+		if other then
+			route.open_session(other)
+			return
+		end
+		local s = view.session:peek()
+		local r = FileLinks.resolve(target, if s then s.cwd else nil)
+		local panel: any = boundary.load("@app/screens/panel")
+		local home = home_session()
+		if r and not r.outside and panel and panel.open_file and home then
+			(panel.open_file :: any)(home, r.path, route.project:peek(), { line = r.line, column = r.column, end_line = r.end_line })
+		end
+	end
+	local draft = ui.state(`thread_lane_draft_{thread}`, "")
+	local quotes = ui.state(`thread_lane_quotes_{thread}`, {} :: { [string]: string })
+	local function quote(q: any)
+		local line = Quote.line(q)
+		local now = table.clone(quotes:peek())
+		now[line] = q.text
+		ui.batch(function()
+			quotes:set(now)
+			draft:set(Quote.add(draft:peek(), line))
+		end)
+		focus:add(1)
+	end
+	local transcript = T.Transcript {
+		name = `lane.{slot}`,
+		measure = function(): number
+			return prefs.conversation_width:get()
+		end,
+		messages = view.messages,
+		draft = view.draft,
+		offset = offset,
+		keep = anchor,
+		foot = if tab.kind == "subagent" then nil else room.foot,
+		foot_target = if tab.kind == "subagent" then nil else room.foot_target,
+		beside = if tab.kind == "subagent"
+			then nil
+			else function(): number?
+				return Shared.pill_width_of("waiting", `lane.{slot}`):get()
+			end,
+		on_jump_width = Shared.pill_teller("jump", `lane.{slot}`),
+		compact = function(): boolean
+			return prefs.compact_transcript:get()
+		end,
+		on_mention = quote,
+		on_attach = function(q: any)
+			Shared.attach_quote(q, thread)
+			focus:add(1)
+		end,
+		find = find.marks(),
+		turn_state = if tab.kind == "subagent" then nil else TurnGlue.of(function(): any
+			return view.session:get()
+		end),
+		on_retry = function(message: string)
+			store.retry(thread, message)
+		end,
+		pictures = pictures,
+		sent_pictures = sent_pictures,
+		on_open_subagent = function(sub: any)
+			local home = home_session()
+			if home then
+				lanes.open_subagent(home, sub)
+			end
+		end,
+		open_link = open_link,
+		thread_of = Shared.thread_of,
+		in_space = function(): boolean
+			return spaces.is(spaces.get(thread))
+		end,
+		open_sender = function(thread: string, title: string)
+			local home = home_session()
+			if thread == home then
+				open_link(`pacific-chat:{thread}`)
+			elseif home then
+				lanes.open(home, { kind = "side_thread", id = thread, title = title })
+			end
+		end,
+		link_menu = LinkMenu(open_link, function(): any
+			return view.session:peek()
+		end),
+		link_chip = LinkChips(function(): any
+			return view.session:peek()
+		end),
+	}
+	if tab.kind == "subagent" then
+		return ui.column { id = `lane-{slot}`, class = "lane-tab subagent-tab", provide = { session = thread }, grow = 1, w_full = true, min_h = 0, relative = true, transcript, find.Bar() }
+	end
+	return ui.column {
+		id = `lane-{slot}`,
+		class = "lane-tab side-thread-tab",
+		provide = { session = thread },
+		grow = 1,
+		w_full = true,
+		min_h = 0,
+		ui.presence(function(): string
+			return if kind:get() == "fork" then "fork" else "thread"
+		end, function(k: string): Node
+			if k == "fork" then
+				return forking(thread)
+			end
+			local body: { [any]: any } = {
+				grow = 1,
+				w_full = true,
+				min_h = 0,
+				relative = true,
+				ui.column {
+					w_full = true,
+					h_full = true,
+					min_h = 0,
+					pb = Dock.page_pad(),
+					ui.column { w_full = true, grow = 1, min_h = 0, relative = true, transcript, find.Bar() },
+				},
+				Dock.Dock { height = dock_h, composer = composer(thread, view, `lane.{slot}`, focus, open_model, lane_draft, lane_atoms, dock_target), id = `lane-composer-{slot}` },
+			}
+			for k, v in zone do
+				body[k] = v
+			end
+			table.insert(body, DropOverlay { shown = carrying, id = `lane-drop-{slot}` })
+			table.insert(body, DropOverlay { shown = carrying_session, id = `lane-drop-mention-{slot}`, label = ui.t("thread.composer.drop_to_mention") :: any })
+			body.on_key = function(e: any): boolean
+				if e.key == "Escape" and not e.shift and not e.cmd and not e.alt then
+					local s = view.session:peek()
+					return store.escape_thread(thread, s ~= nil and s.running == true)
+				end
+				return false
+			end
+			return ui.column(body :: any)
+		end, { grow = 1, w_full = true, min_h = 0 }),
+	}
+end)
+
+return M

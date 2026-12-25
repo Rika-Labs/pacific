@@ -10,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 type AudioAbort = Arc<Mutex<Option<(u64, CancellationToken)>>>;
 use pacific_proto::voice::*;
 
-pub const ORCHESTRATOR_INSTRUCTIONS: &str = "This is a Pacific voice session and you are the user's orchestrator. Use the Pacific MCP tools to do the work: list and read chats, create new chats with the right agent and project, send them messages, check on their progress, and report back. Delegate coding and file changes to those chats instead of doing them yourself in this session. Keep spoken replies short and conversational.";
+pub const ORCHESTRATOR_INSTRUCTIONS: &str = "This is a Pacific voice session and you are the user's orchestrator. Use the Pacific MCP tools to do the work: list and read threads, create new threads with the right agent and project, send them messages, check on their progress, and report back. Delegate coding and file changes to those threads instead of doing them yourself in this session. Keep spoken replies short and conversational.";
 
 #[derive(Clone)]
 pub(super) struct ThreadContext {

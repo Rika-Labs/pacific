@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { apnsPayload, chatForNotification, notificationFor, parsePrefs, SESSION_STALE_MS } from "./push-notify";
+import { apnsPayload, threadForNotification, heardBySpace, notificationFor, parsePrefs, SESSION_STALE_MS } from "./push-notify";
 import type { Row } from "./registry-core";
 
 const NOW = 1_800_000_000_000;
@@ -63,15 +63,32 @@ describe("notificationFor (desktop parity)", () => {
 });
 
 describe("chatForNotification", () => {
-  const chat = (fields: Row["fields"]): Row => ({ kind: "chats", id: "c1", seq: 1, deleted: false, fields, clocks: {} });
-  it("titles by the chat, falling back like desktop", () => {
-    expect(chatForNotification(chat({ title: "Fix login" }))).toEqual({ title: "Fix login" });
-    expect(chatForNotification(chat({}))).toEqual({ title: "New session" });
-    expect(chatForNotification(undefined)).toEqual({ title: "New session" });
+  const thread = (fields: Row["fields"]): Row => ({ kind: "chats", id: "c1", seq: 1, deleted: false, fields, clocks: {} });
+  it("titles by the thread, falling back like desktop", () => {
+    expect(threadForNotification(thread({ title: "Fix login" }))).toEqual({ title: "Fix login" });
+    expect(threadForNotification(thread({}))).toEqual({ title: "New session" });
+    expect(threadForNotification(undefined)).toEqual({ title: "New session" });
   });
-  it("skips side chats and archived chats", () => {
-    expect(chatForNotification(chat({ parentChatId: "p" }))).toBeNull();
-    expect(chatForNotification(chat({ archived: true }))).toBeNull();
+  it("skips side threads and archived threads", () => {
+    expect(threadForNotification(thread({ parentChatId: "p" }))).toBeNull();
+    expect(threadForNotification(thread({ archived: true }))).toBeNull();
+  });
+});
+
+describe("heardBySpace", () => {
+  const row = (fields: Row["fields"], deleted = false): Row => ({ kind: "chats", id: "c1", seq: 1, deleted, fields, clocks: {} });
+  const thread = row({ coordinatorId: "space" });
+  const space = row({ role: "coordinator" });
+  it("leaves a thread's end to its space, but never its question", () => {
+    expect(heardBySpace(thread, space, "done")).toBe(true);
+    expect(heardBySpace(thread, space, "failed")).toBe(true);
+    expect(heardBySpace(thread, space, "input")).toBe(false);
+  });
+  it("lets the thread of a space that's gone speak for itself", () => {
+    expect(heardBySpace(thread, undefined, "done")).toBe(false);
+    expect(heardBySpace(thread, row({ role: "coordinator" }, true), "done")).toBe(false);
+    expect(heardBySpace(thread, row({ role: "coordinator", archived: true }), "done")).toBe(false);
+    expect(heardBySpace(row({}), space, "done")).toBe(false);
   });
 });
 
@@ -80,7 +97,7 @@ describe("prefs and payload", () => {
     expect(parsePrefs(undefined)).toEqual({ done: true, input: true, failed: true });
     expect(parsePrefs({ done: false })).toEqual({ done: false, input: true, failed: true });
   });
-  it("carries the desktop's words and the chat to open", () => {
+  it("carries the desktop's words and the thread to open", () => {
     const p = apnsPayload("c1", "Fix login", "input");
     expect(p.aps.alert).toEqual({ title: "Fix login", body: "Waiting on your input" });
     expect(p.chatId).toBe("c1");

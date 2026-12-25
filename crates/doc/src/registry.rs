@@ -4,14 +4,14 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use pacific_proto::{Chat, ChatConfig, Device, MAX_SIDEBAR_PINS, Session, SidebarPreferences, Space};
+use pacific_proto::{Thread, ThreadConfig, Device, MAX_SIDEBAR_PINS, Session, SidebarPreferences, Space};
 
 use crate::schema::DocError;
 use crate::workspace::{DeletedSpace, WorkspaceState};
 
 pub const KIND_DEVICES: &str = "devices";
 pub const KIND_SPACES: &str = "spaces";
-pub const KIND_CHATS: &str = "chats";
+pub const KIND_THREADS: &str = "chats";
 pub const KIND_SESSIONS: &str = "sessions";
 pub const KIND_PREFERENCES: &str = "preferences";
 
@@ -305,7 +305,7 @@ fn session_signal(op: &RowOp) -> (Option<&Value>, Option<&Value>) {
     (field("status"), field("lastCompletedTurn"))
 }
 
-fn chat_gates_notifications(op: &RowOp) -> bool {
+fn thread_gates_notifications(op: &RowOp) -> bool {
     op.op != OpKind::Update
         || op.set.as_ref().is_some_and(|s| {
             ["title", "archived", "parentChatId"]
@@ -1004,7 +1004,7 @@ impl RegistryDoc {
             .map(|b| (b.batch, b.ops.into_iter().map(Some).collect(), false, b.held))
             .collect();
         let mut last: HashMap<(String, String), ((usize, usize), bool)> = HashMap::new();
-        let mut gating_chat: HashMap<String, (usize, usize)> = HashMap::new();
+        let mut gating_thread: HashMap<String, (usize, usize)> = HashMap::new();
         let mut folded = 0;
         for bi in 0..tail.len() {
             for oi in 0..tail[bi].1.len() {
@@ -1029,8 +1029,8 @@ impl RegistryDoc {
                         && !tail[bi].3
                         && !tail[at.0].3;
                     let may_move = if session {
-                        !head && !prev_head && !gating_chat.get(&op.id).is_some_and(|&c| c > at)
-                    } else if op.kind == KIND_CHATS && chat_gates_notifications(prev_op) {
+                        !head && !prev_head && !gating_thread.get(&op.id).is_some_and(|&c| c > at)
+                    } else if op.kind == KIND_THREADS && thread_gates_notifications(prev_op) {
                         !last
                             .get(&(KIND_SESSIONS.to_string(), op.id.clone()))
                             .is_some_and(|&(s, _)| s > at)
@@ -1049,8 +1049,8 @@ impl RegistryDoc {
                     folded += 1;
                 }
                 let op = tail[bi].1[oi].as_ref().expect("op stays live");
-                if op.kind == KIND_CHATS && chat_gates_notifications(op) {
-                    gating_chat.insert(op.id.clone(), here);
+                if op.kind == KIND_THREADS && thread_gates_notifications(op) {
+                    gating_thread.insert(op.id.clone(), here);
                 }
                 last.insert(key, (here, head));
             }
@@ -1315,8 +1315,8 @@ impl RegistryDoc {
             .is_some_and(|r| r.deleted)
     }
 
-    pub fn chat_deleted(&self, chat_id: &str) -> bool {
-        self.overlay_row_or_tombstone(KIND_CHATS, chat_id)
+    pub fn thread_deleted(&self, thread_id: &str) -> bool {
+        self.overlay_row_or_tombstone(KIND_THREADS, thread_id)
             .is_some_and(|r| r.deleted)
     }
 
@@ -1394,38 +1394,38 @@ impl RegistryDoc {
 
     pub fn delete_space(&mut self, space_id: &str) -> Result<DeletedSpace, DocError> {
         let existed = self.row_exists(KIND_SPACES, space_id);
-        let chat_ids: Vec<String> = self
-            .read_chats()?
+        let thread_ids: Vec<String> = self
+            .read_threads()?
             .into_iter()
             .filter(|c| c.space_id.as_deref() == Some(space_id))
             .map(|c| c.id)
             .collect();
-        let mut keys: Vec<(&str, &str)> = Vec::with_capacity(chat_ids.len() * 2 + 1);
-        for chat_id in &chat_ids {
-            keys.push((KIND_CHATS, chat_id));
-            keys.push((KIND_SESSIONS, chat_id));
+        let mut keys: Vec<(&str, &str)> = Vec::with_capacity(thread_ids.len() * 2 + 1);
+        for thread_id in &thread_ids {
+            keys.push((KIND_THREADS, thread_id));
+            keys.push((KIND_SESSIONS, thread_id));
         }
         keys.push((KIND_SPACES, space_id));
         self.delete_row_ops(&keys);
-        Ok(DeletedSpace { existed, chat_ids })
+        Ok(DeletedSpace { existed, thread_ids })
     }
 
-    pub fn upsert_chat(&mut self, chat: &Chat) -> Result<(), DocError> {
-        let config = match &chat.config {
+    pub fn upsert_thread(&mut self, thread: &Thread) -> Result<(), DocError> {
+        let config = match &thread.config {
             Some(config) => serde_json::to_value(config)?,
             None => Value::Null,
         };
-        let set = fields([
-            ("id", json!(chat.id)),
-            ("deviceId", json!(chat.device_id)),
-            ("title", opt_str(chat.title.as_deref())),
-            ("archived", json!(chat.archived)),
-            ("cwd", opt_str(chat.cwd.as_deref())),
-            ("branch", opt_str(chat.branch.as_deref())),
-            ("checkoutId", opt_str(chat.checkout_id.as_deref())),
+        let mut set = fields([
+            ("id", json!(thread.id)),
+            ("deviceId", json!(thread.device_id)),
+            ("title", opt_str(thread.title.as_deref())),
+            ("archived", json!(thread.archived)),
+            ("cwd", opt_str(thread.cwd.as_deref())),
+            ("branch", opt_str(thread.branch.as_deref())),
+            ("checkoutId", opt_str(thread.checkout_id.as_deref())),
             (
                 "sourceContext",
-                chat.source_context
+                thread.source_context
                     .as_ref()
                     .map(serde_json::to_value)
                     .transpose()?
@@ -1434,57 +1434,108 @@ impl RegistryDoc {
             ("config", config),
             (
                 "lastMessagePreview",
-                opt_str(chat.last_message_preview.as_deref()),
+                opt_str(thread.last_message_preview.as_deref()),
             ),
-            ("lastMessageAt", opt_ms(chat.last_message_at)),
-            ("createdAt", json!(chat.created_at.timestamp_millis())),
+            ("lastMessageAt", opt_ms(thread.last_message_at)),
+            ("createdAt", json!(thread.created_at.timestamp_millis())),
             (
                 "harnessSessionId",
-                opt_str(chat.harness_session_id.as_deref()),
+                opt_str(thread.harness_session_id.as_deref()),
             ),
             (
                 "harnessSessionCwd",
-                opt_str(chat.harness_session_cwd.as_deref()),
+                opt_str(thread.harness_session_cwd.as_deref()),
             ),
             (
                 "harnessSessionHarness",
-                opt_str(chat.harness_session_harness.as_deref()),
+                opt_str(thread.harness_session_harness.as_deref()),
             ),
-            ("spaceId", opt_str(chat.space_id.as_deref())),
-            ("parentChatId", opt_str(chat.parent_chat_id.as_deref())),
-            ("lastSeenAt", opt_ms(chat.last_seen_at)),
+            ("spaceId", opt_str(thread.space_id.as_deref())),
+            ("parentChatId", opt_str(thread.parent_thread_id.as_deref())),
+            ("lastSeenAt", opt_ms(thread.last_seen_at)),
             (
                 "roomGen",
-                chat.room_gen.map(|g| json!(g)).unwrap_or(Value::Null),
+                thread.room_gen.map(|g| json!(g)).unwrap_or(Value::Null),
             ),
-            ("parentChatId", opt_str(chat.parent_chat_id.as_deref())),
-            ("childKind", opt_str(chat.child_kind.map(pacific_proto::ChildKind::as_str))),
+            ("childKind", opt_str(thread.child_kind.map(pacific_proto::ChildKind::as_str))),
             (
                 "hostEpoch",
-                if chat.host_epoch > 0 {
-                    json!(chat.host_epoch)
+                if thread.host_epoch > 0 {
+                    json!(thread.host_epoch)
                 } else {
                     Value::Null
                 },
             ),
             (
                 "dormantCloudDeviceId",
-                opt_str(chat.dormant_cloud_device_id.as_deref()),
+                opt_str(thread.dormant_cloud_device_id.as_deref()),
             ),
         ]);
-        self.write(KIND_CHATS, &chat.id.clone(), OpKind::Upsert, set);
+        let current = self.overlay_row(KIND_THREADS, &thread.id);
+        for (key, value) in fields([
+            ("role", opt_str(thread.role.map(pacific_proto::ThreadRole::as_str))),
+            ("goal", opt_str(thread.goal.as_deref())),
+            ("coordinatorId", opt_str(thread.coordinator_id.as_deref())),
+            ("archivedAt", opt_ms(thread.archived_at)),
+            ("artifacts", artifact_rows(&thread.artifacts)),
+            ("opening", if thread.opening { json!(true) } else { Value::Null }),
+        ]) {
+            let recorded = current.as_ref().is_some_and(|row| row.fields.contains_key(&key));
+            if recorded || !value.is_null() {
+                set.insert(key, value);
+            }
+        }
+        self.write(KIND_THREADS, &thread.id.clone(), OpKind::Upsert, set);
         Ok(())
     }
 
-    pub fn claim_chat(
+    pub fn set_thread_goal(&mut self, thread_id: &str, goal: Option<&str>) -> Result<bool, DocError> {
+        if !self.row_exists(KIND_THREADS, thread_id) {
+            return Ok(false);
+        }
+        self.update_changed(KIND_THREADS, thread_id, fields([("goal", opt_str(goal))]), same_value);
+        Ok(true)
+    }
+
+    pub fn clear_thread_opening(&mut self, thread_id: &str) -> Result<bool, DocError> {
+        if !self.thread(thread_id)?.is_some_and(|thread| thread.opening) {
+            return Ok(false);
+        }
+        self.write(KIND_THREADS, thread_id, OpKind::Update, fields([("opening", Value::Null)]));
+        Ok(true)
+    }
+
+    pub fn put_thread_artifact(
         &mut self,
-        chat_id: &str,
+        thread_id: &str,
+        artifact: &pacific_proto::ThreadArtifact,
+    ) -> Result<bool, DocError> {
+        let Some(thread) = self.thread(thread_id)? else {
+            return Ok(false);
+        };
+        let mut artifacts = thread.artifacts;
+        artifacts.retain(|a| a.id != artifact.id);
+        artifacts.push(artifact.clone());
+        let over = artifacts.len().saturating_sub(pacific_proto::THREAD_MAX_ARTIFACTS);
+        artifacts.drain(..over);
+        self.write(
+            KIND_THREADS,
+            thread_id,
+            OpKind::Update,
+            fields([("artifacts", artifact_rows(&artifacts))]),
+        );
+        Ok(true)
+    }
+
+    pub fn claim_thread(
+        &mut self,
+        thread_id: &str,
         cwd: Option<&str>,
         space_id: Option<&str>,
         created_at: DateTime<Utc>,
     ) {
         let mut set = fields([
-            ("id", json!(chat_id)),
+            ("id", json!(thread_id)),
             ("deviceId", json!(self.device_id())),
             ("createdAt", json!(created_at.timestamp_millis())),
         ]);
@@ -1494,11 +1545,11 @@ impl RegistryDoc {
         if let Some(space_id) = space_id {
             set.insert("spaceId".into(), json!(space_id));
         }
-        self.write(KIND_CHATS, chat_id, OpKind::Upsert, set);
+        self.write(KIND_THREADS, thread_id, OpKind::Upsert, set);
     }
 
-    pub fn set_chat_seen(&mut self, chat_id: &str, at: DateTime<Utc>) -> Result<bool, DocError> {
-        let Some(row) = self.overlay_row(KIND_CHATS, chat_id) else {
+    pub fn set_thread_seen(&mut self, thread_id: &str, at: DateTime<Utc>) -> Result<bool, DocError> {
+        let Some(row) = self.overlay_row(KIND_THREADS, thread_id) else {
             return Ok(false);
         };
         let current = row.fields.get("lastSeenAt").and_then(Value::as_i64);
@@ -1506,26 +1557,26 @@ impl RegistryDoc {
             return Ok(true);
         }
         self.write(
-            KIND_CHATS,
-            chat_id,
+            KIND_THREADS,
+            thread_id,
             OpKind::Update,
             fields([("lastSeenAt", json!(at.timestamp_millis()))]),
         );
         Ok(true)
     }
 
-    pub fn set_chat_sleep(
+    pub fn set_thread_sleep(
         &mut self,
-        chat_id: &str,
+        thread_id: &str,
         until: Option<DateTime<Utc>>,
         at: DateTime<Utc>,
     ) -> Result<bool, DocError> {
-        if !self.row_exists(KIND_CHATS, chat_id) {
+        if !self.row_exists(KIND_THREADS, thread_id) {
             return Ok(false);
         }
         self.write(
-            KIND_CHATS,
-            chat_id,
+            KIND_THREADS,
+            thread_id,
             OpKind::Update,
             fields([
                 ("sleepUntil", json!(until.map(|t| t.timestamp_millis()))),
@@ -1536,74 +1587,78 @@ impl RegistryDoc {
         Ok(true)
     }
 
-    pub fn wake_chat(&mut self, chat_id: &str, at: DateTime<Utc>) -> Result<bool, DocError> {
-        let Some(sleep) = self.chat(chat_id)?.and_then(|c| c.sleep) else {
+    pub fn wake_thread(&mut self, thread_id: &str, at: DateTime<Utc>) -> Result<bool, DocError> {
+        let Some(sleep) = self.thread(thread_id)?.and_then(|c| c.sleep) else {
             return Ok(false);
         };
         if sleep.woke_at.is_some() || sleep.until <= at {
             return Ok(false);
         }
         self.write(
-            KIND_CHATS,
-            chat_id,
+            KIND_THREADS,
+            thread_id,
             OpKind::Update,
             fields([("sleepWokeAt", json!(at.timestamp_millis()))]),
         );
         Ok(true)
     }
 
-    pub fn chat(&self, chat_id: &str) -> Result<Option<Chat>, DocError> {
+    pub fn thread(&self, thread_id: &str) -> Result<Option<Thread>, DocError> {
         Ok(self
-            .overlay_row(KIND_CHATS, chat_id)
-            .and_then(|row| row_to::<crate::workspace::RawChat>(&row))
-            .map(Chat::from))
+            .overlay_row(KIND_THREADS, thread_id)
+            .and_then(|row| row_to::<crate::workspace::RawThread>(&row))
+            .map(Thread::from))
     }
 
-    pub fn chat_parent_recorded(&self, chat_id: &str) -> bool {
-        self.overlay_row(KIND_CHATS, chat_id)
+    pub fn thread_parent_recorded(&self, thread_id: &str) -> bool {
+        self.overlay_row(KIND_THREADS, thread_id)
             .is_some_and(|row| row.clocks.contains_key("parentChatId"))
     }
 
-    pub fn read_chats(&self) -> Result<Vec<Chat>, DocError> {
-        let mut chats: Vec<Chat> = self
-            .read_cached::<crate::workspace::RawChat, Chat>(KIND_CHATS, Chat::from);
-        chats.sort_by(|a, b| a.id.cmp(&b.id));
-        Ok(chats)
+    pub fn read_threads(&self) -> Result<Vec<Thread>, DocError> {
+        let mut threads: Vec<Thread> = self
+            .read_cached::<crate::workspace::RawThread, Thread>(KIND_THREADS, Thread::from);
+        threads.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(threads)
     }
 
-    pub fn rename_chat(&mut self, chat_id: &str, title: &str) -> Result<bool, DocError> {
-        if !self.row_exists(KIND_CHATS, chat_id) {
+    pub fn rename_thread(&mut self, thread_id: &str, title: &str) -> Result<bool, DocError> {
+        if !self.row_exists(KIND_THREADS, thread_id) {
             return Ok(false);
         }
         self.write(
-            KIND_CHATS,
-            chat_id,
+            KIND_THREADS,
+            thread_id,
             OpKind::Update,
             fields([("title", json!(title))]),
         );
         Ok(true)
     }
 
-    pub fn set_chat_archived(&mut self, chat_id: &str, archived: bool) -> Result<bool, DocError> {
-        if !self.row_exists(KIND_CHATS, chat_id) {
+    pub fn set_thread_archived(&mut self, thread_id: &str, archived: bool) -> Result<bool, DocError> {
+        let Some(row) = self.overlay_row(KIND_THREADS, thread_id) else {
             return Ok(false);
-        }
+        };
+        let since = row_to::<crate::workspace::RawThread>(&row).and_then(|raw| Thread::from(raw).archived_at);
         self.write(
-            KIND_CHATS,
-            chat_id,
+            KIND_THREADS,
+            thread_id,
             OpKind::Update,
-            fields([("archived", json!(archived))]),
+            fields([
+                ("archived", json!(archived)),
+                ("archivedAt", opt_ms(archived.then(|| since.unwrap_or_else(Utc::now)))),
+            ]),
         );
         Ok(true)
     }
 
-    pub fn set_chat_activity(
+    pub fn set_thread_activity(
         &mut self,
-        chat_id: &str,
+        thread_id: &str,
         last_message_at: Option<i64>,
         created_at: Option<i64>,
     ) -> Result<bool, DocError> {
-        if !self.row_exists(KIND_CHATS, chat_id) {
+        if !self.row_exists(KIND_THREADS, thread_id) {
             return Ok(false);
         }
         let mut set = BTreeMap::new();
@@ -1614,18 +1669,18 @@ impl RegistryDoc {
             set.insert("createdAt".to_string(), json!(ms));
         }
         if !set.is_empty() {
-            self.write(KIND_CHATS, chat_id, OpKind::Update, set);
+            self.write(KIND_THREADS, thread_id, OpKind::Update, set);
         }
         Ok(true)
     }
 
-    pub fn set_chat_host(&mut self, chat_id: &str, device_id: &str) -> Result<bool, DocError> {
-        if !self.row_exists(KIND_CHATS, chat_id) {
+    pub fn set_thread_host(&mut self, thread_id: &str, device_id: &str) -> Result<bool, DocError> {
+        if !self.row_exists(KIND_THREADS, thread_id) {
             return Ok(false);
         }
         self.write(
-            KIND_CHATS,
-            chat_id,
+            KIND_THREADS,
+            thread_id,
             OpKind::Update,
             fields([("deviceId", json!(device_id))]),
         );
@@ -1634,14 +1689,14 @@ impl RegistryDoc {
 
     pub fn set_chat_host_moved(
         &mut self,
-        chat_id: &str,
+        thread_id: &str,
         device_id: &str,
         cwd: Option<&str>,
         branch: Option<&str>,
         host_epoch: u64,
         dormant_cloud_device_id: Option<&str>,
     ) -> Result<bool, DocError> {
-        if !self.row_exists(KIND_CHATS, chat_id) {
+        if !self.row_exists(KIND_THREADS, thread_id) {
             return Ok(false);
         }
         let mut set = fields([
@@ -1655,47 +1710,47 @@ impl RegistryDoc {
         if let Some(branch) = branch {
             set.insert("branch".into(), json!(branch));
         }
-        self.write(KIND_CHATS, chat_id, OpKind::Update, set);
+        self.write(KIND_THREADS, thread_id, OpKind::Update, set);
         Ok(true)
     }
 
-    pub fn set_chat_room_gen(&mut self, chat_id: &str, room_gen: u32) -> Result<bool, DocError> {
-        if !self.row_exists(KIND_CHATS, chat_id) {
+    pub fn set_thread_room_gen(&mut self, thread_id: &str, room_gen: u32) -> Result<bool, DocError> {
+        if !self.row_exists(KIND_THREADS, thread_id) {
             return Ok(false);
         }
         self.update_changed(
-            KIND_CHATS,
-            chat_id,
+            KIND_THREADS,
+            thread_id,
             fields([("roomGen", json!(room_gen))]),
             same_value,
         );
         Ok(true)
     }
 
-    pub fn set_chat_branch(&mut self, chat_id: &str, branch: &str) -> Result<bool, DocError> {
-        if !self.row_exists(KIND_CHATS, chat_id) {
+    pub fn set_thread_branch(&mut self, thread_id: &str, branch: &str) -> Result<bool, DocError> {
+        if !self.row_exists(KIND_THREADS, thread_id) {
             return Ok(false);
         }
         self.update_changed(
-            KIND_CHATS,
-            chat_id,
+            KIND_THREADS,
+            thread_id,
             fields([("branch", json!(branch))]),
             same_value,
         );
         Ok(true)
     }
 
-    pub fn set_chat_source_context(
+    pub fn set_thread_source_context(
         &mut self,
-        chat_id: &str,
+        thread_id: &str,
         context: &pacific_proto::ConversationSourceContext,
     ) -> Result<bool, DocError> {
-        if !self.row_exists(KIND_CHATS, chat_id) {
+        if !self.row_exists(KIND_THREADS, thread_id) {
             return Ok(false);
         }
         self.update_changed(
-            KIND_CHATS,
-            chat_id,
+            KIND_THREADS,
+            thread_id,
             fields([
                 ("sourceContext", serde_json::to_value(context)?),
                 ("branch", json!(context.branch)),
@@ -1718,62 +1773,62 @@ impl RegistryDoc {
         Ok(true)
     }
 
-    pub fn set_chat_cwd(&mut self, chat_id: &str, cwd: &str) -> Result<bool, DocError> {
-        if !self.row_exists(KIND_CHATS, chat_id) {
+    pub fn set_thread_cwd(&mut self, thread_id: &str, cwd: &str) -> Result<bool, DocError> {
+        if !self.row_exists(KIND_THREADS, thread_id) {
             return Ok(false);
         }
-        self.update_changed(KIND_CHATS, chat_id, fields([("cwd", json!(cwd))]), same_value);
+        self.update_changed(KIND_THREADS, thread_id, fields([("cwd", json!(cwd))]), same_value);
         Ok(true)
     }
 
-    pub fn set_chat_checkout(
+    pub fn set_thread_checkout(
         &mut self,
-        chat_id: &str,
+        thread_id: &str,
         checkout_id: &str,
     ) -> Result<bool, DocError> {
-        if !self.row_exists(KIND_CHATS, chat_id) {
+        if !self.row_exists(KIND_THREADS, thread_id) {
             return Ok(false);
         }
         self.update_changed(
-            KIND_CHATS,
-            chat_id,
+            KIND_THREADS,
+            thread_id,
             fields([("checkoutId", json!(checkout_id))]),
             same_value,
         );
         Ok(true)
     }
 
-    pub fn set_chat_config(
+    pub fn set_thread_config(
         &mut self,
-        chat_id: &str,
-        config: &ChatConfig,
+        thread_id: &str,
+        config: &ThreadConfig,
     ) -> Result<bool, DocError> {
-        if !self.row_exists(KIND_CHATS, chat_id) {
+        if !self.row_exists(KIND_THREADS, thread_id) {
             return Ok(false);
         }
         let value = serde_json::to_value(config)?;
         self.write(
-            KIND_CHATS,
-            chat_id,
+            KIND_THREADS,
+            thread_id,
             OpKind::Update,
             fields([("config", value)]),
         );
         Ok(true)
     }
 
-    pub fn set_chat_harness_session(
+    pub fn set_thread_harness_session(
         &mut self,
-        chat_id: &str,
+        thread_id: &str,
         session_id: &str,
         cwd: &str,
         harness: Option<&str>,
     ) -> Result<bool, DocError> {
-        if !self.row_exists(KIND_CHATS, chat_id) {
+        if !self.row_exists(KIND_THREADS, thread_id) {
             return Ok(false);
         }
         self.update_changed(
-            KIND_CHATS,
-            chat_id,
+            KIND_THREADS,
+            thread_id,
             fields([
                 ("harnessSessionId", json!(session_id)),
                 ("harnessSessionCwd", json!(cwd)),
@@ -1784,18 +1839,18 @@ impl RegistryDoc {
         Ok(true)
     }
 
-    pub fn set_chat_last_message(
+    pub fn set_thread_last_message(
         &mut self,
-        chat_id: &str,
+        thread_id: &str,
         preview: &str,
         at: DateTime<Utc>,
     ) -> Result<bool, DocError> {
-        if !self.row_exists(KIND_CHATS, chat_id) {
+        if !self.row_exists(KIND_THREADS, thread_id) {
             return Ok(false);
         }
         self.write(
-            KIND_CHATS,
-            chat_id,
+            KIND_THREADS,
+            thread_id,
             OpKind::Update,
             fields([
                 ("lastMessagePreview", json!(preview)),
@@ -1805,15 +1860,15 @@ impl RegistryDoc {
         Ok(true)
     }
 
-    pub fn delete_chat(&mut self, chat_id: &str) -> Result<bool, DocError> {
-        let existed = self.row_exists(KIND_CHATS, chat_id);
-        self.delete_row_ops(&[(KIND_CHATS, chat_id), (KIND_SESSIONS, chat_id)]);
+    pub fn delete_thread(&mut self, thread_id: &str) -> Result<bool, DocError> {
+        let existed = self.row_exists(KIND_THREADS, thread_id);
+        self.delete_row_ops(&[(KIND_THREADS, thread_id), (KIND_SESSIONS, thread_id)]);
         Ok(existed)
     }
 
     pub fn upsert_session(&mut self, session: &Session) -> Result<(), DocError> {
         let set = fields([
-            ("chatId", json!(session.chat_id)),
+            ("chatId", json!(session.thread_id)),
             ("deviceId", json!(session.device_id)),
             ("status", serde_json::to_value(session.status)?),
             ("lastCompletedTurn", json!(session.last_completed_turn)),
@@ -1835,14 +1890,14 @@ impl RegistryDoc {
             ),
             ("blockedOnWait", json!(session.blocked_on_wait)),
         ]);
-        self.write(KIND_SESSIONS, &session.chat_id.clone(), OpKind::Upsert, set);
+        self.write(KIND_SESSIONS, &session.thread_id.clone(), OpKind::Upsert, set);
         Ok(())
     }
 
     pub fn read_sessions(&self) -> Result<Vec<Session>, DocError> {
         let mut sessions: Vec<Session> = self
             .read_cached::<crate::workspace::RawSession, Session>(KIND_SESSIONS, Session::from);
-        sessions.sort_by(|a, b| a.chat_id.cmp(&b.chat_id));
+        sessions.sort_by(|a, b| a.thread_id.cmp(&b.thread_id));
         Ok(sessions)
     }
 
@@ -1861,21 +1916,21 @@ impl RegistryDoc {
         if !authoritative {
             return Ok(false);
         }
-        let chats = self.read_chats()?;
-        self.reconcile_sidebar_pins_with(authoritative, chats.iter().map(|c| c.id.as_str()))
+        let threads = self.read_threads()?;
+        self.reconcile_sidebar_pins_with(authoritative, threads.iter().map(|c| c.id.as_str()))
     }
 
     pub fn reconcile_sidebar_pins_with<'a>(
         &mut self,
         authoritative: bool,
-        chat_ids: impl Iterator<Item = &'a str>,
+        thread_ids: impl Iterator<Item = &'a str>,
     ) -> Result<bool, DocError> {
         if !authoritative {
             return Ok(false);
         }
         let initialized = self.sidebar_pins_initialized();
         self.initialize_sidebar_pins();
-        let known: std::collections::HashSet<String> = chat_ids.map(str::to_owned).collect();
+        let known: std::collections::HashSet<String> = thread_ids.map(str::to_owned).collect();
         let removed: Vec<_> = self
             .ordered_sidebar_pins()
             .into_iter()
@@ -1893,7 +1948,7 @@ impl RegistryDoc {
         Ok(WorkspaceState {
             devices: self.read_devices()?,
             spaces: self.read_spaces()?,
-            chats: self.read_chats()?,
+            threads: self.read_threads()?,
             sessions: self.read_sessions()?,
         })
     }
@@ -1952,52 +2007,52 @@ impl RegistryDoc {
                 ]),
             );
         }
-        for chat in &state.chats {
+        for thread in &state.threads {
             let ms = newest(&[
-                chat.last_message_at,
-                chat.last_seen_at,
-                Some(chat.created_at),
+                thread.last_message_at,
+                thread.last_seen_at,
+                Some(thread.created_at),
             ]);
-            let config = match &chat.config {
+            let config = match &thread.config {
                 Some(config) => serde_json::to_value(config)?,
                 None => Value::Null,
             };
             seed(
-                KIND_CHATS,
-                &chat.id,
+                KIND_THREADS,
+                &thread.id,
                 ms,
                 fields([
-                    ("id", json!(chat.id)),
-                    ("deviceId", json!(chat.device_id)),
-                    ("title", opt_str(chat.title.as_deref())),
-                    ("archived", json!(chat.archived)),
-                    ("cwd", opt_str(chat.cwd.as_deref())),
-                    ("branch", opt_str(chat.branch.as_deref())),
-                    ("checkoutId", opt_str(chat.checkout_id.as_deref())),
+                    ("id", json!(thread.id)),
+                    ("deviceId", json!(thread.device_id)),
+                    ("title", opt_str(thread.title.as_deref())),
+                    ("archived", json!(thread.archived)),
+                    ("cwd", opt_str(thread.cwd.as_deref())),
+                    ("branch", opt_str(thread.branch.as_deref())),
+                    ("checkoutId", opt_str(thread.checkout_id.as_deref())),
                     ("config", config),
                     (
                         "lastMessagePreview",
-                        opt_str(chat.last_message_preview.as_deref()),
+                        opt_str(thread.last_message_preview.as_deref()),
                     ),
-                    ("lastMessageAt", opt_ms(chat.last_message_at)),
-                    ("createdAt", json!(chat.created_at.timestamp_millis())),
+                    ("lastMessageAt", opt_ms(thread.last_message_at)),
+                    ("createdAt", json!(thread.created_at.timestamp_millis())),
                     (
                         "harnessSessionId",
-                        opt_str(chat.harness_session_id.as_deref()),
+                        opt_str(thread.harness_session_id.as_deref()),
                     ),
                     (
                         "harnessSessionCwd",
-                        opt_str(chat.harness_session_cwd.as_deref()),
+                        opt_str(thread.harness_session_cwd.as_deref()),
                     ),
                     (
                         "harnessSessionHarness",
-                        opt_str(chat.harness_session_harness.as_deref()),
+                        opt_str(thread.harness_session_harness.as_deref()),
                     ),
-                    ("spaceId", opt_str(chat.space_id.as_deref())),
-                    ("parentChatId", opt_str(chat.parent_chat_id.as_deref())),
-                    ("lastSeenAt", opt_ms(chat.last_seen_at)),
-                    ("parentChatId", opt_str(chat.parent_chat_id.as_deref())),
-                    ("childKind", opt_str(chat.child_kind.map(pacific_proto::ChildKind::as_str))),
+                    ("spaceId", opt_str(thread.space_id.as_deref())),
+                    ("parentChatId", opt_str(thread.parent_thread_id.as_deref())),
+                    ("lastSeenAt", opt_ms(thread.last_seen_at)),
+                    ("parentChatId", opt_str(thread.parent_thread_id.as_deref())),
+                    ("childKind", opt_str(thread.child_kind.map(pacific_proto::ChildKind::as_str))),
                 ]),
             );
         }
@@ -2005,10 +2060,10 @@ impl RegistryDoc {
             let ms = newest(&[Some(session.updated_at), session.started_at]);
             seed(
                 KIND_SESSIONS,
-                &session.chat_id,
+                &session.thread_id,
                 ms,
                 fields([
-                    ("chatId", json!(session.chat_id)),
+                    ("chatId", json!(session.thread_id)),
                     ("deviceId", json!(session.device_id)),
                     ("status", serde_json::to_value(session.status)?),
                     ("lastCompletedTurn", json!(session.last_completed_turn)),
@@ -2097,6 +2152,13 @@ fn opt_str(value: Option<&str>) -> Value {
         Some(v) => json!(v),
         None => Value::Null,
     }
+}
+
+fn artifact_rows(artifacts: &[pacific_proto::ThreadArtifact]) -> Value {
+    if artifacts.is_empty() {
+        return Value::Null;
+    }
+    json!(artifacts.iter().map(crate::workspace::RawArtifact::from).collect::<Vec<_>>())
 }
 
 fn opt_ms(value: Option<DateTime<Utc>>) -> Value {

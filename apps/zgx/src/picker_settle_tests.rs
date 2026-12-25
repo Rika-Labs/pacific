@@ -1,7 +1,7 @@
 use zgx_script::{ScriptHost, testing::TestApp};
 
 fn on_the_box() -> TestApp {
-    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui/chat_fixture.luau");
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui/thread_fixture.luau");
     let app = TestApp::new(|runtime| ScriptHost::new(runtime, path));
     app.ui.scene.borrow_mut().resize(900., 700.);
     app.frames(30);

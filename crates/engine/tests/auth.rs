@@ -610,7 +610,7 @@ async fn twenty_consumers_and_background_loop_share_a_failed_refresh() {
 
 #[tokio::test]
 async fn temporary_token_errors_reach_http_and_websocket_consumers() {
-    use pacific_sync::chat_client::ChatTransport;
+    use pacific_sync::thread_client::ThreadTransport;
     let edge = StubEdge::start().await;
     edge.state.drop_refresh.store(true, Ordering::SeqCst);
     let dir = tempfile::tempdir().unwrap();
@@ -622,7 +622,7 @@ async fn temporary_token_errors_reach_http_and_websocket_consumers() {
         websocket,
         Err(pacific_sync::SyncError::TemporarilyUnavailable(_))
     ));
-    let transport = pacific_engine::chat2_host::EdgeChatTransport::new(
+    let transport = pacific_engine::thread2_host::EdgeThreadTransport::new(
         reqwest::Client::new(),
         edge_config,
         "chat",

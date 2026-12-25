@@ -10,12 +10,12 @@ local store = require("@app/screens/settings/store")
 local PrivateText = require("@ds/private_text")
 local state = require("@app/screens/plugins/state")
 local page = require("@app/screens/plugins/page")
-local ChatShared = require("@app/screens/chat/shared")
+local ThreadShared = require("@app/screens/thread/shared")
 local Cargo = require("@ds/composer_cargo")
 
 local composed_told: { [string]: boolean } = {}
 ui.effect(function()
-	local all = ChatShared.plugin_comments()
+	local all = ThreadShared.plugin_comments()
 	local over = Cargo.hovered:get()
 	for plugin in all do
 		composed_told[plugin] = true
@@ -141,11 +141,11 @@ ui.effect(function()
 		end
 		return
 	end
-	local key = ChatShared.showing_now()
+	local key = ThreadShared.showing_now()
 	put(draft_out, {
 		session = if key ~= "" then key else ui.null,
-		text = ChatShared.text:get(),
-		attachments = attachments_of(ChatShared.cargo:get()),
+		text = ThreadShared.text:get(),
+		attachments = attachments_of(ThreadShared.cargo:get()),
 	})
 end)
 
@@ -186,24 +186,24 @@ local function draft_asked(plugin: string, op: string, key: string)
 		if full then
 			return
 		end
-		local from = ChatShared.showing()
-		local d = ChatShared.lift()
+		local from = ThreadShared.showing()
+		local d = ThreadShared.lift()
 		if d == nil then
 			return
 		end
 		mine[key] = kept_now(d, from)
 	elseif op == "swap" then
 		local was = mine[key]
-		local from = ChatShared.showing()
+		local from = ThreadShared.showing()
 		if full then
 			return
 		end
-		local d = ChatShared.lift()
+		local d = ThreadShared.lift()
 		if d == nil and was == nil then
 			return
 		end
 		if was ~= nil then
-			ChatShared.lay(was)
+			ThreadShared.lay(was)
 		end
 		mine[key] = if d ~= nil then kept_now(d, from) else nil
 	elseif op == "put" then
@@ -212,7 +212,7 @@ local function draft_asked(plugin: string, op: string, key: string)
 			return
 		end
 		mine[key] = nil
-		ChatShared.lay(d)
+		ThreadShared.lay(d)
 	elseif op == "drop" then
 		if mine[key] == nil then
 			return
@@ -233,7 +233,7 @@ local function run(r: any)
 	if r.kind == "open" then
 		local to = r.value
 		if to == "home" then
-			route.new_chat(nil)
+			route.new_thread(nil)
 		elseif type(to) == "table" and type(to.session) == "string" then
 			route.open_session(to.session)
 		elseif type(to) == "table" and type(to.settings) == "string" and to.settings ~= "account" then
@@ -242,22 +242,22 @@ local function run(r: any)
 	elseif r.kind == "compose" and (type(r.value) == "string" or (type(r.value) == "table" and type(r.value.text) == "string")) then
 		local v = if type(r.value) == "string" then { text = r.value } else r.value
 		local words = string.sub(v.text, 1, 20000)
-		local shown = ChatShared.showing()
+		local shown = ThreadShared.showing()
 		local key = if type(v.session) == "string" and #v.session <= 200 then v.session else shown
 		if v.replace ~= true then
-			local now = ChatShared.peek_text_of(key)
+			local now = ThreadShared.peek_text_of(key)
 			local sep = if now == "" or string.sub(now, -1) == "\n" then "" else "\n"
 			words = now .. sep .. words
 		end
-		ChatShared.set_draft_of(key, "text", words)
+		ThreadShared.set_draft_of(key, "text", words)
 		if key == shown then
-			ChatShared.focus:add(1)
+			ThreadShared.focus:add(1)
 		end
 	elseif r.kind == "compose_comment" and type(r.value) == "table" and type(r.title) == "string" then
 		local c = r.value
 		local line = tonumber(c.line)
 		if type(c.file) == "string" and c.file ~= "" and line and type(c.note) == "string" then
-			ChatShared.attach_comment {
+			ThreadShared.attach_comment {
 				file = c.file,
 				line = math.floor(line),
 				to = if tonumber(c.to) then math.floor(tonumber(c.to) :: number) else nil,

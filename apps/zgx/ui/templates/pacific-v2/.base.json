@@ -1,10 +1,14 @@
 {
-  "ds/sidebar.luau": "4896ba9335f5d7ac",
-  "ds/tokens.luau": "44fbbbc23ee0296e",
-  "screens/chat/composer.luau": "f62636e2068a1920",
-  "screens/chat/lane_tab.luau": "3411f1c7d5df4c66",
-  "screens/panel/init.luau": "63ff18a630bfc91c",
-  "screens/shell/init.luau": "93184ebecbccbb9e",
-  "screens/shell/page.luau": "077f0fbf8e772866",
-  "screens/shell/view.luau": "5ba596189716348f"
+  "ds/sidebar.luau": "494fa3283dbd8f87",
+  "ds/tokens.luau": "1bfb94af1bddb1b7",
+  "screens/panel/home.luau": "2e4fc0364e7678d9",
+  "screens/panel/init.luau": "8c21d6b23fb673a5",
+  "screens/panel/state.luau": "f2ca4c0bc30d1f57",
+  "screens/shell/fit.luau": "d65dc0256cf05eda",
+  "screens/shell/init.luau": "7a663f6bfba9cb71",
+  "screens/shell/page.luau": "35489620e8653fa7",
+  "screens/shell/title_bar.luau": "b6d2acccb1e1ec03",
+  "screens/shell/view.luau": "a20d8f098073a652",
+  "screens/thread/composer.luau": "7873840c46b775a5",
+  "screens/thread/lane_tab.luau": "1dc805f07e9d563f"
 }

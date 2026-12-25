@@ -9,11 +9,11 @@ use support::mock_edge::MockEdge;
 use pacific_client::events::NullListener;
 use pacific_client::{Client, ClientConfig, Credentials, SendRequest, SessionHandle};
 use pacific_doc::{RegistryDoc, SessionCommandPayload, SessionDoc};
-use pacific_proto::{Chat, Device};
+use pacific_proto::{Thread, Device};
 use pacific_sync::RegistryClient;
 
 const HOST: &str = "cloud-machine";
-const CHAT: &str = "chat-cloud";
+const THREAD: &str = "thread-cloud";
 const IMAGE: &[u8] = &[1, 2, 3, 4, 5];
 
 fn device(capabilities: Vec<String>) -> Device {
@@ -29,12 +29,12 @@ fn device(capabilities: Vec<String>) -> Device {
     }
 }
 
-fn chat() -> Chat {
+fn thread() -> Thread {
     let now = Utc::now();
-    Chat {
-        id: CHAT.into(),
+    Thread {
+        id: THREAD.into(),
         device_id: HOST.into(),
-        title: Some("Cloud chat".into()),
+        title: Some("Cloud thread".into()),
         archived: false,
         cwd: Some("/home/user/live".into()),
         branch: None,
@@ -50,11 +50,17 @@ fn chat() -> Chat {
         space_id: None,
         last_seen_at: Some(now),
         room_gen: Some(2),
-        parent_chat_id: None,
+        parent_thread_id: None,
         child_kind: None,
         sleep: None,
         host_epoch: 0,
         dormant_cloud_device_id: None,
+        role: None,
+        goal: None,
+        coordinator_id: None,
+        archived_at: None,
+        artifacts: Vec::new(),
+        opening: false,
     }
 }
 
@@ -63,7 +69,7 @@ async fn host_registry(edge: &MockEdge, capabilities: Vec<String>) -> RegistryCl
     {
         let mut doc = doc.lock().unwrap();
         doc.upsert_device(&device(capabilities)).unwrap();
-        doc.upsert_chat(&chat()).unwrap();
+        doc.upsert_thread(&thread()).unwrap();
     }
     let client = RegistryClient::connect(&edge.registry.url(), doc, HOST)
         .await
@@ -110,11 +116,11 @@ async fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
 }
 
 async fn open(client: &Client, attachment_store: bool) -> SessionHandle {
-    wait_for("the chat row", || {
-        client.workspace().session(CHAT).is_some()
+    wait_for("the thread row", || {
+        client.workspace().session(THREAD).is_some()
     })
     .await;
-    let session = client.open_session(CHAT).unwrap();
+    let session = client.open_session(THREAD).unwrap();
     session.set_view_attached(true);
     wait_for("the room", || session.snapshot().hydrated).await;
     wait_for("the host's capabilities", || {
@@ -153,7 +159,7 @@ fn send_text(session: &SessionHandle, text: &str) {
 
 fn room_prompts(edge: &MockEdge) -> Vec<String> {
     let doc = LoroDoc::new();
-    for row in edge.rows(CHAT) {
+    for row in edge.rows(THREAD) {
         let _ = doc.import(&row.bytes);
     }
     let session = SessionDoc::from_doc(doc);
@@ -176,7 +182,7 @@ fn room_prompts(edge: &MockEdge) -> Vec<String> {
 
 fn room_commands(edge: &MockEdge) -> Vec<pacific_doc::SessionCommandEntry> {
     let doc = LoroDoc::new();
-    for row in edge.rows(CHAT) {
+    for row in edge.rows(THREAD) {
         let _ = doc.import(&row.bytes);
     }
     SessionDoc::from_doc(doc)
@@ -186,7 +192,7 @@ fn room_commands(edge: &MockEdge) -> Vec<pacific_doc::SessionCommandEntry> {
 
 fn host_marks(edge: &MockEdge, status: pacific_doc::SessionCommandStatus, ran: bool) {
     let doc = LoroDoc::new();
-    for row in edge.rows(CHAT) {
+    for row in edge.rows(THREAD) {
         let _ = doc.import(&row.bytes);
     }
     let before = doc.oplog_vv();
@@ -214,12 +220,13 @@ fn host_marks(edge: &MockEdge, status: pacific_doc::SessionCommandStatus, ran: b
                 status: Some(pacific_doc::MessageStatus::Complete),
                 continuation_of: None,
                 duration_ms: None,
+                reactions: Vec::new(),
             })
             .unwrap();
     }
     doc.commit();
     edge.inject(
-        CHAT,
+        THREAD,
         HOST,
         doc.export(loro::ExportMode::updates(&before)).unwrap(),
     );
@@ -454,7 +461,7 @@ async fn a_month_old_failed_send_is_still_there_to_retry_or_remove() {
             also_peer: false,
         };
         let month_ago = Utc::now().timestamp_millis() - 30 * 24 * 60 * 60 * 1000;
-        store.hold_send("old", CHAT, &payload, month_ago).unwrap();
+        store.hold_send("old", THREAD, &payload, month_ago).unwrap();
         store.fail_held_send("old", "the file was refused").unwrap();
     }
     let client = phone(&edge, dir.path());

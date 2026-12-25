@@ -29,19 +29,19 @@ const accountStub = (u: { orgId: string; userId: string }) =>
   env.CLOUD_ACCOUNTS.get(env.CLOUD_ACCOUNTS.idFromName(cloudAccountName(u.orgId, u.userId)));
 
 type Internals = Record<string, unknown>;
-const withSession = (u: TestUser, chatId: string, fn: (s: Internals) => void) =>
+const withSession = (u: TestUser, threadId: string, fn: (s: Internals) => void) =>
   runInDurableObject(accountStub(u), (instance) => {
-    fn((instance as unknown as { sessions: Map<string, Internals> }).sessions.get(chatId)!);
+    fn((instance as unknown as { sessions: Map<string, Internals> }).sessions.get(threadId)!);
   });
 
 const DAY = 24 * 60 * 60_000;
 const NEEDS_118 = "This Sandbox needs 118.3 GiB of disk but the largest 'large' machine holds 111.8 GiB. Resume or fork it as a bigger type (--type).";
 
-const wake = (u: TestUser, chatId: string, body: unknown = {}) => call("POST", `/cloud/org1/sessions/${chatId}/wake`, userBearer(u), body);
+const wake = (u: TestUser, threadId: string, body: unknown = {}) => call("POST", `/cloud/org1/sessions/${threadId}/wake`, userBearer(u), body);
 
-const putToSleep = async (u: TestUser, chatId: string) => {
-  expect((await call("POST", `/cloud/org1/sessions/${chatId}/sleep`, userBearer(u), {})).status).toBe(200);
-  return (await waitForSession(u, chatId, "sleeping"))!;
+const putToSleep = async (u: TestUser, threadId: string) => {
+  expect((await call("POST", `/cloud/org1/sessions/${threadId}/sleep`, userBearer(u), {})).status).toBe(200);
+  return (await waitForSession(u, threadId, "sleeping"))!;
 };
 
 const resumes = async (sandboxId: string) =>
@@ -322,7 +322,7 @@ describe("metering follows a resize", () => {
 });
 
 describe("disk levels", () => {
-  const diskOf = async (u: TestUser, chatId: string) => ((await session(u, chatId)) as unknown as { disk?: unknown })?.disk;
+  const diskOf = async (u: TestUser, threadId: string) => ((await session(u, threadId)) as unknown as { disk?: unknown })?.disk;
 
   it("omits the disk until the engine reports, then warns against what the size holds", async () => {
     const u = newUser();
@@ -393,10 +393,10 @@ describe("disk levels", () => {
 });
 
 describe("a sleeping machine's data expiry", () => {
-  const backdateStop = async (u: TestUser, sandboxId: string, chatId: string, daysAgo: number) => {
+  const backdateStop = async (u: TestUser, sandboxId: string, threadId: string, daysAgo: number) => {
     const at = Date.now() - daysAgo * DAY;
     await boatControl("__set", { sandboxId, stoppedAt: new Date(at).toISOString() });
-    await withSession(u, chatId, (r) => {
+    await withSession(u, threadId, (r) => {
       r.stoppedAt = at;
       r.expiryCheckAt = Date.now() - 1;
     });
@@ -646,8 +646,8 @@ describe("a machine whose data is gone", () => {
 });
 
 describe("a machine that goes dark during a turn", () => {
-  const goDark = (u: TestUser, chatId: string) =>
-    withSession(u, chatId, (r) => {
+  const goDark = (u: TestUser, threadId: string) =>
+    withSession(u, threadId, (r) => {
       r.lastHeartbeatAt = Date.now() - 20 * 60_000;
       r.lastActiveAt = Date.now() - 25 * 60_000;
       r.idleCheckAt = Date.now() - 1;
@@ -775,7 +775,7 @@ describe("a machine that goes dark during a turn", () => {
     }
   });
 
-  it("records once, and shows, that its engine rebuilt a damaged chat store", async () => {
+  it("records once, and shows, that its engine rebuilt a damaged thread store", async () => {
     const u = newUser();
     const s = await readySession(u);
     const at = Date.now() - 5_000;

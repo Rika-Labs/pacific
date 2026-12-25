@@ -11,9 +11,9 @@ use support::mock_edge::MockEdge;
 use pacific_client::events::NullListener;
 use pacific_client::{Client, ClientConfig, Credentials, MessageRole, SendRequest, SessionHandle, TranscriptLoad};
 use pacific_doc::{MessagePart, RegistryDoc, SessionCommandPayload, SessionCommandStatus, SessionDoc, SessionMessageEntry};
-use pacific_proto::{Chat, Device, Space};
-use pacific_sync::chat_client::{ChatClient, ChatDocSink, ChatTransport, CheckpointFetcher, RowImportOutcome};
-use pacific_sync::chat_relay::{RelayHandle, RelayImport, RelayPolicy};
+use pacific_proto::{Thread, Device, Space};
+use pacific_sync::thread_client::{ThreadClient, ThreadDocSink, ThreadTransport, CheckpointFetcher, RowImportOutcome};
+use pacific_sync::thread_relay::{RelayHandle, RelayImport, RelayPolicy};
 use pacific_sync::{DocsStore, RegistryClient, StaticUrl, SyncError};
 
 const HOST: &str = "dev-mac";
@@ -36,7 +36,7 @@ fn device_row(relay: bool) -> Device {
     let mut capabilities: Vec<String> =
         pacific_client::rpc::capability::ALL_QUEUE.iter().map(|c| (*c).to_owned()).collect();
     if relay {
-        capabilities.push(pacific_proto::relay_gen::CHAT_RELAY_CAPABILITY.to_owned());
+        capabilities.push(pacific_proto::relay_gen::THREAD_RELAY_CAPABILITY.to_owned());
     }
     Device {
         id: HOST.into(),
@@ -50,12 +50,12 @@ fn device_row(relay: bool) -> Device {
     }
 }
 
-fn chat_row(id: &str, generation: u32, has_messages: bool) -> Chat {
+fn thread_row(id: &str, generation: u32, has_messages: bool) -> Thread {
     let now = Utc::now();
-    Chat {
+    Thread {
         id: id.into(),
         device_id: HOST.into(),
-        title: Some("Relayed chat".into()),
+        title: Some("Relayed thread".into()),
         archived: false,
         cwd: Some("/Users/dev/live".into()),
         branch: None,
@@ -71,11 +71,17 @@ fn chat_row(id: &str, generation: u32, has_messages: bool) -> Chat {
         space_id: Some(SPACE.into()),
         last_seen_at: Some(now),
         room_gen: Some(generation),
-        parent_chat_id: None,
+        parent_thread_id: None,
         child_kind: None,
         sleep: None,
         host_epoch: 0,
         dormant_cloud_device_id: None,
+        role: None,
+        goal: None,
+        coordinator_id: None,
+        archived_at: None,
+        artifacts: Vec::new(),
+        opening: false,
     }
 }
 
@@ -85,7 +91,7 @@ struct Registry {
 }
 
 impl Registry {
-    async fn start(edge: &MockEdge, chats: &[Chat], present: bool) -> Self {
+    async fn start(edge: &MockEdge, threads: &[Thread], present: bool) -> Self {
         let doc = Arc::new(Mutex::new(RegistryDoc::new(HOST)));
         {
             let now = Utc::now();
@@ -105,8 +111,8 @@ impl Registry {
                 created_at: now,
             })
             .unwrap();
-            for chat in chats {
-                doc.upsert_chat(chat).unwrap();
+            for thread in threads {
+                doc.upsert_thread(thread).unwrap();
             }
         }
         let client = RegistryClient::connect(&edge.registry.url(), doc.clone(), HOST).await.unwrap();
@@ -131,7 +137,7 @@ struct HostSink {
     doc: LoroDoc,
 }
 
-impl ChatDocSink for HostSink {
+impl ThreadDocSink for HostSink {
     fn cursor_is_verified(&self) -> bool {
         true
     }
@@ -181,7 +187,7 @@ impl CheckpointFetcher for NoHttp {
     }
 }
 
-impl ChatTransport for NoHttp {
+impl ThreadTransport for NoHttp {
     fn fetch_rows(&self, _after: u64) -> BoxFuture<'static, Result<Vec<u8>, SyncError>> {
         Box::pin(async { Err(SyncError::Protocol("sockets only".into())) })
     }
@@ -193,18 +199,18 @@ impl ChatTransport for NoHttp {
 struct Host {
     doc: LoroDoc,
     relay: RelayHandle,
-    client: ChatClient,
+    client: ThreadClient,
     sent: Mutex<VersionVector>,
 }
 
 impl Host {
-    async fn join(edge: &MockEdge, chat: &str, doc: LoroDoc) -> Self {
+    async fn join(edge: &MockEdge, thread: &str, doc: LoroDoc) -> Self {
         let sink = Arc::new(HostSink { doc: doc.clone() });
         let relay = RelayHandle::spawn(HOST, sink.clone(), RelayPolicy { confirm_queue: true });
         relay.set_hello(true, true);
         relay.set_host(Some(HOST.into()));
-        let url = format!("{}/chat2/{chat}/ws?device={HOST}", edge.edge_url().replacen("http", "ws", 1));
-        let client = ChatClient::connect_via_relay(
+        let url = format!("{}/chat2/{thread}/ws?device={HOST}", edge.edge_url().replacen("http", "ws", 1));
+        let client = ThreadClient::connect_via_relay(
             Arc::new(StaticUrl(url)),
             sink,
             Arc::new(NoHttp),
@@ -254,6 +260,7 @@ fn message(id: &str, role: MessageRole, device: &str, text: &str) -> SessionMess
         status: Some(pacific_doc::MessageStatus::Complete),
         continuation_of: None,
         duration_ms: None,
+        reactions: Vec::new(),
     }
 }
 
@@ -303,8 +310,8 @@ fn shows(session: &SessionHandle, text: &str) -> bool {
     texts(session).iter().any(|t| t == text)
 }
 
-async fn registered(client: &Client, chat: &str) {
-    eventually("the chat's row", 10, || client.workspace().session(chat).is_some()).await;
+async fn registered(client: &Client, thread: &str) {
+    eventually("the thread's row", 10, || client.workspace().session(thread).is_some()).await;
 }
 
 fn leave(client: Client) {
@@ -313,12 +320,12 @@ fn leave(client: Client) {
     drop(client);
 }
 
-fn outbox(dir: &Path, chat: &str) -> usize {
-    DocsStore::open(dir).unwrap().pending_chat_updates(chat).unwrap().len()
+fn outbox(dir: &Path, thread: &str) -> usize {
+    DocsStore::open(dir).unwrap().pending_thread_updates(thread).unwrap().len()
 }
 
-fn journal(dir: &Path, chat: &str) -> usize {
-    DocsStore::open(dir).unwrap().pending_chat_inbox(chat).unwrap().0.len()
+fn journal(dir: &Path, thread: &str) -> usize {
+    DocsStore::open(dir).unwrap().pending_thread_inbox(thread).unwrap().0.len()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -327,11 +334,11 @@ async fn a_phone_with_the_layer_works_on_an_edge_without_it() {
     let _serial = SERIAL.lock().await;
     let edge = std::env::var("PACIFIC_PLAIN_EDGE").expect("PACIFIC_PLAIN_EDGE");
     let user = format!("plain-{}", uuid::Uuid::new_v4().simple());
-    let chat = uuid::Uuid::new_v4().to_string();
+    let thread = uuid::Uuid::new_v4().to_string();
     let token = format!("{user}@org1");
     let stats = || async {
         let reply = reqwest::Client::new()
-            .get(format!("{edge}/chat2/{chat}/stats"))
+            .get(format!("{edge}/chat2/{thread}/stats"))
             .bearer_auth(&token)
             .send()
             .await;
@@ -345,7 +352,7 @@ async fn a_phone_with_the_layer_works_on_an_edge_without_it() {
     {
         let mut doc = host.lock().unwrap();
         doc.upsert_device(&device_row(true)).unwrap();
-        doc.upsert_chat(&chat_row(&chat, 3, false)).unwrap();
+        doc.upsert_thread(&thread_row(&thread, 3, false)).unwrap();
     }
     let url = format!(
         "{}/registry/org1/ws?token={token}&device={HOST}",
@@ -365,17 +372,17 @@ async fn a_phone_with_the_layer_works_on_an_edge_without_it() {
         Arc::new(NullListener),
     )
     .unwrap();
-    registered(&client, &chat).await;
+    registered(&client, &thread).await;
     eventually("the host's row", 15, || {
         client.workspace().device(HOST).is_some_and(|d| !d.capabilities.is_empty())
     })
     .await;
-    let session = client.open_session(&chat).unwrap();
+    let session = client.open_session(&thread).unwrap();
     session.set_view_attached(true);
     eventually("the room", 15, || session.composer().room.connected).await;
 
     session.send(SendRequest::text("no layer on this edge")).unwrap();
-    eventually("the outbox to let go", 15, || outbox(dir.path(), &chat) == 0).await;
+    eventually("the outbox to let go", 15, || outbox(dir.path(), &thread) == 0).await;
     let state = stats().await.expect("the room's stats");
     assert!(state["headSeq"].as_u64().unwrap_or(0) >= 1, "a stored row: {state}");
     assert!(state["relayQueue"].as_u64().unwrap_or(0) == 0, "nothing queued: {state}");
@@ -390,7 +397,7 @@ async fn a_phone_with_the_layer_says_so_and_one_without_sends_what_shipped_phone
     let edge = MockEdge::start_relay().await;
     let _registry = Registry::start(
         &edge,
-        &[chat_row("relayed", 3, false), chat_row("stored", 2, false), chat_row("legacy", 3, false)],
+        &[thread_row("relayed", 3, false), thread_row("stored", 2, false), thread_row("legacy", 3, false)],
         true,
     )
     .await;
@@ -403,10 +410,10 @@ async fn a_phone_with_the_layer_says_so_and_one_without_sends_what_shipped_phone
     let _stored = client.open_session("stored").unwrap();
     eventually("both hellos", 10, || !edge.hellos("relayed").is_empty() && !edge.hellos("stored").is_empty()).await;
     assert_eq!(edge.hellos("relayed")[0]["relay"], 1);
-    assert_eq!(edge.hellos("relayed")[0]["gen"], 3, "it brings the host back for a relayed chat");
+    assert_eq!(edge.hellos("relayed")[0]["gen"], 3, "it brings the host back for a relayed thread");
     assert!(edge.hellos("relayed")[0].get("relaying").is_none(), "a phone never hosts");
     assert_eq!(edge.hellos("stored")[0]["relay"], 1);
-    assert!(edge.hellos("stored")[0].get("gen").is_none(), "a stored chat's readers need no host");
+    assert!(edge.hellos("stored")[0].get("gen").is_none(), "a stored thread's readers need no host");
     assert_eq!(edge.host_hint("relayed").as_deref(), Some(HOST));
     eventually("a pull", 10, || !edge.pulls("relayed").is_empty()).await;
     assert!(edge.pulls("relayed")[0].contains("relay=1"), "its pull isn't an old reader's: {:?}", edge.pulls("relayed"));
@@ -427,30 +434,30 @@ async fn a_phone_with_the_layer_says_so_and_one_without_sends_what_shipped_phone
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn relayed_frames_reach_the_transcript_are_saved_and_leave_nothing_on_the_edge() {
     let _serial = SERIAL.lock().await;
-    let chat = "live-frames";
+    let thread = "live-frames";
     let edge = MockEdge::start_relay().await;
-    let _registry = Registry::start(&edge, &[chat_row(chat, 3, false)], true).await;
-    let host = Host::join(&edge, chat, LoroDoc::new()).await;
+    let _registry = Registry::start(&edge, &[thread_row(thread, 3, false)], true).await;
+    let host = Host::join(&edge, thread, LoroDoc::new()).await;
     let dir = tempfile::tempdir().unwrap();
     let client = phone(&edge, dir.path());
-    registered(&client, chat).await;
-    let session = client.open_session(chat).unwrap();
+    registered(&client, thread).await;
+    let session = client.open_session(thread).unwrap();
     session.set_view_attached(true);
-    eventually("the phone in the room", 10, || !edge.hellos(chat).is_empty() && session.composer().room.connected).await;
+    eventually("the phone in the room", 10, || !edge.hellos(thread).is_empty() && session.composer().room.connected).await;
 
     host.say("r1", "first token");
     eventually("the first frame", 10, || shows(&session, "first token")).await;
     host.say("r2", "second token");
     eventually("the second frame", 10, || shows(&session, "second token")).await;
-    assert!(edge.rows(chat).is_empty(), "nothing is stored on the edge");
+    assert!(edge.rows(thread).is_empty(), "nothing is stored on the edge");
 
-    eventually("the journal to retire", 10, || journal(dir.path(), chat) == 0).await;
+    eventually("the journal to retire", 10, || journal(dir.path(), thread) == 0).await;
     host.leave().await;
     leave(client);
 
     let offline = phone_at(DEAD_EDGE, dir.path(), true);
     offline.set_network_online(false);
-    let session = offline.open_session(chat).unwrap();
+    let session = offline.open_session(thread).unwrap();
     session.set_view_attached(true);
     assert!(shows(&session, "first token") && shows(&session, "second token"), "{:?}", texts(&session));
     assert_eq!(session.composer().transcript_load, TranscriptLoad::Ready);
@@ -461,28 +468,28 @@ async fn relayed_frames_reach_the_transcript_are_saved_and_leave_nothing_on_the_
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn what_a_kill_left_in_the_journal_is_read_back_with_no_network_and_then_retired() {
     let _serial = SERIAL.lock().await;
-    let chat = "killed";
+    let thread = "killed";
     let edge = MockEdge::start_relay().await;
-    let registry = Registry::start(&edge, &[chat_row(chat, 3, true)], false).await;
+    let registry = Registry::start(&edge, &[thread_row(thread, 3, true)], false).await;
     let dir = tempfile::tempdir().unwrap();
     let client = phone(&edge, dir.path());
-    registered(&client, chat).await;
+    registered(&client, thread).await;
     leave(client);
     drop(registry);
 
     let frame = history(&["only ever relayed"]).export(ExportMode::all_updates()).unwrap();
-    DocsStore::open(dir.path()).unwrap().journal_chat_inbox(chat, &frame).unwrap();
+    DocsStore::open(dir.path()).unwrap().journal_thread_inbox(thread, &frame).unwrap();
 
     let offline = phone_at(DEAD_EDGE, dir.path(), true);
     offline.set_network_online(false);
-    let session = offline.open_session(chat).unwrap();
+    let session = offline.open_session(thread).unwrap();
     assert!(shows(&session, "only ever relayed"), "{:?}", texts(&session));
     assert_eq!(session.composer().transcript_load, TranscriptLoad::Ready);
-    eventually("the save to cover it", 10, || journal(dir.path(), chat) == 0).await;
+    eventually("the save to cover it", 10, || journal(dir.path(), thread) == 0).await;
     offline.set_network_online(true);
     leave(offline);
     let reopened = phone_at(DEAD_EDGE, dir.path(), true);
-    let session = reopened.open_session(chat).unwrap();
+    let session = reopened.open_session(thread).unwrap();
     assert!(shows(&session, "only ever relayed"), "the save has it now");
     leave(reopened);
 }
@@ -490,22 +497,22 @@ async fn what_a_kill_left_in_the_journal_is_read_back_with_no_network_and_then_r
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_late_joiner_loads_from_the_host_and_keeps_it_for_when_nobody_is_there() {
     let _serial = SERIAL.lock().await;
-    let chat = "late-join";
+    let thread = "late-join";
     let edge = MockEdge::start_relay().await;
-    let _registry = Registry::start(&edge, &[chat_row(chat, 3, true)], true).await;
-    let host = Host::join(&edge, chat, history(&["one", "two", "three"])).await;
+    let _registry = Registry::start(&edge, &[thread_row(thread, 3, true)], true).await;
+    let host = Host::join(&edge, thread, history(&["one", "two", "three"])).await;
     let dir = tempfile::tempdir().unwrap();
     let client = phone(&edge, dir.path());
-    registered(&client, chat).await;
-    let session = client.open_session(chat).unwrap();
+    registered(&client, thread).await;
+    let session = client.open_session(thread).unwrap();
     eventually("the history", 15, || texts(&session).len() == 3).await;
-    assert!(edge.rows(chat).is_empty());
-    assert_eq!(edge.checkpoint_downloads(chat), 0);
+    assert!(edge.rows(thread).is_empty());
+    assert_eq!(edge.checkpoint_downloads(thread), 0);
     host.leave().await;
     leave(client);
 
     let offline = phone_at(DEAD_EDGE, dir.path(), true);
-    let session = offline.open_session(chat).unwrap();
+    let session = offline.open_session(thread).unwrap();
     assert_eq!(texts(&session), vec!["one", "two", "three"]);
     leave(offline);
 }
@@ -513,27 +520,27 @@ async fn a_late_joiner_loads_from_the_host_and_keeps_it_for_when_nobody_is_there
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_dropped_socket_loses_nothing_of_what_went_by_meanwhile() {
     let _serial = SERIAL.lock().await;
-    let chat = "dropped";
+    let thread = "dropped";
     let edge = MockEdge::start_relay().await;
-    let _registry = Registry::start(&edge, &[chat_row(chat, 3, false)], true).await;
-    let host = Host::join(&edge, chat, LoroDoc::new()).await;
+    let _registry = Registry::start(&edge, &[thread_row(thread, 3, false)], true).await;
+    let host = Host::join(&edge, thread, LoroDoc::new()).await;
     let dir = tempfile::tempdir().unwrap();
     let client = phone(&edge, dir.path());
-    registered(&client, chat).await;
-    let session = client.open_session(chat).unwrap();
+    registered(&client, thread).await;
+    let session = client.open_session(thread).unwrap();
     eventually("the room", 10, || session.composer().room.connected).await;
     host.say("r1", "before");
     eventually("the first", 10, || shows(&session, "before")).await;
 
-    edge.refuse_chat_joins(true);
-    edge.kick(chat);
+    edge.refuse_thread_joins(true);
+    edge.kick(thread);
     eventually("the drop", 10, || !session.composer().room.connected).await;
     host.say("r2", "during, into nothing");
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(!shows(&session, "during, into nothing"));
-    edge.refuse_chat_joins(false);
+    edge.refuse_thread_joins(false);
     eventually("version exchange to fill the gap", 30, || shows(&session, "during, into nothing")).await;
-    assert!(edge.rows(chat).is_empty());
+    assert!(edge.rows(thread).is_empty());
     host.leave().await;
     leave(client);
 }
@@ -541,26 +548,26 @@ async fn a_dropped_socket_loses_nothing_of_what_went_by_meanwhile() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_new_network_path_checks_the_room_and_rejoins_a_room_it_lost() {
     let _serial = SERIAL.lock().await;
-    let chat = "new-path";
+    let thread = "new-path";
     let edge = MockEdge::start_relay().await;
-    let _registry = Registry::start(&edge, &[chat_row(chat, 3, false)], true).await;
-    let host = Host::join(&edge, chat, LoroDoc::new()).await;
+    let _registry = Registry::start(&edge, &[thread_row(thread, 3, false)], true).await;
+    let host = Host::join(&edge, thread, LoroDoc::new()).await;
     let dir = tempfile::tempdir().unwrap();
     let client = phone(&edge, dir.path());
-    registered(&client, chat).await;
-    let session = client.open_session(chat).unwrap();
+    registered(&client, thread).await;
+    let session = client.open_session(thread).unwrap();
     eventually("the room", 10, || session.composer().room.connected).await;
 
-    let before = edge.probes(chat);
+    let before = edge.probes(thread);
     client.network_path_changed();
-    eventually("a probe on the new path", 5, || edge.probes(chat) > before).await;
+    eventually("a probe on the new path", 5, || edge.probes(thread) > before).await;
 
-    edge.refuse_chat_joins(true);
-    edge.kick(chat);
+    edge.refuse_thread_joins(true);
+    edge.kick(thread);
     eventually("the drop", 10, || !session.composer().room.connected).await;
     host.say("r1", "said while it was gone");
     tokio::time::sleep(Duration::from_millis(200)).await;
-    edge.refuse_chat_joins(false);
+    edge.refuse_thread_joins(false);
     client.network_path_changed();
     eventually("the rejoin and catch-up", 10, || shows(&session, "said while it was gone")).await;
     host.leave().await;
@@ -570,14 +577,14 @@ async fn a_new_network_path_checks_the_room_and_rejoins_a_room_it_lost() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_phone_at_rest_holds_no_socket_dials_nothing_and_catches_up_on_return() {
     let _serial = SERIAL.lock().await;
-    let chat = "at-rest";
+    let thread = "at-rest";
     let edge = MockEdge::start_relay().await;
-    let _registry = Registry::start(&edge, &[chat_row(chat, 3, false)], true).await;
-    let host = Host::join(&edge, chat, LoroDoc::new()).await;
+    let _registry = Registry::start(&edge, &[thread_row(thread, 3, false)], true).await;
+    let host = Host::join(&edge, thread, LoroDoc::new()).await;
     let dir = tempfile::tempdir().unwrap();
     let client = phone(&edge, dir.path());
-    registered(&client, chat).await;
-    let session = client.open_session(chat).unwrap();
+    registered(&client, thread).await;
+    let session = client.open_session(thread).unwrap();
     session.set_view_attached(true);
     eventually("the room", 10, || session.composer().room.connected).await;
     host.say("r1", "before resting");
@@ -587,18 +594,18 @@ async fn a_phone_at_rest_holds_no_socket_dials_nothing_and_catches_up_on_return(
     client.on_background_idle();
     eventually("the room's socket to close", 5, || !session.composer().room.connected).await;
 
-    let hellos = edge.hellos(chat).len();
-    let pulls = edge.pulls(chat).len();
+    let hellos = edge.hellos(thread).len();
+    let pulls = edge.pulls(thread).len();
     host.say("r2", "said while it rested");
     tokio::time::sleep(Duration::from_secs(4)).await;
-    assert_eq!(edge.hellos(chat).len(), hellos, "nothing dials at rest");
-    assert_eq!(edge.pulls(chat).len(), pulls, "nothing polls at rest");
+    assert_eq!(edge.hellos(thread).len(), hellos, "nothing dials at rest");
+    assert_eq!(edge.pulls(thread).len(), pulls, "nothing polls at rest");
     assert!(!shows(&session, "said while it rested"));
 
     client.on_foreground();
     eventually("the catch-up", 15, || shows(&session, "said while it rested")).await;
     assert!(
-        edge.pulls(chat).iter().all(|query| !query.contains("fallback=1")),
+        edge.pulls(thread).iter().all(|query| !query.contains("fallback=1")),
         "resting isn't a network with no sockets",
     );
     session.send(SendRequest::text("back again")).unwrap();
@@ -610,18 +617,18 @@ async fn a_phone_at_rest_holds_no_socket_dials_nothing_and_catches_up_on_return(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_send_left_behind_at_rest_waits_in_the_outbox_and_goes_on_return() {
     let _serial = SERIAL.lock().await;
-    let chat = "rest-send";
+    let thread = "rest-send";
     let edge = MockEdge::start_relay().await;
-    let _registry = Registry::start(&edge, &[chat_row(chat, 3, false)], true).await;
-    let host = Host::join(&edge, chat, LoroDoc::new()).await;
+    let _registry = Registry::start(&edge, &[thread_row(thread, 3, false)], true).await;
+    let host = Host::join(&edge, thread, LoroDoc::new()).await;
     let dir = tempfile::tempdir().unwrap();
     let client = phone(&edge, dir.path());
-    registered(&client, chat).await;
+    registered(&client, thread).await;
     eventually("the host's capability", 10, || {
         client.workspace().device(HOST).is_some_and(|d| !d.capabilities.is_empty())
     })
     .await;
-    let session = client.open_session(chat).unwrap();
+    let session = client.open_session(thread).unwrap();
     eventually("the room", 10, || session.composer().room.connected).await;
 
     client.on_background();
@@ -629,12 +636,12 @@ async fn a_send_left_behind_at_rest_waits_in_the_outbox_and_goes_on_return() {
     eventually("the room's socket to close", 5, || !session.composer().room.connected).await;
     session.send(SendRequest::text("written just before it slept")).unwrap();
     tokio::time::sleep(Duration::from_secs(2)).await;
-    assert_eq!(outbox(dir.path(), chat), 1, "held on disk");
-    assert_eq!(edge.queue_len(chat), 0, "and not sent");
+    assert_eq!(outbox(dir.path(), thread), 1, "held on disk");
+    assert_eq!(edge.queue_len(thread), 0, "and not sent");
 
     client.on_foreground();
     eventually("the send to arrive", 15, || host.received("written just before it slept")).await;
-    eventually("the outbox to let go", 10, || outbox(dir.path(), chat) == 0).await;
+    eventually("the outbox to let go", 10, || outbox(dir.path(), thread) == 0).await;
     host.leave().await;
     leave(client);
 }
@@ -642,12 +649,12 @@ async fn a_send_left_behind_at_rest_waits_in_the_outbox_and_goes_on_return() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_send_with_no_network_survives_relaunch_queues_and_reaches_a_host_that_was_away() {
     let _serial = SERIAL.lock().await;
-    let chat = "offline-send";
+    let thread = "offline-send";
     let edge = MockEdge::start_relay().await;
-    let registry = Registry::start(&edge, &[chat_row(chat, 3, false)], false).await;
+    let registry = Registry::start(&edge, &[thread_row(thread, 3, false)], false).await;
     let dir = tempfile::tempdir().unwrap();
     let client = phone(&edge, dir.path());
-    registered(&client, chat).await;
+    registered(&client, thread).await;
     eventually("the host's capability", 10, || {
         client.workspace().device(HOST).is_some_and(|d| !d.capabilities.is_empty())
     })
@@ -656,28 +663,28 @@ async fn a_send_with_no_network_survives_relaunch_queues_and_reaches_a_host_that
 
     let offline = phone_at(DEAD_EDGE, dir.path(), true);
     offline.set_network_online(false);
-    let session = offline.open_session(chat).unwrap();
+    let session = offline.open_session(thread).unwrap();
     session.send(SendRequest::text("sent from the air")).unwrap();
     assert!(shows(&session, "sent from the air"), "the echo");
-    assert!(outbox(dir.path(), chat) >= 1, "the outbox holds it");
+    assert!(outbox(dir.path(), thread) >= 1, "the outbox holds it");
     offline.set_network_online(true);
     leave(offline);
-    let held = outbox(dir.path(), chat);
+    let held = outbox(dir.path(), thread);
     assert!(held >= 1, "a relaunch still has it");
 
     let client = phone(&edge, dir.path());
-    registered(&client, chat).await;
-    let session = client.open_session(chat).unwrap();
+    registered(&client, thread).await;
+    let session = client.open_session(thread).unwrap();
     assert!(shows(&session, "sent from the air"), "still on screen after a relaunch");
-    eventually("the queue to hold it", 15, || edge.queue_len(chat) == held).await;
-    eventually("the outbox to let go", 10, || outbox(dir.path(), chat) == 0).await;
-    assert!(edge.rows(chat).is_empty(), "no stored row: {:?}", edge.rows(chat).len());
-    assert!(edge.http_pushes(chat).is_empty(), "it never took the HTTPS path");
+    eventually("the queue to hold it", 15, || edge.queue_len(thread) == held).await;
+    eventually("the outbox to let go", 10, || outbox(dir.path(), thread) == 0).await;
+    assert!(edge.rows(thread).is_empty(), "no stored row: {:?}", edge.rows(thread).len());
+    assert!(edge.http_pushes(thread).is_empty(), "it never took the HTTPS path");
 
     registry.be_present();
-    let host = Host::join(&edge, chat, LoroDoc::new()).await;
+    let host = Host::join(&edge, thread, LoroDoc::new()).await;
     eventually("the host to read the message", 15, || host.received("sent from the air")).await;
-    eventually("the queue to empty", 10, || edge.queue_len(chat) == 0).await;
+    eventually("the queue to empty", 10, || edge.queue_len(thread) == 0).await;
 
     host.say("reply", "got it");
     eventually("the reply", 10, || shows(&session, "got it")).await;
@@ -686,54 +693,54 @@ async fn a_send_with_no_network_survives_relaunch_queues_and_reaches_a_host_that
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_chats_generation_decides_where_each_send_goes_and_none_is_lost() {
+async fn a_threads_generation_decides_where_each_send_goes_and_none_is_lost() {
     let _serial = SERIAL.lock().await;
-    let chat = "flips";
+    let thread = "flips";
     let edge = MockEdge::start_relay().await;
-    let registry = Registry::start(&edge, &[chat_row(chat, 2, false)], true).await;
-    let host = Host::join(&edge, chat, LoroDoc::new()).await;
+    let registry = Registry::start(&edge, &[thread_row(thread, 2, false)], true).await;
+    let host = Host::join(&edge, thread, LoroDoc::new()).await;
     let dir = tempfile::tempdir().unwrap();
     let client = phone(&edge, dir.path());
-    registered(&client, chat).await;
+    registered(&client, thread).await;
     eventually("the host's capability", 10, || {
         client.workspace().device(HOST).is_some_and(|d| !d.capabilities.is_empty())
     })
     .await;
-    let session = client.open_session(chat).unwrap();
+    let session = client.open_session(thread).unwrap();
     eventually("the room", 10, || session.composer().room.connected).await;
 
     session.send(SendRequest::text("on stored rows")).unwrap();
-    eventually("a stored row", 10, || !edge.rows(chat).is_empty()).await;
-    let rows = edge.rows(chat).len();
+    eventually("a stored row", 10, || !edge.rows(thread).is_empty()).await;
+    let rows = edge.rows(thread).len();
 
     registry.write(|doc| {
-        let mut row = doc.chat(chat).unwrap().unwrap();
+        let mut row = doc.thread(thread).unwrap().unwrap();
         row.room_gen = Some(3);
-        doc.upsert_chat(&row).unwrap();
+        doc.upsert_thread(&row).unwrap();
     });
-    eventually("the flip", 10, || client.workspace().session(chat).is_some_and(|r| r.room_gen == 3)).await;
+    eventually("the flip", 10, || client.workspace().session(thread).is_some_and(|r| r.room_gen == 3)).await;
     tokio::time::sleep(Duration::from_millis(1200)).await;
     session.send(SendRequest::text("on the queue")).unwrap();
     eventually("the host to get it", 10, || host.received("on the queue")).await;
-    assert_eq!(edge.rows(chat).len(), rows, "the second send stored nothing");
+    assert_eq!(edge.rows(thread).len(), rows, "the second send stored nothing");
 
     registry.write(|doc| doc.upsert_device(&device_row(false)).unwrap());
     eventually("the capability to go", 10, || {
         client.workspace().device(HOST).is_some_and(|d| {
-            !d.capabilities.iter().any(|c| c == pacific_proto::relay_gen::CHAT_RELAY_CAPABILITY)
+            !d.capabilities.iter().any(|c| c == pacific_proto::relay_gen::THREAD_RELAY_CAPABILITY)
         })
     })
     .await;
     tokio::time::sleep(Duration::from_millis(1200)).await;
     session.send(SendRequest::text("back on rows")).unwrap();
-    eventually("a stored row again", 10, || edge.rows(chat).len() > rows).await;
+    eventually("a stored row again", 10, || edge.rows(thread).len() > rows).await;
 
     registry.write(|doc| {
-        let mut row = doc.chat(chat).unwrap().unwrap();
+        let mut row = doc.thread(thread).unwrap().unwrap();
         row.room_gen = Some(2);
-        doc.upsert_chat(&row).unwrap();
+        doc.upsert_thread(&row).unwrap();
     });
-    eventually("the way back", 10, || client.workspace().session(chat).is_some_and(|r| r.room_gen == 2)).await;
+    eventually("the way back", 10, || client.workspace().session(thread).is_some_and(|r| r.room_gen == 2)).await;
     eventually("all three at the host", 15, || {
         ["on stored rows", "on the queue", "back on rows"].iter().all(|want| host.received(want))
     })
@@ -743,75 +750,75 @@ async fn a_chats_generation_decides_where_each_send_goes_and_none_is_lost() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_edge_with_the_flag_off_leaves_a_relayed_chat_on_stored_rows() {
+async fn an_edge_with_the_flag_off_leaves_a_relayed_thread_on_stored_rows() {
     let _serial = SERIAL.lock().await;
-    let chat = "edge-off";
+    let thread = "edge-off";
     let edge = MockEdge::start_relay().await;
     edge.set_relay_layer(false);
-    let _registry = Registry::start(&edge, &[chat_row(chat, 3, false)], true).await;
+    let _registry = Registry::start(&edge, &[thread_row(thread, 3, false)], true).await;
     let dir = tempfile::tempdir().unwrap();
     let client = phone(&edge, dir.path());
-    registered(&client, chat).await;
+    registered(&client, thread).await;
     eventually("the host's capability", 10, || {
         client.workspace().device(HOST).is_some_and(|d| !d.capabilities.is_empty())
     })
     .await;
-    let session = client.open_session(chat).unwrap();
+    let session = client.open_session(thread).unwrap();
     eventually("the room", 10, || session.composer().room.connected).await;
     session.send(SendRequest::text("no layer here")).unwrap();
-    eventually("a stored row", 10, || !edge.rows(chat).is_empty()).await;
-    assert_eq!(edge.queue_len(chat), 0);
-    eventually("the outbox to let go", 10, || outbox(dir.path(), chat) == 0).await;
+    eventually("a stored row", 10, || !edge.rows(thread).is_empty()).await;
+    assert_eq!(edge.queue_len(thread), 0);
+    eventually("the outbox to let go", 10, || outbox(dir.path(), thread) == 0).await;
     leave(client);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_sleeping_machines_checkpoint_loads_once_however_often_the_phone_comes_back() {
     let _serial = SERIAL.lock().await;
-    let chat = "asleep";
+    let thread = "asleep";
     let edge = MockEdge::start_relay().await;
     let doc = history(&["before it slept", "the last thing it said"]);
-    edge.post_checkpoint(chat, doc.export(ExportMode::Snapshot).unwrap(), doc.oplog_vv().encode());
-    let _registry = Registry::start(&edge, &[chat_row(chat, 3, true)], false).await;
+    edge.post_checkpoint(thread, doc.export(ExportMode::Snapshot).unwrap(), doc.oplog_vv().encode());
+    let _registry = Registry::start(&edge, &[thread_row(thread, 3, true)], false).await;
 
     let dir = tempfile::tempdir().unwrap();
     let client = phone(&edge, dir.path());
-    registered(&client, chat).await;
-    let session = client.open_session(chat).unwrap();
+    registered(&client, thread).await;
+    let session = client.open_session(thread).unwrap();
     session.set_view_attached(true);
     eventually("the checkpoint", 15, || texts(&session).len() == 2).await;
     assert_eq!(session.composer().transcript_load, TranscriptLoad::Ready);
-    let once = edge.checkpoint_downloads(chat);
+    let once = edge.checkpoint_downloads(thread);
     assert!(once >= 1);
 
     for _ in 0..3 {
-        edge.kick(chat);
+        edge.kick(thread);
         tokio::time::sleep(Duration::from_millis(1500)).await;
     }
     eventually("the room back", 15, || session.composer().room.connected).await;
-    assert_eq!(edge.checkpoint_downloads(chat), once, "reconnects download nothing");
+    assert_eq!(edge.checkpoint_downloads(thread), once, "reconnects download nothing");
     leave(client);
 
     let client = phone(&edge, dir.path());
-    registered(&client, chat).await;
-    let session = client.open_session(chat).unwrap();
+    registered(&client, thread).await;
+    let session = client.open_session(thread).unwrap();
     assert_eq!(texts(&session).len(), 2);
     eventually("the room", 15, || session.composer().room.connected).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(edge.checkpoint_downloads(chat), once, "a relaunch downloads nothing");
+    assert_eq!(edge.checkpoint_downloads(thread), once, "a relaunch downloads nothing");
     leave(client);
     let offline = phone_at(DEAD_EDGE, dir.path(), true);
-    assert_eq!(texts(&offline.open_session(chat).unwrap()).len(), 2);
+    assert_eq!(texts(&offline.open_session(thread).unwrap()).len(), 2);
     leave(offline);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_row_no_checkpoint_can_fill_never_sets_off_the_download_loop() {
     let _serial = SERIAL.lock().await;
-    let chat = "no-loop";
+    let thread = "no-loop";
     let edge = MockEdge::start_relay().await;
     let doc = history(&["in the checkpoint"]);
-    edge.post_checkpoint(chat, doc.export(ExportMode::Snapshot).unwrap(), doc.oplog_vv().encode());
+    edge.post_checkpoint(thread, doc.export(ExportMode::Snapshot).unwrap(), doc.oplog_vv().encode());
     SessionDoc::from_doc(doc.clone())
         .push_message(&message("relayed", MessageRole::Assistant, HOST, "only relayed"))
         .unwrap();
@@ -822,79 +829,79 @@ async fn a_row_no_checkpoint_can_fill_never_sets_off_the_download_loop() {
         .unwrap();
     doc.commit();
     let row = doc.export(ExportMode::updates(&after_relayed)).unwrap();
-    edge.inject(chat, HOST, row);
-    let _registry = Registry::start(&edge, &[chat_row(chat, 3, true)], false).await;
+    edge.inject(thread, HOST, row);
+    let _registry = Registry::start(&edge, &[thread_row(thread, 3, true)], false).await;
 
     let dir = tempfile::tempdir().unwrap();
     let client = phone(&edge, dir.path());
-    registered(&client, chat).await;
-    let session = client.open_session(chat).unwrap();
+    registered(&client, thread).await;
+    let session = client.open_session(thread).unwrap();
     session.set_view_attached(true);
     eventually("the checkpoint", 15, || shows(&session, "in the checkpoint")).await;
     tokio::time::sleep(Duration::from_secs(12)).await;
-    let downloads = edge.checkpoint_downloads(chat);
-    let hellos = edge.hellos(chat).len();
+    let downloads = edge.checkpoint_downloads(thread);
+    let hellos = edge.hellos(thread).len();
     assert_eq!(downloads, 1, "the bootstrap pull and the socket share one read, and it's not read again");
     assert_eq!(hellos, 1, "it holds its socket");
     assert!(session.composer().room.connected);
     assert!(!shows(&session, "stored after it"), "and it can't show what it can't apply");
 
     let host_doc = doc.clone();
-    let host = Host::join(&edge, chat, host_doc).await;
+    let host = Host::join(&edge, thread, host_doc).await;
     eventually("the gap to fill", 20, || shows(&session, "only relayed") && shows(&session, "stored after it")).await;
-    assert_eq!(edge.checkpoint_downloads(chat), downloads, "no more checkpoints for it");
+    assert_eq!(edge.checkpoint_downloads(thread), downloads, "no more checkpoints for it");
     host.leave().await;
     leave(client);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_chat_off_screen_leaves_a_new_checkpoint_alone_until_someone_looks() {
+async fn a_thread_off_screen_leaves_a_new_checkpoint_alone_until_someone_looks() {
     let _serial = SERIAL.lock().await;
-    let chat = "deferred";
+    let thread = "deferred";
     let edge = MockEdge::start_relay().await;
-    let _registry = Registry::start(&edge, &[chat_row(chat, 3, true)], false).await;
+    let _registry = Registry::start(&edge, &[thread_row(thread, 3, true)], false).await;
 
     let doc = history(&["what the phone has"]);
-    edge.post_checkpoint(chat, doc.export(ExportMode::Snapshot).unwrap(), doc.oplog_vv().encode());
+    edge.post_checkpoint(thread, doc.export(ExportMode::Snapshot).unwrap(), doc.oplog_vv().encode());
     let dir = tempfile::tempdir().unwrap();
     let client = phone(&edge, dir.path());
-    registered(&client, chat).await;
-    let session = client.open_session(chat).unwrap();
+    registered(&client, thread).await;
+    let session = client.open_session(thread).unwrap();
     eventually("what it has", 15, || shows(&session, "what the phone has")).await;
-    let first = edge.checkpoint_downloads(chat);
+    let first = edge.checkpoint_downloads(thread);
     leave(client);
 
     SessionDoc::from_doc(doc.clone())
         .push_message(&message("next", MessageRole::Assistant, HOST, "the next turn"))
         .unwrap();
     doc.commit();
-    edge.post_checkpoint(chat, doc.export(ExportMode::Snapshot).unwrap(), doc.oplog_vv().encode());
+    edge.post_checkpoint(thread, doc.export(ExportMode::Snapshot).unwrap(), doc.oplog_vv().encode());
 
     let client = phone(&edge, dir.path());
-    registered(&client, chat).await;
-    let session = client.open_session(chat).unwrap();
+    registered(&client, thread).await;
+    let session = client.open_session(thread).unwrap();
     eventually("the room", 15, || session.composer().room.connected).await;
     tokio::time::sleep(Duration::from_secs(3)).await;
-    assert_eq!(edge.checkpoint_downloads(chat), first, "off screen, a whole chat's bytes can wait");
+    assert_eq!(edge.checkpoint_downloads(thread), first, "off screen, a whole thread's bytes can wait");
     assert!(shows(&session, "what the phone has"));
 
     session.set_view_attached(true);
     eventually("the next turn", 15, || shows(&session, "the next turn")).await;
-    assert_eq!(edge.checkpoint_downloads(chat), first + 1);
+    assert_eq!(edge.checkpoint_downloads(thread), first + 1);
     tokio::time::sleep(Duration::from_secs(2)).await;
-    assert_eq!(edge.checkpoint_downloads(chat), first + 1, "and only once");
+    assert_eq!(edge.checkpoint_downloads(thread), first + 1, "and only once");
     leave(client);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_turn_saved_mid_stream_doesnt_claim_to_be_running_with_nobody_to_hear_from() {
     let _serial = SERIAL.lock().await;
-    let chat = "frozen-tail";
+    let thread = "frozen-tail";
     let edge = MockEdge::start_relay().await;
-    let _registry = Registry::start(&edge, &[chat_row(chat, 3, true)], true).await;
+    let _registry = Registry::start(&edge, &[thread_row(thread, 3, true)], true).await;
     let dir = tempfile::tempdir().unwrap();
     let client = phone(&edge, dir.path());
-    registered(&client, chat).await;
+    registered(&client, thread).await;
     leave(client);
 
     let doc = LoroDoc::new();
@@ -904,12 +911,12 @@ async fn a_turn_saved_mid_stream_doesnt_claim_to_be_running_with_nobody_to_hear_
     doc.commit();
     DocsStore::open(dir.path())
         .unwrap()
-        .journal_chat_inbox(chat, &doc.export(ExportMode::all_updates()).unwrap())
+        .journal_thread_inbox(thread, &doc.export(ExportMode::all_updates()).unwrap())
         .unwrap();
 
     let offline = phone_at(DEAD_EDGE, dir.path(), true);
     offline.set_network_online(false);
-    let session = offline.open_session(chat).unwrap();
+    let session = offline.open_session(thread).unwrap();
     session.set_view_attached(true);
     assert!(shows(&session, "half a sen"));
     eventually("it to stop saying it's working", 10, || {
@@ -922,31 +929,31 @@ async fn a_turn_saved_mid_stream_doesnt_claim_to_be_running_with_nobody_to_hear_
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_chat_never_loaded_says_where_it_is_and_fills_in_when_its_host_returns() {
+async fn a_thread_never_loaded_says_where_it_is_and_fills_in_when_its_host_returns() {
     let _serial = SERIAL.lock().await;
-    let chat = "never-loaded";
+    let thread = "never-loaded";
     let edge = MockEdge::start_relay().await;
     let registry =
-        Registry::start(&edge, &[chat_row(chat, 3, true), chat_row("no-messages", 3, false)], false).await;
+        Registry::start(&edge, &[thread_row(thread, 3, true), thread_row("no-messages", 3, false)], false).await;
     let dir = tempfile::tempdir().unwrap();
     let client = phone(&edge, dir.path());
-    registered(&client, chat).await;
+    registered(&client, thread).await;
     registered(&client, "no-messages").await;
 
-    let session = client.open_session(chat).unwrap();
+    let session = client.open_session(thread).unwrap();
     session.set_view_attached(true);
     eventually("it to say so", 15, || session.composer().transcript_load == TranscriptLoad::HostAway).await;
     assert!(texts(&session).is_empty());
 
     let empty = client.open_session("no-messages").unwrap();
     empty.set_view_attached(true);
-    eventually("an empty chat to read as empty", 15, || {
+    eventually("an empty thread to read as empty", 15, || {
         empty.composer().transcript_load == TranscriptLoad::Ready && empty.composer().room.connected
     })
     .await;
 
     registry.be_present();
-    let host = Host::join(&edge, chat, history(&["it was here all along"])).await;
+    let host = Host::join(&edge, thread, history(&["it was here all along"])).await;
     eventually("the history", 20, || shows(&session, "it was here all along")).await;
     eventually("the state to clear", 5, || session.composer().transcript_load == TranscriptLoad::Ready).await;
     host.leave().await;
@@ -954,11 +961,11 @@ async fn a_chat_never_loaded_says_where_it_is_and_fills_in_when_its_host_returns
 
     let dir = tempfile::tempdir().unwrap();
     let client = phone(&edge, dir.path());
-    registered(&client, chat).await;
+    registered(&client, thread).await;
     leave(client);
     let offline = phone_at(DEAD_EDGE, dir.path(), true);
     offline.set_network_online(false);
-    let session = offline.open_session(chat).unwrap();
+    let session = offline.open_session(thread).unwrap();
     session.set_view_attached(true);
     assert_eq!(session.composer().transcript_load, TranscriptLoad::Offline);
     offline.set_network_online(true);
@@ -968,35 +975,35 @@ async fn a_chat_never_loaded_says_where_it_is_and_fills_in_when_its_host_returns
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_phone_going_to_the_background_and_back_catches_up_and_still_sends() {
     let _serial = SERIAL.lock().await;
-    let chat = "background";
+    let thread = "background";
     let edge = MockEdge::start_relay().await;
-    let _registry = Registry::start(&edge, &[chat_row(chat, 3, false)], true).await;
-    let host = Host::join(&edge, chat, LoroDoc::new()).await;
+    let _registry = Registry::start(&edge, &[thread_row(thread, 3, false)], true).await;
+    let host = Host::join(&edge, thread, LoroDoc::new()).await;
     let dir = tempfile::tempdir().unwrap();
     let client = phone(&edge, dir.path());
-    registered(&client, chat).await;
+    registered(&client, thread).await;
     eventually("the host's capability", 10, || {
         client.workspace().device(HOST).is_some_and(|d| !d.capabilities.is_empty())
     })
     .await;
-    let session = client.open_session(chat).unwrap();
+    let session = client.open_session(thread).unwrap();
     session.set_view_attached(true);
     eventually("the room", 10, || session.composer().room.connected).await;
 
     client.on_background();
-    edge.refuse_chat_joins(true);
-    edge.kick(chat);
+    edge.refuse_thread_joins(true);
+    edge.kick(thread);
     eventually("the drop", 10, || !session.composer().room.connected).await;
     host.say("while-away", "said while suspended");
     tokio::time::sleep(Duration::from_millis(200)).await;
-    edge.refuse_chat_joins(false);
+    edge.refuse_thread_joins(false);
 
     client.on_foreground();
     eventually("the catch-up", 20, || shows(&session, "said while suspended")).await;
     session.send(SendRequest::text("back again")).unwrap();
     eventually("the send to arrive", 15, || host.received("back again")).await;
-    eventually("the outbox to let go", 10, || outbox(dir.path(), chat) == 0).await;
-    assert!(edge.rows(chat).is_empty(), "the queue took it, not the rows");
+    eventually("the outbox to let go", 10, || outbox(dir.path(), thread) == 0).await;
+    assert!(edge.rows(thread).is_empty(), "the queue took it, not the rows");
     host.leave().await;
     leave(client);
 }

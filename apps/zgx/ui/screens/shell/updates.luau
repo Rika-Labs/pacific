@@ -231,7 +231,7 @@ end
 
 local function running_on(device: string, here: boolean): number
 	local n = 0
-	for _, c in sessions.now:get().chats or {} do
+	for _, c in sessions.now:get().threads or {} do
 		if (c.device == device or (here and device == "")) and (c.status == "working" or c.status == "input" or c.status == "waiting") then
 			n += 1
 		end
@@ -259,7 +259,7 @@ local function line_of(r: any): string
 	elseif p == "ready" then
 		local n = running_on("", true)
 		if n > 0 then
-			return locale.s("shell.updates.stops_chats", { n = n })
+			return locale.s("shell.updates.stops_threads", { n = n })
 		end
 		return locale.s("shell.updates.ready", { version = r.latest or "" })
 	elseif p == "updated" then
@@ -280,7 +280,7 @@ local function line_of(r: any): string
 		end
 		local n = running_on(r.device, false)
 		if n > 0 then
-			return locale.s("shell.updates.stops_chats", { n = n })
+			return locale.s("shell.updates.stops_threads", { n = n })
 		end
 	end
 	return versions
@@ -467,7 +467,7 @@ local function signature(): string
 end
 
 local function plan(list: { any }): any
-	local out: any = { agents = {}, pacifics = {}, here = nil, chats = 0, skipped = {} }
+	local out: any = { agents = {}, pacifics = {}, here = nil, threads = 0, skipped = {} }
 	for _, r in list do
 		local go = r.connected and r.action == "update"
 		if go and r.kind == "agent" then
@@ -476,7 +476,7 @@ local function plan(list: { any }): any
 			out.here = r
 		elseif go then
 			table.insert(out.pacifics, r)
-			out.chats += running_on(r.device, false)
+			out.threads += running_on(r.device, false)
 		elseif r.phase == "available" and not r.connected then
 			table.insert(out.skipped, { r = r, why = locale.s("shell.updates.offline") })
 		elseif r.phase == "available" and r.action == "steps" then
@@ -597,8 +597,8 @@ local function review_list(): Node
 	if #p.agents > 0 then
 		note(locale.s("shell.updates.plan_agents"))
 	end
-	if p.chats > 0 then
-		note(locale.s("shell.updates.plan_chats", { n = p.chats }), "$text.primary")
+	if p.threads > 0 then
+		note(locale.s("shell.updates.plan_threads", { n = p.threads }), "$text.primary")
 	end
 	if p.here then
 		note(locale.s("shell.updates.plan_here"))

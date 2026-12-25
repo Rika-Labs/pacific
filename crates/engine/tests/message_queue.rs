@@ -18,7 +18,7 @@ use pacific_proto::{
     UserInputQuestion,
 };
 
-const CHAT: &str = "chat-queue";
+const THREAD: &str = "thread-queue";
 
 struct HeldHarness {
     id: HarnessId,
@@ -170,7 +170,7 @@ where
 
 fn queue_texts(core: &EngineCore) -> Vec<String> {
     core.doc_host
-        .open(CHAT)
+        .open(THREAD)
         .ok()
         .and_then(|h| h.doc().read_queue().ok())
         .unwrap_or_default()
@@ -182,7 +182,7 @@ fn queue_texts(core: &EngineCore) -> Vec<String> {
 fn user_messages(core: &EngineCore) -> Vec<String> {
     let entries: Vec<SessionMessageEntry> = core
         .doc_host
-        .open(CHAT)
+        .open(THREAD)
         .ok()
         .and_then(|h| h.doc().read_entries().ok())
         .unwrap_or_default();
@@ -204,7 +204,7 @@ fn user_messages(core: &EngineCore) -> Vec<String> {
 
 fn user_message_id(core: &EngineCore, text: &str) -> Option<String> {
     core.doc_host
-        .open(CHAT)
+        .open(THREAD)
         .ok()?
         .doc()
         .read_entries()
@@ -236,7 +236,7 @@ async fn setup_with(
     let path = tmp.keep();
     let (harness, prompts) = built;
     let core = assemble_at(&path.join("data"), harness.clone());
-    create_chat(&core).await;
+    create_thread(&core).await;
     (core, harness, prompts)
 }
 
@@ -249,22 +249,22 @@ fn assemble_at(path: &std::path::Path, harness: Arc<HeldHarness>) -> EngineCore 
     core
 }
 
-async fn create_chat(core: &EngineCore) {
+async fn create_thread(core: &EngineCore) {
     let client = pacific_rpc::memory_client(core.rpc_service());
     client
         .call(
             pacific_rpc::methods::MUTATE,
             serde_json::json!({
                 "op": "createChat",
-                "chatId": CHAT,
+                "chatId": THREAD,
                 "deviceId": core.device_id,
             }),
         )
         .await
         .expect("createChat");
     core.workspace
-        .rename_chat(CHAT, "Pre-titled")
-        .expect("rename chat");
+        .rename_thread(THREAD, "Pre-titled")
+        .expect("rename thread");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -273,7 +273,7 @@ async fn queue_drains_immediately_when_the_agent_is_idle() {
 
     let queued_id = core
         .doc_host
-        .queue_message(CHAT, "first", Vec::new())
+        .queue_message(THREAD, "first", Vec::new())
         .expect("queue message");
 
     wait_for(
@@ -297,7 +297,7 @@ async fn queue_holds_during_a_turn_and_flushes_in_order_at_its_end() {
     let (core, harness, prompts) = setup(SteeringMode::TurnBoundary).await;
 
     core.doc_host
-        .queue_message(CHAT, "opening", Vec::new())
+        .queue_message(THREAD, "opening", Vec::new())
         .expect("queue opening");
     wait_for(
         || prompts.lock().unwrap().iter().any(|p| p == "opening"),
@@ -307,11 +307,11 @@ async fn queue_holds_during_a_turn_and_flushes_in_order_at_its_end() {
 
     let second_id = core
         .doc_host
-        .queue_message(CHAT, "second", Vec::new())
+        .queue_message(THREAD, "second", Vec::new())
         .expect("queue second");
     let third_id = core
         .doc_host
-        .queue_message(CHAT, "third", Vec::new())
+        .queue_message(THREAD, "third", Vec::new())
         .expect("queue third");
 
     tokio::time::sleep(Duration::from_millis(150)).await;
@@ -367,11 +367,11 @@ async fn restart_restores_the_queue_frozen_until_an_explicit_send() {
     let data_dir = tmp.path().join("data");
     let (before_harness, before_prompts) = HeldHarness::new(SteeringMode::TurnBoundary);
     let before = assemble_at(&data_dir, before_harness);
-    create_chat(&before).await;
+    create_thread(&before).await;
 
     before
         .doc_host
-        .queue_message(CHAT, "opening", Vec::new())
+        .queue_message(THREAD, "opening", Vec::new())
         .expect("queue opening");
     wait_for(
         || {
@@ -386,7 +386,7 @@ async fn restart_restores_the_queue_frozen_until_an_explicit_send() {
     .await;
     let queued_id = before
         .doc_host
-        .queue_message(CHAT, "after restart", Vec::new())
+        .queue_message(THREAD, "after restart", Vec::new())
         .expect("queue recovered message");
     wait_for(
         || queue_texts(&before) == vec!["after restart"],
@@ -419,7 +419,7 @@ async fn restart_restores_the_queue_frozen_until_an_explicit_send() {
     assert!(
         after
             .doc_host
-            .send_queued_now(CHAT, &queued_id)
+            .send_queued_now(THREAD, &queued_id)
             .await
             .expect("explicit send succeeds")
     );
@@ -443,7 +443,7 @@ async fn cancelling_a_turn_freezes_the_queue_until_an_explicit_send() {
     let (core, harness, prompts) = setup(SteeringMode::TurnBoundary).await;
 
     core.doc_host
-        .queue_message(CHAT, "opening", Vec::new())
+        .queue_message(THREAD, "opening", Vec::new())
         .expect("queue opening");
     wait_for(
         || prompts.lock().unwrap().iter().any(|p| p == "opening"),
@@ -453,12 +453,12 @@ async fn cancelling_a_turn_freezes_the_queue_until_an_explicit_send() {
 
     for text in ["second", "third"] {
         core.doc_host
-            .queue_message(CHAT, text, Vec::new())
+            .queue_message(THREAD, text, Vec::new())
             .expect("queue follow-up");
     }
     let second_id = core
         .doc_host
-        .open(CHAT)
+        .open(THREAD)
         .unwrap()
         .doc()
         .read_queue()
@@ -467,16 +467,16 @@ async fn cancelling_a_turn_freezes_the_queue_until_an_explicit_send() {
         .clone();
 
     core.doc_host
-        .queue_command(CHAT, SessionCommandPayload::Interrupt {})
+        .queue_command(THREAD, SessionCommandPayload::Interrupt {})
         .expect("queue interrupt");
     wait_for(
-        || !core.sessions.turn_in_flight(CHAT),
+        || !core.sessions.turn_in_flight(THREAD),
         "the interrupted turn to settle",
     )
     .await;
 
     core.doc_host
-        .update_queued_message(CHAT, &second_id, "second edited")
+        .update_queued_message(THREAD, &second_id, "second edited")
         .expect("edit frozen row");
     tokio::time::sleep(Duration::from_millis(150)).await;
     assert_eq!(queue_texts(&core), vec!["second edited", "third"]);
@@ -486,7 +486,7 @@ async fn cancelling_a_turn_freezes_the_queue_until_an_explicit_send() {
     );
 
     core.doc_host
-        .send_queued_now(CHAT, &second_id)
+        .send_queued_now(THREAD, &second_id)
         .await
         .expect("explicit queue send");
     wait_for(
@@ -511,7 +511,7 @@ async fn a_steer_command_for_a_turn_boundary_agent_waits_in_the_queue_for_the_tu
     let (core, harness, prompts) = setup(SteeringMode::TurnBoundary).await;
 
     core.doc_host
-        .queue_message(CHAT, "opening", Vec::new())
+        .queue_message(THREAD, "opening", Vec::new())
         .expect("queue opening");
     wait_for(
         || prompts.lock().unwrap().iter().any(|p| p == "opening"),
@@ -521,7 +521,7 @@ async fn a_steer_command_for_a_turn_boundary_agent_waits_in_the_queue_for_the_tu
 
     core.doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Steer {
                 prompt: "and also this".into(),
                 message_id: Some("m-steer".into()),
@@ -566,7 +566,7 @@ async fn a_stop_keeps_a_message_sent_mid_turn_in_the_queue() {
     let (core, harness, prompts) = setup(SteeringMode::TurnBoundary).await;
 
     core.doc_host
-        .queue_message(CHAT, "opening", Vec::new())
+        .queue_message(THREAD, "opening", Vec::new())
         .expect("queue opening");
     wait_for(
         || prompts.lock().unwrap().iter().any(|p| p == "opening"),
@@ -575,7 +575,7 @@ async fn a_stop_keeps_a_message_sent_mid_turn_in_the_queue() {
     .await;
     core.doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Steer {
                 prompt: "use chrome instead".into(),
                 message_id: Some("m-mid".into()),
@@ -589,10 +589,10 @@ async fn a_stop_keeps_a_message_sent_mid_turn_in_the_queue() {
     .await;
 
     core.doc_host
-        .queue_command(CHAT, SessionCommandPayload::Interrupt {})
+        .queue_command(THREAD, SessionCommandPayload::Interrupt {})
         .expect("queue interrupt");
     wait_for(
-        || !core.sessions.turn_in_flight(CHAT),
+        || !core.sessions.turn_in_flight(THREAD),
         "the stopped turn to settle",
     )
     .await;
@@ -605,7 +605,7 @@ async fn a_stop_keeps_a_message_sent_mid_turn_in_the_queue() {
     );
 
     core.doc_host
-        .send_queued_now(CHAT, "m-mid")
+        .send_queued_now(THREAD, "m-mid")
         .await
         .expect("send it now");
     wait_for(
@@ -624,7 +624,7 @@ async fn saturated_steering_mailbox_waits_without_restarting_or_losing_messages(
     let gate = Arc::new(tokio::sync::Notify::new());
     *harness.mailbox_gate.lock().unwrap() = Some(gate.clone());
     core.doc_host
-        .queue_message(CHAT, "opening", vec![])
+        .queue_message(THREAD, "opening", vec![])
         .unwrap();
     wait_for(|| prompts.lock().unwrap().len() == 1, "opening turn").await;
     let sessions = core.sessions.clone();
@@ -632,7 +632,7 @@ async fn saturated_steering_mailbox_waits_without_restarting_or_losing_messages(
         for i in 0..40 {
             assert!(matches!(
                 sessions
-                    .steer(CHAT, &format!("burst {i}"), Some(format!("burst-{i}")))
+                    .steer(THREAD, &format!("burst {i}"), Some(format!("burst-{i}")))
                     .await
                     .unwrap(),
                 pacific_engine::SteerOutcome::Accepted
@@ -666,13 +666,13 @@ async fn interrupt_bypasses_a_saturated_prompt_command_drain() {
     let (core, harness, prompts) = setup(SteeringMode::StepBoundary).await;
     *harness.mailbox_gate.lock().unwrap() = Some(Arc::new(tokio::sync::Notify::new()));
     core.doc_host
-        .queue_message(CHAT, "opening", vec![])
+        .queue_message(THREAD, "opening", vec![])
         .unwrap();
     wait_for(|| prompts.lock().unwrap().len() == 1, "opening turn").await;
     for i in 0..40 {
         core.doc_host
             .queue_command(
-                CHAT,
+                THREAD,
                 SessionCommandPayload::Steer {
                     prompt: format!("blocked {i}"),
                     message_id: Some(format!("blocked-{i}")),
@@ -687,9 +687,9 @@ async fn interrupt_bypasses_a_saturated_prompt_command_drain() {
     .await;
     let interrupt = core
         .doc_host
-        .queue_command(CHAT, SessionCommandPayload::Interrupt {})
+        .queue_command(THREAD, SessionCommandPayload::Interrupt {})
         .unwrap();
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
     wait_for(
         || {
             handle
@@ -709,10 +709,10 @@ async fn interrupt_bypasses_a_saturated_prompt_command_drain() {
 async fn batched_remote_steers_preserve_every_message_in_order_exactly_once() {
     let (core, harness, prompts) = setup(SteeringMode::TurnBoundary).await;
     core.doc_host
-        .queue_message(CHAT, "opening", Vec::new())
+        .queue_message(THREAD, "opening", Vec::new())
         .unwrap();
     wait_for(|| prompts.lock().unwrap().len() == 1, "opening turn").await;
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -780,7 +780,7 @@ async fn batched_remote_steers_preserve_every_message_in_order_exactly_once() {
 async fn queued_text_waits_for_a_steerable_turn_even_with_legacy_policy() {
     let (core, harness, prompts) = setup(SteeringMode::StepBoundary).await;
     core.doc_host
-        .queue_message(CHAT, "opening", Vec::new())
+        .queue_message(THREAD, "opening", Vec::new())
         .unwrap();
     wait_for(
         || prompts.lock().unwrap().iter().any(|p| p == "opening"),
@@ -789,10 +789,10 @@ async fn queued_text_waits_for_a_steerable_turn_even_with_legacy_policy() {
     .await;
 
     core.doc_host
-        .queue_message(CHAT, "first queued", Vec::new())
+        .queue_message(THREAD, "first queued", Vec::new())
         .unwrap();
     core.doc_host
-        .queue_message_with_behavior(CHAT, "second queued", Vec::new(), false)
+        .queue_message_with_behavior(THREAD, "second queued", Vec::new(), false)
         .unwrap();
     tokio::time::sleep(Duration::from_millis(150)).await;
     assert_eq!(queue_texts(&core), vec!["first queued", "second queued"]);
@@ -823,7 +823,7 @@ async fn held_policy_keeps_a_steerable_message_visible_until_steer_now() {
     let client = pacific_rpc::memory_client(core.rpc_service());
 
     core.doc_host
-        .queue_message(CHAT, "opening", Vec::new())
+        .queue_message(THREAD, "opening", Vec::new())
         .expect("queue opening");
     wait_for(
         || prompts.lock().unwrap().iter().any(|p| p == "opening"),
@@ -835,7 +835,7 @@ async fn held_policy_keeps_a_steerable_message_visible_until_steer_now() {
         .call(
             pacific_rpc::methods::QUEUE_MESSAGE,
             serde_json::json!({
-                "chatId": CHAT,
+                "chatId": THREAD,
                 "text": "hold this",
                 "holdForTurnEnd": true,
             }),
@@ -850,7 +850,7 @@ async fn held_policy_keeps_a_steerable_message_visible_until_steer_now() {
     let reply = client
         .call(
             pacific_rpc::methods::STEER_QUEUED_MESSAGE_NOW,
-            serde_json::json!({ "chatId": CHAT, "id": id }),
+            serde_json::json!({ "chatId": THREAD, "id": id }),
         )
         .await
         .expect("steer now");
@@ -871,7 +871,7 @@ async fn steer_now_sends_a_turn_boundary_row_next() {
     let (core, harness, prompts) = setup(SteeringMode::TurnBoundary).await;
 
     core.doc_host
-        .queue_message(CHAT, "opening", Vec::new())
+        .queue_message(THREAD, "opening", Vec::new())
         .expect("queue opening");
     wait_for(
         || prompts.lock().unwrap().iter().any(|p| p == "opening"),
@@ -879,19 +879,19 @@ async fn steer_now_sends_a_turn_boundary_row_next() {
     )
     .await;
     core.doc_host
-        .queue_message(CHAT, "ordinary", Vec::new())
+        .queue_message(THREAD, "ordinary", Vec::new())
         .expect("queue ordinary message");
     let first = core
         .doc_host
-        .queue_message(CHAT, "steered first", Vec::new())
+        .queue_message(THREAD, "steered first", Vec::new())
         .expect("queue held message");
     let second = core
         .doc_host
-        .queue_message(CHAT, "steered second", Vec::new())
+        .queue_message(THREAD, "steered second", Vec::new())
         .expect("queue held message");
 
-    assert!(core.doc_host.steer_queued_now(CHAT, &first).await.unwrap());
-    assert!(core.doc_host.steer_queued_now(CHAT, &second).await.unwrap());
+    assert!(core.doc_host.steer_queued_now(THREAD, &first).await.unwrap());
+    assert!(core.doc_host.steer_queued_now(THREAD, &second).await.unwrap());
     assert_eq!(
         queue_texts(&core),
         vec!["steered first", "steered second", "ordinary"]
@@ -919,7 +919,7 @@ async fn steer_now_starts_the_next_turn_when_the_previous_turn_is_already_idle()
     let (core, harness, prompts) = setup(SteeringMode::StepBoundary).await;
 
     core.doc_host
-        .queue_message(CHAT, "opening", Vec::new())
+        .queue_message(THREAD, "opening", Vec::new())
         .expect("queue opening");
     wait_for(
         || prompts.lock().unwrap().iter().any(|p| p == "opening"),
@@ -932,7 +932,7 @@ async fn steer_now_starts_the_next_turn_when_the_previous_turn_is_already_idle()
         .call(
             pacific_rpc::methods::QUEUE_MESSAGE,
             serde_json::json!({
-                "chatId": CHAT,
+                "chatId": THREAD,
                 "text": "after cancel",
                 "holdForTurnEnd": true,
             }),
@@ -942,10 +942,10 @@ async fn steer_now_starts_the_next_turn_when_the_previous_turn_is_already_idle()
     let id = reply["id"].as_str().expect("queue id").to_string();
 
     core.doc_host
-        .queue_command(CHAT, SessionCommandPayload::Interrupt {})
+        .queue_command(THREAD, SessionCommandPayload::Interrupt {})
         .expect("queue interrupt");
     wait_for(
-        || !core.sessions.turn_in_flight(CHAT),
+        || !core.sessions.turn_in_flight(THREAD),
         "the interrupted turn to settle",
     )
     .await;
@@ -953,7 +953,7 @@ async fn steer_now_starts_the_next_turn_when_the_previous_turn_is_already_idle()
 
     assert!(
         core.doc_host
-            .steer_queued_now(CHAT, &id)
+            .steer_queued_now(THREAD, &id)
             .await
             .expect("non-interrupting queue promotion")
     );
@@ -978,7 +978,7 @@ async fn a_message_with_attachments_holds_even_for_a_steerable_agent() {
     let (core, harness, prompts) = setup(SteeringMode::StepBoundary).await;
 
     core.doc_host
-        .queue_message(CHAT, "opening", Vec::new())
+        .queue_message(THREAD, "opening", Vec::new())
         .expect("queue opening");
     wait_for(
         || prompts.lock().unwrap().iter().any(|p| p == "opening"),
@@ -987,7 +987,7 @@ async fn a_message_with_attachments_holds_even_for_a_steerable_agent() {
     .await;
 
     core.doc_host
-        .queue_message(CHAT, "with a file", vec!["att-1".into()])
+        .queue_message(THREAD, "with a file", vec!["att-1".into()])
         .expect("queue attachment message");
     tokio::time::sleep(Duration::from_millis(150)).await;
     assert_eq!(
@@ -1028,7 +1028,7 @@ async fn send_now_interrupts_the_running_turn() {
     let (core, harness, prompts) = setup(SteeringMode::TurnBoundary).await;
 
     core.doc_host
-        .queue_message(CHAT, "opening", Vec::new())
+        .queue_message(THREAD, "opening", Vec::new())
         .expect("queue opening");
     wait_for(
         || prompts.lock().unwrap().iter().any(|p| p == "opening"),
@@ -1038,15 +1038,15 @@ async fn send_now_interrupts_the_running_turn() {
 
     let first = core
         .doc_host
-        .queue_message(CHAT, "urgent", Vec::new())
+        .queue_message(THREAD, "urgent", Vec::new())
         .expect("queue urgent");
     core.doc_host
-        .queue_message(CHAT, "later", Vec::new())
+        .queue_message(THREAD, "later", Vec::new())
         .expect("queue later");
 
     assert!(
         core.doc_host
-            .send_queued_now(CHAT, &first)
+            .send_queued_now(THREAD, &first)
             .await
             .expect("send now"),
         "send now takes the row"
@@ -1065,7 +1065,7 @@ async fn send_now_interrupts_the_running_turn() {
     assert!(
         !core
             .doc_host
-            .send_queued_now(CHAT, &first)
+            .send_queued_now(THREAD, &first)
             .await
             .expect("second send now")
     );
@@ -1079,7 +1079,7 @@ async fn editing_a_queued_message_to_empty_removes_it() {
     let (core, harness, prompts) = setup(SteeringMode::TurnBoundary).await;
 
     core.doc_host
-        .queue_message(CHAT, "opening", Vec::new())
+        .queue_message(THREAD, "opening", Vec::new())
         .expect("queue opening");
     wait_for(
         || prompts.lock().unwrap().iter().any(|p| p == "opening"),
@@ -1089,18 +1089,18 @@ async fn editing_a_queued_message_to_empty_removes_it() {
 
     let id = core
         .doc_host
-        .queue_message(CHAT, "typo", Vec::new())
+        .queue_message(THREAD, "typo", Vec::new())
         .expect("queue typo");
     assert!(
         core.doc_host
-            .update_queued_message(CHAT, &id, "fixed")
+            .update_queued_message(THREAD, &id, "fixed")
             .expect("edit")
     );
     assert_eq!(queue_texts(&core), vec!["fixed"]);
 
     assert!(
         core.doc_host
-            .update_queued_message(CHAT, &id, "   ")
+            .update_queued_message(THREAD, &id, "   ")
             .expect("empty edit")
     );
     assert!(
@@ -1117,7 +1117,7 @@ async fn acknowledged_removal_cannot_materialize_after_turn_end() {
     let (core, harness, prompts) = setup(SteeringMode::TurnBoundary).await;
 
     core.doc_host
-        .queue_message(CHAT, "opening", Vec::new())
+        .queue_message(THREAD, "opening", Vec::new())
         .expect("queue opening");
     wait_for(
         || prompts.lock().unwrap().iter().any(|p| p == "opening"),
@@ -1127,17 +1127,17 @@ async fn acknowledged_removal_cannot_materialize_after_turn_end() {
 
     let id = core
         .doc_host
-        .queue_message(CHAT, "cancelled", Vec::new())
+        .queue_message(THREAD, "cancelled", Vec::new())
         .expect("queue cancelled row");
     assert!(
         core.doc_host
-            .remove_queued_message(CHAT, &id)
+            .remove_queued_message(THREAD, &id)
             .await
             .expect("host removal acknowledgement")
     );
 
     let _ = harness.finish.send(());
-    let handle = core.doc_host.open(CHAT).expect("open chat doc");
+    let handle = core.doc_host.open(THREAD).expect("open thread doc");
     core.doc_host.drain_queue(&handle).await;
 
     assert!(queue_texts(&core).is_empty());
@@ -1159,7 +1159,7 @@ async fn queue_rpc_reorders_and_streams() {
     let client = pacific_rpc::memory_client(core.rpc_service());
 
     core.doc_host
-        .queue_message(CHAT, "opening", Vec::new())
+        .queue_message(THREAD, "opening", Vec::new())
         .expect("queue opening");
     wait_for(
         || prompts.lock().unwrap().iter().any(|p| p == "opening"),
@@ -1170,7 +1170,7 @@ async fn queue_rpc_reorders_and_streams() {
     let mut rx = client
         .subscribe(
             pacific_rpc::methods::WATCH_QUEUE,
-            serde_json::json!({ "chatId": CHAT }),
+            serde_json::json!({ "chatId": THREAD }),
         )
         .await
         .expect("WatchQueue");
@@ -1188,7 +1188,7 @@ async fn queue_rpc_reorders_and_streams() {
         client
             .call(
                 pacific_rpc::methods::QUEUE_MESSAGE,
-                serde_json::json!({ "chatId": CHAT, "text": text }),
+                serde_json::json!({ "chatId": THREAD, "text": text }),
             )
             .await
             .expect("QueueMessage");
@@ -1197,7 +1197,7 @@ async fn queue_rpc_reorders_and_streams() {
 
     let last_id = core
         .doc_host
-        .open(CHAT)
+        .open(THREAD)
         .unwrap()
         .doc()
         .read_queue()
@@ -1209,7 +1209,7 @@ async fn queue_rpc_reorders_and_streams() {
     client
         .call(
             pacific_rpc::methods::MOVE_QUEUED_MESSAGE,
-            serde_json::json!({ "chatId": CHAT, "id": last_id, "toIndex": 0 }),
+            serde_json::json!({ "chatId": THREAD, "id": last_id, "toIndex": 0 }),
         )
         .await
         .expect("MoveQueuedMessage");
@@ -1218,7 +1218,7 @@ async fn queue_rpc_reorders_and_streams() {
     client
         .call(
             pacific_rpc::methods::REMOVE_QUEUED_MESSAGE,
-            serde_json::json!({ "chatId": CHAT, "id": last_id }),
+            serde_json::json!({ "chatId": THREAD, "id": last_id }),
         )
         .await
         .expect("RemoveQueuedMessage");
@@ -1232,34 +1232,34 @@ async fn queue_rpc_reorders_and_streams() {
 async fn explicit_queue_delivery_is_rejected_off_host_without_taking_the_row() {
     let (core, harness, _prompts) = setup(SteeringMode::StepBoundary).await;
     core.workspace
-        .set_chat_host(CHAT, "device-remote")
-        .expect("move chat host");
+        .set_thread_host(THREAD, "device-remote")
+        .expect("move thread host");
     let id = core
         .doc_host
-        .queue_message_with_behavior(CHAT, "remote-only", Vec::new(), true)
+        .queue_message_with_behavior(THREAD, "remote-only", Vec::new(), true)
         .expect("queue held row");
 
     let send_error = core
         .doc_host
-        .send_queued_now(CHAT, &id)
+        .send_queued_now(THREAD, &id)
         .await
         .expect_err("non-host send-now must fail");
-    assert!(send_error.to_string().contains("does not host chat"));
+    assert!(send_error.to_string().contains("does not host thread"));
     assert_eq!(queue_texts(&core), vec!["remote-only"]);
 
     let steer_error = core
         .doc_host
-        .steer_queued_now(CHAT, &id)
+        .steer_queued_now(THREAD, &id)
         .await
         .expect_err("non-host steer-now must fail");
-    assert!(steer_error.to_string().contains("does not host chat"));
+    assert!(steer_error.to_string().contains("does not host thread"));
 
     let remove_error = core
         .doc_host
-        .remove_queued_message(CHAT, &id)
+        .remove_queued_message(THREAD, &id)
         .await
         .expect_err("non-host removal must fail");
-    assert!(remove_error.to_string().contains("does not host chat"));
+    assert!(remove_error.to_string().contains("does not host thread"));
     assert_eq!(queue_texts(&core), vec!["remote-only"]);
 
     let _ = harness.finish.send(());
@@ -1269,11 +1269,11 @@ async fn explicit_queue_delivery_is_rejected_off_host_without_taking_the_row() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_drains_release_one_message() {
     let (core, harness, prompts) = setup(SteeringMode::TurnBoundary).await;
-    let handle = core.doc_host.open(CHAT).expect("open chat");
+    let handle = core.doc_host.open(THREAD).expect("open thread");
 
     for text in ["first", "second", "third"] {
         core.doc_host
-            .queue_message(CHAT, text, Vec::new())
+            .queue_message(THREAD, text, Vec::new())
             .expect("queue");
     }
 
@@ -1309,7 +1309,7 @@ async fn a_message_holds_while_the_agent_waits_on_a_question() {
     let (core, harness, prompts) = setup_asking(SteeringMode::TurnBoundary).await;
 
     core.doc_host
-        .queue_message(CHAT, "opening", Vec::new())
+        .queue_message(THREAD, "opening", Vec::new())
         .expect("queue opening");
     wait_for(
         || prompts.lock().unwrap().iter().any(|p| p == "opening"),
@@ -1319,7 +1319,7 @@ async fn a_message_holds_while_the_agent_waits_on_a_question() {
     wait_for(
         || {
             core.sessions
-                .session_status(CHAT)
+                .session_status(THREAD)
                 .is_some_and(|s| s.status == pacific_proto::SessionStatus::AwaitingInput)
         },
         "the agent to park on its question",
@@ -1327,7 +1327,7 @@ async fn a_message_holds_while_the_agent_waits_on_a_question() {
     .await;
 
     core.doc_host
-        .queue_message(CHAT, "follow-up", Vec::new())
+        .queue_message(THREAD, "follow-up", Vec::new())
         .expect("queue follow-up");
     tokio::time::sleep(Duration::from_millis(150)).await;
 
@@ -1349,7 +1349,7 @@ async fn a_message_holds_while_the_agent_waits_on_a_question() {
 async fn an_acquired_edit_blocks_turn_end_and_commit_sends_the_new_text() {
     let (core, harness, prompts) = setup(SteeringMode::TurnBoundary).await;
     core.doc_host
-        .queue_message(CHAT, "opening", Vec::new())
+        .queue_message(THREAD, "opening", Vec::new())
         .expect("queue opening");
     wait_for(
         || prompts.lock().unwrap().iter().any(|p| p == "opening"),
@@ -1358,7 +1358,7 @@ async fn an_acquired_edit_blocks_turn_end_and_commit_sends_the_new_text() {
     .await;
     let id = core
         .doc_host
-        .queue_message(CHAT, "old text", Vec::new())
+        .queue_message(THREAD, "old text", Vec::new())
         .expect("queue editable row");
 
     let BeginQueueEditOutcome::Acquired {
@@ -1367,7 +1367,7 @@ async fn an_acquired_edit_blocks_turn_end_and_commit_sends_the_new_text() {
         ..
     } = core
         .doc_host
-        .begin_queued_message_edit(CHAT, &id, "phone", "view-1")
+        .begin_queued_message_edit(THREAD, &id, "phone", "view-1")
         .await
         .expect("begin edit")
     else {
@@ -1375,19 +1375,19 @@ async fn an_acquired_edit_blocks_turn_end_and_commit_sends_the_new_text() {
     };
     let _ = harness.finish.send(());
     wait_for(
-        || !core.sessions.turn_in_flight(CHAT),
+        || !core.sessions.turn_in_flight(THREAD),
         "opening turn to end",
     )
     .await;
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(queue_texts(&core), vec!["old text"]);
     assert!(!prompts.lock().unwrap().iter().any(|p| p == "old text"));
-    assert!(core.doc_host.send_queued_now(CHAT, &id).await.is_err());
+    assert!(core.doc_host.send_queued_now(THREAD, &id).await.is_err());
 
     assert!(matches!(
         core.doc_host
             .finish_queued_message_edit(
-                CHAT,
+                THREAD,
                 &id,
                 &lease_id,
                 FinishQueueEditAction::Commit,
@@ -1413,7 +1413,7 @@ async fn an_acquired_edit_blocks_turn_end_and_commit_sends_the_new_text() {
 async fn the_same_editor_asking_again_takes_its_own_lease_over() {
     let (core, harness, prompts) = setup(SteeringMode::TurnBoundary).await;
     core.doc_host
-        .queue_message(CHAT, "opening", Vec::new())
+        .queue_message(THREAD, "opening", Vec::new())
         .expect("queue opening");
     wait_for(
         || prompts.lock().unwrap().iter().any(|p| p == "opening"),
@@ -1422,14 +1422,14 @@ async fn the_same_editor_asking_again_takes_its_own_lease_over() {
     .await;
     let id = core
         .doc_host
-        .queue_message(CHAT, "mine", Vec::new())
+        .queue_message(THREAD, "mine", Vec::new())
         .expect("queue row");
 
     let BeginQueueEditOutcome::Acquired {
         lease_id: first, ..
     } = core
         .doc_host
-        .begin_queued_message_edit(CHAT, &id, "laptop", "window-1")
+        .begin_queued_message_edit(THREAD, &id, "laptop", "window-1")
         .await
         .expect("first begin")
     else {
@@ -1437,7 +1437,7 @@ async fn the_same_editor_asking_again_takes_its_own_lease_over() {
     };
     let again = core
         .doc_host
-        .begin_queued_message_edit(CHAT, &id, "laptop", "window-1")
+        .begin_queued_message_edit(THREAD, &id, "laptop", "window-1")
         .await
         .expect("second begin");
     let BeginQueueEditOutcome::Acquired {
@@ -1454,7 +1454,7 @@ async fn the_same_editor_asking_again_takes_its_own_lease_over() {
     for (device, instance) in [("laptop", "window-2"), ("phone", "window-1")] {
         let outcome = core
             .doc_host
-            .begin_queued_message_edit(CHAT, &id, device, instance)
+            .begin_queued_message_edit(THREAD, &id, device, instance)
             .await
             .expect("other begin");
         assert!(
@@ -1471,7 +1471,7 @@ async fn the_same_editor_asking_again_takes_its_own_lease_over() {
 async fn only_one_editor_wins_and_an_expired_edit_requires_review() {
     let (core, harness, prompts) = setup(SteeringMode::TurnBoundary).await;
     core.doc_host
-        .queue_message(CHAT, "opening", Vec::new())
+        .queue_message(THREAD, "opening", Vec::new())
         .expect("queue opening");
     wait_for(
         || prompts.lock().unwrap().iter().any(|p| p == "opening"),
@@ -1480,14 +1480,14 @@ async fn only_one_editor_wins_and_an_expired_edit_requires_review() {
     .await;
     let id = core
         .doc_host
-        .queue_message(CHAT, "review me", Vec::new())
+        .queue_message(THREAD, "review me", Vec::new())
         .expect("queue row");
 
     let (a, b) = tokio::join!(
         core.doc_host
-            .begin_queued_message_edit(CHAT, &id, "a", "view-a"),
+            .begin_queued_message_edit(THREAD, &id, "a", "view-a"),
         core.doc_host
-            .begin_queued_message_edit(CHAT, &id, "b", "view-b"),
+            .begin_queued_message_edit(THREAD, &id, "b", "view-b"),
     );
     let outcomes = [a.unwrap(), b.unwrap()];
     assert_eq!(
@@ -1507,7 +1507,7 @@ async fn only_one_editor_wins_and_an_expired_edit_requires_review() {
 
     let row = core
         .doc_host
-        .open(CHAT)
+        .open(THREAD)
         .unwrap()
         .doc()
         .read_queue()
@@ -1523,7 +1523,7 @@ async fn only_one_editor_wins_and_an_expired_edit_requires_review() {
         panic!("editing gate expected");
     };
     core.doc_host
-        .open(CHAT)
+        .open(THREAD)
         .unwrap()
         .doc()
         .set_queued_delivery_gate(
@@ -1542,7 +1542,7 @@ async fn only_one_editor_wins_and_an_expired_edit_requires_review() {
     wait_for(
         || {
             core.doc_host
-                .open(CHAT)
+                .open(THREAD)
                 .unwrap()
                 .doc()
                 .read_queue()
@@ -1567,7 +1567,7 @@ async fn only_one_editor_wins_and_an_expired_edit_requires_review() {
 async fn protected_edit_rpc_round_trips_its_camel_case_protocol() {
     let (core, harness, prompts) = setup(SteeringMode::TurnBoundary).await;
     core.doc_host
-        .queue_message(CHAT, "opening", Vec::new())
+        .queue_message(THREAD, "opening", Vec::new())
         .expect("queue opening");
     wait_for(
         || prompts.lock().unwrap().iter().any(|p| p == "opening"),
@@ -1576,14 +1576,14 @@ async fn protected_edit_rpc_round_trips_its_camel_case_protocol() {
     .await;
     let id = core
         .doc_host
-        .queue_message(CHAT, "rpc edit", Vec::new())
+        .queue_message(THREAD, "rpc edit", Vec::new())
         .expect("queue row");
     let client = pacific_rpc::memory_client(core.rpc_service());
     let begin = client
         .call(
             pacific_rpc::methods::BEGIN_QUEUED_MESSAGE_EDIT,
             serde_json::json!({
-                "chatId": CHAT,
+                "chatId": THREAD,
                 "id": id,
                 "editorDeviceId": "phone",
                 "editorInstanceId": "view-1",
@@ -1598,7 +1598,7 @@ async fn protected_edit_rpc_round_trips_its_camel_case_protocol() {
         .call(
             pacific_rpc::methods::FINISH_QUEUED_MESSAGE_EDIT,
             serde_json::json!({
-                "chatId": CHAT,
+                "chatId": THREAD,
                 "id": id,
                 "leaseId": begin["leaseId"],
                 "action": "commit",
@@ -1619,7 +1619,7 @@ async fn protected_edit_rpc_round_trips_its_camel_case_protocol() {
 async fn composer_edit_commits_attachments_in_place_and_cancel_preserves_them() {
     let (core, harness, prompts) = setup(SteeringMode::TurnBoundary).await;
     core.doc_host
-        .queue_message(CHAT, "opening", Vec::new())
+        .queue_message(THREAD, "opening", Vec::new())
         .unwrap();
     wait_for(
         || prompts.lock().unwrap().iter().any(|p| p == "opening"),
@@ -1627,14 +1627,14 @@ async fn composer_edit_commits_attachments_in_place_and_cancel_preserves_them() 
     )
     .await;
     core.doc_host
-        .queue_message(CHAT, "before", Vec::new())
+        .queue_message(THREAD, "before", Vec::new())
         .unwrap();
     let id = core
         .doc_host
-        .queue_message(CHAT, "original", vec!["old.png".into()])
+        .queue_message(THREAD, "original", vec!["old.png".into()])
         .unwrap();
     core.doc_host
-        .queue_message(CHAT, "after", Vec::new())
+        .queue_message(THREAD, "after", Vec::new())
         .unwrap();
     let BeginQueueEditOutcome::Acquired {
         lease_id,
@@ -1643,7 +1643,7 @@ async fn composer_edit_commits_attachments_in_place_and_cancel_preserves_them() 
         ..
     } = core
         .doc_host
-        .begin_queued_message_edit(CHAT, &id, "desktop", "composer")
+        .begin_queued_message_edit(THREAD, &id, "desktop", "composer")
         .await
         .unwrap()
     else {
@@ -1654,7 +1654,7 @@ async fn composer_edit_commits_attachments_in_place_and_cancel_preserves_them() 
     assert!(matches!(
         core.doc_host
             .finish_queued_message_edit_with_attachments(
-                CHAT,
+                THREAD,
                 &id,
                 &lease_id,
                 FinishQueueEditAction::Commit,
@@ -1673,7 +1673,7 @@ async fn composer_edit_commits_attachments_in_place_and_cancel_preserves_them() 
         ..
     } = core
         .doc_host
-        .begin_queued_message_edit(CHAT, &id, "desktop", "composer")
+        .begin_queued_message_edit(THREAD, &id, "desktop", "composer")
         .await
         .unwrap()
     else {
@@ -1683,7 +1683,7 @@ async fn composer_edit_commits_attachments_in_place_and_cancel_preserves_them() 
     assert!(matches!(
         core.doc_host
             .finish_queued_message_edit_with_attachments(
-                CHAT,
+                THREAD,
                 &id,
                 &lease_id,
                 FinishQueueEditAction::Cancel,
@@ -1697,7 +1697,7 @@ async fn composer_edit_commits_attachments_in_place_and_cancel_preserves_them() 
     ));
     let BeginQueueEditOutcome::Acquired { attachments, .. } = core
         .doc_host
-        .begin_queued_message_edit(CHAT, &id, "desktop", "composer")
+        .begin_queued_message_edit(THREAD, &id, "desktop", "composer")
         .await
         .unwrap()
     else {
@@ -1714,10 +1714,10 @@ async fn failed_queue_dispatch_stays_paused_until_explicit_retry() {
     let tmp = tempfile::tempdir().unwrap();
     let (harness, prompts) = HeldHarness::new(SteeringMode::TurnBoundary);
     let core = assemble_at(tmp.path(), harness.clone());
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
     let id = core
         .doc_host
-        .queue_message(CHAT, "recover me", Vec::new())
+        .queue_message(THREAD, "recover me", Vec::new())
         .unwrap();
     core.doc_host.drain_queue(&handle).await;
     let version = handle.doc().doc().oplog_vv();
@@ -1725,10 +1725,10 @@ async fn failed_queue_dispatch_stays_paused_until_explicit_retry() {
     assert_eq!(handle.doc().doc().oplog_vv(), version);
     assert_eq!(queue_texts(&core), vec!["recover me"]);
     assert!(prompts.lock().unwrap().is_empty());
-    create_chat(&core).await;
+    create_thread(&core).await;
     core.doc_host.drain_queue(&handle).await;
     assert_eq!(queue_texts(&core), vec!["recover me"]);
-    assert!(core.doc_host.send_queued_now(CHAT, &id).await.unwrap());
+    assert!(core.doc_host.send_queued_now(THREAD, &id).await.unwrap());
     wait_for(|| prompts.lock().unwrap().len() == 1, "explicit recovery").await;
     assert_eq!(user_message_id(&core, "recover me"), Some(id));
     let _ = harness.finish.send(());
@@ -1739,7 +1739,7 @@ async fn failed_queue_dispatch_stays_paused_until_explicit_retry() {
 async fn queued_turn_uses_current_config_at_turn_end_and_send_now() {
     for send_now in [false, true] {
         let (core, harness, prompts) = setup(SteeringMode::TurnBoundary).await;
-        let mut config = pacific_proto::ChatConfig {
+        let mut config = pacific_proto::ThreadConfig {
             harness: HarnessId::Mock,
             model: Some("old-model".into()),
             reasoning: Some(ReasoningLevel::Medium),
@@ -1750,9 +1750,9 @@ async fn queued_turn_uses_current_config_at_turn_end_and_send_now() {
             access: Default::default(),
             plan: false,
         };
-        core.workspace.set_chat_config(CHAT, &config).unwrap();
+        core.workspace.set_thread_config(THREAD, &config).unwrap();
         core.doc_host
-            .queue_message(CHAT, "opening", Vec::new())
+            .queue_message(THREAD, "opening", Vec::new())
             .unwrap();
         wait_for(|| prompts.lock().unwrap().len() == 1, "first turn").await;
         config.model = Some("new-model".into());
@@ -1760,13 +1760,13 @@ async fn queued_turn_uses_current_config_at_turn_end_and_send_now() {
         config
             .model_options
             .insert("contextWindow".into(), serde_json::json!("1m"));
-        core.workspace.set_chat_config(CHAT, &config).unwrap();
+        core.workspace.set_thread_config(THREAD, &config).unwrap();
         let id = core
             .doc_host
-            .queue_message(CHAT, "follow-up", Vec::new())
+            .queue_message(THREAD, "follow-up", Vec::new())
             .unwrap();
         if send_now {
-            assert!(core.doc_host.send_queued_now(CHAT, &id).await.unwrap());
+            assert!(core.doc_host.send_queued_now(THREAD, &id).await.unwrap());
         } else {
             let _ = harness.finish.send(());
         }
@@ -1788,21 +1788,21 @@ async fn queue_completion_markers_distinguish_normal_turns_from_interrupts() {
     for send_now in [false, true] {
         let (core, harness, prompts) = setup(SteeringMode::TurnBoundary).await;
         core.doc_host
-            .queue_message(CHAT, "opening", Vec::new())
+            .queue_message(THREAD, "opening", Vec::new())
             .unwrap();
         wait_for(|| prompts.lock().unwrap().len() == 1, "opening turn").await;
         let id = core
             .doc_host
-            .queue_message(CHAT, "follow-up", Vec::new())
+            .queue_message(THREAD, "follow-up", Vec::new())
             .unwrap();
         let completion = || {
             core.sessions
-                .session_status(CHAT)
+                .session_status(THREAD)
                 .and_then(|s| s.last_completed_turn)
         };
         assert_eq!(completion(), None);
         if send_now {
-            assert!(core.doc_host.send_queued_now(CHAT, &id).await.unwrap());
+            assert!(core.doc_host.send_queued_now(THREAD, &id).await.unwrap());
         } else {
             harness.finish.send(()).unwrap();
         }
@@ -1824,8 +1824,8 @@ async fn queue_completion_markers_distinguish_normal_turns_from_interrupts() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn pending_update_does_not_stall_another_chats_queue_flush() {
-    const OTHER: &str = "chat-queue-other";
+async fn pending_update_does_not_stall_another_threads_queue_flush() {
+    const OTHER: &str = "thread-queue-other";
     let tmp = tempfile::tempdir().unwrap();
     let (updating, updating_prompts) =
         HeldHarness::build_as(HarnessId::ClaudeCode, SteeringMode::TurnBoundary, false);
@@ -1841,7 +1841,7 @@ async fn pending_update_does_not_stall_another_chats_queue_flush() {
         None,
     )
     .expect("engine core assembles");
-    create_chat(&core).await;
+    create_thread(&core).await;
     let client = pacific_rpc::memory_client(core.rpc_service());
     client
         .call(
@@ -1856,20 +1856,20 @@ async fn pending_update_does_not_stall_another_chats_queue_flush() {
         .await
         .expect("createChat");
     core.workspace
-        .rename_chat(OTHER, "Pre-titled")
-        .expect("rename chat");
+        .rename_thread(OTHER, "Pre-titled")
+        .expect("rename thread");
 
-    for (chat, prompts) in [(CHAT, &updating_prompts), (OTHER, &other_prompts)] {
+    for (thread, prompts) in [(THREAD, &updating_prompts), (OTHER, &other_prompts)] {
         core.doc_host
-            .queue_message(chat, "opening", Vec::new())
+            .queue_message(thread, "opening", Vec::new())
             .expect("queue opening");
         wait_for(
             || prompts.lock().unwrap().iter().any(|p| p == "opening"),
-            "each chat's first turn to start",
+            "each thread's first turn to start",
         )
         .await;
         core.doc_host
-            .queue_message(chat, "next", Vec::new())
+            .queue_message(thread, "next", Vec::new())
             .expect("queue follow-up");
     }
 
@@ -1884,20 +1884,20 @@ async fn pending_update_does_not_stall_another_chats_queue_flush() {
     wait_for(
         || {
             core.doc_host
-                .open(CHAT)
+                .open(THREAD)
                 .unwrap()
                 .doc()
                 .read_queue()
                 .unwrap()
                 .is_empty()
         },
-        "the updating chat's row to leave the queue",
+        "the updating thread's row to leave the queue",
     )
     .await;
     let _ = other.finish.send(());
     wait_for(
         || other_prompts.lock().unwrap().iter().any(|p| p == "next"),
-        "the unrelated chat's held row to flush while the update is pending",
+        "the unrelated thread's held row to flush while the update is pending",
     )
     .await;
     assert!(registry.update_pending(HarnessId::ClaudeCode));
@@ -1927,12 +1927,12 @@ async fn pending_update_does_not_stall_another_chats_queue_flush() {
 fn run_like_the_live_turn(core: &EngineCore, message_id: &str, prompt: &str) {
     let mut request = core
         .sessions
-        .last_request(CHAT)
+        .last_request(THREAD)
         .expect("a live turn has a request");
     request.prompt = prompt.into();
     core.doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Run {
                 message_id: message_id.into(),
                 request,
@@ -1945,7 +1945,7 @@ fn run_like_the_live_turn(core: &EngineCore, message_id: &str, prompt: &str) {
 async fn a_send_during_a_turn_boundary_turn_waits_for_the_turn_end() {
     let (core, harness, prompts) = setup(SteeringMode::TurnBoundary).await;
     core.doc_host
-        .queue_message(CHAT, "opening", Vec::new())
+        .queue_message(THREAD, "opening", Vec::new())
         .expect("queue opening");
     wait_for(|| prompts.lock().unwrap().len() == 1, "opening turn").await;
 
@@ -1990,12 +1990,12 @@ async fn a_send_during_a_turn_boundary_turn_waits_for_the_turn_end() {
 async fn a_send_issued_before_the_running_turn_started_is_the_next_turn_not_a_steer() {
     let (core, harness, prompts) = setup(SteeringMode::StepBoundary).await;
     core.doc_host
-        .queue_message(CHAT, "opening", Vec::new())
+        .queue_message(THREAD, "opening", Vec::new())
         .expect("queue opening");
     wait_for(|| prompts.lock().unwrap().len() == 1, "the opening turn").await;
-    let template = core.sessions.last_request(CHAT).expect("a request");
+    let template = core.sessions.last_request(THREAD).expect("a request");
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    while core.sessions.turn_in_flight(CHAT) {
+    while core.sessions.turn_in_flight(THREAD) {
         assert!(tokio::time::Instant::now() < deadline, "the opening turn never ended");
         let _ = harness.finish.send(());
         tokio::time::sleep(Duration::from_millis(5)).await;
@@ -2019,14 +2019,14 @@ async fn a_send_issued_before_the_running_turn_started_is_the_next_turn_not_a_st
             resolution: None,
         }
     };
-    let doc = core.doc_host.open(CHAT).unwrap();
+    let doc = core.doc_host.open(THREAD).unwrap();
     doc.doc()
         .queue_command(&sent("first", "first, sent while away", 60_000))
         .unwrap();
     doc.doc()
         .queue_command(&sent("second", "second, sent while away", 58_000))
         .unwrap();
-    core.doc_host.enqueue_wakeup(CHAT).expect("wake the host");
+    core.doc_host.enqueue_wakeup(THREAD).expect("wake the host");
     wait_for(
         || queue_texts(&core) == vec!["second, sent while away"],
         "the second to wait for the first turn",
@@ -2056,7 +2056,7 @@ async fn a_send_issued_before_the_running_turn_started_is_the_next_turn_not_a_st
 async fn a_send_during_a_mid_turn_steerable_turn_steers_it_immediately() {
     let (core, harness, prompts) = setup(SteeringMode::StepBoundary).await;
     core.doc_host
-        .queue_message(CHAT, "opening", Vec::new())
+        .queue_message(THREAD, "opening", Vec::new())
         .expect("queue opening");
     wait_for(|| prompts.lock().unwrap().len() == 1, "opening turn").await;
 
@@ -2074,15 +2074,15 @@ async fn a_send_during_a_mid_turn_steerable_turn_steers_it_immediately() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_send_reaches_the_agent_while_the_open_chats_publish_is_held() {
+async fn a_send_reaches_the_agent_while_the_open_threads_publish_is_held() {
     let (core, harness, prompts) = setup(SteeringMode::TurnBoundary).await;
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
     let watch = handle.watch_messages();
     {
         let held = watch.borrow();
         let doc_host = core.doc_host.clone();
         let queued = tokio::task::spawn_blocking(move || {
-            doc_host.queue_message(CHAT, "sent while publishing", Vec::new())
+            doc_host.queue_message(THREAD, "sent while publishing", Vec::new())
         });
         wait_for(
             || prompts.lock().unwrap().iter().any(|p| p == "sent while publishing"),
@@ -2127,11 +2127,11 @@ async fn setup_two_providers() -> (
     let core = EngineCore::assemble(&path.join("data"), Arc::new(registry), HarnessId::Codex, None)
         .expect("engine core assembles");
     core.sessions.set_no_ipc_port();
-    create_chat(&core).await;
+    create_thread(&core).await;
     core.workspace
-        .set_chat_config(
-            CHAT,
-            &pacific_proto::ChatConfig {
+        .set_thread_config(
+            THREAD,
+            &pacific_proto::ThreadConfig {
                 harness: HarnessId::Codex,
                 model: Some("gpt-5.4".into()),
                 reasoning: Some(ReasoningLevel::Medium),
@@ -2149,7 +2149,7 @@ async fn setup_two_providers() -> (
 
 fn switch_seams(core: &EngineCore) -> Vec<(Option<String>, Option<String>)> {
     core.doc_host
-        .open(CHAT)
+        .open(THREAD)
         .ok()
         .and_then(|h| h.doc().read_entries().ok())
         .unwrap_or_default()
@@ -2166,8 +2166,8 @@ fn switch_seams(core: &EngineCore) -> Vec<(Option<String>, Option<String>)> {
         .collect()
 }
 
-fn antigravity_config() -> pacific_proto::ChatConfig {
-    pacific_proto::ChatConfig {
+fn antigravity_config() -> pacific_proto::ThreadConfig {
+    pacific_proto::ThreadConfig {
         harness: HarnessId::Antigravity,
         model: Some("gemini-4-neon".into()),
         reasoning: None,
@@ -2185,7 +2185,7 @@ async fn queued_provider_switch_drains_onto_new_provider_with_switch_seam() {
     let (core, codex, codex_prompts, ag, ag_prompts) = setup_two_providers().await;
 
     core.doc_host
-        .queue_message(CHAT, "opening on codex", Vec::new())
+        .queue_message(THREAD, "opening on codex", Vec::new())
         .expect("queue opening");
     wait_for(
         || codex_prompts.lock().unwrap().iter().any(|p| p == "opening on codex"),
@@ -2196,7 +2196,7 @@ async fn queued_provider_switch_drains_onto_new_provider_with_switch_seam() {
     let switched_id = core
         .doc_host
         .queue_message_with_config(
-            CHAT,
+            THREAD,
             "try neon next",
             Vec::new(),
             true,
@@ -2230,10 +2230,10 @@ async fn queued_provider_switch_drains_onto_new_provider_with_switch_seam() {
     wait_for(
         || {
             core.workspace
-                .chat_config(CHAT)
+                .thread_config(THREAD)
                 .is_some_and(|c| c.harness == HarnessId::Antigravity && c.model.as_deref() == Some("gemini-4-neon"))
         },
-        "chat config to update to antigravity",
+        "thread config to update to antigravity",
     )
     .await;
 
@@ -2246,7 +2246,7 @@ async fn send_queued_now_with_provider_switch_interrupts_and_switches() {
     let (core, codex, codex_prompts, ag, ag_prompts) = setup_two_providers().await;
 
     core.doc_host
-        .queue_message(CHAT, "opening on codex", Vec::new())
+        .queue_message(THREAD, "opening on codex", Vec::new())
         .expect("queue opening");
     wait_for(
         || codex_prompts.lock().unwrap().iter().any(|p| p == "opening on codex"),
@@ -2257,7 +2257,7 @@ async fn send_queued_now_with_provider_switch_interrupts_and_switches() {
     let switched_id = core
         .doc_host
         .queue_message_with_config(
-            CHAT,
+            THREAD,
             "interrupt with neon",
             Vec::new(),
             true,
@@ -2268,7 +2268,7 @@ async fn send_queued_now_with_provider_switch_interrupts_and_switches() {
 
     assert!(
         core.doc_host
-            .send_queued_now(CHAT, &switched_id)
+            .send_queued_now(THREAD, &switched_id)
             .await
             .expect("send_queued_now")
     );
@@ -2288,8 +2288,8 @@ async fn send_queued_now_with_provider_switch_interrupts_and_switches() {
     );
     let entries = core
         .doc_host
-        .open(CHAT)
-        .expect("open chat")
+        .open(THREAD)
+        .expect("open thread")
         .doc()
         .read_entries()
         .expect("read entries");
@@ -2315,7 +2315,7 @@ async fn send_queued_now_with_provider_switch_interrupts_and_switches() {
         "switch seam must sit after Codex's interrupted prompt ({opening_ix}) and directly above the switched prompt ({switched_ix}), got switch at {switch_ix}: {entries:#?}"
     );
     assert_eq!(
-        core.workspace.chat_config(CHAT).map(|c| c.harness),
+        core.workspace.thread_config(THREAD).map(|c| c.harness),
         Some(HarnessId::Antigravity)
     );
 
@@ -2329,7 +2329,7 @@ async fn steer_queued_now_with_provider_switch_never_steers_into_old_provider() 
     let (core, codex, codex_prompts, ag, ag_prompts) = setup_two_providers().await;
 
     core.doc_host
-        .queue_message(CHAT, "opening on codex", Vec::new())
+        .queue_message(THREAD, "opening on codex", Vec::new())
         .expect("queue opening");
     wait_for(
         || codex_prompts.lock().unwrap().iter().any(|p| p == "opening on codex"),
@@ -2340,7 +2340,7 @@ async fn steer_queued_now_with_provider_switch_never_steers_into_old_provider() 
     let switched_id = core
         .doc_host
         .queue_message_with_config(
-            CHAT,
+            THREAD,
             "do not feed codex",
             Vec::new(),
             true,
@@ -2351,7 +2351,7 @@ async fn steer_queued_now_with_provider_switch_never_steers_into_old_provider() 
 
     assert!(
         core.doc_host
-            .steer_queued_now(CHAT, &switched_id)
+            .steer_queued_now(THREAD, &switched_id)
             .await
             .expect("steer_queued_now")
     );

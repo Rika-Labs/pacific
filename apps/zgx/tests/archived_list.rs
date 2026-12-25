@@ -34,7 +34,7 @@ fn rows(app: &mut TestApp) -> Vec<(String, f32)> {
     let mut out = Vec::new();
     for line in app.tree().lines() {
         let line = line.trim_start();
-        let Some(at) = line.find("\"Chat ") else {
+        let Some(at) = line.find("\"Thread ") else {
             continue;
         };
         if !line[..at]
@@ -71,7 +71,7 @@ fn a_reload_puts_the_page_back_with_the_same_rows_in_the_same_places() {
         "only the rows it shows: {before:?}"
     );
     assert!(
-        before.iter().all(|(words, _)| words != "Chat 1"),
+        before.iter().all(|(words, _)| words != "Thread 1"),
         "far from the first: {before:?}"
     );
     app.host.reload().expect("the reload");

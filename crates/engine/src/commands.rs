@@ -104,7 +104,7 @@ struct Background {
     id: String,
     command: String,
     cwd: String,
-    chat: Option<String>,
+    thread: Option<String>,
     started: Instant,
     output: Mutex<Ring>,
     end: watch::Sender<Option<End>>,
@@ -261,7 +261,7 @@ impl Commands {
         &self,
         cwd: &str,
         command: &str,
-        chat: Option<&str>,
+        thread: Option<&str>,
     ) -> Result<CommandStatus, String> {
         if command.trim().is_empty() {
             return Err("The command is empty".into());
@@ -280,7 +280,7 @@ impl Commands {
             id: id.clone(),
             command: command.to_owned(),
             cwd: cwd.to_owned(),
-            chat: chat.map(str::to_owned),
+            thread: thread.map(str::to_owned),
             started: Instant::now(),
             output: Mutex::new(Ring::default()),
             end: watch::Sender::new(None),
@@ -353,27 +353,27 @@ impl Commands {
         Ok(command.status(true))
     }
 
-    pub fn list(&self, chat: Option<&str>) -> Vec<CommandStatus> {
+    pub fn list(&self, thread: Option<&str>) -> Vec<CommandStatus> {
         let mut commands = lock(&self.inner.background);
         if forget_ended(&mut commands) {
             self.inner.changes.send_modify(|n| *n += 1);
         }
         let mut listed: Vec<_> = commands
             .values()
-            .filter(|c| chat.is_none_or(|chat| c.chat.as_deref() == Some(chat)))
+            .filter(|c| thread.is_none_or(|thread| c.thread.as_deref() == Some(thread)))
             .map(|c| (c.started, c.status(false)))
             .collect();
         listed.sort_by_key(|(started, _)| *started);
         listed.into_iter().map(|(_, status)| status).collect()
     }
 
-    pub fn watch(&self, chat: String) -> BoxStream<'static, serde_json::Value> {
+    pub fn watch(&self, thread: String) -> BoxStream<'static, serde_json::Value> {
         let changes = self.inner.changes.subscribe();
         let commands = Arc::downgrade(&self.inner);
         futures::stream::unfold(
             (changes, commands, true),
             move |(mut changes, commands, first)| {
-                let chat = chat.clone();
+                let thread = thread.clone();
                 async move {
                     if !first {
                         changes.changed().await.ok()?;
@@ -382,7 +382,7 @@ impl Commands {
                     let listed = Commands {
                         inner: commands.upgrade()?,
                     }
-                    .list(Some(&chat));
+                    .list(Some(&thread));
                     let value = serde_json::to_value(listed).ok()?;
                     Some((value, (changes, commands, false)))
                 }
@@ -394,13 +394,13 @@ impl Commands {
     pub fn show(
         &self,
         sessions: &crate::sessions::SessionsEngine,
-        chat: &str,
+        thread: &str,
         task: CommandTask,
         follow: impl FnOnce() -> tokio::task::JoinHandle<()>,
     ) {
         let mut followers = lock(&self.inner.followers);
-        let key = (chat.to_owned(), task.device.clone());
-        sessions.show_command(chat, task);
+        let key = (thread.to_owned(), task.device.clone());
+        sessions.show_command(thread, task);
         followers
             .entry(key)
             .or_insert_with(|| follow().abort_handle());
@@ -409,18 +409,18 @@ impl Commands {
     pub fn followed(
         &self,
         sessions: &crate::sessions::SessionsEngine,
-        chat: &str,
+        thread: &str,
         device: &Option<String>,
     ) -> bool {
         let mut followers = lock(&self.inner.followers);
-        if sessions.shown_commands_on(chat, device) > 0 {
+        if sessions.shown_commands_on(thread, device) > 0 {
             return true;
         }
-        followers.remove(&(chat.to_owned(), device.clone()));
+        followers.remove(&(thread.to_owned(), device.clone()));
         false
     }
 
-    pub fn follow_chats(&self, mut chats: watch::Receiver<Vec<pacific_proto::Chat>>) {
+    pub fn follow_threads(&self, mut threads: watch::Receiver<Vec<pacific_proto::Thread>>) {
         let inner: Weak<Inner> = Arc::downgrade(&self.inner);
         let mut started = self.inner.changes.subscribe();
         tokio::spawn(async move {
@@ -429,24 +429,24 @@ impl Commands {
                 let Some(live) = inner.upgrade() else { return };
                 let commands: Vec<Arc<Background>> = lock(&live.background)
                     .values()
-                    .filter(|c| c.chat.is_some() && c.ended().is_none())
+                    .filter(|c| c.thread.is_some() && c.ended().is_none())
                     .cloned()
                     .collect();
                 drop(live);
                 seen.retain(|id| commands.iter().any(|c| &c.id == id));
                 let gone: Vec<Arc<Background>> = {
-                    let chats = chats.borrow_and_update();
+                    let threads = threads.borrow_and_update();
                     commands
                         .into_iter()
                         .filter(|command| {
                             match command
-                                .chat
+                                .thread
                                 .as_deref()
-                                .and_then(|id| chats.iter().find(|c| c.id == id))
+                                .and_then(|id| threads.iter().find(|c| c.id == id))
                             {
-                                Some(chat) => {
+                                Some(thread) => {
                                     seen.insert(command.id.clone());
-                                    chat.archived
+                                    thread.archived
                                 }
                                 None => seen.contains(&command.id),
                             }
@@ -454,11 +454,11 @@ impl Commands {
                         .collect()
                 };
                 for command in gone {
-                    tracing::info!(command = %command.id, "its chat went away: stopping it");
+                    tracing::info!(command = %command.id, "its thread went away: stopping it");
                     command.stop.notify_one();
                 }
                 let next = tokio::select! {
-                    changed = chats.changed() => changed,
+                    changed = threads.changed() => changed,
                     changed = started.changed() => changed,
                 };
                 if next.is_err() {
@@ -903,7 +903,7 @@ mod tests {
             marker.display()
         );
         let id = commands
-            .start(dir.path().to_str().unwrap(), &command, Some("chat-a"))
+            .start(dir.path().to_str().unwrap(), &command, Some("thread-a"))
             .unwrap()
             .id;
         assert_eq!(commands.running(), 1);
@@ -915,8 +915,8 @@ mod tests {
         .await;
         assert!(commands.tail(&id).unwrap().text.contains("ready"));
         assert_eq!(commands.read(&id).unwrap().output.as_deref(), Some(""));
-        assert_eq!(commands.list(Some("chat-a")).len(), 1);
-        assert!(commands.list(Some("chat-b")).is_empty());
+        assert_eq!(commands.list(Some("thread-a")).len(), 1);
+        assert!(commands.list(Some("thread-b")).is_empty());
 
         let stopped = commands.stop(&id).await.unwrap();
         assert_eq!(stopped.status, "stopped");
@@ -929,10 +929,10 @@ mod tests {
     #[tokio::test]
     async fn a_background_command_that_ends_says_how_and_is_watched_ending() {
         let commands = sh();
-        let mut watched = commands.watch("chat-w".into());
+        let mut watched = commands.watch("thread-w".into());
         assert_eq!(watched.next().await.unwrap(), serde_json::json!([]));
         let id = commands
-            .start("/tmp", "echo done; exit 4", Some("chat-w"))
+            .start("/tmp", "echo done; exit 4", Some("thread-w"))
             .unwrap()
             .id;
         let mut ended = false;
@@ -951,8 +951,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_background_command_stops_when_its_chat_goes() {
-        let chat = |id: &str, archived: bool| -> pacific_proto::Chat {
+    async fn a_background_command_stops_when_its_thread_goes() {
+        let thread = |id: &str, archived: bool| -> pacific_proto::Thread {
             serde_json::from_value(serde_json::json!({
                 "id": id, "deviceId": "d", "title": null, "archived": archived, "cwd": null, "branch": null,
                 "checkoutId": null, "config": null, "lastMessagePreview": null, "lastMessageAt": null,
@@ -961,22 +961,22 @@ mod tests {
             .unwrap()
         };
         let commands = sh();
-        let (chats, watched) = watch::channel(Vec::new());
-        commands.follow_chats(watched);
-        let start = |chat: &str| commands.start("/tmp", "sleep 30", Some(chat)).unwrap().id;
+        let (threads, watched) = watch::channel(Vec::new());
+        commands.follow_threads(watched);
+        let start = |thread: &str| commands.start("/tmp", "sleep 30", Some(thread)).unwrap().id;
         let (kept, archived, deleted, unsynced) = (
             start("kept"),
             start("archived"),
             start("deleted"),
             start("not-here-yet"),
         );
-        chats.send_replace(vec![
-            chat("kept", false),
-            chat("archived", false),
-            chat("deleted", false),
+        threads.send_replace(vec![
+            thread("kept", false),
+            thread("archived", false),
+            thread("deleted", false),
         ]);
         tokio::time::sleep(Duration::from_millis(200)).await;
-        chats.send_replace(vec![chat("kept", false), chat("archived", true)]);
+        threads.send_replace(vec![thread("kept", false), thread("archived", true)]);
         for id in [&archived, &deleted] {
             until("stopped", || {
                 commands.read(id).is_ok_and(|c| c.status == "stopped")
@@ -993,8 +993,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_command_for_a_chat_already_gone_is_stopped_as_it_starts() {
-        let chat = |id: &str, archived: bool| -> pacific_proto::Chat {
+    async fn a_command_for_a_thread_already_gone_is_stopped_as_it_starts() {
+        let thread = |id: &str, archived: bool| -> pacific_proto::Thread {
             serde_json::from_value(serde_json::json!({
                 "id": id, "deviceId": "d", "title": null, "archived": archived, "cwd": null, "branch": null,
                 "checkoutId": null, "config": null, "lastMessagePreview": null, "lastMessageAt": null,
@@ -1003,9 +1003,9 @@ mod tests {
             .unwrap()
         };
         let commands = sh();
-        let (chats, watched) =
-            watch::channel(vec![chat("archived", true), chat("short-lived", false)]);
-        commands.follow_chats(watched);
+        let (threads, watched) =
+            watch::channel(vec![thread("archived", true), thread("short-lived", false)]);
+        commands.follow_threads(watched);
         tokio::time::sleep(Duration::from_millis(50)).await;
         let archived = commands
             .start("/tmp", "sleep 30", Some("archived"))
@@ -1022,7 +1022,7 @@ mod tests {
             .unwrap()
             .id;
         tokio::time::sleep(Duration::from_millis(100)).await;
-        chats.send_replace(Vec::new());
+        threads.send_replace(Vec::new());
         until("stopped", || {
             commands.read(&short).is_ok_and(|c| c.status == "stopped")
         })

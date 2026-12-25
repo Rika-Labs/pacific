@@ -1,5 +1,5 @@
 /**
- * A chat create too big for one op reaches the room split
+ * A thread create too big for one op reaches the room split
  * (crates/doc/src/registry/op_budget.rs `fit_op`): an `upsert` that creates
  * the row, then `update`s with the rest of its fields, same hlc, in one
  * batch. Pushed by a Cloud runner, the room checks every piece against the
@@ -24,9 +24,9 @@ const world = () => {
   return { user: userBearer(u), runner: `Bearer runner:${u.userId}@org1:${cloud}`, cloud };
 };
 
-/** The chat's fields: a long title, a big config and a cwd, together over
+/** The thread's fields: a long title, a big config and a cwd, together over
  * the room's op limit, each piece under it. */
-const chatFields = (cloud: string) => ({
+const threadFields = (cloud: string) => ({
   config: { instructions: "keep the tests green\n".repeat(500) },
   cwd: "/workspace/pacific",
   deviceId: cloud,
@@ -35,12 +35,12 @@ const chatFields = (cloud: string) => ({
 
 /** The client's split of a create of `chat` with `fields`: an upsert with
  * `first`'s fields, then updates with each of `rest`, all at one hlc. */
-const split = (chat: string, cloud: string, fields: Record<string, unknown>, first: string[], ...rest: string[][]): Op[] => {
+const split = (thread: string, cloud: string, fields: Record<string, unknown>, first: string[], ...rest: string[][]): Op[] => {
   const hlc = encodeHlc(Date.now(), clock++, cloud);
   const pick = (keys: string[]) => Object.fromEntries(keys.map((key) => [key, fields[key]]));
   return [
-    { kind: "chats", id: chat, op: "upsert", hlc, set: pick(first) },
-    ...rest.map((keys): Op => ({ kind: "chats", id: chat, op: "update", hlc, set: pick(keys) }))
+    { kind: "chats", id: thread, op: "upsert", hlc, set: pick(first) },
+    ...rest.map((keys): Op => ({ kind: "chats", id: thread, op: "update", hlc, set: pick(keys) }))
   ];
 };
 
@@ -50,25 +50,25 @@ const push = async (bearer: string, device: string, ops: Op[]): Promise<PushRepl
   return (await reply.json()) as PushReply;
 };
 
-const chatRow = async (bearer: string, chat: string): Promise<WireRow | undefined> =>
+const threadRow = async (bearer: string, thread: string): Promise<WireRow | undefined> =>
   ((await (await call("GET", "/registry/org1/rows", bearer)).json()) as { rows: WireRow[] }).rows.find(
-    (row) => row.kind === "chats" && row.id === chat
+    (row) => row.kind === "chats" && row.id === thread
   );
 
-describe("a Cloud runner's split chat create", () => {
+describe("a Cloud runner's split thread create", () => {
   it("stores the whole row when the creating piece names the host", async () => {
     const { user, runner, cloud } = world();
-    const chat = `c-${rand()}`;
-    const fields = chatFields(cloud);
-    const whole: Op = { kind: "chats", id: chat, op: "upsert", hlc: encodeHlc(Date.now(), 0, cloud), set: fields };
+    const thread = `c-${rand()}`;
+    const fields = threadFields(cloud);
+    const whole: Op = { kind: "chats", id: thread, op: "upsert", hlc: encodeHlc(Date.now(), 0, cloud), set: fields };
     expect(JSON.stringify(whole).length).toBeGreaterThan(MAX_OP_BYTES);
-    const ops = split(chat, cloud, fields, ["deviceId", "title"], ["config"], ["cwd"]);
+    const ops = split(thread, cloud, fields, ["deviceId", "title"], ["config"], ["cwd"]);
     for (const op of ops) expect(JSON.stringify(op).length).toBeLessThanOrEqual(MAX_OP_BYTES);
 
     const reply = await push(runner, cloud, ops);
     expect(reply.rejected).toBeUndefined();
     expect(reply.applied).toBe(3);
-    const row = await chatRow(user, chat);
+    const row = await threadRow(user, thread);
     expect(row?.deleted).toBe(false);
     expect(row?.fields).toEqual(fields);
     expect(row?.fields.deviceId).toBe(cloud);
@@ -78,11 +78,11 @@ describe("a Cloud runner's split chat create", () => {
     // Fields in key order, as before the fix: `config` closes the first
     // piece and `deviceId` goes in an update of a row that isn't there.
     const { user, runner, cloud } = world();
-    const chat = `c-${rand()}`;
-    const fields = chatFields(cloud);
-    const reply = await push(runner, cloud, split(chat, cloud, fields, ["config"], ["cwd", "deviceId"], ["title"]));
+    const thread = `c-${rand()}`;
+    const fields = threadFields(cloud);
+    const reply = await push(runner, cloud, split(thread, cloud, fields, ["config"], ["cwd", "deviceId"], ["title"]));
     expect(reply.applied).toBe(0);
-    expect(reply.rejected).toEqual([{ kind: "chats", id: chat, error: "the row would not be hosted by this runner" }]);
-    expect(await chatRow(user, chat)).toBeUndefined();
+    expect(reply.rejected).toEqual([{ kind: "chats", id: thread, error: "the row would not be hosted by this runner" }]);
+    expect(await threadRow(user, thread)).toBeUndefined();
   });
 });

@@ -1,5 +1,5 @@
 import { authenticate } from "./auth";
-import { chatRoute } from "./chat-route";
+import { threadRoute } from "./thread-route";
 import { dialDeviceRoom } from "./device-link";
 import { deviceParam, forward, isRegistryRowsSafeToRetry } from "./forward";
 import { handleAuthRoute } from "./auth-routes";
@@ -9,12 +9,12 @@ import type { Env } from "./env";
 import { SessionRoom } from "./session-room";
 import { previewRoute } from "./preview-route";
 import { modelListRoute } from "./model-list";
-import { openChatRoute } from "./open-chat";
+import { openThreadRoute } from "./open-thread";
 import { releaseRoute } from "./releases";
 import { PreviewRoom } from "./preview-room";
 import { DeviceRoom } from "./device-room";
 import { RegistryRoom } from "./registry-room";
-import { ChatRoom } from "./chat-room";
+import { ThreadRoom } from "./thread-room";
 import { CloudAccount } from "./cloud/cloud-account";
 import { CloudIndex } from "./cloud/cloud-index";
 import { ProjectBakery, SnapshotBuildWorkflow } from "./cloud/project-bakery";
@@ -34,7 +34,7 @@ import { cleanupExpiredMcpLoginStates } from "./admin-auth";
 import { sandboxProvider } from "./cloud/providers";
 import { FakeProvider } from "./cloud/providers/fake";
 import { handleAttachmentBlob, handleToolSidecarBlob } from "./attachment-blobs";
-import { invalidateRunnerChatCache, runnerChatGate, runnerDeviceGate } from "./runner-access";
+import { invalidateRunnerChatCache, runnerThreadGate, runnerDeviceGate } from "./runner-access";
 import type { RunnerDrop } from "./runner-revocation";
 import { runnerRefusal } from "./runner-policy";
 import { handleOnboardingRoute } from "./onboarding-routes";
@@ -48,7 +48,7 @@ import { captureWorkerError, handleErrorIngest, runErrorRetentionCron, withEdgeF
 import installSh from "./install.sh";
 import { withTodaysHeaders } from "./upstream-names";
 
-export { SessionRoom, DeviceRoom, RegistryRoom, ChatRoom, PreviewRoom, CloudAccount, CloudIndex, ProjectBakery, UserDirectory, PrReviewer };
+export { SessionRoom, DeviceRoom, RegistryRoom, ThreadRoom as ChatRoom, PreviewRoom, CloudAccount, CloudIndex, ProjectBakery, UserDirectory, PrReviewer };
 export { ProvisionWorkflow, WakeWorkflow, SleepWorkflow, DeleteWorkflow, SnapshotBuildWorkflow, AccountPurgeWorkflow };
 
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
@@ -91,8 +91,8 @@ const routeFetch = async (request: Request, env: Env, ctx: ExecutionContext, url
         }
       });
     }
-    const openChat = openChatRoute(request, url);
-    if (openChat) return openChat;
+    const openThread = openThreadRoute(request, url);
+    if (openThread) return openThread;
     const release = await releaseRoute(request, env, url);
     if (release) return release;
     const modelList = await modelListRoute(request, env, url);
@@ -174,21 +174,21 @@ const routeFetch = async (request: Request, env: Env, ctx: ExecutionContext, url
       return forward(env.SESSION_ROOMS, `s2/${parts[1]}`, request, auth, "/append", "");
     }
 
-    let chatRunner: RunnerDrop | undefined;
+    let threadRunner: RunnerDrop | undefined;
     if (parts[0] === "chat2" && parts[1] && ID_RE.test(parts[1])) {
-      const admission = await runnerChatGate(env, auth, parts[1]);
+      const admission = await runnerThreadGate(env, auth, parts[1]);
       if (admission.refused) return admission.refused;
-      if (admission.epoch !== undefined && auth.deviceId) chatRunner = { device: auth.deviceId, epoch: admission.epoch };
+      if (admission.epoch !== undefined && auth.deviceId) threadRunner = { device: auth.deviceId, epoch: admission.epoch };
     }
-    const chatResponse = chatRoute(
+    const threadResponse = threadRoute(
       request,
       env,
       auth.userId,
       auth.orgId,
-      chatRunner,
+      threadRunner,
       auth.kind === "runner" ? auth.deviceId : undefined
     );
-    if (chatResponse) return chatResponse;
+    if (threadResponse) return threadResponse;
 
     if (parts[0] === "workspace" && parts[1] && ID_RE.test(parts[1])) {
       const orgId = parts[1];

@@ -47,7 +47,7 @@ it("replays unacknowledged frames and retires only the matching token", async ()
   await runDurableObjectAlarm(room);
   await expect.poll(() => messages.length).toBe(2);
   expect(messages[1]).toEqual(first);
-  // A newer wake for the same chat is stored durably without sending a second
+  // A newer wake for the same thread is stored durably without sending a second
   // concurrent frame until the earlier in-flight frame is acknowledged.
   const secondPost = await post();
   expect(await secondPost.json()).toEqual({ delivered: false, queued: true });
@@ -55,7 +55,7 @@ it("replays unacknowledged frames and retires only the matching token", async ()
   expect(storedNewerToken).not.toBe(first.token);
   expect(messages.length).toBe(2);
   // ACKing the stale first token must not retire the newer durable row, and must
-  // free the chat's in-flight slot so the newer token is delivered immediately.
+  // free the thread's in-flight slot so the newer token is delivered immediately.
   ws.send(encodeDeviceFrame({s:"chat", k:"nudgeAck"}, new TextEncoder().encode(JSON.stringify(first))));
   await expect.poll(() => messages.length).toBe(3);
   const newer = messages[2];
@@ -246,7 +246,7 @@ it("isolates inflight nudge windows across host replacement reusing the same con
     .poll(() => runInDurableObject(room, (_i, state) => state.getWebSockets("host").length))
     .toBe(1);
 
-  // Enqueuing chat-2 must deliver ONLY chat-2 to host #2 (never re-send inflight chat-1).
+  // Enqueuing thread-2 must deliver ONLY thread-2 to host #2 (never re-send inflight chat-1).
   const post2 = await room.fetch("https://test/nudge", {
     method: "POST",
     headers: { "x-pacific-auth-user": "owner" },
@@ -437,7 +437,7 @@ it("lets the current host's ACK advance the queue after its heartbeat expires wh
     (instance as unknown as { hostLastSeenAt: Map<string, number> }).hostLastSeenAt.clear();
   });
 
-  // Status now considers the host expired; posting chat-b queues it without immediate delivery.
+  // Status now considers the host expired; posting thread-b queues it without immediate delivery.
   const expiredStatus = await room.fetch("https://test/status", {
     headers: { "x-pacific-auth-user": "owner" }
   });
@@ -450,7 +450,7 @@ it("lets the current host's ACK advance the queue after its heartbeat expires wh
   expect(await postB.json()).toEqual({ delivered: false, queued: true });
   expect(receipts.length).toBe(1);
 
-  // Sending nudgeAck for chat-a from the still-open current host must immediately advance to chat-b
+  // Sending nudgeAck for chat-a from the still-open current host must immediately advance to thread-b
   // and refresh host liveness so subsequent retries/status recognize the active host.
   const ackA = receipts[0]!;
   ws1.send(encodeDeviceFrame({ s: ackA.chatId, k: "nudgeAck" }, new TextEncoder().encode(JSON.stringify(ackA))));
@@ -461,8 +461,8 @@ it("lets the current host's ACK advance the queue after its heartbeat expires wh
   });
   expect(await liveStatus.json()).toMatchObject({ hostConnected: true, hostSockets: 1 });
 
-  // Alarm retry also sees the refreshed liveness and redelivers unacked chat-b once chat-b's
-  // own 5s ACK window elapses (the first alarm is chat-a's earlier deadline, which rearms for chat-b).
+  // Alarm retry also sees the refreshed liveness and redelivers unacked thread-b once thread-b's
+  // own 5s ACK window elapses (the first alarm is chat-a's earlier deadline, which rearms for thread-b).
   await runDurableObjectAlarm(room);
   if (receipts.length < 3) {
     await runDurableObjectAlarm(room);
@@ -1225,7 +1225,7 @@ it("arms a recovery alarm when a wake is first queued during a heartbeat lapse a
   }
 });
 
-it("backs off recovery alarms for stale open legacy hosts and keeps superseded tokens in a single per-chat slot", async () => {
+it("backs off recovery alarms for stale open legacy hosts and keeps superseded tokens in a single per-thread slot", async () => {
   // 1. Stale legacy host with remaining queued pages backs off instead of spinning every 5s.
   {
     const room = env.DEVICE_ROOMS.get(env.DEVICE_ROOMS.idFromName(crypto.randomUUID()));
@@ -1255,8 +1255,8 @@ it("backs off recovery alarms for stale open legacy hosts and keeps superseded t
     }
   }
 
-  // 2. Repeated updates to one chat keep strictly 1 unacknowledged frame in flight
-  //    until ACK, coalesce intermediate bursts, and never starve other chats.
+  // 2. Repeated updates to one thread keep strictly 1 unacknowledged frame in flight
+  //    until ACK, coalesce intermediate bursts, and never starve other threads.
   {
     const room = env.DEVICE_ROOMS.get(env.DEVICE_ROOMS.idFromName(crypto.randomUUID()));
     const headers = { "x-pacific-auth-user": "owner" };
@@ -1598,7 +1598,7 @@ it("reconciles the active host nudge window and alarm when a superseded host ret
   }
 
   // 3. Stale-heartbeat replacement case: superseded Host A retires the receipt while B's heartbeat is stale ->
-  //    B's in-flight entry is STILL cleared so once B resumes heartbeats a new wake for that chat sends immediately.
+  //    B's in-flight entry is STILL cleared so once B resumes heartbeats a new wake for that thread sends immediately.
   {
     const room = env.DEVICE_ROOMS.get(env.DEVICE_ROOMS.idFromName(crypto.randomUUID()));
     const headers = { "x-pacific-auth-user": "owner" };
@@ -1669,7 +1669,7 @@ it("reconciles the active host nudge window and alarm when a superseded host ret
         expect(await state.storage.getAlarm()).toBeNull();
       });
 
-      // Resume heartbeats on B, then enqueue a brand-new wake for the same chat: it must deliver immediately.
+      // Resume heartbeats on B, then enqueue a brand-new wake for the same thread: it must deliver immediately.
       const pong = new Promise<void>((resolve) => {
         onPong = resolve;
       });

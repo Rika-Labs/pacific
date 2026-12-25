@@ -1,4 +1,4 @@
--- The main window's page, beside the sidebar: where the route is (a new chat over its wallpaper, a session, settings), the window's one composer over it, travelli
+-- The main window's page, beside the sidebar: the row of tabs, and under it the sides of the screen, the thread and the tabs that share it (`panes`), or settings over it all.
 
 local ds = require("@ds")
 local motion = require("@ds/motion")
@@ -11,36 +11,43 @@ local sessions = require("@account/sessions")
 local appearance = require("@app/screens/shell/appearance")
 local art = require("@app/screens/shell/art")
 local boundary = require("@app/screens/shell/boundary")
+local panes = require("@app/screens/shell/panes")
 local updates = require("@app/screens/shell/updates")
 local splits = require("@app/screens/shell/split")
 local session_tabs = require("@app/screens/shell/session_tabs")
-local lanes = require("@app/screens/chat/lanes")
-local LaneTab = require("@app/screens/chat/lane_tab")
-local chat_shared = require("@app/screens/chat/shared")
+local lanes = require("@app/screens/thread/lanes")
+local LaneTab = require("@app/screens/thread/lane_tab")
+local thread_shared = require("@app/screens/thread/shared")
 local DropOverlay = require("@ds/drop_overlay")
-local Dock = require("@app/screens/chat/dock")
+local Dock = require("@app/screens/thread/dock")
 local control = require("@ds/control")
 local Glass = require("@ds/glass")
+local TabCard = require("@ds/tab_card")
+local TabStrip = require("@ds/tab_strip")
+local state = require("@app/screens/panel/state")
 
 export type Props = {
-	files: State<boolean>,
 	width: () -> number,
 	away: (() -> boolean)?,
 	settings: (() -> Node)?,
 }
 
-local TITLE_H = 38
-local function top_bar(): number
-	return ds.TitleBar.bar_height()
+local THREAD = state.THREAD
+local TAB_DROP, TABS_GAP, ROW = 2, 8, 32
+local WINDOW_EDGE = fit.EDGE
+local function rise(): number
+	return TabStrip.height() + TAB_DROP
 end
-local WINDOW_EDGE = 5
-local SIDEBAR_GAP = 5
-local EXPAND = 24
+local function tabs_top(): number
+	local line = ds.TitleBar.middle()
+	return math.max(line - TabStrip.height() / 2, math.clamp(line - ROW / 2, 0, WINDOW_EDGE))
+end
+local function top_bar(): number
+	return tabs_top() + rise()
+end
 local TITLE_RIGHT = 64
 local TITLE_ROW_PAD = 10
-local FILES_MIN, FILES_W = fit.RIGHT_PANE_MIN, 660
-local INSET = (ui.theme.get("pacific.inset.gap") :: number?) or 4
-local CLOSE = 22
+local CARD_EDGE = 1
 local COMPOSER_ROOM = 130
 fit.page_holds(function(): number
 	return fit.floor_of(splits.across:get(), splits.GAP)
@@ -54,17 +61,17 @@ return function(props: Props): Node
 	local px = ui.state("shell_wallpaper_px", 0.5)
 	local py = ui.state("shell_wallpaper_py", 0.5)
 	local function home(): boolean
-		return route.chat:get().name == "home"
+		return route.thread:get().name == "home"
 	end
 	local function in_session(): boolean
-		return route.chat:get().name == "session"
+		return route.thread:get().name == "session"
 	end
 	local function on_plugin(): boolean
 		return route.current:get().name == "plugin"
 	end
 
 	local view = ui.presence(function(): string
-		if route.chat:get().name == "plugin" then
+		if route.thread:get().name == "plugin" then
 			return "none"
 		end
 		return if in_session() then "session" else "home"
@@ -73,12 +80,12 @@ return function(props: Props): Node
 			return ui.div {}
 		end
 		if kind == "session" then
-			return boundary.screen(boundary.named("shell.boundary.screen.session_page"), "@app/screens/chat", function(chat): Node
-				return chat.Session()
+			return boundary.screen(boundary.named("shell.boundary.screen.session_page"), "@app/screens/thread", function(thread): Node
+				return thread.Session()
 			end)
 		end
-		return boundary.screen(boundary.named("shell.boundary.screen.new_chat_page"), "@app/screens/chat", function(chat): Node
-			return chat.Home()
+		return boundary.screen(boundary.named("shell.boundary.screen.new_thread_page"), "@app/screens/thread", function(thread): Node
+			return thread.Home()
 		end)
 	end, { w_full = true, h_full = true })
 
@@ -100,22 +107,6 @@ return function(props: Props): Node
 		local b = if id then splits.shown_frames:get()[id] else nil
 		return b or splits.WHOLE
 	end
-	local function at_top_left(id: string?): boolean
-		return splits.top_left(box_of(id))
-	end
-	local function at_top_right(id: string?): boolean
-		return splits.top_right(box_of(id))
-	end
-	local panel_open: () -> boolean = function(): boolean
-		return false
-	end
-	local panel_beside: () -> number = function(): number
-		return 0
-	end
-	local function close_right(id: string?): number
-		return 8
-	end
-
 	local pane: ContainerProps = ds.wallpaper.follow(box, px, py, function(): boolean
 		return home() and string.find(appearance.showing:peek(), "^plugin:") ~= nil
 	end)
@@ -133,20 +124,6 @@ return function(props: Props): Node
 	local card_shown = motion.tween(ui.computed(function(): number
 		return if grouped() then 0 else 1
 	end), motion.sidebar)
-	local page_card = ui.div {
-		id = "shell-page-card",
-		absolute = true,
-		left = 0,
-		right = 0,
-		top = 0,
-		bottom = 0,
-		pointer_events = "none",
-		bg = "$pacific.inset.bg",
-		border = 1,
-		border_color = "$pacific.inset.edge",
-		rounded = "$pacific.inset.radius",
-		opacity = card_shown,
-	}
 	pane.pointer_events = function(): any
 		return if grouped() then "none" else "auto"
 	end
@@ -165,7 +142,7 @@ return function(props: Props): Node
 			end,
 			width = fit.viewport,
 			beside = function(): number
-				return panel_beside()
+				return panes.after_thread()
 			end,
 			picture = function(): any
 				return if appearance.showing:peek() == "image" then appearance.image:peek() else nil
@@ -208,31 +185,31 @@ return function(props: Props): Node
 			return not grouped()
 		end, view),
 	})
-	local chat_store = require("@app/screens/chat/store")
+	local thread_store = require("@app/screens/thread/store")
 	ui.effect(function()
 		local key = if grouped() then `lane.split-{splits.focused:get()}` else "page"
-		if chat_shared.at_foot:peek() ~= key then
-			chat_shared.at_foot:set(key)
+		if thread_shared.at_foot:peek() ~= key then
+			thread_shared.at_foot:set(key)
 		end
 	end)
 	ui.effect(function()
 		if grouped() then
-			chat_store.open(splits.focused:get())
+			thread_store.open(splits.focused:get())
 		end
 	end)
-	local chat_screen = boundary.load("@app/screens/chat")
-	if chat_screen and chat_screen.Composer then
-		table.insert(pane, boundary.screen(boundary.named("shell.boundary.screen.composer"), "@app/screens/chat", function(c): Node
+	local thread_screen = boundary.load("@app/screens/thread")
+	if thread_screen and thread_screen.Composer then
+		table.insert(pane, boundary.screen(boundary.named("shell.boundary.screen.composer"), "@app/screens/thread", function(c): Node
 			return c.Composer()
 		end, { pass = true }))
 	end
 	table.insert(pane, ui.div {})
-	local open_chat = ui.computed(function(): sessions.Chat?
+	local open_thread = ui.computed(function(): sessions.Thread?
 		local s = route.session:get()
 		if not s then
 			return nil
 		end
-		for _, c in sessions.now:get().chats do
+		for _, c in sessions.now:get().threads do
 			if c.id == s.id then
 				return c
 			end
@@ -244,27 +221,22 @@ return function(props: Props): Node
 		end
 		return nil
 	end)
-	local has_chat = ui.computed(function(): boolean
-		return open_chat:get() ~= nil
+	local has_thread = ui.computed(function(): boolean
+		return open_thread:get() ~= nil
 	end)
-	local chat_title = ui.computed(function(): string
-		local c = open_chat:get()
+	local thread_title = ui.computed(function(): string
+		local c = open_thread:get()
 		return if c then c.title else ""
 	end)
-	local inset = (ui.theme.get("space.4") :: number?) or 16
-	local function title_left(id: string?, full: boolean?, tracked: boolean?): number
-		return inset
+	local function title_of(id: string?): string
+		for _, c in sessions.now:peek().threads do
+			if c.id == id then
+				return c.title
+			end
+		end
+		return ""
 	end
-	local function full_screen_shift(id: string?, full: boolean?, tracked: boolean?): number
-		return title_left(id, full, tracked) - title_left(id, false, tracked)
-	end
-	local header_ref = ui.ref()
-	ds.TitleBar.follow(header_ref, {
-		x = function(full: boolean): number
-			return full_screen_shift(splits.focused:get(), full)
-		end,
-	}, motion.sidebar)
-	local function head_preview(id: string?, card: any): Node
+	local function head_preview(title: string, card: any): Node
 		local el = if card then card:peek() else nil
 		local cw, ch = if el then el.width or 0 else 0, if el then el.height or 0 else 0
 		local w = math.clamp(math.floor(cw * 0.22), 140, 320)
@@ -273,12 +245,6 @@ return function(props: Props): Node
 			w, h = math.floor(w * 220 / h), 220
 		end
 		local picture: string? = if el then el:snapshot(math.ceil(w * 2)) else nil
-		local title = ""
-		for _, c in sessions.now:peek().chats do
-			if c.id == id then
-				title = c.title
-			end
-		end
 		local card_props: { [any]: any } = {
 			w = w,
 			h = h,
@@ -295,7 +261,7 @@ return function(props: Props): Node
 		card_props.rounded = "$radius.md"
 		return ui.row(card_props)
 	end
-	local function pane_grip(chat: () -> string?, near: () -> boolean, card: any): Node
+	local function pane_grip(thread: () -> string?, near: () -> boolean, card: any): Node
 		local held = ui.use_state(false)
 		local function show(): boolean
 			if splits.dragging:get() then
@@ -325,7 +291,7 @@ return function(props: Props): Node
 				return if show() then 1 else 0
 			end), { duration = 160 }),
 			on_drag = function(): any
-				local id = chat()
+				local id = thread()
 				if not id then
 					return nil
 				end
@@ -334,7 +300,7 @@ return function(props: Props): Node
 				return { split_pane = id, session = id }
 			end,
 			drag_preview = function(): Node
-				return head_preview(chat(), card)
+				return head_preview(title_of(thread()), card)
 			end,
 			drag_preview_anchor = { 0.5, 0 },
 			drag_preview_offset = { 0, 18 },
@@ -382,7 +348,7 @@ return function(props: Props): Node
 	local lone_near = ui.use_state(false)
 	tracks_near(pane, lone_near)
 	table.insert(pane, ui.show(function(): boolean
-		return has_chat:get() and not on_plugin() and not grouped()
+		return has_thread:get() and not on_plugin() and not grouped()
 	end, pane_grip(function(): string?
 		local s = route.session:peek()
 		return if s then s.id else nil
@@ -393,7 +359,7 @@ return function(props: Props): Node
 		pane,
 		ui.show(
 			function(): boolean
-				return has_chat:get() and not on_plugin() and not grouped()
+				return has_thread:get() and not on_plugin() and not grouped()
 			end,
 			ui.row {
 				id = "session-header",
@@ -406,15 +372,8 @@ return function(props: Props): Node
 				absolute = true,
 				top = 0,
 				h = Dock.head(),
-				ref = header_ref,
-				left = motion.tween(ui.computed(function(): number
-					return title_left(splits.focused:get(), false, true)
-				end), motion.sidebar),
-				x = full_screen_shift(splits.focused:peek(), ds.TitleBar.full_screen_now(), false),
+				left = "$space.4",
 				right = function(): number
-					if grouped() then
-						return ui.raw(close_right(splits.focused:get()) + CLOSE + 6, "its pane's × at its right")
-					end
 					return ui.raw(TITLE_RIGHT - TITLE_ROW_PAD + ds.TitleBar.actions_right(), "the title bar's controls at the right, and their room")
 				end,
 				gap = "$pacific.space.tight",
@@ -425,7 +384,7 @@ return function(props: Props): Node
 					hidden = true,
 					ds.FadeText {
 						function(): string
-							return chat_title:get()
+							return thread_title:get()
 						end,
 						text_size = "$font.size.sm",
 					},
@@ -473,7 +432,7 @@ return function(props: Props): Node
 				absolute = true,
 				left = 0,
 				right = 0,
-				top = TITLE_H - INSET,
+				top = 0,
 				bottom = 0,
 				ui.presence(function(): string
 					local c = route.current:get()
@@ -482,509 +441,6 @@ return function(props: Props): Node
 			}
 		)
 	)
-
-	local TREE = fit.TREE
-	local files_w = ui.persist("shell_files_width", FILES_W)
-	local chosen = ui.persist("shell_panel_width_chosen", false)
-	local from_x, from_w, resizing = 0, 0, false
-	local drag_held = ui.use_state(nil :: { w: number }?)
-	local edge_over = ui.use_state(false)
-	local edge_drag = seam.drag()
-	local stepping = ui.use_state(false)
-	local shown = ui.computed(function(): boolean
-		return props.files:get() and (in_session() or on_plugin() or home()) and fit.current:get().right
-	end)
-	local function sidebar_settled(): number
-		local f = fit.current:get()
-		return if f.sidebar and not shell_view.collapsed:get() then f.sidebar_limit else 0
-	end
-	local function tree_part(): number
-		return if fit.current:get().files then TREE else 0
-	end
-	local function less_gaps(v: number, sd: number): number
-		local before = if sd > 0 then SIDEBAR_GAP + INSET else WINDOW_EDGE
-		return v - before - INSET - WINDOW_EDGE
-	end
-	local row_ref = ui.ref()
-	local function expanded(): boolean
-		return shown:get() and shell_view.expanded:get()
-	end
-	ui.effect(function()
-		if (not shown:get() or expanded()) and (resizing or drag_held:peek() ~= nil) then
-			resizing = false
-			drag_held:set(nil)
-		end
-	end)
-	local function reserve(): number
-		return if on_plugin() then 0 else TREE
-	end
-	local right_w = ui.state("shell_panel_right_now", math.max(files_w:peek() - reserve(), 0))
-	local function right_pref(): number
-		return math.max(files_w:get() - reserve(), 0)
-	end
-	local alloc = { vw = fit.viewport:peek(), side = sidebar_settled(), tree = tree_part(), pref = right_pref(), floor = fit.page_floor:peek() }
-	ui.effect(function()
-		local vw, side, tree, pref, floor = fit.viewport:get(), sidebar_settled(), tree_part(), right_pref(), fit.page_floor:get()
-		local was = alloc
-		alloc = { vw = vw, side = side, tree = tree, pref = pref, floor = floor }
-		if vw <= 0 or not shown:get() then
-			return
-		end
-		local allowed = fit.panel_room(vw, side, tree, floor)
-		local r = right_w:peek()
-		local function share(v: number, sd: number): number
-			return fit.content_split(math.max(less_gaps(v, sd) - sd - reserve(), 0), floor)
-		end
-		local toggled = (side > 0) ~= (was.side > 0) and vw == was.vw and floor == was.floor
-		if toggled and floor <= fit.CHAT_PANEL_MIN and not shell_view.expanded:peek() then
-			if chosen:peek() then
-				chosen:set(false)
-			end
-			local part = share(vw, side)
-			alloc.pref = part
-			files_w:set(reserve() + part)
-			r = math.min(part, allowed)
-		elseif pref ~= was.pref then
-			r = math.min(pref, allowed)
-		elseif not chosen:peek() and floor <= fit.CHAT_PANEL_MIN and floor == was.floor and vw ~= was.vw then
-			local by = share(vw, side) - share(was.vw, was.side)
-			r = math.min(r + by, allowed)
-			local moved_pref = math.max(pref + by, 0)
-			if moved_pref ~= pref then
-				alloc.pref = moved_pref
-				files_w:set(reserve() + moved_pref)
-			end
-		elseif r > allowed then
-			r = if floor > fit.CHAT_PANEL_MIN and vw < was.vw
-				then math.max(math.min(allowed, r - (was.vw - vw)), fit.RIGHT_PANE_MIN - tree)
-				else allowed
-		elseif floor > fit.CHAT_PANEL_MIN then
-			local least = fit.RIGHT_PANE_MIN - tree
-			if floor > was.floor then
-				r = least
-			elseif vw < was.vw then
-				r = math.max(r - (was.vw - vw), least)
-			end
-		elseif vw > was.vw and r < pref then
-			local was_allowed = fit.panel_room(was.vw, was.side, was.tree, was.floor)
-			if r >= was_allowed - 0.5 then
-				r = math.min(pref, allowed)
-			end
-		elseif (side < was.side or floor < was.floor) and r < pref then
-			r = math.min(pref, allowed)
-		end
-		r = math.max(r, math.min(fit.RIGHT_PANE_MIN - tree, allowed))
-		r = math.max(r, 0)
-		if r ~= right_w:peek() then
-			right_w:set(r)
-		end
-	end)
-	local function resplit()
-		local vw = fit.viewport:peek()
-		if vw <= 0 then
-			return
-		end
-		local r = math.max(fit.RIGHT_PANE_MIN - tree_part(), 0)
-		local floor = fit.page_floor:peek()
-		if floor <= fit.CHAT_PANEL_MIN then
-			local side, keep = sidebar_settled(), reserve()
-			local part = fit.content_split(math.max(less_gaps(vw, side) - side - keep, 0), floor)
-			files_w:set(keep + part)
-			r = math.min(part, fit.panel_room(vw, side, tree_part(), floor))
-		end
-		if r ~= right_w:peek() then
-			right_w:set(r)
-		end
-	end
-	local function owner(peek: boolean): string
-		local c: any = if peek then route.chat:peek() else route.chat:get()
-		if c.name == "plugin" then
-			return `page:{c.plugin or ""}/{c.page or ""}`
-		end
-		return if c.name == "session" then `chat:{c.session or ""}` else c.name or ""
-	end
-	local split = { on = shown:peek(), open = props.files:peek(), owner = owner(true) }
-	ui.effect(function()
-		local on = shown:get()
-		local open, who = props.files:get(), owner(false)
-		local changed = on ~= split.on
-		local toggled = open ~= split.open and who == split.owner
-		split = { on = on, open = open, owner = who }
-		if toggled and chosen:peek() then
-			chosen:set(false)
-		end
-		local vw = fit.viewport:peek()
-		if changed and on and not shell_view.expanded:peek() and vw > 0 then
-			local side = sidebar_settled()
-			if fit.page_floor:peek() > fit.CHAT_PANEL_MIN or not chosen:peek() then
-				resplit()
-			else
-				local allowed = fit.panel_room(vw, side, tree_part(), fit.page_floor:peek())
-				local r = math.max(math.min(math.max(right_pref(), fit.RIGHT_PANE_MIN - tree_part()), allowed), 0)
-				if r ~= right_w:peek() then
-					right_w:set(r)
-				end
-			end
-		end
-	end)
-	local resets = shell_view.seam_reset:peek()
-	ui.effect(function()
-		local n = shell_view.seam_reset:get()
-		if n == resets then
-			return
-		end
-		resets = n
-		if not shown:peek() or shell_view.expanded:peek() then
-			return
-		end
-		if chosen:peek() then
-			chosen:set(false)
-		end
-		resplit()
-	end)
-	local held_rest: number? = nil
-	local rest_w = ui.computed(function(): number
-		if shown:get() then
-			local r = tree_part() + right_w:get()
-			held_rest = r
-			return r
-		end
-		return held_rest or files_w:get()
-	end)
-	local function target(): number
-		if expanded() then
-			local before = if fit.current:get().sidebar then INSET else WINDOW_EDGE
-			local room: number = (row_ref.width or 0) - before - WINDOW_EDGE
-			if away() and not shell_view.collapsed:get() then
-				local sidebar: any = require("@app/screens/shell/sidebar")
-				room -= math.clamp(sidebar.width:get(), fit.SIDEBAR_MIN, fit.SIDEBAR_MAX) + 6
-			end
-			if room > 0 then
-				return room
-			end
-		end
-		return if shown:get() then rest_w:get() else 0
-	end
-	local open_w = ui.state("shell_files_shown_width", target())
-	local goal = ui.use_state(open_w:peek())
-	local holding = ui.use_state(false)
-	local left_at: number? = nil
-	local showing_w = 0
-	local content_el: any = nil
-	local page_el: any = nil
-	local page_hold = ui.use_state(nil :: number?)
-	local held_from: { w: number, vw: number, panel: number }? = nil
-	local base = open_w:peek()
-	local off = ui.use_state(0)
-	local easing: any = nil
-	local steps = 0
-	local function owner(peek: boolean): string
-		local c: any = if peek then route.chat:peek() else route.chat:get()
-		if c.name == "plugin" then
-			return `page:{c.plugin or ""}/{c.page or ""}`
-		end
-		return if c.name == "session" then `chat:{c.session or ""}` else c.name or ""
-	end
-	local function now_of(): { [string]: any }
-		local f = fit.current:peek()
-		return {
-			vw = fit.viewport:peek(),
-			shown = shown:peek(),
-			expanded = expanded(),
-			sidebar = f.sidebar and not shell_view.collapsed:peek(),
-			side = if f.sidebar and not shell_view.collapsed:peek() then f.sidebar_limit else 0,
-			files = f.files,
-			owner = owner(true),
-		}
-	end
-	local seen: { [string]: any } = now_of()
-	ui.effect(function()
-		local f = fit.current:get()
-		local now: { [string]: any } = {
-			vw = fit.viewport:get(),
-			shown = shown:get(),
-			expanded = expanded(),
-			sidebar = f.sidebar and not shell_view.collapsed:get(),
-			side = if f.sidebar and not shell_view.collapsed:get() then f.sidebar_limit else 0,
-			files = f.files,
-			owner = owner(false),
-		}
-		local to = target()
-		local opened = now.shown ~= seen.shown or now.expanded ~= seen.expanded
-		local flipped = opened or now.sidebar ~= seen.sidebar or now.files ~= seen.files
-		local resized = now.vw ~= seen.vw
-		local moved = now.owner ~= seen.owner
-		local was = seen
-		seen = now
-		if now.shown ~= was.shown and content_el then
-			anime.animate(content_el, motion.content(now.shown, moved))
-		end
-		if now.expanded ~= was.expanded then
-			if page_el then
-				anime.animate(page_el, motion.content(not now.expanded, moved, not now.expanded and easing == nil))
-			end
-			local area = splits.area().w
-			if moved and not now.expanded then
-				page_hold:set(nil)
-			elseif now.expanded then
-				page_hold:set(area)
-				held_from = { w = area, vw = now.vw, panel = base + off:peek() }
-			elseif held_from and held_from.vw == now.vw and held_from.panel == to then
-				page_hold:set(held_from.w)
-			else
-				local whole = area + base + off:peek()
-				page_hold:set(math.max(whole - to - (if to > 0 then INSET else 0), 0))
-			end
-		end
-		if to == base and not moved then
-			return
-		end
-		if moved then
-			if easing then
-				easing:cancel()
-				easing = nil
-			end
-			holding:set(false)
-			off:set(0)
-			base = to
-		elseif resizing then
-			if easing then
-				easing:cancel()
-				easing = nil
-			end
-			holding:set(false)
-			off:set(0)
-			base = to
-		elseif flipped or not (resized or (now.expanded and not opened)) then
-			local showing = base + off:peek()
-			base = to
-			if easing then
-				easing:cancel()
-				easing = nil
-			end
-			if now.shown ~= was.shown then
-				left_at = if now.shown then nil else showing_w
-				holding:set(true)
-			elseif opened then
-				holding:set(false)
-			end
-			off:set(showing - to)
-			local params = if now.sidebar ~= was.sidebar and not opened
-				then motion.column(math.max(now.side, was.side) + SIDEBAR_GAP, 0)
-				else motion.panel(0)
-			steps += 1
-			local this = steps
-			params.onComplete = function()
-				if steps == this then
-					easing = nil
-					stepping:set(false)
-					holding:set(false)
-					if page_el and shown:peek() and shell_view.expanded:peek() then
-						anime.animate(page_el, { opacity = 0, duration = 0 } :: any)
-					end
-					if not (shown:peek() and shell_view.expanded:peek()) and page_hold:peek() ~= nil then
-						page_hold:set(nil)
-					end
-				end
-			end
-			easing = anime.animate(off, params)
-		else
-			base = to
-		end
-		if not easing and not now.expanded and page_hold:peek() ~= nil then
-			page_hold:set(nil)
-		end
-		if goal:peek() ~= base then
-			goal:set(base)
-		end
-		if stepping:peek() ~= (easing ~= nil) then
-			stepping:set(easing ~= nil)
-		end
-		open_w:set(base + off:peek() + edge_drag.nudge:peek())
-	end)
-	ui.effect(function()
-		local o = off:get()
-		local w = base + o + edge_drag.nudge:get()
-		if open_w:peek() ~= w then
-			open_w:set(w)
-		end
-	end)
-	local function inner_w(): number
-		local w: number
-		if not holding:get() and shown:get() then
-			w = open_w:get()
-		else
-			local g = goal:get()
-			w = if g > 0 then g else left_at or rest_w:get()
-		end
-		showing_w = w
-		return w
-	end
-	local function most_w(): number
-		return math.max(FILES_MIN, fit.viewport:peek() - sidebar_settled() - fit.page_floor:peek())
-	end
-	local function set_width(want: number)
-		local tree = if fit.current:peek().files then TREE else 0
-		local w = math.clamp(want, FILES_MIN, most_w())
-		files_w:set(reserve() + w - tree)
-		if not chosen:peek() then
-			chosen:set(true)
-		end
-	end
-	local panel_seen = ui.computed(function(): boolean
-		return open_w:get() >= 2
-	end)
-	local gap_before = ui.computed(function(): number
-		if expanded() then
-			return 0
-		end
-		return math.min(INSET, if panel_seen:get() then open_w:get() else 0)
-	end)
-	local beside = ui.column {
-		id = "shell-files",
-		hook = "shell.files",
-		w = open_w,
-		shrink = 0,
-		h_full = true,
-		overflow = "hidden",
-		relative = true,
-		ml = function(): number
-			return ui.raw(gap_before:get(), "the gap before the panel's card, closing with it")
-		end,
-		opacity = function(): number
-			return if panel_seen:get() then 1 else 0
-		end,
-		ui.column {
-			w_full = true,
-			h_full = true,
-			hidden = function(): boolean
-				return not shown:get() and not panel_seen:get()
-			end,
-			if boundary.load("@app/screens/panel")
-				then boundary.screen(boundary.named("shell.boundary.screen.panel"), "@app/screens/panel", function(panel): Node
-					return panel.Panel {
-						visible = function(): boolean
-							return shown:get()
-						end,
-						project = route.project,
-						session = route.session,
-						page = route.page,
-						no_project = true,
-						content = {
-							id = "shell-files-content",
-							w = inner_w,
-							absolute = true,
-							right = 0,
-							top = 0,
-							bottom = 0,
-							on_mount = function(el: any)
-								content_el = el
-								anime.animate(el, motion.content(shown:peek(), true))
-							end,
-						},
-					}
-				end)
-				else ui.column {
-					w = inner_w,
-					self = "end",
-					h_full = true,
-					boundary.screen(boundary.named("shell.boundary.screen.files"), "@app/screens/files", function(files): Node
-						return files.Pane { project = route.project, session = route.session }
-					end),
-				},
-		},
-	}
-	panel_open = function(): boolean
-		return shown:get()
-	end
-	panel_beside = function(): number
-		return open_w:get() + gap_before:get()
-	end
-	local panel_edge = ui.div {
-			absolute = true,
-			right = function(): number
-				return ui.raw(WINDOW_EDGE + open_w:get() + gap_before:get() / 2 - seam.REACH, "the seam's reach past the gap's middle")
-			end,
-			top = function(): number
-				return ui.raw(top_bar(), "as the panel's top")
-			end,
-			bottom = ui.raw(WINDOW_EDGE, "the window's edge"),
-			w = function(): number
-				return if expanded() then 0 else ui.raw(2 * seam.REACH, "the seam's reach either side")
-			end,
-			cursor = "col_resize",
-			label = ui.t("shell.page.resize_files"),
-			on_hover = function(inside: boolean)
-				edge_over:set(inside)
-			end,
-			role = "slider",
-			min = FILES_MIN,
-			max = 8192,
-			step = 16,
-			value = function(): number
-				return open_w:get()
-			end,
-			value_text = function(): string
-				return `{math.floor(open_w:get())} points wide`
-			end,
-			on_change = function(v: number)
-				set_width(v)
-			end,
-			focusable = true,
-			hidden = function(): boolean
-				return not shown:get() or expanded()
-			end,
-			focus = { outline = 0, bg = "$border.strong" },
-			on_key = function(e): boolean
-				if e.key ~= "ArrowLeft" and e.key ~= "ArrowRight" then
-					return false
-				end
-				local by = (if e.shift then 64 else 16) * (if e.key == "ArrowLeft" then 1 else -1)
-				set_width(open_w:peek() + by)
-				return true
-			end,
-			on_press = function(e)
-				if stepping:peek() then
-					return
-				end
-				if e.clicks == 2 then
-					if chosen:peek() then
-						chosen:set(false)
-					end
-					resplit()
-					return
-				end
-				from_x, from_w, resizing = e.x, open_w:peek(), true
-				drag_held:set({ w = inner_w() })
-			end,
-			on_pointer_move = function(e)
-				if resizing then
-					local want = from_w - (e.x - from_x)
-					edge_drag.at(want, FILES_MIN, most_w())
-					set_width(want)
-				end
-			end,
-			on_release = function()
-				resizing = false
-				drag_held:set(nil)
-				edge_drag.release()
-			end,
-			ui.div {
-				absolute = true,
-				left = function(): number
-					return ui.raw(seam.REACH - gap_before:get() / 2, "the gap, in the seam's reach")
-				end,
-				top = 0,
-				bottom = 0,
-				w = gap_before,
-				rounded = "$radius.full",
-				pointer_events = "none",
-				bg = "$border.strong",
-				opacity = seam.lit(function(): boolean
-					return edge_over:get() or drag_held:get() ~= nil
-				end, edge_drag),
-			},
-	}
 
 	local over = ui.use_state(nil :: { id: string, side: string }?)
 	ui.effect(function()
@@ -1025,7 +481,7 @@ return function(props: Props): Node
 		if side ~= "top" then
 			local own = LaneTab.dock_height(`split-{id}`)
 			props.bottom = function(): number
-				local h = if splits.focused:get() == id then chat_shared.dock_h:get() else own:get()
+				local h = if splits.focused:get() == id then thread_shared.dock_h:get() else own:get()
 				return ui.raw(Dock.GAP + h, "the pane's composer, which attaches")
 			end
 		end
@@ -1064,7 +520,7 @@ return function(props: Props): Node
 	}
 	local divider_ids = ui.computed(function(): { string }
 		local out: { string } = {}
-		if expanded() or splits.dragging:get() then
+		if not panes.shows(THREAD) or splits.dragging:get() then
 			return out
 		end
 		for _, d in splits.dividers:get() do
@@ -1080,7 +536,7 @@ return function(props: Props): Node
 		local hovered = ui.use_state(false)
 		local near = ui.use_state(false)
 		local card_ref = ui.ref()
-		local files_zone = chat_shared.drop_zone(`split-{id}`)
+		local files_zone = thread_shared.drop_zone(`split-{id}`)
 		local carrying = ui.use_state(nil :: string?)
 		local function after_focus(f: () -> ())
 			carrying:set(nil)
@@ -1162,7 +618,7 @@ return function(props: Props): Node
 				splits.focus(id)
 				if on_composer then
 					ui.after(0, function()
-						chat_shared.focus:add(1)
+						thread_shared.focus:add(1)
 					end)
 				end
 			end,
@@ -1170,7 +626,7 @@ return function(props: Props): Node
 				if not focused() then
 					splits.focus(id)
 					ui.after(0, function()
-						chat_shared.focus:add(1)
+						thread_shared.focus:add(1)
 					end)
 				end
 			end,
@@ -1185,8 +641,8 @@ return function(props: Props): Node
 					LaneTab.Tab {
 						tab = {
 							id = lane_slot,
-							kind = "side_chat",
-							chat = id,
+							kind = "side_thread",
+							thread = id,
 							title = "",
 							data = { split = true, focused = focused },
 						},
@@ -1230,7 +686,7 @@ return function(props: Props): Node
 				shown = function(): boolean
 					return carrying:get() == "session"
 				end,
-				label = ui.t("chat.composer.drop_to_mention") :: any,
+				label = ui.t("thread.composer.drop_to_mention") :: any,
 			},
 		}
 		local item: { [any]: any } = {
@@ -1409,97 +865,451 @@ return function(props: Props): Node
 		return ui.div(item)
 	end
 	local landing_ids = ui.computed(function(): { string }
-		return if splits.dragging:get() and not expanded() then members:get() else {}
+		return if splits.dragging:get() and panes.shows(THREAD) then members:get() else {}
 	end)
-	local split_area = ui.row {
-		grow = 1,
-		min_w = 0,
-		h_full = true,
-		relative = true,
+	local page_ref = ui.ref()
+	local function hold(id: string): () -> any
+		return function(): any
+			local w = panes.inner(id)
+			return if w then ui.raw(math.max(w - 2 * CARD_EDGE, 0), "the width it's opening to, or had, inside the card's edge") else "100%"
+		end
+	end
+	local function stands(props: { [any]: any }, id: string, less: number): { [any]: any }
+		props.left = function(): any
+			return if panes.stands_right(id) then "100%" else 0
+		end
+		props.ml = function(): any
+			local w = panes.inner(id)
+			return if w and panes.stands_right(id) then ui.raw(-(w - less), "its content standing still at the edge that doesn't move") else 0
+		end
+		return props
+	end
+	local mark_of: (id: string) -> TabCard.Mark?
+	local function card_of(id: string, shown: (() -> number)?): Node
+		return TabCard {
+			class = "pane-card",
+			left = 0,
+			right = 0,
+			top = 0,
+			bottom = 0,
+			opacity = shown or 1,
+			rise = rise,
+			edge = function(): string
+				return if not panes.alone() and panes.is_active(id) then "$pacific.inset.focus_edge" else "$pacific.inset.edge"
+			end,
+			tab = function(): TabCard.Mark?
+				return mark_of(id)
+			end,
+		}
+	end
+	local function corner(id: string): any
+		local tab = mark_of(id)
+		return if tab and tab.x <= 1 then 0 else "$pacific.inset.radius"
+	end
+
+	local thread_side = ui.div(panes.place({
+		id = "shell-page-side",
 		hidden = function(): boolean
-			return away()
+			return panes.settled() and not panes.shows(THREAD) and panes.inner(THREAD) == nil
 		end,
 		on_mount = function(el: any)
 			splits.set_area(el)
 		end,
-		pointer_events = function(): any
-			return if grouped() then "none" else "auto"
+		on_press = function()
+			panes.focus(THREAD)
 		end,
-		overflow = function(): string
-			return if page_hold:get() then "hidden" else "visible"
+		on_focus = function()
+			panes.focus(THREAD)
 		end,
-		rounded = "$pacific.inset.radius",
+		ui.show(function(): boolean
+			return panes.shows(THREAD) or not panes.settled()
+		end, function(): Node
+			return card_of(THREAD, card_shown)
+		end),
 		ui.div {
-			id = "shell-page-room",
+			id = "shell-page-clip",
 			absolute = true,
 			left = 0,
+			right = 0,
 			top = 0,
 			bottom = 0,
-			w = function(): any
-				local held = page_hold:get()
-				return if held then ui.raw(held, "the page's width held as the panel expands over it") else "100%"
+			overflow = function(): string
+				return if panes.inner(THREAD) then "hidden" else "visible"
+			end,
+			rounded = "$pacific.inset.radius",
+			opacity = function(): number
+				return panes.opacity(THREAD)
 			end,
 			pointer_events = function(): any
-				return if grouped() then "none" else "auto"
+				return if panes.shows(THREAD) then "auto" else "none"
 			end,
-			on_mount = function(el: any)
-				page_el = el
-				anime.animate(el, { opacity = if expanded() then 0 else 1, duration = 0 } :: any)
-			end,
-			ui.div {
+			ui.div(stands({
+				id = "shell-page-room",
+				ref = page_ref,
 				absolute = true,
-				left = 0,
-				right = 0,
 				top = 0,
 				bottom = 0,
-				pointer_events = "none",
-				ui.each(members, function(id: string): Node
-					return pane_item(id)
-				end, {
-					key = function(id: string): string
-						return id
-					end,
-					w_full = true,
-					h_full = true,
-					relative = true,
-				}),
-			},
-			page_card,
-			ui.column(pane),
-			ui.div {
-				absolute = true,
-				left = 0,
-				right = 0,
-				top = 0,
-				bottom = 0,
-				pointer_events = "none",
-				ui.each(divider_ids, divider, {
-					key = function(id: string): string
-						return id
-					end,
-					w_full = true,
-					h_full = true,
-					relative = true,
-				}),
-			},
-			ui.div {
-				absolute = true,
-				left = 0,
-				right = 0,
-				top = 0,
-				bottom = 0,
-				pointer_events = "none",
-				ui.each(landing_ids, landing, {
-					key = function(id: string): string
-						return id
-					end,
-					w_full = true,
-					h_full = true,
-					relative = true,
-				}),
-			},
+				w = function(): any
+					local w = panes.inner(THREAD)
+					return if w then ui.raw(w, "the page's width held as it opens, shuts or is out of sight") else "100%"
+				end,
+				pointer_events = function(): any
+					return if grouped() then "none" else "auto"
+				end,
+				ui.div {
+					absolute = true,
+					left = 0,
+					right = 0,
+					top = 0,
+					bottom = 0,
+					pointer_events = "none",
+					ui.each(members, function(id: string): Node
+						return pane_item(id)
+					end, {
+						key = function(id: string): string
+							return id
+						end,
+						w_full = true,
+						h_full = true,
+						relative = true,
+					}),
+				},
+				ui.column(pane),
+				ui.div {
+					absolute = true,
+					left = 0,
+					right = 0,
+					top = 0,
+					bottom = 0,
+					pointer_events = "none",
+					ui.each(divider_ids, divider, {
+						key = function(id: string): string
+							return id
+						end,
+						w_full = true,
+						h_full = true,
+						relative = true,
+					}),
+				},
+				ui.div {
+					absolute = true,
+					left = 0,
+					right = 0,
+					top = 0,
+					bottom = 0,
+					pointer_events = "none",
+					ui.each(landing_ids, landing, {
+						key = function(id: string): string
+							return id
+						end,
+						w_full = true,
+						h_full = true,
+						relative = true,
+					}),
+				},
+			}, THREAD, 0)),
 		},
+	}, THREAD))
+
+	local side_strip: { now: session_tabs.Side?, made: State<number> } = { now = nil, made = ui.use_state(0) }
+	local side_refs: { [string]: any } = {}
+	local function tab_side(which: string): Node
+		local key, id = string.match(which, "^([^%z]*)%z(.*)$")
+		local own = ui.ref()
+		side_refs[id] = own
+		ui.on_cleanup(function()
+			if side_refs[id] == own then
+				side_refs[id] = nil
+			end
+		end)
+		return ui.div(panes.place({
+			id = `panel-pane-{id}`,
+			class = "panel-pane",
+			provide = { panel = id },
+			on_press = function()
+				panes.focus(id)
+			end,
+			on_focus = function()
+				panes.focus(id)
+			end,
+			card_of(id),
+			ui.div {
+				ref = own,
+				absolute = true,
+				left = 0,
+				right = 0,
+				top = 0,
+				bottom = 0,
+				overflow = "hidden",
+				rounded = "$pacific.inset.radius",
+				rounded_tl = function(): any
+					return corner(id)
+				end,
+				border = CARD_EDGE,
+				border_color = "#00000000",
+				opacity = function(): number
+					return panes.opacity(id)
+				end,
+				ui.presence(function(): string
+					return tostring(side_strip.made:get())
+				end, function(): Node
+					local side = side_strip.now
+					if not side then
+						return ui.div {}
+					end
+					return ui.column(side.wired(stands({
+						class = "panel-pane-content",
+						absolute = true,
+						top = 0,
+						bottom = 0,
+						w = hold(id),
+						side.pane(key, id, function(): boolean
+							return panes.shows(id) and not away()
+						end, function()
+							panes.focus(id)
+						end),
+					}, id, 2 * CARD_EDGE)))
+				end, { w_full = true, h_full = true }),
+			},
+		}, id))
+	end
+
+	local function seam_between(which: string): Node
+		local left, right = string.match(which, "^([^%z]*)%z(.*)$")
+		local lit = ui.use_state(false)
+		local held = ui.use_state(false)
+		local drag = seam.drag()
+		local start: { x: number, by: (by: number) -> number }? = nil
+		ui.effect(function()
+			panes.pull(left, right, drag.nudge:get())
+		end)
+		local function nudge(by: number)
+			local move = panes.start_edge(left)
+			move(by)
+			panes.end_edge()
+		end
+		return ui.div {
+			class = "pane-seam",
+			absolute = true,
+			top = 0,
+			bottom = 0,
+			left = function(): string
+				return `{panes.frame(left).right.p * 100}%`
+			end,
+			ml = function(): number
+				return ui.raw(panes.frame(left).right.q + panes.GAP / 2 - seam.REACH, "the seam's reach either side of the gap's middle")
+			end,
+			w = ui.raw(2 * seam.REACH, "the seam's reach either side"),
+			cursor = "col_resize",
+			label = ui.t("shell.page.resize_sides"),
+			role = "slider",
+			min = fit.PANE_LEAST,
+			max = 8192,
+			step = 16,
+			value = function(): number
+				return panes.width(right)
+			end,
+			value_text = function(): string
+				return `{math.floor(panes.width(right))} points wide`
+			end,
+			on_change = function(v: number)
+				nudge(panes.width(right) - v)
+			end,
+			focusable = true,
+			focus = { outline = 0, bg = "$border.strong" },
+			on_hover = function(inside: boolean)
+				lit:set(inside)
+			end,
+			on_key = function(e): boolean
+				if e.key ~= "ArrowLeft" and e.key ~= "ArrowRight" then
+					return false
+				end
+				nudge((if e.shift then 64 else 16) * (if e.key == "ArrowLeft" then -1 else 1))
+				return true
+			end,
+			on_press = function(e)
+				if not panes.settled() then
+					return
+				end
+				if e.clicks == 2 then
+					panes.even()
+					return
+				end
+				start = { x = e.x, by = panes.start_edge(left) }
+				held:set(true)
+			end,
+			on_pointer_move = function(e)
+				if start then
+					drag.at(start.by(e.x - start.x), 0, 0)
+				end
+			end,
+			on_release = function()
+				if start then
+					start = nil
+					panes.end_edge()
+				end
+				held:set(false)
+				drag.release()
+			end,
+			ui.div {
+				absolute = true,
+				left = ui.raw(seam.REACH - panes.GAP / 2, "the gap, in the seam's reach"),
+				top = 0,
+				bottom = 0,
+				w = ui.raw(panes.GAP, "the gap between two sides"),
+				rounded = "$radius.full",
+				pointer_events = "none",
+				bg = "$border.strong",
+				opacity = seam.lit(function(): boolean
+					return lit:get() or held:get()
+				end, drag),
+			},
+		}
+	end
+
+	local function half(onto: string, side: "left" | "right"): Node
+		local function on(payload: any): string?
+			local id = panes.carries(payload)
+			return if panes.can_drop(id, onto) then id else nil
+		end
+		local tab = state.find(shell_view.key:peek(), onto)
+		local composer_h = if onto == THREAD
+			then thread_shared.dock_h
+			elseif tab and tab.kind == "side_thread" then LaneTab.dock_height(onto)
+			else nil
+		return ui.div {
+			absolute = true,
+			top = 0,
+			bottom = if composer_h
+				then function(): number
+					return ui.raw(Dock.GAP + composer_h:get(), "over the composer, which attaches")
+				end
+				else 0,
+			left = if side == "left" then 0 else "50%",
+			right = if side == "left" then "50%" else 0,
+			pointer_events = "auto",
+			drop_when = function(payload: any): boolean
+				return on(payload) ~= nil
+			end,
+			on_drag_over = function()
+				panes.aim({ id = onto, side = side })
+			end,
+			on_drag_leave = function()
+				local over_now = panes.over:peek()
+				if over_now and over_now.id == onto and over_now.side == side then
+					panes.aim(nil)
+				end
+			end,
+			on_drop = function(payload: any)
+				local id = on(payload)
+				if id then
+					panes.drop(id, onto, side)
+				end
+			end,
+		}
+	end
+	local function drop_places(id: string): Node
+		return ui.div(panes.place({ pointer_events = "none", half(id, "left"), half(id, "right") }, id))
+	end
+	local function landing_place(): Node
+		local at = panes.over:peek()
+		if not at then
+			return ui.div {}
+		end
+		local mark: { [any]: any } = {
+			id = "pane-landing",
+			pointer_events = "none",
+			bg = "$pacific.inset.drop",
+			border = 2,
+			border_color = "$pacific.inset.drop_edge",
+			rounded = "$pacific.inset.radius",
+		}
+		if at.thread then
+			splits.place(mark, function(): any
+				return box_of(at.thread)
+			end)
+		else
+			mark.absolute = true
+			mark.top = 0
+			mark.bottom = 0
+			mark.left = if at.side == "right" then "50%" else 0
+			mark.right = if at.side == "left" then "50%" else 0
+		end
+		return ui.div(panes.place({ pointer_events = "none", ui.div(mark) }, at.id))
+	end
+	local function grabbed(): Node
+		local g = panes.grab:peek()
+		if not g then
+			return ui.div {}
+		end
+		local title = title_of(g.thread or splits.focused:peek())
+		local card = if g.id == THREAD then page_ref else side_refs[g.id]
+		return ui.div {
+			id = "pane-grabbed",
+			absolute = true,
+			left = 0,
+			right = 0,
+			top = 0,
+			bottom = 0,
+			cursor = "grabbing",
+			ui.div {
+				absolute = true,
+				left = 0,
+				top = 0,
+				pointer_events = "none",
+				x = function(): number
+					return panes.grab_x:get() - 70
+				end,
+				y = function(): number
+					return panes.grab_y:get() + 14
+				end,
+				head_preview(title, card),
+			},
+		}
+	end
+
+	local function page_left(): number
+		local out = math.min(shell_view.sidebar_shown:get(), WINDOW_EDGE)
+		return WINDOW_EDGE - (WINDOW_EDGE - panes.GAP) * out / WINDOW_EDGE
+	end
+	local row_ref = ui.ref()
+	local function row_w(): number
+		return row_ref.width or 0
+	end
+	local tabs_left = ui.computed(function(): number
+		return math.max(page_left(), ds.TitleBar.last_control_end() + TABS_GAP - (props.width() - row_w()))
+	end)
+	local function off_right(): number
+		return if shell_view.can_split() then ds.island.metrics().control + TABS_GAP + ds.TitleBar.actions_right() else ds.TitleBar.actions_right()
+	end
+	local tabs_right = ui.computed(function(): number
+		local button = updates.width()
+		return row_w() - off_right() - (if button > 0 then button + TABS_GAP else 0)
+	end)
+	local tabs, tab_mark = session_tabs.Strip {
+		left = function(): number
+			return tabs_left:get()
+		end,
+		most = function(): number
+			return math.max(tabs_right:get() - tabs_left:get(), 0)
+		end,
+		side = side_strip,
 	}
+	local attached = ui.computed(function(): TabCard.Mark?
+		if not panes.attached() then
+			return nil
+		end
+		local mark = tab_mark()
+		local id = panes.ids:get()[1]
+		local x = if mark then tabs_left:get() + mark.x - page_left() - panes.left(id) else -1
+		return if mark and x >= -1 and x + mark.w <= panes.width(id) + 1 then { x = x, w = mark.w } else nil
+	end)
+	function mark_of(id: string): TabCard.Mark?
+		return if panes.ids:get()[1] == id then attached:get() else nil
+	end
+	pane.rounded_tl = function(): any
+		return corner(THREAD)
+	end
 
 	return ui.row {
 		ref = row_ref,
@@ -1508,17 +1318,104 @@ return function(props: Props): Node
 		h_full = true,
 		relative = true,
 		pt = function(): number
-			return ui.raw(top_bar(), "room for the top bar")
+			return ui.raw(if away() then WINDOW_EDGE else top_bar(), "room for the tabs over the cards; settings has none")
 		end,
 		pb = ui.raw(WINDOW_EDGE, "the window's edge"),
 		pl = function(): number
-			local shown = math.min(shell_view.sidebar_shown:get(), WINDOW_EDGE)
-			return ui.raw(WINDOW_EDGE - (WINDOW_EDGE - INSET) * shown / WINDOW_EDGE, "the window's edge, or the gap beside the sidebar")
+			return ui.raw(page_left(), "the window's edge, or the gap beside the sidebar")
 		end,
 		pr = ui.raw(WINDOW_EDGE, "the window's edge"),
 		pointer_events = "none",
-		ui.div { id = "shell-drag", absolute = true, left = 0, right = 0, top = 0, h = TITLE_H, window_drag = true },
-		split_area,
+		ui.div { id = "shell-drag", absolute = true, left = 0, right = 0, top = 0, h = top_bar, window_drag = true },
+		ui.div {
+			id = "shell-panes",
+			grow = 1,
+			min_w = 0,
+			h_full = true,
+			relative = true,
+			pointer_events = "auto",
+			hidden = away,
+			on_mount = panes.set_area,
+			on_press = panes.press,
+			on_pointer_move = panes.moved,
+			on_release = panes.released,
+			on_hover = function(inside: boolean)
+				if not inside then
+					panes.aim(nil)
+				end
+			end,
+			thread_side,
+			ui.div {
+				id = "shell-files",
+				hook = "shell.files",
+				absolute = true,
+				left = 0,
+				right = 0,
+				top = 0,
+				bottom = 0,
+				pointer_events = "none",
+				ui.each(panes.mounted, tab_side, {
+					key = function(which: string): string
+						return which
+					end,
+					w_full = true,
+					h_full = true,
+					relative = true,
+				}),
+			},
+			ui.div {
+				absolute = true,
+				left = 0,
+				right = 0,
+				top = 0,
+				bottom = 0,
+				pointer_events = "none",
+				ui.each(panes.seams, seam_between, {
+					key = function(which: string): string
+						return which
+					end,
+					w_full = true,
+					h_full = true,
+					relative = true,
+				}),
+			},
+			ui.show(function(): boolean
+				return panes.carried:get() ~= nil
+			end, function(): Node
+				return ui.div {
+					id = "pane-places",
+					absolute = true,
+					left = 0,
+					right = 0,
+					top = 0,
+					bottom = 0,
+					pointer_events = "none",
+					ui.each(panes.ids, drop_places, {
+						key = function(id: string): string
+							return id
+						end,
+						w_full = true,
+						h_full = true,
+						relative = true,
+					}),
+				}
+			end),
+			ui.div {
+				absolute = true,
+				left = 0,
+				right = 0,
+				top = 0,
+				bottom = 0,
+				pointer_events = "none",
+				ui.presence(function(): string
+					local at = panes.over:get()
+					return if at then `{at.id}\0{at.side}\0{at.thread or ""}` else ""
+				end, landing_place, { w_full = true, h_full = true }),
+			},
+			ui.show(function(): boolean
+				return panes.grab:get() ~= nil
+			end, grabbed),
+		},
 		if props.settings
 			then ui.column {
 				grow = 1,
@@ -1532,67 +1429,43 @@ return function(props: Props): Node
 				props.settings(),
 			}
 			else nil,
-		beside,
-		panel_edge,
-		session_tabs.Strip {
-			window_x = function(): number
-				return props.width() - (row_ref.width or props.width())
-			end,
-			width = props.width,
-			start = function(): number
-				local past = ds.TitleBar.last_control_end() + 8
-				if sidebar_settled() <= 0 then
-					return past
-				end
-				local button = (ui.theme.get("pacific.icon_button.md") :: number?) or 24
-				return past + button + 8
-			end,
-			right = function(): number
-				local toggle = 34 + 8 - 10 + ds.TitleBar.actions_right()
-				local right = if shown:get() then toggle + EXPAND + 8 else toggle
-				local button = updates.width()
-				return if button > 0 then right + button + 8 else right
-			end,
-		},
-		ui.show(updates.shown, ui.div {
+		ui.div {
+			id = "shell-tabs",
 			absolute = true,
-			right = function(): number
-				local toggle = 24 + 8 + ds.TitleBar.actions_right()
-				return ui.raw(if shown:get() then toggle + EXPAND + 8 else toggle, "off the panel toggle")
-			end,
-			top = function(): number
-				return ds.TitleBar.middle() - 14
-			end,
-			pointer_events = "auto",
-			updates.Button {},
-		}),
+			left = 0,
+			right = 0,
+			top = tabs_top,
+			h = TabStrip.height,
+			pointer_events = "none",
+			hidden = away,
+			tabs,
+		},
+		if boundary.load("@app/screens/panel")
+			then boundary.screen(boundary.named("shell.boundary.screen.panel"), "@app/screens/panel", function(panel): Node
+				return panel.Panel {
+					key = shell_view.key,
+					strip = side_strip,
+					stays = panes.stays,
+					visible = function(): boolean
+						local tab = state.side(shell_view.key:get())
+						return tab ~= nil and panes.shows(tab.id) and not away()
+					end,
+					project = route.project,
+					session = shell_view.session,
+					page = route.page,
+				}
+			end, { pass = true })
+			else nil,
 		ui.show(function(): boolean
-			return shown:get()
+			return updates.shown() and not away()
 		end, ui.div {
 			absolute = true,
 			right = function(): number
-				return ui.raw(24 + 8 + ds.TitleBar.actions_right(), "off the panel toggle")
+				return ui.raw(off_right(), "off the split toggle")
 			end,
-			top = function(): number
-				return ds.TitleBar.middle() - EXPAND / 2
-			end,
+			top = tabs_top,
 			pointer_events = "auto",
-			ui.presence(function(): string
-				return if expanded() then "collapse" else "expand"
-			end, function(which: string): Node
-				return ds.IconButton {
-					id = "panel-expand",
-					label = if which == "collapse" then ui.t("panel.strip.collapse") else ui.t("panel.strip.expand"),
-					tooltip_side = "bottom",
-					w = EXPAND,
-					h = EXPAND,
-					tone = "bar",
-					on_click = function()
-						shell_view.toggle_expanded()
-					end,
-					ds.Icon { name = if which == "collapse" then "collapse-arrows" else "expand-arrows", size = 14, glyph_stroke = true },
-				}
-			end),
+			updates.Button {},
 		}),
 	}
 end

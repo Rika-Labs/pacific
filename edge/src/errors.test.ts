@@ -40,13 +40,13 @@ describe("error scrubbing & fingerprinting", () => {
 
   it("normalizes volatile values including Cloudflare internal error references", () => {
     const a = normalizeMessageForFingerprint(
-      "panic in chat 550e8400-e29b-41d4-a716-446655440000 at 0x7ff612345678\nsecond line"
+      "panic in thread 550e8400-e29b-41d4-a716-446655440000 at 0x7ff612345678\nsecond line"
     );
     const b = normalizeMessageForFingerprint(
-      "panic in chat 11111111-2222-3333-4444-555555555555 at 0x104000abc\nother line"
+      "panic in thread 11111111-2222-3333-4444-555555555555 at 0x104000abc\nother line"
     );
     expect(a).toBe(b);
-    expect(a).toBe("panic in chat <uuid> at <hex>");
+    expect(a).toBe("panic in thread <uuid> at <hex>");
 
     const refA = normalizeMessageForFingerprint("Error: internal error; reference = 9f8e7d6c5b4a3210");
     const refB = normalizeMessageForFingerprint("Error: internal error; reference = 1122334455667788");
@@ -59,7 +59,7 @@ describe("error scrubbing & fingerprinting", () => {
     expect(refA).toBe(refBase36C);
     expect(refA).toBe("Error: internal error; reference = <ref>");
 
-    // Subagent composite chat IDs (<uuid>--sub--<toolCallId>) collapse with root UUIDs in messages:
+    // Subagent composite thread IDs (<uuid>--sub--<toolCallId>) collapse with root UUIDs in messages:
     const subA = normalizeMessageForFingerprint(
       "chat2: durable outbox write failed (chat=c0efd061-f914-4c73-a10d-fcdda477f1d5--sub--toolu_01VrpPLgNfXkppgphT1Q3Ffp, err=sqlite: database is locked)"
     );

@@ -166,8 +166,8 @@ impl Space {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(try_from = "WireChatConfig", into = "WireChatConfig")]
-pub struct ChatConfig {
+#[serde(try_from = "WireThreadConfig", into = "WireThreadConfig")]
+pub struct ThreadConfig {
     pub harness: HarnessId,
     pub model: Option<String>,
     pub reasoning: Option<ReasoningLevel>,
@@ -182,7 +182,7 @@ pub struct ChatConfig {
     pub plan: bool,
 }
 
-impl ChatConfig {
+impl ThreadConfig {
     pub fn sandbox_wire(&self) -> String {
         match &self.unrecognized_sandbox {
             Some(raw) => raw.clone(),
@@ -205,7 +205,7 @@ impl ChatConfig {
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct WireChatConfig {
+struct WireThreadConfig {
     harness: String,
     model: Option<String>,
     reasoning: Option<WireReasoning>,
@@ -232,10 +232,10 @@ enum WireSandbox {
     Unrecognized(String),
 }
 
-impl TryFrom<WireChatConfig> for ChatConfig {
+impl TryFrom<WireThreadConfig> for ThreadConfig {
     type Error = String;
 
-    fn try_from(w: WireChatConfig) -> Result<Self, String> {
+    fn try_from(w: WireThreadConfig) -> Result<Self, String> {
         let harness = HarnessId::from_peer_slug(&w.harness)
             .ok_or_else(|| format!("malformed harness `{}`", w.harness))?;
         let (reasoning, unrecognized_reasoning) = match w.reasoning {
@@ -247,7 +247,7 @@ impl TryFrom<WireChatConfig> for ChatConfig {
             WireSandbox::Known(level) => (level, None),
             WireSandbox::Unrecognized(raw) => (SandboxLevel::ReadOnly, Some(raw)),
         };
-        Ok(ChatConfig {
+        Ok(ThreadConfig {
             harness,
             model: w.model,
             reasoning,
@@ -261,9 +261,9 @@ impl TryFrom<WireChatConfig> for ChatConfig {
     }
 }
 
-impl From<ChatConfig> for WireChatConfig {
-    fn from(c: ChatConfig) -> Self {
-        WireChatConfig {
+impl From<ThreadConfig> for WireThreadConfig {
+    fn from(c: ThreadConfig) -> Self {
+        WireThreadConfig {
             harness: c.harness.as_str().to_owned(),
             model: c.model,
             reasoning: c
@@ -295,7 +295,7 @@ pub struct ConversationSourceContext {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Chat {
+pub struct Thread {
     pub id: String,
     pub device_id: String,
     pub title: Option<String>,
@@ -305,7 +305,7 @@ pub struct Chat {
     pub checkout_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_context: Option<ConversationSourceContext>,
-    pub config: Option<ChatConfig>,
+    pub config: Option<ThreadConfig>,
     pub last_message_preview: Option<String>,
     pub last_message_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
@@ -321,8 +321,9 @@ pub struct Chat {
     pub last_seen_at: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub room_gen: Option<u32>,
+    #[serde(rename = "parentChatId")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent_chat_id: Option<String>,
+    pub parent_thread_id: Option<String>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -330,20 +331,82 @@ pub struct Chat {
     )]
     pub child_kind: Option<ChildKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sleep: Option<ChatSleep>,
+    pub sleep: Option<ThreadSleep>,
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub host_epoch: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dormant_cloud_device_id: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_thread_role"
+    )]
+    pub role: Option<ThreadRole>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artifacts: Vec<ThreadArtifact>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opening: bool,
 }
 
 fn is_zero_u64(v: &u64) -> bool {
     *v == 0
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThreadRole {
+    Coordinator,
+}
+
+impl ThreadRole {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ThreadRole::Coordinator => "coordinator",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        (value == "coordinator").then_some(ThreadRole::Coordinator)
+    }
+}
+
+pub fn lenient_thread_role<'de, D>(deserializer: D) -> Result<Option<ThreadRole>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.as_ref().and_then(serde_json::Value::as_str).and_then(ThreadRole::parse))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ChatSleep {
+pub struct ThreadArtifact {
+    pub id: String,
+    pub title: String,
+    pub at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Coordination {
+    pub role: Option<ThreadRole>,
+    pub goal: Option<String>,
+    pub coordinator_id: Option<String>,
+}
+
+pub const THREAD_MAX_ARTIFACTS: usize = 40;
+pub const THREAD_ARTIFACT_MAX_TITLE_CHARS: usize = 80;
+pub const THREAD_ARTIFACT_MAX_BYTES: usize = 512 * 1024;
+pub const THREAD_GOAL_MAX_CHARS: usize = 2_000;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadSleep {
     pub until: DateTime<Utc>,
     pub at: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -389,17 +452,25 @@ where
     Ok(value.as_ref().and_then(serde_json::Value::as_str).and_then(ChildKind::parse))
 }
 
-impl Chat {
+impl Thread {
     pub fn is_top_level(&self) -> bool {
-        self.parent_chat_id.is_none() && !crate::voice::is_orchestrator_chat(&self.id)
+        self.parent_thread_id.is_none() && !crate::voice::is_orchestrator_thread(&self.id)
     }
 
-    pub fn on_chat2(&self) -> bool {
+    pub fn is_coordinator(&self) -> bool {
+        self.role == Some(ThreadRole::Coordinator)
+    }
+
+    pub fn is_thread_of(&self, coordinator: &str) -> bool {
+        self.coordinator_id.as_deref() == Some(coordinator)
+    }
+
+    pub fn on_thread2(&self) -> bool {
         self.room_gen.unwrap_or(1) >= 2
     }
 }
 
-impl Chat {
+impl Thread {
     pub fn unseen(&self) -> bool {
         self.seen_marks().unseen()
     }
@@ -434,7 +505,7 @@ impl SeenMarks {
     }
 }
 
-impl ChatSleep {
+impl ThreadSleep {
     pub fn state(&self, last_seen_at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> SleepState {
         let woke = match self.woke_at {
             Some(at) => at,
@@ -451,7 +522,7 @@ impl ChatSleep {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum ChatIndicator {
+pub enum ThreadIndicator {
     Working,
     AwaitingInput,
     Waiting,
@@ -460,20 +531,20 @@ pub enum ChatIndicator {
     Idle,
 }
 
-pub fn chat_indicator(chat: &Chat, live: Option<&Session>) -> ChatIndicator {
-    indicator_from(chat.seen_marks(), live, true)
+pub fn thread_indicator(thread: &Thread, live: Option<&Session>) -> ThreadIndicator {
+    indicator_from(thread.seen_marks(), live, true)
 }
 
 pub(crate) fn indicator_from(
-    chat: SeenMarks,
+    thread: SeenMarks,
     live: Option<&Session>,
     terminal_activity: bool,
-) -> ChatIndicator {
+) -> ThreadIndicator {
     let terminal = live
         .filter(|_| terminal_activity)
         .and_then(|s| s.terminal_activity.as_ref());
     let terminal_unseen = terminal.is_some_and(|activity| {
-        chat.last_seen_at
+        thread.last_seen_at
             .is_none_or(|seen| activity.updated_at > seen)
     });
     match live.map(|s| {
@@ -486,33 +557,33 @@ pub(crate) fn indicator_from(
         Some(SessionStatus::Working)
             if live.is_some_and(|s| s.status == SessionStatus::Working && s.blocked_on_wait) =>
         {
-            ChatIndicator::Waiting
+            ThreadIndicator::Waiting
         }
-        Some(SessionStatus::Working) => ChatIndicator::Working,
-        Some(SessionStatus::AwaitingInput) => ChatIndicator::AwaitingInput,
+        Some(SessionStatus::Working) => ThreadIndicator::Working,
+        Some(SessionStatus::AwaitingInput) => ThreadIndicator::AwaitingInput,
         Some(SessionStatus::Idle) if live.is_some_and(|s| s.waiting.is_some()) => {
-            ChatIndicator::Waiting
+            ThreadIndicator::Waiting
         }
-        _ if live.is_some_and(|s| s.status == SessionStatus::Errored) && chat.unseen()
+        _ if live.is_some_and(|s| s.status == SessionStatus::Errored) && thread.unseen()
             || terminal_unseen
                 && terminal.is_some_and(|a| a.report.state == crate::ProgramState::Error) =>
         {
-            ChatIndicator::Errored
+            ThreadIndicator::Errored
         }
         _ if terminal_unseen
             && terminal.is_some_and(|a| a.report.state == crate::ProgramState::Done) =>
         {
-            ChatIndicator::Completed
+            ThreadIndicator::Completed
         }
-        _ if chat.unseen()
+        _ if thread.unseen()
             && !live.is_some_and(|s| {
                 s.last_turn_outcome
                     .is_some_and(|o| o.status == crate::DoneStatus::Interrupted)
             }) =>
         {
-            ChatIndicator::Completed
+            ThreadIndicator::Completed
         }
-        _ => ChatIndicator::Idle,
+        _ => ThreadIndicator::Idle,
     }
 }
 
@@ -543,7 +614,8 @@ pub struct Session {
     pub terminal_activity: Option<crate::TerminalActivity>,
     #[serde(default)]
     pub last_completed_turn: Option<String>,
-    pub chat_id: String,
+    #[serde(rename = "chatId")]
+    pub thread_id: String,
     pub device_id: String,
     pub status: SessionStatus,
     pub started_at: Option<DateTime<Utc>>,
@@ -572,8 +644,9 @@ pub struct WaitingOn {
     pub id: String,
     pub kind: WaitingKind,
     pub label: String,
+    #[serde(rename = "childChatId")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub child_chat_id: Option<String>,
+    pub child_thread_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -588,7 +661,7 @@ impl WaitingOn {
             id: id.into(),
             kind,
             label: label.into(),
-            child_chat_id: None,
+            child_thread_id: None,
             device_id: None,
             harness: None,
             started_at: None,
@@ -601,7 +674,8 @@ impl WaitingOn {
 pub enum WaitingKind {
     Agent,
     Process,
-    SubagentChat,
+    #[serde(rename = "subagentChat")]
+    SubagentThread,
     #[serde(other)]
     Other,
 }
@@ -822,8 +896,9 @@ pub struct FileSearchMatch {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceTarget {
+    #[serde(rename = "chatId")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub chat_id: Option<String>,
+    pub thread_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1420,8 +1495,9 @@ pub struct GetCheckoutFileDiffTextRequest {
     pub mode: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_ref: Option<String>,
+    #[serde(rename = "chatId")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub chat_id: Option<String>,
+    pub thread_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit_sha: Option<String>,
     pub diff_checksum: String,
@@ -1696,7 +1772,8 @@ pub struct TransferProgress {
 #[serde(rename_all = "camelCase")]
 pub struct HeldSendStatus {
     pub id: String,
-    pub chat_id: String,
+    #[serde(rename = "chatId")]
+    pub thread_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message_id: Option<String>,
     pub prompt: String,
@@ -1711,7 +1788,8 @@ pub struct HeldSendStatus {
 #[serde(rename_all = "camelCase")]
 pub struct WaitingMessage {
     pub id: String,
-    pub chat_id: String,
+    #[serde(rename = "chatId")]
+    pub thread_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message_id: Option<String>,
     pub prompt: String,
@@ -1733,8 +1811,9 @@ pub struct Connectivity {
     pub retry_at_ms: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_failure: Option<String>,
+    #[serde(rename = "chats")]
     #[serde(default)]
-    pub chats: Vec<ChatConnectivity>,
+    pub threads: Vec<ThreadConnectivity>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1749,7 +1828,7 @@ pub enum ConnectivityState {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum ChatSyncState {
+pub enum ThreadSyncState {
     Local,
     Waiting,
     Connecting,
@@ -1763,10 +1842,11 @@ pub enum ChatSyncState {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ChatConnectivity {
-    pub chat_id: String,
+pub struct ThreadConnectivity {
+    #[serde(rename = "chatId")]
+    pub thread_id: String,
     #[serde(default)]
-    pub sync_state: ChatSyncState,
+    pub sync_state: ThreadSyncState,
     pub connected: bool,
     #[serde(default)]
     pub delivery_live: bool,
@@ -1792,15 +1872,15 @@ mod tests {
     }
 
     #[test]
-    fn legacy_chat_connectivity_has_no_live_delivery_proof() {
-        let chat: ChatConnectivity = serde_json::from_value(serde_json::json!({
+    fn legacy_thread_connectivity_has_no_live_delivery_proof() {
+        let thread: ThreadConnectivity = serde_json::from_value(serde_json::json!({
             "chatId": "remote",
             "connected": true,
             "syncState": "synced"
         }))
         .unwrap();
-        assert!(!chat.delivery_live);
-        let mut live = chat;
+        assert!(!thread.delivery_live);
+        let mut live = thread;
         live.delivery_live = true;
         assert_eq!(serde_json::to_value(live).unwrap()["deliveryLive"], true);
     }
@@ -1966,7 +2046,7 @@ mod tests {
             path: "src/lib.rs".into(),
             mode: "branch".into(),
             base_ref: Some("main".into()),
-            chat_id: None,
+            thread_id: None,
             commit_sha: Some("deadbeef".into()),
             diff_checksum: "abc".into(),
         };
@@ -2006,7 +2086,7 @@ mod tests {
     fn workspace_file_requests_flatten_target_and_omit_options() {
         let request = ListWorkspaceDirectoryRequest {
             target: WorkspaceTarget {
-                chat_id: Some("chat-1".into()),
+                thread_id: Some("thread-1".into()),
                 space_id: None,
                 checkout_path: None,
             },
@@ -2018,7 +2098,7 @@ mod tests {
         assert_eq!(
             value,
             serde_json::json!({
-                "chatId": "chat-1",
+                "chatId": "thread-1",
                 "directory": "src/日本語",
                 "includeIgnored": false,
             })
@@ -2046,14 +2126,14 @@ mod tests {
             })
             .unwrap(),
         ];
-        assert!(requests.iter().all(|value| value["chatId"] == "chat-1"));
+        assert!(requests.iter().all(|value| value["chatId"] == "thread-1"));
     }
 
     #[test]
     fn warm_workspace_search_flattens_its_target() {
         let request: WarmWorkspaceSearchRequest =
-            serde_json::from_value(serde_json::json!({ "chatId": "chat-1", "pin": true })).unwrap();
-        assert_eq!(request.target.chat_id.as_deref(), Some("chat-1"));
+            serde_json::from_value(serde_json::json!({ "chatId": "thread-1", "pin": true })).unwrap();
+        assert_eq!(request.target.thread_id.as_deref(), Some("thread-1"));
         assert_eq!(
             serde_json::to_value(WarmWorkspaceSearchResult {
                 state: WorkspaceSearchIndexState::Building,
@@ -2298,7 +2378,7 @@ mod space_icon_tests {
 
 #[cfg(test)]
 mod child_kind_tests {
-    use super::{Chat, ChildKind};
+    use super::{Thread, ChildKind};
 
     fn row(extra: serde_json::Value) -> serde_json::Value {
         let mut row = serde_json::json!({
@@ -2314,15 +2394,15 @@ mod child_kind_tests {
 
     #[test]
     fn a_child_kind_round_trips_and_an_unknown_one_costs_only_itself() {
-        let chat: Chat = serde_json::from_value(row(serde_json::json!({ "childKind": "subagent" }))).unwrap();
-        assert_eq!(chat.child_kind, Some(ChildKind::Subagent));
-        assert_eq!(serde_json::to_value(&chat).unwrap()["childKind"], "subagent");
-        let side: Chat = serde_json::from_value(row(serde_json::json!({ "childKind": "side" }))).unwrap();
+        let thread: Thread = serde_json::from_value(row(serde_json::json!({ "childKind": "subagent" }))).unwrap();
+        assert_eq!(thread.child_kind, Some(ChildKind::Subagent));
+        assert_eq!(serde_json::to_value(&thread).unwrap()["childKind"], "subagent");
+        let side: Thread = serde_json::from_value(row(serde_json::json!({ "childKind": "side" }))).unwrap();
         assert_eq!(side.child_kind, Some(ChildKind::Side));
         for extra in [serde_json::json!({ "childKind": "orbit" }), serde_json::json!({ "childKind": 3 }), serde_json::json!({})] {
-            let chat: Chat = serde_json::from_value(row(extra)).unwrap();
-            assert_eq!(chat.child_kind, None);
-            assert!(serde_json::to_value(&chat).unwrap().get("childKind").is_none());
+            let thread: Thread = serde_json::from_value(row(extra)).unwrap();
+            assert_eq!(thread.child_kind, None);
+            assert!(serde_json::to_value(&thread).unwrap().get("childKind").is_none());
         }
     }
 }

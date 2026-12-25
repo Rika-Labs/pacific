@@ -394,8 +394,8 @@ impl Tools {
 
     pub(super) async fn call_plugin_tool(&self, name: &str, args: Value) -> Result<Value, String> {
         let mut params = json!({ "mcp_name": name, "args": args });
-        if let Some(chat) = &self.pacific.origin().chat_id {
-            params["chatId"] = json!(chat);
+        if let Some(thread) = &self.pacific.origin().thread_id {
+            params["chatId"] = json!(thread);
         }
         let reply = self
             .pacific
@@ -1014,9 +1014,9 @@ mod tests {
         }
     }
 
-    fn tools_for(engine: Arc<Engine>, chat: Option<&str>) -> Tools {
+    fn tools_for(engine: Arc<Engine>, thread: Option<&str>) -> Tools {
         let origin = Origin {
-            chat_id: chat.map(str::to_owned),
+            thread_id: thread.map(str::to_owned),
             ..Origin::default()
         };
         Tools::new(Arc::new(Pacific::with_client(memory_client(engine), origin)))
@@ -1035,7 +1035,7 @@ mod tests {
 
     #[tokio::test]
     async fn tools_list_includes_plugin_tools() {
-        let tools = tools_for(Arc::new(Engine::default()), Some("chat-1"));
+        let tools = tools_for(Arc::new(Engine::default()), Some("thread-1"));
         let listed = tools.list_all().await;
         assert!(listed.iter().any(|t| t.name == "whoami"));
         assert!(listed.iter().any(|t| t.name == CREATE_PLUGIN));
@@ -1065,9 +1065,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_plugin_tool_call_forwards_with_the_chat() {
+    async fn a_plugin_tool_call_forwards_with_the_thread() {
         let engine = Arc::new(Engine::default());
-        let tools = tools_for(engine.clone(), Some("chat-1"));
+        let tools = tools_for(engine.clone(), Some("thread-1"));
         let value = tools
             .call("word_count__count_words", json!({ "text": "a b c" }))
             .await
@@ -1081,7 +1081,7 @@ mod tests {
             &json!({
                 "mcp_name": "word_count__count_words",
                 "args": { "text": "a b c" },
-                "chatId": "chat-1",
+                "chatId": "thread-1",
             })
         );
     }

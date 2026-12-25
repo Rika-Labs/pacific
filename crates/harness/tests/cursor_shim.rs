@@ -531,14 +531,14 @@ async fn startup_catalog_rate_limit_retries_before_sending_but_auth_does_not() {
 #[tokio::test]
 async fn mcp_injection_reaches_sdk_on_create_and_resume_with_fresh_identity() {
     let fixture = SessionFixture::new();
-    for (resume, chat) in [(false, "first"), (true, "second")] {
+    for (resume, thread) in [(false, "first"), (true, "second")] {
         let (mut child, stdin, mut lines) = fixture
             .start_with_mcp(
                 "normal",
                 resume,
                 serde_json::json!({
                     "name": "pacific", "command": "/path with spaces/pacific", "args": ["mcp"],
-                    "env": {"PACIFIC_CHAT_ID": chat, "PACIFIC_IPC_PORT": "27699"},
+                    "env": {"PACIFIC_CHAT_ID": thread, "PACIFIC_IPC_PORT": "27699"},
                 }),
             )
             .await;
@@ -559,7 +559,7 @@ async fn mcp_injection_reaches_sdk_on_create_and_resume_with_fresh_identity() {
             options["mcpServers"]["pacific"]["args"],
             serde_json::json!(["mcp"])
         );
-        assert_eq!(options["mcpServers"]["pacific"]["env"]["PACIFIC_CHAT_ID"], chat);
+        assert_eq!(options["mcpServers"]["pacific"]["env"]["PACIFIC_CHAT_ID"], thread);
         assert_eq!(
             options["mcpServers"]["pacific"]["env"]["PACIFIC_IPC_PORT"],
             "27699"
@@ -922,7 +922,7 @@ async fn turn_frames(lines: &mut Frames) -> Vec<serde_json::Value> {
 }
 
 #[tokio::test]
-async fn known_sdk_internal_rejections_do_not_kill_the_chat() {
+async fn known_sdk_internal_rejections_do_not_kill_the_thread() {
     let fixture = SessionFixture::new();
     let (mut child, stdin, mut lines) = fixture.start("harmless-rejections", false).await;
     let frames = turn_frames(&mut lines).await;

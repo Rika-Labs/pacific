@@ -13,7 +13,7 @@ use pacific_proto::{
     AccessMode, HarnessId, ReasoningLevel, RunRequest, SandboxLevel, SessionStatus,
 };
 
-const CHAT: &str = "chat-agy-live";
+const THREAD: &str = "thread-agy-live";
 const DEVICE: &str = "dev-agy-live";
 
 struct EnvGuard {
@@ -97,11 +97,11 @@ fn pre_title(core: &EngineCore, cwd: &Path) {
         )
         .expect("create space");
     core.workspace
-        .create_chat(CHAT, Some("space-agy-live"), None, None, None)
-        .expect("create chat");
+        .create_thread(THREAD, Some("space-agy-live"), None, None, None)
+        .expect("create thread");
     core.workspace
-        .rename_chat(CHAT, "Antigravity Live E2E")
-        .expect("rename chat");
+        .rename_thread(THREAD, "Antigravity Live E2E")
+        .expect("rename thread");
 }
 
 fn make_request(
@@ -139,7 +139,7 @@ fn make_request(
 
 fn entries_now(core: &EngineCore) -> Vec<SessionMessageEntry> {
     core.doc_host
-        .open(CHAT)
+        .open(THREAD)
         .ok()
         .and_then(|h| h.doc().read_entries().ok())
         .unwrap_or_default()
@@ -251,7 +251,7 @@ async fn antigravity_1_5_live_e2e_discovery_steer_stop_and_corrupt_recovery() {
     pre_title(&core, &cwd);
     core.doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Run {
                 request: make_request(
                     &cwd,
@@ -280,7 +280,7 @@ async fn antigravity_1_5_live_e2e_discovery_steer_stop_and_corrupt_recovery() {
     wait_for(
         || {
             core.workspace
-                .chat(CHAT)
+                .thread(THREAD)
                 .ok()
                 .flatten()
                 .and_then(|c| c.harness_session_id)
@@ -292,7 +292,7 @@ async fn antigravity_1_5_live_e2e_discovery_steer_stop_and_corrupt_recovery() {
     .await;
     let session_id = core
         .workspace
-        .chat(CHAT)
+        .thread(THREAD)
         .unwrap()
         .unwrap()
         .harness_session_id
@@ -303,7 +303,7 @@ async fn antigravity_1_5_live_e2e_discovery_steer_stop_and_corrupt_recovery() {
     let before_steer = complete_assistant_count(&core);
     core.doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Run {
                 request: make_request(
                     &cwd,
@@ -330,7 +330,7 @@ async fn antigravity_1_5_live_e2e_discovery_steer_stop_and_corrupt_recovery() {
     .await;
     core.sessions
         .steer(
-            CHAT,
+            THREAD,
             "Stop writing the essay immediately. Do not call tools. Reply with only the exact token STEER-OK.".into(),
             Some("msg-2-steer".into()),
         )
@@ -339,7 +339,7 @@ async fn antigravity_1_5_live_e2e_discovery_steer_stop_and_corrupt_recovery() {
     wait_for(
         || {
             core.sessions
-                .session_status(CHAT)
+                .session_status(THREAD)
                 .is_some_and(|s| s.status == SessionStatus::Idle)
                 && complete_assistant_count(&core) > before_steer
         },
@@ -368,7 +368,7 @@ async fn antigravity_1_5_live_e2e_discovery_steer_stop_and_corrupt_recovery() {
     eprintln!("[4/6] Testing mid-turn Stop + follow-up...");
     core.doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Run {
                 request: make_request(
                     &cwd,
@@ -393,11 +393,11 @@ async fn antigravity_1_5_live_e2e_discovery_steer_stop_and_corrupt_recovery() {
         "turn 3 streaming text before Stop",
     )
     .await;
-    core.sessions.interrupt(CHAT).await.expect("interrupt succeeds");
+    core.sessions.interrupt(THREAD).await.expect("interrupt succeeds");
     wait_for(
         || {
             core.sessions
-                .session_status(CHAT)
+                .session_status(THREAD)
                 .is_some_and(|s| s.status == SessionStatus::Idle)
         },
         30,
@@ -435,7 +435,7 @@ async fn antigravity_1_5_live_e2e_discovery_steer_stop_and_corrupt_recovery() {
     let before_recovery = complete_assistant_count(&core);
     core.doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Run {
                 request: make_request(
                     &cwd,
@@ -477,7 +477,7 @@ async fn antigravity_1_5_live_e2e_discovery_steer_stop_and_corrupt_recovery() {
     wait_for(
         || {
             core.workspace
-                .chat(CHAT)
+                .thread(THREAD)
                 .ok()
                 .flatten()
                 .and_then(|c| c.harness_session_id)
@@ -489,7 +489,7 @@ async fn antigravity_1_5_live_e2e_discovery_steer_stop_and_corrupt_recovery() {
     .await;
     let new_session_id = core
         .workspace
-        .chat(CHAT)
+        .thread(THREAD)
         .unwrap()
         .unwrap()
         .harness_session_id
@@ -561,7 +561,7 @@ async fn antigravity_live_neon_streams_reasoning_summaries() {
     );
     core.doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Run {
                 request: req,
                 message_id: "neon-think-1".into(),

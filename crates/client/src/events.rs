@@ -14,8 +14,8 @@ pub const MIN_INTERVAL: Duration = Duration::from_millis(16);
 #[derive(Debug, Clone, PartialEq)]
 pub enum ClientEvent {
     WorkspaceChanged { revision: u64 },
-    SessionChanged { chat_id: String, revision: u64 },
-    ComposerChanged { chat_id: String, revision: u64 },
+    SessionChanged { thread_id: String, revision: u64 },
+    ComposerChanged { thread_id: String, revision: u64 },
     ConnectivityChanged(Connectivity),
     AuthRefreshed(AuthTokens),
     AuthExpired { reason: String },
@@ -52,11 +52,11 @@ impl Pending {
         if let Some(revision) = self.workspace.take() {
             out.push(ClientEvent::WorkspaceChanged { revision });
         }
-        for (chat_id, revision) in std::mem::take(&mut self.sessions) {
-            out.push(ClientEvent::SessionChanged { chat_id, revision });
+        for (thread_id, revision) in std::mem::take(&mut self.sessions) {
+            out.push(ClientEvent::SessionChanged { thread_id, revision });
         }
-        for (chat_id, revision) in std::mem::take(&mut self.composers) {
-            out.push(ClientEvent::ComposerChanged { chat_id, revision });
+        for (thread_id, revision) in std::mem::take(&mut self.composers) {
+            out.push(ClientEvent::ComposerChanged { thread_id, revision });
         }
         out
     }
@@ -108,19 +108,19 @@ impl EventPump {
         self.notify.notify_one();
     }
 
-    pub(crate) fn session(&self, chat_id: &str, revision: u64) {
+    pub(crate) fn session(&self, thread_id: &str, revision: u64) {
         {
             let mut pending = lock(&self.pending);
-            let slot = pending.sessions.entry(chat_id.to_owned()).or_default();
+            let slot = pending.sessions.entry(thread_id.to_owned()).or_default();
             *slot = (*slot).max(revision);
         }
         self.notify.notify_one();
     }
 
-    pub(crate) fn composer(&self, chat_id: &str, revision: u64) {
+    pub(crate) fn composer(&self, thread_id: &str, revision: u64) {
         {
             let mut pending = lock(&self.pending);
-            let slot = pending.composers.entry(chat_id.to_owned()).or_default();
+            let slot = pending.composers.entry(thread_id.to_owned()).or_default();
             *slot = (*slot).max(revision);
         }
         self.notify.notify_one();

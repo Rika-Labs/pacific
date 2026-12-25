@@ -19,8 +19,8 @@ pub(crate) fn start(inner: &Arc<ClientInner>, wake: Arc<Notify>, cancel: Cancell
         loop {
             let notified = wake.notified();
             while let Some(result) = tasks.try_join_next() {
-                if let Ok(chat) = result {
-                    active.remove(&chat);
+                if let Ok(thread) = result {
+                    active.remove(&thread);
                 }
             }
             tokio::select! {
@@ -35,12 +35,12 @@ pub(crate) fn start(inner: &Arc<ClientInner>, wake: Arc<Notify>, cancel: Cancell
                         if page.is_empty() {
                             after.clear();
                         }
-                        for chat in page {
+                        for thread in page {
                             if active.len() >= MAX_ACTIVE {
                                 break;
                             }
-                            after = chat.clone();
-                            if inner.workspace.chat(&chat).is_none() || !active.insert(chat.clone()) {
+                            after = thread.clone();
+                            if inner.workspace.thread(&thread).is_none() || !active.insert(thread.clone()) {
                                 continue;
                             }
                             let inner = Arc::downgrade(&inner);
@@ -48,9 +48,9 @@ pub(crate) fn start(inner: &Arc<ClientInner>, wake: Arc<Notify>, cancel: Cancell
                             tasks.spawn(async move {
                                 tokio::select! {
                                     _ = cancel.cancelled() => {},
-                                    _ = tokio::time::timeout(Duration::from_secs(12), deliver(inner, &chat)) => {},
+                                    _ = tokio::time::timeout(Duration::from_secs(12), deliver(inner, &thread)) => {},
                                 }
-                                chat
+                                thread
                             });
                         }
                     }
@@ -67,10 +67,10 @@ pub(crate) fn start(inner: &Arc<ClientInner>, wake: Arc<Notify>, cancel: Cancell
     });
 }
 
-async fn deliver(weak: std::sync::Weak<ClientInner>, chat: &str) {
+async fn deliver(weak: std::sync::Weak<ClientInner>, thread: &str) {
     let _session = {
         let Some(inner) = weak.upgrade() else { return };
-        let Ok(session) = inner.resume_delivery(chat) else {
+        let Ok(session) = inner.resume_delivery(thread) else {
             return;
         };
         session
@@ -79,29 +79,29 @@ async fn deliver(weak: std::sync::Weak<ClientInner>, chat: &str) {
     loop {
         let Some(inner) = weak.upgrade() else { return };
         let Some(live) = inner.live() else { return };
-        let Some(row) = inner.workspace.chat(chat) else {
+        let Some(row) = inner.workspace.thread(thread) else {
             return;
         };
-        let version = match live.store.sync_job_version(chat, JOB) {
+        let version = match live.store.sync_job_version(thread, JOB) {
             Ok(version) => version,
             Err(err) => {
-                tracing::warn!(%err, %chat, "delivery receipt load failed");
+                tracing::warn!(%err, %thread, "delivery receipt load failed");
                 None
             }
         };
-        let rows_flushed = live.store.has_pending_chat_updates(chat).ok() == Some(false);
+        let rows_flushed = live.store.has_pending_thread_updates(thread).ok() == Some(false);
         let result = async {
             let token = inner.tokens.bearer().await?;
             let response = crate::auth::http()
                 .post(super::urls::nudge(&live.edge, &row.device_id))
                 .bearer_auth(token)
-                .json(&serde_json::json!({ "chatId": chat }))
+                .json(&serde_json::json!({ "chatId": thread }))
                 .timeout(Duration::from_secs(10))
                 .send()
                 .await
                 .map_err(|err| crate::ClientError::Network(err.to_string()))?;
             if matches!(response.status().as_u16(), 400 | 403) {
-                tracing::warn!(%chat, status = response.status().as_u16(), "host wake refused; not retrying");
+                tracing::warn!(%thread, status = response.status().as_u16(), "host wake refused; not retrying");
                 return Ok(());
             }
             if !response.status().is_success() {
@@ -114,12 +114,12 @@ async fn deliver(weak: std::sync::Weak<ClientInner>, chat: &str) {
         }
         .await;
         if result.is_ok() && rows_flushed {
-            match live.store.has_pending_chat_updates(chat) {
+            match live.store.has_pending_thread_updates(thread) {
                 Ok(false) => {
                     if let Some(version) = version {
-                        if let Err(err) = live.store.complete_sync_job(chat, JOB, version) {
-                            tracing::warn!(%err, %chat, "delivery receipt completion failed");
-                        } else if live.store.sync_job_version(chat, JOB).ok() == Some(None) {
+                        if let Err(err) = live.store.complete_sync_job(thread, JOB, version) {
+                            tracing::warn!(%err, %thread, "delivery receipt completion failed");
+                        } else if live.store.sync_job_version(thread, JOB).ok() == Some(None) {
                             return;
                         }
                     } else {
@@ -127,10 +127,10 @@ async fn deliver(weak: std::sync::Weak<ClientInner>, chat: &str) {
                     }
                 }
                 Ok(true) => {}
-                Err(err) => tracing::warn!(%err, %chat, "delivery outbox check failed"),
+                Err(err) => tracing::warn!(%err, %thread, "delivery outbox check failed"),
             }
         } else if let Err(err) = result {
-            tracing::debug!(%err, %chat, "host wake retrying");
+            tracing::debug!(%err, %thread, "host wake retrying");
         }
         let cancel = inner.cancel.clone();
         drop(inner);

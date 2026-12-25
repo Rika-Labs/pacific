@@ -93,12 +93,12 @@ transcript/  TranscriptState (layout engine + viewport: anchoring, follow the
              tail), Transcript (virtualized rows over LayoutFrame), RowModel
              (canvas painter for Rust display lists, streaming veil, fades),
              Widgets (copy, disclosures, tool rail, shimmer, images…)
-terminal/    TerminalView (a shell on the chat's host: paints the Rust
+terminal/    TerminalView (a shell on the thread's host: paints the Rust
              emulator's frames, IME and hardware keys, scrollback fling,
              pinch to resize, selection), TerminalGlyphs (box drawing, blocks)
 ui/          Sign-in and the welcome pages, sessions (a Material 3 bottom
              app bar with the New session FAB), session + composer,
-             companions (subagents, side chats, terminals: chips above the
+             companions (subagents, side threads, terminals: chips above the
              composer and a sheet), subagent transcripts, terminal + key bar,
              new session (Cloud too), search, settings, and Cloud: Providers,
              an agent's accounts, Cloud, Billing, GitHub, Cloud projects.
@@ -116,7 +116,7 @@ Mirrors the iOS launch arguments:
 
 ```sh
 adb shell am start -n sh.rikalabs.pacific.android/.MainActivity \
-  --ez demo true --es route chat:chat-veil
+  --ez demo true --es route thread:thread-veil
 ```
 
 | Extra | Effect |
@@ -124,10 +124,10 @@ adb shell am start -n sh.rikalabs.pacific.android/.MainActivity \
 | `--ez demo true` | Offline demo workspace (Rust `DemoHost`) |
 | `--ez fast true` / `--ez longreply true` | Demo stream speed / reply length |
 | `--ez big true` / `--ez huge true` | Demo transcripts with 120 / 600 turns |
-| `--es route chat:<id>` / `new` / `search` / `settings` (`more`) / `archived` | Open a screen at launch (with nobody signed in, on the demo) |
+| `--es route thread:<id>` / `new` / `search` / `settings` (`more`) / `archived` | Open a screen at launch (with nobody signed in, on the demo) |
 | `--es route cloud` / `cloud:billing` / `cloud:repos` / `billing` / `providers[:cloud\|:<device id>]` / `accounts:cloud:<harness>` / `accounts:device:<id>:<harness>` / `new:cloud` / `welcome[:<step>]` | Cloud pages, a new session set to Cloud, the welcome pages |
 | `--ez cloud true` | Offer Cloud in the demo (its pages read the demo's Cloud) |
-| `--es companion companions` / `terminal` / `side-chat:<id>` / `subagent:<tool id>` / `model-picker` | With `route chat:<id>`, open the companions sheet, a terminal, a side chat, a subagent or the model picker over it (`model-picker` also works with `route new`) |
+| `--es companion companions` / `terminal` / `side-thread:<id>` / `subagent:<tool id>` / `model-picker` | With `route thread:<id>`, open the companions sheet, a terminal, a side thread, a subagent or the model picker over it (`model-picker` also works with `route new`) |
 | `--ez terminal-demo true` | The opened terminal types a short script (screenshots) |
 | `--ez signedout true` | Clear stored credentials |
 | `--es wallpaper <path>` / `none` | Set (or clear) the wallpaper from a file the app can read, e.g. `adb push art.jpg /data/local/tmp/ && adb shell run-as sh.rikalabs.pacific.android cp /data/local/tmp/art.jpg files/` then `--es wallpaper /data/user/0/sh.rikalabs.pacific.android/files/art.jpg` |

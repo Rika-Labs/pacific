@@ -15,7 +15,7 @@ return ui.column {
 	Activity {
 		tools = function()
 			return {
-				{ id = "t1", kind = "read", verb = "Read", target = "chat.rs" },
+				{ id = "t1", kind = "read", verb = "Read", target = "thread.rs" },
 				{ id = "t2", kind = "exec", verb = "Ran", target = "cargo test" },
 			}
 		end,

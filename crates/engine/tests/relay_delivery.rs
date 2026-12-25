@@ -26,7 +26,7 @@ use pacific_rpc::{
     encode_device_frame, methods,
 };
 
-const CHAT: &str = "chat-relay-fallback";
+const THREAD: &str = "chat-relay-fallback";
 
 #[derive(Default)]
 struct RelayState {
@@ -176,7 +176,7 @@ fn assemble(dir: &std::path::Path, device_id: &str) -> EngineCore {
 
 fn complete_assistant_count(core: &EngineCore) -> usize {
     core.doc_host
-        .open(CHAT)
+        .open(THREAD)
         .ok()
         .and_then(|h| h.doc().read_entries().ok())
         .unwrap_or_default()
@@ -213,13 +213,13 @@ async fn rows_dark_command_delivers_over_the_peer_relay_exactly_once() {
     client_a
         .call(
             methods::MUTATE,
-            serde_json::json!({ "op": "createChat", "chatId": CHAT, "deviceId": "device-b" }),
+            serde_json::json!({ "op": "createChat", "chatId": THREAD, "deviceId": "device-b" }),
         )
         .await
         .expect("createChat on A");
     core_b
         .workspace
-        .rename_chat(CHAT, "Pre-titled")
+        .rename_thread(THREAD, "Pre-titled")
         .expect("pre-title on B (no auto-title harness run)");
 
     let command = serde_json::to_value(SessionCommandPayload::Run {
@@ -251,7 +251,7 @@ async fn rows_dark_command_delivers_over_the_peer_relay_exactly_once() {
     client_a
         .call(
             methods::QUEUE_COMMAND,
-            serde_json::json!({ "chatId": CHAT, "command": command }),
+            serde_json::json!({ "chatId": THREAD, "command": command }),
         )
         .await
         .expect("queue on A");
@@ -269,7 +269,7 @@ async fn rows_dark_command_delivers_over_the_peer_relay_exactly_once() {
     }
     let entries = core_b
         .doc_host
-        .open(CHAT)
+        .open(THREAD)
         .expect("open on B")
         .doc()
         .read_entries()
@@ -283,7 +283,7 @@ async fn rows_dark_command_delivers_over_the_peer_relay_exactly_once() {
 
     let entry = core_a
         .doc_host
-        .open(CHAT)
+        .open(THREAD)
         .expect("open on A")
         .doc()
         .read_commands()
@@ -291,14 +291,14 @@ async fn rows_dark_command_delivers_over_the_peer_relay_exactly_once() {
         .into_iter()
         .next()
         .expect("A queued exactly one command");
-    let handle_b = core_b.doc_host.open(CHAT).expect("open on B");
+    let handle_b = core_b.doc_host.open(THREAD).expect("open on B");
     handle_b
         .doc()
         .queue_command(&entry)
         .expect("simulate the synced doc row");
     let dup = core_b
         .doc_host
-        .ingest_relayed_command(CHAT, entry)
+        .ingest_relayed_command(THREAD, entry)
         .await
         .expect("duplicate relay accepted");
     assert_eq!(dup, "duplicate");

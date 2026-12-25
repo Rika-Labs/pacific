@@ -33,12 +33,12 @@ local FILES: { Mentions.Item } = {
 
 local COMMANDS: { Mentions.Item } = {
 	{ value = "model", label = "/model", detail = "Choose the agent, model and reasoning", icon = "command" },
-	{ value = "new", label = "/new", detail = "Start a new chat", icon = "command" },
-	{ value = "resume", label = "/resume", detail = "Pick up an earlier chat", icon = "command" },
+	{ value = "new", label = "/new", detail = "Start a new thread", icon = "command" },
+	{ value = "resume", label = "/resume", detail = "Pick up an earlier thread", icon = "command" },
 	{ value = "diff", label = "/diff", detail = "Review the changes so far", icon = "command" },
 	{ value = "files", label = "/files", detail = "Browse the checkout", icon = "command" },
 	{ value = "terminal", label = "/terminal", detail = "Open a terminal", icon = "command" },
-	{ value = "rename", label = "/rename", detail = "Rename this chat", icon = "command" },
+	{ value = "rename", label = "/rename", detail = "Rename this thread", icon = "command" },
 	{ value = "stop", label = "/stop", detail = "Stop the agent", icon = "command" },
 	{ value = "compact", label = "/compact", detail = "Fold the conversation so far into a summary", icon = "command" },
 	{ value = "review", label = "/review", detail = "Review the branch for bugs · <what to look for>", icon = "command" },
@@ -161,7 +161,7 @@ local TITLES = {
 	"Audit the sync engine's retry and backoff paths for races",
 	"read the docs",
 	"find the flaky test",
-	"Reproduce the transcript scroll jump on a 4,000-message chat and bisect it",
+	"Reproduce the transcript scroll jump on a 4,000-message thread and bisect it",
 	"check the lockfile",
 	"summarise PR 1171",
 	"trace the composer's tray heights through a reload",
@@ -254,7 +254,7 @@ local NOTICES: { [string]: Notice } = {
 	too_large = { tone = "danger", text = "Pacific.app.zip is too large (24 MB max)." },
 	too_many = { tone = "warning", text = "Up to 20 files at a time. 2 were left out." },
 	restored = { tone = "neutral", text = "Draft restored from Tuesday." },
-	archived = { tone = "neutral", text = "This chat is archived." },
+	archived = { tone = "neutral", text = "This thread is archived." },
 }
 
 M.QUESTION = QUESTION

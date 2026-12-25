@@ -5,7 +5,7 @@ local function open(): any
 	return app
 end
 
-test("a plugin's page is a row in the sidebar that opens it over the chats", function()
+test("a plugin's page is a row in the sidebar that opens it over the threads", function()
 	local app = open()
 	expect(app:has(".plugin-page-row")).to_be(false)
 	app:command("page")
@@ -26,12 +26,12 @@ test("a plugin's tab opens in the session's panel, once", function()
 	app:frames(20)
 	app:command("tab")
 	app:frames(40)
-	expect(app:wait('#panel-strip >> role:tab "PR 12"', { timeout_ms = 15000 })).to_be(true)
+	expect(app:wait('#session-tabs >> role:tab "PR 12"', { timeout_ms = 15000 })).to_be(true)
 	expect(app:has(".plugin-tab.plugin-prs")).to_be(true)
 	app:command("tab")
 	app:frames(20)
 	local n = 0
-	for _ in app:tree("#panel-strip"):gmatch('"PR 12"') do
+	for _ in app:tree("#session-tabs"):gmatch('"PR 12"') do
 		n += 1
 	end
 	expect(n).to_be(1)

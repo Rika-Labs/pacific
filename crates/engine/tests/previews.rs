@@ -19,7 +19,7 @@ fn service(device: &str, cwd: &std::path::Path, id: &str) -> PreviewService {
         cwd: cwd.to_string_lossy().into_owned(),
         started_at: 1,
         pacific_owned: true,
-        chat_id: None,
+        thread_id: None,
         process: String::new(),
         public_url: None,
     }
@@ -39,7 +39,7 @@ async fn preview_watch_follows_the_session_checkout_and_owning_device() {
     )
     .unwrap();
     core.workspace
-        .create_chat(
+        .create_thread(
             "chat",
             None,
             Some("peer"),
@@ -73,7 +73,7 @@ async fn preview_watch_follows_the_session_checkout_and_owning_device() {
     assert_eq!(first["services"][0]["id"], "a");
     assert_eq!(first["remote"], true);
     core.workspace
-        .set_chat_cwd("chat", &b.to_string_lossy())
+        .set_thread_cwd("chat", &b.to_string_lossy())
         .unwrap();
     let next = tokio::time::timeout(Duration::from_secs(2), stream.next())
         .await

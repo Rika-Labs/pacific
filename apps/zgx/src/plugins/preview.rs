@@ -32,15 +32,15 @@ pub const BLOCKED: &[&str] = &[
     "files.move",
     "files.delete",
     "files.open_external",
-    "chat.send",
-    "chat.respond",
-    "chat.respond_child",
-    "chat.queue",
-    "chat.queue_edit",
-    "chat.queue_finish",
-    "chat.retry",
-    "chat.remove_held",
-    "chat.configure",
+    "thread.send",
+    "thread.respond",
+    "thread.respond_child",
+    "thread.queue",
+    "thread.queue_edit",
+    "thread.queue_finish",
+    "thread.retry",
+    "thread.remove_held",
+    "thread.configure",
     "agents.install",
     "agents.set_key",
     "agents.add_key",
@@ -1487,10 +1487,10 @@ return ui.column { P {} }"#;
         set(None);
         assert!(refuse("terminal.start").is_ok(), "nothing in preview: all allowed");
         set(Some(Preview { id: "agent".into(), name: "Agent's".into() }));
-        for action in ["terminal.start", "terminal.write", "account.sign_out", "account.delete", "plugins.install", "templates.use", "files.write", "chat.send", "chat.respond", "chat.retry", "chat.queue_edit", "chat.queue_finish", "chat.configure", "files.open_external", "github.forget", "github.disconnect"] {
+        for action in ["terminal.start", "terminal.write", "account.sign_out", "account.delete", "plugins.install", "templates.use", "files.write", "thread.send", "thread.respond", "thread.retry", "thread.queue_edit", "thread.queue_finish", "thread.configure", "files.open_external", "github.forget", "github.disconnect"] {
             assert!(refuse(action).is_err(), "{action}");
         }
-        for action in ["files.read", "files.list", "chat.open", "appearance", "templates.review", "sessions.seen"] {
+        for action in ["files.read", "files.list", "thread.open", "appearance", "templates.review", "sessions.seen"] {
             assert!(refuse(action).is_ok(), "{action}");
         }
         set(None);

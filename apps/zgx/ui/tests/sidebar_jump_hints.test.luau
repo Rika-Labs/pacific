@@ -6,8 +6,12 @@ local function open(): any
 	local app = mount("shell_fixture.luau")
 	app:resize(1200, 900)
 	app:frames(30)
-	mac = app:has(`{SIDE} >> "⌘N"`)
-	expect(mac or app:has(`{SIDE} >> "Ctrl+N"`)).to_be(true)
+	app:set_state("shell_jump_hints", true)
+	app:frames(2)
+	mac = app:has(`{SIDE} >> "⌘1"`)
+	expect(mac or app:has(`{SIDE} >> "Ctrl+1"`)).to_be(true)
+	app:set_state("shell_jump_hints", false)
+	app:frames(2)
 	return app
 end
 

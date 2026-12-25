@@ -3,7 +3,7 @@ local ds = require("@ds")
 ds.setup()
 local T = require("@ds/transcript")
 local Lightbox = require("@ds/lightbox")
-local ReplyImages = require("@app/screens/chat/reply_images")
+local ReplyImages = require("@app/screens/thread/reply_images")
 
 local reads = ui.state("fixture_reads", "")
 local delay = ui.state("fixture_delay", 0)
@@ -23,7 +23,7 @@ local function stub(prefix: string): (target: any, path: string) -> any
 					if string.sub(rel, 1, 7) == "assets/" then
 						ok({ src = rel })
 					else
-						err("No such file in the chat's folder")
+						err("No such file in the thread's folder")
 					end
 				end
 				if delay:peek() > 0 then
@@ -37,7 +37,7 @@ local function stub(prefix: string): (target: any, path: string) -> any
 end
 
 local function session(): any
-	return { id = "chat-1", cwd = "/work", device = if here:get() then nil else "far", here = "mac" }
+	return { id = "thread-1", cwd = "/work", device = if here:get() then nil else "far", here = "mac" }
 end
 local pictures = ReplyImages.for_session(session, stub("/work/"))
 local sent = ReplyImages.for_attachments(session, stub(""))

@@ -163,8 +163,8 @@ impl VoiceView {
         }
     }
 
-    pub fn chat_id(&self) -> Option<&str> {
-        self.snapshot.as_ref().map(|s| s.chat_id.as_str())
+    pub fn thread_id(&self) -> Option<&str> {
+        self.snapshot.as_ref().map(|s| s.thread_id.as_str())
     }
 
     pub fn caption(&self) -> &str {
@@ -284,7 +284,7 @@ mod tests {
     fn snapshot(generation: u64) -> VoiceSnapshot {
         VoiceSnapshot {
             session_id: "session".into(),
-            chat_id: "voice-orchestrator-full-id".into(),
+            thread_id: "voice-orchestrator-full-id".into(),
             generation,
             phase: VoicePhase::Active,
             muted: false,
@@ -318,7 +318,7 @@ mod tests {
             },
             now
         ));
-        assert_eq!(view.chat_id(), Some("voice-orchestrator-full-id"));
+        assert_eq!(view.thread_id(), Some("voice-orchestrator-full-id"));
         assert_eq!(view.orb_state(), OrbState::Listening);
         view.reduce(
             VoiceEvent::Levels {

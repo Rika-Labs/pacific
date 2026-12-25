@@ -696,7 +696,7 @@ impl TerminalSession {
 impl CoreClient {
     pub async fn open_terminal(
         &self,
-        chat_id: String,
+        thread_id: String,
         cols: u16,
         rows: u16,
         listener: Arc<dyn TerminalListener>,
@@ -704,7 +704,7 @@ impl CoreClient {
         let client = self.client.clone();
         let opener = client.clone();
         let info =
-            zc::runtime::run(async move { opener.open_terminal(&chat_id, cols, rows).await })
+            zc::runtime::run(async move { opener.open_terminal(&thread_id, cols, rows).await })
                 .await
                 .map_err(CoreError::from)?;
         Ok(TerminalSession::start(&client, info, cols, rows, listener))

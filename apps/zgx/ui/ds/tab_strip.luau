@@ -6,8 +6,35 @@ end
 
 local M = {}
 
+local function token(name: string, fallback: number): number
+	local v = ui.theme.get(`pacific.tabs.{name}`)
+	return if type(v) == "number" then v else fallback
+end
+function M.height(): number
+	return token("height", 32)
+end
+function M.width(): number
+	return token("width", 180)
+end
+function M.label(): number
+	return token("label", 160)
+end
+function M.group_inset(): number
+	return token("group.inset", 2)
+end
+function M.group_dim(): number
+	return token("group.dim", 0.6)
+end
+
+M.LEAST_MARK = 24
+export type Mark = { x: number, w: number }
+
 local function gap(): number
 	return (ui.theme.get("pacific.space.hair") :: number?) or 2
+end
+
+local function tall(h: number | (() -> number)): number
+	return if type(h) == "function" then h() else h
 end
 
 local function left_in(list: { string }, width: (string) -> number, id: string): number
@@ -31,7 +58,7 @@ function M.Wash(lit: () -> boolean): Node
 		top = 0,
 		right = 0,
 		bottom = 0,
-		rounded = "$radius.lg",
+		rounded = "$pacific.tabs.radius",
 		bg = "$hover",
 		pointer_events = "none",
 		opacity = motion.tween(on, motion.hover()),
@@ -76,9 +103,10 @@ export type HighlightProps = {
 	width: (id: string) -> number,
 	content: any,
 	selected: () -> string?,
-	h: number,
+	h: number | (() -> number),
 	rounded: string,
 	hidden: (() -> boolean)?,
+	inset: (() -> number)?,
 }
 
 function M.Highlight(props: HighlightProps): Node
@@ -101,20 +129,26 @@ function M.Highlight(props: HighlightProps): Node
 		end
 		return false
 	end
+	local function inset(): number
+		return if props.inset then props.inset() else 0
+	end
 	local pill = ui.presence(function(): string?
 		return if measured() then "on" else nil
 	end, function(): Node
 		return ui.div {
 			id = id_of(props.key, "chosen"),
-			h = props.h,
+			h = function(): number
+				return tall(props.h) - 2 * inset()
+			end,
+			y = inset,
 			rounded = props.rounded,
 			bg = "$pacific.selected.flat.bg",
 			pointer_events = "none",
 			x = motion.spring(ui.computed(function(): number
-				return left_in(props.order(), props.width, chosen())
+				return left_in(props.order(), props.width, chosen()) + inset()
 			end), motion.TAB_SLIDE_SPRING),
 			w = motion.spring(ui.computed(function(): number
-				return props.width(chosen())
+				return math.max(props.width(chosen()) - 2 * inset(), 0)
 			end), motion.TAB_SLIDE_SPRING),
 			opacity = function(): number
 				return if props.hidden and props.hidden() then 0 else 1
@@ -133,8 +167,9 @@ export type Props = {
 	selected: () -> string?,
 	face: (id: string) -> Node,
 	commit: (id: string, index: number) -> (),
-	on_away: ((away: boolean) -> ())?,
-	h: number,
+	on_away: ((away: boolean, id: string) -> ())?,
+	is_mine: ((payload: any, id: string) -> boolean)?,
+	h: number | (() -> number),
 	rounded: string,
 }
 
@@ -286,8 +321,9 @@ function M.new(props: Props)
 			return
 		end
 		phase:set(to)
-		if props.on_away and (was == "away") ~= (to == "away") then
-			props.on_away(to == "away")
+		local id = held:peek()
+		if props.on_away and id and (was == "away") ~= (to == "away") then
+			props.on_away(to == "away", id)
 		end
 	end
 	local function present(id: string): boolean
@@ -297,8 +333,8 @@ function M.new(props: Props)
 	local function finish()
 		stop_edge()
 		settle = nil
-		held:set(nil)
 		set_phase("idle")
+		held:set(nil)
 	end
 
 	local function settle_in()
@@ -327,6 +363,29 @@ function M.new(props: Props)
 
 	function self.busy(): boolean
 		return held:peek() ~= nil
+	end
+
+	function self.held(): string?
+		return if phase:get() == "away" then nil else held:get()
+	end
+
+	function self.span(first: string, last: string): Mark?
+		local list = order:get()
+		local _ = props.content.width
+		if not table.find(list, first) or not table.find(list, last) then
+			return nil
+		end
+		for _, id in list do
+			if width(id) <= 0 then
+				return nil
+			end
+			if id == last then
+				break
+			end
+		end
+		local x = left_in(list, width, first)
+		local right = left_in(list, width, last) + width(last)
+		return if right > x then { x = x, w = right - x } else nil
 	end
 
 	function self.press(e: any)
@@ -370,7 +429,7 @@ function M.new(props: Props)
 			shadow = shadow,
 			ui.row {
 				w = held_w,
-				h = props.h,
+				h = tall(props.h),
 				rounded = props.rounded,
 				bg = if props.selected() == id then "$pacific.selected.flat.bg" else "$hover",
 				color = "$text.primary",
@@ -395,7 +454,10 @@ function M.new(props: Props)
 
 	local function carried(payload: any): boolean
 		local id = held:peek()
-		return id ~= nil and type(payload) == "table" and payload[props.key] == id
+		if id == nil or type(payload) ~= "table" then
+			return false
+		end
+		return if props.is_mine then props.is_mine(payload, id) else payload[props.key] == id
 	end
 
 	local function track(e: any)
@@ -476,15 +538,40 @@ function M.new(props: Props)
 			relative = true,
 			grow = 1,
 			min_w = 0,
-			h = props.h,
+			h = function(): number
+				return tall(props.h)
+			end,
 			items = "center",
 			scroll,
 			layer,
 		}
 	end
 
-	function self.Highlight(): Node
+	function self.mark(): Mark?
+		local id = props.selected()
+		local view = frame.width or 0
+		if not id or view <= 0 or held:get() == id then
+			return nil
+		end
+		local _ = props.content.width
+		local left = -(props.offset:get() or 0)
+		for _, k in order:get() do
+			local w = props.width(k)
+			if w <= 0 then
+				return nil
+			end
+			if k == id then
+				local from, to = math.max(left, 0), math.min(left + w, view)
+				return if to - from >= M.LEAST_MARK then { x = from, w = to - from } else nil
+			end
+			left += w + gap()
+		end
+		return nil
+	end
+
+	function self.Highlight(attached: (() -> boolean)?, inset: (() -> number)?): Node
 		return M.Highlight {
+			inset = inset,
 			key = props.key,
 			order = function(): { string }
 				return order:get()
@@ -495,6 +582,9 @@ function M.new(props: Props)
 			h = props.h,
 			rounded = props.rounded,
 			hidden = function(): boolean
+				if attached and attached() then
+					return true
+				end
 				local ph = phase:get()
 				return held:get() ~= nil and held:get() == props.selected() and (ph == "lifted" or ph == "settling")
 			end,

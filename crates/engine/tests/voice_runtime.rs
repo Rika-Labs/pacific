@@ -44,7 +44,7 @@ async fn native_core(temp: &tempfile::TempDir) -> EngineCore {
     let config =
         serde_json::from_value(json!({"harness":"codex","sandbox":"danger-full-access"})).unwrap();
     core.workspace
-        .create_chat(
+        .create_thread(
             "native-voice",
             None,
             Some(&core.device_id),
@@ -58,7 +58,7 @@ async fn native_core(temp: &tempfile::TempDir) -> EngineCore {
 #[cfg(unix)]
 #[tokio::test]
 async fn remote_failed_prepare_after_rotation_preserves_thread_for_retry() {
-    use pacific_proto::voice::{ORCHESTRATOR_CHAT_PREFIX, remote as wire};
+    use pacific_proto::voice::{ORCHESTRATOR_THREAD_PREFIX, remote as wire};
     let temp = tempfile::tempdir().unwrap();
     let core = native_core(&temp).await;
     let client = pacific_rpc::memory_client(core.rpc_service());
@@ -71,9 +71,9 @@ async fn remote_failed_prepare_after_rotation_preserves_thread_for_retry() {
     };
     let envelope = |p: serde_json::Value| json!({"targetDeviceId":core.device_id,"payload":p});
 
-    let previous = format!("{ORCHESTRATOR_CHAT_PREFIX}previous");
+    let previous = format!("{ORCHESTRATOR_THREAD_PREFIX}previous");
     core.workspace
-        .create_chat(
+        .create_thread(
             &previous,
             None,
             Some(&core.device_id),
@@ -82,7 +82,7 @@ async fn remote_failed_prepare_after_rotation_preserves_thread_for_retry() {
         )
         .unwrap();
     core.workspace
-        .set_chat_harness_session(&previous, "remembered-thread", "", Some(HarnessId::Codex));
+        .set_thread_harness_session(&previous, "remembered-thread", "", Some(HarnessId::Codex));
     const ROTATE_AFTER: usize = 1000;
     let doc = core.doc_host.open(&previous).unwrap();
     for i in 0..ROTATE_AFTER {
@@ -101,10 +101,10 @@ async fn remote_failed_prepare_after_rotation_preserves_thread_for_retry() {
     );
     let remaining: Vec<_> = core
         .workspace
-        .read_chats()
+        .read_threads()
         .unwrap()
         .into_iter()
-        .filter(|c| pacific_proto::voice::is_orchestrator_chat(&c.id))
+        .filter(|c| pacific_proto::voice::is_orchestrator_thread(&c.id))
         .collect();
     assert_eq!(
         remaining.len(),
@@ -116,7 +116,7 @@ async fn remote_failed_prepare_after_rotation_preserves_thread_for_retry() {
         "cleanup must keep the predecessor"
     );
     assert_eq!(
-        core.workspace.chat_harness_session(&previous).unwrap().session_id,
+        core.workspace.thread_harness_session(&previous).unwrap().session_id,
         "remembered-thread"
     );
     assert_eq!(doc.doc().read_entries().unwrap().len(), ROTATE_AFTER);
@@ -127,16 +127,16 @@ async fn remote_failed_prepare_after_rotation_preserves_thread_for_retry() {
         .call_as(methods::PREPARE_VOICE_V2, envelope(json!(request)))
         .await
         .unwrap();
-    assert_ne!(prepared.chat_id, previous);
+    assert_ne!(prepared.thread_id, previous);
     assert_eq!(
         core.sessions
-            .last_request(&prepared.chat_id)
+            .last_request(&prepared.thread_id)
             .unwrap()
             .resume
             .as_deref(),
         Some("remembered-thread")
     );
-    assert!(core.workspace.chat(&previous).unwrap().is_some());
+    assert!(core.workspace.thread(&previous).unwrap().is_some());
     client
         .call(methods::STOP_VOICE_V2, envelope(json!(prepared.lease)))
         .await
@@ -183,20 +183,20 @@ async fn remote_voice_full_control_flow_and_idempotent_prepare_without_host_audi
         .call_as(methods::PREPARE_VOICE_V2, call)
         .await
         .unwrap();
-    assert_eq!(again.chat_id, prepared.chat_id);
+    assert_eq!(again.thread_id, prepared.thread_id);
     assert_eq!(
         again.lease.voice.session_id,
         prepared.lease.voice.session_id
     );
-    assert!(prepared.chat_id.starts_with("voice-orchestrator-"));
+    assert!(prepared.thread_id.starts_with("voice-orchestrator-"));
     assert_eq!(
         core.workspace
-            .chat(&prepared.chat_id)
+            .thread(&prepared.thread_id)
             .unwrap()
             .unwrap()
             .title
             .as_deref(),
-        Some(pacific_proto::voice::ORCHESTRATOR_CHAT_TITLE)
+        Some(pacific_proto::voice::ORCHESTRATOR_THREAD_TITLE)
     );
     let mut owner = client
         .subscribe_checked(
@@ -317,7 +317,7 @@ async fn remote_cancel_before_prepare_and_owner_drop_preserve_other_calls() {
         .unwrap();
     drop(owner);
     tokio::time::timeout(std::time::Duration::from_secs(3), async {
-        while core.workspace.chat(&prepared.chat_id).unwrap().is_some() {
+        while core.workspace.thread(&prepared.thread_id).unwrap().is_some() {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
     })
@@ -408,7 +408,7 @@ async fn remote_voice_crosses_two_engines_and_owner_drop_releases_host() {
         .call_as(methods::PREPARE_VOICE_V2, wrap(json!(request)))
         .await
         .unwrap();
-    assert!(viewer.workspace.chat(&prepared.chat_id).unwrap().is_none());
+    assert!(viewer.workspace.thread(&prepared.thread_id).unwrap().is_none());
     let mut owner = client
         .subscribe_checked(methods::OWN_VOICE_V2, wrap(json!(prepared.lease)))
         .await

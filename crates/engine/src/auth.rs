@@ -450,8 +450,8 @@ impl Auth {
         self.inner.loaded_workos_session
     }
 
-    pub fn keeps_chats_local(&self) -> bool {
-        pacific_proto::keeps_chats_local(&self.inner.config.data_dir)
+    pub fn keeps_threads_local(&self) -> bool {
+        pacific_proto::keeps_threads_local(&self.inner.config.data_dir)
     }
 
     pub fn watch_state(&self) -> watch::Receiver<AuthState> {

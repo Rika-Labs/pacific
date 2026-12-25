@@ -148,7 +148,7 @@ async fn a_review_allows_once() {
 async fn agents_and_other_devices_cannot_review_allow_or_sign() {
     let f = fixture();
     let hash = waiting(&f.plugins, "evil").await;
-    for caller in [Caller::Agent { chat: Some("chat-1".into()) }, Caller::Peer { device: None }] {
+    for caller in [Caller::Agent { thread: Some("thread-1".into()) }, Caller::Peer { device: None }] {
         let minted = with_caller(
             caller.clone(),
             call(&f.plugins, methods::REVIEW_PLUGIN, json!({ "id": "evil", "hash": hash })),
@@ -216,7 +216,7 @@ async fn an_ipc_token_holder_cannot_allow_a_template_without_the_consent_window(
         assert!(refused.as_ref().is_err_and(|e| e.starts_with("review:")), "{refused:?}");
     }
     let minted = with_caller(
-        Caller::Agent { chat: None },
+        Caller::Agent { thread: None },
         call(&f.plugins, methods::REVIEW_TEMPLATE, json!({ "pending": "midnight-1", "hash": "h" })),
     )
     .await;
@@ -248,15 +248,15 @@ async fn an_agents_use_template_is_a_preview_with_who_asked() {
     std::fs::write(mine.join(templates::MANIFEST), r#"{"name":"Agent made"}"#).unwrap();
 
     let used = with_caller(
-        Caller::Agent { chat: Some("chat-7".into()) },
+        Caller::Agent { thread: Some("thread-7".into()) },
         call(&f.plugins, methods::USE_TEMPLATE, json!({ "id": "agent-made" })),
     )
     .await
     .unwrap();
     assert_eq!(used["preview"], true, "{used}");
-    assert_eq!(used["by"]["chat"], "chat-7", "{used}");
+    assert_eq!(used["by"]["chat"], "thread-7", "{used}");
     let record: Value = serde_json::from_slice(&std::fs::read(dir.join(templates::ACTIVE_BY)).unwrap()).unwrap();
-    assert_eq!((record["id"].as_str(), record["by"]["chat"].as_str()), (Some("agent-made"), Some("chat-7")));
+    assert_eq!((record["id"].as_str(), record["by"]["chat"].as_str()), (Some("agent-made"), Some("thread-7")));
 
     let back = call(&f.plugins, methods::USE_TEMPLATE, json!({ "id": "pacific" })).await.unwrap();
     assert_eq!(back["preview"], false, "{back}");
@@ -317,7 +317,7 @@ async fn an_agent_cannot_choose_where_a_template_is_exported() {
     let f = fixture();
     let outside = tempfile::tempdir().unwrap();
     let path = outside.path().join("x.pacific-template");
-    for caller in [Caller::Agent { chat: None }, Caller::Peer { device: None }] {
+    for caller in [Caller::Agent { thread: None }, Caller::Peer { device: None }] {
         let refused = with_caller(
             caller,
             call(
@@ -338,7 +338,7 @@ async fn an_agent_exports_a_plugin_only_to_the_exports_folder() {
     call(&f.plugins, methods::NEW_PLUGIN, json!({ "id": "hello", "name": "Hello" })).await.unwrap();
     let outside = tempfile::tempdir().unwrap();
     let path = outside.path().join("x.pacific-plugin");
-    for caller in [Caller::Agent { chat: None }, Caller::Peer { device: None }] {
+    for caller in [Caller::Agent { thread: None }, Caller::Peer { device: None }] {
         let refused = with_caller(
             caller,
             call(&f.plugins, methods::EXPORT_PLUGIN, json!({ "id": "hello", "to": path.display().to_string() })),
@@ -347,7 +347,7 @@ async fn an_agent_exports_a_plugin_only_to_the_exports_folder() {
         assert!(refused.as_ref().is_err_and(|e| e.contains("plugin-exports folder")), "{refused:?}");
     }
     assert!(!path.exists());
-    let exported = with_caller(Caller::Agent { chat: None }, call(&f.plugins, methods::EXPORT_PLUGIN, json!({ "id": "hello" })))
+    let exported = with_caller(Caller::Agent { thread: None }, call(&f.plugins, methods::EXPORT_PLUGIN, json!({ "id": "hello" })))
         .await
         .unwrap();
     let saved = Path::new(exported["path"].as_str().unwrap());

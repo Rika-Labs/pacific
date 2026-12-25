@@ -19,12 +19,28 @@ final class SessionFlowTests: XCTestCase {
         add(shot)
     }
 
-    func testFrontPageShowsFoldersAndRecents() {
+    private func openDrawer(_ app: XCUIApplication) {
+        let toggle = app.buttons["sidebar-toggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        toggle.tap()
+        XCTAssertTrue(app.staticTexts["Threads"].waitForExistence(timeout: 5))
+    }
+
+    func testColdLaunchOpensNewThreadAndDrawerSeparatesSpacesAndThreads() {
         let app = launch()
-        XCTAssertTrue(app.staticTexts["Sessions"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["What are we building?"].waitForExistence(timeout: 10), "opens directly to a calm New Thread")
+        XCTAssertTrue(app.textViews["composer-input"].exists)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 2), "keyboard stays down on calm cold launch")
+        snapshot(app, "cold-launch-new-thread")
+
+        openDrawer(app)
+        XCTAssertTrue(app.cells["section-spaces"].waitForExistence(timeout: 5), "Spaces section exists")
+        XCTAssertTrue(app.cells["session-space-lead-pacific"].waitForExistence(timeout: 5), "Space shown under Spaces")
+        XCTAssertTrue(app.buttons["new-space"].exists, "Spaces has + button to create a Space")
+        snapshot(app, "drawer-spaces-and-threads")
+
         let pinned = app.cells["section-pinned"]
         XCTAssertTrue(pinned.exists)
-        snapshot(app, "front-page")
         let wasCollapsed = pinned.value as? String == "Collapsed"
         pinned.tap()
         XCTAssertEqual(pinned.value as? String, wasCollapsed ? "Expanded" : "Collapsed")
@@ -36,8 +52,25 @@ final class SessionFlowTests: XCTestCase {
         snapshot(app, "pinned-folder")
     }
 
+    func testCreateSpaceFromDrawer() {
+        let app = launch(["-route", "threads"])
+        let addSpace = app.buttons["new-space"]
+        XCTAssertTrue(addSpace.waitForExistence(timeout: 10))
+        addSpace.tap()
+        let name = app.textFields["space-name-field"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.typeText("Release Prep")
+        app.buttons["space-create-confirm"].tap()
+        XCTAssertTrue(app.scrollViews["transcript"].waitForExistence(timeout: 10), "opens newly created Space")
+        XCTAssertTrue(
+            app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Ready in' AND label CONTAINS 'Release Prep'")).firstMatch.waitForExistence(timeout: 10),
+            "new Space greets first"
+        )
+        snapshot(app, "created-space")
+    }
+
     func testSendEchoesAndStreamsReply() {
-        let app = launch(["-route", "chat:chat-deploy"])
+        let app = launch(["-route", "thread:thread-deploy"])
         let input = app.textViews["composer-input"]
         XCTAssertTrue(input.waitForExistence(timeout: 10))
         input.tap()
@@ -54,14 +87,14 @@ final class SessionFlowTests: XCTestCase {
     }
 
     func testLongDraftRestsAsWholeLinePreview() {
-        let app = launch(["-route", "chat:chat-deploy"])
+        let app = launch(["-route", "thread:thread-deploy"])
         let input = app.textViews["composer-input"]
         XCTAssertTrue(input.waitForExistence(timeout: 10))
         input.tap()
         input.typeText("let's fix the new worktree icon it makes no sense, also let's make it so that there's no descriptions the line is too long and wraps onto a fourth line")
         snapshot(app, "draft-focused")
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        let row = app.cells["session-chat-deploy"]
+        openDrawer(app)
+        let row = app.cells["session-thread-deploy"]
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         row.tap()
         XCTAssertTrue(input.waitForExistence(timeout: 10))
@@ -74,7 +107,7 @@ final class SessionFlowTests: XCTestCase {
     }
 
     func testQuestionPanelAnswersAndResumes() {
-        let app = launch(["-route", "chat:chat-deploy"])
+        let app = launch(["-route", "thread:thread-deploy"])
         let input = app.textViews["composer-input"]
         XCTAssertTrue(input.waitForExistence(timeout: 10))
         input.tap()
@@ -88,7 +121,7 @@ final class SessionFlowTests: XCTestCase {
     }
 
     func testQueueWhileWorking() {
-        let app = launch(["-route", "chat:chat-home", "-longreply"], fast: false)
+        let app = launch(["-route", "thread:thread-home", "-longreply"], fast: false)
         let input = app.textViews["composer-input"]
         XCTAssertTrue(input.waitForExistence(timeout: 10))
         input.tap()
@@ -115,7 +148,7 @@ final class SessionFlowTests: XCTestCase {
     }
 
     func testJumpToLatestAfterScrollingUp() {
-        let app = launch(["-route", "chat:chat-veil", "-big"])
+        let app = launch(["-route", "thread:thread-veil", "-big"])
         let transcript = app.scrollViews["transcript"]
         XCTAssertTrue(transcript.waitForExistence(timeout: 10))
         transcript.swipeDown(velocity: .fast)
@@ -127,13 +160,15 @@ final class SessionFlowTests: XCTestCase {
     }
 
     func testBottomBarSearch() {
-        let app = launch()
-        XCTAssertTrue(app.staticTexts["Sessions"].waitForExistence(timeout: 10))
+        let app = launch(["-route", "threads"])
+        XCTAssertTrue(app.staticTexts["Threads"].waitForExistence(timeout: 10))
         let compose = app.buttons["new-session"]
         XCTAssertTrue(compose.waitForExistence(timeout: 5))
-        let field = app.searchFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5), "search in the bottom bar")
-        field.tap()
+        let searchBtn = app.buttons["drawer-search-button"]
+        XCTAssertTrue(searchBtn.waitForExistence(timeout: 5), "search in the drawer bar")
+        searchBtn.tap()
+        let field = app.textFields["drawer-search"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "drawer search field appears")
         field.typeText("wrangler")
         let match = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Wrangler deploy hygiene'")).firstMatch
         XCTAssertTrue(match.waitForExistence(timeout: 5), "match shown")
@@ -141,11 +176,11 @@ final class SessionFlowTests: XCTestCase {
         snapshot(app, "bottom-bar-search")
         app.buttons["close"].firstMatch.tap()
         XCTAssertTrue(compose.waitForExistence(timeout: 5), "bar back after search")
-        XCTAssertTrue(compose.isHittable, "New session usable after search")
+        XCTAssertTrue(compose.isHittable, "New thread usable after search")
     }
 
     func testTappingLinkOpensIt() {
-        let app = launch(["-route", "chat:chat-cjk"])
+        let app = launch(["-route", "thread:thread-cjk"])
         XCTAssertTrue(app.scrollViews["transcript"].waitForExistence(timeout: 10))
         let link = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'transcript-link' AND value CONTAINS 'wikipedia'")).firstMatch
         XCTAssertTrue(link.waitForExistence(timeout: 10), "link exposed")
@@ -159,7 +194,7 @@ final class SessionFlowTests: XCTestCase {
         try XCTSkipUnless(FileManager.default.fileExists(atPath: "/tmp/pacific-push-host"), "no host push sender")
         let ready = "/tmp/pacific-push-ready"
         try? FileManager.default.removeItem(atPath: ready)
-        let app = launch()
+        let app = launch(["-route", "threads"])
         XCTAssertTrue(app.buttons["bottom-settings"].waitForExistence(timeout: 10))
         app.buttons["bottom-settings"].tap()
         let toggle = app.switches["toggle-notify:enabled"]
@@ -184,12 +219,12 @@ final class SessionFlowTests: XCTestCase {
         snapshot(app, "notification-opened")
     }
 
-    func testUnknownChatRouteReturnsToSessions() {
-        let chatId = "missing-notification-chat-\(UUID().uuidString)"
-        let app = launch(["-route", "chat:\(chatId)"])
-        XCTAssertTrue(app.staticTexts["Couldn't open session. Try again."].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.navigationBars["Sessions"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["new-session"].waitForExistence(timeout: 5))
+    func testUnknownThreadRouteReturnsToNewThread() {
+        let threadId = "missing-notification-thread-\(UUID().uuidString)"
+        let app = launch(["-route", "thread:\(threadId)"])
+        XCTAssertTrue(app.staticTexts["Couldn't open thread. Try again."].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["sidebar-toggle"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["What are we building?"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.scrollViews["transcript"].exists, "failed open must not present a conversation")
         XCTAssertFalse(app.staticTexts["Unavailable"].exists)
 
@@ -200,36 +235,34 @@ final class SessionFlowTests: XCTestCase {
         let reply = app.staticTexts.matching(NSPredicate(
             format: "label CONTAINS %@", "Plan for the rewrite"
         )).firstMatch
-        XCTAssertFalse(prompt.exists, "fixture prompt must never appear for a missing chat")
-        XCTAssertFalse(reply.exists, "fixture reply must never appear for a missing chat")
-        XCTAssertFalse(app.cells["session-\(chatId)"].exists)
-        snapshot(app, "unknown-chat-returned-to-sessions")
+        XCTAssertFalse(prompt.exists, "fixture prompt must never appear for a missing thread")
+        XCTAssertFalse(reply.exists, "fixture reply must never appear for a missing thread")
+        XCTAssertFalse(app.cells["session-\(threadId)"].exists)
+        snapshot(app, "unknown-thread-returned-to-new-thread")
     }
 
-    func testSettingsFromBottomBar() {
-        let app = launch()
-        XCTAssertTrue(app.staticTexts["Sessions"].waitForExistence(timeout: 10))
-        snapshot(app, "bottom-bar")
+    func testSettingsFromDrawer() {
+        let app = launch(["-route", "threads"])
+        XCTAssertTrue(app.staticTexts["Threads"].waitForExistence(timeout: 10))
+        snapshot(app, "drawer")
         app.buttons["bottom-settings"].tap()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["new-session"].exists, "the bar stays on the front page")
         snapshot(app, "settings")
         app.navigationBars["Settings"].buttons.firstMatch.tap()
-        XCTAssertTrue(app.navigationBars["Sessions"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["new-session"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["sidebar-toggle"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.tabBars.firstMatch.exists, "no tab bar after Settings")
-        app.cells["session-chat-cjk"].firstMatch.tap()
+        openDrawer(app)
+        app.cells["session-thread-cjk"].firstMatch.tap()
         XCTAssertTrue(app.scrollViews["transcript"].waitForExistence(timeout: 10))
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        openDrawer(app)
         XCTAssertTrue(app.buttons["new-session"].waitForExistence(timeout: 5))
-        sleep(1)
-        XCTAssertFalse(app.tabBars.firstMatch.exists, "no tab bar after a session")
-        snapshot(app, "bottom-bar-after-pop")
+        XCTAssertFalse(app.tabBars.firstMatch.exists, "no tab bar after a thread")
+        snapshot(app, "drawer-after-thread")
     }
 
     func testMathSettings() {
-        let app = launch()
-        XCTAssertTrue(app.staticTexts["Sessions"].waitForExistence(timeout: 10))
+        let app = launch(["-route", "threads"])
+        XCTAssertTrue(app.staticTexts["Threads"].waitForExistence(timeout: 10))
         app.buttons["bottom-settings"].tap()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
         let toggle = app.switches["toggle-math:render"]
@@ -268,7 +301,7 @@ final class SessionFlowTests: XCTestCase {
     }
 
     func testNewSessionFromAccessory() {
-        let app = launch()
+        let app = launch(["-route", "threads"])
         let accessory = app.buttons["new-session"]
         XCTAssertTrue(accessory.waitForExistence(timeout: 10))
         accessory.tap()
@@ -277,16 +310,14 @@ final class SessionFlowTests: XCTestCase {
         snapshot(app, "new-session")
         input.typeText("Add a dark mode toggle to settings")
         app.buttons["composer-send"].tap()
-        XCTAssertTrue(app.scrollViews["transcript"].waitForExistence(timeout: 10), "hands off into the new session")
+        XCTAssertTrue(app.scrollViews["transcript"].waitForExistence(timeout: 10), "hands off into the new thread")
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3), "keyboard dismissed on send")
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'You: Add a dark mode toggle'")).firstMatch.waitForExistence(timeout: 5))
-        sleep(1)
-        XCTAssertFalse(app.buttons["Close"].exists, "sheet dismissed after the motion")
         snapshot(app, "new-session-created")
     }
 
     func testFileMentionSuggestions() {
-        let app = launch(["-route", "chat:chat-deploy"])
+        let app = launch(["-route", "thread:thread-deploy"])
         let input = app.textViews["composer-input"]
         XCTAssertTrue(input.waitForExistence(timeout: 10))
         input.tap()
@@ -299,8 +330,8 @@ final class SessionFlowTests: XCTestCase {
     }
 
     func testArchiveWithUndo() {
-        let app = launch()
-        let cell = app.cells["session-chat-deploy"]
+        let app = launch(["-route", "threads"])
+        let cell = app.cells["session-thread-deploy"]
         XCTAssertTrue(cell.waitForExistence(timeout: 10))
         app.collectionViews.firstMatch.swipeUp()
         cell.swipeLeft()
@@ -309,21 +340,21 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(undo.waitForExistence(timeout: 3))
         snapshot(app, "archive-undo")
         undo.tap()
-        XCTAssertTrue(app.cells["session-chat-deploy"].waitForExistence(timeout: 5), "unarchived session returns")
+        XCTAssertTrue(app.cells["session-thread-deploy"].waitForExistence(timeout: 5), "unarchived thread returns")
     }
 
     func testSessionMenuHeaderAndDelete() {
-        let app = launch()
-        let cell = app.cells["session-chat-cjk"]
+        let app = launch(["-route", "threads"])
+        let cell = app.cells["session-thread-cjk"]
         XCTAssertTrue(cell.waitForExistence(timeout: 10))
         cell.press(forDuration: 1.0)
         XCTAssertTrue(app.buttons["Delete"].waitForExistence(timeout: 5), "Delete in the list's menu")
         snapshot(app, "list-menu-delete")
         app.buttons["Delete"].tap()
-        XCTAssertTrue(app.alerts["Delete session?"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.alerts["Delete thread?"].waitForExistence(timeout: 5))
         snapshot(app, "delete-confirm")
         app.alerts.buttons["Cancel"].tap()
-        XCTAssertTrue(cell.waitForExistence(timeout: 5), "cancel keeps the session")
+        XCTAssertTrue(cell.waitForExistence(timeout: 5), "cancel keeps the thread")
 
         cell.tap()
         XCTAssertTrue(app.scrollViews["transcript"].waitForExistence(timeout: 10))
@@ -335,10 +366,11 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(header.waitForExistence(timeout: 5), "title heads the menu")
         snapshot(app, "session-menu")
         app.buttons["Delete"].tap()
-        XCTAssertTrue(app.alerts["Delete session?"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.alerts["Delete thread?"].waitForExistence(timeout: 5))
         app.alerts.buttons["Delete"].tap()
-        XCTAssertTrue(app.navigationBars["Sessions"].waitForExistence(timeout: 5), "back on the list")
-        XCTAssertFalse(app.cells["session-chat-cjk"].waitForExistence(timeout: 2), "deleted")
+        XCTAssertTrue(app.staticTexts["What are we building?"].waitForExistence(timeout: 5), "back on New Thread")
+        openDrawer(app)
+        XCTAssertFalse(app.cells["session-thread-cjk"].waitForExistence(timeout: 2), "deleted")
     }
 
     func testNewProjectFolderBrowser() {
@@ -390,7 +422,7 @@ final class SessionFlowTests: XCTestCase {
     }
 
     func testToolGroupExpandsAndShowsDetail() {
-        let app = launch(["-route", "chat:chat-veil"])
+        let app = launch(["-route", "thread:thread-veil"])
         let expand = app.buttons["Expand"].firstMatch
         XCTAssertTrue(expand.waitForExistence(timeout: 10))
         expand.tap()
@@ -404,7 +436,7 @@ final class SessionFlowTests: XCTestCase {
     }
 
     func testEffortPickerInSession() {
-        let app = launch(["-route", "chat:chat-deploy"])
+        let app = launch(["-route", "thread:thread-deploy"])
         let input = app.textViews["composer-input"]
         XCTAssertTrue(input.waitForExistence(timeout: 10))
         input.tap()
@@ -431,32 +463,29 @@ final class SessionFlowTests: XCTestCase {
 
     func testNewSessionRemembersDraftWhenClosed() {
         let app = launch()
-        let accessory = app.buttons["new-session"]
-        XCTAssertTrue(accessory.waitForExistence(timeout: 10))
-        accessory.tap()
         let input = app.textViews["composer-input"]
-        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        input.tap()
         input.typeText("Half-written idea")
         let effort = app.buttons["composer-chip-effort"]
         XCTAssertTrue(effort.waitForExistence(timeout: 5))
         effort.tap()
         app.buttons["Low"].firstMatch.tap()
         XCTAssertTrue(effort.label.contains("Low"))
-        let bar = app.navigationBars["New Session"]
-        let top = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
-        top.press(forDuration: 0.05, thenDragTo: app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
-        XCTAssertTrue(input.waitForNonExistence(timeout: 5), "sheet dismissed")
 
-        accessory.tap()
+        openDrawer(app)
+        app.cells["session-thread-deploy"].tap()
+        XCTAssertTrue(app.scrollViews["transcript"].waitForExistence(timeout: 10))
+        openDrawer(app)
+        app.buttons["new-session"].tap()
         XCTAssertTrue(input.waitForExistence(timeout: 5))
         XCTAssertEqual(input.value as? String, "Half-written idea", "typed text comes back")
         XCTAssertTrue(app.buttons["composer-chip-effort"].label.contains("Low"), "picked effort comes back")
 
         app.buttons["composer-send"].tap()
         XCTAssertTrue(app.scrollViews["transcript"].waitForExistence(timeout: 10))
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        XCTAssertTrue(accessory.waitForExistence(timeout: 5))
-        accessory.tap()
+        openDrawer(app)
+        app.buttons["new-session"].tap()
         XCTAssertTrue(input.waitForExistence(timeout: 5))
         XCTAssertNotEqual(input.value as? String, "Half-written idea")
     }
@@ -474,7 +503,7 @@ final class SessionFlowTests: XCTestCase {
     }
 
     func testAttachMenuOpens() {
-        for route in [["-route", "chat:chat-deploy"], ["-route", "new"]] {
+        for route in [["-route", "thread:thread-deploy"], ["-route", "new"]] {
             let app = launch(route)
             let attach = app.buttons["composer-attach"]
             XCTAssertTrue(attach.waitForExistence(timeout: 10))
@@ -483,7 +512,7 @@ final class SessionFlowTests: XCTestCase {
             snapshot(app, "attach-menu")
             app.terminate()
         }
-        let app = launch(["-route", "chat:chat-deploy"])
+        let app = launch(["-route", "thread:thread-deploy"])
         let input = app.textViews["composer-input"]
         XCTAssertTrue(input.waitForExistence(timeout: 10))
         input.tap()
@@ -493,7 +522,7 @@ final class SessionFlowTests: XCTestCase {
     }
 
     func testModelPickerInSession() {
-        let app = launch(["-route", "chat:chat-deploy"])
+        let app = launch(["-route", "thread:thread-deploy"])
         let input = app.textViews["composer-input"]
         XCTAssertTrue(input.waitForExistence(timeout: 10))
         input.tap()
@@ -513,7 +542,7 @@ final class SessionFlowTests: XCTestCase {
     }
 
     func testModelPickerSwitchesProviderWhereTheHostCan() {
-        let app = launch(["-route", "chat:chat-tabs"])
+        let app = launch(["-route", "thread:thread-tabs"])
         let input = app.textViews["composer-input"]
         XCTAssertTrue(input.waitForExistence(timeout: 10))
         input.tap()
@@ -540,7 +569,7 @@ final class SessionFlowTests: XCTestCase {
         waitForExpectations(timeout: 5)
         XCTAssertNotEqual(chip.label, before)
 
-        let older = launch(["-route", "chat:chat-blog"])
+        let older = launch(["-route", "thread:thread-blog"])
         let field = older.textViews["composer-input"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.tap()
@@ -554,7 +583,7 @@ final class SessionFlowTests: XCTestCase {
     }
 
     func testModelPickerWithEveryProviderKeepsTheChosenOneInView() {
-        let app = launch(["-route", "chat:chat-tabs", "-all-providers"])
+        let app = launch(["-route", "thread:thread-tabs", "-all-providers"])
         let input = app.textViews["composer-input"]
         XCTAssertTrue(input.waitForExistence(timeout: 10))
         input.tap()
@@ -576,7 +605,7 @@ final class SessionFlowTests: XCTestCase {
     }
 
     func testScrollingUpWhileStreamingStaysPut() {
-        let app = launch(["-route", "chat:chat-veil", "-big", "-longreply"], fast: false)
+        let app = launch(["-route", "thread:thread-veil", "-big", "-longreply"], fast: false)
         let input = app.textViews["composer-input"]
         XCTAssertTrue(input.waitForExistence(timeout: 10))
         input.tap()
@@ -592,7 +621,7 @@ final class SessionFlowTests: XCTestCase {
     }
 
     func testToolGroupsRenderLikeDesktop() {
-        let app = launch(["-route", "chat:chat-veil", "-big"])
+        let app = launch(["-route", "thread:thread-veil", "-big"])
         let transcript = app.scrollViews["transcript"]
         XCTAssertTrue(transcript.waitForExistence(timeout: 10))
         for _ in 0..<1 {
@@ -609,7 +638,7 @@ final class SessionFlowTests: XCTestCase {
             snapshot(app, "tool-row-detail")
         }
         app.terminate()
-        let live = launch(["-route", "chat:chat-home"], fast: false)
+        let live = launch(["-route", "thread:thread-home"], fast: false)
         let input = live.textViews["composer-input"]
         XCTAssertTrue(input.waitForExistence(timeout: 10))
         input.tap()
@@ -622,7 +651,7 @@ final class SessionFlowTests: XCTestCase {
     }
 
     func testCancelledSwipeBackKeepsStreaming() {
-        let app = launch(["-route", "chat:chat-deploy"], fast: false)
+        let app = launch(["-route", "thread:thread-deploy"], fast: false)
         let input = app.textViews["composer-input"]
         XCTAssertTrue(input.waitForExistence(timeout: 10))
         input.tap()
@@ -640,7 +669,7 @@ final class SessionFlowTests: XCTestCase {
     }
 
     func testTapOutsideMinimizesComposer() {
-        let app = launch(["-route", "chat:chat-deploy"])
+        let app = launch(["-route", "thread:thread-deploy"])
         let input = app.textViews["composer-input"]
         XCTAssertTrue(input.waitForExistence(timeout: 10))
         input.tap()
@@ -656,7 +685,7 @@ final class SessionFlowTests: XCTestCase {
     }
 
     func testQueueSurvivesNavigatingAway() {
-        let app = launch(["-route", "chat:chat-home", "-longreply"], fast: false)
+        let app = launch(["-route", "thread:thread-home", "-longreply"], fast: false)
         let input = app.textViews["composer-input"]
         XCTAssertTrue(input.waitForExistence(timeout: 10))
         input.tap()
@@ -667,11 +696,11 @@ final class SessionFlowTests: XCTestCase {
         input.typeText("Then add a TL;DR.")
         app.buttons["Queue message"].tap()
         XCTAssertTrue(app.buttons["More queue actions"].waitForExistence(timeout: 5))
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        openDrawer(app)
         let accessory = app.buttons["new-session"]
         XCTAssertTrue(accessory.waitForExistence(timeout: 5))
-        XCTAssertGreaterThan(accessory.frame.minY, app.windows.firstMatch.frame.height * 0.6, "accessory sits above the tab bar")
-        app.cells["session-chat-home"].firstMatch.tap()
+        XCTAssertGreaterThan(accessory.frame.minY, app.windows.firstMatch.frame.height * 0.6, "compose sits in the drawer footer")
+        app.cells["session-thread-home"].firstMatch.tap()
         let more = app.buttons["More queue actions"]
         XCTAssertTrue(more.waitForExistence(timeout: 5))
         XCTAssertTrue(more.isHittable, "queue shows again after coming back")
@@ -714,7 +743,7 @@ final class SessionFlowTests: XCTestCase {
             UIColor.systemTeal.setFill(); ctx.fill(CGRect(origin: .zero, size: size))
             UIColor.systemPink.setFill(); ctx.fill(CGRect(x: 60, y: 40, width: 120, height: 100))
         }
-        let app = launch(["-route", "chat:chat-deploy"], fast: false)
+        let app = launch(["-route", "thread:thread-deploy"], fast: false)
         let input = app.textViews["composer-input"]
         XCTAssertTrue(input.waitForExistence(timeout: 10))
         app.buttons["composer-attach"].tap()
@@ -734,7 +763,7 @@ final class SessionFlowTests: XCTestCase {
     }
 
     func testSendGlidesPromptToTopWithRunway() {
-        let app = launch(["-route", "chat:chat-veil", "-big"], fast: false)
+        let app = launch(["-route", "thread:thread-veil", "-big"], fast: false)
         let input = app.textViews["composer-input"]
         XCTAssertTrue(input.waitForExistence(timeout: 10))
         input.tap()
@@ -750,7 +779,7 @@ final class SessionFlowTests: XCTestCase {
     }
 
     func testPullToRefreshEnds() {
-        let app = launch()
+        let app = launch(["-route", "threads"])
         let list = app.collectionViews.firstMatch
         let first = app.cells["section-pinned"]
         XCTAssertTrue(first.waitForExistence(timeout: 10))

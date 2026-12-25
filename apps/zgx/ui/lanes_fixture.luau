@@ -3,9 +3,9 @@ local ds = require("@ds")
 ds.setup()
 local _stub = require("@app/files_stub")
 local sessions = require("@account/sessions")
-local store = require("@app/screens/chat/store")
+local store = require("@app/screens/thread/store")
 local route = require("@app/screens/shell/route")
-local lanes = require("@app/screens/chat/lanes")
+local lanes = require("@app/screens/thread/lanes")
 local Panel = require("@app/screens/panel")
 local Activity = require("@ds/activity")
 
@@ -42,8 +42,8 @@ end
 local NOW = os.time()
 local parent_place = { branch = "main", cwd = "/proj" }
 local children = {
-	{ id = "side-a", parent = "chat-1", title = "Looking at the tests", device = "d", status = "working", updated = NOW - 60, created = NOW - 120, agent = "openai" },
-	{ id = "side-b", parent = "chat-1", title = "New side chat", device = "d", updated = NOW - 600, created = NOW - 700 },
+	{ id = "side-a", parent = "thread-1", title = "Looking at the tests", device = "d", status = "working", updated = NOW - 60, created = NOW - 120, agent = "openai" },
+	{ id = "side-b", parent = "thread-1", title = "New side thread", device = "d", updated = NOW - 600, created = NOW - 700 },
 }
 local function publish()
 	sessions.now:set({
@@ -54,18 +54,18 @@ local function publish()
 			{ id = "p1", name = "atlas", device = "d", path = "/proj", git = true },
 			{ id = "p2", name = "zephyr", device = "d", path = "/zephyr", git = true },
 		},
-		chats = {
-			{ id = "chat-1", title = "Parent", project = "p1", device = "d", branch = parent_place.branch, cwd = parent_place.cwd, updated = NOW, created = NOW - 3600, running_subagents = 1, side_chats = #children, working_side_chats = 1 },
+		threads = {
+			{ id = "thread-1", title = "Parent", project = "p1", device = "d", branch = parent_place.branch, cwd = parent_place.cwd, updated = NOW, created = NOW - 3600, running_subagents = 1, side_threads = #children, working_side_threads = 1 },
 		},
 		archived = {},
-		children = { ["chat-1"] = table.clone(children) },
+		children = { ["thread-1"] = table.clone(children) },
 		places = { pinned = {}, sections = {} },
 		places_ready = true,
 	} :: any)
 end
 publish()
 
-store.session:set({ id = "chat-1", state = "ready", title = "Parent", harness = "claude-code", model = "claude-code/opus-5.5", effort = "high", access = "supervised", project = "p1", device = "d", branch = "main", cwd = "/proj" } :: any)
+store.session:set({ id = "thread-1", state = "ready", title = "Parent", harness = "claude-code", model = "claude-code/opus-5.5", effort = "high", access = "supervised", project = "p1", device = "d", branch = "main", cwd = "/proj" } :: any)
 ui.command { id = "parent_in_worktree", title = "The parent works in an existing worktree", run = function()
 	parent_place = { branch = "feature", cwd = "/proj/.pacific/worktrees/feature" }
 	local parent = table.clone(store.session:peek() :: any)
@@ -94,8 +94,8 @@ store.messages:set({
 		text = "",
 		started = NOW - 300,
 		tools = {
-			{ id = "t1", kind = "agent", verb = "Ran a subagent", subagent = { ref = "chat-1--sub--1", title = "scan the repo", status = "running" } },
-			{ id = "t2", kind = "agent", verb = "Ran a subagent", subagent = { ref = "chat-1--sub--2", title = "read the docs", status = "done" } },
+			{ id = "t1", kind = "agent", verb = "Ran a subagent", subagent = { ref = "thread-1--sub--1", title = "scan the repo", status = "running" } },
+			{ id = "t2", kind = "agent", verb = "Ran a subagent", subagent = { ref = "thread-1--sub--2", title = "read the docs", status = "done" } },
 			{ id = "t3", kind = "read", verb = "Read", target = "a.rs" },
 		},
 	},
@@ -107,7 +107,7 @@ stub_sessions.create = function(req: any): any
 	if req.project or req.device or req.no_project then
 		note(`place:{req.id}:{req.project or ""}:{req.device or ""}:{req.branch or ""}:{req.cwd or ""}:{if req.no_project then "none" else ""}`)
 	end
-	table.insert(children, 1, { id = req.id, parent = req.parent, title = "New side chat", device = "d", updated = os.time(), created = os.time() })
+	table.insert(children, 1, { id = req.id, parent = req.parent, title = "New side thread", device = "d", updated = os.time(), created = os.time() })
 	publish()
 	return settled(true, req.id)
 end
@@ -125,7 +125,7 @@ end
 stub_sessions.fork = function(source: string, _parent: string?, id: string?): any
 	note(`fork:{source}:{id}`)
 	if fork_fails:peek() then
-		return settled(false, { message = "Wait for a completed response before starting a side chat" })
+		return settled(false, { message = "Wait for a completed response before starting a side thread" })
 	end
 	if fork_hold:peek() then
 		return {
@@ -138,7 +138,7 @@ stub_sessions.fork = function(source: string, _parent: string?, id: string?): an
 	end
 	return settled(true, id)
 end
-ui.command { id = "side_on_registry", title = "A side chat on Factory Droid", run = function()
+ui.command { id = "side_on_registry", title = "A side thread on Factory Droid", run = function()
 	ui.shared("agent_icons", {} :: { [string]: string }):set({
 		["acp.factory-droid"] = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="currentColor" d="M8 1l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/></svg>',
 	})
@@ -191,7 +191,7 @@ stub_store.interrupt = function(id: string)
 	note(`stop:{id}`)
 end
 local stub_lanes = lanes :: any
-stub_lanes.watch = function(slot: string, id: string?, frozen: boolean?, _chat: string?)
+stub_lanes.watch = function(slot: string, id: string?, frozen: boolean?, _thread: string?)
 	note(`watch:{id or "none"}{if frozen then ":frozen" else ""}`)
 	if id then
 		lanes.view(slot).messages:set({ { id = `{id}-m`, role = "assistant", text = `This is {id}` } })
@@ -208,7 +208,7 @@ local function side_says(fields: { [string]: any })
 	end
 	session:set(now)
 end
-ui.command { id = "side_running", title = "The side chat runs", run = function()
+ui.command { id = "side_running", title = "The side thread runs", run = function()
 	side_says({ running = true })
 end }
 ui.command { id = "side_queue_with_file", title = "A message with a file waits in its queue", run = function()
@@ -231,7 +231,7 @@ ui.command { id = "side_todos", title = "It has todos", run = function()
 	side_says({ todos = { { id = "t1", text = "Read the tests", status = "in_progress" } } })
 end }
 ui.command { id = "side_attach_passage", title = "A passage attached to it", run = function()
-	require("@app/screens/chat/shared").attach_quote({ text = "the whole passage", who = "Reply" }, "side-a")
+	require("@app/screens/thread/shared").attach_quote({ text = "the whole passage", who = "Reply" }, "side-a")
 end }
 ui.command { id = "side_edit_lost", title = "Its edit let go", run = function()
 	side_says({ queue = { { id = "q1", text = "Queued words" } } })
@@ -276,7 +276,7 @@ stub_store.retry = function(id: string, message: string)
 end
 local files_stub = require("@app/screens/files/api") :: any
 files_stub.search = function(target: any, query: string): any
-	note(`search:{target.chat or target.space or "?"}:{query}`)
+	note(`search:{target.thread or target.space or "?"}:{query}`)
 	note(`search_on:{target.device or "here"}`)
 	local found = {}
 	for _, path in { "src/lib.rs", "README.md" } do
@@ -286,9 +286,9 @@ files_stub.search = function(target: any, query: string): any
 	end
 	return settled(true, found)
 end
-local invocations_stub = require("@app/screens/chat/invocations") :: any
+local invocations_stub = require("@app/screens/thread/invocations") :: any
 invocations_stub.read = function(harness: string, target: any): any
-	note(`invocations:{harness}:{target.chat or target.space or "?"}`)
+	note(`invocations:{harness}:{target.thread or target.space or "?"}`)
 	return settled(true, { rows = { { kind = "command", name = "review", label = "/review", detail = "Review the diff", link = "[/review](pacific-invoke:review)" } } })
 end
 stub_store.queue = function(id: string, op: any)
@@ -333,8 +333,8 @@ local menu_of = ui.state("test_menu_of", "")
 local menu_labels = ui.state("test_menu_labels", "")
 local menu_pick = ui.state("test_menu_pick", "")
 local function tab_entries(): { any }
-	for _, t in require("@app/screens/panel/state").of("chat:chat-1").tabs do
-		if t.chat == menu_of:peek() then
+	for _, t in require("@app/screens/panel/state").of("thread:thread-1").tabs do
+		if t.thread == menu_of:peek() then
 			return Panel.tab_menu(t)
 		end
 	end
@@ -356,25 +356,25 @@ ui.command { id = "tab_menu_pick", title = "Tab menu pick", run = function()
 end }
 local panel_state = require("@app/screens/panel/state")
 do
-	local said = ui.shared("chat.subagents", {} :: { any })
+	local said = ui.shared("thread.subagents", {} :: { any })
 	ui.effect(function()
-		said:set(require("@app/screens/chat/lanes").subagents_of(require("@app/screens/chat/store").messages:get()))
+		said:set(require("@app/screens/thread/lanes").subagents_of(require("@app/screens/thread/store").messages:get()))
 	end)
 end
 local was_active: string? = nil
 ui.command { id = "panel_home", title = "Panel home", run = function()
-	was_active = panel_state.of("chat:chat-1").active
-	panel_state.activate("chat:chat-1", nil)
+	was_active = panel_state.of("thread:thread-1").active
+	panel_state.activate("thread:thread-1", nil)
 end }
 ui.command { id = "panel_back", title = "Back to the tab", run = function()
-	panel_state.activate("chat:chat-1", was_active)
+	panel_state.activate("thread:thread-1", was_active)
 end }
 ui.command { id = "fork_fails", title = "Forks fail", run = function()
 	fork_fails:set(true)
 end }
-ui.command { id = "many", title = "Many side chats", run = function()
+ui.command { id = "many", title = "Many side threads", run = function()
 	for i = 1, 10 do
-		table.insert(children, { id = `side-{i}`, parent = "chat-1", title = `Side {i}`, device = "d", updated = NOW - 1000 - i, created = NOW - 2000 })
+		table.insert(children, { id = `side-{i}`, parent = "thread-1", title = `Side {i}`, device = "d", updated = NOW - 1000 - i, created = NOW - 2000 })
 	end
 	publish()
 end }
@@ -383,17 +383,17 @@ ui.command { id = "finish", title = "Subagent finishes", run = function()
 	local reply = table.clone(now[2])
 	local tools = table.clone(reply.tools)
 	tools[1] = table.clone(tools[1])
-	tools[1].subagent = { ref = "chat-1--sub--1", title = "scan the repo", status = "done" }
+	tools[1].subagent = { ref = "thread-1--sub--1", title = "scan the repo", status = "done" }
 	reply.tools = tools
 	now[2] = reply
 	store.messages:set(now)
 end }
 
-route.open_session("chat-1")
+route.open_session("thread-1")
 lanes.enabled:set(true)
 lanes.visible:set(true)
 
-local session = ui.state("test_lanes_session", { id = "chat-1", cwd = "/proj" } :: any)
+local session = ui.state("test_lanes_session", { id = "thread-1", cwd = "/proj" } :: any)
 
 return ui.row {
 	w_full = true,
@@ -407,7 +407,7 @@ return ui.row {
 		ui.row {
 			gap = "$space.2",
 			ui.div { id = "carry-session", w = 40, h = 20, on_drag = function(): any
-				return { session = "chat-1" }
+				return { session = "thread-1" }
 			end },
 			ui.div { id = "carry-paths", w = 40, h = 20, on_drag = function(): any
 				return { paths = { "src/lib.rs" }, root = "/proj" }
@@ -425,7 +425,7 @@ return ui.row {
 					return true
 				end,
 				open_subagent = function(sub: any)
-					lanes.open_subagent("chat-1", sub)
+					lanes.open_subagent("thread-1", sub)
 				end,
 			},
 		},

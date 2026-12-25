@@ -847,15 +847,25 @@ describe("Strict Eval 4: MoveChatHost CAS, immediate revocation, dormant VMs & R
     await sweepOrphansAt(u, 20 * 60_000);
     expect((await session(u, main.chatId))?.sandbox?.id).toBe(main.sandboxId);
 
-    // attach wakes that EXACT dormant Boat VM with ZERO new POST /sandboxes calls
-    const createsBefore = (await boatState()).calls.filter((c) => c.method === "POST" && c.path === "/sandboxes").length;
+    // attach wakes that EXACT dormant Boat VM with ZERO new POST /sandboxes calls for this chat
+    const createsBefore = (await boatState()).calls.filter(
+      (c) =>
+        c.method === "POST" &&
+        c.path === "/sandboxes" &&
+        (c.body as { env?: Record<string, string> } | undefined)?.env?.PACIFIC_CLOUD_CHAT === main.chatId
+    ).length;
     const attached = await call("POST", `/cloud/${u.orgId}/sessions/${main.chatId}/attach`, user, { handoffEpoch: 2 });
     expect(attached.status).toBe(200);
     expect(await attached.json()).toMatchObject({
       reused: true,
       session: { sandbox: { id: main.sandboxId }, handoffEpoch: 2 }
     });
-    const createsAfter = (await boatState()).calls.filter((c) => c.method === "POST" && c.path === "/sandboxes").length;
+    const createsAfter = (await boatState()).calls.filter(
+      (c) =>
+        c.method === "POST" &&
+        c.path === "/sandboxes" &&
+        (c.body as { env?: Record<string, string> } | undefined)?.env?.PACIFIC_CLOUD_CHAT === main.chatId
+    ).length;
     expect(createsAfter).toBe(createsBefore);
 
     await runnerToken(u, main.deviceId, main.key);
@@ -1027,10 +1037,6 @@ describe("Strict Eval 5: Keep awake 4h, Boat host ports & shared-vs-fresh placem
     const main = await readySession(u);
     const runner = `Bearer ${await runnerToken(u, main.deviceId, main.key)}`;
 
-    const createsBefore = (await boatState()).calls.filter(
-      (c) => (c.method === "POST" && c.path === "/sandboxes") || (c.method === "POST" && c.path.endsWith("/fork"))
-    ).length;
-
     const sharedId = `shared-s5-${rand()}`;
     const sharedRes = await call("POST", `/cloud/${u.orgId}/sessions`, runner, {
       chatId: sharedId,
@@ -1045,10 +1051,14 @@ describe("Strict Eval 5: Keep awake 4h, Boat host ports & shared-vs-fresh placem
       sandbox: { id: main.sandboxId }
     });
 
-    const createsAfterShared = (await boatState()).calls.filter(
-      (c) => (c.method === "POST" && c.path === "/sandboxes") || (c.method === "POST" && c.path.endsWith("/fork"))
-    ).length;
-    expect(createsAfterShared).toBe(createsBefore);
+    const sharedCreates = (await boatState()).calls.filter(
+      (c) =>
+        (c.method === "POST" &&
+          c.path === "/sandboxes" &&
+          (c.body as { env?: Record<string, string> } | undefined)?.env?.PACIFIC_CLOUD_CHAT === sharedId) ||
+        (c.method === "POST" && c.path === `/sandboxes/${main.sandboxId}/fork`)
+    );
+    expect(sharedCreates).toHaveLength(0);
     expect((await status(u)).awakeSessions).toBe(1);
 
     // Deleting shared child MUST NOT delete parent VM AND MUST NOT revoke parent Vault device

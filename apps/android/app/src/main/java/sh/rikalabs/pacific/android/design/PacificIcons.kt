@@ -12,7 +12,7 @@ import sh.rikalabs.pacific.android.R
 object ZIcons {
     val NewSession = R.drawable.zi_pen_new_square
     val Search = R.drawable.zi_magnifer
-    val TabSessions = R.drawable.zi_tab_chat
+    val TabSessions = R.drawable.zi_tab_thread
     val TabSettings = R.drawable.zi_tab_settings
     val Back = R.drawable.zi_arrow_left
     val More = R.drawable.zi_more_horizontal
@@ -53,7 +53,7 @@ object ZIcons {
     val StatusInput = R.drawable.zi_status_input
     val Logout = R.drawable.zi_logout_2
     val Offline = R.drawable.zi_wifi_off
-    val Chat = R.drawable.zi_chat_round_line
+    val Thread = R.drawable.zi_chat_round_line
     val Refresh = R.drawable.zi_refresh
     val Text = R.drawable.zi_document
     val Image = R.drawable.zi_file_image
@@ -77,7 +77,7 @@ object ZIcons {
     val Terminal = R.drawable.zi_terminal
     val Fork = R.drawable.zi_fork
     val Bot = R.drawable.zi_bot
-    val SideChats = R.drawable.zi_chats
+    val SideThreads = R.drawable.zi_threads
     val Companions = R.drawable.zi_layers
     val Keyboard = R.drawable.zi_keyboard
     val KeyboardHide = R.drawable.zi_keyboard_hide

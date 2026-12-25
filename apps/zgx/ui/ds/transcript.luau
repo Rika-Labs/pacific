@@ -55,7 +55,8 @@ export type Message = {
 	to_mark: Mark.Name?,
 	switch_kind: string?,
 	handoff: HandoffMeta?,
-	sender: { chat: string, title: string }?,
+	sender: { thread: string, title: string }?,
+	reactions: { string }?,
 }
 
 export type Props = {
@@ -83,8 +84,9 @@ export type Props = {
 	pictures: ReplyPicture.Pictures?,
 	sent_pictures: ReplyPicture.Pictures?,
 	open_link: ((target: string) -> ())?,
-	chat_of: ((id: string) -> { title: string, mark: Mark.Name?, status: string?, detail: string? }?)?,
-	open_sender: ((chat: string, title: string) -> ())?,
+	thread_of: ((id: string) -> { title: string, mark: Mark.Name?, status: string?, detail: string?, of_space: boolean? }?)?,
+	in_space: (() -> boolean)?,
+	open_sender: ((thread: string, title: string) -> ())?,
 	link_menu: ((target: string) -> { Markdown.LinkEntry }?)?,
 	link_chip: ((target: string) -> { file: boolean?, skill: string? }?)?,
 	find: TranscriptFind?,
@@ -109,10 +111,10 @@ export type Block = {
 	summary: string?,
 	live: boolean?,
 	blocks: { Block }?,
-	what: ("subagents" | "chats" | "message")?,
+	what: ("subagents" | "threads" | "message")?,
 	tasks: { Handed }?,
 }
-export type Handed = { title: string?, chat: string?, agent: Mark.Name?, pending: boolean?, failed: boolean? }
+export type Handed = { title: string?, thread: string?, agent: Mark.Name?, pending: boolean?, failed: boolean? }
 
 local ESTIMATE = 96
 local PROSE: any = {
@@ -246,7 +248,7 @@ local function strip(m: Message, row: State<Message>, hovered: () -> boolean): N
 						},
 					}
 				),
-				ui.row { hook = "chat.message.actions", gap = "$space.2", items = "center" },
+				ui.row { hook = "thread.message.actions", gap = "$space.2", items = "center" },
 			}
 		end, { enter = { opacity = { 0, 1 }, duration = 150 } }),
 	}
@@ -346,9 +348,9 @@ local function seam(m: Message): Node
 	}
 end
 
-type Listed = { title: string, mark: Mark.Name?, status: string?, detail: string? }
-type ChatOf = ((id: string) -> Listed?)?
-type OpenChat = ((chat: string, title: string) -> ())?
+type Listed = { title: string, mark: Mark.Name?, status: string?, detail: string?, of_space: boolean? }
+type ThreadOf = ((id: string) -> Listed?)?
+type OpenThread = ((thread: string, title: string) -> ())?
 
 local function standing_note(rows: { Delegation.Row }): string?
 	local running, asks = 0, 0
@@ -369,8 +371,13 @@ end
 
 local DELEGATED: { [string]: { string } } = {
 	subagents = { "ds.transcript.delegated.delegating", "ds.transcript.delegated.delegated" },
-	chats = { "ds.transcript.delegated.starting", "ds.transcript.delegated.started" },
+	threads = { "ds.transcript.delegated.starting", "ds.transcript.delegated.started" },
 	message = { "ds.transcript.delegated.messaging", "ds.transcript.delegated.messaged" },
+}
+local SPACE_THREADS: { [string]: { string } } = {
+	subagents = { "ds.transcript.delegated.starting_threads", "ds.transcript.delegated.started_threads" },
+	threads = { "ds.transcript.delegated.starting_threads", "ds.transcript.delegated.started_threads" },
+	message = { "ds.transcript.delegated.messaging_threads", "ds.transcript.delegated.messaged_threads" },
 }
 local function handed_state(t: Handed, live: Listed?): Delegation.Standing
 	if t.failed then
@@ -386,29 +393,37 @@ local function handed_state(t: Handed, live: Listed?): Delegation.Standing
 	end
 	return st :: any
 end
-local function delegated_row(now: () -> Block, chat_of: ChatOf, open: OpenChat): Node
+local function delegated_row(now: () -> Block, thread_of: ThreadOf, open: OpenThread, in_space: (() -> boolean)?): Node
 	local rows = ui.computed(function(): { Delegation.Row }
 		local out: { Delegation.Row } = {}
 		for i, t in now().tasks or {} do
-			local live = if chat_of and t.chat then chat_of(t.chat) else nil
+			local live = if thread_of and t.thread then thread_of(t.thread) else nil
 			table.insert(out, {
 				id = tostring(i),
 				title = (live and live.title) or t.title or locale.s("ds.transcript.delegated.untitled"),
 				agent = (live and live.mark) or t.agent,
 				state = handed_state(t, live),
 				detail = live and live.detail,
-				chat = if live then t.chat else nil,
+				thread = if live then t.thread else nil,
 			})
 		end
 		return out
 	end)
 	return Delegation.Delegation {
 		key = now().id,
-		hook = "chat.message.delegated",
+		hook = "thread.message.delegated",
 		class = "delegated",
 		said = function(): string
 			local b = now()
-			local words = DELEGATED[b.what or "subagents"] or DELEGATED.subagents
+			local of_space = b.what ~= "threads" and in_space ~= nil and in_space()
+			for _, t in b.tasks or {} do
+				local live = if thread_of and t.thread then thread_of(t.thread) else nil
+				if live then
+					of_space = live.of_space == true
+					break
+				end
+			end
+			local words = (if of_space then SPACE_THREADS else DELEGATED)[b.what or "subagents"] or DELEGATED.subagents
 			return locale.s(words[if b.live then 1 else 2], { n = #(b.tasks or {}) })
 		end,
 		note = function(): string?
@@ -423,9 +438,9 @@ local function delegated_row(now: () -> Block, chat_of: ChatOf, open: OpenChat):
 end
 
 local function sender_line(m: Message, props: Props): Node
-	local from = m.sender :: { chat: string, title: string }
+	local from = m.sender :: { thread: string, title: string }
 	local function now(): { title: string, mark: Mark.Name? }?
-		return if props.chat_of then props.chat_of(from.chat) else nil
+		return if props.thread_of then props.thread_of(from.thread) else nil
 	end
 	return ui.presence(function(): string
 		local c = now()
@@ -474,9 +489,9 @@ local function sender_line(m: Message, props: Props): Node
 			line.on_click = function()
 				if props.open_sender then
 					local live = now()
-					props.open_sender(from.chat, if live then live.title else from.title)
+					props.open_sender(from.thread, if live then live.title else from.title)
 				elseif props.open_link then
-					props.open_link(`pacific-chat:{from.chat}`)
+					props.open_link(`pacific-chat:{from.thread}`)
 				end
 			end
 			return ui.row { w_full = true, justify = "end", ui.button(line) }
@@ -519,12 +534,60 @@ local function turn_line(line: () -> TurnLine?): Node
 	}
 end
 
+local function reactions_row(row: State<Message>, align: "start" | "end"): Node
+	return ui.presence(function(): string?
+		local r = row:get().reactions
+		if not r or #r == 0 then
+			return nil
+		end
+		return table.concat(r, "\0")
+	end, function(joined: string): Node
+		local pills: { [any]: any } = {
+			class = "message-reactions",
+			w_full = true,
+			mt = "$space.1",
+			justify = align,
+			flex_wrap = true,
+			gap = "$space.1",
+			selectable = false,
+		}
+		for _, emoji in string.split(joined, "\0") do
+			if emoji ~= "" then
+				table.insert(pills, ui.row {
+					class = "reaction-pill",
+					h = 24,
+					px = "$space.2",
+					rounded = "$radius.full",
+					bg = "$hover",
+					border = 1,
+					border_color = "$border.subtle",
+					items = "center",
+					justify = "center",
+					label = emoji,
+					ui.text {
+						emoji,
+						literal = true,
+						text_size = "$font.size.sm",
+						line_height = 16,
+					},
+				})
+			end
+		end
+		return ui.row(pills)
+	end, { w_full = true })
+end
+
 -- Under a person's newest prompt while its reply hasn't begun, in that
 -- reply's place: "Sending…" while it is on its way, then the turn's working
 -- word and clock, as Pacific's working trailer (transcript.rs); not
 -- delivered, a line to send it again. The reply's own row takes over once
--- it comes.
-local function waiting_line(row: State<Message>, on_retry: ((id: string) -> ())?, turn_state: ((m: Message, sending: boolean) -> TurnLine?)?): Node
+-- it comes. Spaces never show a thinking/working word here.
+local function waiting_line(
+	row: State<Message>,
+	on_retry: ((id: string) -> ())?,
+	turn_state: ((m: Message, sending: boolean) -> TurnLine?)?,
+	in_space: (() -> boolean)?
+): Node
 	local function said(): TurnLine?
 		local m = row:get()
 		return if turn_state and m.waiting and m.waiting ~= "failed" then turn_state(m, m.waiting == "sending") else nil
@@ -533,6 +596,9 @@ local function waiting_line(row: State<Message>, on_retry: ((id: string) -> ())?
 		local w = row:get().waiting
 		if w == "failed" then
 			return "failed"
+		end
+		if in_space and in_space() then
+			return nil
 		end
 		local s = if w then said() else nil
 		return if s and s.step then "step" elseif s then "said" elseif w then "waiting" else nil
@@ -642,8 +708,9 @@ type View = {
 	open: ((target: string) -> ())?,
 	link_menu: ((target: string) -> { Markdown.LinkEntry }?)?,
 	open_subagent: ((sub: any) -> ())?,
-	chat_of: ((id: string) -> { title: string, mark: Mark.Name?, status: string?, detail: string? }?)?,
-	open_chat: ((chat: string, title: string) -> ())?,
+	thread_of: ((id: string) -> { title: string, mark: Mark.Name?, status: string?, detail: string?, of_space: boolean? }?)?,
+	in_space: (() -> boolean)?,
+	open_thread: ((thread: string, title: string) -> ())?,
 	find: ((key: string) -> any)?,
 }
 
@@ -740,11 +807,11 @@ local function guess_run(blocks: { Block }): number
 end
 
 local function run_blocks(id: string, key: string): { Block }
-	local ok, list = pcall(ui.call_sync, "chat.reply_run", { id = id, key = key })
+	local ok, list = pcall(ui.call_sync, "thread.reply_run", { id = id, key = key })
 	return if ok and type(list) == "table" then list else {}
 end
 local function aside_blocks(id: string): { Block }
-	local ok, list = pcall(ui.call_sync, "chat.reply_blocks", id)
+	local ok, list = pcall(ui.call_sync, "thread.reply_blocks", id)
 	return if ok and type(list) == "table" then list else {}
 end
 
@@ -784,7 +851,7 @@ local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, 
 		if b.kind == "delegated" then
 			return delegated_row(function(): Block
 				return brow:get()
-			end, if view then view.chat_of else nil, if view then view.open_chat else nil)
+			end, if view then view.thread_of else nil, if view then view.open_thread else nil, if view then view.in_space else nil)
 		end
 		if b.kind == "visual" then
 			return Visual { id = b.id, path = b.path, source = b.source, title = b.title, device = b.device }
@@ -996,7 +1063,7 @@ local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, 
 			local c = current_key()
 			local holds = false
 			if c and aside and string.sub(c, 1, #m.id + 1) == `{m.id}:` then
-				local ok, at = pcall(ui.call_sync, "chat.reply_run_of", { id = m.id, block = string.sub(c, #m.id + 2) })
+				local ok, at = pcall(ui.call_sync, "thread.reply_run_of", { id = m.id, block = string.sub(c, #m.id + 2) })
 				holds = ok and at == run.key
 			elseif c and not aside then
 				for _, b in row:peek().blocks do
@@ -1166,10 +1233,22 @@ local function reply(
 		end
 		return n.text
 	end
+	local function visible_blocks(raw: { Block }): { Block }
+		if not (view and view.in_space and view.in_space()) then
+			return raw
+		end
+		local out: { Block } = {}
+		for _, b in raw do
+			if b.kind ~= "tools" and b.kind ~= "work" and b.kind ~= "delegated" and b.kind ~= "display_failed" then
+				table.insert(out, b)
+			end
+		end
+		return out
+	end
 	return ui.column {
 		role = "article",
 		label = locale.t("ds.transcript.reply"),
-		hook = "chat.message.reply",
+		hook = "thread.message.reply",
 		class = "message message-assistant",
 		provide = { message = m.id },
 		w_full = true,
@@ -1177,7 +1256,7 @@ local function reply(
 		if m.runs ~= nil or (m.blocks ~= nil and m.streaming)
 			then ui.presence(function(): string
 				local n = now()
-				if compact and compact() and n.compact then
+				if not (view and view.in_space and view.in_space()) and compact and compact() and n.compact then
 					return "compact"
 				end
 				return if n.runs ~= nil then "runs" else "blocks"
@@ -1185,21 +1264,24 @@ local function reply(
 				return blocks_of(function(): { Block }
 					local n = now()
 					if kind == "compact" then
-						return n.compact or {}
+						return visible_blocks(n.compact or {})
 					end
-					return n.blocks or {}
+					return visible_blocks(n.blocks or {})
 				end, m, now, draft, view, kind == "runs")
 			end, { w_full = true, min_w = 0 })
 			elseif m.blocks ~= nil
 			then blocks_of(function(): { Block }
 				local n = now()
-				if compact and compact() and n.compact then
-					return n.compact
+				if not (view and view.in_space and view.in_space()) and compact and compact() and n.compact then
+					return visible_blocks(n.compact)
 				end
-				return n.blocks or {}
+				return visible_blocks(n.blocks or {})
 			end, m, now, draft, view)
 			else ui.show(
 			function()
+				if view and view.in_space and view.in_space() then
+					return false
+				end
 				local tools = now().tools
 				return tools ~= nil and #tools > 0
 			end,
@@ -1232,12 +1314,13 @@ local function reply(
 			group = `reply:{m.id}`,
 			track = track(m.id),
 		},
+		reactions_row(row, "start"),
 		ui.overlay {
 			w_full = true,
 			h = LANE,
 			mt = ui.raw(-12, "the lane sits under the text, not a block gap below it"),
 			ui.presence(function()
-				if not now().streaming then
+				if not now().streaming or (view and view.in_space and view.in_space()) then
 					return nil
 				end
 				local said = view and view.turn_state and view.turn_state(now(), false)
@@ -2290,10 +2373,10 @@ local function Transcript(props: Props): Node
 					elseif m.role == "wake" then ui.column {
 						w_full = true,
 						provide = { message = m.id },
-						waiting_line(state, nil, props.turn_state),
+						waiting_line(state, nil, props.turn_state, props.in_space),
 					}
 					elseif mine then ui.column {
-						hook = "chat.message.prompt",
+						hook = "thread.message.prompt",
 						class = "message message-user",
 						provide = { message = m.id },
 						w_full = true,
@@ -2310,10 +2393,11 @@ local function Transcript(props: Props): Node
 							pictures = props.sent_pictures,
 							find = if find_for then find_for(`{m.id}:u`) else nil,
 						},
+						reactions_row(state, "end"),
 						strip(m, state, hovered),
-						waiting_line(state, props.on_retry, props.turn_state),
+						waiting_line(state, props.on_retry, props.turn_state, props.in_space),
 					}
-					else reply(m, state, props.draft, hovered, props.compact, { turn_state = props.turn_state, view = list, offset = offset, at_end = at_end, row = outer, pictures = props.pictures, shown_pictures = props.sent_pictures, open = props.open_link, link_menu = props.link_menu, link_chip = props.link_chip, open_subagent = props.on_open_subagent, chat_of = props.chat_of, open_chat = props.open_sender, find = find_for }),
+					else reply(m, state, props.draft, hovered, props.compact, { turn_state = props.turn_state, view = list, offset = offset, at_end = at_end, row = outer, pictures = props.pictures, shown_pictures = props.sent_pictures, open = props.open_link, link_menu = props.link_menu, link_chip = props.link_chip, open_subagent = props.on_open_subagent, thread_of = props.thread_of, in_space = props.in_space, open_thread = props.open_sender, find = find_for }),
 			},
 		}
 	end

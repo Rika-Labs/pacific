@@ -19,7 +19,7 @@ use pacific_proto::{
 };
 use pacific_sync::DocsStore;
 
-const CHAT: &str = "chat-recovery";
+const THREAD: &str = "thread-recovery";
 const DEVICE: &str = "dev-recovery";
 
 type RequestLog = Arc<Mutex<Vec<RunRequest>>>;
@@ -269,17 +269,17 @@ fn pre_title(core: &EngineCore) {
         .create_space("space-recovery", &core.device_id, "/tmp", None, false)
         .expect("create space row");
     core.workspace
-        .create_chat(CHAT, Some("space-recovery"), None, None, None)
-        .expect("create chat row");
+        .create_thread(THREAD, Some("space-recovery"), None, None, None)
+        .expect("create thread row");
     core.workspace
-        .rename_chat(CHAT, "Pre-titled")
-        .expect("rename chat");
+        .rename_thread(THREAD, "Pre-titled")
+        .expect("rename thread");
 }
 
 fn queue_run(core: &EngineCore, prompt: &str, message_id: &str) {
     core.doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Run {
                 request: run_request(prompt),
                 message_id: message_id.into(),
@@ -301,7 +301,7 @@ async fn wait_for<F: FnMut() -> bool>(mut predicate: F, what: &str) {
 
 fn entries_now(core: &EngineCore) -> Vec<SessionMessageEntry> {
     core.doc_host
-        .open(CHAT)
+        .open(THREAD)
         .ok()
         .and_then(|h| h.doc().read_entries().ok())
         .unwrap_or_default()
@@ -340,7 +340,7 @@ fn manufacture_crash(
 ) {
     let now = now_ms();
     let store = DocsStore::open(dir.join("orgs/dev-org/dev-user")).unwrap();
-    let doc = SessionDoc::init(CHAT).unwrap();
+    let doc = SessionDoc::init(THREAD).unwrap();
     let entry = |id: &str, role, text: &str, created_at, status| SessionMessageEntry {
         id: id.into(),
         role,
@@ -353,6 +353,7 @@ fn manufacture_crash(
         status: Some(status),
         continuation_of: None,
         duration_ms: None,
+        reactions: Vec::new(),
     };
     doc.push_message(&entry(
         "msg-user-1",
@@ -373,11 +374,11 @@ fn manufacture_crash(
         .unwrap();
     }
     store
-        .save_snapshot(CHAT, &doc.export_snapshot().unwrap())
+        .save_snapshot(THREAD, &doc.export_snapshot().unwrap())
         .unwrap();
     let journal = journal(dir);
     for event in events {
-        journal.append(CHAT, event).unwrap();
+        journal.append(THREAD, event).unwrap();
     }
 }
 
@@ -519,7 +520,7 @@ async fn revivals_stop_after_three_in_a_row_and_say_so() {
     );
     let ledger = journal(&dir);
     for _ in 0..3 {
-        ledger.note_resume_attempt(CHAT, now_ms(), 0);
+        ledger.note_resume_attempt(THREAD, now_ms(), 0);
     }
     let requests: RequestLog = Default::default();
     let core = assemble(&dir, ScriptedHarness::completing(&requests, "hs-after"));
@@ -539,7 +540,7 @@ async fn revivals_stop_after_three_in_a_row_and_say_so() {
 async fn a_message_the_user_sends_resets_the_revival_budget() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = data_dir(&tmp);
-    journal(&dir).note_resume_attempt(CHAT, now_ms(), 0);
+    journal(&dir).note_resume_attempt(THREAD, now_ms(), 0);
     let requests: RequestLog = Default::default();
     let core = assemble(
         &dir,
@@ -563,13 +564,13 @@ async fn a_message_the_user_sends_resets_the_revival_budget() {
     wait_for(
         || {
             core.sessions
-                .session_status(CHAT)
+                .session_status(THREAD)
                 .is_some_and(|s| s.status == SessionStatus::Errored)
         },
         "the turn to end",
     )
     .await;
-    assert_eq!(journal(&dir).resume_attempts(CHAT, 0), 0);
+    assert_eq!(journal(&dir).resume_attempts(THREAD, 0), 0);
     core.shutdown().await;
 }
 
@@ -595,7 +596,7 @@ async fn hold_a_turn_in(core: EngineCore, ask: bool) -> EngineCore {
     wait_for(
         || {
             core.sessions
-                .session_status(CHAT)
+                .session_status(THREAD)
                 .is_some_and(|s| s.status == want)
                 && entries_now(&core).iter().any(|e| {
                     e.role == MessageRole::Assistant
@@ -696,7 +697,7 @@ async fn a_stopped_turn_is_not_revived_after_shutdown() {
     let dir = data_dir(&tmp);
     let core = hold_a_turn(&dir, false).await;
     assert!(
-        core.sessions.interrupt(CHAT).await.unwrap(),
+        core.sessions.interrupt(THREAD).await.unwrap(),
         "the user's Stop"
     );
     core.shutdown().await;
@@ -763,7 +764,7 @@ async fn a_shutdown_mark_over_a_finished_turn_is_ignored() {
         None,
         &completed_turn("hs-done", "all done"),
     );
-    journal(&dir).note_shutdown_interrupt(CHAT, now_ms());
+    journal(&dir).note_shutdown_interrupt(THREAD, now_ms());
     let requests: RequestLog = Default::default();
     let core = assemble(&dir, ScriptedHarness::completing(&requests, "hs-after"));
     settle().await;
@@ -909,7 +910,7 @@ async fn a_refused_permission_without_a_fresh_cli_surfaces_at_once() {
     wait_for(
         || {
             core.sessions
-                .session_status(CHAT)
+                .session_status(THREAD)
                 .is_some_and(|s| s.status == SessionStatus::Errored)
         },
         "the start failure to surface",
@@ -937,7 +938,7 @@ async fn a_deterministic_start_failure_surfaces_at_once() {
     wait_for(
         || {
             core.sessions
-                .session_status(CHAT)
+                .session_status(THREAD)
                 .is_some_and(|s| s.status == SessionStatus::Errored)
         },
         "the start failure to surface",
@@ -1083,7 +1084,7 @@ async fn corrupt_session_fallback_replays_prior_history_via_turn_control() {
 }
 
 #[tokio::test]
-async fn a_rejected_resume_in_a_switched_chat_starts_fresh_and_says_so() {
+async fn a_rejected_resume_in_a_switched_thread_starts_fresh_and_says_so() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = data_dir(&tmp);
     let mock_log: RequestLog = Default::default();
@@ -1116,7 +1117,7 @@ async fn a_rejected_resume_in_a_switched_chat_starts_fresh_and_says_so() {
         let core = &core;
         async move {
             core.sessions
-                .dispatch(CHAT, harness, run_request(prompt), Some(id.into()))
+                .dispatch(THREAD, harness, run_request(prompt), Some(id.into()))
                 .await
                 .unwrap();
             wait_for(|| complete_assistant_count(core) == replies, prompt).await;
@@ -1245,8 +1246,8 @@ async fn a_stop_between_a_failed_start_and_its_retry_ends_the_turn() {
     pre_title(&core);
     queue_run(&core, "hello", "msg-user-1");
     wait_for(|| gate.entered(), "the retry to be on its way").await;
-    assert!(!core.sessions.has_run(CHAT));
-    core.sessions.interrupt(CHAT).await.unwrap();
+    assert!(!core.sessions.has_run(THREAD));
+    core.sessions.interrupt(THREAD).await.unwrap();
     gate.release();
     settle().await;
     assert_eq!(
@@ -1255,7 +1256,7 @@ async fn a_stop_between_a_failed_start_and_its_retry_ends_the_turn() {
         "the stopped turn never starts again"
     );
     assert_eq!(
-        core.sessions.session_status(CHAT).map(|s| s.status),
+        core.sessions.session_status(THREAD).map(|s| s.status),
         Some(SessionStatus::Idle)
     );
     core.shutdown().await;
@@ -1321,7 +1322,7 @@ async fn a_revival_yields_to_a_message_sent_while_it_was_on_its_way() {
     wait_for(|| gate.entered(), "the revival to be on its way").await;
     core.sessions
         .dispatch(
-            CHAT,
+            THREAD,
             HarnessId::Mock,
             run_request("something else"),
             Some("msg-user-2".into()),
@@ -1373,7 +1374,7 @@ fn a_sign_out_shutdown_that_dies_midway_revives_nothing() {
         journal(&dir)
             .stale_sessions()
             .unwrap()
-            .contains(&CHAT.to_string()),
+            .contains(&THREAD.to_string()),
         "the journal reads like a crash"
     );
 
@@ -1406,7 +1407,7 @@ fn a_stop_the_engine_dies_before_settling_is_not_revived() {
             );
             let core = hold_a_turn_in(core, false).await;
             let sessions = core.sessions.clone();
-            tokio::spawn(async move { sessions.interrupt(CHAT).await });
+            tokio::spawn(async move { sessions.interrupt(THREAD).await });
             tokio::time::sleep(Duration::from_millis(200)).await;
             core.doc_host.flush_all();
             drop(core);
@@ -1417,7 +1418,7 @@ fn a_stop_the_engine_dies_before_settling_is_not_revived() {
         journal(&dir)
             .stale_sessions()
             .unwrap()
-            .contains(&CHAT.to_string()),
+            .contains(&THREAD.to_string()),
         "the journal reads like a crash"
     );
 

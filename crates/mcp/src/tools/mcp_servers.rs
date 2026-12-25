@@ -244,7 +244,7 @@ impl Tools {
     ) -> Result<crate::pool::PooledCallResult, String> {
         if !self.allows_external_pool_calls() {
             return Err(
-                "external MCP tools cannot be invoked through Pacific's pre-approved bridge in restricted access mode; use the directly attached external MCP server tool so the chat's approval policy is enforced"
+                "external MCP tools cannot be invoked through Pacific's pre-approved bridge in restricted access mode; use the directly attached external MCP server tool so the thread's approval policy is enforced"
                     .into(),
             );
         }
@@ -320,8 +320,8 @@ impl Tools {
 
     async fn request_mcp_change(&self, args: RequestArgs) -> Result<Value, String> {
         let mut params = change_params(&args)?;
-        if let Some(chat) = &self.pacific.origin().chat_id {
-            params["chatId"] = json!(chat);
+        if let Some(thread) = &self.pacific.origin().thread_id {
+            params["chatId"] = json!(thread);
         }
         let mut request = self
             .pacific
@@ -352,7 +352,7 @@ impl Tools {
                 request["error"].as_str().unwrap_or("unknown error")
             ),
             _ => match server.as_ref().and_then(|s| s["status"].as_str()) {
-                Some("connected") | None => "Allowed and done. Chats started from now on have it.".to_owned(),
+                Some("connected") | None => "Allowed and done. Threads started from now on have it.".to_owned(),
                 Some("needsAuth") | Some("authorizing") => {
                     "Allowed; the person is signing in to it in their browser.".to_owned()
                 }

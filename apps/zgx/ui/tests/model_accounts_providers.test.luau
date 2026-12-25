@@ -38,14 +38,14 @@ local LOGINS = {
 }
 
 local function with_model(model: string): any
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(900, 700)
 	app:frames(30)
 	app:set_state("private_text_hidden", false)
-	app:set_state("chat.catalog", CATALOG)
+	app:set_state("thread.catalog", CATALOG)
 	app:set_state("agents.logins", LOGINS)
 	app:set_state("agents.on_device", { [""] = { pi = pi_accounts() } })
-	app:set_state("chat_model", model)
+	app:set_state("thread_model", model)
 	app:frames(10)
 	return app
 end
@@ -144,7 +144,7 @@ end)
 
 test("an agent without usage still names and switches its accounts, with no ring", function()
 	local app = with_model("opus")
-	app:set_state("chat.catalog", {
+	app:set_state("thread.catalog", {
 		state = "ready",
 		harnesses = { { id = "antigravity", label = "Antigravity", mark = "antigravity" } },
 		models = { { value = "antigravity/gemini-4-neon", label = "Gemini 4 Neon", harness = "antigravity" } },
@@ -157,7 +157,7 @@ test("an agent without usage still names and switches its accounts, with no ring
 			},
 		},
 	})
-	app:set_state("chat_model", "antigravity/gemini-4-neon")
+	app:set_state("thread_model", "antigravity/gemini-4-neon")
 	app:frames(10)
 	expect(app:has("#model-picker-usage")).to_be(false)
 	open_panel(app)
@@ -174,7 +174,7 @@ end)
 
 test("Antigravity's usage is the model's group's: Gemini's for Gemini, the others' named when Gemini has none", function()
 	local app = with_model("opus")
-	app:set_state("chat.catalog", {
+	app:set_state("thread.catalog", {
 		state = "ready",
 		harnesses = { { id = "antigravity", label = "Antigravity", mark = "antigravity" } },
 		models = {
@@ -204,14 +204,14 @@ test("Antigravity's usage is the model's group's: Gemini's for Gemini, the other
 		return row, list
 	end
 	accounts({ window("Claude & GPT Session", 0.4), window("Claude & GPT Week", 0.1) })
-	app:set_state("chat_model", "antigravity/claude-opus-5-5")
+	app:set_state("thread_model", "antigravity/claude-opus-5-5")
 	app:frames(10)
 	expect(app:has("#model-picker-usage")).to_be(true)
 	local row, list = shown()
 	expect(row).to_contain("40%")
 	expect(list).to_contain("Session 40% · Week 10%")
 	expect(string.find(list, "Claude & GPT Session", 1, true)).to_be(nil)
-	app:set_state("chat_model", "antigravity/gemini-4-neon")
+	app:set_state("thread_model", "antigravity/gemini-4-neon")
 	app:frames(10)
 	expect(app:has("#model-picker-usage")).to_be(false)
 	row, list = shown()

@@ -149,8 +149,8 @@ test("removing Cloud's row counts every copy's sessions, stops the running one, 
 	expect(app:tree(PAGE)).to_contain("/work/pacific")
 end)
 
-test("a new chat on Cloud lists Cloud's copies of a repository once", function()
-	local app = mount("chat_fixture.luau")
+test("a new thread on Cloud lists Cloud's copies of a repository once", function()
+	local app = mount("thread_fixture.luau")
 	app:resize(960, 760)
 	app:command("go_home")
 	app:frames(30)

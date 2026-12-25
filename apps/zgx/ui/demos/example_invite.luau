@@ -116,7 +116,7 @@ return {
 					body = function()
 						return if sent:get()
 							then "2 invites sent. They'll get an email from Pacific."
-							else "Chats and agents you share stay in step for everyone."
+							else "Threads and agents you share stay in step for everyone."
 					end,
 					ui.show(function()
 						return sent:get()

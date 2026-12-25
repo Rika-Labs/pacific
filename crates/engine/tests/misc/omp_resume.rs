@@ -47,11 +47,11 @@ fn request(prompt: &str, cwd: &std::path::Path) -> RunRequest {
 async fn omp_idle_crash_next_dispatch_resumes_stored_session() {
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path());
-    let chat = "omp-idle-crash";
-    let handle = core.doc_host.open(chat).unwrap();
+    let thread = "omp-idle-crash";
+    let handle = core.doc_host.open(thread).unwrap();
     for prompt in ["idle-crash", "require-resume"] {
         core.sessions
-            .dispatch(chat, HarnessId::Omp, request(prompt, dir.path()), None)
+            .dispatch(thread, HarnessId::Omp, request(prompt, dir.path()), None)
             .await
             .unwrap();
         tokio::time::timeout(Duration::from_secs(10), async {
@@ -72,16 +72,16 @@ async fn omp_idle_crash_next_dispatch_resumes_stored_session() {
 async fn omp_timed_out_question_resolves_and_finishes_without_user_input() {
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path());
-    let chat = "omp-question-timeout";
-    let handle = core.doc_host.open(chat).unwrap();
+    let thread = "omp-question-timeout";
+    let handle = core.doc_host.open(thread).unwrap();
     core.sessions
-        .dispatch(chat, HarnessId::Omp, request("/question", dir.path()), None)
+        .dispatch(thread, HarnessId::Omp, request("/question", dir.path()), None)
         .await
         .unwrap();
     tokio::time::timeout(Duration::from_secs(5), async {
         while !core
             .sessions
-            .session_status(chat)
+            .session_status(thread)
             .is_some_and(|s| s.status == pacific_proto::SessionStatus::AwaitingInput)
         {
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -94,7 +94,7 @@ async fn omp_timed_out_question_resolves_and_finishes_without_user_input() {
                 })
             }) && core
                 .sessions
-                .session_status(chat)
+                .session_status(thread)
                 .is_some_and(|s| s.status == pacific_proto::SessionStatus::Idle)
             {
                 break;
@@ -148,14 +148,14 @@ async fn real_omp_command_after_a_turn_asks_and_takes_the_answer() {
             .with_session_store(dir.path().join("index")),
     ));
     let core = EngineCore::assemble(dir.path(), Arc::new(registry), HarnessId::Omp, None).unwrap();
-    let chat = "omp-parked-command";
-    let handle = core.doc_host.open(chat).unwrap();
-    let status = |core: &EngineCore| core.sessions.session_status(chat).map(|s| s.status);
+    let thread = "omp-parked-command";
+    let handle = core.doc_host.open(thread).unwrap();
+    let status = |core: &EngineCore| core.sessions.session_status(thread).map(|s| s.status);
     let shown = || format!("{:?}", handle.doc().read_entries().unwrap());
     let mut first = request("hello", dir.path());
     first.model = Some("pacific-probe/mock".into());
     core.sessions
-        .dispatch(chat, HarnessId::Omp, first, None)
+        .dispatch(thread, HarnessId::Omp, first, None)
         .await
         .unwrap();
     tokio::time::timeout(Duration::from_secs(60), async {
@@ -171,7 +171,7 @@ async fn real_omp_command_after_a_turn_asks_and_takes_the_answer() {
     let mut command = request("/probe-input", dir.path());
     command.model = Some("pacific-probe/mock".into());
     core.sessions
-        .dispatch(chat, HarnessId::Omp, command, None)
+        .dispatch(thread, HarnessId::Omp, command, None)
         .await
         .unwrap();
     let (request_id, question_id) = tokio::time::timeout(Duration::from_secs(30), async {
@@ -210,7 +210,7 @@ async fn real_omp_command_after_a_turn_asks_and_takes_the_answer() {
     assert!(
         core.sessions
             .respond_input(
-                chat,
+                thread,
                 &request_id,
                 vec![pacific_proto::UserInputAnswer {
                     question_id,

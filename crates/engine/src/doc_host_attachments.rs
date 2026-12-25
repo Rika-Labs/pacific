@@ -11,7 +11,7 @@ use pacific_sync::attachment_store::{
 };
 
 use super::{
-    ChatDocHandle, DocHost, EngineError, TRANSFER_BACKOFF_BASE, TRANSFER_BACKOFF_CAP,
+    ThreadDocHandle, DocHost, EngineError, TRANSFER_BACKOFF_BASE, TRANSFER_BACKOFF_CAP,
     TransferProgressGuard, lock, new_id, now_ms,
 };
 use crate::uploads::AttachmentTransfer;
@@ -31,16 +31,16 @@ enum AttachmentRoute {
 }
 
 impl DocHost {
-    pub(super) fn command_ttl(&self, chat_id: &str) -> i64 {
+    pub(super) fn command_ttl(&self, thread_id: &str) -> i64 {
         let cloud = self
             .workspace()
-            .and_then(|ws| ws.chat(chat_id).ok().flatten())
-            .is_some_and(|chat| pacific_proto::is_cloud_device(&chat.device_id, ""));
+            .and_then(|ws| ws.thread(thread_id).ok().flatten())
+            .is_some_and(|thread| pacific_proto::is_cloud_device(&thread.device_id, ""));
         pacific_doc::command_ttl_ms(cloud)
     }
 
-    pub fn waiting_messages(&self, chat_id: &str) -> Result<Vec<WaitingMessage>, EngineError> {
-        let handle = self.open(chat_id)?;
+    pub fn waiting_messages(&self, thread_id: &str) -> Result<Vec<WaitingMessage>, EngineError> {
+        let handle = self.open(thread_id)?;
         let pending: Vec<_> = handle
             .doc
             .read_commands()?
@@ -77,7 +77,7 @@ impl DocHost {
                 Some(WaitingMessage {
                     expires_at: Some(c.effective_expiry()),
                     id: c.id,
-                    chat_id: chat_id.to_string(),
+                    thread_id: thread_id.to_string(),
                     message_id,
                     prompt,
                     issued_by: c.issued_by,
@@ -87,7 +87,7 @@ impl DocHost {
                 })
             })
             .collect();
-        for send in self.inner.store.held_sends_for(chat_id)? {
+        for send in self.inner.store.held_sends_for(thread_id)? {
             let (message_id, prompt) = match &send.payload.body {
                 HeldBody::Row { item } => (
                     Some(item.id.clone()),
@@ -100,7 +100,7 @@ impl DocHost {
             };
             waiting.push(WaitingMessage {
                 id: send.id,
-                chat_id: chat_id.to_string(),
+                thread_id: thread_id.to_string(),
                 message_id,
                 prompt,
                 issued_by: self.inner.config.device_id.clone(),
@@ -115,7 +115,7 @@ impl DocHost {
 
     pub fn watch_waiting_messages(
         &self,
-        chat_id: &str,
+        thread_id: &str,
     ) -> Result<
         (
             tokio::sync::watch::Receiver<u64>,
@@ -123,15 +123,15 @@ impl DocHost {
         ),
         EngineError,
     > {
-        let handle = self.open(chat_id)?;
+        let handle = self.open(thread_id)?;
         Ok((handle.changes.clone(), self.watch_held_sends()))
     }
 
-    fn attachment_route(&self, chat_id: &str) -> AttachmentRoute {
+    fn attachment_route(&self, thread_id: &str) -> AttachmentRoute {
         if self.inner.config.edge.is_none() {
             return AttachmentRoute::Peer;
         }
-        let Some(target) = self.remote_host_for(chat_id) else {
+        let Some(target) = self.remote_host_for(thread_id) else {
             return AttachmentRoute::Peer;
         };
         if !pacific_proto::is_cloud_device(&target, "") {
@@ -157,22 +157,22 @@ impl DocHost {
 
     pub(super) fn hold_if_needed(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         payload: &SessionCommandPayload,
         transfers: &[AttachmentTransfer],
     ) -> Result<Option<String>, EngineError> {
-        let behind = self.inner.store.has_active_held_send(chat_id)?;
+        let behind = self.inner.store.has_active_held_send(thread_id)?;
         if !behind && transfers.is_empty() {
             return Ok(None);
         }
-        let route = self.attachment_route(chat_id);
+        let route = self.attachment_route(thread_id);
         if !behind && route == AttachmentRoute::Peer {
             return Ok(None);
         }
         let id = new_id();
         self.hold(
             &id,
-            chat_id,
+            thread_id,
             HeldBody::Command {
                 payload: payload.clone(),
             },
@@ -184,21 +184,21 @@ impl DocHost {
 
     pub(super) fn hold_row_if_needed(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         item: &QueuedMessage,
         transfers: &[AttachmentTransfer],
     ) -> Result<bool, EngineError> {
-        let behind = self.inner.store.has_active_held_send(chat_id)?;
+        let behind = self.inner.store.has_active_held_send(thread_id)?;
         if !behind && transfers.is_empty() {
             return Ok(false);
         }
-        let route = self.attachment_route(chat_id);
+        let route = self.attachment_route(thread_id);
         if !behind && route == AttachmentRoute::Peer {
             return Ok(false);
         }
         self.hold(
             &item.id,
-            chat_id,
+            thread_id,
             HeldBody::Row { item: item.clone() },
             transfers,
             matches!(route, AttachmentRoute::Store { also_peer: true }),
@@ -206,7 +206,7 @@ impl DocHost {
         Ok(true)
     }
 
-    pub(super) fn spawn_row_transfers(&self, chat_id: &str, transfers: Vec<AttachmentTransfer>) {
+    pub(super) fn spawn_row_transfers(&self, thread_id: &str, transfers: Vec<AttachmentTransfer>) {
         if transfers.is_empty() {
             return;
         }
@@ -214,10 +214,10 @@ impl DocHost {
             return;
         };
         let host = self.clone();
-        let chat = chat_id.to_string();
+        let thread = thread_id.to_string();
         self.spawn_worker_on(&runtime, async move {
-            if host.remote_host_for(&chat).is_some() {
-                host.deliver_attachments(&chat, &transfers).await;
+            if host.remote_host_for(&thread).is_some() {
+                host.deliver_attachments(&thread, &transfers).await;
             }
         });
     }
@@ -225,7 +225,7 @@ impl DocHost {
     fn hold(
         &self,
         id: &str,
-        chat_id: &str,
+        thread_id: &str,
         body: HeldBody,
         transfers: &[AttachmentTransfer],
         also_peer: bool,
@@ -243,9 +243,9 @@ impl DocHost {
         };
         self.inner
             .store
-            .hold_send(id, chat_id, &payload, now_ms())?;
+            .hold_send(id, thread_id, &payload, now_ms())?;
         self.publish_held_sends();
-        self.spawn_held_sends(chat_id);
+        self.spawn_held_sends(thread_id);
         Ok(())
     }
 
@@ -260,38 +260,38 @@ impl DocHost {
         self.publish_held_sends();
         let mut started = std::collections::HashSet::new();
         for send in sends {
-            if send.failure.is_none() && started.insert(send.chat_id.clone()) {
-                tracing::info!(chat = %send.chat_id, "resuming held sends");
-                self.spawn_held_sends(&send.chat_id);
+            if send.failure.is_none() && started.insert(send.thread_id.clone()) {
+                tracing::info!(thread = %send.thread_id, "resuming held sends");
+                self.spawn_held_sends(&send.thread_id);
             }
         }
     }
 
-    pub(super) fn retry_held_sends(&self, chat_id: &str) -> Result<(), EngineError> {
-        let revived = self.inner.store.retry_held_sends(chat_id, now_ms())?;
+    pub(super) fn retry_held_sends(&self, thread_id: &str) -> Result<(), EngineError> {
+        let revived = self.inner.store.retry_held_sends(thread_id, now_ms())?;
         if revived > 0 {
             self.publish_held_sends();
         }
         self.inner.held_kick.notify_waiters();
-        self.spawn_held_sends(chat_id);
+        self.spawn_held_sends(thread_id);
         Ok(())
     }
 
-    pub fn remove_held_send(&self, chat_id: &str, id: &str) -> Result<bool, EngineError> {
+    pub fn remove_held_send(&self, thread_id: &str, id: &str) -> Result<bool, EngineError> {
         let send = {
             let _gate = lock(&self.inner.held_gate);
             let Some(send) = self
                 .inner
                 .store
                 .held_send(id)?
-                .filter(|send| send.chat_id == chat_id)
+                .filter(|send| send.thread_id == thread_id)
             else {
                 return Ok(false);
             };
             self.inner.store.remove_held_send(id)?;
             send
         };
-        tracing::info!(chat = %chat_id, send = %id, "held send removed by its person");
+        tracing::info!(thread = %thread_id, send = %id, "held send removed by its person");
         self.publish_held_sends();
         self.forget_stored(&send);
         Ok(true)
@@ -314,7 +314,7 @@ impl DocHost {
                 return;
             };
             for upload in &send.payload.uploads {
-                let url = attachment_store::blob_url(&edge.url, &send.chat_id, &upload.upload_id);
+                let url = attachment_store::blob_url(&edge.url, &send.thread_id, &upload.upload_id);
                 if let Err(err) = attachment_store::delete(&http, &url, &bearer).await {
                     tracing::warn!(send = %send.id, %err, "removed send's file not deleted");
                 }
@@ -322,10 +322,10 @@ impl DocHost {
         });
     }
 
-    pub(super) fn held_message_ids(&self, chat_id: &str) -> Vec<String> {
+    pub(super) fn held_message_ids(&self, thread_id: &str) -> Vec<String> {
         self.inner
             .store
-            .held_sends_for(chat_id)
+            .held_sends_for(thread_id)
             .unwrap_or_default()
             .iter()
             .filter_map(|send| send.payload.message_id().map(str::to_string))
@@ -334,11 +334,11 @@ impl DocHost {
 
     pub(super) fn hold_reissue(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         entry: &SessionCommandEntry,
         transfers: &[AttachmentTransfer],
     ) -> Result<bool, EngineError> {
-        let route = self.attachment_route(chat_id);
+        let route = self.attachment_route(thread_id);
         if transfers.is_empty() || route == AttachmentRoute::Peer {
             return Ok(false);
         }
@@ -353,7 +353,7 @@ impl DocHost {
         }
         self.hold(
             &entry.id,
-            chat_id,
+            thread_id,
             HeldBody::Command {
                 payload: entry.payload.clone(),
             },
@@ -363,8 +363,8 @@ impl DocHost {
         Ok(true)
     }
 
-    pub(super) fn peer_transfers_needed(&self, chat_id: &str) -> bool {
-        self.attachment_route(chat_id) != AttachmentRoute::Store { also_peer: false }
+    pub(super) fn peer_transfers_needed(&self, thread_id: &str) -> bool {
+        self.attachment_route(thread_id) != AttachmentRoute::Store { also_peer: false }
     }
 
     pub fn watch_held_sends(&self) -> tokio::sync::watch::Receiver<Vec<HeldSendStatus>> {
@@ -397,7 +397,7 @@ impl DocHost {
                     };
                     HeldSendStatus {
                         id: send.id.clone(),
-                        chat_id: send.chat_id.clone(),
+                        thread_id: send.thread_id.clone(),
                         message_id,
                         prompt,
                         queue_row,
@@ -409,41 +409,41 @@ impl DocHost {
         );
     }
 
-    fn spawn_held_sends(&self, chat_id: &str) {
+    fn spawn_held_sends(&self, thread_id: &str) {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
-        if !lock(&self.inner.held_active).insert(chat_id.to_string()) {
+        if !lock(&self.inner.held_active).insert(thread_id.to_string()) {
             return;
         }
         let host = self.clone();
-        let chat = chat_id.to_string();
+        let thread = thread_id.to_string();
         self.spawn_worker_on(&runtime, async move {
             loop {
-                host.run_held_sends(&chat).await;
-                lock(&host.inner.held_active).remove(&chat);
+                host.run_held_sends(&thread).await;
+                lock(&host.inner.held_active).remove(&thread);
                 let more = host
                     .inner
                     .store
-                    .next_held_send(&chat)
+                    .next_held_send(&thread)
                     .is_ok_and(|next| next.is_some());
-                if !more || !lock(&host.inner.held_active).insert(chat.clone()) {
+                if !more || !lock(&host.inner.held_active).insert(thread.clone()) {
                     return;
                 }
             }
         });
     }
 
-    async fn run_held_sends(&self, chat: &str) {
+    async fn run_held_sends(&self, thread: &str) {
         let mut wake = pacific_sync::wake::subscribe();
         let mut online = pacific_sync::wake::subscribe_online();
         let mut backoff = TRANSFER_BACKOFF_BASE;
         loop {
-            let send = match self.inner.store.next_held_send(chat) {
+            let send = match self.inner.store.next_held_send(thread) {
                 Ok(Some(send)) => send,
                 Ok(None) => return,
                 Err(err) => {
-                    tracing::warn!(chat = %chat, %err, "held sends unreadable");
+                    tracing::warn!(thread = %thread, %err, "held sends unreadable");
                     return;
                 }
             };
@@ -455,24 +455,24 @@ impl DocHost {
             match outcome {
                 Ok(peer) => {
                     if let Err(err) = self.release_held(&send, peer) {
-                        tracing::warn!(chat = %chat, send = %send.id, %err, "held send not released");
+                        tracing::warn!(thread = %thread, send = %send.id, %err, "held send not released");
                     } else {
                         backoff = TRANSFER_BACKOFF_BASE;
                         continue;
                     }
                 }
                 Err(PutError::Permanent(why)) => {
-                    tracing::warn!(chat = %chat, send = %send.id, %why,
+                    tracing::warn!(thread = %thread, send = %send.id, %why,
                         "attachment upload failed permanently");
                     if let Err(err) = self.inner.store.fail_held_send(&send.id, &why) {
-                        tracing::warn!(chat = %chat, %err, "held send failure not recorded");
+                        tracing::warn!(thread = %thread, %err, "held send failure not recorded");
                     }
                     self.publish_held_sends();
                     continue;
                 }
                 Err(PutError::Unsupported) => {}
                 Err(PutError::Transient(why)) => {
-                    tracing::warn!(chat = %chat, send = %send.id, %why,
+                    tracing::warn!(thread = %thread, send = %send.id, %why,
                         backoff_ms = backoff.as_millis() as u64, "attachment upload retrying");
                 }
             }
@@ -489,7 +489,7 @@ impl DocHost {
     }
 
     async fn store_uploads(&self, send: &HeldSend) -> Result<bool, PutError> {
-        let route = self.attachment_route(&send.chat_id);
+        let route = self.attachment_route(&send.thread_id);
         let AttachmentRoute::Store { also_peer } = route else {
             return Ok(true);
         };
@@ -509,7 +509,7 @@ impl DocHost {
                 .bearer()
                 .await
                 .map_err(|err| PutError::Transient(format!("no token: {err}")))?;
-            let url = attachment_store::blob_url(&edge.url, &send.chat_id, &upload.upload_id);
+            let url = attachment_store::blob_url(&edge.url, &send.thread_id, &upload.upload_id);
             let total = bytes.len() as u64;
             self.transfer_progress_set(&upload.upload_id, &upload.file_name, 0, total);
             let _progress = TransferProgressGuard {
@@ -525,11 +525,11 @@ impl DocHost {
             };
             match attachment_store::put(&self.inner.http, &url, &bearer, bytes, progress).await {
                 Ok(()) => {
-                    tracing::info!(chat = %send.chat_id, upload = %upload.upload_id, bytes = total,
+                    tracing::info!(thread = %send.thread_id, upload = %upload.upload_id, bytes = total,
                         "attachment stored for its Cloud machine");
                 }
                 Err(PutError::Unsupported) => {
-                    tracing::info!(chat = %send.chat_id,
+                    tracing::info!(thread = %send.thread_id,
                         "this edge has no attachment store; using the peer link");
                     return Ok(true);
                 }
@@ -546,7 +546,7 @@ impl DocHost {
             self.forget_stored(send);
             return Ok(());
         }
-        let handle = self.open(&send.chat_id)?;
+        let handle = self.open(&send.thread_id)?;
         let transfers: Vec<AttachmentTransfer> = if peer {
             send.payload
                 .uploads
@@ -575,7 +575,7 @@ impl DocHost {
                         issued_by: self.inner.config.device_id.clone(),
                         issued_at: now,
                         based_on,
-                        expires_at: Some(now + self.command_ttl(&send.chat_id)),
+                        expires_at: Some(now + self.command_ttl(&send.thread_id)),
                         status: SessionCommandStatus::Pending,
                         resolution: None,
                     };
@@ -595,11 +595,11 @@ impl DocHost {
         self.inner.store.remove_held_send(&send.id)?;
         drop(gate);
         self.publish_held_sends();
-        self.nudge_remote_host(&send.chat_id);
+        self.nudge_remote_host(&send.thread_id);
         if let Some(entry) = escort {
-            self.spawn_command_delivery(&send.chat_id, entry, transfers);
+            self.spawn_command_delivery(&send.thread_id, entry, transfers);
         } else if matches!(send.payload.body, HeldBody::Row { .. }) {
-            self.spawn_row_transfers(&send.chat_id, transfers);
+            self.spawn_row_transfers(&send.thread_id, transfers);
         }
         Ok(())
     }
@@ -609,7 +609,7 @@ impl DocHost {
             && pacific_proto::is_cloud_device(&self.inner.config.device_id, "")
     }
 
-    pub(super) fn fetch_from_store(&self, chat_id: &str, refs: &[String]) {
+    pub(super) fn fetch_from_store(&self, thread_id: &str, refs: &[String]) {
         if !self.fetches_from_store() {
             return;
         }
@@ -632,10 +632,10 @@ impl DocHost {
                 looks.insert(reference.clone(), StoreLook::Asking);
             }
             let host = self.clone();
-            let chat = chat_id.to_string();
+            let thread = thread_id.to_string();
             let reference = reference.clone();
             self.spawn_worker_on(&runtime, async move {
-                host.fetch_stored(&chat, &reference).await;
+                host.fetch_stored(&thread, &reference).await;
             });
         }
     }
@@ -656,16 +656,16 @@ impl DocHost {
         }
     }
 
-    async fn fetch_stored(&self, chat: &str, reference: &str) {
+    async fn fetch_stored(&self, thread: &str, reference: &str) {
         let (Some(edge), Some(uploads), Some((upload_id, file_name))) = (
             self.inner.config.edge.clone(),
             self.inner.uploads.get().cloned(),
             crate::uploads::parse_pending_ref(reference),
         ) else {
-            self.note_store_absent(chat, reference);
+            self.note_store_absent(thread, reference);
             return;
         };
-        let url = attachment_store::blob_url(&edge.url, chat, upload_id);
+        let url = attachment_store::blob_url(&edge.url, thread, upload_id);
         let give_up =
             tokio::time::Instant::now() + Duration::from_millis(CLOUD_COMMAND_TTL_MS as u64);
         let mut wake = pacific_sync::wake::subscribe();
@@ -680,7 +680,7 @@ impl DocHost {
             };
             let failure = match found {
                 Ok((Fetched::Absent, _)) => {
-                    self.note_store_absent(chat, reference);
+                    self.note_store_absent(thread, reference);
                     return;
                 }
                 Ok((Fetched::Bytes(bytes), bearer)) => {
@@ -695,13 +695,13 @@ impl DocHost {
                     };
                     match committed {
                         Ok(Ok(path)) => {
-                            tracing::info!(chat = %chat, upload = %upload_id, bytes = total, %path,
+                            tracing::info!(thread = %thread, upload = %upload_id, bytes = total, %path,
                                 "attachment fetched from the store");
                             lock(&self.inner.store_looks).remove(reference);
                             if let Err(err) =
                                 attachment_store::delete(&self.inner.http, &url, &bearer).await
                             {
-                                tracing::warn!(chat = %chat, upload = %upload_id, %err,
+                                tracing::warn!(thread = %thread, upload = %upload_id, %err,
                                     "stored attachment not deleted; its lifecycle rule will");
                             }
                             self.kick_drains();
@@ -714,12 +714,12 @@ impl DocHost {
                 Err(err) => err,
             };
             if tokio::time::Instant::now() >= give_up {
-                tracing::warn!(chat = %chat, upload = %upload_id, %failure,
+                tracing::warn!(thread = %thread, upload = %upload_id, %failure,
                     "gave up fetching a stored attachment");
-                self.note_store_absent(chat, reference);
+                self.note_store_absent(thread, reference);
                 return;
             }
-            tracing::warn!(chat = %chat, upload = %upload_id, %failure,
+            tracing::warn!(thread = %thread, upload = %upload_id, %failure,
                 backoff_ms = backoff.as_millis() as u64, "attachment fetch retrying");
             while wake.try_recv().is_ok() {}
             while online.try_recv().is_ok() {}
@@ -732,10 +732,10 @@ impl DocHost {
         }
     }
 
-    fn note_store_absent(&self, chat: &str, reference: &str) {
+    fn note_store_absent(&self, thread: &str, reference: &str) {
         lock(&self.inner.store_looks)
             .insert(reference.to_string(), StoreLook::Absent { at_ms: now_ms() });
-        let handle = lock(&self.inner.handles).get(chat).cloned();
+        let handle = lock(&self.inner.handles).get(thread).cloned();
         if let Some(handle) = handle {
             let host = self.clone();
             self.spawn_worker(async move {
@@ -751,9 +751,9 @@ impl DocHost {
             && !self.bytes_on_their_way(missing)
     }
 
-    pub(super) fn fail_queued_row(&self, handle: &Arc<ChatDocHandle>, row: &QueuedMessage) -> bool {
+    pub(super) fn fail_queued_row(&self, handle: &Arc<ThreadDocHandle>, row: &QueuedMessage) -> bool {
         let prompt = super::queued_message_prompt(&row.text, &row.attachments);
-        let Some(mut request) = self.request_from_chat_row(&handle.chat_id, &prompt) else {
+        let Some(mut request) = self.request_from_thread_row(&handle.thread_id, &prompt) else {
             return false;
         };
         request.attachments = row.attachments.clone();
@@ -779,18 +779,18 @@ impl DocHost {
             )
         });
         if let Err(err) = recorded {
-            tracing::warn!(chat = %handle.chat_id, row = %row.id, %err, "lost row not recorded");
+            tracing::warn!(thread = %handle.thread_id, row = %row.id, %err, "lost row not recorded");
             return false;
         }
         match handle.doc.take_queued(&row.id) {
             Ok(_) => {
                 handle.publish_queue();
-                tracing::warn!(chat = %handle.chat_id, row = %row.id,
+                tracing::warn!(thread = %handle.thread_id, row = %row.id,
                     "queued row failed: attachments never arrived");
                 true
             }
             Err(err) => {
-                tracing::warn!(chat = %handle.chat_id, row = %row.id, %err, "lost row not taken");
+                tracing::warn!(thread = %handle.thread_id, row = %row.id, %err, "lost row not taken");
                 false
             }
         }

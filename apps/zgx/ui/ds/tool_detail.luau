@@ -21,7 +21,7 @@ export type Tool = {
 	exit_code: number?,
 	output_truncated: boolean?,
 	output_lines: number?,
-	chat: string?,
+	thread: string?,
 	execution_key: string?,
 	failed: boolean?,
 	output_ref: string?,
@@ -54,11 +54,11 @@ local MAX_CACHED_BLOBS = 128
 local asked = 0
 
 M.fetch = function(blob_ref: string): any
-	return ui.call("chat.tool_blob", { ref = blob_ref })
+	return ui.call("thread.tool_blob", { ref = blob_ref })
 end
 
-M.fetch_output = function(chat: string, id: string, execution_key: string?): any
-	return ui.call("chat.tool_output", { chat = chat, id = id, execution_key = execution_key })
+M.fetch_output = function(thread: string, id: string, execution_key: string?): any
+	return ui.call("thread.tool_output", { thread = thread, id = id, execution_key = execution_key })
 end
 
 local function put(store: State<{ [string]: Blob }>, key: string, blob: Blob)
@@ -166,14 +166,14 @@ local function tuple_part(s: string?): string
 	return "0:"
 end
 
-local function whole_key_parts(chat: string, id: string, execution_key: string?): string
+local function whole_key_parts(thread: string, id: string, execution_key: string?): string
 	local exec_key = if type(execution_key) == "string" and execution_key ~= "" then execution_key else nil
-	return `output:{tuple_part(chat)}|{tuple_part(id)}|{tuple_part(exec_key)}`
+	return `output:{tuple_part(thread)}|{tuple_part(id)}|{tuple_part(exec_key)}`
 end
 
 local function whole_key(t: Tool): string?
-	if t.output_truncated and type(t.chat) == "string" and t.chat ~= "" and type(t.id) == "string" and t.id ~= "" then
-		return whole_key_parts(t.chat, t.id, t.execution_key)
+	if t.output_truncated and type(t.thread) == "string" and t.thread ~= "" and type(t.id) == "string" and t.id ~= "" then
+		return whole_key_parts(t.thread, t.id, t.execution_key)
 	end
 	return nil
 end
@@ -184,10 +184,10 @@ local function request_blob(blob_ref: string)
 	end, true)
 end
 
-local function request_whole(chat: string, id: string, execution_key: string?)
+local function request_whole(thread: string, id: string, execution_key: string?)
 	local exec_key = if type(execution_key) == "string" and execution_key ~= "" then execution_key else nil
-	request_in(WHOLE_OUTPUTS, whole_key_parts(chat, id, exec_key), function(): any
-		return M.fetch_output(chat, id, exec_key)
+	request_in(WHOLE_OUTPUTS, whole_key_parts(thread, id, exec_key), function(): any
+		return M.fetch_output(thread, id, exec_key)
 	end, false)
 end
 
@@ -738,8 +738,8 @@ local function output_view(source: () -> Source, tool: () -> Tool, affordance: (
 	end
 	local function retry_whole()
 		local t = tool()
-		if whole_key(t) and type(t.chat) == "string" and t.chat ~= "" and type(t.id) == "string" and t.id ~= "" then
-			request_whole(t.chat, t.id, t.execution_key)
+		if whole_key(t) and type(t.thread) == "string" and t.thread ~= "" and type(t.id) == "string" and t.id ~= "" then
+			request_whole(t.thread, t.id, t.execution_key)
 		end
 	end
 	local function full_text(): string
@@ -1220,8 +1220,8 @@ M.ToolDetail = ui.component(function(props: { tool: () -> Tool, embedded: boolea
 		local wk = whole_key(t)
 		if wk then
 			local wb = WHOLE_OUTPUTS:get()[wk]
-			if wb == nil and type(t.chat) == "string" and t.chat ~= "" and type(t.id) == "string" and t.id ~= "" then
-				request_whole(t.chat, t.id, t.execution_key)
+			if wb == nil and type(t.thread) == "string" and t.thread ~= "" and type(t.id) == "string" and t.id ~= "" then
+				request_whole(t.thread, t.id, t.execution_key)
 			elseif r and wb and wb.state == "failed" and (wb.error == "unavailable" or wb.error == "update") and BLOBS:peek()[r] == nil then
 				request_blob(r)
 			end

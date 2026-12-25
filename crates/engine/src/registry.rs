@@ -136,11 +136,11 @@ pub trait RunEnvironment: Send + Sync {
     async fn prepare(
         &self,
         harness: HarnessId,
-        chat_id: Option<&str>,
+        thread_id: Option<&str>,
         request: &mut pacific_proto::RunRequest,
     ) -> Result<(), String>;
 
-    async fn credential(&self, _harness: HarnessId, _chat_id: Option<&str>) -> Option<String> {
+    async fn credential(&self, _harness: HarnessId, _thread_id: Option<&str>) -> Option<String> {
         None
     }
 
@@ -320,7 +320,7 @@ impl HarnessRegistry {
     pub async fn prepare_run(
         &self,
         harness: HarnessId,
-        chat_id: Option<&str>,
+        thread_id: Option<&str>,
         request: &mut pacific_proto::RunRequest,
     ) -> Result<(), String> {
         let mut ready = self.run_environment_ready.subscribe();
@@ -331,10 +331,10 @@ impl HarnessRegistry {
             return Err("This machine's agent logins aren't ready yet. Send again in a moment.".into());
         }
         for environment in self.environments() {
-            environment.prepare(harness, chat_id, request).await?;
+            environment.prepare(harness, thread_id, request).await?;
         }
         if let Some(credit) = self.commit_credit.get() {
-            credit.apply(chat_id, &mut request.env);
+            credit.apply(thread_id, &mut request.env);
         }
         if let Some(publisher) = self.catalog_publisher.get() {
             publisher.prepared(harness, &request.env);
@@ -357,10 +357,10 @@ impl HarnessRegistry {
     pub async fn run_credential(
         &self,
         harness: HarnessId,
-        chat_id: Option<&str>,
+        thread_id: Option<&str>,
     ) -> Option<String> {
         for environment in self.environments() {
-            if let Some(credential) = environment.credential(harness, chat_id).await {
+            if let Some(credential) = environment.credential(harness, thread_id).await {
                 return Some(credential);
             }
         }
@@ -887,7 +887,7 @@ fn full_registry() -> HarnessRegistry {
                 text: "## Streaming pipeline\n\nEvery turn flows through the same path:\n\n".into(),
             },
             AgentEvent::TextDelta {
-                text: "1. **Doc command** — the composer queues a durable `run` entry\n2. **Host executor** — the chat's host device marks it processed, then dispatches\n3. **Fold** — events fold into parts and diff into the Loro doc every 120ms\n\n".into(),
+                text: "1. **Doc command** — the composer queues a durable `run` entry\n2. **Host executor** — the thread's host device marks it processed, then dispatches\n3. **Fold** — events fold into parts and diff into the Loro doc every 120ms\n\n".into(),
             },
             AgentEvent::ToolCall {
                 id: "mock-tool-1".into(),
@@ -2087,7 +2087,7 @@ mod gate_tests {
             async fn prepare(
                 &self,
                 harness: HarnessId,
-                _chat_id: Option<&str>,
+                _thread_id: Option<&str>,
                 request: &mut pacific_proto::RunRequest,
             ) -> Result<(), String> {
                 request.env.insert("HARNESS".into(), format!("{harness:?}"));

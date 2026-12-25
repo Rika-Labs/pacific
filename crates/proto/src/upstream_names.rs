@@ -1,5 +1,5 @@
-//! The names Pacific's parts had before it was Pacific. Chats saved then still say them, so what
-//! reads a chat takes both; nothing writes them.
+//! The names Pacific's parts had before it was Pacific. Threads saved then still say them, so what
+//! reads a thread takes both; nothing writes them.
 
 /// The Cloud agent choice saved as this before it was `pacificMcpOnly`.
 pub const MCP_ONLY_FIELD: &str = "zeronMcpOnly";
@@ -55,7 +55,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn chats_saved_under_the_old_name_still_read() {
+    fn threads_saved_under_the_old_name_still_read() {
         for name in ["mcp__zeron__whoami", "zeron__whoami", "zeron.whoami", "zeron/whoami", "mcp__pacific__whoami", "pacific/whoami"] {
             assert_eq!(own_tool(name), Some("whoami"), "{name}");
         }

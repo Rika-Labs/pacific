@@ -253,7 +253,7 @@ fn forbidden(prop: &str) -> Option<&'static str> {
         "background" | "bg" | "fill" | "shadow" | "border" | "padding" | "radius" | "blur"
         | "opacity" => {
             "visuals have no containers, fills, borders, or shadows: lay content directly on \
-             the chat with gap, ui.rule(), and type"
+             the thread with gap, ui.rule(), and type"
         }
         "font" | "family" | "font_family" | "fontFamily" | "font_size" | "fontSize" => {
             "text always renders in Pacific's interface font; size it with size = xs, sm, body, \

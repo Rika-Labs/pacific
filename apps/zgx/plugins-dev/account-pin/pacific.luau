@@ -1,8 +1,8 @@
 --!strict
 
-type Call = { id: string, kind: string, tool: string?, item: string?, args: any, chat: string? }
+type Call = { id: string, kind: string, tool: string?, item: string?, args: any, thread: string? }
 type Message = { seq: number, from: { id: string, name: string }, data: any, at: number }
-type Tool = { name: string, run: (args: any, call: { chat: string? }) -> any }
+type Tool = { name: string, run: (args: any, call: { thread: string? }) -> any }
 type Item = { kind: string, id: string, label: string, run: (context: any) -> () }
 
 local made: { [string]: any } = {}
@@ -425,11 +425,11 @@ return function(id: string): any
 				commitId = where.commit,
 			})
 		end
-		function on.reply(url: string, thread: string, body: string): any
-			return ask({ op = "reply", url = url, thread = thread, body = body })
+		function on.reply(url: string, review_thread: string, body: string): any
+			return ask({ op = "reply", url = url, thread = review_thread, body = body })
 		end
-		function on.resolve(url: string, thread: string, resolved: boolean): any
-			return ask({ op = "resolve", url = url, thread = thread, resolved = resolved })
+		function on.resolve(url: string, review_thread: string, resolved: boolean): any
+			return ask({ op = "resolve", url = url, thread = review_thread, resolved = resolved })
 		end
 		function on.file_url(url: string, path: string): any
 			return ask({ op = "file_url", url = url, path = path })
@@ -661,7 +661,7 @@ return function(id: string): any
 			return
 		end
 		ui.task(function()
-			local ok, value = pcall(tool.run, call.args or {}, { chat = call.chat })
+			local ok, value = pcall(tool.run, call.args or {}, { thread = call.thread, chat = call.thread })
 			answer(call, ok, value)
 		end)
 	end
@@ -890,8 +890,14 @@ return function(id: string): any
 		return agents("switch_account", { provider = s.provider, account = s.account, when_idle = s.when_idle }, s.device)
 	end
 
-	function M.pin_account(s: { provider: string, chat: string, account: string?, device: string? }): any
-		return agents("pin_account", { provider = s.provider, chat = s.chat, account = s.account }, s.device)
+	-- A thread used to be called a chat: what a plugin wrote then (`chat = …`, `chat_model`, `new_chat`) still works.
+	type Named = { thread: string?, chat: string? }
+	local function named(s: Named): string?
+		return s.thread or s.chat
+	end
+
+	function M.pin_account(s: Named & { provider: string, account: string?, device: string? }): any
+		return agents("pin_account", { provider = s.provider, thread = named(s), chat = named(s), account = s.account }, s.device)
 	end
 
 	function M.pins(opts: { provider: string?, device: string? }?): any
@@ -903,24 +909,25 @@ return function(id: string): any
 		return agents("models", { harness = harness }, opts and opts.device)
 	end
 
-	function M.chat_model(chat: string): any
-		return agents("chat_model", { chat = chat })
+	function M.thread_model(thread: string): any
+		return agents("thread_model", { thread = thread })
 	end
+	M.chat_model = M.thread_model
 
-	function M.set_model(s: { chat: string, model: string?, effort: string?, options: { [string]: string }? }): any
-		return agents("set_model", { chat = s.chat, model = s.model, effort = s.effort, options = s.options })
+	function M.set_model(s: Named & { model: string?, effort: string?, options: { [string]: string }? }): any
+		return agents("set_model", { thread = named(s), model = s.model, effort = s.effort, options = s.options })
 	end
 
 	function M.set_default_model(s: { harness: string, model: string, effort: string? }): any
 		return agents("set_default_model", { harness = s.harness, model = s.model, effort = s.effort })
 	end
 
-	function M.send_message(s: { chat: string, text: string, attachments: { string }?, mode: string? }): any
-		return agents("send_message", { chat = s.chat, text = s.text, attachments = s.attachments, mode = s.mode })
+	function M.send_message(s: Named & { text: string, attachments: { string }?, mode: string? }): any
+		return agents("send_message", { thread = named(s), text = s.text, attachments = s.attachments, mode = s.mode })
 	end
 
-	function M.new_chat(s: { prompt: string, device: string?, project: string?, harness: string?, model: string?, effort: string?, cwd: string? }): any
-		return agents("new_chat", {
+	function M.new_thread(s: { prompt: string, device: string?, project: string?, harness: string?, model: string?, effort: string?, cwd: string? }): any
+		return agents("new_thread", {
 			prompt = s.prompt,
 			device = s.device,
 			project = s.project,
@@ -930,9 +937,10 @@ return function(id: string): any
 			cwd = s.cwd,
 		})
 	end
+	M.new_chat = M.new_thread
 
-	function M.answer(s: { chat: string, answers: any, request: string? }): any
-		return agents("answer", { chat = s.chat, answers = s.answers, request = s.request })
+	function M.answer(s: Named & { answers: any, request: string? }): any
+		return agents("answer", { thread = named(s), answers = s.answers, request = s.request })
 	end
 
 	local next_listener = 0

@@ -43,7 +43,7 @@ async fn stress() {
     use pacific_proto::HarnessId;
     use pacific_sync::{
         DocsStore,
-        chat_frames::{decode, encode, frame_type},
+        thread_frames::{decode, encode, frame_type},
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -87,7 +87,7 @@ async fn stress() {
     let store = Arc::new(DocsStore::open(dir.path()).unwrap());
     for i in 0..1000 {
         store
-            .schedule_sync_job(&format!("chat-{i:04}"), "wake")
+            .schedule_sync_job(&format!("thread-{i:04}"), "wake")
             .unwrap();
     }
     let host = DocHost::new(

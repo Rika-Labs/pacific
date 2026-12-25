@@ -551,12 +551,12 @@ export const handleCloudRoute = async (
       const body = await readJsonBody(request, MAX_RUNNER_BODY);
       if (!isObject(body)) return jsonError(400, "bad_request", "Body must be a JSON object.");
       if (auth.kind === "runner") {
-        const { chatId, parentChatId, branch, config, childKind, placement, forkFromParent } = body;
-        if (parentChatId === undefined) {
-          return jsonError(403, "forbidden", "A Cloud machine starts sessions only for the chat it hosts.");
+        const { chatId: threadId, parentChatId: parentThreadId, branch, config, childKind, placement, forkFromParent } = body;
+        if (parentThreadId === undefined) {
+          return jsonError(403, "forbidden", "A Cloud machine starts sessions only for the thread it hosts.");
         }
-        if (typeof chatId !== "string" || !ID_RE.test(chatId)) return jsonError(400, "bad_request", "Bad chatId.");
-        if (typeof parentChatId !== "string" || !ID_RE.test(parentChatId)) return jsonError(400, "bad_request", "Bad parentChatId.");
+        if (typeof threadId !== "string" || !ID_RE.test(threadId)) return jsonError(400, "bad_request", "Bad chatId.");
+        if (typeof parentThreadId !== "string" || !ID_RE.test(parentThreadId)) return jsonError(400, "bad_request", "Bad parentChatId.");
         if (branch !== undefined && (typeof branch !== "string" || branch.length > 255)) return jsonError(400, "bad_request", "Bad branch.");
         if (config !== undefined && !isChildConfig(config)) {
           return jsonError(400, "bad_request", "Expected config {harness: codex | claude-code, …}.");
@@ -571,13 +571,13 @@ export const handleCloudRoute = async (
           return jsonError(400, "bad_request", "Expected forkFromParent boolean.");
         }
         return sessionRpc(() =>
-          stub.createChildSession(caller, chatId, parentChatId, edgeUrl, branch, config, childKind, placement, forkFromParent)
+          stub.createChildSession(caller, threadId, parentThreadId, edgeUrl, branch, config, childKind, placement, forkFromParent)
         );
       }
       if (body.parentChatId !== undefined) {
-        const { chatId, parentChatId, branch, config, childKind, placement, forkFromParent } = body;
-        if (typeof chatId !== "string" || !ID_RE.test(chatId)) return jsonError(400, "bad_request", "Bad chatId.");
-        if (typeof parentChatId !== "string" || !ID_RE.test(parentChatId)) return jsonError(400, "bad_request", "Bad parentChatId.");
+        const { chatId: threadId, parentChatId: parentThreadId, branch, config, childKind, placement, forkFromParent } = body;
+        if (typeof threadId !== "string" || !ID_RE.test(threadId)) return jsonError(400, "bad_request", "Bad chatId.");
+        if (typeof parentThreadId !== "string" || !ID_RE.test(parentThreadId)) return jsonError(400, "bad_request", "Bad parentChatId.");
         if (branch !== undefined && (typeof branch !== "string" || branch.length > 255)) return jsonError(400, "bad_request", "Bad branch.");
         if (config !== undefined && !isChildConfig(config)) {
           return jsonError(400, "bad_request", "Expected config {harness: codex | claude-code, …}.");
@@ -592,36 +592,36 @@ export const handleCloudRoute = async (
           return jsonError(400, "bad_request", "Expected forkFromParent boolean.");
         }
         return sessionRpc(() =>
-          stub.createChildSession(caller, chatId, parentChatId, edgeUrl, branch, config, childKind, placement, forkFromParent)
+          stub.createChildSession(caller, threadId, parentThreadId, edgeUrl, branch, config, childKind, placement, forkFromParent)
         );
       }
-      const { chatId, spaceId, repo, branch, reach } = body;
-      if (typeof chatId !== "string" || !ID_RE.test(chatId)) return jsonError(400, "bad_request", "Bad chatId.");
+      const { chatId: threadId, spaceId, repo, branch, reach } = body;
+      if (typeof threadId !== "string" || !ID_RE.test(threadId)) return jsonError(400, "bad_request", "Bad chatId.");
       if (typeof spaceId !== "string" || !ID_RE.test(spaceId)) return jsonError(400, "bad_request", "Bad spaceId.");
       if (!isObject(repo)) return jsonError(400, "bad_request", "Expected repo {fullName, cloneUrl, defaultBranch}.");
       if (branch !== undefined && (typeof branch !== "string" || branch.length > 255)) {
         return jsonError(400, "bad_request", "Bad branch.");
       }
       if (reach !== undefined && !isRunnerReach(reach)) return jsonError(400, "bad_request", BAD_REACH);
-      return sessionRpc(() => stub.createSession(caller, chatId, spaceId, repo as unknown as RepoInput, edgeUrl, branch, undefined, reach));
+      return sessionRpc(() => stub.createSession(caller, threadId, spaceId, repo as unknown as RepoInput, edgeUrl, branch, undefined, reach));
     }
-    const chatId = rest[1];
-    if (!chatId || !ID_RE.test(chatId)) return jsonError(404, "not_found", "Not found.");
-    if (rest.length === 2 && request.method === "DELETE") return sessionRpc(() => stub.deleteSession(caller, chatId));
+    const threadId = rest[1];
+    if (!threadId || !ID_RE.test(threadId)) return jsonError(404, "not_found", "Not found.");
+    if (rest.length === 2 && request.method === "DELETE") return sessionRpc(() => stub.deleteSession(caller, threadId));
     if (rest.length === 3 && request.method === "POST") {
       if (rest[2] === "wake") {
         const body = await readJsonBody(request, MAX_RUNNER_BODY);
         const picked = machineOfBody(body);
         if (picked === "bad") return jsonError(400, "bad_request", BAD_MACHINE);
         const options = { ...picked, ...(isObject(body) && body.wake === false ? { wake: false } : {}) };
-        return sessionRpc(() => stub.wakeSession(caller, chatId, options));
+        return sessionRpc(() => stub.wakeSession(caller, threadId, options));
       }
-      if (rest[2] === "sleep") return sessionRpc(() => stub.sleepSession(caller, chatId));
+      if (rest[2] === "sleep") return sessionRpc(() => stub.sleepSession(caller, threadId));
       if (rest[2] === "detach") {
         if (auth.kind === "runner") return jsonError(403, "forbidden", "Runner tokens cannot detach sessions.");
         const body = await readJsonBody(request, MAX_RUNNER_BODY);
         const force = isObject(body) && body.force === true;
-        return rpc(() => stub.detachToLocal(caller, chatId, { force }));
+        return rpc(() => stub.detachToLocal(caller, threadId, { force }));
       }
       if (rest[2] === "attach") {
         if (auth.kind === "runner") return jsonError(403, "forbidden", "Runner tokens cannot attach sessions.");
@@ -649,7 +649,7 @@ export const handleCloudRoute = async (
           return jsonError(400, "bad_request", "Expected repo {fullName, cloneUrl, defaultBranch}.");
         }
         return rpc(() =>
-          stub.attachLocalChat(caller, chatId, edgeUrl, {
+          stub.attachLocalChat(caller, threadId, edgeUrl, {
             ...(repo !== undefined ? { repo: repo as unknown as RepoInput } : {}),
             ...(branch !== undefined ? { branch } : {}),
             ...picked,
@@ -665,7 +665,7 @@ export const handleCloudRoute = async (
         if (typeof rawHours !== "number" || !Number.isFinite(rawHours)) {
           return jsonError(400, "bad_request", "Expected {hours?: number}.");
         }
-        return sessionRpc(() => stub.keepAwake(caller, chatId, rawHours));
+        return sessionRpc(() => stub.keepAwake(caller, threadId, rawHours));
       }
       if (rest[2] === "host-port") {
         const body = await readJsonBody(request, MAX_RUNNER_BODY);
@@ -674,19 +674,19 @@ export const handleCloudRoute = async (
         }
         const port = body.port;
         const title = typeof body.title === "string" && body.title.length > 0 && body.title.length <= 120 ? body.title : undefined;
-        return rpc(() => stub.hostPort(caller, chatId, port, title));
+        return rpc(() => stub.hostPort(caller, threadId, port, title));
       }
       if (rest[2] === "reach") {
         const body = await readJsonBody(request, MAX_RUNNER_BODY);
         if (!isObject(body) || !isRunnerReach(body.reach)) return jsonError(400, "bad_request", BAD_REACH);
         const reach = body.reach;
-        return sessionRpc(() => stub.setSessionReach(caller, chatId, reach));
+        return sessionRpc(() => stub.setSessionReach(caller, threadId, reach));
       }
       if (rest[2] === "retry") {
         if (!isEdgeOrigin(edgeUrl)) return jsonError(500, "misconfigured", "Bad CLOUD_EDGE_URL.");
         const picked = machineOfBody(await readJsonBody(request, MAX_RUNNER_BODY));
         if (picked === "bad") return jsonError(400, "bad_request", BAD_MACHINE);
-        return sessionRpc(() => stub.retrySession(caller, chatId, edgeUrl, picked.machine));
+        return sessionRpc(() => stub.retrySession(caller, threadId, edgeUrl, picked.machine));
       }
     }
   }

@@ -48,6 +48,7 @@ impl From<SendRequest> for zc::SendRequest {
             worktree: r.worktree.map(|w| zc::WorktreeSpec {
                 repo_path: w.repo_path,
                 base: w.base,
+                branch: None,
                 space_id: w.space_id,
             }),
             busy: match r.busy {
@@ -97,7 +98,7 @@ pub struct HostInfo {
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct LiveStatus {
-    pub indicator: super::types::ChatIndicator,
+    pub indicator: super::types::ThreadIndicator,
     pub turn_running: bool,
     pub working_since_ms: Option<i64>,
     pub streaming: bool,
@@ -226,7 +227,7 @@ impl From<zc::TranscriptLoad> for TranscriptLoad {
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct ComposerState {
-    pub chat_id: String,
+    pub thread_id: String,
     pub revision: u64,
     pub title: String,
     pub host: HostInfo,
@@ -248,7 +249,7 @@ impl From<&zc::ComposerState> for ComposerState {
     fn from(c: &zc::ComposerState) -> Self {
         let caps = &c.host.capabilities;
         Self {
-            chat_id: c.chat_id.clone(),
+            thread_id: c.thread_id.clone(),
             revision: c.revision,
             title: c.title.clone(),
             host: HostInfo {
@@ -442,8 +443,8 @@ where
 
 #[uniffi::export]
 impl SessionHandle {
-    pub fn chat_id(&self) -> String {
-        self.inner.chat_id().to_owned()
+    pub fn thread_id(&self) -> String {
+        self.inner.thread_id().to_owned()
     }
 
     pub fn composer(&self) -> ComposerState {

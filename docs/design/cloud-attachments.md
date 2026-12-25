@@ -1,18 +1,18 @@
-# Attachments for chats hosted on Cloud
+# Attachments for threads hosted on Cloud
 
 Status: implemented; the lifecycle rule below is applied by hand before the edge deploys.
 
 ## The problem
 
-Attachment bytes used to travel only over a direct peer link to the chat's host. A Cloud
+Attachment bytes used to travel only over a direct peer link to the thread's host. A Cloud
 machine may be asleep when someone sends an image. A wake that took long, or a sender that
 went offline, lost the message: the machine's wait cap (15 minutes from when the message was
 sent) rejected it with "attachments never arrived".
 
 ## The flow
 
-1. **The sender holds the message.** A send to a Cloud-hosted chat goes into a durable outbox
-   (`held_sends` in the local store) instead of the chat's doc. The host can't see it. The
+1. **The sender holds the message.** A send to a Cloud-hosted thread goes into a durable outbox
+   (`held_sends` in the local store) instead of the thread's doc. The host can't see it. The
    send state shows as usual: the message's echo, "Sending", the percent ring.
 2. **The bytes go up.** `PUT /blob/{chatId}/attachments/{uploadId}`, with retries on the
    existing transfer backoff, cut short by network and system wakes. The outbox and the staged
@@ -23,7 +23,7 @@ sent) rejected it with "attachments never arrived".
    disk and looks in the store. Found: it writes the file where the ref resolves, re-drains
    the same way an `UploadCommit` does, and deletes the object.
 
-Later sends of the same chat queue behind a held one, so nothing overtakes it. Controls
+Later sends of the same thread queue behind a held one, so nothing overtakes it. Controls
 (Stop, answering a question) don't wait; they go straight out.
 
 ## The 15-minute cap
@@ -35,14 +35,14 @@ command's own expiry. An expired message can still be retried by the user.
 
 ## How long a message waits
 
-A command to a Cloud-hosted chat expires after **7 days**; every other chat keeps its day
+A command to a Cloud-hosted thread expires after **7 days**; every other thread keeps its day
 (`pacific_doc::command_ttl_ms`). A machine can be asleep, or waiting on its person to pick a
 size, for days, and the message should still run, once, when it comes back. The sender stamps
 the expiry, so a host of any version honors it. Past it, the message reads as expired in its
-chat, with a retry.
+thread, with a retry.
 
 An old message is about to run when its machine comes back, so the composer says so first.
-`WatchWaitingMessages {chatId}` lists the chat's messages not yet taken: each one's `sentAt`,
+`WatchWaitingMessages {chatId}` lists the thread's messages not yet taken: each one's `sentAt`,
 `expiresAt`, sender, and whether it's still held here uploading. On mobile, a pending send's
 `sent_at_ms` carries the same age.
 
@@ -54,7 +54,7 @@ A send is only ever lost if its person removes it.
   (up to 30 seconds) for its first week and up to 15 minutes after that; a network or system
   wake still cuts a wait short.
 - **A permanent answer stops it** (too large, refused, the store full, the staged file gone).
-  The message then shows as failed in its chat with the reason and a retry ("Not delivered: …
+  The message then shows as failed in its thread with the reason and a retry ("Not delivered: …
   — click to retry"). A failed send doesn't hold up later ones, and it stays, however old,
   until it's retried or removed.
 - **Remove.** `RemoveHeldSend {chatId, id}` → `{removed}` takes a send out of the outbox,
@@ -91,7 +91,7 @@ the way out.
 
 What one user has stored and not yet collected is capped: **1 GiB** and **500 files** by
 default, set with the edge's `ATTACHMENT_QUOTA_BYTES` and `ATTACHMENT_QUOTA_OBJECTS`. An upload
-past either gets `507 quota_exceeded`, and the message shows as failed in its chat ("too many
+past either gets `507 quota_exceeded`, and the message shows as failed in its thread ("too many
 files are waiting for Cloud machines to collect them; retry once one has") with a retry. It's
 never dropped. A file frees its space when its machine collects and deletes it, or when the
 lifecycle rule expires it. The check runs before each upload, so uploads racing each other can
@@ -106,7 +106,7 @@ pass it together. The 32 MiB limit per file is unchanged.
   wake, or out of credit, isn't woken to refresh its files). A missed delete only costs
   storage until then, within the user's quota.
 - **If a file ages out anyway,** the machine doesn't wait for it forever: a message or queued
-  row whose bytes the store no longer has, past the 15-minute cap, fails in its chat with a
+  row whose bytes the store no longer has, past the 15-minute cap, fails in its thread with a
   retry, and the retry uploads the files again from the sender's own copy.
 - **While a send is alive, its files can't age out.** The outbox uploads every file again on
   each try, so an object is never older than its send's last try. A retry of a message that
@@ -132,7 +132,7 @@ allowance.
 
 ## Mobile
 
-The iOS and Android apps have no engine: `crates/client` writes to the chat's doc itself. So
+The iOS and Android apps have no engine: `crates/client` writes to the thread's doc itself. So
 `crates/client/src/live/held.rs` runs the same outbox over the same store and table, with the
 escort stash as its staged bytes. The app's retry and failed state are the existing ones; a
 pending send's `removable` says Remove applies.
@@ -142,7 +142,7 @@ pending send's `removable` says Remove applies.
 A queue restored from disk stays frozen on a user's computer: restarting the app shouldn't send
 anything. A Cloud machine restarts on every wake, so its queue thaws by itself
 (`DocHost::thaw_recovered_queue`), once boot recovery is through and after any turn it brings back.
-Sent first, the row would read to that turn as the chat having moved on, and the turn wouldn't run.
+Sent first, the row would read to that turn as the thread having moved on, and the turn wouldn't run.
 
 ## How it was attached doesn't matter
 

@@ -133,8 +133,8 @@ function M.file(f: FileFacts): { Entry }
 	return out
 end
 
-export type ChatFacts = { open: () -> (), copy: (() -> ())? }
-function M.chat(c: ChatFacts): { Entry }
+export type ThreadFacts = { open: () -> (), copy: (() -> ())? }
+function M.thread(c: ThreadFacts): { Entry }
 	local out: { Entry } = { item("ds.links.open", "chat-round-line", c.open) }
 	if c.copy and M.can_copy then
 		table.insert(out, item("ds.links.copy_link", "copy", c.copy))

@@ -224,7 +224,7 @@ fn removing_last_attachment_to_skinny_avoids_transcript_repaint_storm() {
 
     let ui_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui");
     let build_app = || -> TestApp {
-        let app = TestApp::new(|runtime| ScriptHost::new(runtime, ui_dir.join("chat_fixture.luau")));
+        let app = TestApp::new(|runtime| ScriptHost::new(runtime, ui_dir.join("thread_fixture.luau")));
         app.ui.scene.borrow_mut().resize(1240., 820.);
         app.frames(2);
         assert!(app.host.run_command("go_s6"));
@@ -247,11 +247,11 @@ fn removing_last_attachment_to_skinny_avoids_transcript_repaint_storm() {
                 "parts": [{ "id": format!("a{i}x"), "kind": "text", "text": text }],
                 "createdAt": 1_762_000_000_500_i64 + i as i64 * 1000
             });
-            rows.push(crate::chat::built_entry(&user_entry, "doc", None, Some("Opus")).unwrap());
-            rows.push(crate::chat::built_entry(&asst_entry, "doc", None, Some("Opus")).unwrap());
+            rows.push(crate::thread::built_entry(&user_entry, "doc", None, Some("Opus")).unwrap());
+            rows.push(crate::thread::built_entry(&asst_entry, "doc", None, Some("Opus")).unwrap());
         }
         app.host
-            .shared("chat.messages", Value::Nil)
+            .shared("thread.messages", Value::Nil)
             .set(Value::List(zgx_script::List::from(rows)));
         app.frames(30);
         app

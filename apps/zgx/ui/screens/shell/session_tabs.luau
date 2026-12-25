@@ -1,4 +1,4 @@
--- The tabs on the top bar over the page (`splits` keeps them): one for each two chats or more composed together, and one for a chat alone, which navigating replac
+-- The one row of tabs over the page: a tab for each thread or threads composed together (`splits` keeps them), and beside the one showing, the tabs opened for it. Tabs that share the screen stand joined in one group.
 
 local ds = require("@ds")
 local ContextMenu = require("@ds/context_menu")
@@ -6,14 +6,23 @@ local control = require("@ds/control")
 local SessionRow = require("@ds/session_row")
 local motion = require("@ds/motion")
 local TabStrip = require("@ds/tab_strip")
+local locale = require("@ds/locale")
+local groups = require("@app/screens/panel/groups")
 local look = require("@app/screens/shell/project_look")
 local route = require("@app/screens/shell/route")
 local sessions = require("@account/sessions")
+local panes = require("@app/screens/shell/panes")
 local splits = require("@app/screens/shell/split")
+local state = require("@app/screens/panel/state")
+local tab_menu = require("@app/screens/shell/tab_menu")
+local view = require("@app/screens/shell/view")
 
 local M = {}
 
-local TAB_H, SLOT, LABEL_MAX, TILE = 28, 20, 160, 20
+local SLOT, TILE = 20, 20
+local PAD_L, PAD_R = "$pacific.tabs.pad_left", "$pacific.tabs.pad_right"
+local HERE, THREAD = panes.HERE, state.THREAD
+local NEW = 28
 local SLIDE = { duration = 150, ease = "out(3)" }
 local FADE, FADE_RATE = 36, 12
 local STACK = 3
@@ -26,8 +35,8 @@ local function tab_ref(id: string): any
 	return tab_refs[id]
 end
 
-local function chat_of(id: string): any
-	for _, c in sessions.now:get().chats do
+local function thread_of(id: string): any
+	for _, c in sessions.now:get().threads do
 		if c.id == id then
 			return c
 		end
@@ -54,7 +63,7 @@ local shown = ui.computed(function(): { string }
 	for _, key in splits.tabs:get() do
 		if not seen[key] then
 			for _, id in splits.panes(key) do
-				if chat_of(id) then
+				if thread_of(id) then
 					seen[key] = true
 					table.insert(out, key)
 					break
@@ -65,16 +74,50 @@ local shown = ui.computed(function(): { string }
 	return out
 end)
 
+local listed = ui.computed(function(): { string }
+	local out = table.clone(shown:get())
+	if route.thread:get().name ~= "session" then
+		table.insert(out, HERE)
+	end
+	return out
+end)
+
+local function mine(): string?
+	return if route.thread:get().name == "session" then splits.current_key() else HERE
+end
+
+local row = splits.tree.steady(function(): { string }
+	local out: { string } = {}
+	local here = mine()
+	for _, key in listed:get() do
+		for _, id in if key == here then state.order(view.key:get()) else { THREAD } do
+			table.insert(out, if id == THREAD then key else id)
+		end
+	end
+	return out
+end)
+
+local function own_id(id: string): string?
+	if id == mine() then
+		return THREAD
+	end
+	return if table.find(listed:peek(), id) then nil else id
+end
+
+local function chosen(): string?
+	return state.of(view.key:get()).active or mine()
+end
+
 local function stack_of(key: string): { string }
 	local peers = splits.panes(key)
 	local out: { string } = {}
 	for _, r in recent:get() do
-		if #out < STACK and table.find(peers, r) and chat_of(r) then
+		if #out < STACK and table.find(peers, r) and thread_of(r) then
 			table.insert(out, r)
 		end
 	end
 	for _, peer in peers do
-		if #out < STACK and not table.find(out, peer) and chat_of(peer) then
+		if #out < STACK and not table.find(out, peer) and thread_of(peer) then
 			table.insert(out, peer)
 		end
 	end
@@ -85,7 +128,7 @@ local TAB_STATES = { approval = true, input = true, working = true, waiting = tr
 local function tab_state(key: string): string?
 	local best: string? = nil
 	for _, id in splits.panes(key) do
-		local c = chat_of(id)
+		local c = thread_of(id)
 		local kind = if c then c.status else nil
 		if kind and TAB_STATES[kind] and (not best or SessionRow.URGENCY[kind] < SessionRow.URGENCY[best]) then
 			best = kind
@@ -99,7 +142,7 @@ local function face(key: string): string
 end
 
 local function carried(payload: any): string?
-	if type(payload) ~= "table" or payload.session_tab then
+	if type(payload) ~= "table" or payload.session_tab or payload.panel_tab then
 		return nil
 	end
 	return splits.dragged(payload)
@@ -134,7 +177,7 @@ local function close(key: string)
 		if next_key then
 			route.open_session(face(next_key))
 		else
-			route.new_chat()
+			route.new_thread()
 		end
 	end
 end
@@ -176,24 +219,24 @@ local tile_exit = { opacity = 0, scale = 0.6, duration = 120, ease = "inQuad" }
 
 local function pane_tile(id: string, place: number): Node
 	return ui.presence(function(): string
-		local chat = stack_of(id)[place]
-		if not chat then
+		local thread = stack_of(id)[place]
+		if not thread then
 			return ""
 		end
-		return if project_of(chat_of(chat)) then chat else `{chat}\0loose`
+		return if project_of(thread_of(thread)) then thread else `{thread}\0loose`
 	end, function(which: string): Node
-		local chat = string.match(which, "^[^%z]*") or ""
-		if which ~= chat then
-			return ds.Tile { size = TILE, inside = ds.Icon { name = "side-chat", size = 14 } }
+		local thread = string.match(which, "^[^%z]*") or ""
+		if which ~= thread then
+			return ds.Tile { size = TILE, inside = ds.Icon { name = "side-thread", size = 14 } }
 		end
 		local function now(): any
-			return project_of(chat_of(chat))
+			return project_of(thread_of(thread))
 		end
 		return ds.Tile {
 			size = TILE,
 			label = function(): string?
 				local p = now()
-				return if p then p.name else "Chat"
+				return if p then p.name else "Thread"
 			end,
 			hue = function(): string?
 				local p = now()
@@ -262,7 +305,7 @@ local function tile(id: string): Node
 end
 
 local function title(id: string): string
-	local c = chat_of(face(id))
+	local c = thread_of(face(id))
 	return if c then c.title else ""
 end
 
@@ -288,17 +331,25 @@ local function still_face(key: string): Node
 		grow = 1,
 		min_w = 0,
 		h_full = true,
-		pl = ui.raw(4, "as far in as the tile is from its top"),
-		pr = ui.raw(4, "the tab's inset"),
+		pl = PAD_L,
+		pr = PAD_R,
 		gap = "$pacific.space.tight",
 		items = "center",
 		ui.div(places),
-		ds.FadeText { title(key), max_w = LABEL_MAX, min_w = 0, grow = 1, text_size = "$font.size.sm", weight = "$font.weight.medium" },
+		ds.FadeText { title(key), min_w = 0, grow = 1, text_size = "$font.size.sm", weight = "$font.weight.medium" },
 	}
 end
 
-local Tab = ui.component(function(props: { chat: string, strip: any }): Node
-	local id = props.chat
+local function split_entries(id: string): { any }
+	local more = if id == mine() then tab_menu.entries(THREAD) else {}
+	if #more > 0 then
+		table.insert(more, 1, { separator = true })
+	end
+	return more
+end
+
+local Tab = ui.component(function(props: { thread: string, strip: any }): Node
+	local id = props.thread
 	local strip = props.strip
 	local hovered = ui.use_state(false)
 	local held = ui.use_state(false)
@@ -310,12 +361,18 @@ local Tab = ui.component(function(props: { chat: string, strip: any }): Node
 		end
 	end)
 	local function active(): boolean
-		local s = route.session:get()
-		return s ~= nil and splits.current_key() == id
+		return chosen() == id
+	end
+	local function show()
+		if id == mine() then
+			view.show_thread()
+		else
+			route.open_session(face(id))
+		end
 	end
 	return ContextMenu {
 		label = ui.t("panel.tab.actions"),
-		ring = "$radius.lg",
+		ring = "$pacific.tabs.radius",
 		shrink = 0,
 		items = function(): { any }
 			return {
@@ -331,6 +388,7 @@ local Tab = ui.component(function(props: { chat: string, strip: any }): Node
 				{ label = ui.t("panel.tab.close_right"):get(), on_select = function()
 					close_many(others(id, "right"), id)
 				end },
+				table.unpack(split_entries(id)),
 			}
 		end,
 		ui.row {
@@ -344,13 +402,14 @@ local Tab = ui.component(function(props: { chat: string, strip: any }): Node
 				return title(id)
 			end,
 			selected = active,
-			h = TAB_H,
+			w = TabStrip.width,
+			h = TabStrip.height,
 			shrink = 0,
-			pl = ui.raw(4, "as far in as the tile is from its top"),
-			pr = ui.raw(4, "the tab's inset"),
+			pl = PAD_L,
+			pr = PAD_R,
 			gap = "$pacific.space.tight",
 			items = "center",
-			rounded = "$radius.lg",
+			rounded = "$pacific.tabs.radius",
 			cursor = "pointer",
 			relative = true,
 			active = { bg = "$pressed" },
@@ -360,9 +419,7 @@ local Tab = ui.component(function(props: { chat: string, strip: any }): Node
 			on_hover = function(inside: boolean)
 				hovered:set(inside)
 			end,
-			on_click = function()
-				route.open_session(face(id))
-			end,
+			on_click = show,
 			on_aux_click = function(e: any)
 				if e.button == "middle" then
 					close(id)
@@ -371,14 +428,7 @@ local Tab = ui.component(function(props: { chat: string, strip: any }): Node
 				end
 			end,
 			focus = control.ring,
-			on_key = TabStrip.keys(id, function(): { string }
-				return shown:peek()
-			end, function(other: string)
-				route.keep_keys()
-				route.open_session(face(other))
-			end, function(other: string): any
-				return tab_refs[other]
-			end),
+			on_key = strip.keys(id),
 			on_press = function(e: any)
 				strip.press(e)
 			end,
@@ -387,7 +437,6 @@ local Tab = ui.component(function(props: { chat: string, strip: any }): Node
 				return { session_tab = id, session = face(id) }
 			end,
 			on_drag_end = function(payload: any, accepted: boolean)
-				splits.dragging:set(false)
 				strip.ended(payload, accepted)
 			end,
 			drag_preview = function(): Node
@@ -400,11 +449,11 @@ local Tab = ui.component(function(props: { chat: string, strip: any }): Node
 				return carried(payload) ~= nil
 			end,
 			on_drag_over = function(payload: any)
-				local chat = carried(payload)
-				if not chat then
+				local thread = carried(payload)
+				if not thread then
 					return
 				end
-				local can = splits.can_join(chat, id)
+				local can = splits.can_join(thread, id)
 				if held:peek() ~= can then
 					held:set(can)
 				end
@@ -414,15 +463,15 @@ local Tab = ui.component(function(props: { chat: string, strip: any }): Node
 			end,
 			on_drop = function(payload: any)
 				held:set(false)
-				local chat = carried(payload)
-				if not chat then
+				local thread = carried(payload)
+				if not thread then
 					return
 				end
-				splits.join_tab(chat, id)
+				splits.join_tab(thread, id)
 			end,
 			on_drag_spring = function(payload: any): boolean
-				local chat = carried(payload)
-				if not chat or payload.split_pane or not held:peek() or active() then
+				local thread = carried(payload)
+				if not thread or payload.split_pane or not held:peek() or active() then
 					return false
 				end
 				route.open_session(face(id))
@@ -436,7 +485,7 @@ local Tab = ui.component(function(props: { chat: string, strip: any }): Node
 				function(): string
 					return title(id)
 				end,
-				max_w = LABEL_MAX,
+				grow = 1,
 				min_w = 0,
 				text_size = "$font.size.sm",
 				weight = "$font.weight.medium",
@@ -457,7 +506,7 @@ local Tab = ui.component(function(props: { chat: string, strip: any }): Node
 						return ui.div { id = `session-tab-{id}-state`, SessionRow.state(which :: any) }
 					end
 					return ds.IconButton {
-						label = "Close tab",
+						label = ui.t("panel.tab.close"),
 						tooltip = false,
 						size = "sm",
 						tone = "quiet",
@@ -475,56 +524,261 @@ local Tab = ui.component(function(props: { chat: string, strip: any }): Node
 	}
 end)
 
-local function read_num(v: any): number
-	if type(v) == "function" then
-		local n = v()
-		return if type(n) == "number" then n else 0
+local function plugin_page(): any
+	local c = route.thread:get()
+	for _, p in (ui.shared("plugins.pages", {} :: { any }):get() or {}) :: { any } do
+		if c.name == "plugin" and p.plugin == c.plugin and p.id == c.page then
+			return p
+		end
 	end
-	return if type(v) == "number" then v else 0
+	return nil
 end
 
-function M.Strip(props: { window_x: (() -> number)?, width: (() -> number)?, start: (() -> number)?, right: (() -> number)?, left: (() -> number)? }): Node
-	local p = props or {} :: any
-	local offset = ui.state("shell_session_tabs_offset", 0)
-	local view = if p.width == nil then ui.ref() else nil
-	local content = ui.ref()
-	local start_source = p.start or p.left
-	local start_at = ui.computed(function(): number
-		return read_num(start_source)
-	end)
-	local rest_room = ui.computed(function(): number
-		if p.width ~= nil then
-			return math.max(0, read_num(p.width) - start_at:get() - read_num(p.right))
+local function here_name(): string
+	local p = plugin_page()
+	if p then
+		return p.title
+	end
+	return locale.s(if route.thread:get().name == "plugin" then "shell.page.plugin" else "shell.tabs.new")
+end
+
+local function here_tile(): Node
+	return ds.Tile {
+		size = TILE,
+		inside = ui.presence(function(): string
+			local p = plugin_page()
+			return if p then p.icon or "widget" else "pen-new-square"
+		end, function(icon: string): Node
+			return ds.Icon { name = icon :: any, size = 14 }
+		end),
+	}
+end
+
+local function here_face(): Node
+	return ui.row {
+		grow = 1,
+		min_w = 0,
+		h_full = true,
+		pl = PAD_L,
+		pr = "$space.3",
+		gap = "$pacific.space.tight",
+		items = "center",
+		here_tile(),
+		ds.FadeText { here_name, min_w = 0, grow = 1, text_size = "$font.size.sm", weight = "$font.weight.medium" },
+	}
+end
+
+local Here = ui.component(function(props: { strip: any }): Node
+	local strip = props.strip
+	local own = ui.ref()
+	tab_refs[HERE] = own
+	ui.on_cleanup(function()
+		if tab_refs[HERE] == own then
+			tab_refs[HERE] = nil
 		end
-		return math.max(0, (view and view.width) or 0)
 	end)
-	local strip = TabStrip.new {
+	return ContextMenu {
+		label = ui.t("panel.tab.actions"),
+		ring = "$pacific.tabs.radius",
+		shrink = 0,
+		items = function(): { any }?
+			local entries = tab_menu.entries(THREAD)
+			return if #entries > 0 then entries else nil
+		end,
+		ui.row {
+			id = "page-tab",
+			ref = own,
+			on_mount = function()
+				tabs_mounted:set(tabs_mounted:peek() + 1)
+			end,
+			role = "tab",
+			label = here_name,
+			selected = function(): boolean
+				return chosen() == HERE
+			end,
+			w = TabStrip.width,
+			h = TabStrip.height,
+			shrink = 0,
+			pl = PAD_L,
+			pr = "$space.3",
+			gap = "$pacific.space.tight",
+			items = "center",
+			rounded = "$pacific.tabs.radius",
+			cursor = "pointer",
+			color = function(): string
+				return if chosen() == HERE then "$text.primary" else "$text.secondary"
+			end,
+			focus = control.ring,
+			on_click = view.show_thread,
+			on_key = strip.keys(HERE),
+			on_press = function(e: any)
+				strip.press(e)
+			end,
+			on_drag = function(): any
+				strip.begin(HERE)
+				return { session_tab = HERE }
+			end,
+			on_drag_end = function(payload: any, accepted: boolean)
+				strip.ended(payload, accepted)
+			end,
+			drag_preview = function(): Node
+				return strip.preview(HERE)
+			end,
+			opacity = function(): number
+				return strip.opacity(HERE)
+			end,
+			here_tile(),
+			ds.FadeText { here_name, grow = 1, min_w = 0, text_size = "$font.size.sm", weight = "$font.weight.medium" },
+		},
+	}
+end)
+
+export type Side = {
+	chip: (id: string, strip: any) -> Node,
+	face: (id: string) -> Node,
+	ref: (id: string) -> any,
+	show: (id: string, keys: boolean?) -> (),
+	new_tab: () -> Node,
+	wired: (props: { [any]: any }) -> { [any]: any },
+	pane: (key: string, id: string, visible: () -> boolean, focus: () -> ()) -> Node,
+}
+export type StripProps = { left: () -> number, most: () -> number, side: { now: Side?, made: State<number> }? }
+
+local function session_order(list: { string }): { string }
+	local out: { string } = {}
+	for _, id in list do
+		if table.find(listed:peek(), id) then
+			table.insert(out, id)
+		end
+	end
+	return out
+end
+
+local function commit(id: string, index: number)
+	local list: { string } = {}
+	for _, other in row:peek() do
+		if other ~= id then
+			table.insert(list, other)
+		end
+	end
+	table.insert(list, math.clamp(index, 1, #list + 1), id)
+	local was, now = listed:peek(), session_order(list)
+	local from, to = table.find(was, id), table.find(now, id)
+	if from and to and from ~= to then
+		if id ~= HERE and was[to] ~= HERE then
+			splits.move_tab(id, was[to])
+		end
+		return
+	end
+	local moved = own_id(id)
+	if not moved then
+		return
+	end
+	local order: { string } = {}
+	for _, other in list do
+		local own = own_id(other)
+		if own then
+			table.insert(order, own)
+		end
+	end
+	state.reorder(view.key:peek(), order, moved)
+end
+
+function M.Strip(props: StripProps): (Node, () -> TabStrip.Mark?, () -> number)
+	local offset = ui.state("shell_session_tabs_offset", 0)
+	local content = ui.ref()
+	local function side(): Side?
+		if not props.side then
+			return nil
+		end
+		props.side.made:get()
+		return props.side.now
+	end
+	local function hair(): number
+		return (ui.theme.get("pacific.space.hair") :: number?) or 2
+	end
+	local was_pinned = false
+	local pinned = ui.computed(function(): boolean
+		local whole = (content.width or 0) + (if was_pinned then NEW + hair() else 0)
+		was_pinned = side() ~= nil and whole > props.most() + (if was_pinned then -2 else 0.5)
+		return was_pinned
+	end)
+	local function button_w(): number
+		return if pinned:get() then NEW + hair() else 0
+	end
+	local rest_room = ui.computed(function(): number
+		return math.clamp(math.ceil(content.width or 0), 0, math.max(props.most() - button_w(), 0))
+	end)
+	local function room_w(): number
+		return rest_room:get() + button_w()
+	end
+	local function ref_of(id: string): any
+		if table.find(listed:get(), id) then
+			return tab_ref(id)
+		end
+		local s = side()
+		return if s then s.ref(id) else nil
+	end
+	local strip: any = TabStrip.new {
 		key = "session_tab",
 		items = function(): { string }
-			return shown:get()
+			return row:get()
 		end,
 		width = function(id: string): number
-			local r = tab_ref(id)
+			local r = ref_of(id)
 			return if r then r.width or 0 else 0
 		end,
 		content = content,
 		offset = offset,
-		selected = function(): string?
-			return if route.session:get() then splits.current_key() else nil
+		selected = chosen,
+		face = function(id: string): Node
+			if id == HERE then
+				return here_face()
+			elseif table.find(listed:peek(), id) then
+				return still_face(id)
+			end
+			local s = if props.side then props.side.now else nil
+			return if s then s.face(id) else ui.div {}
 		end,
-		face = still_face,
-		commit = function(id: string, index: number)
-			local onto = shown:peek()[index]
-			if onto and onto ~= id then
-				splits.move_tab(id, onto)
+		commit = commit,
+		is_mine = function(payload: any, id: string): boolean
+			return payload.session_tab == id or payload.panel_tab == id
+		end,
+		on_away = function(away: boolean, id: string)
+			local own = own_id(id)
+			if own then
+				panes.carried:set(if away then own else nil)
+			else
+				splits.dragging:set(away)
 			end
 		end,
-		on_away = function(away: boolean)
-			splits.dragging:set(away)
-		end,
-		h = TAB_H,
-		rounded = "$radius.lg",
+		h = TabStrip.height,
+		rounded = "$pacific.tabs.radius",
 	}
+	local go_to = function(id: string)
+		local s = if props.side then props.side.now else nil
+		if id == mine() then
+			view.show_thread()
+		elseif table.find(listed:peek(), id) then
+			route.keep_keys()
+			route.open_session(face(id))
+		elseif s then
+			s.show(id, false)
+		end
+	end
+	function strip.keys(id: string): (e: any) -> boolean
+		return TabStrip.keys(id, function(): { string }
+			return row:peek()
+		end, go_to, ref_of)
+	end
+	strip.menu = tab_menu.entries
+	local faded = strip.opacity
+	function strip.opacity(id: string): number
+		local own = own_id(id)
+		local out = own ~= nil and table.find(state.beside(view.key:get()), own) ~= nil and not panes.shows(own)
+		return faded(id) * (if out then TabStrip.group_dim() else 1)
+	end
+
 	local function bands(): { number }
 		local at = offset:get() or 0
 		local room = rest_room:get() or 0
@@ -532,8 +786,8 @@ function M.Strip(props: { window_x: (() -> number)?, width: (() -> number)?, sta
 		return { math.clamp(at * FADE_RATE, 0, FADE), math.clamp(past * FADE_RATE, 0, FADE) }
 	end
 	ui.effect(function()
-		local s = route.session:get()
-		local list = shown:get()
+		local s = chosen()
+		local list = row:get()
 		local total = content.width or 0
 		local room = rest_room:get() or 0
 		strip.order:get()
@@ -544,17 +798,16 @@ function M.Strip(props: { window_x: (() -> number)?, width: (() -> number)?, sta
 			return
 		end
 		for _, id in list do
-			local r = tab_ref(id)
+			local r = ref_of(id)
 			if not r or (r.width or 0) <= 0 then
 				return
 			end
 		end
 		local left = 0
-		local gap = (ui.theme.get("pacific.space.hair") :: number?) or 2
 		for _, id in list do
-			local r = tab_refs[id]
+			local r = ref_of(id)
 			local w = if r then r.width or 0 else 0
-			if splits.current_key() == id then
+			if s == id then
 				local right = left + w
 				local at = offset:peek() or 0
 				local want = at
@@ -571,64 +824,192 @@ function M.Strip(props: { window_x: (() -> number)?, width: (() -> number)?, sta
 				end
 				return
 			end
-			left += w + gap
+			left += w + hair()
 		end
 	end)
-	local start = motion.tween(start_at, motion.sidebar)
-	return ui.row {
+
+	local joined = splits.tree.steady(function(): { state.Group }
+		local list = state.groups(view.key:get())
+		local id = strip.held()
+		local moved = if id then own_id(id) else nil
+		if not moved then
+			return list
+		end
+		local order: { string } = {}
+		for _, other in strip.order:get() do
+			local own = own_id(other)
+			if own then
+				table.insert(order, own)
+			end
+		end
+		local _, now = groups.settle(order, groups.after_move(order, list, moved))
+		return now
+	end)
+	local function in_row(id: string): string
+		return if id == THREAD then mine() or HERE else id
+	end
+	local function tray(name: string): Node
+		local function group(): state.Group?
+			for _, g in joined:get() do
+				if `{view.key:get()}\0{g.id}` == name then
+					return g
+				end
+			end
+			return nil
+		end
+		local function span(): TabStrip.Mark?
+			local g = group()
+			return if g then strip.span(in_row(g.ids[1]), in_row(g.ids[#g.ids])) else nil
+		end
+		local function at(): TabStrip.Mark
+			return span() or { x = 0, w = 0 }
+		end
+		local function between(id: string): Node
+			local function near(): boolean
+				local g = group()
+				local i = if g then table.find(g.ids, id) else nil
+				local on = own_id(chosen() or "")
+				return g == nil or i == nil or g.ids[i] == on or g.ids[i - 1] == on
+			end
+			return ui.div {
+				absolute = true,
+				left = 0,
+				top = 0,
+				bottom = 0,
+				my = "$space.2",
+				w = 1,
+				x = motion.spring(ui.computed(function(): number
+					local s = strip.span(in_row(id), in_row(id))
+					return if s then s.x - at().x - hair() / 2 - 0.5 else 0
+				end), motion.TAB_SLIDE_SPRING),
+				bg = "$pacific.tabs.group.divider",
+				opacity = motion.tween(ui.computed(function(): number
+					return if near() then 0 else 1
+				end), motion.hover()),
+			}
+		end
+		local rest = splits.tree.steady(function(): { string }
+			local g = group()
+			return if g then { table.unpack(g.ids, 2) } else {}
+		end)
+		return ui.presence(function(): string?
+			return if span() then "on" else nil
+		end, function(): Node
+			return ui.div {
+				class = "tab-group",
+				absolute = true,
+				left = 0,
+				top = 0,
+				h = TabStrip.height,
+				x = motion.spring(ui.computed(function(): number
+					return at().x
+				end), motion.TAB_SLIDE_SPRING),
+				w = motion.spring(ui.computed(function(): number
+					return at().w
+				end), motion.TAB_SLIDE_SPRING),
+				rounded = "$pacific.tabs.radius",
+				bg = "$pacific.tabs.group.bg",
+				border = 1,
+				border_color = "$pacific.tabs.group.edge",
+				pointer_events = "none",
+				ui.each(rest, between, {
+					key = function(id: string): string
+						return id
+					end,
+				}),
+			}
+		end)
+	end
+	local trays = splits.tree.steady(function(): { string }
+		local out: { string } = {}
+		for _, g in joined:get() do
+			table.insert(out, `{view.key:get()}\0{g.id}`)
+		end
+		return out
+	end)
+	local function in_group(): boolean
+		local on = own_id(chosen() or "")
+		return on ~= nil and groups.of(joined:get(), on) ~= nil
+	end
+	local function new_tab(): Node
+		local s = side()
+		if not s then
+			return ui.div {}
+		end
+		return ui.row(s.wired { id = "panel-strip", items = "center", shrink = 0, s.new_tab() })
+	end
+
+	local node = ui.row(strip.zone {
+		id = "session-tabs",
+		role = "tablist",
+		label = ui.t("shell.tabs.label"),
 		absolute = true,
-		left = function(): number
-			return -read_num(p.window_x)
-		end,
-		right = 0,
-		top = function(): number
-			return ui.raw(ds.TitleBar.middle() - 17, "on the top bar's line")
-		end,
-		h = 34,
-		pointer_events = "none",
-		ui.row(strip.zone {
-			id = "session-tabs",
-			role = "tablist",
-			label = "Open chats",
-			relative = true,
+		left = props.left,
+		w = room_w,
+		h = TabStrip.height,
+		items = "center",
+		window_drag = true,
+		pointer_events = "auto",
+		strip.Frame(ui.scroll_x {
+			id = "session-tabs-scroll",
+			offset = offset,
 			grow = 1,
 			min_w = 0,
-			h_full = true,
-			ml = start,
-			items = "center",
-			window_drag = true,
-			pointer_events = "auto",
-			pr = function(): any
-				return ui.raw(read_num(p.right), "clear of the title bar's controls at the right")
-			end,
-			strip.Frame(ui.scroll_x {
-				id = "session-tabs-scroll",
-				ref = view,
-				offset = offset,
-				grow = 1,
-				min_w = 0,
-				h = TAB_H,
-				fade_x = bands,
-				ui.row {
-					ref = content,
-					relative = true,
-					gap = "$pacific.space.hair",
-					items = "center",
-					strip.Highlight(),
-					ui.each(strip.order, function(id: string): Node
-						return Tab { chat = id, strip = strip }
-					end, {
-						key = function(id: string): string
-							return id
+			h = TabStrip.height,
+			fade_x = bands,
+			ui.row {
+				ref = content,
+				relative = true,
+				gap = "$pacific.space.hair",
+				items = "center",
+				ui.div {
+					absolute = true,
+					left = 0,
+					top = 0,
+					w_full = true,
+					h_full = true,
+					pointer_events = "none",
+					ui.each(trays, tray, {
+						key = function(name: string): string
+							return name
 						end,
-						direction = "row",
-						gap = "$pacific.space.hair",
-						animate = motion.tab_slide(),
+						w_full = true,
+						h_full = true,
+						relative = true,
 					}),
 				},
-			}),
+				strip.Highlight(function(): boolean
+					return panes.attached()
+				end, function(): number
+					return if in_group() then TabStrip.group_inset() else 0
+				end),
+				ui.each(strip.order, function(id: string): Node
+					if id == HERE then
+						return Here { strip = strip }
+					elseif table.find(listed:peek(), id) then
+						return Tab { thread = id, strip = strip }
+					end
+					local s = if props.side then props.side.now else nil
+					return if s then s.chip(id, strip) else ui.div {}
+				end, {
+					key = function(id: string): string
+						return id
+					end,
+					direction = "row",
+					gap = "$pacific.space.hair",
+					animate = motion.tab_slide(),
+				}),
+				ui.show(function(): boolean
+					return side() ~= nil and not pinned:get()
+				end, new_tab),
+				ui.row { hook = "panel.strip", items = "center", gap = "$space.1" },
+			},
 		}),
-	}
+		ui.show(pinned, function(): Node
+			return ui.div { shrink = 0, ml = "$pacific.space.hair", new_tab() }
+		end),
+	})
+	return node, strip.mark, room_w
 end
 
 return M

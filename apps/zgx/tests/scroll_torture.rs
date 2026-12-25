@@ -53,9 +53,9 @@ fn scroll_torture_100_tools_and_soak_stay_clean() {
             "appearance",
             "chrome_tint",
             "surface_material",
-            "chat.open",
-            "chat.catalog",
-            "chat.catalog_on",
+            "thread.open",
+            "thread.catalog",
+            "thread.catalog_on",
             "sessions.refresh",
             "notifications.sync",
             "sound.play",
@@ -71,7 +71,7 @@ fn scroll_torture_100_tools_and_soak_stay_clean() {
     expand_torture_groups(&app);
     assert!(app.host.run_command("torture.open_100tools"));
     app.frames(30);
-    assert_eq!(app.error(), None, "opening 100-tool torture chat errored");
+    assert_eq!(app.error(), None, "opening 100-tool torture thread errored");
 
     let transcript = app.find("#transcript").expect("#transcript node");
     // Sweep across the entire 100-tool + 40-tool transcript with wheel events.
@@ -83,7 +83,7 @@ fn scroll_torture_100_tools_and_soak_stay_clean() {
         zgx_script::driver::wheel(&mut app.ui, transcript, 0., 280., None);
         app.frames(2);
     }
-    assert_eq!(app.error(), None, "scrolling 100-tool torture chat errored");
+    assert_eq!(app.error(), None, "scrolling 100-tool torture thread errored");
 
     // Verify 10-thread soak + tool toggles + streaming deltas leave zero errors
     // and never accumulate unbounded global markdown_blocks_* state slots.
@@ -103,7 +103,7 @@ fn scroll_torture_100_tools_and_soak_stay_clean() {
     assert_eq!(
         app.error(),
         None,
-        "re-opening 100-tool chat after soak errored"
+        "re-opening 100-tool thread after soak errored"
     );
 
     // Check that leaked markdown_blocks_* slots didn't climb past a reasonable

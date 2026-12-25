@@ -106,7 +106,7 @@ final class TranscriptListView: UIScrollView, RowViewDelegate, UIScrollViewDeleg
     var onFollowChange: ((Bool) -> Void)?
     var onAction: ((String) -> Void)?
     var onSubagent: ((String, String, Bool) -> Void)?
-    var onOpenChat: ((String) -> Void)?
+    var onOpenThread: ((String) -> Void)?
     var onDistanceFromBottom: ((CGFloat) -> Void)?
     var imageLoader: ((String, UIImageView) -> Void)?
     var imageFetcher: ((String) async -> UIImage?)?
@@ -613,7 +613,7 @@ final class TranscriptListView: UIScrollView, RowViewDelegate, UIScrollViewDeleg
             guard let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                 .queryItems?.first(where: { $0.name == "id" })?.value
             else { return }
-            onOpenChat?(id)
+            onOpenThread?(id)
             return
         }
         if url.scheme == "http" || url.scheme == "https" {

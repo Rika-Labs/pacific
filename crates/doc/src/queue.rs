@@ -1,6 +1,6 @@
 use loro::ToJson;
 use serde::{Deserialize, Serialize};
-use pacific_proto::ChatConfig;
+use pacific_proto::ThreadConfig;
 
 use crate::schema::{DocError, SessionDoc};
 
@@ -20,7 +20,7 @@ pub struct QueuedMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery_gate: Option<QueueDeliveryGate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub config: Option<ChatConfig>,
+    pub config: Option<ThreadConfig>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -367,7 +367,7 @@ mod tests {
     use super::*;
 
     fn doc() -> SessionDoc {
-        SessionDoc::init("chat-1").unwrap()
+        SessionDoc::init("thread-1").unwrap()
     }
 
     #[test]
@@ -662,7 +662,7 @@ mod tests {
     #[test]
     fn queued_config_round_trips_through_moves_and_edits() {
         let d = doc();
-        let cfg = ChatConfig {
+        let cfg = ThreadConfig {
             harness: pacific_proto::HarnessId::Antigravity,
             model: Some("gemini-4-neon".into()),
             reasoning: Some(pacific_proto::ReasoningLevel::High),

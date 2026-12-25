@@ -31,7 +31,7 @@ function M.style(props: { [any]: any }, kind: Kind?): { [any]: any }
 	end
 	props.border = 1
 	props.border_color = "$border"
-	props.shadow = "$pacific.menu.shadow"
+	props.shadow = props.shadow or "$pacific.menu.popover_shadow"
 	return props
 end
 

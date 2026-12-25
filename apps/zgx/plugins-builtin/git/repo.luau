@@ -181,7 +181,7 @@ return function(pacific: any)
 			m.loading_changes = true
 			m.again = false
 			local scope = m.scope:peek()
-			m.call("changes", { scope = scope, base = m.base:peek(), chat = id }, 120):after(function(c: any)
+			m.call("changes", { scope = scope, base = m.base:peek(), thread = id, chat = id }, 120):after(function(c: any)
 				m.loading_changes = false
 				if scope == m.scope:peek() then
 					m.changes:set(c)

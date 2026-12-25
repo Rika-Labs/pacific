@@ -348,7 +348,7 @@ impl RegistryDoc {
                 {
                     return Err(DocError::Schema("Section no longer exists".into()));
                 }
-                if self.overlay_row(KIND_CHATS, session_id).is_none() {
+                if self.overlay_row(KIND_THREADS, session_id).is_none() {
                     return Err(DocError::Schema("Session no longer exists".into()));
                 }
                 self.observe_sidebar_row(KIND_SIDEBAR_PINS, session_id);
@@ -381,7 +381,7 @@ impl RegistryDoc {
                     for id in &section.session_ids {
                         if self.overlay_row(LOCATIONS, id).is_none()
                             && !self.ordered_sidebar_pins().iter().any(|(pin, _)| pin == id)
-                            && self.overlay_row(KIND_CHATS, id).is_some()
+                            && self.overlay_row(KIND_THREADS, id).is_some()
                         {
                             self.write_sidebar_placement(id, &section.id, &None, &None)?;
                         }

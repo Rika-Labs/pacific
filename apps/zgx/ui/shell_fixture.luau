@@ -9,13 +9,13 @@ local sidebar_options = require("@app/screens/shell/sidebar").options
 sidebar_options.organize:set("project")
 sidebar_options.details.empty_projects:set(true)
 local actions = require("@screens/onboarding/actions")
-local store = require("@app/screens/chat/store")
-local lanes = require("@app/screens/chat/lanes")
+local store = require("@app/screens/thread/store")
+local lanes = require("@app/screens/thread/lanes")
 local split_lanes = ui.state("split_lanes", {} :: { [string]: string })
-local fixture_chats = ui.shared("fixture.chats", {} :: { [string]: any })
-local open_chat = ui.state("fixture_open_chat", "")
+local fixture_threads = ui.shared("fixture.threads", {} :: { [string]: any })
+local open_thread = ui.state("fixture_open_thread", "")
 local function project(view: any, id: string, lane: boolean)
-	local c = fixture_chats:peek()[id]
+	local c = fixture_threads:peek()[id]
 	if not c then
 		if lane then
 			local first = view.messages:peek()[1]
@@ -37,19 +37,19 @@ stub_lanes.watch = function(slot: string, id: string?)
 	end
 end
 local function open_store(id: string?)
-	open_chat:set(id or "")
+	open_thread:set(id or "")
 	if id then
 		project(store, id, false)
 	end
 end
 ui.effect(function()
-	fixture_chats:get()
+	fixture_threads:get()
 	for slot, id in split_lanes:peek() do
 		if id then
 			project(lanes.view(slot), id, true)
 		end
 	end
-	local id = open_chat:peek()
+	local id = open_thread:peek()
 	if id ~= "" then
 		project(store, id, false)
 	end
@@ -123,6 +123,15 @@ for _, scheme in { "light", "dark" } do
 end
 local appearance = require("@app/screens/shell/appearance")
 appearance.wallpaper:set("none")
+for _, name in { "back", "forward" } do
+	ui.command {
+		id = `fixture.{name}`,
+		title = `Fixture: {name}, as a mouse's side button goes`,
+		run = function()
+			(require("@app/screens/shell/route") :: any)[name]()
+		end,
+	}
+end
 ui.command {
 	id = "fixture.wallpaper",
 	title = "Fixture: a wallpaper",
@@ -174,15 +183,15 @@ files_api.search = function(): any
 		{ path = "docs", dir = true },
 	})
 end
-local chat_store = store :: any
-for name, f in chat_store do
+local thread_store = store :: any
+for name, f in thread_store do
 	if type(f) == "function" and name ~= "new_id" then
-		chat_store[name] = function() end
+		thread_store[name] = function() end
 	end
 end
-chat_store.open = open_store
+thread_store.open = open_store
 local sent = ui.state("fixture_sent", {} :: { any })
-chat_store.send = function(req: any): any
+thread_store.send = function(req: any): any
 	local now = table.clone(sent:peek())
 	table.insert(now, req)
 	sent:set(now)
@@ -218,7 +227,7 @@ local model = {
 		{ id = "atlas", name = "Atlas", device = "mac", path = "/work/atlas", git = true },
 		{ id = "borealis", name = "Borealis", device = "box", path = "/srv/borealis", git = true },
 	},
-	chats = {
+	threads = {
 		{ id = "a1", title = "Fix the build", project = "atlas", device = "mac", branch = "fix/build", status = "working", updated = NOW - 60, created = NOW - 2 * HOUR, agent = "claude" },
 		{ id = "a2", title = "Write the docs", project = "atlas", device = "mac", branch = "docs", updated = NOW - HOUR, created = NOW - 3 * HOUR, agent = "openai", harness = "codex", harness_session = "th 7/a" },
 		{ id = "a3", title = "Tidy the tests", project = "atlas", device = "mac", updated = NOW - 2 * HOUR, created = NOW - 5 * HOUR, agent = "claude" },
@@ -234,9 +243,9 @@ local model = {
 local unheard = false
 local no_engine = false
 local function publish()
-	local chats = {}
-	for _, c in model.chats do
-		table.insert(chats, table.clone(c))
+	local threads = {}
+	for _, c in model.threads do
+		table.insert(threads, table.clone(c))
 	end
 	local archived = {}
 	for _, c in model.archived do
@@ -251,7 +260,7 @@ local function publish()
 		here = model.here,
 		devices = model.devices,
 		projects = model.projects,
-		chats = chats,
+		threads = threads,
 		archived = archived,
 		places = { pinned = table.clone(model.places.pinned), sections = sections },
 		places_ready = true,
@@ -261,7 +270,7 @@ local function publish()
 end
 
 local function find(id: string): any
-	for _, c in model.chats do
+	for _, c in model.threads do
 		if c.id == id then
 			return c
 		end
@@ -311,9 +320,9 @@ stub.place = function(p: any)
 end
 stub.archive = function(id: string)
 	note(`archive:{id}`)
-	for i, c in model.chats do
+	for i, c in model.threads do
 		if c.id == id then
-			table.insert(model.archived, 1, table.remove(model.chats, i))
+			table.insert(model.archived, 1, table.remove(model.threads, i))
 			break
 		end
 	end
@@ -323,7 +332,7 @@ stub.unarchive = function(id: string)
 	note(`unarchive:{id}`)
 	for i, c in model.archived do
 		if c.id == id then
-			table.insert(model.chats, table.remove(model.archived, i))
+			table.insert(model.threads, table.remove(model.archived, i))
 			break
 		end
 	end
@@ -341,7 +350,7 @@ stub.delete = function(id: string): any
 			end,
 		}
 	end
-	for _, list in { model.chats, model.archived } do
+	for _, list in { model.threads, model.archived } do
 		for i, c in list do
 			if c.id == id then
 				table.remove(list, i)
@@ -442,10 +451,10 @@ end
 local icons_refused: string? = nil
 ui.command {
 	id = "fixture.sessions_loading",
-	title = "Fixture: an engine that hasn't answered, no chats heard",
+	title = "Fixture: an engine that hasn't answered, no threads heard",
 	run = function()
 		unheard = true
-		model.chats = {}
+		model.threads = {}
 		model.projects = {}
 		model.places.pinned = {}
 		publish()
@@ -453,10 +462,10 @@ ui.command {
 }
 ui.command {
 	id = "fixture.no_sessions",
-	title = "Fixture: an engine that answered, with no chats",
+	title = "Fixture: an engine that answered, with no threads",
 	run = function()
 		unheard = false
-		model.chats = {}
+		model.threads = {}
 		model.projects = {}
 		model.places.pinned = {}
 		publish()
@@ -484,8 +493,8 @@ ui.command {
 		end
 		table.insert(model.projects, { id = "app1", name = "app", device = "cloud-m4", path = "/home/user/app", git = true, github = "acme/app", repository = "github.com/acme/app", created = 150 })
 		table.insert(model.projects, { id = "zmac", name = "pacific", device = "mac", path = "/work/pacific", git = true, github = "rika-labs/pacific", repository = "github.com/rika-labs/pacific", created = 50 })
-		table.insert(model.chats, { id = "zc1a", title = "Cloud fix", project = "zc1", device = "cloud-m1", status = "working", updated = NOW - 120, created = NOW - HOUR, agent = "claude" })
-		table.insert(model.chats, { id = "zc2a", title = "Cloud docs", project = "zc2", device = "cloud-m2", updated = NOW - 2 * HOUR, created = NOW - 3 * HOUR, agent = "claude" })
+		table.insert(model.threads, { id = "zc1a", title = "Cloud fix", project = "zc1", device = "cloud-m1", status = "working", updated = NOW - 120, created = NOW - HOUR, agent = "claude" })
+		table.insert(model.threads, { id = "zc2a", title = "Cloud docs", project = "zc2", device = "cloud-m2", updated = NOW - 2 * HOUR, created = NOW - 3 * HOUR, agent = "claude" })
 		table.insert(model.archived, { id = "zc3a", title = "Cloud old", project = "zc3", device = "cloud-m3", updated = NOW - 30 * HOUR, created = NOW - 31 * HOUR, agent = "claude" })
 		publish()
 	end,
@@ -658,9 +667,9 @@ projects_stub.delete = function(id: string): any
 			break
 		end
 	end
-	for i = #model.chats, 1, -1 do
-		if model.chats[i].project == id then
-			table.remove(model.chats, i)
+	for i = #model.threads, 1, -1 do
+		if model.threads[i].project == id then
+			table.remove(model.threads, i)
 		end
 	end
 	publish()
@@ -687,7 +696,7 @@ stub.rename_project_or_say = function(id: string, name: string): any
 	return answer(nil)
 end
 files_api.reveal = function(target: any, path: string): any
-	note(`reveal:{target.space or target.chat or ""}:{target.root or ""}:{path}`)
+	note(`reveal:{target.space or target.thread or ""}:{target.root or ""}:{path}`)
 	return settle(nil)
 end
 stub.stop = function(id: string): any
@@ -706,7 +715,7 @@ ui.command {
 		no_engine = true
 		model.devices = {}
 		model.projects = {}
-		model.chats = {}
+		model.threads = {}
 		publish()
 	end,
 }
@@ -719,7 +728,7 @@ ui.command {
 			c.status = "working"
 		end
 		table.insert(model.projects, { id = "solo", name = "Solo", device = "mac", path = "/work/solo", git = true })
-		table.insert(model.chats, { id = "s1", title = "Only one", project = "solo", device = "mac", status = "working", updated = NOW - 60, created = NOW - HOUR, agent = "claude" })
+		table.insert(model.threads, { id = "s1", title = "Only one", project = "solo", device = "mac", status = "working", updated = NOW - 60, created = NOW - HOUR, agent = "claude" })
 		publish()
 	end,
 }
@@ -730,7 +739,7 @@ ui.command {
 		unheard = true
 		model.devices = {}
 		model.projects = {}
-		model.chats = {}
+		model.threads = {}
 		publish()
 	end,
 }
@@ -833,8 +842,8 @@ ui.command {
 		c.status = "waiting"
 		c.waiting_since = os.time() - 4 * 60 - 5
 		c.waiting = {
-			{ id = "t1", kind = "chat", label = "Check the code samples", chat = "k1", device = model.devices[#model.devices].id, harness_name = "Codex" },
-			{ id = "t2", kind = "chat", label = "Read the old guide", chat = "k2", device = c.device, harness_name = "Cursor" },
+			{ id = "t1", kind = "thread", label = "Check the code samples", thread = "k1", device = model.devices[#model.devices].id, harness_name = "Codex" },
+			{ id = "t2", kind = "thread", label = "Read the old guide", thread = "k2", device = c.device, harness_name = "Cursor" },
 		}
 		publish()
 	end,
@@ -848,7 +857,7 @@ ui.command {
 			{ id = "k1", parent = "a2", title = "Check the code samples", device = model.devices[#model.devices].id, status = "input", updated = 20, created = 20, child_kind = "subagent", harness_name = "Codex" },
 		} }
 		sessions.now:set(now)
-		ui.shared("chat.asks", {} :: { [string]: string }):set({ k1 = "approval" })
+		ui.shared("thread.asks", {} :: { [string]: string }):set({ k1 = "approval" })
 	end,
 }
 ui.command {
@@ -966,7 +975,7 @@ ui.command {
 	run = function()
 		local c = table.remove(model.archived, 1)
 		if c then
-			table.insert(model.chats, c)
+			table.insert(model.threads, c)
 		end
 		publish()
 	end,
@@ -1002,7 +1011,7 @@ local function archive_thousands()
 		local plain = i % 7 == 0
 		table.insert(model.archived, {
 			id = `many{i}`,
-			title = `Chat {i}`,
+			title = `Thread {i}`,
 			project = if plain then nil else "atlas",
 			device = if plain then "gone" else "mac",
 			updated = NOW - (200 + i) * HOUR,
@@ -1028,7 +1037,7 @@ for _, n in { 0, 3, 120 } do
 		id = `subagents_{n}`,
 		title = `Fix the build runs {n} subagents`,
 		run = function()
-			for _, c in model.chats do
+			for _, c in model.threads do
 				if c.id == "a1" then
 					(c :: any).running_subagents = n
 				end
@@ -1041,10 +1050,10 @@ ui.command {
 	id = "none_left",
 	title = "Every session archived elsewhere",
 	run = function()
-		for _, c in model.chats do
+		for _, c in model.threads do
 			table.insert(model.archived, 1, c)
 		end
-		model.chats = {}
+		model.threads = {}
 		publish()
 	end,
 }
@@ -1053,7 +1062,7 @@ ui.command {
 	title = "No projects yet (a first launch)",
 	run = function()
 		model.projects = {}
-		model.chats = {}
+		model.threads = {}
 		model.archived = {}
 		publish()
 	end,
@@ -1062,17 +1071,17 @@ ui.command {
 	id = "registry_session",
 	title = "A session on Factory Droid",
 	run = function()
-		table.insert(model.chats, { id = "reg1", title = "Moved to Factory Droid", project = "atlas", device = "mac", updated = NOW - 3 * HOUR, created = NOW - 6 * HOUR, agent = "acp.factory-droid", harness = "acp.factory-droid" })
+		table.insert(model.threads, { id = "reg1", title = "Moved to Factory Droid", project = "atlas", device = "mac", updated = NOW - 3 * HOUR, created = NOW - 6 * HOUR, agent = "acp.factory-droid", harness = "acp.factory-droid" })
 		publish()
 	end,
 }
 local messages = 0
 ui.command {
 	id = "message",
-	title = "A message lands in a running chat",
+	title = "A message lands in a running thread",
 	run = function()
 		local live = {}
-		for _, c in model.chats do
+		for _, c in model.threads do
 			table.insert(live, c)
 		end
 		table.sort(live, function(a: any, b: any): boolean
@@ -1090,7 +1099,7 @@ ui.command {
 	id = "arrive",
 	title = "A new session arrives",
 	run = function()
-		table.insert(model.chats, 1, { id = "a4", title = "Brand new", project = "atlas", device = "mac", updated = os.time(), created = os.time(), agent = "claude" })
+		table.insert(model.threads, 1, { id = "a4", title = "Brand new", project = "atlas", device = "mac", updated = os.time(), created = os.time(), agent = "claude" })
 		publish()
 	end,
 }
@@ -1099,7 +1108,7 @@ ui.command {
 	title = "Four hundred sessions",
 	run = function()
 		for i = 1, 400 do
-			table.insert(model.chats, { id = `m{i}`, title = `Many {i}`, project = "borealis", device = "box", updated = NOW - 100 * HOUR - i, created = NOW - 100 * HOUR - i, agent = "claude" })
+			table.insert(model.threads, { id = `m{i}`, title = `Many {i}`, project = "borealis", device = "box", updated = NOW - 100 * HOUR - i, created = NOW - 100 * HOUR - i, agent = "claude" })
 		end
 		publish()
 	end,
@@ -1108,13 +1117,13 @@ ui.command {
 	id = "scale",
 	title = "Five hundred repositories, fifteen hundred sessions",
 	run = function()
-		model.chats = {}
+		model.threads = {}
 		for i = 1, 500 do
 			table.insert(model.projects, { id = `r{i}`, name = `Repo {i}`, device = "mac", path = `/work/r{i}`, git = true })
 			for k = 1, 3 do
 				local n = (i - 1) * 3 + k
 				local age = if n <= 50 then n * 60 elseif n <= 500 then DAY + n * 600 else 30 * DAY + n * 60
-				table.insert(model.chats, { id = `s{n}`, title = `Session {n}`, project = `r{i}`, device = "mac", branch = `r{i}-{k}`, updated = os.time() - age, created = os.time() - age - HOUR, agent = "claude" })
+				table.insert(model.threads, { id = `s{n}`, title = `Session {n}`, project = `r{i}`, device = "mac", branch = `r{i}-{k}`, updated = os.time() - age, created = os.time() - age - HOUR, agent = "claude" })
 			end
 		end
 		publish()
@@ -1143,7 +1152,7 @@ ui.command {
 	run = function()
 		for i = 1, 6 do
 			table.insert(model.projects, { id = `p{i}`, name = `Proj {i}`, device = "mac", path = `/work/p{i}`, git = true })
-			table.insert(model.chats, { id = `q{i}`, title = `Work in Proj {i}`, project = `p{i}`, device = "mac", updated = NOW - (10 + i) * HOUR, created = NOW - (20 + i) * HOUR, agent = "claude" })
+			table.insert(model.threads, { id = `q{i}`, title = `Work in Proj {i}`, project = `p{i}`, device = "mac", updated = NOW - (10 + i) * HOUR, created = NOW - (20 + i) * HOUR, agent = "claude" })
 		end
 		publish()
 	end,
@@ -1194,23 +1203,23 @@ ui.command {
 			end
 		end
 		table.insert(model.projects, { id = "atlas-clone", name = "atlas-clone", device = "box", path = "/srv/atlas-clone", git = true, repository = "commit:atlas", created = 200 })
-		table.insert(model.chats, { id = "cl1", title = "On the clone", project = "atlas-clone", device = "box", updated = NOW - 30 * HOUR, created = NOW - 30 * HOUR })
+		table.insert(model.threads, { id = "cl1", title = "On the clone", project = "atlas-clone", device = "box", updated = NOW - 30 * HOUR, created = NOW - 30 * HOUR })
 		publish()
 	end,
 }
 ui.command {
-	id = "partner_chats",
-	title = "Five more chats",
+	id = "partner_threads",
+	title = "Five more threads",
 	run = function()
 		for i = 1, 5 do
-			table.insert(model.chats, { id = `p{i}`, title = `Partner {i}`, project = "atlas", device = "mac", updated = NOW - 40 * HOUR - i, created = NOW - 40 * HOUR - i })
+			table.insert(model.threads, { id = `p{i}`, title = `Partner {i}`, project = "atlas", device = "mac", updated = NOW - 40 * HOUR - i, created = NOW - 40 * HOUR - i })
 		end
 		publish()
 	end,
 }
 ui.command {
 	id = "long_titles",
-	title = "Two chats with long titles",
+	title = "Two threads with long titles",
 	run = function()
 		find("a1").title = "Desktop app performance investigation, first pass"
 		find("a2").title = "Desktop app performance investigation, second pass"
@@ -1221,7 +1230,7 @@ ui.command {
 	id = "cobalt_arrives",
 	title = "A session starts in Cobalt",
 	run = function()
-		table.insert(model.chats, 1, { id = "c2", title = "Back in Cobalt", project = "cobalt", device = "mac", status = "working", updated = os.time(), created = os.time(), agent = "claude" })
+		table.insert(model.threads, 1, { id = "c2", title = "Back in Cobalt", project = "cobalt", device = "mac", status = "working", updated = os.time(), created = os.time(), agent = "claude" })
 		publish()
 	end,
 }
@@ -1237,7 +1246,7 @@ ui.command {
 	id = "atlas_on_box",
 	title = "Atlas has a session on devbox",
 	run = function()
-		table.insert(model.chats, { id = "a5", title = "Profile on the box", project = "atlas", device = "box", updated = NOW - 30 * 60, created = NOW - 40 * 60, agent = "claude" })
+		table.insert(model.threads, { id = "a5", title = "Profile on the box", project = "atlas", device = "box", updated = NOW - 30 * 60, created = NOW - 40 * 60, agent = "claude" })
 		publish()
 	end,
 }
@@ -1250,8 +1259,8 @@ ui.command {
 	end,
 }
 ui.command {
-	id = "side_chats",
-	title = "Fix the build has two side chats",
+	id = "side_threads",
+	title = "Fix the build has two side threads",
 	run = function()
 		(model :: any).children = {
 			a1 = {
@@ -1263,8 +1272,8 @@ ui.command {
 	end,
 }
 ui.command {
-	id = "tidy_side_chats",
-	title = "Tidy the tests has three side chats",
+	id = "tidy_side_threads",
+	title = "Tidy the tests has three side threads",
 	run = function()
 		(model :: any).deleted_with = { a3 = { subagents = 0, sides = 3 } };
 		(model :: any).children = {
@@ -1299,7 +1308,7 @@ ui.command {
 	title = "Six more sessions in Atlas",
 	run = function()
 		for i = 1, 6 do
-			table.insert(model.chats, { id = `x{i}`, title = `Atlas {i}`, project = "atlas", device = "mac", updated = NOW - (3 + i) * HOUR, created = NOW - (10 + i) * HOUR, agent = "claude" })
+			table.insert(model.threads, { id = `x{i}`, title = `Atlas {i}`, project = "atlas", device = "mac", updated = NOW - (3 + i) * HOUR, created = NOW - (10 + i) * HOUR, agent = "claude" })
 		end
 		publish()
 	end,
@@ -1325,7 +1334,7 @@ ui.command {
 	title = "Fifty more sessions in Atlas, one near its foot working",
 	run = function()
 		for i = 1, 50 do
-			table.insert(model.chats, { id = `y{i}`, title = `Atlas {i}`, project = "atlas", device = "mac", status = if i == 45 then "working" else nil, updated = NOW - (3 + i) * HOUR, created = NOW - (60 + i) * HOUR, agent = "claude" })
+			table.insert(model.threads, { id = `y{i}`, title = `Atlas {i}`, project = "atlas", device = "mac", status = if i == 45 then "working" else nil, updated = NOW - (3 + i) * HOUR, created = NOW - (60 + i) * HOUR, agent = "claude" })
 		end
 		publish()
 	end,
@@ -1338,7 +1347,7 @@ ui.command {
 		publish()
 	end,
 }
-local asks = ui.shared("chat.asks", {} :: { [string]: string })
+local asks = ui.shared("thread.asks", {} :: { [string]: string })
 ui.command {
 	id = "ask",
 	title = "Write the docs asks for approval",
@@ -1369,7 +1378,7 @@ ui.command {
 	id = "reconnect",
 	title = "The sessions go loading, then arrive",
 	run = function()
-		sessions.now:set({ state = "loading", devices = {}, projects = {}, chats = {}, archived = {}, places = { pinned = {}, sections = {} }, places_ready = false } :: any)
+		sessions.now:set({ state = "loading", devices = {}, projects = {}, threads = {}, archived = {}, places = { pinned = {}, sections = {} }, places_ready = false } :: any)
 		ui.after(0, publish)
 	end,
 }
@@ -1419,7 +1428,7 @@ ui.command {
 	id = "tick",
 	title = "A session's state moves (the places as the engine has them)",
 	run = function()
-		local c = model.chats[1]
+		local c = model.threads[1]
 		c.updated += 1
 		publish()
 	end,
@@ -1447,7 +1456,7 @@ ui.command {
 	title = "A project arrives",
 	run = function()
 		table.insert(model.projects, { id = "cosmos", name = "Cosmos", device = "mac", path = "/work/cosmos", git = false })
-		table.insert(model.chats, { id = "c1", title = "First in Cosmos", project = "cosmos", device = "mac", updated = os.time(), created = os.time(), agent = "claude" })
+		table.insert(model.threads, { id = "c1", title = "First in Cosmos", project = "cosmos", device = "mac", updated = os.time(), created = os.time(), agent = "claude" })
 		publish()
 	end,
 }

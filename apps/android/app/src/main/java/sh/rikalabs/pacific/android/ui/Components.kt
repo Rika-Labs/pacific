@@ -33,7 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import sh.rikalabs.pacific.android.design.LocalDarkTheme
 import sh.rikalabs.pacific.android.design.ProjectColors
-import uniffi.pacific_core.ChatIndicator
+import uniffi.pacific_core.ThreadIndicator
 import uniffi.pacific_core.SessionRow
 import uniffi.pacific_core.projectColorIndex
 
@@ -129,15 +129,19 @@ fun StatusLabel(row: SessionRow) {
     }
     if (row.sendState == uniffi.pacific_core.SendState.FAILED) return label("Failed", MaterialTheme.colorScheme.error, dot = true)
     when (row.indicator) {
-        ChatIndicator.WORKING, ChatIndicator.WAITING -> LoadingIndicator(Modifier.size(26.dp))
-        ChatIndicator.AWAITING_INPUT -> label("Input", MaterialTheme.colorScheme.primary, dot = true)
-        ChatIndicator.ERRORED -> label("Failed", MaterialTheme.colorScheme.error, dot = true)
-        ChatIndicator.COMPLETED, ChatIndicator.IDLE -> if (row.indicator == ChatIndicator.COMPLETED && row.unseen) label("Done", successColor(), dot = false) else Row(verticalAlignment = Alignment.CenterVertically) {
+        ThreadIndicator.WORKING, ThreadIndicator.WAITING -> Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(7.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)))
+            Spacer(Modifier.width(5.dp))
+            Text("Working", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary.copy(alpha = 0.78f))
+        }
+        ThreadIndicator.AWAITING_INPUT -> label("Needs you", MaterialTheme.colorScheme.primary, dot = true)
+        ThreadIndicator.ERRORED -> label("Failed", MaterialTheme.colorScheme.error, dot = true)
+        ThreadIndicator.COMPLETED, ThreadIndicator.IDLE -> Row(verticalAlignment = Alignment.CenterVertically) {
             if (row.unseen) {
-                Box(Modifier.size(7.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+                Box(Modifier.size(6.dp).clip(CircleShape).background(if (row.indicator == ThreadIndicator.COMPLETED) successColor() else MaterialTheme.colorScheme.primary))
                 Spacer(Modifier.width(5.dp))
             }
-            Text(row.timeLabel, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.outline)
+            Text(row.timeLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.outline)
         }
     }
 }

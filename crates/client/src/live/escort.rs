@@ -16,7 +16,8 @@ const BACKOFF_CAP: Duration = Duration::from_secs(30);
 #[serde(rename_all = "camelCase")]
 pub(crate) struct StashMeta {
     pub upload_id: String,
-    pub chat_id: String,
+    #[serde(rename = "chatId")]
+    pub thread_id: String,
     pub host_device_id: String,
     pub name: String,
     pub created_at_ms: i64,
@@ -85,7 +86,7 @@ impl Escorts {
         }
     }
 
-    pub(crate) fn kept_for_chat(&self, chat_id: &str) -> Vec<(String, String)> {
+    pub(crate) fn kept_for_thread(&self, thread_id: &str) -> Vec<(String, String)> {
         let Ok(entries) = std::fs::read_dir(&self.dir) else {
             return Vec::new();
         };
@@ -95,7 +96,7 @@ impl Escorts {
                 let name = e.file_name().to_string_lossy().into_owned();
                 let id = name.strip_suffix(".json")?.to_owned();
                 let meta = self.load_meta(&id)?;
-                (meta.chat_id == chat_id && meta.via_store)
+                (meta.thread_id == thread_id && meta.via_store)
                     .then_some(meta.message_id)
                     .flatten()
                     .map(|message| (message, id))
@@ -129,7 +130,7 @@ impl Escorts {
         self.spawn(inner, upload_id);
     }
 
-    pub(crate) fn pending_for(&self, chat_id: &str) -> Vec<String> {
+    pub(crate) fn pending_for(&self, thread_id: &str) -> Vec<String> {
         let Ok(entries) = std::fs::read_dir(&self.dir) else {
             return Vec::new();
         };
@@ -140,7 +141,7 @@ impl Escorts {
                 let id = name.strip_suffix(".json")?.to_owned();
                 let meta: StashMeta =
                     serde_json::from_slice(&std::fs::read(e.path()).ok()?).ok()?;
-                (meta.chat_id == chat_id && !meta.via_store).then_some(id)
+                (meta.thread_id == thread_id && !meta.via_store).then_some(id)
             })
             .collect()
     }
@@ -159,8 +160,8 @@ impl Escorts {
         }
     }
 
-    pub(crate) fn respawn_chat(&self, inner: &Arc<ClientInner>, chat_id: &str) {
-        for id in self.pending_for(chat_id) {
+    pub(crate) fn respawn_thread(&self, inner: &Arc<ClientInner>, thread_id: &str) {
+        for id in self.pending_for(thread_id) {
             self.spawn(inner, &id);
         }
     }
@@ -196,11 +197,11 @@ async fn run(
             return;
         };
         if now_ms() - meta.created_at_ms > ESCORT_MAX_MS {
-            tracing::warn!(upload = %upload_id, chat = %meta.chat_id, "attachment escort expired");
+            tracing::warn!(upload = %upload_id, thread = %meta.thread_id, "attachment escort expired");
             live.escorts.remove(upload_id);
             return;
         }
-        let core = inner.session_core(&meta.chat_id);
+        let core = inner.session_core(&meta.thread_id);
         let progress: Option<crate::rpc::ProgressFn> = core.as_ref().map(|core| {
             let core = Arc::downgrade(core);
             Arc::new(move |fraction: f64| {
@@ -226,7 +227,7 @@ async fn run(
             Ok(path) => {
                 tracing::info!(upload = %upload_id, %path, "attachment escorted");
                 live.escorts.remove(upload_id);
-                inner.nudge_host(&meta.chat_id);
+                inner.nudge_host(&meta.thread_id);
                 return;
             }
             Err(err) => {

@@ -32,7 +32,7 @@ pub(super) fn catalog() -> Vec<ToolDef> {
     vec![
         ToolDef {
             name: RUN_COMMAND,
-            description: "Run a shell command on this device or on any other of the person's online devices (see list_devices; a Cloud machine must be awake), exactly as you would with your own shell tool: builds, tests, git, package managers, scripts, servers. It runs in the user's shell there (PowerShell on Windows) with the PATH and variables their login shell sets, and no input or terminal. The working directory carries over between commands on the same device (`cd` sticks; environment variables don't); the first command on a device starts in `cwd`, or your chat's folder on its own device, or home. Returns `output` (stdout and stderr together; long output keeps its start and end), `exitCode`, and `timedOut`: a command still running at `timeout_secs` (default 120, at most 600) is killed with everything it started, and anything a command leaves running (`server &`) ends with it. For something that keeps running — a dev server, a watcher, a long build — pass `background: true`: it returns an `id` at once; read what it prints with command_output and stop it with stop_command. Background commands stop on their own when this chat is archived or deleted. Only a chat with full access may use this.",
+            description: "Run a shell command on this device or on any other of the person's online devices (see list_devices; a Cloud machine must be awake), exactly as you would with your own shell tool: builds, tests, git, package managers, scripts, servers. It runs in the user's shell there (PowerShell on Windows) with the PATH and variables their login shell sets, and no input or terminal. The working directory carries over between commands on the same device (`cd` sticks; environment variables don't); the first command on a device starts in `cwd`, or your thread's folder on its own device, or home. Returns `output` (stdout and stderr together; long output keeps its start and end), `exitCode`, and `timedOut`: a command still running at `timeout_secs` (default 120, at most 600) is killed with everything it started, and anything a command leaves running (`server &`) ends with it. For something that keeps running — a dev server, a watcher, a long build — pass `background: true`: it returns an `id` at once; read what it prints with command_output and stop it with stop_command. Background commands stop on their own when this thread is archived or deleted. Only a thread with full access may use this.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -57,7 +57,7 @@ pub(super) fn catalog() -> Vec<ToolDef> {
         },
         ToolDef {
             name: LIST_COMMANDS,
-            description: "The background commands this chat started on a device (this one when omitted): each one's id, command, folder, status and how long it ran. Ended ones are listed for an hour.",
+            description: "The background commands this thread started on a device (this one when omitted): each one's id, command, folder, status and how long it ran. Ended ones are listed for an hour.",
             input_schema: json!({ "type": "object", "properties": { "device": device_schema() } }),
         },
     ]
@@ -143,8 +143,8 @@ impl Tools {
         if args.background {
             params["background"] = json!(true);
         }
-        if let Some(chat) = &self.pacific.origin().chat_id {
-            params["chatId"] = json!(chat);
+        if let Some(thread) = &self.pacific.origin().thread_id {
+            params["chatId"] = json!(thread);
         }
         if let Some(target) = &target {
             params["targetDeviceId"] = json!(target);
@@ -203,8 +203,8 @@ impl Tools {
         let (target, named) = self.command_device(args.device.as_deref()).await?;
         let device_id = named["id"].as_str().unwrap_or_default().to_owned();
         let mut params = json!({});
-        if let Some(chat) = &self.pacific.origin().chat_id {
-            params["chatId"] = json!(chat);
+        if let Some(thread) = &self.pacific.origin().thread_id {
+            params["chatId"] = json!(thread);
         }
         if let Some(target) = &target {
             params["targetDeviceId"] = json!(target);
@@ -288,7 +288,7 @@ mod tests {
 
     fn tools(engine: Arc<Engine>) -> Tools {
         let origin = Origin {
-            chat_id: Some("chat-1".into()),
+            thread_id: Some("thread-1".into()),
             ..Default::default()
         };
         Tools::new(Arc::new(Pacific::with_client(
@@ -322,7 +322,7 @@ mod tests {
         );
         assert_eq!(
             last(&engine).1,
-            json!({ "command": "echo hi", "cwd": "/srv", "timeoutMs": 5000, "chatId": "chat-1", "targetDeviceId": "dev-remote" })
+            json!({ "command": "echo hi", "cwd": "/srv", "timeoutMs": 5000, "chatId": "thread-1", "targetDeviceId": "dev-remote" })
         );
         tools
             .call(
@@ -412,7 +412,7 @@ mod tests {
         assert_eq!(listed["commands"][0]["id"], "cmd-1@dev-remote");
         assert_eq!(
             last(&engine).1,
-            json!({ "chatId": "chat-1", "targetDeviceId": "dev-remote" })
+            json!({ "chatId": "thread-1", "targetDeviceId": "dev-remote" })
         );
     }
 

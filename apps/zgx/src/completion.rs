@@ -8,7 +8,7 @@ use crate::engine;
 
 pub fn install(host: &ScriptHost) {
     let local: Rc<RefCell<Option<String>>> = Rc::default();
-    host.async_action("chat.invocations", move |arg| {
+    host.async_action("thread.invocations", move |arg| {
         let local = local.clone();
         async move { invocations(arg, local).await }
     });
@@ -36,11 +36,11 @@ async fn invocations(arg: Value, local: Rc<RefCell<Option<String>>>) -> Result<V
     let target = arg.field("target").ok_or("no target")?;
     let mut params = Map::new();
     params.insert("harness".into(), Json::String(harness));
-    let chat = text(target.field("chat"));
+    let thread = text(target.field("thread"));
     let space = text(target.field("space"));
     let path = text(target.field("path"));
-    if !chat.is_empty() {
-        params.insert("chatId".into(), Json::String(chat));
+    if !thread.is_empty() {
+        params.insert("chatId".into(), Json::String(thread));
     } else if !space.is_empty() {
         params.insert("spaceId".into(), Json::String(space));
     } else if !path.is_empty() {

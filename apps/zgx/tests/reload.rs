@@ -33,8 +33,8 @@ const CALLS: &[&str] = &[
     "account.revoke_invite",
     "account.resend_invite",
     "account.rename_org",
-    "account.keeps_chats_local",
-    "account.keep_chats_local",
+    "account.keeps_threads_local",
+    "account.keep_threads_local",
     "agents.complete",
     "agents.install",
     "agents.remove",
@@ -43,14 +43,14 @@ const CALLS: &[&str] = &[
     "agents.switch",
     "agents.update",
     "agents.set_update_policy",
-    "chat.configure",
-    "chat.interrupt",
-    "chat.queue",
-    "chat.queue_edit",
-    "chat.queue_finish",
-    "chat.respond",
-    "chat.retry",
-    "chat.send",
+    "thread.configure",
+    "thread.interrupt",
+    "thread.queue",
+    "thread.queue_edit",
+    "thread.queue_finish",
+    "thread.respond",
+    "thread.retry",
+    "thread.send",
     "files.create",
     "files.delete",
     "files.list",
@@ -95,9 +95,9 @@ const INVOKES: &[&str] = &[
     "app.onboard",
     "app.open_main",
     "appearance",
-    "chat.catalog",
-    "chat.catalog_on",
-    "chat.open",
+    "thread.catalog",
+    "thread.catalog_on",
+    "thread.open",
     "done",
     "files.unwatch",
     "github.cancel",
@@ -139,8 +139,8 @@ fn fetches(name: &str) -> bool {
         || name.ends_with(".search")
         || matches!(
             name,
-            "chat.open"
-                | "chat.catalog"
+            "thread.open"
+                | "thread.catalog"
                 | "account.card"
                 | "account.orgs"
                 | "account.username"
@@ -211,7 +211,7 @@ fn mount_with(window: &'static str, step: &'static str, log: &Log, inspector: Op
         host.shared("onboarding.start", step);
         host.shared("onboarding.arrived", true);
         let catalog = host.shared(
-            "chat.catalog",
+            "thread.catalog",
             Value::from_json(r#"{"state":"looking","harnesses":[],"models":[]}"#).unwrap(),
         );
         for &name in INVOKES {
@@ -219,7 +219,7 @@ fn mount_with(window: &'static str, step: &'static str, log: &Log, inspector: Op
             let catalog = catalog.clone();
             host.action(name, move |_| {
                 log.borrow_mut().push(name.to_owned());
-                if name == "chat.catalog" {
+                if name == "thread.catalog" {
                     catalog.set(Value::from_json(r#"{"state":"ready","harnesses":[],"models":[]}"#).unwrap());
                 }
             });
@@ -408,7 +408,7 @@ fn a_launch_with_devtools_comes_up_once_as_the_engine_arrives() {
             r#"{"state":"ready","here":"mac",
                 "devices":[{"id":"mac","name":"This Mac","platform":"macos","here":true}],
                 "projects":[{"id":"atlas","name":"Atlas","device":"mac","path":"/work/atlas","git":true}],
-                "chats":[{"id":"c1","title":"Fix the build","project":"atlas","device":"mac","updated":1,"created":1,"agent":"claude"}],
+                "threads":[{"id":"c1","title":"Fix the build","project":"atlas","device":"mac","updated":1,"created":1,"agent":"claude"}],
                 "archived":[],"places":{"pinned":[],"sections":[]},"places_ready":true}"#,
         )
         .unwrap(),
@@ -422,7 +422,7 @@ fn a_launch_with_devtools_comes_up_once_as_the_engine_arrives() {
 const SESSIONS: &str = r#"{"state":"ready","here":"mac",
     "devices":[{"id":"mac","name":"This Mac","platform":"macos","here":true}],
     "projects":[{"id":"atlas","name":"Atlas","device":"mac","path":"/work/atlas","git":true}],
-    "chats":[{"id":"c1","title":"Fix the build","project":"atlas","device":"mac","updated":1,"created":1,"agent":"claude"}],
+    "threads":[{"id":"c1","title":"Fix the build","project":"atlas","device":"mac","updated":1,"created":1,"agent":"claude"}],
     "archived":[],"places":{"pinned":[],"sections":[]},"places_ready":true}"#;
 
 fn first_under(app: &mut TestApp, under: &str, kind: &str) -> String {
@@ -470,7 +470,7 @@ fn a_reload_keeps_the_panel_where_it_was_scrolled() {
     app.frames(30);
     app.host.shared("sessions", Value::Nil).set(Value::from_json(SESSIONS).unwrap());
     app.host
-        .shared("chat.session", Value::Nil)
+        .shared("thread.session", Value::Nil)
         .set(Value::from_json(r#"{"id":"c1","state":"ready","title":"Fix the build","running":false,"queue":[],"todos":[],"tasks":[]}"#).unwrap());
     app.frames(60);
     app.click("#shell-sidebar >> \"Fix the build\"");
@@ -572,9 +572,9 @@ fn a_reload_keeps_a_session_scrolled_where_it_was() {
     app.frames(30);
     app.host.shared("sessions", Value::Nil).set(Value::from_json(SESSIONS).unwrap());
     app.host
-        .shared("chat.session", Value::Nil)
+        .shared("thread.session", Value::Nil)
         .set(Value::from_json(r#"{"id":"c1","state":"ready","title":"Fix the build","running":false,"queue":[],"todos":[],"tasks":[]}"#).unwrap());
-    app.host.shared("chat.messages", Value::Nil).set(Value::from_json(&long_transcript(30)).unwrap());
+    app.host.shared("thread.messages", Value::Nil).set(Value::from_json(&long_transcript(30)).unwrap());
     app.frames(60);
     app.click("#shell-sidebar >> \"Fix the build\"");
     app.frames(60);
@@ -603,16 +603,16 @@ fn a_reload_keeps_a_session_scrolled_where_it_was() {
 }
 
 fn many_sessions() -> String {
-    let chats: Vec<String> = (1..=60)
+    let threads: Vec<String> = (1..=60)
         .map(|i| format!(r#"{{"id":"m{i}","title":"Session {i}","project":"atlas","device":"mac","updated":{},"created":1,"agent":"claude"}}"#, 1000 - i))
         .collect();
     format!(
         r#"{{"state":"ready","here":"mac",
     "devices":[{{"id":"mac","name":"This Mac","platform":"macos","here":true}}],
     "projects":[{{"id":"atlas","name":"Atlas","device":"mac","path":"/work/atlas","git":true}}],
-    "chats":[{}],
+    "threads":[{}],
     "archived":[],"places":{{"pinned":[],"sections":[]}},"places_ready":true}}"#,
-        chats.join(",")
+        threads.join(",")
     )
 }
 
@@ -739,9 +739,9 @@ fn mid_history(log: &Log) -> TestApp {
     app.frames(30);
     app.host.shared("sessions", Value::Nil).set(Value::from_json(SESSIONS).unwrap());
     app.host
-        .shared("chat.session", Value::Nil)
+        .shared("thread.session", Value::Nil)
         .set(Value::from_json(r#"{"id":"c1","state":"ready","title":"Fix the build","running":false,"queue":[],"todos":[],"tasks":[]}"#).unwrap());
-    app.host.shared("chat.messages", Value::Nil).set(Value::from_json(&wrapping_transcript(30)).unwrap());
+    app.host.shared("thread.messages", Value::Nil).set(Value::from_json(&wrapping_transcript(30)).unwrap());
     app.frames(60);
     app.click("#shell-sidebar >> \"Fix the build\"");
     app.frames(60);
@@ -769,9 +769,9 @@ fn the_wheel_over_the_transcript_scrolls_it_with_the_composer_there() {
     app.frames(30);
     app.host.shared("sessions", Value::Nil).set(Value::from_json(SESSIONS).unwrap());
     app.host
-        .shared("chat.session", Value::Nil)
+        .shared("thread.session", Value::Nil)
         .set(Value::from_json(r#"{"id":"c1","state":"ready","title":"Fix the build","running":false,"queue":[],"todos":[],"tasks":[]}"#).unwrap());
-    app.host.shared("chat.messages", Value::Nil).set(Value::from_json(&wrapping_transcript(30)).unwrap());
+    app.host.shared("thread.messages", Value::Nil).set(Value::from_json(&wrapping_transcript(30)).unwrap());
     app.frames(60);
     app.click("#shell-sidebar >> \"Fix the build\"");
     app.frames(60);
@@ -795,9 +795,9 @@ fn a_reply_coming_back_at_another_height_moves_the_view_by_the_wheel_alone() {
     app.frames(30);
     app.host.shared("sessions", Value::Nil).set(Value::from_json(SESSIONS).unwrap());
     app.host
-        .shared("chat.session", Value::Nil)
+        .shared("thread.session", Value::Nil)
         .set(Value::from_json(r#"{"id":"c1","state":"ready","title":"Fix the build","running":false,"queue":[],"todos":[],"tasks":[]}"#).unwrap());
-    app.host.shared("chat.messages", Value::Nil).set(Value::from_json(&wrapping_transcript(30)).unwrap());
+    app.host.shared("thread.messages", Value::Nil).set(Value::from_json(&wrapping_transcript(30)).unwrap());
     app.frames(60);
     app.click("#shell-sidebar >> \"Fix the build\"");
     paced_frames(&mut app, 30);
@@ -823,9 +823,9 @@ fn a_long_reply_coming_back_inside_its_row_moves_the_view_by_the_wheel_alone() {
     app.frames(30);
     app.host.shared("sessions", Value::Nil).set(Value::from_json(SESSIONS).unwrap());
     app.host
-        .shared("chat.session", Value::Nil)
+        .shared("thread.session", Value::Nil)
         .set(Value::from_json(r#"{"id":"c1","state":"ready","title":"Fix the build","running":false,"queue":[],"todos":[],"tasks":[]}"#).unwrap());
-    app.host.shared("chat.messages", Value::Nil).set(Value::from_json(&messages).unwrap());
+    app.host.shared("thread.messages", Value::Nil).set(Value::from_json(&messages).unwrap());
     app.frames(60);
     app.click("#shell-sidebar >> \"Fix the build\"");
     paced_frames(&mut app, 30);
@@ -882,7 +882,7 @@ fn a_resize_keeps_the_reading_place() {
         resize(&mut app, *w, 820.);
         trace.push((format!("{w}"), place_of(&mut app, &needle).map_or(i32::MIN, |p| p.0)));
         if std::env::var_os("PACIFIC_ZGX_PROBE").is_some() && (*w == 860. || *w == 840.) {
-            for l in app.tree().lines().filter(|l| l.contains("#transcript ") || l.contains("#shell-sidebar ") || l.contains("Reply 30, paragraph 1:") || l.contains("#chat-session ")) {
+            for l in app.tree().lines().filter(|l| l.contains("#transcript ") || l.contains("#shell-sidebar ") || l.contains("Reply 30, paragraph 1:") || l.contains("#thread-session ")) {
                 eprintln!("PROBE {w} {l}");
             }
         }
@@ -925,7 +925,7 @@ fn a_panel_opening_and_closing_keeps_the_reading_place() {
             app.frame();
             trace.push((format!("{label} {f}"), place_of(&mut app, &needle).map_or(i32::MIN, |p| p.0)));
             if std::env::var_os("PACIFIC_ZGX_TRACE2").is_some() && f <= 10 {
-                let off = app.host.shared("chat.transcript.offset", Value::Nil).get();
+                let off = app.host.shared("thread.transcript.offset", Value::Nil).get();
                 let line = app.tree().lines().find(|l| l.contains(" #transcript ")).unwrap_or_default().trim().to_owned();
                 let para = app.tree().lines().find(|l| l.contains(&needle)).unwrap_or_default().trim().to_owned();
                 eprintln!("T {label} {f}: offset {off:?} | {line} | {para}");
@@ -993,15 +993,15 @@ fn a_shrinking_window_keeps_a_streaming_reply_in_view() {
     list.push(r#"{"id":"u31","role":"user","text":"Keep going.","at":"Sep 9, 4:00 PM","copy":"x"}"#.to_owned());
     list.push(r#"{"id":"a31","role":"assistant","text":"","streaming":true,"started":0,"blocks":[{"id":"t","kind":"text","text":""}]}"#.to_owned());
     app.host
-        .shared("chat.session", Value::Nil)
+        .shared("thread.session", Value::Nil)
         .set(Value::from_json(r#"{"id":"c1","state":"ready","title":"Fix the build","running":true,"queue":[],"todos":[],"tasks":[]}"#).unwrap());
-    app.host.shared("chat.messages", Value::Nil).set(Value::from_json(&format!("[{}]", list.join(","))).unwrap());
+    app.host.shared("thread.messages", Value::Nil).set(Value::from_json(&format!("[{}]", list.join(","))).unwrap());
     app.frames(30);
     app.scroll("#transcript", 100_000.);
     app.frames(30);
     std::thread::sleep(std::time::Duration::from_millis(300));
     app.frames(30);
-    let draft = app.host.shared("chat.draft", Value::Nil);
+    let draft = app.host.shared("thread.draft", Value::Nil);
     let mut words = String::new();
     let mut bad = Vec::new();
     let mut start: Option<i32> = None;
@@ -1026,7 +1026,7 @@ fn a_shrinking_window_keeps_a_streaming_reply_in_view() {
 const TWO_SESSIONS: &str = r#"{"state":"ready","here":"mac",
     "devices":[{"id":"mac","name":"This Mac","platform":"macos","here":true}],
     "projects":[{"id":"atlas","name":"Atlas","device":"mac","path":"/work/atlas","git":true}],
-    "chats":[{"id":"c1","title":"Fix the build","project":"atlas","device":"mac","updated":2,"created":1,"agent":"claude"},
+    "threads":[{"id":"c1","title":"Fix the build","project":"atlas","device":"mac","updated":2,"created":1,"agent":"claude"},
         {"id":"c2","title":"Write the docs","project":"atlas","device":"mac","updated":1,"created":1,"agent":"claude"}],
     "archived":[],"places":{"pinned":[],"sections":[]},"places_ready":true}"#;
 

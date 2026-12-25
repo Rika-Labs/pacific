@@ -199,16 +199,16 @@ export const summarizeMonth = (
     (task) => task.day.startsWith(`${month}-`) && task.since < end && task.until > start
   );
   const closed = monthClosable(month, now) && pending.length === 0 && inMonth.every((row) => row.closed);
-  const chatOf = new Map(sandboxes.map((s) => [`${s.provider}/${s.sandboxId}`, s.chatId]));
+  const threadOf = new Map(sandboxes.map((s) => [`${s.provider}/${s.sandboxId}`, s.chatId]));
   const perSandbox = new Map<string, CloudSandboxUsage>();
   for (const row of inMonth) {
     const key = `${row.provider}/${row.sandboxId}`;
     const prev = perSandbox.get(key);
-    const chatId = chatOf.get(key);
+    const threadId = threadOf.get(key);
     perSandbox.set(key, {
       provider: row.provider,
       sandboxId: row.sandboxId,
-      ...(chatId ? { chatId } : {}),
+      ...(threadId ? { chatId: threadId } : {}),
       sandboxType: row.sandboxType,
       seconds: (prev?.seconds ?? 0) + row.seconds,
       dollars: roundDollars((prev?.dollars ?? 0) + row.dollars),

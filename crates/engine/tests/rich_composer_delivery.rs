@@ -20,7 +20,7 @@ use pacific_proto::{
 };
 use pacific_rpc::RpcService;
 
-const CHAT: &str = "rich-delivery";
+const THREAD: &str = "rich-delivery";
 const HARNESSES: [HarnessId; 10] = [
     HarnessId::ClaudeCode,
     HarnessId::Codex,
@@ -244,19 +244,19 @@ async fn setup(
     client
         .call(
             pacific_rpc::methods::MUTATE,
-            serde_json::json!({"op":"createChat", "chatId":CHAT, "deviceId":core.device_id}),
+            serde_json::json!({"op":"createChat", "chatId":THREAD, "deviceId":core.device_id}),
         )
         .await
         .unwrap();
     core.workspace
-        .rename_chat(CHAT, "Rich reference test")
+        .rename_thread(THREAD, "Rich reference test")
         .unwrap();
     (tmp, core, harness, rx)
 }
 fn assert_persisted(core: &EngineCore, raw: &str, count: usize) {
     let users: Vec<_> = core
         .doc_host
-        .open(CHAT)
+        .open(THREAD)
         .unwrap()
         .doc()
         .read_entries()
@@ -280,19 +280,19 @@ async fn rich_selections_survive_fresh_warm_steer_and_attachment_delivery_for_ev
         let (_tmp, core, _harness, mut rx) = setup(id).await;
         let (raw, readable) = rich_text("first");
         core.sessions
-            .dispatch(CHAT, id, request(&raw), None)
+            .dispatch(THREAD, id, request(&raw), None)
             .await
             .unwrap();
         let Delivery::Run(run) = receive(&mut rx).await else {
             panic!("fresh run expected")
         };
         assert_delivered(&run.prompt, &raw, &readable, id);
-        assert_eq!(core.sessions.last_request(CHAT).unwrap().prompt, raw);
+        assert_eq!(core.sessions.last_request(THREAD).unwrap().prompt, raw);
         assert_persisted(&core, &raw, 1);
 
         let (warm, readable) = rich_text("warm");
         core.sessions
-            .dispatch(CHAT, id, request(&warm), None)
+            .dispatch(THREAD, id, request(&warm), None)
             .await
             .unwrap();
         let Delivery::Steer(text, _) = receive(&mut rx).await else {
@@ -303,7 +303,7 @@ async fn rich_selections_survive_fresh_warm_steer_and_attachment_delivery_for_ev
 
         let (steer, readable) = rich_text("steer");
         assert!(matches!(
-            core.sessions.steer(CHAT, &steer, None).await.unwrap(),
+            core.sessions.steer(THREAD, &steer, None).await.unwrap(),
             SteerOutcome::Accepted
         ));
         let Delivery::Steer(text, _) = receive(&mut rx).await else {
@@ -318,7 +318,7 @@ async fn rich_selections_survive_fresh_warm_steer_and_attachment_delivery_for_ev
         let mut req = request(&attached);
         req.attachments.push(path.to_string_lossy().into_owned());
         core.sessions
-            .dispatch(CHAT, id, req.clone(), None)
+            .dispatch(THREAD, id, req.clone(), None)
             .await
             .unwrap();
         let Delivery::Steer(text, attachments) = receive(&mut rx).await else {
@@ -336,7 +336,7 @@ async fn rich_selections_are_converted_once_on_startup_retry_for_every_harness()
     for id in HARNESSES {
         let (_tmp, core, harness, mut rx) = setup(id).await;
         core.sessions
-            .dispatch(CHAT, id, request("seed session"), None)
+            .dispatch(THREAD, id, request("seed session"), None)
             .await
             .unwrap();
         let Delivery::Run(_) = receive(&mut rx).await else {
@@ -345,7 +345,7 @@ async fn rich_selections_are_converted_once_on_startup_retry_for_every_harness()
         tokio::time::timeout(Duration::from_secs(10), async {
             while core
                 .workspace
-                .chat(CHAT)
+                .thread(THREAD)
                 .unwrap()
                 .unwrap()
                 .harness_session_id
@@ -356,11 +356,11 @@ async fn rich_selections_are_converted_once_on_startup_retry_for_every_harness()
         })
         .await
         .expect("session ID was not persisted");
-        core.sessions.interrupt(CHAT).await.unwrap();
+        core.sessions.interrupt(THREAD).await.unwrap();
         harness.fail_start.store(true, Ordering::SeqCst);
         let (raw, readable) = rich_text("retry");
         core.sessions
-            .dispatch(CHAT, id, request(&raw), Some("same-user".into()))
+            .dispatch(THREAD, id, request(&raw), Some("same-user".into()))
             .await
             .unwrap();
         for _ in 0..2 {
@@ -370,7 +370,7 @@ async fn rich_selections_are_converted_once_on_startup_retry_for_every_harness()
             assert_delivered(&run.prompt, &raw, &readable, id);
         }
         assert_persisted(&core, &raw, 2);
-        assert_eq!(core.sessions.last_request(CHAT).unwrap().prompt, raw);
+        assert_eq!(core.sessions.last_request(THREAD).unwrap().prompt, raw);
         core.shutdown().await;
     }
 }
@@ -380,21 +380,21 @@ async fn queue_edits_preserve_reselected_skills_until_delivery_for_every_harness
     for id in HARNESSES {
         let (_tmp, core, _harness, mut rx) = setup(id).await;
         core.sessions
-            .dispatch(CHAT, id, request("opening"), None)
+            .dispatch(THREAD, id, request("opening"), None)
             .await
             .unwrap();
         let Delivery::Run(_) = receive(&mut rx).await else {
             panic!("fresh run expected")
         };
         let (old, _) = rich_text("old");
-        let queued = core.doc_host.queue_message(CHAT, &old, vec![]).unwrap();
+        let queued = core.doc_host.queue_message(THREAD, &old, vec![]).unwrap();
         let BeginQueueEditOutcome::Acquired {
             lease_id,
             base_text_hash,
             ..
         } = core
             .doc_host
-            .begin_queued_message_edit(CHAT, &queued, "test", "editor")
+            .begin_queued_message_edit(THREAD, &queued, "test", "editor")
             .await
             .unwrap()
         else {
@@ -404,7 +404,7 @@ async fn queue_edits_preserve_reselected_skills_until_delivery_for_every_harness
         assert!(matches!(
             core.doc_host
                 .finish_queued_message_edit(
-                    CHAT,
+                    THREAD,
                     &queued,
                     &lease_id,
                     FinishQueueEditAction::Commit,
@@ -417,13 +417,13 @@ async fn queue_edits_preserve_reselected_skills_until_delivery_for_every_harness
         ));
         let queue = core
             .doc_host
-            .open(CHAT)
+            .open(THREAD)
             .unwrap()
             .doc()
             .read_queue()
             .unwrap();
         assert_eq!(queue[0].text, edited);
-        assert!(core.doc_host.send_queued_now(CHAT, &queued).await.unwrap());
+        assert!(core.doc_host.send_queued_now(THREAD, &queued).await.unwrap());
         let Delivery::Run(run) = receive(&mut rx).await else {
             panic!("send now replaces run")
         };
@@ -441,35 +441,35 @@ async fn projectless_catalogs_use_the_session_directory_and_reject_unknown_targe
         pacific_rpc::methods::LIST_COMMANDS,
         pacific_rpc::methods::LIST_SKILLS,
     ] {
-        let new_chat = client
+        let new_thread = client
             .call(method, serde_json::json!({"harness":"codex"}))
             .await
             .unwrap();
-        let existing_chat = client
+        let existing_thread = client
             .call(
                 method,
-                serde_json::json!({"harness":"codex", "chatId":CHAT}),
+                serde_json::json!({"harness":"codex", "chatId":THREAD}),
             )
             .await
             .unwrap();
         assert_eq!(
-            new_chat[0]["description"],
+            new_thread[0]["description"],
             std::env::var("HOME").unwrap(),
             "{method}"
         );
-        let chat_cwd = core.workspace.chat(CHAT).unwrap().unwrap().cwd.unwrap();
-        let name = chat_cwd.rsplit('/').next().unwrap();
+        let thread_cwd = core.workspace.thread(THREAD).unwrap().unwrap().cwd.unwrap();
+        let name = thread_cwd.rsplit('/').next().unwrap();
         let scratch = tmp.path().join("data").join("scratch").join(name);
         assert_eq!(
-            existing_chat[0]["description"],
+            existing_thread[0]["description"],
             scratch.to_str().unwrap(),
-            "projectless chat should use its scratch folder: {method}"
+            "projectless thread should use its scratch folder: {method}"
         );
         assert!(
             client
                 .call(
                     method,
-                    serde_json::json!({"harness":"codex", "chatId":"missing-chat"})
+                    serde_json::json!({"harness":"codex", "chatId":"missing-thread"})
                 )
                 .await
                 .is_err()
@@ -478,7 +478,7 @@ async fn projectless_catalogs_use_the_session_directory_and_reject_unknown_targe
             client
                 .call(
                     method,
-                    serde_json::json!({"harness":"codex", "chatId":CHAT, "path":"/tmp"})
+                    serde_json::json!({"harness":"codex", "chatId":THREAD, "path":"/tmp"})
                 )
                 .await
                 .is_err()
@@ -487,7 +487,7 @@ async fn projectless_catalogs_use_the_session_directory_and_reject_unknown_targe
     let cwd = tmp.path().join("session-folder");
     std::fs::create_dir(&cwd).unwrap();
     core.workspace
-        .set_chat_cwd(CHAT, cwd.to_str().unwrap())
+        .set_thread_cwd(THREAD, cwd.to_str().unwrap())
         .unwrap();
     for method in [
         pacific_rpc::methods::LIST_COMMANDS,
@@ -496,7 +496,7 @@ async fn projectless_catalogs_use_the_session_directory_and_reject_unknown_targe
         let result = client
             .call(
                 method,
-                serde_json::json!({"harness":"codex", "chatId":CHAT}),
+                serde_json::json!({"harness":"codex", "chatId":THREAD}),
             )
             .await
             .unwrap();
@@ -515,7 +515,7 @@ async fn project_catalog_rpcs_hold_update_leases_through_cancelled_discovery_cle
         std::fs::create_dir(&root).unwrap();
         let root = root.canonicalize().unwrap();
         core.workspace
-            .set_chat_cwd(CHAT, root.to_str().unwrap())
+            .set_thread_cwd(THREAD, root.to_str().unwrap())
             .unwrap();
         let (started, mut starts) = mpsc::unbounded_channel();
         let gate = Arc::new(DiscoveryGate {
@@ -530,7 +530,7 @@ async fn project_catalog_rpcs_hold_update_leases_through_cancelled_discovery_cle
             service
                 .handle(
                     method,
-                    serde_json::json!({"harness":"codex", "chatId":CHAT}),
+                    serde_json::json!({"harness":"codex", "chatId":THREAD}),
                 )
                 .await
         });

@@ -82,13 +82,13 @@ impl FakeRelay {
         self.state.lock().expect("lock").blackhole_host_bound = on;
     }
 
-    fn nudge(&self, chat_id: &str) {
-        self.nudge_receipt(chat_id, None);
+    fn nudge(&self, thread_id: &str) {
+        self.nudge_receipt(thread_id, None);
     }
 
-    fn nudge_receipt(&self, chat_id: &str, token: Option<&str>) {
-        let header = DeviceFrameHeader::new(chat_id, NUDGE_KIND);
-        let payload = serde_json::json!({ "chatId": chat_id, "token": token }).to_string();
+    fn nudge_receipt(&self, thread_id: &str, token: Option<&str>) {
+        let header = DeviceFrameHeader::new(thread_id, NUDGE_KIND);
+        let payload = serde_json::json!({ "chatId": thread_id, "token": token }).to_string();
         let frame = encode_device_frame(&header, payload.as_bytes()).expect("encode nudge");
         let state = self.state.lock().expect("lock");
         state
@@ -702,16 +702,16 @@ async fn nudges_reach_the_host_callback() {
     let relay = FakeRelay::start().await;
     let service = TestService::new("host-a");
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
-    let on_nudge: pacific_rpc::NudgeHandler = Arc::new(move |chat_id| tx.send(chat_id).is_ok());
+    let on_nudge: pacific_rpc::NudgeHandler = Arc::new(move |thread_id| tx.send(thread_id).is_ok());
     let _host = HostRelay::spawn(relay_config(&relay.edge_url(), 100), service, on_nudge);
     relay.wait_host_connected().await;
 
-    relay.nudge("chat-42");
+    relay.nudge("thread-42");
     let got = tokio::time::timeout(Duration::from_secs(5), rx.recv())
         .await
         .expect("nudge delivered")
         .expect("channel open");
-    assert_eq!(got, "chat-42");
+    assert_eq!(got, "thread-42");
 }
 
 #[tokio::test]

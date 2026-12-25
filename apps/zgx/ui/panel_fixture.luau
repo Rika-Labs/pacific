@@ -259,7 +259,7 @@ ui.command {
 	id = "test.remove_cargo",
 	title = "Remove Chip",
 	run = function()
-		local shared: any = require("@app/screens/chat/shared")
+		local shared: any = require("@app/screens/thread/shared")
 		shared.remove_cargo(remove_id:peek())
 	end,
 }
@@ -341,7 +341,7 @@ ui.command {
 local Panel = require("@app/screens/panel")
 local Workspace = require("@app/screens/files/workspace")
 
-local session = ui.state("test_panel_session", { id = "chat-1", cwd = "/proj" } :: any)
+local session = ui.state("test_panel_session", { id = "thread-1", cwd = "/proj" } :: any)
 local generation = ui.state("test_panel_generation", 1)
 local panel_closed = ui.state("test_panel_closed", 0)
 local visible = ui.state("test_panel_visible", true)
@@ -361,11 +361,11 @@ ui.command {
 	end,
 }
 ui.command {
-	id = "test.close_and_switch_chat",
-	title = "Close Tab and Switch Chat",
+	id = "test.close_and_switch_thread",
+	title = "Close Tab and Switch Thread",
 	run = function()
 		Panel.close_active_tab()
-		session:set({ id = "chat-2", cwd = "/proj" })
+		session:set({ id = "thread-2", cwd = "/proj" })
 	end,
 }
 local stepped = ui.state("test_panel_stepped", "")
@@ -468,7 +468,7 @@ return ui.column {
 			stepped:set(tostring(Panel.step_tab(if e.shift then -1 else 1)))
 			return stepped:peek() == "true"
 		end
-		return Panel.home_key(e)
+		return false
 	end,
 	ui.presence(function(): string
 		return tostring(generation:get())
@@ -478,6 +478,7 @@ return ui.column {
 			Workspace.forget()
 		end
 		return Panel.Panel {
+			holds = ui.state("test_panel_holds", false):peek(),
 			visible = function(): boolean
 				return visible:get()
 			end,
@@ -485,7 +486,6 @@ return ui.column {
 			project = { id = "p1", path = "/proj", name = "proj" },
 			on_last_closed = function()
 				panel_closed:set(panel_closed:peek() + 1)
-				require("@app/screens/shell/view").set_files(false)
 			end,
 			w_full = true,
 			h_full = true,

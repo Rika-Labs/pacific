@@ -5,14 +5,14 @@ pub const MAX_AUDIO_BYTES: usize = 16_384;
 pub const MEDIA_QUEUE_FRAMES: usize = 8;
 pub const MAX_TRANSCRIPT_BYTES: usize = 32_768;
 
-pub const ORCHESTRATOR_CHAT_PREFIX: &str = "voice-orchestrator-";
-pub const ORCHESTRATOR_CHAT_TITLE: &str = "Voice session";
+pub const ORCHESTRATOR_THREAD_PREFIX: &str = "voice-orchestrator-";
+pub const ORCHESTRATOR_THREAD_TITLE: &str = "Voice session";
 pub const DEFAULT_VOICES: &[&str] = &[
     "juniper", "maple", "spruce", "ember", "vale", "breeze", "arbor", "sol", "cove",
 ];
 
-pub fn is_orchestrator_chat(chat_id: &str) -> bool {
-    chat_id.starts_with(ORCHESTRATOR_CHAT_PREFIX)
+pub fn is_orchestrator_thread(thread_id: &str) -> bool {
+    thread_id.starts_with(ORCHESTRATOR_THREAD_PREFIX)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,7 +87,8 @@ pub enum VoiceWork {
 #[serde(rename_all = "camelCase")]
 pub struct VoiceSnapshot {
     pub session_id: String,
-    pub chat_id: String,
+    #[serde(rename = "chatId")]
+    pub thread_id: String,
     pub generation: u64,
     pub phase: VoicePhase,
     pub muted: bool,
@@ -226,9 +227,9 @@ mod tests {
     }
 
     #[test]
-    fn orchestrator_chats_are_never_top_level_sessions() {
-        let mut chat: crate::Chat = serde_json::from_value(serde_json::json!({
-            "id": format!("{ORCHESTRATOR_CHAT_PREFIX}1"),
+    fn orchestrator_threads_are_never_top_level_sessions() {
+        let mut thread: crate::Thread = serde_json::from_value(serde_json::json!({
+            "id": format!("{ORCHESTRATOR_THREAD_PREFIX}1"),
             "deviceId": "device",
             "title": null,
             "archived": false,
@@ -241,10 +242,10 @@ mod tests {
             "createdAt": "2026-10-01T00:00:00Z",
         }))
         .unwrap();
-        assert!(!chat.is_top_level());
-        chat.id = "ordinary".into();
-        assert!(chat.is_top_level());
-        chat.parent_chat_id = Some("parent".into());
-        assert!(!chat.is_top_level());
+        assert!(!thread.is_top_level());
+        thread.id = "ordinary".into();
+        assert!(thread.is_top_level());
+        thread.parent_thread_id = Some("parent".into());
+        assert!(!thread.is_top_level());
     }
 }

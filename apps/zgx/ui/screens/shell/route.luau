@@ -1,4 +1,4 @@
--- Where the main window is: a new chat (`home`), a session (`session/:id`) or a page of settings (`settings/:page`), in one `ui.router` with the history behind an
+-- Where the main window is: a new thread (`home`), a session (`session/:id`) or a page of settings (`settings/:page`), in one `ui.router` with the history behind an
 
 local sessions = require("@account/sessions")
 local look = require("@app/screens/shell/project_look")
@@ -176,12 +176,12 @@ local function steady<T>(f: () -> T): any
 	end)
 end
 
-local function chat_of(id: string?): sessions.Chat?
+local function thread_of(id: string?): sessions.Thread?
 	if not id then
 		return nil
 	end
 	local now = sessions.now:get()
-	for _, c in now.chats do
+	for _, c in now.threads do
 		if c.id == id then
 			return c
 		end
@@ -208,7 +208,7 @@ end
 local where = steady(function(): Current
 	local r = here()
 	if r.name == "session" then
-		local c = chat_of(r.params.id)
+		local c = thread_of(r.params.id)
 		return { name = "session", session = r.params.id, project = if c then c.project else nil }
 	elseif r.name == "settings" then
 		return { name = "settings", page = r.params.page }
@@ -223,14 +223,14 @@ local where = steady(function(): Current
 end)
 M.current = where
 
-local held = ui.state("shell_chat_route", { name = "home" } :: Current)
+local held = ui.state("shell_thread_route", { name = "home" } :: Current)
 ui.effect(function()
 	local now = where:get()
 	if now.name ~= "settings" and not same(now, held:peek()) then
 		held:set(now)
 	end
 end)
-M.chat = steady(function(): Current
+M.thread = steady(function(): Current
 	local now = where:get()
 	if now.name ~= "settings" then
 		return now
@@ -239,29 +239,34 @@ M.chat = steady(function(): Current
 end)
 
 M.page = steady(function(): { plugin: string, id: string }?
-	local c = M.chat:get()
+	local c = M.thread:get()
 	if c.name ~= "plugin" or not c.plugin or not c.page then
 		return nil
 	end
 	return { plugin = c.plugin, id = c.page }
 end)
 
-M.new_chat_project = ui.state("shell_new_chat_project", nil :: string?)
+M.new_thread_project = ui.state("shell_new_thread_project", nil :: string?)
 M.project = steady(function(): Project?
-	local c = M.chat:get()
-	local p = project_of(if c.name == "home" then (M.new_chat_project:get() or c.project) else c.project)
+	local c = M.thread:get()
+	local p = project_of(if c.name == "home" then (M.new_thread_project:get() or c.project) else c.project)
 	if not p then
 		return nil
 	end
 	return { id = p.id, device = p.device, path = p.path, name = p.name }
 end)
 
-M.session = steady(function(): Session?
-	local c = chat_of(M.chat:get().session)
-	if not c then
-		return nil
-	end
-	return { id = c.id, device = c.device, cwd = c.cwd, title = c.title, project = c.project }
+function M.session_by(id: () -> string?): any
+	return steady(function(): Session?
+		local c = thread_of(id())
+		if not c then
+			return nil
+		end
+		return { id = c.id, device = c.device, cwd = c.cwd, title = c.title, project = c.project }
+	end)
+end
+M.session = M.session_by(function(): string?
+	return M.thread:get().session
 end)
 
 M.device = steady(function(): string?
@@ -277,7 +282,7 @@ M.device = steady(function(): string?
 end)
 
 M.needs_project = ui.computed(function(): boolean
-	return sessions.state:get() == "ready" and #sessions.projects:get() == 0 and M.chat:get().name == "home" and chosen:get() ~= "none"
+	return sessions.state:get() == "ready" and #sessions.projects:get() == 0 and M.thread:get().name == "home" and chosen:get() ~= "none"
 end)
 
 M.hue = look.hue
@@ -293,10 +298,14 @@ M.projects = steady(function(): { Choice }
 end)
 
 M.opening = nil :: ((id: string) -> ())?
+M.again = nil :: (() -> ())?
 
 function M.open_session(id: string)
 	local r = at()
 	if r.name == "session" and r.params.id == id then
+		if M.again then
+			M.again()
+		end
 		return
 	end
 	local opening = M.opening
@@ -342,7 +351,7 @@ ui.effect(function()
 	end
 	if r.name == "session" then
 		local id = r.params.id
-		for _, c in now.chats do
+		for _, c in now.threads do
 			if c.id == id then
 				M.launched:set(true)
 				return
@@ -362,9 +371,9 @@ ui.effect(function()
 		end
 	end
 	M.launched:set(true)
-	local latest: sessions.Chat? = nil
-	for _, c in now.chats do
-		if latest == nil or c.updated > (latest :: sessions.Chat).updated then
+	local latest: sessions.Thread? = nil
+	for _, c in now.threads do
+		if latest == nil or c.updated > (latest :: sessions.Thread).updated then
 			latest = c
 		end
 	end
@@ -459,25 +468,25 @@ function M.narrowed_project(get: () -> string?)
 	narrowed_to = get
 end
 
-local last_chat = ui.state("shell_last_chat", nil :: string?)
+local last_thread = ui.state("shell_last_thread", nil :: string?)
 ui.effect(function()
-	local c = M.chat:get()
-	if c.name == "session" and c.session and c.session ~= last_chat:peek() then
-		last_chat:set(c.session)
+	local c = M.thread:get()
+	if c.name == "session" and c.session and c.session ~= last_thread:peek() then
+		last_thread:set(c.session)
 	end
 end)
 
-function M.new_chat(project: string?, device: string?)
+function M.new_thread(project: string?, device: string?)
 	if project == nil and device == nil then
 		project = narrowed_to()
 		if project == nil then
-			local c = chat_of(last_chat:peek())
+			local c = thread_of(last_thread:peek())
 			if c and c.device then
 				project, device = c.project or "none", c.device
 			end
 		end
 	end
-	last_chat:set(nil)
+	last_thread:set(nil)
 	local on: string? = nil
 	local unchosen = false
 	if device then
@@ -525,7 +534,7 @@ function M.settings(page: string?)
 	go("settings", { page = to })
 end
 
-local link = ui.shared("app.link", { seq = 0 } :: { seq: number, chat: string?, settings: string? })
+local link = ui.shared("app.link", { seq = 0 } :: { seq: number, thread: string?, settings: string? })
 local followed = ui.state("shell_link_followed", 0)
 ui.effect(function()
 	local l = link:get()
@@ -533,8 +542,8 @@ ui.effect(function()
 		return
 	end
 	followed:set(l.seq)
-	if l.chat then
-		M.open_session(l.chat)
+	if l.thread then
+		M.open_session(l.thread)
 	elseif l.settings then
 		M.settings(l.settings)
 	end
@@ -559,7 +568,7 @@ function M.leave_settings()
 		router.back()
 		return
 	end
-	local c = M.chat:peek()
+	local c = M.thread:peek()
 	if c.name == "session" and c.session then
 		go("session", { id = c.session })
 	else

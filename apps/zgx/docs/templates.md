@@ -6,8 +6,8 @@ A template is a whole interface for Pacific, like a WordPress theme. It's a fold
 
 Two come with Pacific, listed first on the Templates page, by Pacific:
 
-- **Pacific v3** (id `pacific`), the default. The chat and its panel are rounded cards set into the window under the title bar, and chats can sit side by side: drag one from the sidebar (or a pane's head) to a chat's edge, up to 6 (`screens/shell/split.luau`).
-- **Pacific v2** (id `pacific-v2`), the single-page layout from before Pacific v3: one chat at a time, no cards. It's a template like yours, laying 8 files over the default (`ui/templates/pacific-v2/` in Pacific's source). Pacific installs it and updates it with each version, and it can't be deleted.
+- **Pacific v3** (id `pacific`), the default. One row of tabs over one card: the thread's own tab, then Files, terminals, pages and the rest you open beside it. A tab opens over the whole view. Up to four can share the screen (`screens/shell/panes.luau`): the split button, a tab let go over a side's half, or its menu puts them side by side, joined in the row, and a drag with ⌘ held (Ctrl elsewhere) switches two sides. Threads can sit side by side too: drag one from the sidebar (or a pane's head) to a thread's edge, up to 6 (`screens/shell/split.luau`).
+- **Pacific v2** (id `pacific-v2`), the single-page layout from before Pacific v3: one thread at a time, no cards. It's a template like yours, laying 8 files over the default (`ui/templates/pacific-v2/` in Pacific's source). Pacific installs it and updates it with each version, and it can't be deleted.
 
 To make one from either, `create_template` with `from` set to its id.
 
@@ -21,7 +21,7 @@ To make one from either, `create_template` with `from` set to its id.
 
 ## Preview until the person keeps it
 
-A template is Pacific's own code, so it can do anything Pacific can, but only once the person has **kept** it in Pacific's own window. Until then it runs as a **preview**: it draws as it likes, under a toast Pacific draws ("Previewing <name>", with Keep and Revert), and Pacific refuses what would run a program or carry what it reads out of the window. It can't run a program, use a plugin's powers or your account, load a page, open a link, make a request or show a remote picture, change plugins, templates or files through Pacific, delete a chat or a project, sign an agent out or remove its account, disconnect GitHub, or send to agents or answer for them. Everything it draws and its own pictures work as they will once kept. What it saves with `ui.persist` is held: it reads what's saved, and what it writes is saved only if the person keeps it. A preview isn't a sandbox: its code still runs as the app's, and reads what the app reads. Keeping it brings all of this back, without a relaunch.
+A template is Pacific's own code, so it can do anything Pacific can, but only once the person has **kept** it in Pacific's own window. Until then it runs as a **preview**: it draws as it likes, under a toast Pacific draws ("Previewing <name>", with Keep and Revert), and Pacific refuses what would run a program or carry what it reads out of the window. It can't run a program, use a plugin's powers or your account, load a page, open a link, make a request or show a remote picture, change plugins, templates or files through Pacific, delete a thread or a project, sign an agent out or remove its account, disconnect GitHub, or send to agents or answer for them. Everything it draws and its own pictures work as they will once kept. What it saves with `ui.persist` is held: it reads what's saved, and what it writes is saved only if the person keeps it. A preview isn't a sandbox: its code still runs as the app's, and reads what the app reads. Keeping it brings all of this back, without a relaunch.
 
 - Every template you make or switch to with these tools starts as a preview. So does one installed signed by this device, and one changed since it was kept: what the person keeps is the template's files as they were, so an edit after that is a preview again until they keep it again.
 - Keep opens Pacific's own sheet in a window of its own. Only that window records the decision, in Pacific's app data, never the engine's. No tool, IPC call or plugin can keep a template for the person.
@@ -39,12 +39,15 @@ pacific-template.json    id, name, description, author, version, pacific_version
 theme.luau             your template's own theme and values, as data (see Colours and themes)
 app.luau               the root: the window, built from the rest
 screens/shell/         the window: init.luau (its frame), sidebar.luau, title_bar.luau,
-                       page.luau (the routed page, its cards and split chats),
-                       split.luau (which chats sit side by side), settings.luau
+                       session_tabs.luau (the row of tabs), page.luau (the page and its cards),
+                       panes.luau (the tabs that share the screen: where each side stands,
+                       its edges, ⌘-drag and drops), tab_menu.luau (a tab's menu),
+                       split.luau (which threads sit side by side), settings.luau
                        (Settings' list), route.luau (where it is), appearance.luau
-screens/chat/          a chat: home.luau (a new chat), session.luau, composer.luau, store.luau
+screens/thread/          a thread: home.luau (a new thread), session.luau, composer.luau, store.luau
 screens/files/         the files pane
-screens/panel/         the side panel (terminals, tabs)
+screens/panel/         a thread's tabs: state.luau (which are open, and which are joined),
+                       groups.luau (the rules of a split), and each kind's page
 screens/settings/      Settings' pages
 ds/                    the design system: tokens.luau (Pacific's tokens), themes/*.json
                        (colours, type, spacing, radii per theme), and every component
@@ -104,7 +107,7 @@ Pacific's built-in themes used to be templates (`theme-<key>`, colour-only). The
 
 `list_templates` shows them all with their status: ok, errors, out_of_date or broken. `delete_template` sets one aside. Pacific's own (`pacific`) can't be deleted.
 
-## Two examples
+## Three examples
 
 ### Restyle the sidebar's rows through tokens
 
@@ -124,19 +127,53 @@ return {
 
 Keep only `theme.luau` in the template, plus `pacific-template.json`. Everything else inherits Pacific's, so it stays current. For more, copy `ds/sidebar.luau` too: its constants (row heights, paddings) are at the top. Keep `class = "session-row"` and its `provide = { session = … }` so plugins still find each row.
 
-### Replace the new-chat page
+### Restyle the tabs, the split and the sidebar
 
-`screens/chat/home.luau` is what shows under the composer on a new chat. Keep its `id`, its `hook` and its slot (plugins put greetings there) and its file drop (dropping a file on it attaches it):
+These have values of their own, so a template changes them without a copy of any file. Set the ones you want in `theme.luau`'s `tokens`:
+
+| Token (under `pacific.`) | What it is | Pacific's |
+|---|---|---|
+| `sidebar.bg`, `sidebar.edge` | the sidebar's fill and its edge | clear: the window's background shows |
+| `tabs.height`, `tabs.width` | a tab's height and uniform width; the page makes room for a taller one | 32, 180 |
+| `tabs.pad_left`, `tabs.pad_right` | the room before a tab's icon, and after its × | 10, 6 |
+| `tabs.label` | fallback max text width where a tab isn't fixed-width | 160 |
+| `tabs.radius` | a tab's corners | `{radius.lg}` |
+| `tabs.corner` | the curve where the tab showing meets its page | 10 |
+| `tabs.group.bg`, `tabs.group.edge`, `tabs.group.divider` | the tray round tabs that share the screen, its edge, and the line between two | `{hover}`, clear, `{border.strong}` |
+| `tabs.group.inset`, `tabs.group.dim` | the tray's room round the tab in front, and how much a joined tab with no room on screen shows (0 to 1) | 2, 0.6 |
+| `inset.radius`, `inset.edge`, `inset.focus_edge` | a side's corners, its edge, and the edge of the one in use in a split | `{radius.xl}`, clear, clear |
+| `inset.gap` | the room between two sides | 4 |
+| `inset.drop`, `inset.drop_edge` | where a tab or a side would land | the accent, faint |
+| `island.bar_gap` | the uniform gap between the top-left sidebar controls (toggle, New thread, Search, view options) | 5 |
+| `menu.popover_shadow` | the shadow on anchored popovers and menus (compact non-zero CSS shadow on macOS so AppKit doesn't draw a native window rim border and doesn't clamp popovers below top-bar triggers) | `0 10 14 0 #00000052` (dark) / `0 8 14 0 #0000001c` (light) on macOS, `{pacific.menu.shadow}` elsewhere |
 
 ```lua
--- screens/chat/home.luau
-local shared = require("@app/screens/chat/shared")
+-- theme.luau: taller tabs, and a sidebar of its own colour
+return {
+	tokens = {
+		pacific = {
+			tabs = { height = 38, pad_left = 14, pad_right = 10 },
+			sidebar = { bg = "alpha({accent}, 0.08)", edge = "{border.subtle}" },
+		},
+	},
+}
+```
+
+A theme (colours only) can give the sidebar a colour as well: `sidebar` in its palette (docs/themes.md). To change how the tabs or the split work, not only how they look, copy `session_tabs.luau`, `panes.luau` or `page.luau` from `screens/shell/`.
+
+### Replace the new-thread page
+
+`screens/thread/home.luau` is what shows under the composer on a new thread. Keep its `id`, its `hook` and its slot (plugins put greetings there) and its file drop (dropping a file on it attaches it):
+
+```lua
+-- screens/thread/home.luau
+local shared = require("@app/screens/thread/shared")
 
 local function Home(): Node
 	local zone = shared.drop_zone("home")
 	return ui.column {
-		id = "chat-home",
-		hook = "chat.home",
+		id = "thread-home",
+		hook = "thread.home",
 		w_full = true,
 		h_full = true,
 		min_h = 0,
@@ -151,14 +188,14 @@ local function Home(): Node
 		on_drop = zone.on_drop,
 		ui.text { "What are we building?", text_size = "$font.size.xl", weight = "$font.weight.semibold", color = "$text.primary" },
 		ui.text { "Ask anything. Drop files to attach them.", color = "$text.tertiary" },
-		ui.slot("chat.home", { w_full = true, items = "center", gap = "$space.3", mb = "$space.8" }),
+		ui.slot("thread.home", { w_full = true, items = "center", gap = "$space.3", mb = "$space.8" }),
 	}
 end
 
 return Home
 ```
 
-Save it with the template in use, and the next new chat shows it. If it fails, Pacific's own page shows in its place and `template_status` says why.
+Save it with the template in use, and the next new thread shows it. If it fails, Pacific's own page shows in its place and `template_status` says why.
 
 ## Sharing
 

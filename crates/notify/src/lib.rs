@@ -390,8 +390,8 @@ mod tests {
 
     #[test]
     fn links_round_trip_their_target() {
-        assert_eq!(link("chat-1"), "pacific://notification/chat-1");
-        assert_eq!(link_target(&link("chat-1")), Some("chat-1"));
+        assert_eq!(link("thread-1"), "pacific://notification/thread-1");
+        assert_eq!(link_target(&link("thread-1")), Some("thread-1"));
         assert_eq!(link_target(LINK_PREFIX), None);
         assert_eq!(link_target("pacific://chat/x"), None);
     }
@@ -429,7 +429,7 @@ mod tests {
         unsafe {
             let delegate = macos::delegate();
             let note: *mut Object = msg_send![class!(NSUserNotification), new];
-            macos::tag_target(note, c"chat-42");
+            macos::tag_target(note, c"thread-42");
             let center: *mut Object = std::ptr::null_mut();
             let _: () =
                 msg_send![delegate, userNotificationCenter: center didActivateNotification: note];
@@ -439,6 +439,6 @@ mod tests {
             let _: () = msg_send![note, release];
             let _: () = msg_send![bare, release];
         }
-        assert_eq!(*clicked.lock().unwrap(), vec!["chat-42".to_string()]);
+        assert_eq!(*clicked.lock().unwrap(), vec!["thread-42".to_string()]);
     }
 }

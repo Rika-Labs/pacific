@@ -65,10 +65,10 @@ impl TerminalSink for Screen {
 }
 
 #[test]
-fn a_terminal_opens_on_the_chats_host_runs_commands_and_closes() {
+fn a_terminal_opens_on_the_threads_host_runs_commands_and_closes() {
     let (client, _dir) = demo();
-    let info = block_on(client.open_terminal("chat-veil", 80, 24)).unwrap();
-    assert_eq!(info.device_id, "dev-mac", "the chat's host runs it");
+    let info = block_on(client.open_terminal("thread-veil", 80, 24)).unwrap();
+    assert_eq!(info.device_id, "dev-mac", "the thread's host runs it");
     assert_eq!(info.shell, "zsh");
     let screen = Arc::new(Screen::default());
     let link = client.attach_terminal(info.clone(), 0, screen.clone());
@@ -119,7 +119,7 @@ impl SubagentSink for Transcript {
 #[test]
 fn subagents_list_off_the_transcript_and_open_live_or_frozen() {
     let (client, _dir) = demo();
-    let session = client.open_session("chat-veil").unwrap();
+    let session = client.open_session("thread-veil").unwrap();
     wait_for("hydrated", Duration::from_secs(5), || {
         session.snapshot().hydrated
     });
@@ -141,7 +141,7 @@ fn subagents_list_off_the_transcript_and_open_live_or_frozen() {
     let frozen = Arc::new(Transcript::default());
     let _a = client
         .watch_subagent(
-            "chat-veil",
+            "thread-veil",
             agents[0].doc_id.as_deref().unwrap(),
             true,
             frozen.clone(),
@@ -157,7 +157,7 @@ fn subagents_list_off_the_transcript_and_open_live_or_frozen() {
     let live = Arc::new(Transcript::default());
     let _b = client
         .watch_subagent(
-            "chat-veil",
+            "thread-veil",
             agents[2].doc_id.as_deref().unwrap(),
             false,
             live.clone(),
@@ -187,30 +187,30 @@ fn subagents_list_off_the_transcript_and_open_live_or_frozen() {
 }
 
 #[test]
-fn side_chats_start_fresh_or_fork_the_conversation() {
+fn side_threads_start_fresh_or_fork_the_conversation() {
     let (client, _dir) = demo();
-    let fresh = client.create_side_chat("chat-veil").unwrap();
+    let fresh = client.create_side_thread("thread-veil").unwrap();
     let ws = client.workspace();
     let row = ws.session(&fresh).unwrap();
-    assert_eq!(row.parent_chat_id.as_deref(), Some("chat-veil"));
+    assert_eq!(row.parent_thread_id.as_deref(), Some("thread-veil"));
     assert_eq!(row.device_id, "dev-mac", "same host as its parent");
     assert!(
         !ws.front.recent.iter().any(|r| r.id == fresh),
-        "side chats stay off the front page"
+        "side threads stay off the front page"
     );
 
-    let nested = client.create_side_chat(&fresh).unwrap();
+    let nested = client.create_side_thread(&fresh).unwrap();
     assert_eq!(
         client
             .workspace()
             .session(&nested)
             .unwrap()
-            .parent_chat_id
+            .parent_thread_id
             .as_deref(),
-        Some("chat-veil")
+        Some("thread-veil")
     );
 
-    let fork = block_on(client.fork_side_chat("chat-veil")).unwrap();
+    let fork = block_on(client.fork_side_thread("thread-veil")).unwrap();
     wait_for("the fork's row", Duration::from_secs(5), || {
         client.workspace().session(&fork).is_some()
     });
@@ -219,9 +219,9 @@ fn side_chats_start_fresh_or_fork_the_conversation() {
             .workspace()
             .session(&fork)
             .unwrap()
-            .parent_chat_id
+            .parent_thread_id
             .as_deref(),
-        Some("chat-veil")
+        Some("thread-veil")
     );
     let copy = client.open_session(&fork).unwrap();
     wait_for("the copied conversation", Duration::from_secs(5), || {
@@ -240,7 +240,7 @@ fn side_chats_start_fresh_or_fork_the_conversation() {
 #[test]
 fn a_close_still_reaches_the_host_when_the_link_is_dropped_at_once() {
     let (client, _dir) = demo();
-    let info = block_on(client.open_terminal("chat-veil", 80, 24)).unwrap();
+    let info = block_on(client.open_terminal("thread-veil", 80, 24)).unwrap();
     let screen = Arc::new(Screen::default());
     let link = client.attach_terminal(info.clone(), 0, screen.clone());
     wait_for("the prompt", Duration::from_secs(5), || {
@@ -270,7 +270,7 @@ fn a_close_still_reaches_the_host_when_the_link_is_dropped_at_once() {
 #[test]
 fn a_paste_past_the_hosts_write_cap_arrives_whole_and_in_order() {
     let (client, _dir) = demo();
-    let info = block_on(client.open_terminal("chat-veil", 80, 24)).unwrap();
+    let info = block_on(client.open_terminal("thread-veil", 80, 24)).unwrap();
     let screen = Arc::new(Screen::default());
     let link = client.attach_terminal(info, 0, screen.clone());
     wait_for("the prompt", Duration::from_secs(5), || {

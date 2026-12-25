@@ -45,7 +45,7 @@ fn is_internal_diagnostic(message: &str) -> bool {
 }
 
 const CONTEXT_FULL: &str =
-    "The conversation no longer fits the model's context window. Run /compact or start a new chat.";
+    "The conversation no longer fits the model's context window. Run /compact or start a new thread.";
 
 fn terminal_reason_text(reason: &str) -> Option<&'static str> {
     Some(match reason {

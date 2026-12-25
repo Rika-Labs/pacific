@@ -94,7 +94,7 @@ async fn actions_mark_what_they_start_with_their_terminal() {
         .unwrap();
     let action = snapshot.actions.last().unwrap();
     let run = launch_project_action(&terminals, action, root.path(), root.path(), 80, 24).unwrap();
-    terminals.associate_chat(&run.terminal.id, "chat").unwrap();
+    terminals.associate_thread(&run.terminal.id, "chat").unwrap();
     let expected = pacific_proto::terminal_origin(&run.terminal.id);
     tokio::time::timeout(Duration::from_secs(10), async {
         while std::fs::read_to_string(root.path().join("origin")).ok() != Some(expected.clone()) {
@@ -105,7 +105,7 @@ async fn actions_mark_what_they_start_with_their_terminal() {
     .expect("the action sees its terminal's origin");
     terminals.close(&run.terminal.id).unwrap();
     assert_eq!(
-        terminals.chats().get(&run.terminal.id).map(String::as_str),
+        terminals.threads().get(&run.terminal.id).map(String::as_str),
         Some("chat")
     );
 }

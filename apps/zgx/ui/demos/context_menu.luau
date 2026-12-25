@@ -59,7 +59,7 @@ local function session_menu(s: Session): { Entry }
 	add(move_to, { separator = true })
 	add(move_to, { label = "New section…", icon = "plus", on_select = said("Asked for a new section") })
 	return {
-		{ label = "Open in side chat", icon = "chat-round-line", shortcut = "cmd+enter", on_select = said(`Opened “{s.title}” beside`) },
+		{ label = "Open in side thread", icon = "chat-round-line", shortcut = "cmd+enter", on_select = said(`Opened “{s.title}” beside`) },
 		{ label = "Rename", icon = "pen", shortcut = "enter", on_select = said(`Renaming “{s.title}”`) },
 		{
 			label = if is_pinned then "Unpin" else "Pin",

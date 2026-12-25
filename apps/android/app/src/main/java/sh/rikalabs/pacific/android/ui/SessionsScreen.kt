@@ -1,53 +1,44 @@
 package sh.rikalabs.pacific.android.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.ui.focus.focusRequester
-import sh.rikalabs.pacific.android.core.projectGroups
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedListItem
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
@@ -68,79 +59,29 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import sh.rikalabs.pacific.android.core.AppModel
+import sh.rikalabs.pacific.android.core.projectGroups
 import sh.rikalabs.pacific.android.design.HarnessMark
 import sh.rikalabs.pacific.android.design.LocalDarkTheme
-import sh.rikalabs.pacific.android.design.ProjectColors
 import sh.rikalabs.pacific.android.design.ZIcon
 import sh.rikalabs.pacific.android.design.ZIcons
-import uniffi.pacific_core.ChatIndicator
 import uniffi.pacific_core.ConnectivityState
 import uniffi.pacific_core.PullRequestState
 import uniffi.pacific_core.SessionRow
+import uniffi.pacific_core.ThreadIndicator
 import uniffi.pacific_core.WorkspaceSnapshot
-
-private val SEARCH_BAR_HEIGHT = 56.dp
-
-@Composable
-private fun SessionsSearchBar(
-    onSearch: () -> Unit,
-    onSettings: () -> Unit,
-    account: String,
-    actions: @Composable RowScope.() -> Unit,
-    menu: @Composable (open: Boolean, dismiss: () -> Unit) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var open by remember { mutableStateOf(false) }
-    Surface(
-        onClick = onSearch,
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = modifier
-            .statusBarsPadding()
-            .padding(start = 16.dp, end = 16.dp, top = 8.dp)
-            .fillMaxWidth()
-            .height(SEARCH_BAR_HEIGHT)
-            .semantics { contentDescription = "Search sessions" },
-    ) {
-        Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box {
-                IconButton(onClick = { open = true }) { ZIcon(ZIcons.Menu, "Session options", Modifier.size(24.dp)) }
-                menu(open) { open = false }
-            }
-            Text(
-                "Search sessions",
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                modifier = Modifier.weight(1f).padding(start = 4.dp),
-            )
-            actions()
-            Box(
-                Modifier
-                    .padding(start = 4.dp, end = 8.dp)
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary)
-                    .clickable(onClickLabel = "Settings", onClick = onSettings)
-                    .semantics { contentDescription = "Settings, $account" },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    account.trim().take(1).uppercase().ifEmpty { "Z" },
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onPrimary,
-                )
-            }
-        }
-    }
-}
 
 private enum class Filter(val label: String) { All("All"), NeedsYou("Needs you"), Working("Working"), Pinned("Pinned") }
 
@@ -155,12 +96,22 @@ fun liveSummary(ws: WorkspaceSnapshot): String? {
 
 private fun frontRows(ws: WorkspaceSnapshot): List<SessionRow> {
     val seen = HashSet<String>()
-    return (ws.front.pinned + ws.front.sections.flatMap { it.sessions } + ws.front.recent).filter { seen.add(it.id) }
+    return (ws.front.spaces + ws.front.pinned + ws.front.sections.flatMap { it.sessions } + ws.front.recent).filter { seen.add(it.id) }
 }
 
 private fun liveCounts(ws: WorkspaceSnapshot): Pair<Int, Int> {
     val rows = frontRows(ws)
-    return rows.count { it.indicator == ChatIndicator.WORKING || it.indicator == ChatIndicator.WAITING } to rows.count { it.indicator == ChatIndicator.AWAITING_INPUT }
+    return rows.count { it.indicator == ThreadIndicator.WORKING || it.indicator == ThreadIndicator.WAITING } to rows.count { it.indicator == ThreadIndicator.AWAITING_INPUT }
+}
+
+@Composable
+fun SpaceMark(size: Dp = 18.dp, tint: Color = MaterialTheme.colorScheme.onSurfaceVariant, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(size)) {
+        val stroke = Stroke(width = (size.toPx() * 0.085f).coerceAtLeast(1.4f))
+        val center = Offset(this.size.width / 2f, this.size.height / 2f)
+        drawCircle(color = tint, radius = this.size.minDimension * 0.36f, center = center, style = stroke)
+        drawCircle(color = tint, radius = this.size.minDimension * 0.14f, center = center, style = stroke)
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -172,6 +123,9 @@ fun SessionsScreen(
     selected: String? = null,
     onSearch: () -> Unit = {},
     onSettings: () -> Unit = {},
+    onNew: (() -> Unit)? = null,
+    onNewSpace: (() -> Unit)? = null,
+    inDrawer: Boolean = false,
     searchActions: @Composable RowScope.() -> Unit = {},
 ) {
     val workspace by model.workspace.collectAsState()
@@ -184,6 +138,7 @@ fun SessionsScreen(
     var renameSection by remember { mutableStateOf<uniffi.pacific_core.SectionView?>(null) }
     var reorder by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
+    var optionsOpen by remember { mutableStateOf(false) }
     val pull = rememberPullToRefreshState()
     val ws = workspace
     val counts = remember(ws) { ws?.let { liveCounts(it) } ?: (0 to 0) }
@@ -202,160 +157,38 @@ fun SessionsScreen(
             onOpen = onOpen,
             archive = { row -> model.archive(row.id) },
             sections = userSections.orEmpty().map { it.id to it.name },
-            newSection = { chatId -> newSection = chatId ?: "" },
+            newSection = { threadId -> newSection = threadId ?: "" },
             selected = selected,
         )
     }
 
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val barSpace = with(density) { (SEARCH_BAR_HEIGHT + 16.dp).toPx() + WindowInsets.statusBars.asPaddingValues().calculateTopPadding().toPx() }
-    var barHidden by remember { mutableFloatStateOf(0f) }
-    val barScroll = remember(barSpace) {
-        object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
-            override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
-                barHidden = (barHidden - available.y).coerceIn(0f, barSpace)
-                return androidx.compose.ui.geometry.Offset.Zero
-            }
-        }
-    }
-    val atTop by remember { derivedStateOf { list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset < 8 } }
-    LaunchedEffect(atTop) { if (atTop) barHidden = 0f }
-    Box(Modifier.fillMaxSize().nestedScroll(barScroll)) {
-        sh.rikalabs.pacific.android.design.WallpaperHero(
-            model.wallpaper,
-            scrollFade = {
-                if (list.firstVisibleItemIndex > 0) 0f
-                else 1f - list.firstVisibleItemScrollOffset / (with(density) { 400.dp.toPx() })
-            },
-        )
-        PullToRefreshBox(
-            isRefreshing = refreshing,
-            onRefresh = {
-                refreshing = true
-                scope.launch {
-                    model.refresh()
-                    refreshing = false
-                }
-            },
-            state = pull,
-            modifier = Modifier.fillMaxSize(),
-            indicator = {
-                PullToRefreshDefaults.LoadingIndicator(
-                    state = pull,
-                    isRefreshing = refreshing,
-                    modifier = Modifier.align(Alignment.TopCenter).padding(WindowInsets.statusBars.asPaddingValues()),
-                )
-            },
+    val containerColor = if (inDrawer) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.background
+
+    Column(Modifier.fillMaxSize().background(containerColor)) {
+        // Calm header: "Threads" on left, subtle options + settings on right
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            LazyColumn(
-                state = list,
-                contentPadding = PaddingValues(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + SEARCH_BAR_HEIGHT + 16.dp, bottom = 112.dp),
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                if (subtitle != null) {
-                    item("status") {
-                        val offline = connectivity?.state == ConnectivityState.OFFLINE
-                        Row(
-                            Modifier
-                                .padding(start = 28.dp, end = 16.dp, top = 4.dp)
-                                .then(if (offline) Modifier.clickable(onClickLabel = "Try again") { scope.launch { model.refresh() } } else Modifier),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            if (offline) {
-                                ZIcon(ZIcons.Offline, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
-                                Spacer(Modifier.width(6.dp))
-                            }
-                            Text(
-                                if (offline) "$subtitle · Tap to retry" else subtitle,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (offline) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
+            Text(
+                "Threads",
+                style = MaterialTheme.typography.titleLargeEmphasized,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            Box {
+                IconButton(onClick = { optionsOpen = true }, modifier = Modifier.size(36.dp)) {
+                    ZIcon(ZIcons.More, "Thread options", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                item("filters") {
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        for (f in Filter.entries) {
-                            Pill(
-                                f.label,
-                                filter == f,
-                                onClick = { filter = f },
-                                count = when (f) {
-                                    Filter.NeedsYou -> counts.second
-                                    Filter.Working -> counts.first
-                                    else -> null
-                                },
-                            )
-                        }
-                    }
-                }
-                if (ws == null) return@LazyColumn
-                val front = ws.front
-                when (filter) {
-                    Filter.All -> {
-                        if (front.pinned.isNotEmpty()) {
-                            group(
-                                "pinned", "Pinned", front.pinned, actions,
-                                collapsed = "pinned" in collapsedGroups,
-                                onToggle = { model.setGroupCollapsed("pinned", "pinned" !in collapsedGroups) },
-                                menu = listOf(MenuAction("Reorder…", ZIcons.Sort) { reorder = true }),
-                            )
-                        }
-                        for (section in front.sections) {
-                            group(
-                                section.id, section.name, section.sessions, actions,
-                                collapsed = section.collapsed,
-                                onToggle = { model.setSectionCollapsed(section.id, !section.collapsed) },
-                                menu = listOf(
-                                    MenuAction("Rename section…", ZIcons.Rename) { renameSection = section },
-                                    MenuAction("Delete section", ZIcons.Delete, destructive = true) { model.deleteSection(section.id) },
-                                ),
-                            )
-                        }
-                        if (groupByProject) {
-                            for (g in projectGroups(front.recent, ws.projects)) {
-                                group(
-                                    g.id, g.name, g.sessions, actions,
-                                    collapsed = g.id in collapsedGroups,
-                                    onToggle = { model.setGroupCollapsed(g.id, g.id !in collapsedGroups) },
-                                )
-                            }
-                        } else if (front.recent.isNotEmpty()) {
-                            group(
-                                "recent", "Recent", front.recent, actions,
-                                collapsed = "recent" in collapsedGroups,
-                                onToggle = { model.setGroupCollapsed("recent", "recent" !in collapsedGroups) },
-                            )
-                        }
-                    }
-                    Filter.NeedsYou -> group("f", null, frontRows(ws).filter { it.indicator == ChatIndicator.AWAITING_INPUT }, actions)
-                    Filter.Working -> group("f", null, frontRows(ws).filter { it.indicator == ChatIndicator.WORKING || it.indicator == ChatIndicator.WAITING }, actions)
-                    Filter.Pinned -> group("f", null, front.pinned, actions)
-                }
-                val empty = when (filter) {
-                    Filter.All -> front.pinned.isEmpty() && front.sections.isEmpty() && front.recent.isEmpty()
-                    Filter.NeedsYou -> counts.second == 0
-                    Filter.Working -> counts.first == 0
-                    Filter.Pinned -> front.pinned.isEmpty()
-                }
-                if (empty) item("empty") { EmptyState(filter) }
-            }
-        }
-        StatusBarScrim(list)
-        SessionsSearchBar(
-            onSearch = onSearch,
-            onSettings = onSettings,
-            account = model.accountName,
-            actions = searchActions,
-            menu = { open, dismiss ->
                 ActionMenu(
-                    open,
-                    dismiss,
-                    listOf(
+                    optionsOpen,
+                    { optionsOpen = false },
+                    listOfNotNull(
+                        onNewSpace?.let { MenuAction("New space…", ZIcons.Plus, onClick = it) },
                         MenuAction("New section…", ZIcons.Folder) { newSection = "" },
                         MenuAction("Collapse all", ZIcons.Collapse) {
                             val front = ws?.front ?: return@MenuAction
@@ -368,17 +201,248 @@ fun SessionsScreen(
                         MenuAction("Archived", ZIcons.Archive, onClick = onArchived),
                     ),
                 )
-            },
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .graphicsLayer { translationY = -barHidden },
-        )
+            }
+            Spacer(Modifier.width(4.dp))
+            Box(
+                Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .clickable(onClickLabel = "Settings", onClick = onSettings)
+                    .semantics { contentDescription = "Settings, ${model.accountName}" },
+                contentAlignment = Alignment.Center,
+            ) {
+                ZIcon(ZIcons.Settings, "Settings", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            PullToRefreshBox(
+                isRefreshing = refreshing,
+                onRefresh = {
+                    refreshing = true
+                    scope.launch {
+                        model.refresh()
+                        refreshing = false
+                    }
+                },
+                state = pull,
+                modifier = Modifier.fillMaxSize(),
+                indicator = {
+                    PullToRefreshDefaults.LoadingIndicator(
+                        state = pull,
+                        isRefreshing = refreshing,
+                        modifier = Modifier.align(Alignment.TopCenter),
+                    )
+                },
+            ) {
+                LazyColumn(
+                    state = list,
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    if (subtitle != null) {
+                        item("status") {
+                            val offline = connectivity?.state == ConnectivityState.OFFLINE
+                            Row(
+                                Modifier
+                                    .padding(start = 20.dp, end = 16.dp, top = 2.dp, bottom = 6.dp)
+                                    .then(if (offline) Modifier.clickable(onClickLabel = "Try again") { scope.launch { model.refresh() } } else Modifier),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (offline) {
+                                    ZIcon(ZIcons.Offline, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.error)
+                                    Spacer(Modifier.width(6.dp))
+                                }
+                                Text(
+                                    if (offline) "$subtitle · Tap to retry" else subtitle,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (offline) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+
+                    if (counts.second > 0 || filter != Filter.All) {
+                        item("filters") {
+                            Row(
+                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                for (f in Filter.entries) {
+                                    Pill(
+                                        f.label,
+                                        filter == f,
+                                        onClick = { filter = f },
+                                        count = when (f) {
+                                            Filter.NeedsYou -> counts.second
+                                            Filter.Working -> counts.first
+                                            else -> null
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (ws == null) return@LazyColumn
+                    val front = ws.front
+                    when (filter) {
+                        Filter.All -> {
+                            // 1. Spaces — always separated from Threads
+                            calmSectionHeader(
+                                id = "spaces",
+                                title = "Spaces",
+                                trailingAction = onNewSpace?.let { onAdd ->
+                                    {
+                                        IconButton(onClick = onAdd, modifier = Modifier.size(28.dp)) {
+                                            ZIcon(ZIcons.Plus, "New space", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                },
+                            )
+                            if (front.spaces.isEmpty() && onNewSpace != null) {
+                                item("spaces-empty") {
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .clickable(onClick = onNewSpace)
+                                            .padding(horizontal = 20.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        ZIcon(ZIcons.Plus, null, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.outline)
+                                        Spacer(Modifier.width(10.dp))
+                                        Text("New space", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.outline)
+                                    }
+                                }
+                            } else {
+                                itemsIndexed(front.spaces, key = { _, r -> "space/${r.id}" }) { i, row ->
+                                    Box(Modifier.animateItem().padding(horizontal = 10.dp)) {
+                                        SwipeableSessionRow(row, i, front.spaces.size, actions)
+                                    }
+                                }
+                            }
+
+                            // 2. Pinned & custom sections (Threads only)
+                            if (front.pinned.isNotEmpty()) {
+                                group(
+                                    "pinned", "Pinned", front.pinned, actions,
+                                    collapsed = "pinned" in collapsedGroups,
+                                    onToggle = { model.setGroupCollapsed("pinned", "pinned" !in collapsedGroups) },
+                                    menu = listOf(MenuAction("Reorder…", ZIcons.Sort) { reorder = true }),
+                                )
+                            }
+                            for (section in front.sections) {
+                                group(
+                                    section.id, section.name, section.sessions, actions,
+                                    collapsed = section.collapsed,
+                                    onToggle = { model.setSectionCollapsed(section.id, !section.collapsed) },
+                                    menu = listOf(
+                                        MenuAction("Rename section…", ZIcons.Rename) { renameSection = section },
+                                        MenuAction("Delete section", ZIcons.Delete, destructive = true) { model.deleteSection(section.id) },
+                                    ),
+                                )
+                            }
+
+                            // 3. Threads
+                            if (groupByProject) {
+                                val groups = projectGroups(front.recent, ws.projects)
+                                if (groups.isNotEmpty()) {
+                                    calmSectionHeader(id = "threads-divider", title = "Threads")
+                                }
+                                for (g in groups) {
+                                    group(
+                                        g.id, g.name, g.sessions, actions,
+                                        collapsed = g.id in collapsedGroups,
+                                        onToggle = { model.setGroupCollapsed(g.id, g.id !in collapsedGroups) },
+                                        hideProject = true,
+                                        showRule = false,
+                                    )
+                                }
+                            } else {
+                                group(
+                                    "recent", "Threads", front.recent, actions,
+                                    collapsed = false,
+                                    onToggle = null,
+                                )
+                            }
+
+                            // 4. Archived
+                            if (ws.archived.isNotEmpty()) {
+                                calmSectionHeader(id = "archived-header", title = "Archived")
+                                item("archived-row") {
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .clickable(onClick = onArchived)
+                                            .padding(horizontal = 20.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        ZIcon(ZIcons.Archive, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.outline)
+                                        Spacer(Modifier.width(12.dp))
+                                        Text(
+                                            if (ws.archived.size == 1) "1 archived" else "${ws.archived.size} archived",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Filter.NeedsYou -> group("f", null, frontRows(ws).filter { it.indicator == ThreadIndicator.AWAITING_INPUT }, actions)
+                        Filter.Working -> group("f", null, frontRows(ws).filter { it.indicator == ThreadIndicator.WORKING || it.indicator == ThreadIndicator.WAITING }, actions)
+                        Filter.Pinned -> group("f", null, front.pinned, actions)
+                    }
+                    val empty = when (filter) {
+                        Filter.All -> front.spaces.isEmpty() && front.pinned.isEmpty() && front.sections.isEmpty() && front.recent.isEmpty()
+                        Filter.NeedsYou -> counts.second == 0
+                        Filter.Working -> counts.first == 0
+                        Filter.Pinned -> front.pinned.isEmpty()
+                    }
+                    if (empty) item("empty") { EmptyState(filter) }
+                }
+            }
+        }
+
+        // Calm bottom drawer bar: Search, Voice, New thread
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TonalCircleButton(
+                ZIcons.Search,
+                "Search threads and spaces",
+                onClick = onSearch,
+                size = 42.dp,
+                container = MaterialTheme.colorScheme.surfaceContainerHigh,
+            )
+            Spacer(Modifier.width(8.dp))
+            searchActions()
+            if (onNew != null) {
+                Spacer(Modifier.width(8.dp))
+                Surface(
+                    onClick = onNew,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    contentColor = MaterialTheme.colorScheme.background,
+                    modifier = Modifier.size(42.dp).semantics { contentDescription = "New thread" },
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        ZIcon(ZIcons.NewSession, null, Modifier.size(19.dp))
+                    }
+                }
+            }
+        }
     }
 
-    newSection?.let { chatId ->
+    newSection?.let { threadId ->
         TextPromptDialog("New section", "", "Create", ZIcons.Folder, onDismiss = { newSection = null }) { name ->
             val id = model.createSection(name)
-            if (id != null && chatId.isNotEmpty()) model.move(chatId, id)
+            if (id != null && threadId.isNotEmpty()) model.move(threadId, id)
         }
     }
     renameSection?.let { section ->
@@ -387,6 +451,53 @@ fun SessionsScreen(
         }
     }
     if (reorder && ws != null) ReorderPinsSheet(model, ws.front.pinned) { reorder = false }
+}
+
+private fun LazyListScope.calmSectionHeader(
+    id: String,
+    title: String,
+    count: Int? = null,
+    showRule: Boolean = true,
+    onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
+    trailingAction: (@Composable () -> Unit)? = null,
+) {
+    item("h-$id") {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .then(
+                    if (onClick != null || onLongClick != null) {
+                        Modifier.combinedClickable(onClick = { onClick?.invoke() }, onLongClick = onLongClick)
+                    } else {
+                        Modifier
+                    },
+                )
+                .padding(start = 20.dp, end = 14.dp, top = 16.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                title,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (count != null && count > 0) {
+                Spacer(Modifier.width(6.dp))
+                Text("$count", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.outline)
+            }
+            if (showRule) {
+                HorizontalDivider(
+                    modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                )
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            trailingAction?.invoke()
+        }
+    }
 }
 
 class RowActions(
@@ -406,6 +517,8 @@ private fun LazyListScope.group(
     collapsed: Boolean = false,
     onToggle: (() -> Unit)? = null,
     menu: List<MenuAction> = emptyList(),
+    hideProject: Boolean = false,
+    showRule: Boolean = true,
 ) {
     if (title != null) {
         item("h-$id") {
@@ -414,51 +527,77 @@ private fun LazyListScope.group(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .combinedClickable(
-                            onClick = { onToggle?.invoke() },
-                            onLongClick = if (menu.isNotEmpty()) ({ open = true }) else null,
+                        .then(
+                            if (onToggle != null || menu.isNotEmpty()) {
+                                Modifier.combinedClickable(
+                                    onClick = { onToggle?.invoke() },
+                                    onLongClick = if (menu.isNotEmpty()) ({ open = true }) else null,
+                                )
+                            } else {
+                                Modifier
+                            },
                         )
-                        .padding(start = 28.dp, end = 12.dp, top = 20.dp, bottom = 8.dp),
+                        .padding(start = 20.dp, end = 14.dp, top = 16.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                        Text(title, style = MaterialTheme.typography.titleSmallEmphasized, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                        Spacer(Modifier.width(8.dp))
-                        Text("${rows.size}", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (onToggle != null && rows.isNotEmpty()) {
+                        Spacer(Modifier.width(6.dp))
+                        Text("${rows.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.outline)
+                    }
+                    if (showRule) {
+                        HorizontalDivider(
+                            modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                        )
+                    } else {
+                        Spacer(Modifier.weight(1f))
                     }
                     if (menu.isNotEmpty()) {
-                        IconButton(onClick = { open = true }, modifier = Modifier.size(32.dp)) {
-                            ZIcon(ZIcons.More, "$title options", Modifier.size(18.dp))
+                        IconButton(onClick = { open = true }, modifier = Modifier.size(26.dp)) {
+                            ZIcon(ZIcons.More, "$title options", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.outline)
                         }
                     }
                     if (onToggle != null) {
-                        IconButton(onClick = onToggle, modifier = Modifier.size(32.dp)) {
-                            ZIcon(if (collapsed) ZIcons.ChevronDown else ZIcons.ChevronUp, if (collapsed) "Expand" else "Collapse", Modifier.size(18.dp))
+                        IconButton(onClick = onToggle, modifier = Modifier.size(26.dp)) {
+                            ZIcon(
+                                if (collapsed) ZIcons.ChevronDown else ZIcons.ChevronUp,
+                                if (collapsed) "Expand" else "Collapse",
+                                Modifier.size(15.dp),
+                                tint = MaterialTheme.colorScheme.outline,
+                            )
                         }
                     }
                 }
-                Box(Modifier.align(Alignment.TopEnd).padding(end = 12.dp, top = 20.dp)) { ActionMenu(open, { open = false }, menu) }
+                Box(Modifier.align(Alignment.TopEnd).padding(end = 12.dp, top = 16.dp)) { ActionMenu(open, { open = false }, menu) }
             }
         }
     } else {
-        item("h-$id") { Spacer(Modifier.height(8.dp)) }
+        item("h-$id") { Spacer(Modifier.height(6.dp)) }
     }
     if (collapsed) return
     itemsIndexed(rows, key = { _, r -> "$id/${r.id}" }) { i, row ->
-        Box(Modifier.animateItem().padding(horizontal = 16.dp).padding(bottom = ListItemDefaults.SegmentedGap)) {
-            SwipeableSessionRow(row, i, rows.size, actions)
+        Box(Modifier.animateItem().padding(horizontal = 10.dp)) {
+            SwipeableSessionRow(row, i, rows.size, actions, hideProject = hideProject)
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun SwipeableSessionRow(row: SessionRow, index: Int, count: Int, actions: RowActions) {
+private fun SwipeableSessionRow(row: SessionRow, index: Int, count: Int, actions: RowActions, hideProject: Boolean = false) {
     val state = rememberSwipeToDismissBoxState()
     val scope = rememberCoroutineScope()
-    val shape = segmentedShapes(index, count).shape
+    val shape = RoundedCornerShape(12.dp)
     SwipeToDismissBox(
         state = state,
+        enableDismissFromStartToEnd = !row.isSpace,
         onDismiss = {
             when (it) {
                 SwipeToDismissBoxValue.EndToStart -> actions.archive(row)
@@ -477,7 +616,7 @@ private fun SwipeableSessionRow(row: SessionRow, index: Int, count: Int, actions
                 color = if (pinning) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.tertiaryContainer,
             ) {
                 Box(
-                    Modifier.padding(horizontal = 28.dp),
+                    Modifier.padding(horizontal = 24.dp),
                     contentAlignment = if (pinning) Alignment.CenterStart else Alignment.CenterEnd,
                 ) {
                     if (pinning) {
@@ -489,7 +628,7 @@ private fun SwipeableSessionRow(row: SessionRow, index: Int, count: Int, actions
             }
         },
     ) {
-        SessionItem(row, index, count, actions)
+        SessionItem(row, index, count, actions, hideProject = hideProject)
     }
 }
 
@@ -498,48 +637,87 @@ fun cardColor() = if (LocalDarkTheme.current) MaterialTheme.colorScheme.surfaceC
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun SessionItem(row: SessionRow, index: Int, count: Int, actions: RowActions) {
+fun SessionItem(row: SessionRow, index: Int, count: Int, actions: RowActions, hideProject: Boolean = false) {
     var menu by remember { mutableStateOf(false) }
     var moving by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
     val model = actions.model
+    val selected = row.id == actions.selected
     Box {
-        SegmentedListItem(
-            onClick = { actions.onOpen(row.id) },
-            onLongClick = {
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                menu = true
-            },
-            shapes = segmentedShapes(index, count),
-            colors = ListItemDefaults.segmentedColors(
-                containerColor = if (row.id == actions.selected) MaterialTheme.colorScheme.secondaryContainer else cardColor(),
-            ),
-            leadingContent = { HarnessTile(row) },
-            supportingContent = { Subline(row) },
-            trailingContent = {
-                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StatusLabel(row)
-                    row.pullRequest?.let { PrBadge(it.number, it.state) }
-                }
-            },
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = if (selected) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .combinedClickable(
+                    onClick = { actions.onOpen(row.id) },
+                    onLongClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        menu = true
+                    },
+                ),
         ) {
-            Text(
-                row.title,
-                style = if (row.unseen) MaterialTheme.typography.titleMediumEmphasized else MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) {
+                    if (row.isSpace) {
+                        SpaceMark(
+                            size = 18.dp,
+                            tint = if (row.indicator == ThreadIndicator.AWAITING_INPUT || row.indicator == ThreadIndicator.WORKING) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    } else {
+                        HarnessMark(
+                            row.harness,
+                            17.dp,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        row.title,
+                        style = if (row.unseen) MaterialTheme.typography.titleMediumEmphasized else MaterialTheme.typography.titleMedium,
+                        color = if (row.unseen) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Subline(row, hideProject = hideProject)
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    StatusLabel(row)
+                    if (!row.isSpace) {
+                        row.pullRequest?.let { PrBadge(it.number, it.state) }
+                    }
+                }
+            }
         }
         ActionMenu(
             menu,
             { menu = false },
-            listOf(
-                MenuAction(if (row.pinned) "Unpin" else "Pin", ZIcons.Pin) { model.setPinned(row.id, !row.pinned) },
-                MenuAction("Move to section…", ZIcons.Folder) { moving = true },
-                MenuAction("Rename…", ZIcons.Rename) { renaming = true },
-                MenuAction("Archive", ZIcons.Archive, destructive = true) { actions.archive(row) },
-            ),
+            if (row.isSpace) {
+                listOf(
+                    MenuAction("Rename…", ZIcons.Rename) { renaming = true },
+                    MenuAction("Archive", ZIcons.Archive, destructive = true) { actions.archive(row) },
+                )
+            } else {
+                listOf(
+                    MenuAction(if (row.pinned) "Unpin" else "Pin", ZIcons.Pin) { model.setPinned(row.id, !row.pinned) },
+                    MenuAction("Move to section…", ZIcons.Folder) { moving = true },
+                    MenuAction("Rename…", ZIcons.Rename) { renaming = true },
+                    MenuAction("Archive", ZIcons.Archive, destructive = true) { actions.archive(row) },
+                )
+            },
         )
         ChoiceMenu(
             moving,
@@ -554,16 +732,18 @@ fun SessionItem(row: SessionRow, index: Int, count: Int, actions: RowActions) {
             ),
         )
     }
-    if (renaming) RenameDialog(row.title, onDismiss = { renaming = false }) { model.rename(row.id, it) }
+    if (renaming) RenameDialog(row.title, isSpace = row.isSpace, onDismiss = { renaming = false }) { model.rename(row.id, it) }
 }
 
 @Composable
 fun HarnessTile(row: SessionRow) {
-    val tone = ProjectColors.color(row.colorIndex(), LocalDarkTheme.current)
-    Box(
-        Modifier.size(48.dp).clip(RoundedCornerShape(16.dp)).background(tone.copy(alpha = if (LocalDarkTheme.current) 0.18f else 0.12f)),
-        contentAlignment = Alignment.Center,
-    ) { HarnessMark(row.harness, 24.dp, tint = MaterialTheme.colorScheme.onSurface) }
+    Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+        if (row.isSpace) {
+            SpaceMark(18.dp, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            HarnessMark(row.harness, 18.dp, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }
 
 internal fun waitingLine(row: SessionRow): String? = waitingParts(row)?.let { (first, more) -> first + more }
@@ -575,35 +755,41 @@ internal fun waitingParts(row: SessionRow): Pair<String, String>? {
 }
 
 @Composable
-private fun Subline(row: SessionRow) {
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+private fun Subline(row: SessionRow, hideProject: Boolean = false) {
+    val muted = MaterialTheme.colorScheme.outline
+    val secondary = MaterialTheme.colorScheme.onSurfaceVariant
+    if (row.isSpace) {
+        val parts = buildList {
+            row.project?.name?.let { add(it) }
+            val n = row.spaceThreadCount.toInt()
+            if (n > 0) add(if (n == 1) "1 thread" else "$n threads")
+        }
+        val text = if (parts.isNotEmpty()) parts.joinToString(" · ") else row.goal?.takeIf { it.isNotBlank() } ?: row.preview ?: "Space"
+        Text(text, style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        return
+    }
     val waiting = waitingParts(row)
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        val project = row.project
-        if (project != null) {
-            ProjectTile(project.name, project.colorIndex.toInt(), 16.dp)
-            Spacer(Modifier.width(6.dp))
+    if (waiting != null) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(waiting.first, style = MaterialTheme.typography.bodySmall, color = secondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            if (waiting.second.isNotEmpty()) Text(waiting.second, style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 1, softWrap = false)
         }
-        if (waiting != null) {
-            val (first, more) = waiting
-            Text(first, style = MaterialTheme.typography.bodyMedium, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-            if (more.isNotEmpty()) Text(more, style = MaterialTheme.typography.bodyMedium, color = muted, maxLines = 1, softWrap = false)
-            return@Row
+        return
+    }
+    val text = if (hideProject) {
+        row.preview?.takeIf { it.isNotBlank() } ?: row.branch?.takeIf { it.isNotBlank() } ?: ""
+    } else {
+        val proj = row.project?.name
+        val detail = row.preview?.takeIf { it.isNotBlank() } ?: row.branch?.takeIf { it.isNotBlank() }
+        when {
+            proj != null && detail != null -> "$proj · $detail"
+            proj != null -> proj
+            detail != null -> detail
+            else -> row.deviceName ?: "No project"
         }
-        Text(
-            project?.name ?: row.deviceName ?: "No project",
-            style = MaterialTheme.typography.bodyMedium,
-            color = muted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-        )
-        row.branch?.takeIf { it.isNotEmpty() }?.let { branch ->
-            Spacer(Modifier.width(10.dp))
-            ZIcon(ZIcons.Branch, null, Modifier.size(14.dp), tint = muted.copy(alpha = 0.7f))
-            Spacer(Modifier.width(3.dp))
-            Text(branch, style = MaterialTheme.typography.bodyMedium, color = muted.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
+    }
+    if (text.isNotEmpty()) {
+        Text(text, style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -614,18 +800,123 @@ fun PrBadge(number: ULong, state: PullRequestState) {
         PullRequestState.MERGED -> MaterialTheme.colorScheme.primary
         PullRequestState.CLOSED -> MaterialTheme.colorScheme.error
     }
-    Surface(shape = RoundedCornerShape(8.dp), color = tone.copy(alpha = 0.12f), contentColor = tone) {
-        Row(Modifier.padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            ZIcon(ZIcons.PullRequest, null, Modifier.size(13.dp))
+    Surface(shape = RoundedCornerShape(6.dp), color = tone.copy(alpha = 0.10f), contentColor = tone) {
+        Row(Modifier.padding(horizontal = 5.dp, vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
+            ZIcon(ZIcons.PullRequest, null, Modifier.size(11.dp))
             Spacer(Modifier.width(3.dp))
-            Text("$number", style = MaterialTheme.typography.labelMediumEmphasized)
+            Text("$number", style = MaterialTheme.typography.labelSmall)
         }
     }
 }
 
 @Composable
-fun RenameDialog(current: String, onDismiss: () -> Unit, onRename: (String) -> Unit) =
-    TextPromptDialog("Rename session", current, "Rename", ZIcons.Rename, onDismiss, onRename)
+fun RenameDialog(current: String, isSpace: Boolean = false, onDismiss: () -> Unit, onRename: (String) -> Unit) =
+    TextPromptDialog(if (isSpace) "Rename space" else "Rename thread", current, "Rename", ZIcons.Rename, onDismiss, onRename)
+
+@Composable
+fun NewSpaceDialog(model: AppModel, onDismiss: () -> Unit, onCreated: (String) -> Unit) {
+    val workspace by model.workspace.collectAsState()
+    val localProjects = remember(workspace) { workspace?.projects.orEmpty().filter { !it.isCloud } }
+    val hosts = remember(workspace) { workspace?.devices.orEmpty().filter { it.isExecutionHost } }
+    var name by remember { mutableStateOf("") }
+    var goal by remember { mutableStateOf("") }
+    val defaultDraft = model.lastDraft
+    var projectId by remember(localProjects) {
+        mutableStateOf(
+            defaultDraft.projectId?.takeIf { id -> localProjects.any { it.id == id } }
+                ?: (localProjects.firstOrNull { it.deviceOnline } ?: localProjects.firstOrNull())?.id,
+        )
+    }
+    val hostId = if (projectId == null) (hosts.firstOrNull { it.online } ?: hosts.firstOrNull())?.id else null
+    var pickingProject by remember { mutableStateOf(false) }
+    val pickedProject = localProjects.firstOrNull { it.id == projectId }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { SpaceMark(24.dp, tint = MaterialTheme.colorScheme.primary) },
+        title = { Text("New space") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Name") },
+                    placeholder = { Text("e.g. Mobile Polish") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = goal,
+                    onValueChange = { goal = it },
+                    label = { Text("Goal (optional)") },
+                    placeholder = { Text("What should this space coordinate?") },
+                    minLines = 2,
+                    maxLines = 4,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Box {
+                    Surface(
+                        onClick = { pickingProject = true },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            ZIcon(if (pickedProject != null) ZIcons.Project else ZIcons.Laptop, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                pickedProject?.let { "${it.groupName} · ${it.deviceName ?: "Host"}" }
+                                    ?: hosts.firstOrNull { it.id == hostId }?.name
+                                    ?: "No computer available",
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            ZIcon(ZIcons.ChevronDown, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    ChoiceMenu(
+                        pickingProject,
+                        { pickingProject = false },
+                        listOf(
+                            MenuSection(
+                                "Project",
+                                localProjects.map { p ->
+                                    MenuChoice(p.groupName, p.id == projectId, p.deviceName) { projectId = p.id }
+                                } + listOf(MenuChoice("No project", projectId == null) { projectId = null }),
+                            ),
+                        ),
+                    )
+                }
+                Text(
+                    "A space speaks first when created, then stays quiet unless it chooses to reply.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val id = model.createSpace(
+                        name = name.trim(),
+                        goal = goal.trim().ifEmpty { null },
+                        projectId = projectId,
+                        hostId = hostId,
+                        harness = defaultDraft.harness,
+                        model = defaultDraft.model,
+                        effort = defaultDraft.effort,
+                    )
+                    if (id != null) onCreated(id) else model.toast("Choose a local project or computer to host the space.")
+                },
+                enabled = name.isNotBlank() && (projectId != null || hostId != null),
+            ) { Text("Create") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
 
 @Composable
 fun TextPromptDialog(title: String, current: String, confirm: String, icon: Int, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
@@ -684,16 +975,17 @@ private fun ReorderPinsSheet(model: AppModel, pinned: List<SessionRow>, onDismis
 @Composable
 private fun EmptyState(filter: Filter) {
     Column(Modifier.fillMaxWidth().padding(48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        ZIcon(ZIcons.Chat, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.outline)
-        Spacer(Modifier.height(12.dp))
+        ZIcon(ZIcons.Thread, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.outline)
+        Spacer(Modifier.height(10.dp))
         Text(
             when (filter) {
-                Filter.All -> "No sessions yet"
+                Filter.All -> "No threads yet"
                 Filter.NeedsYou -> "Nothing needs you"
                 Filter.Working -> "No agents working"
                 Filter.Pinned -> "Nothing pinned"
             },
-            style = MaterialTheme.typography.titleLarge,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }

@@ -15,7 +15,7 @@ use pacific_proto::{
     UserInputQuestion,
 };
 
-use crate::doc_host::{ChatDocHandle, DocHost};
+use crate::doc_host::{ThreadDocHandle, DocHost};
 
 #[path = "session_activity.rs"]
 mod activity;
@@ -231,7 +231,7 @@ struct RunHandle {
     shutdown_cut: std::sync::atomic::AtomicBool,
     credential: Option<String>,
     binary: Option<String>,
-    side_chats_only: bool,
+    side_threads_only: bool,
     code_mode: bool,
     pacific_mcp_only: bool,
     delegation: pacific_mcp::Delegation,
@@ -393,7 +393,7 @@ struct Inner {
     resuming: Mutex<std::collections::HashSet<String>>,
     runtime_waits: Mutex<HashMap<String, pacific_proto::SessionWaiting>>,
     cli_shim_ready: std::sync::atomic::AtomicBool,
-    wait_state: Mutex<HashMap<String, ChatWaitState>>,
+    wait_state: Mutex<HashMap<String, ThreadWaitState>>,
     auth_dispatches: Mutex<HashMap<String, HashMap<Option<u64>, GrantDispatchBuffer>>>,
     dispatch_wakes: Mutex<HashMap<String, Arc<tokio::sync::Notify>>>,
 }
@@ -423,12 +423,12 @@ impl DrainedCliDispatches {
 }
 
 #[derive(Default)]
-struct ChatWaitState {
+struct ThreadWaitState {
     open_tools: usize,
     auth_wait_ids: std::collections::HashSet<u64>,
 }
 
-impl ChatWaitState {
+impl ThreadWaitState {
     fn is_blocked(&self) -> bool {
         !self.auth_wait_ids.is_empty()
             && (self.open_tools == 0 || self.auth_wait_ids.len() >= self.open_tools)
@@ -470,21 +470,21 @@ impl Viewers {
         self.sender().send_modify(|generation| *generation = generation.wrapping_add(1));
     }
 
-    fn state(&self, chat_id: &str) -> ViewState {
-        lock(&self.open).get(chat_id).copied().unwrap_or_default()
+    fn state(&self, thread_id: &str) -> ViewState {
+        lock(&self.open).get(thread_id).copied().unwrap_or_default()
     }
 }
 
 pub struct Viewer {
     viewers: Arc<Viewers>,
-    chat_id: String,
+    thread_id: String,
 }
 
 impl Drop for Viewer {
     fn drop(&mut self) {
         {
             let mut open = lock(&self.viewers.open);
-            if let Some(state) = open.get_mut(&self.chat_id) {
+            if let Some(state) = open.get_mut(&self.thread_id) {
                 state.count = state.count.saturating_sub(1);
                 if state.count == 0 {
                     state.left_at = Some(tokio::time::Instant::now());
@@ -497,11 +497,11 @@ impl Drop for Viewer {
 
 fn window_now(
     inner: &Inner,
-    chat_id: &str,
+    thread_id: &str,
     watched_idle: std::time::Duration,
     unwatched_idle: std::time::Duration,
 ) -> std::time::Duration {
-    if inner.view_state(chat_id).0 {
+    if inner.view_state(thread_id).0 {
         watched_idle
     } else {
         unwatched_idle
@@ -614,30 +614,30 @@ impl SessionsEngine {
             .clone()
     }
 
-    pub(crate) fn note_handed(&self, chat_id: &str, handed: AgentEvent) -> bool {
-        self.turn_in_flight(chat_id) && self.inject_event(chat_id, handed)
+    pub(crate) fn note_handed(&self, thread_id: &str, handed: AgentEvent) -> bool {
+        self.turn_in_flight(thread_id) && self.inject_event(thread_id, handed)
     }
 
-    pub(crate) fn refresh_delegated(&self, chat_id: &str) {
-        self.inner.refresh_delegated(chat_id);
+    pub(crate) fn refresh_delegated(&self, thread_id: &str) {
+        self.inner.refresh_delegated(thread_id);
     }
 
-    pub(crate) fn stop_delegated(&self, chat_id: &str) -> Vec<String> {
+    pub(crate) fn stop_delegated(&self, thread_id: &str) -> Vec<String> {
         let Some(delegations) = self.inner.delegations.get() else {
             return Vec::new();
         };
         let turn = self
-            .turn_in_flight(chat_id)
+            .turn_in_flight(thread_id)
             .then(|| self.inner.doc_host())
             .flatten()
-            .map(|host| crate::delegation::current_turn(&host, chat_id));
-        let held = delegations.waiting_on(chat_id).is_some();
-        let stopped = delegations.stop_parent(chat_id, turn.as_deref());
+            .map(|host| crate::delegation::current_turn(&host, thread_id));
+        let held = delegations.waiting_on(thread_id).is_some();
+        let stopped = delegations.stop_parent(thread_id, turn.as_deref(), crate::delegation::Stopping::Turn);
         if held {
-            lock(&self.inner.held_ends).remove(chat_id);
-            if turn.is_none() && !self.turn_in_flight(chat_id) {
+            lock(&self.inner.held_ends).remove(thread_id);
+            if turn.is_none() && !self.turn_in_flight(thread_id) {
                 self.inner.set_status_with_completion(
-                    chat_id,
+                    thread_id,
                     SessionStatus::Idle,
                     false,
                     None,
@@ -645,7 +645,7 @@ impl SessionsEngine {
                 );
             }
         }
-        stopped.into_iter().map(|task| task.child_chat_id).collect()
+        stopped.into_iter().map(|task| task.child_thread_id).collect()
     }
 
     pub(crate) fn voice_manager(&self) -> crate::voice::VoiceManager {
@@ -715,24 +715,24 @@ impl SessionsEngine {
         let tools_pool = pool.clone();
         let inner_weak = Arc::downgrade(&self.inner);
         let wait_observer: pacific_mcp::BlockingWaitObserver =
-            Arc::new(move |chat_id: &str, wait_id: u64, active: bool| {
+            Arc::new(move |thread_id: &str, wait_id: u64, active: bool| {
                 if let Some(inner) = inner_weak.upgrade() {
-                    inner.note_auth_blocking_wait(chat_id, wait_id, active);
+                    inner.note_auth_blocking_wait(thread_id, wait_id, active);
                 }
             });
         let inner_weak_dispatch = Arc::downgrade(&self.inner);
         let dispatch_observer: pacific_mcp::ToolDispatchObserver =
-            Arc::new(move |chat_id: &str, dispatch: pacific_mcp::AuthenticatedToolDispatch| {
+            Arc::new(move |thread_id: &str, dispatch: pacific_mcp::AuthenticatedToolDispatch| {
                 if let Some(inner) = inner_weak_dispatch.upgrade() {
-                    inner.note_auth_tool_dispatch(chat_id, dispatch);
+                    inner.note_auth_tool_dispatch(thread_id, dispatch);
                 }
             });
         let factory: pacific_mcp::http::ToolsFactory = Arc::new(move |origin: &pacific_mcp::Origin| {
-            let chat = origin.chat_id.clone().unwrap_or_default();
+            let thread = origin.thread_id.clone().unwrap_or_default();
             Arc::new(
                 pacific_mcp::Tools::with_pool(
                     Arc::new(pacific_mcp::Pacific::with_client(
-                        pacific_rpc::memory_client(pacific_rpc::agent_service(service.clone(), chat)),
+                        pacific_rpc::memory_client(pacific_rpc::agent_service(service.clone(), thread)),
                         origin.clone(),
                     )),
                     tools_pool.clone(),
@@ -745,10 +745,10 @@ impl SessionsEngine {
             pacific_mcp::http::McpHttpServer::bind_with_backends(factory, external, pool).await?;
         #[cfg(unix)]
         endpoint.set_peer_authorizer(Arc::new(|peer_pid: u32, origin: &pacific_mcp::Origin| {
-            let Some(chat_id) = origin.chat_id.as_deref().filter(|s| !s.is_empty()) else {
+            let Some(thread_id) = origin.thread_id.as_deref().filter(|s| !s.is_empty()) else {
                 return false;
             };
-            pacific_harness::process::registry::authorize_peer_pid_for_chat(peer_pid, chat_id)
+            pacific_harness::process::registry::authorize_peer_pid_for_thread(peer_pid, thread_id)
         }));
         *lock(&self.inner.mcp_endpoint) = Some(Arc::new(endpoint));
         Ok(())
@@ -760,15 +760,15 @@ impl SessionsEngine {
         }
     }
 
-    pub fn retain_viewer(&self, chat_id: &str) -> Viewer {
+    pub fn retain_viewer(&self, thread_id: &str) -> Viewer {
         lock(&self.inner.viewers.open)
-            .entry(chat_id.to_owned())
+            .entry(thread_id.to_owned())
             .or_default()
             .count += 1;
         self.inner.viewers.bump();
         Viewer {
             viewers: self.inner.viewers.clone(),
-            chat_id: chat_id.to_owned(),
+            thread_id: thread_id.to_owned(),
         }
     }
 
@@ -808,26 +808,26 @@ impl SessionsEngine {
         let _ = self.inner.titles.set(titles);
     }
 
-    pub fn follow_chat_deletions(&self, mut chats: watch::Receiver<Vec<pacific_proto::Chat>>) {
+    pub fn follow_thread_deletions(&self, mut threads: watch::Receiver<Vec<pacific_proto::Thread>>) {
         let weak = Arc::downgrade(&self.inner);
         let mut known: std::collections::HashSet<String> =
-            chats.borrow_and_update().iter().map(|c| c.id.clone()).collect();
+            threads.borrow_and_update().iter().map(|c| c.id.clone()).collect();
         tokio::spawn(async move {
-            while chats.changed().await.is_ok() {
+            while threads.changed().await.is_ok() {
                 let now: std::collections::HashSet<String> =
-                    chats.borrow_and_update().iter().map(|c| c.id.clone()).collect();
+                    threads.borrow_and_update().iter().map(|c| c.id.clone()).collect();
                 let Some(inner) = weak.upgrade() else { return };
                 let sessions = SessionsEngine { inner };
                 for gone in known.difference(&now) {
                     if !sessions.has_run(gone) {
                         continue;
                     }
-                    tracing::info!(chat = %gone, "chat deleted; ending its run");
+                    tracing::info!(thread = %gone, "thread deleted; ending its run");
                     let sessions = sessions.clone();
-                    let chat_id = gone.clone();
+                    let thread_id = gone.clone();
                     tokio::spawn(async move {
-                        if let Err(err) = sessions.terminate(&chat_id).await {
-                            tracing::warn!(chat = %chat_id, error = %err, "ending a deleted chat's run failed");
+                        if let Err(err) = sessions.terminate(&thread_id).await {
+                            tracing::warn!(thread = %thread_id, error = %err, "ending a deleted thread's run failed");
                         }
                     });
                 }
@@ -840,18 +840,18 @@ impl SessionsEngine {
         let _ = self.inner.turn_listener.set(listener);
     }
 
-    fn note_turn_start(&self, chat_id: &str, cwd: &str) {
+    fn note_turn_start(&self, thread_id: &str, cwd: &str) {
         if let Some(listener) = self.inner.turn_listener.get() {
-            listener(chat_id, cwd);
+            listener(thread_id, cwd);
         }
     }
 
-    fn doc_handle(&self, chat_id: &str) -> Result<Arc<ChatDocHandle>, EngineError> {
+    fn doc_handle(&self, thread_id: &str) -> Result<Arc<ThreadDocHandle>, EngineError> {
         let host = self
             .inner
             .doc_host()
             .ok_or_else(|| EngineError::Other("doc host not wired into sessions engine".into()))?;
-        host.open(chat_id)
+        host.open(thread_id)
     }
 
     pub fn watch_sessions(&self) -> watch::Receiver<Vec<Session>> {
@@ -863,12 +863,12 @@ impl SessionsEngine {
     }
 
     #[cfg(test)]
-    pub(crate) fn seed_status(&self, chat_id: &str, status: SessionStatus) {
-        self.inner.set_status(chat_id, status, true);
+    pub(crate) fn seed_status(&self, thread_id: &str, status: SessionStatus) {
+        self.inner.set_status(thread_id, status, true);
     }
 
-    pub fn session_status(&self, chat_id: &str) -> Option<Session> {
-        lock(&self.inner.statuses).get(chat_id).cloned()
+    pub fn session_status(&self, thread_id: &str) -> Option<Session> {
+        lock(&self.inner.statuses).get(thread_id).cloned()
     }
 
     pub fn steers_mid_turn(&self, harness: HarnessId) -> bool {
@@ -880,34 +880,34 @@ impl SessionsEngine {
             .is_some_and(HarnessDescriptor::steers_mid_turn)
     }
 
-    pub fn turn_started_ms(&self, chat_id: &str) -> Option<i64> {
+    pub fn turn_started_ms(&self, thread_id: &str) -> Option<i64> {
         lock(&self.inner.statuses)
-            .get(chat_id)
+            .get(thread_id)
             .filter(|session| is_active(session))
             .and_then(|session| session.started_at)
             .map(|started| started.timestamp_millis())
     }
 
-    pub fn turn_in_flight(&self, chat_id: &str) -> bool {
+    pub fn turn_in_flight(&self, thread_id: &str) -> bool {
         lock(&self.inner.statuses)
-            .get(chat_id)
+            .get(thread_id)
             .is_some_and(is_active)
     }
 
-    pub fn holds_background_work(&self, chat_id: &str) -> bool {
+    pub fn holds_background_work(&self, thread_id: &str) -> bool {
         lock(&self.inner.runs)
-            .get(chat_id)
+            .get(thread_id)
             .is_some_and(|h| h.turn.background_live())
     }
 
     pub fn await_background(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         task_ids: &[String],
         waiting: bool,
     ) -> Result<pacific_harness::MarkOutcome, AwaitRefused> {
         let turn = lock(&self.inner.runs)
-            .get(chat_id)
+            .get(thread_id)
             .map(|h| h.turn.clone())
             .ok_or(AwaitRefused::NoRun)?;
         turn.mark_awaited(task_ids, waiting).map_err(|refused| match refused {
@@ -915,94 +915,94 @@ impl SessionsEngine {
         })
     }
 
-    pub fn stop_waiting(&self, chat_id: &str) -> bool {
-        let Some(turn) = lock(&self.inner.runs).get(chat_id).map(|h| h.turn.clone()) else {
+    pub fn stop_waiting(&self, thread_id: &str) -> bool {
+        let Some(turn) = lock(&self.inner.runs).get(thread_id).map(|h| h.turn.clone()) else {
             return false;
         };
         turn.clear_awaited();
         true
     }
 
-    pub fn show_command(&self, chat_id: &str, command: crate::commands::CommandTask) {
+    pub fn show_command(&self, thread_id: &str, command: crate::commands::CommandTask) {
         lock(&self.inner.command_tasks)
-            .entry(chat_id.to_owned())
+            .entry(thread_id.to_owned())
             .or_default()
             .push(command);
-        self.inner.publish_background_tasks(chat_id);
+        self.inner.publish_background_tasks(thread_id);
     }
 
     pub fn retain_commands(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         device: &Option<String>,
         keep: impl Fn(&str) -> bool,
     ) {
         let changed = {
             let mut shown = lock(&self.inner.command_tasks);
-            let Some(commands) = shown.get_mut(chat_id) else {
+            let Some(commands) = shown.get_mut(thread_id) else {
                 return;
             };
             let before = commands.len();
             commands.retain(|c| &c.device != device || keep(&c.id));
             let changed = commands.len() != before;
             if commands.is_empty() {
-                shown.remove(chat_id);
+                shown.remove(thread_id);
             }
             changed
         };
         if changed {
-            self.inner.publish_background_tasks(chat_id);
+            self.inner.publish_background_tasks(thread_id);
         }
     }
 
-    pub fn hide_command(&self, chat_id: &str, task_id: &str) {
+    pub fn hide_command(&self, thread_id: &str, task_id: &str) {
         let device = lock(&self.inner.command_tasks)
-            .get(chat_id)
+            .get(thread_id)
             .and_then(|commands| commands.iter().find(|c| c.task.id == task_id))
             .map(|c| (c.device.clone(), c.id.clone()));
         if let Some((device, id)) = device {
-            self.retain_commands(chat_id, &device, |shown| shown != id);
+            self.retain_commands(thread_id, &device, |shown| shown != id);
         }
     }
 
-    pub fn shown_commands_on(&self, chat_id: &str, device: &Option<String>) -> usize {
+    pub fn shown_commands_on(&self, thread_id: &str, device: &Option<String>) -> usize {
         lock(&self.inner.command_tasks)
-            .get(chat_id)
+            .get(thread_id)
             .map_or(0, |commands| {
                 commands.iter().filter(|c| &c.device == device).count()
             })
     }
 
-    pub fn heartbeat(&self, chat_id: &str) {
-        self.inner.touch_session(chat_id);
+    pub fn heartbeat(&self, thread_id: &str) {
+        self.inner.touch_session(thread_id);
     }
 
     pub(crate) fn heartbeat_and_next_in<'a>(
         &self,
-        chat_ids: impl IntoIterator<Item = &'a str>,
+        thread_ids: impl IntoIterator<Item = &'a str>,
     ) -> Option<std::time::Duration> {
-        self.inner.touch_sessions_and_next_in(chat_ids)
+        self.inner.touch_sessions_and_next_in(thread_ids)
     }
 
     #[cfg(test)]
-    pub(crate) fn set_updated_at_for_tests(&self, chat_id: &str, updated_at: chrono::DateTime<Utc>) {
-        if let Some(entry) = lock(&self.inner.statuses).get_mut(chat_id) {
+    pub(crate) fn set_updated_at_for_tests(&self, thread_id: &str, updated_at: chrono::DateTime<Utc>) {
+        if let Some(entry) = lock(&self.inner.statuses).get_mut(thread_id) {
             entry.updated_at = updated_at;
         }
     }
 
-    pub fn stop_background_task(&self, chat_id: &str, task_id: &str) -> bool {
+    pub fn stop_background_task(&self, thread_id: &str, task_id: &str) -> bool {
         lock(&self.inner.runs)
-            .get(chat_id)
+            .get(thread_id)
             .is_some_and(|h| h.turn.stop_background_process(task_id))
     }
 
     pub async fn background_task_output(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         task_id: &str,
     ) -> Option<pacific_proto::BackgroundTaskOutput> {
-        let turn = lock(&self.inner.runs).get(chat_id)?.turn.clone();
+        let turn = lock(&self.inner.runs).get(thread_id)?.turn.clone();
         let task_id = task_id.to_owned();
         tokio::task::spawn_blocking(move || turn.background_output(&task_id))
             .await
@@ -1112,33 +1112,33 @@ impl SessionsEngine {
         let parked: Vec<String> = lock(&self.inner.runs)
             .iter()
             .filter(|(_, run)| run.turn.background_live())
-            .map(|(chat, _)| chat.clone())
+            .map(|(thread, _)| thread.clone())
             .collect();
         parked
             .iter()
-            .filter(|chat| !self.turn_in_flight(chat))
+            .filter(|thread| !self.turn_in_flight(thread))
             .count()
     }
 
-    pub fn chats_with_work(&self) -> Vec<String> {
-        let mut chats: std::collections::BTreeSet<String> = lock(&self.inner.statuses)
+    pub fn threads_with_work(&self) -> Vec<String> {
+        let mut threads: std::collections::BTreeSet<String> = lock(&self.inner.statuses)
             .iter()
             .filter(|(_, session)| is_active(session))
-            .map(|(chat, _)| chat.clone())
+            .map(|(thread, _)| thread.clone())
             .collect();
-        chats.extend(
+        threads.extend(
             lock(&self.inner.runs)
                 .iter()
                 .filter(|(_, run)| run.turn.background_live())
-                .map(|(chat, _)| chat.clone()),
+                .map(|(thread, _)| thread.clone()),
         );
-        chats.into_iter().collect()
+        threads.into_iter().collect()
     }
 
     pub fn forget_harness_session(&self, chat_id: &str) {
         lock(&self.inner.harness_sessions).remove(chat_id);
         if let Some(ws) = self.inner.workspace() {
-            ws.set_chat_harness_session(chat_id, "", "", None);
+            ws.set_thread_harness_session(chat_id, "", "", None);
         }
     }
 
@@ -1169,13 +1169,13 @@ impl SessionsEngine {
 
     pub fn defers_to_turn_end(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         request: Option<(HarnessId, &RunRequest)>,
     ) -> bool {
-        if !self.turn_in_flight(chat_id) {
+        if !self.turn_in_flight(thread_id) {
             return false;
         }
-        let live = lock(&self.inner.runs).get(chat_id).map(|h| {
+        let live = lock(&self.inner.runs).get(thread_id).map(|h| {
             (
                 h.runtime_config.harness_id,
                 h.steerable
@@ -1185,23 +1185,23 @@ impl SessionsEngine {
         live.is_some_and(|(harness, routable)| routable && !self.steers_mid_turn(harness))
     }
 
-    pub fn live_harness(&self, chat_id: &str) -> Option<HarnessId> {
-        if !self.turn_in_flight(chat_id) {
+    pub fn live_harness(&self, thread_id: &str) -> Option<HarnessId> {
+        if !self.turn_in_flight(thread_id) {
             return None;
         }
-        lock(&self.inner.runs).get(chat_id).map(|h| h.runtime_config.harness_id)
+        lock(&self.inner.runs).get(thread_id).map(|h| h.runtime_config.harness_id)
     }
 
     pub fn live_run_matches_config(
         &self,
-        chat_id: &str,
-        config: &pacific_proto::ChatConfig,
+        thread_id: &str,
+        config: &pacific_proto::ThreadConfig,
     ) -> bool {
-        if !self.turn_in_flight(chat_id) {
+        if !self.turn_in_flight(thread_id) {
             return true;
         }
         let runs = lock(&self.inner.runs);
-        let Some(handle) = runs.get(chat_id) else {
+        let Some(handle) = runs.get(thread_id) else {
             return true;
         };
         let r = &handle.runtime_config.request;
@@ -1213,47 +1213,47 @@ impl SessionsEngine {
 
     pub fn note_provider_switch(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         harness_id: HarnessId,
-        doc: &ChatDocHandle,
+        doc: &ThreadDocHandle,
         before_message_id: Option<&str>,
     ) {
         self.inner
-            .note_provider_switch(chat_id, harness_id, doc, before_message_id);
+            .note_provider_switch(thread_id, harness_id, doc, before_message_id);
     }
 
-    pub fn live_run_update_pending(&self, chat_id: &str) -> bool {
+    pub fn live_run_update_pending(&self, thread_id: &str) -> bool {
         let harness = lock(&self.inner.runs)
-            .get(chat_id)
+            .get(thread_id)
             .map(|h| h.runtime_config.harness_id);
         harness.is_some_and(|harness| self.inner.registry.update_pending(harness))
     }
 
-    pub fn live_run_steerable(&self, chat_id: &str) -> bool {
+    pub fn live_run_steerable(&self, thread_id: &str) -> bool {
         lock(&self.inner.runs)
-            .get(chat_id)
+            .get(thread_id)
             .is_some_and(|h| h.steerable && !h.retiring.load(std::sync::atomic::Ordering::Acquire))
     }
 
-    pub fn last_request(&self, chat_id: &str) -> Option<RunRequest> {
-        lock(&self.inner.last_requests).get(chat_id).cloned()
+    pub fn last_request(&self, thread_id: &str) -> Option<RunRequest> {
+        lock(&self.inner.last_requests).get(thread_id).cloned()
     }
 
     pub fn subscribe(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         after_seq: u64,
     ) -> Result<(Vec<JournaledEvent>, broadcast::Receiver<JournaledEvent>), EngineError> {
         let rx = {
             let mut hubs = lock(&self.inner.hubs);
-            hubs.entry(chat_id.to_string())
+            hubs.entry(thread_id.to_string())
                 .or_insert_with(|| broadcast::channel(1024).0)
                 .subscribe()
         };
         let replay = self
             .inner
             .journal
-            .replay(chat_id, after_seq)?
+            .replay(thread_id, after_seq)?
             .into_iter()
             .map(|(seq, event)| JournaledEvent { seq, event })
             .collect();
@@ -1262,12 +1262,12 @@ impl SessionsEngine {
 
     pub async fn start_idle(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         request: RunRequest,
     ) -> Result<String, EngineError> {
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
         loop {
-            let stale = lock(&self.inner.runs).get(chat_id).map(|run| {
+            let stale = lock(&self.inner.runs).get(thread_id).map(|run| {
                 (
                     run.voice.as_ref().is_some_and(|v| v.invalidated()),
                     run.voice_active.live(),
@@ -1275,12 +1275,12 @@ impl SessionsEngine {
             });
             match stale {
                 Some((true, false)) => {
-                    if self.turn_in_flight(chat_id) {
+                    if self.turn_in_flight(thread_id) {
                         return Err(EngineError::Other(
                             "identity changed during delegated work".into(),
                         ));
                     }
-                    self.interrupt(chat_id).await?;
+                    self.interrupt(thread_id).await?;
                     break;
                 }
                 Some((true, _)) => {
@@ -1293,7 +1293,7 @@ impl SessionsEngine {
             }
         }
         self.dispatch_inner(
-            chat_id,
+            thread_id,
             HarnessId::Codex,
             request,
             None,
@@ -1307,14 +1307,14 @@ impl SessionsEngine {
 
     pub(crate) fn take_voice_bridge(
         &self,
-        chat_id: &str,
+        thread_id: &str,
     ) -> Option<(
         pacific_harness::codex::realtime::RealtimeHandle,
         tokio::sync::broadcast::Receiver<pacific_proto::voice::VoiceEvent>,
         Arc<VoiceActivity>,
     )> {
         let mut runs = lock(&self.inner.runs);
-        let run = runs.get_mut(chat_id)?;
+        let run = runs.get_mut(thread_id)?;
         Some((
             run.voice.clone()?,
             run.voice.as_ref()?.events.subscribe(),
@@ -1324,19 +1324,19 @@ impl SessionsEngine {
 
     pub async fn dispatch(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         harness_id: HarnessId,
         request: RunRequest,
         message_id: Option<String>,
     ) -> Result<String, EngineError> {
-        self.dispatch_with(chat_id, harness_id, request, message_id, false, 0, None)
+        self.dispatch_with(thread_id, harness_id, request, message_id, false, 0, None)
             .await
     }
 
     #[allow(clippy::too_many_arguments)]
     fn dispatch_with<'a>(
         &'a self,
-        chat_id: &'a str,
+        thread_id: &'a str,
         harness_id: HarnessId,
         request: RunRequest,
         message_id: Option<String>,
@@ -1345,7 +1345,7 @@ impl SessionsEngine {
         stops_seen: Option<u64>,
     ) -> futures::future::BoxFuture<'a, Result<String, EngineError>> {
         Box::pin(self.dispatch_inner(
-            chat_id,
+            thread_id,
             harness_id,
             request,
             message_id,
@@ -1359,7 +1359,7 @@ impl SessionsEngine {
     #[allow(clippy::too_many_arguments)]
     async fn dispatch_inner(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         harness_id: HarnessId,
         mut request: RunRequest,
         mut message_id: Option<String>,
@@ -1374,16 +1374,16 @@ impl SessionsEngine {
             .get()
             .cloned()
             .unwrap_or_else(|| crate::repos::home_dir().join(pacific_proto::HOME_FOLDER).join("scratch"));
-        request.cwd = crate::repos::resolve_chat_cwd(&request.cwd, &scratch_root)
+        request.cwd = crate::repos::resolve_thread_cwd(&request.cwd, &scratch_root)
             .map_err(EngineError::Other)?;
         pacific_proto::invocation::validate_harness_invocations(&request.prompt, harness_id)
             .map_err(EngineError::Other)?;
         if let Some(id) = &message_id
-            && self.inner.reviving(chat_id, id)
-            && lock(&self.inner.runs).contains_key(chat_id)
+            && self.inner.reviving(thread_id, id)
+            && lock(&self.inner.runs).contains_key(thread_id)
         {
-            self.inner.drop_revival(chat_id, id);
-            tracing::info!(chat = %chat_id, "auto-resume skipped: the chat moved on");
+            self.inner.drop_revival(thread_id, id);
+            tracing::info!(thread = %thread_id, "auto-resume skipped: the thread moved on");
             return Ok(String::new());
         }
         request.mcp = None;
@@ -1392,7 +1392,7 @@ impl SessionsEngine {
         request.disable_native_subagents = false;
         request.code_mode = false;
         request.pacific_mcp_only = false;
-        let routed = lock(&self.inner.runs).get(chat_id).map(|h| {
+        let routed = lock(&self.inner.runs).get(thread_id).map(|h| {
             (
                 h.run_id.clone(),
                 h.steerable && !h.retiring.load(std::sync::atomic::Ordering::Acquire),
@@ -1406,7 +1406,7 @@ impl SessionsEngine {
                 h.credential.clone(),
                 h.binary.clone(),
                 h.runtime_config.harness.clone(),
-                h.side_chats_only,
+                h.side_threads_only,
                 h.code_mode,
                 h.pacific_mcp_only,
                 h.delegation,
@@ -1427,7 +1427,7 @@ impl SessionsEngine {
             credential,
             binary,
             live_harness,
-            side_chats_only,
+            side_threads_only,
             code_mode,
             pacific_mcp_only,
             delegation,
@@ -1443,17 +1443,17 @@ impl SessionsEngine {
                 };
             }
             let route = if self
-                .credential_changed(chat_id, harness_id, credential.as_deref())
+                .credential_changed(thread_id, harness_id, credential.as_deref())
                 .await
                 || self
-                    .binary_changed(chat_id, harness_id, live_harness, binary.as_deref())
+                    .binary_changed(thread_id, harness_id, live_harness, binary.as_deref())
                     .await
-                || self.native_subagents_changed(chat_id, harness_id, side_chats_only)
-                || self.code_mode_changed(chat_id, harness_id, code_mode)
-                || self.pacific_mcp_only_changed(chat_id, harness_id, pacific_mcp_only)
-                || self.delegation_changed(chat_id, delegation)
-                || self.extra_mcp_changed(chat_id, harness_id, &request, &extra_mcp_key)
-                || self.tools_mode_changed(chat_id, harness_id, &request, tools_mode)
+                || self.native_subagents_changed(thread_id, harness_id, side_threads_only)
+                || self.code_mode_changed(thread_id, harness_id, code_mode)
+                || self.pacific_mcp_only_changed(thread_id, harness_id, pacific_mcp_only)
+                || self.delegation_changed(thread_id, delegation)
+                || self.extra_mcp_changed(thread_id, harness_id, &request, &extra_mcp_key)
+                || self.tools_mode_changed(thread_id, harness_id, &request, tools_mode)
             {
                 None
             } else {
@@ -1465,7 +1465,7 @@ impl SessionsEngine {
             let reconfigure = route == Some(true);
             let accepted = if steerable && same_runtime {
                 bootstrap =
-                    self.warm_fork_history(chat_id, harness_id, &request.prompt, &history_sent);
+                    self.warm_fork_history(thread_id, harness_id, &request.prompt, &history_sent);
                 let delivered = bootstrap.as_deref().unwrap_or(&request.prompt);
                 let message = SteerMessage {
                     prompt: if harness_id == HarnessId::Opencode {
@@ -1478,7 +1478,7 @@ impl SessionsEngine {
                     config: reconfigure.then(|| Box::new(request.clone())),
                 };
                 if let Ok(permit) = steer_tx.reserve().await {
-                    let handle = self.doc_handle(chat_id)?;
+                    let handle = self.doc_handle(thread_id)?;
                     match self.inner.registry.while_update_clear(harness_id, || {
                         let mut st = lock(&turn_state);
                         let mut pending = lock(&ledger);
@@ -1516,20 +1516,20 @@ impl SessionsEngine {
             if accepted {
                 if reconfigure {
                     if let Some(h) = lock(&self.inner.runs)
-                        .get_mut(chat_id)
+                        .get_mut(thread_id)
                         .filter(|h| h.run_id == run_id)
                     {
                         h.runtime_config.request = request.clone();
                     }
-                    lock(&self.inner.last_requests).insert(chat_id.to_string(), request.clone());
+                    lock(&self.inner.last_requests).insert(thread_id.to_string(), request.clone());
                 }
-                self.note_turn_start(chat_id, &request.cwd);
-                if self.is_live(chat_id, &run_id) {
+                self.note_turn_start(thread_id, &request.cwd);
+                if self.is_live(thread_id, &run_id) {
                     if bootstrap.is_some() {
                         history_sent.store(true, std::sync::atomic::Ordering::Release);
                     }
-                    self.set_status(chat_id, SessionStatus::Working, false);
-                    self.inner.note_message(chat_id, &request.prompt);
+                    self.set_status(thread_id, SessionStatus::Working, false);
+                    self.inner.note_message(thread_id, &request.prompt);
                     return Ok(run_id);
                 }
                 let reclaimed = {
@@ -1539,48 +1539,48 @@ impl SessionsEngine {
                     ledger.entries.len() != before
                 };
                 if !reclaimed {
-                    self.inner.note_message(chat_id, &request.prompt);
+                    self.inner.note_message(thread_id, &request.prompt);
                     return Ok(run_id);
                 }
                 message_id = Some(user_id);
             }
             if !same_runtime {
                 tracing::info!(
-                    chat = %chat_id,
+                    thread = %thread_id,
                     "restarting live harness to apply changed run configuration"
                 );
             }
-            self.terminate(chat_id).await?;
+            self.terminate(thread_id).await?;
         }
 
         if let Some(id) = &message_id
             && lock(&self.inner.cancelled_sends)
-                .get_mut(chat_id)
+                .get_mut(thread_id)
                 .is_some_and(|ids| ids.remove(id))
         {
-            tracing::info!(chat = %chat_id, "message cancelled by a later Stop: not dispatched");
+            tracing::info!(thread = %thread_id, "message cancelled by a later Stop: not dispatched");
             return Ok(String::new());
         }
-        tracing::debug!(target: "first_word", chat = %chat_id, "dispatch: fresh run");
+        tracing::debug!(target: "first_word", thread = %thread_id, "dispatch: fresh run");
         let harness = self.inner.registry.resolve(harness_id)?;
-        let handle = self.doc_handle(chat_id)?;
+        let handle = self.doc_handle(thread_id)?;
         let user_id = message_id.unwrap_or_else(new_id);
         let revival = {
             let mut revivals = lock(&self.inner.revivals);
-            match revivals.get(chat_id) {
-                Some(revival) if revival.message_id == user_id => revivals.remove(chat_id),
+            match revivals.get(thread_id) {
+                Some(revival) if revival.message_id == user_id => revivals.remove(thread_id),
                 _ => None,
             }
         };
         if !idle && revival.is_none() && !startup_retry && spawn_attempt == 0 {
-            self.inner.journal.clear_resume_attempts(chat_id);
+            self.inner.journal.clear_resume_attempts(thread_id);
         }
         if !idle {
             self.inner
-                .note_provider_switch(chat_id, harness_id, &handle, Some(&user_id));
+                .note_provider_switch(thread_id, harness_id, &handle, Some(&user_id));
             handle.write_user_message(&user_id, &request.prompt, now_ms())?;
         }
-        let credential = self.inner.registry.run_credential(harness_id, Some(chat_id)).await;
+        let credential = self.inner.registry.run_credential(harness_id, Some(thread_id)).await;
         let binary = {
             let harness = harness.clone();
             tokio::task::spawn_blocking(move || binary_identity(harness.as_ref()))
@@ -1588,17 +1588,17 @@ impl SessionsEngine {
                 .ok()
                 .flatten()
         };
-        let side_chats_only = self.inner.side_chats_only(chat_id, harness_id);
+        let side_threads_only = self.inner.side_threads_only(thread_id, harness_id);
         let code_mode = self.inner.registry.code_mode(harness_id);
         let pacific_mcp_only = self.inner.pacific_mcp_only(harness_id);
-        let delegation = self.inner.delegation(chat_id);
+        let delegation = self.inner.delegation(thread_id);
 
         let mut resume_injected = false;
         if request.resume.is_none() {
-            let live = |id: &String| !self.inner.resume_was_rejected(chat_id, id);
+            let live = |id: &String| !self.inner.resume_was_rejected(thread_id, id);
             request.resume = self
                 .inner
-                .resume_for(chat_id, &request.cwd, harness_id)
+                .resume_for(thread_id, &request.cwd, harness_id)
                 .filter(live)
                 .or_else(|| {
                     Inner::own_provider_session(handle.doc(), harness_id, &request.cwd).filter(live)
@@ -1611,7 +1611,7 @@ impl SessionsEngine {
             }
             revival
         });
-        lock(&self.inner.last_requests).insert(chat_id.to_string(), request.clone());
+        lock(&self.inner.last_requests).insert(thread_id.to_string(), request.clone());
 
         let run_id = new_id();
         let (steer_tx, steer_rx) = mpsc::channel::<SteerMessage>(32);
@@ -1702,35 +1702,35 @@ impl SessionsEngine {
                 .find(|entry| entry.role == MessageRole::User)
                 .is_some_and(|entry| entry.id != user_id);
         let mut runs = lock(&self.inner.runs);
-        let stops = self.inner.user_stop_count(chat_id);
-        let moved_on = superseded || (revival.is_some() && runs.contains_key(chat_id));
+        let stops = self.inner.user_stop_count(thread_id);
+        let moved_on = superseded || (revival.is_some() && runs.contains_key(thread_id));
         let stopped = stops_seen.is_some_and(|seen| seen != stops);
         let shutting_down = stops_seen.is_some()
             && self
                 .inner
                 .shutting_down
                 .load(std::sync::atomic::Ordering::Acquire);
-        let deleted = self.inner.workspace().is_some_and(|ws| ws.chat_deleted(chat_id));
+        let deleted = self.inner.workspace().is_some_and(|ws| ws.thread_deleted(thread_id));
         if deleted {
             drop(runs);
-            tracing::info!(chat = %chat_id, "run not started: the chat was deleted");
+            tracing::info!(thread = %thread_id, "run not started: the thread was deleted");
             return Ok(String::new());
         }
         if moved_on || stopped || shutting_down {
             drop(runs);
             if moved_on {
-                tracing::info!(chat = %chat_id, "auto-resume skipped: the chat moved on");
+                tracing::info!(thread = %thread_id, "auto-resume skipped: the thread moved on");
             } else {
-                tracing::info!(chat = %chat_id, stopped, "start retry abandoned");
-                self.inner.abandon_retry(chat_id, shutting_down && !stopped);
+                tracing::info!(thread = %thread_id, stopped, "start retry abandoned");
+                self.inner.abandon_retry(thread_id, shutting_down && !stopped);
             }
             return Ok(String::new());
         }
         if !idle {
-            self.inner.journal.clear_user_stop(chat_id);
+            self.inner.journal.clear_user_stop(thread_id);
         }
         runs.insert(
-            chat_id.to_string(),
+            thread_id.to_string(),
             RunHandle {
                 voice: (harness_id == HarnessId::Codex).then_some(voice_handle),
                 voice_active: voice_active.clone(),
@@ -1757,7 +1757,7 @@ impl SessionsEngine {
                 shutdown_cut: std::sync::atomic::AtomicBool::new(false),
                 credential,
                 binary,
-                side_chats_only,
+                side_threads_only,
                 code_mode,
                 pacific_mcp_only,
                 delegation,
@@ -1767,7 +1767,7 @@ impl SessionsEngine {
         );
         drop(runs);
         self.set_status(
-            chat_id,
+            thread_id,
             if idle {
                 SessionStatus::Idle
             } else {
@@ -1776,7 +1776,7 @@ impl SessionsEngine {
             true,
         );
         if !idle {
-            self.inner.note_message(chat_id, &request.prompt);
+            self.inner.note_message(thread_id, &request.prompt);
         }
 
         let title = (!idle)
@@ -1785,7 +1785,7 @@ impl SessionsEngine {
             .map(|titles| {
                 crate::titles::TitleAfterFirstOutput::new(
                     titles,
-                    chat_id,
+                    thread_id,
                     harness_id,
                     &request.prompt,
                     &request.cwd,
@@ -1794,7 +1794,7 @@ impl SessionsEngine {
 
         tokio::spawn(drive_run(
             self.inner.clone(),
-            chat_id.to_string(),
+            thread_id.to_string(),
             run_id.clone(),
             harness,
             request,
@@ -1815,7 +1815,7 @@ impl SessionsEngine {
                 started,
             },
             turn,
-            side_chats_only,
+            side_threads_only,
             code_mode,
             pacific_mcp_only,
             title,
@@ -1825,16 +1825,16 @@ impl SessionsEngine {
 
     async fn credential_changed(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         harness_id: HarnessId,
         started_with: Option<&str>,
     ) -> bool {
-        if self.turn_in_flight(chat_id) || self.holds_background_work(chat_id) {
+        if self.turn_in_flight(thread_id) || self.holds_background_work(thread_id) {
             return false;
         }
-        match self.inner.registry.run_credential(harness_id, Some(chat_id)).await {
+        match self.inner.registry.run_credential(harness_id, Some(thread_id)).await {
             Some(now) if Some(now.as_str()) != started_with => {
-                tracing::info!(chat = %chat_id, harness = ?harness_id,
+                tracing::info!(thread = %thread_id, harness = ?harness_id,
                     "credential changed; replacing the parked session");
                 true
             }
@@ -1844,7 +1844,7 @@ impl SessionsEngine {
 
     async fn binary_changed(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         harness_id: HarnessId,
         harness: Arc<dyn Harness>,
         started_with: Option<&str>,
@@ -1852,7 +1852,7 @@ impl SessionsEngine {
         let Some(started_with) = started_with else {
             return false;
         };
-        if self.turn_in_flight(chat_id) || self.holds_background_work(chat_id) {
+        if self.turn_in_flight(thread_id) || self.holds_background_work(thread_id) {
             return false;
         }
         let now = tokio::task::spawn_blocking(move || binary_identity(harness.as_ref()))
@@ -1861,7 +1861,7 @@ impl SessionsEngine {
             .flatten();
         match now {
             Some(now) if now != started_with => {
-                tracing::info!(chat = %chat_id, harness = ?harness_id,
+                tracing::info!(thread = %thread_id, harness = ?harness_id,
                     "agent CLI changed on disk; replacing the parked session");
                 true
             }
@@ -1871,89 +1871,89 @@ impl SessionsEngine {
 
     fn native_subagents_changed(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         harness_id: HarnessId,
-        started_side_chats_only: bool,
+        started_side_threads_only: bool,
     ) -> bool {
-        let side_chats_only = self.inner.side_chats_only(chat_id, harness_id);
-        if started_side_chats_only == side_chats_only
-            || self.turn_in_flight(chat_id)
-            || self.holds_background_work(chat_id)
+        let side_threads_only = self.inner.side_threads_only(thread_id, harness_id);
+        if started_side_threads_only == side_threads_only
+            || self.turn_in_flight(thread_id)
+            || self.holds_background_work(thread_id)
         {
             return false;
         }
-        tracing::info!(chat = %chat_id, harness = ?harness_id,
+        tracing::info!(thread = %thread_id, harness = ?harness_id,
             "native subagents switched; replacing the parked session");
         true
     }
 
-    fn delegation_changed(&self, chat_id: &str, started: pacific_mcp::Delegation) -> bool {
-        if started == self.inner.delegation(chat_id)
-            || self.turn_in_flight(chat_id)
-            || self.holds_background_work(chat_id)
+    fn delegation_changed(&self, thread_id: &str, started: pacific_mcp::Delegation) -> bool {
+        if started == self.inner.delegation(thread_id)
+            || self.turn_in_flight(thread_id)
+            || self.holds_background_work(thread_id)
         {
             return false;
         }
-        tracing::info!(chat = %chat_id, "background delegation switched; replacing the parked session");
+        tracing::info!(thread = %thread_id, "background delegation switched; replacing the parked session");
         true
     }
 
     fn code_mode_changed(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         harness_id: HarnessId,
         started_code_mode: bool,
     ) -> bool {
         let code_mode = self.inner.registry.code_mode(harness_id);
         if started_code_mode == code_mode
-            || self.turn_in_flight(chat_id)
-            || self.holds_background_work(chat_id)
+            || self.turn_in_flight(thread_id)
+            || self.holds_background_work(thread_id)
         {
             return false;
         }
-        tracing::info!(chat = %chat_id, harness = ?harness_id,
+        tracing::info!(thread = %thread_id, harness = ?harness_id,
             "code mode switched; replacing the parked session");
         true
     }
 
     fn pacific_mcp_only_changed(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         harness_id: HarnessId,
         started: bool,
     ) -> bool {
         if started == self.inner.pacific_mcp_only(harness_id)
-            || self.turn_in_flight(chat_id)
-            || self.holds_background_work(chat_id)
+            || self.turn_in_flight(thread_id)
+            || self.holds_background_work(thread_id)
         {
             return false;
         }
-        tracing::info!(chat = %chat_id, harness = ?harness_id,
+        tracing::info!(thread = %thread_id, harness = ?harness_id,
             "MCP servers switched; replacing the parked session");
         true
     }
 
     fn extra_mcp_changed(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         harness_id: HarnessId,
         request: &RunRequest,
         started: &[u8; 32],
     ) -> bool {
-        if self.turn_in_flight(chat_id) || self.holds_background_work(chat_id) {
+        if self.turn_in_flight(thread_id) || self.holds_background_work(thread_id) {
             return false;
         }
         let current = self.inner.expected_extra_mcp_key(harness_id, request);
         if &current == started {
             return false;
         }
-        tracing::info!(chat = %chat_id, "direct extra MCP servers changed; replacing the parked session");
+        tracing::info!(thread = %thread_id, "direct extra MCP servers changed; replacing the parked session");
         true
     }
 
     fn tools_mode_changed(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         harness_id: HarnessId,
         request: &RunRequest,
         started: PacificToolsMode,
@@ -1963,7 +1963,7 @@ impl SessionsEngine {
             return false;
         }
         tracing::info!(
-            chat = %chat_id,
+            thread = %thread_id,
             harness = ?harness_id,
             ?started,
             ?current,
@@ -1974,34 +1974,34 @@ impl SessionsEngine {
 
     pub fn transport_restart_blocked_by_busy(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         harness_id: HarnessId,
         request: &RunRequest,
     ) -> bool {
-        if !self.turn_in_flight(chat_id) && !self.holds_background_work(chat_id) {
+        if !self.turn_in_flight(thread_id) && !self.holds_background_work(thread_id) {
             return false;
         }
         let wanted = self.inner.pacific_tools_mode(harness_id, request);
         lock(&self.inner.runs)
-            .get(chat_id)
+            .get(thread_id)
             .is_some_and(|h| h.tools_mode != wanted)
     }
 
     pub fn config_requires_transport_restart(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         harness_id: HarnessId,
         access: pacific_proto::AccessMode,
     ) -> bool {
         let wanted = self.inner.pacific_tools_mode_for_access(harness_id, access);
         lock(&self.inner.runs)
-            .get(chat_id)
+            .get(thread_id)
             .is_some_and(|h| h.tools_mode != wanted)
     }
 
     fn warm_fork_history(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         harness_id: HarnessId,
         prompt: &str,
         sent: &std::sync::atomic::AtomicBool,
@@ -2010,12 +2010,12 @@ impl SessionsEngine {
             return None;
         }
         let session = lock(&self.inner.harness_sessions)
-            .get(chat_id)
+            .get(thread_id)
             .map(|known| known.session_id.clone())
             .filter(|id| !id.is_empty());
-        let handle = self.doc_handle(chat_id).ok()?;
+        let handle = self.doc_handle(thread_id).ok()?;
         self.inner.fork_history_prompt(
-            chat_id,
+            thread_id,
             handle.doc(),
             harness_id,
             prompt,
@@ -2026,34 +2026,34 @@ impl SessionsEngine {
 
     pub async fn steer(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         prompt: &str,
         message_id: Option<String>,
     ) -> Result<SteerOutcome, EngineError> {
-        self.steer_at(chat_id, prompt, message_id, now_ms()).await
+        self.steer_at(thread_id, prompt, message_id, now_ms()).await
     }
 
     pub(crate) async fn steer_at(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         prompt: &str,
         message_id: Option<String>,
         issued_at: i64,
     ) -> Result<SteerOutcome, EngineError> {
-        self.steer_with(chat_id, prompt, Vec::new(), message_id, issued_at)
+        self.steer_with(thread_id, prompt, Vec::new(), message_id, issued_at)
             .await
     }
 
     pub(crate) async fn steer_with(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         prompt: &str,
         attachments: Vec<String>,
         message_id: Option<String>,
         issued_at: i64,
     ) -> Result<SteerOutcome, EngineError> {
         let target = lock(&self.inner.runs)
-            .get(chat_id)
+            .get(thread_id)
             .filter(|h| h.steerable && !h.retiring.load(std::sync::atomic::Ordering::Acquire))
             .map(|h| {
                 (
@@ -2075,9 +2075,9 @@ impl SessionsEngine {
         pacific_proto::invocation::validate_harness_invocations(prompt, harness_id)
             .map_err(EngineError::Other)?;
         let user_id = message_id.unwrap_or_else(new_id);
-        let bootstrap = self.warm_fork_history(chat_id, harness_id, prompt, &history_sent);
+        let bootstrap = self.warm_fork_history(thread_id, harness_id, prompt, &history_sent);
         let delivered = bootstrap.as_deref().unwrap_or(prompt);
-        let sent_with = self.last_request(chat_id).map(|mut request| {
+        let sent_with = self.last_request(thread_id).map(|mut request| {
             request.prompt = prompt.to_string();
             request.attachments = attachments.clone();
             Box::new(request)
@@ -2095,7 +2095,7 @@ impl SessionsEngine {
         let Ok(permit) = steer_tx.reserve().await else {
             return Ok(SteerOutcome::NotSteerable);
         };
-        let handle = self.doc_handle(chat_id)?;
+        let handle = self.doc_handle(thread_id)?;
         match self.inner.registry.while_update_clear(harness_id, || {
             let mut st = lock(&turn_state);
             let mut pending = lock(&ledger);
@@ -2124,15 +2124,15 @@ impl SessionsEngine {
             Some(Ok(false)) => return Ok(SteerOutcome::NotSteerable),
             Some(Ok(true)) => {}
         }
-        if let Some(request) = self.last_request(chat_id) {
-            self.note_turn_start(chat_id, &request.cwd);
+        if let Some(request) = self.last_request(thread_id) {
+            self.note_turn_start(thread_id, &request.cwd);
         }
-        if self.is_live(chat_id, &run_id) {
+        if self.is_live(thread_id, &run_id) {
             if bootstrap.is_some() {
                 history_sent.store(true, std::sync::atomic::Ordering::Release);
             }
-            self.set_status(chat_id, SessionStatus::Working, false);
-            self.inner.note_message(chat_id, prompt);
+            self.set_status(thread_id, SessionStatus::Working, false);
+            self.inner.note_message(thread_id, prompt);
             return Ok(SteerOutcome::Accepted);
         }
         let reclaimed = {
@@ -2144,16 +2144,16 @@ impl SessionsEngine {
         if reclaimed {
             return Ok(SteerOutcome::NotSteerable);
         }
-        self.inner.note_message(chat_id, prompt);
+        self.inner.note_message(thread_id, prompt);
         Ok(SteerOutcome::Accepted)
     }
 
-    pub fn steer_stops_tool(&self, chat_id: &str) -> bool {
+    pub fn steer_stops_tool(&self, thread_id: &str) -> bool {
         use std::sync::atomic::Ordering::Acquire;
-        if !self.turn_in_flight(chat_id) {
+        if !self.turn_in_flight(thread_id) {
             return false;
         }
-        lock(&self.inner.runs).get(chat_id).is_some_and(|h| {
+        lock(&self.inner.runs).get(thread_id).is_some_and(|h| {
             h.steer_stops_tool
                 && h.steerable
                 && h.started.load(Acquire)
@@ -2165,19 +2165,19 @@ impl SessionsEngine {
 
     pub(crate) async fn steer_now(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         prompt: &str,
         attachments: Vec<String>,
         message_id: Option<String>,
         issued_at: i64,
     ) -> Result<SteerOutcome, EngineError> {
-        let from_another_chat = pacific_proto::agent_messages::agent_message_sender(prompt).is_some();
-        if !from_another_chat
-            && self.steer_stops_tool(chat_id)
-            && self.stop_turn_keeping_runtime(chat_id).await
+        let from_another_thread = pacific_proto::agent_messages::agent_message_sender(prompt).is_some();
+        if !from_another_thread
+            && self.steer_stops_tool(thread_id)
+            && self.stop_turn_keeping_runtime(thread_id).await
         {
             let earlier = lock(&self.inner.runs)
-                .get(chat_id)
+                .get(thread_id)
                 .map(|h| std::mem::take(&mut *lock(&h.redeliver)))
                 .unwrap_or_default();
             for steer in earlier {
@@ -2188,7 +2188,7 @@ impl SessionsEngine {
                     .unwrap_or_default();
                 let outcome = self
                     .steer_with(
-                        chat_id,
+                        thread_id,
                         &steer.prompt,
                         attachments,
                         Some(steer.message_id),
@@ -2196,21 +2196,21 @@ impl SessionsEngine {
                     )
                     .await?;
                 if outcome != SteerOutcome::Accepted {
-                    tracing::warn!(chat = %chat_id, ?outcome, "an earlier steer didn't go again after the stop");
+                    tracing::warn!(thread = %thread_id, ?outcome, "an earlier steer didn't go again after the stop");
                 }
             }
         }
-        self.steer_with(chat_id, prompt, attachments, message_id, issued_at)
+        self.steer_with(thread_id, prompt, attachments, message_id, issued_at)
             .await
     }
 
-    async fn stop_turn_keeping_runtime(&self, chat_id: &str) -> bool {
+    async fn stop_turn_keeping_runtime(&self, thread_id: &str) -> bool {
         use std::sync::atomic::Ordering::Acquire;
         const STOP_SETTLE: std::time::Duration = std::time::Duration::from_secs(15);
-        let in_flight = self.turn_in_flight(chat_id);
+        let in_flight = self.turn_in_flight(thread_id);
         let target = {
             let runs = lock(&self.inner.runs);
-            runs.get(chat_id)
+            runs.get(thread_id)
                 .filter(|h| {
                     h.stops_turn_in_place && h.started.load(Acquire) && !h.retiring.load(Acquire)
                 })
@@ -2229,10 +2229,10 @@ impl SessionsEngine {
         let Some((run_id, turn_state, target_gen)) = target else {
             return false;
         };
-        self.note_user_stop(chat_id);
+        self.note_user_stop(thread_id);
         let deadline = tokio::time::Instant::now() + STOP_SETTLE;
         while tokio::time::Instant::now() < deadline {
-            if !self.is_live(chat_id, &run_id) {
+            if !self.is_live(thread_id, &run_id) {
                 return false;
             }
             let settled = {
@@ -2250,42 +2250,42 @@ impl SessionsEngine {
                 st.redeliver_on_stop_gen = None;
             }
         }
-        tracing::warn!(chat = %chat_id, "a steer's turn stop did not settle; it waits for the turn");
+        tracing::warn!(thread = %thread_id, "a steer's turn stop did not settle; it waits for the turn");
         false
     }
 
-    pub fn cancel_sent_messages(&self, chat_id: &str, message_ids: Vec<String>) {
+    pub fn cancel_sent_messages(&self, thread_id: &str, message_ids: Vec<String>) {
         if message_ids.is_empty() {
             return;
         }
         lock(&self.inner.cancelled_sends)
-            .entry(chat_id.to_string())
+            .entry(thread_id.to_string())
             .or_default()
             .extend(message_ids);
     }
 
-    pub async fn interrupt(&self, chat_id: &str) -> Result<bool, EngineError> {
-        self.note_user_stop(chat_id);
-        self.terminate(chat_id).await
+    pub async fn interrupt(&self, thread_id: &str) -> Result<bool, EngineError> {
+        self.note_user_stop(thread_id);
+        self.terminate(thread_id).await
     }
 
-    fn note_user_stop(&self, chat_id: &str) {
+    fn note_user_stop(&self, thread_id: &str) {
         *lock(&self.inner.user_stops)
-            .entry(chat_id.to_string())
+            .entry(thread_id.to_string())
             .or_default() += 1;
-        let live = if let Some(run) = lock(&self.inner.runs).get(chat_id) {
+        let live = if let Some(run) = lock(&self.inner.runs).get(thread_id) {
             run.shutdown_cut
                 .store(false, std::sync::atomic::Ordering::Release);
             true
         } else {
             false
         };
-        if live && self.turn_in_flight(chat_id) {
-            self.inner.journal.note_user_stop(chat_id);
+        if live && self.turn_in_flight(thread_id) {
+            self.inner.journal.note_user_stop(thread_id);
         }
     }
 
-    pub async fn stop_turn(&self, chat_id: &str) -> Result<bool, EngineError> {
+    pub async fn stop_turn(&self, thread_id: &str) -> Result<bool, EngineError> {
         const STOP_SETTLE: std::time::Duration = std::time::Duration::from_secs(15);
         enum StopTarget {
             Terminate,
@@ -2297,10 +2297,10 @@ impl SessionsEngine {
                 target_gen: u64,
             },
         }
-        let in_flight = self.turn_in_flight(chat_id);
+        let in_flight = self.turn_in_flight(thread_id);
         let target = {
             let runs = lock(&self.inner.runs);
-            match runs.get(chat_id).filter(|h| {
+            match runs.get(thread_id).filter(|h| {
                 h.stops_turn_in_place && h.started.load(std::sync::atomic::Ordering::Acquire)
             }) {
                 None => StopTarget::Terminate,
@@ -2334,8 +2334,8 @@ impl SessionsEngine {
         };
         let (run_id, parked, turn_state, target_gen) = match target {
             StopTarget::Terminate => {
-                self.note_user_stop(chat_id);
-                return self.terminate(chat_id).await;
+                self.note_user_stop(thread_id);
+                return self.terminate(thread_id).await;
             }
             StopTarget::Idle => return Ok(false),
             StopTarget::InPlace {
@@ -2345,13 +2345,13 @@ impl SessionsEngine {
                 target_gen,
             } => (run_id, parked, turn_state, target_gen),
         };
-        self.note_user_stop(chat_id);
+        self.note_user_stop(thread_id);
         for tx in parked {
             let _ = tx.send(Vec::new());
         }
         let deadline = tokio::time::Instant::now() + STOP_SETTLE;
         while tokio::time::Instant::now() < deadline {
-            if !self.is_live(chat_id, &run_id) {
+            if !self.is_live(thread_id, &run_id) {
                 return Ok(true);
             }
             let settled = {
@@ -2363,12 +2363,12 @@ impl SessionsEngine {
             }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
-        tracing::warn!(chat = %chat_id, "turn stop did not settle; tearing the runtime down");
-        self.terminate(chat_id).await
+        tracing::warn!(thread = %thread_id, "turn stop did not settle; tearing the runtime down");
+        self.terminate(thread_id).await
     }
 
-    pub async fn terminate(&self, chat_id: &str) -> Result<bool, EngineError> {
-        let target = lock(&self.inner.runs).get(chat_id).map(|h| {
+    pub async fn terminate(&self, thread_id: &str) -> Result<bool, EngineError> {
+        let target = lock(&self.inner.runs).get(thread_id).map(|h| {
             (
                 h.run_id.clone(),
                 h.interrupt_token.clone(),
@@ -2392,7 +2392,7 @@ impl SessionsEngine {
         }
         token.cancel();
         for _ in 0..500 {
-            if !self.is_live(chat_id, &run_id) {
+            if !self.is_live(thread_id, &run_id) {
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -2400,28 +2400,28 @@ impl SessionsEngine {
         Ok(true)
     }
 
-    pub fn has_run(&self, chat_id: &str) -> bool {
-        lock(&self.inner.runs).contains_key(chat_id)
+    pub fn has_run(&self, thread_id: &str) -> bool {
+        lock(&self.inner.runs).contains_key(thread_id)
     }
 
-    pub(crate) fn revival_pending(&self, chat_id: &str) -> bool {
-        lock(&self.inner.revivals_starting).contains(chat_id)
+    pub(crate) fn revival_pending(&self, thread_id: &str) -> bool {
+        lock(&self.inner.revivals_starting).contains(thread_id)
     }
 
-    pub fn inject_event(&self, chat_id: &str, event: AgentEvent) -> bool {
+    pub fn inject_event(&self, thread_id: &str, event: AgentEvent) -> bool {
         lock(&self.inner.runs)
-            .get(chat_id)
+            .get(thread_id)
             .is_some_and(|h| h.engine_tx.send(event).is_ok())
     }
 
     pub fn respond_input(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         request_id: &str,
         answers: Vec<UserInputAnswer>,
     ) -> Result<bool, EngineError> {
         let target = lock(&self.inner.runs)
-            .get(chat_id)
+            .get(thread_id)
             .map(|h| (h.pending_inputs.clone(), h.engine_tx.clone()));
         let Some((pending, engine_tx)) = target else {
             return Ok(false);
@@ -2437,8 +2437,8 @@ impl SessionsEngine {
         Ok(true)
     }
 
-    pub(crate) fn reviving(&self, chat_id: &str) -> bool {
-        lock(&self.inner.revivals).contains_key(chat_id)
+    pub(crate) fn reviving(&self, thread_id: &str) -> bool {
+        lock(&self.inner.revivals).contains_key(thread_id)
     }
 
     pub fn recover_stale(&self) -> Result<usize, EngineError> {
@@ -2450,31 +2450,31 @@ impl SessionsEngine {
             .journal
             .stale_sessions()?
             .into_iter()
-            .map(|chat_id| (chat_id, None))
+            .map(|thread_id| (thread_id, None))
             .collect();
-        for (chat_id, at) in self.inner.journal.shutdown_interrupts()? {
-            if cut_off.contains_key(&chat_id) || self.inner.ended_by_shutdown(&chat_id) {
-                cut_off.entry(chat_id).or_insert(Some(at));
+        for (thread_id, at) in self.inner.journal.shutdown_interrupts()? {
+            if cut_off.contains_key(&thread_id) || self.inner.ended_by_shutdown(&thread_id) {
+                cut_off.entry(thread_id).or_insert(Some(at));
             } else {
-                tracing::info!(chat = %chat_id, "shutdown mark over a turn that ended otherwise: ignored");
-                self.inner.journal.clear_shutdown_interrupt(&chat_id);
+                tracing::info!(thread = %thread_id, "shutdown mark over a turn that ended otherwise: ignored");
+                self.inner.journal.clear_shutdown_interrupt(&thread_id);
             }
         }
         let mut recovered = 0usize;
-        for (chat_id, shutdown_at) in cut_off {
-            self.inner.journal.clear_shutdown_interrupt(&chat_id);
-            if lock(&self.inner.runs).contains_key(&chat_id) {
+        for (thread_id, shutdown_at) in cut_off {
+            self.inner.journal.clear_shutdown_interrupt(&thread_id);
+            if lock(&self.inner.runs).contains_key(&thread_id) {
                 continue;
             }
             let crashed = shutdown_at.is_none();
-            let stopped = self.inner.journal.user_stopped(&chat_id);
-            self.inner.journal.clear_user_stop(&chat_id);
-            let handle = self.doc_handle(&chat_id)?;
+            let stopped = self.inner.journal.user_stopped(&thread_id);
+            self.inner.journal.clear_user_stop(&thread_id);
+            let handle = self.doc_handle(&thread_id)?;
             if let Some((session_id, cwd, Some(owner))) =
-                self.inner.journal_harness_session(&chat_id)
+                self.inner.journal_harness_session(&thread_id)
             {
                 self.inner
-                    .remember_harness_session(&chat_id, &session_id, &cwd, owner);
+                    .remember_harness_session(&thread_id, &session_id, &cwd, owner);
             }
             let entries = handle.doc().read_entries().unwrap_or_default();
             let prompt = entries
@@ -2500,18 +2500,18 @@ impl SessionsEngine {
             let tail = self
                 .inner
                 .journal
-                .events_rev(&chat_id)
+                .events_rev(&thread_id)
                 .map(|events| turn_tail(events.map_while(Result::ok).map(|(_, e)| e), !crashed))
                 .unwrap_or_default();
             let attempts = self
                 .inner
                 .journal
-                .resume_attempts(&chat_id, now - RESUME_FRESH_MS);
+                .resume_attempts(&thread_id, now - RESUME_FRESH_MS);
             let request = prompt
                 .as_ref()
-                .and_then(|(_, text)| self.revival_request(&chat_id, text));
+                .and_then(|(_, text)| self.revival_request(&thread_id, text));
             if fresh && prompt.is_some() && request.is_none() {
-                tracing::warn!(chat = %chat_id, "auto-resume skipped: no run config");
+                tracing::warn!(thread = %thread_id, "auto-resume skipped: no run config");
             }
             let pickup = match &request {
                 Some((_, harness_id))
@@ -2551,7 +2551,7 @@ impl SessionsEngine {
                     error: Some(note.clone()),
                     session_id: None,
                 };
-                self.inner.publish(&chat_id, &done);
+                self.inner.publish(&thread_id, &done);
             }
             let stamped = handle.mark_abandoned_streams(&note)?.len();
             if stamped == 0 && pickup != Pickup::Resume && !stopped && !(crashed && tail.finished) {
@@ -2560,17 +2560,17 @@ impl SessionsEngine {
                 }
             }
             if pickup == Pickup::Resume {
-                lock(&self.inner.resuming).insert(chat_id.clone());
+                lock(&self.inner.resuming).insert(thread_id.clone());
             }
             self.inner.set_status_with_completion(
-                &chat_id,
+                &thread_id,
                 SessionStatus::Idle,
                 false,
                 None,
                 Some(DoneStatus::Interrupted),
             );
             tracing::info!(
-                chat = %chat_id,
+                thread = %thread_id,
                 stamped,
                 crashed,
                 ?pickup,
@@ -2588,39 +2588,39 @@ impl SessionsEngine {
             let attempt =
                 self.inner
                     .journal
-                    .note_resume_attempt(&chat_id, now, now - RESUME_FRESH_MS);
+                    .note_resume_attempt(&thread_id, now, now - RESUME_FRESH_MS);
             let continuation = (tail.reached_provider && answered_in(&entries, &user_id))
                 .then(|| revival_prompt(&prompt_text));
             lock(&self.inner.revivals).insert(
-                chat_id.clone(),
+                thread_id.clone(),
                 Revival {
                     message_id: user_id.clone(),
                     continuation,
                 },
             );
-            lock(&self.inner.revivals_starting).insert(chat_id.clone());
+            lock(&self.inner.revivals_starting).insert(thread_id.clone());
             request.resume = None;
             request.attachments = Vec::new();
             let sessions = self.clone();
             tokio::spawn(async move {
                 let Some(host) = sessions.inner.doc_host() else {
-                    lock(&sessions.inner.revivals_starting).remove(&chat_id);
+                    lock(&sessions.inner.revivals_starting).remove(&thread_id);
                     return;
                 };
                 sessions
                     .ipc_port_ready(std::time::Duration::from_secs(10))
                     .await;
-                if sessions.has_run(&chat_id) {
-                    sessions.inner.drop_revival(&chat_id, &user_id);
-                    tracing::info!(chat = %chat_id, "auto-resume skipped: the chat moved on");
-                    lock(&sessions.inner.revivals_starting).remove(&chat_id);
+                if sessions.has_run(&thread_id) {
+                    sessions.inner.drop_revival(&thread_id, &user_id);
+                    tracing::info!(thread = %thread_id, "auto-resume skipped: the thread moved on");
+                    lock(&sessions.inner.revivals_starting).remove(&thread_id);
                     host.kick_drains();
                     return;
                 }
                 match host
                     .dispatch_with_source_context(
                         &sessions,
-                        &chat_id,
+                        &thread_id,
                         harness_id,
                         request,
                         Some(user_id.clone()),
@@ -2629,21 +2629,21 @@ impl SessionsEngine {
                 {
                     Ok(run_id) if run_id.is_empty() => {}
                     Ok(_) => {
-                        tracing::info!(chat = %chat_id, attempt, "auto-resumed interrupted run")
+                        tracing::info!(thread = %thread_id, attempt, "auto-resumed interrupted run")
                     }
                     Err(err) => {
-                        sessions.inner.drop_revival(&chat_id, &user_id);
-                        tracing::warn!(chat = %chat_id, error = %err, "auto-resume dispatch failed");
+                        sessions.inner.drop_revival(&thread_id, &user_id);
+                        tracing::warn!(thread = %thread_id, error = %err, "auto-resume dispatch failed");
                         let note = format!(
                             "Run interrupted by engine restart, and couldn't be resumed ({err}). \
                              Send a message to continue."
                         );
                         if let Err(err) = handle.note_turn_failure(&user_id, &note) {
-                            tracing::warn!(chat = %chat_id, error = %err, "noting a failed resume failed");
+                            tracing::warn!(thread = %thread_id, error = %err, "noting a failed resume failed");
                         }
-                        if lock(&sessions.inner.resuming).remove(&chat_id) {
+                        if lock(&sessions.inner.resuming).remove(&thread_id) {
                             sessions.inner.set_status_with_completion(
-                                &chat_id,
+                                &thread_id,
                                 SessionStatus::Idle,
                                 false,
                                 None,
@@ -2652,20 +2652,20 @@ impl SessionsEngine {
                         }
                     }
                 }
-                lock(&sessions.inner.revivals_starting).remove(&chat_id);
+                lock(&sessions.inner.revivals_starting).remove(&thread_id);
                 host.kick_drains();
             });
         }
         Ok(recovered)
     }
 
-    fn revival_request(&self, chat_id: &str, prompt: &str) -> Option<(RunRequest, HarnessId)> {
+    fn revival_request(&self, thread_id: &str, prompt: &str) -> Option<(RunRequest, HarnessId)> {
         let host = self.inner.doc_host()?;
         let mut request = self
-            .last_request(chat_id)
-            .or_else(|| host.request_from_chat_row(chat_id, prompt))
+            .last_request(thread_id)
+            .or_else(|| host.request_from_thread_row(thread_id, prompt))
             .or_else(|| {
-                let (_, cwd, _) = self.inner.journal_harness_session(chat_id)?;
+                let (_, cwd, _) = self.inner.journal_harness_session(thread_id)?;
                 Some(RunRequest {
                     mcp: None,
                     prompt: String::new(),
@@ -2690,7 +2690,7 @@ impl SessionsEngine {
                 })
             })?;
         request.prompt = prompt.to_owned();
-        let harness_id = host.harness_for_request(chat_id, &request);
+        let harness_id = host.harness_for_request(thread_id, &request);
         Some((request, harness_id))
     }
 
@@ -2708,12 +2708,12 @@ impl SessionsEngine {
             let working: Vec<String> = lock(&self.inner.statuses)
                 .values()
                 .filter(|session| session.status == SessionStatus::Working)
-                .map(|session| session.chat_id.clone())
+                .map(|session| session.thread_id.clone())
                 .collect();
             let runs = lock(&self.inner.runs);
-            for chat_id in working {
+            for thread_id in working {
                 if let Some(run) = runs
-                    .get(&chat_id)
+                    .get(&thread_id)
                     .filter(|h| !h.retiring.load(std::sync::atomic::Ordering::Acquire))
                 {
                     run.shutdown_cut
@@ -2722,16 +2722,16 @@ impl SessionsEngine {
             }
         } else {
             let live: Vec<String> = lock(&self.inner.runs).keys().cloned().collect();
-            for chat_id in live {
-                if self.turn_in_flight(&chat_id) {
-                    self.inner.journal.note_user_stop(&chat_id);
+            for thread_id in live {
+                if self.turn_in_flight(&thread_id) {
+                    self.inner.journal.note_user_stop(&thread_id);
                 }
             }
         }
-        let chats: Vec<String> = lock(&self.inner.runs).keys().cloned().collect();
-        for chat_id in chats {
-            if let Err(err) = self.terminate(&chat_id).await {
-                tracing::warn!(chat = %chat_id, error = %err, "shutdown interrupt failed");
+        let threads: Vec<String> = lock(&self.inner.runs).keys().cloned().collect();
+        for thread_id in threads {
+            if let Err(err) = self.terminate(&thread_id).await {
+                tracing::warn!(thread = %thread_id, error = %err, "shutdown interrupt failed");
             }
         }
         self.inner.journal.flush_all();
@@ -2743,42 +2743,48 @@ impl SessionsEngine {
             .store(false, std::sync::atomic::Ordering::Release);
     }
 
-    fn is_live(&self, chat_id: &str, run_id: &str) -> bool {
+    fn is_live(&self, thread_id: &str, run_id: &str) -> bool {
         lock(&self.inner.runs)
-            .get(chat_id)
+            .get(thread_id)
             .is_some_and(|h| h.run_id == run_id)
     }
 
-    fn set_status(&self, chat_id: &str, status: SessionStatus, fresh_start: bool) {
-        self.inner.set_status(chat_id, status, fresh_start);
+    fn set_status(&self, thread_id: &str, status: SessionStatus, fresh_start: bool) {
+        self.inner.set_status(thread_id, status, fresh_start);
+    }
+
+    pub(crate) fn failed_to_start(&self, thread_id: &str) {
+        if !self.turn_in_flight(thread_id) {
+            self.set_status(thread_id, SessionStatus::Errored, false);
+        }
     }
 }
 
-fn tool_image_id(chat_id: &str, bytes: &[u8]) -> String {
+fn tool_image_id(thread_id: &str, bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
-    let chat = format!("{:x}", Sha256::digest(chat_id.as_bytes()));
-    format!("tool-{}-{:x}", &chat[..16], Sha256::digest(bytes))
+    let thread = format!("{:x}", Sha256::digest(thread_id.as_bytes()));
+    format!("tool-{}-{:x}", &thread[..16], Sha256::digest(bytes))
 }
 
 impl Inner {
     async fn store_tool_result_images(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         tool_id: &str,
         payloads: Vec<pacific_proto::ToolResultImage>,
     ) -> Vec<String> {
         let Some((uploads, _)) = self.generated_images.get() else {
             tracing::warn!(
-                chat = %chat_id,
+                thread = %thread_id,
                 tool = %tool_id,
                 "tool image dropped: uploads are not configured"
             );
             return Vec::new();
         };
         let uploads = uploads.clone();
-        let chat_id = chat_id.to_owned();
+        let thread_id = thread_id.to_owned();
         let tool_id = tool_id.to_owned();
-        let chat_for_log = chat_id.clone();
+        let thread_for_log = thread_id.clone();
         let tool_for_log = tool_id.clone();
         tokio::task::spawn_blocking(move || {
             use base64::Engine as _;
@@ -2790,7 +2796,7 @@ impl Inner {
                     Ok(bytes) => bytes,
                     Err(err) => {
                         tracing::warn!(
-                            chat = %chat_id,
+                            thread = %thread_id,
                             tool = %tool_id,
                             index,
                             error = %err,
@@ -2799,12 +2805,12 @@ impl Inner {
                         continue;
                     }
                 };
-                let id = tool_image_id(&chat_id, &bytes);
+                let id = tool_image_id(&thread_id, &bytes);
                 match uploads.store_shown_image(&id, &payload.name, &bytes) {
                     Ok(image) => paths.push(image.path),
                     Err(err) => {
                         tracing::warn!(
-                            chat = %chat_id,
+                            thread = %thread_id,
                             tool = %tool_id,
                             index,
                             error = %err,
@@ -2818,7 +2824,7 @@ impl Inner {
         .await
         .unwrap_or_else(|err| {
             tracing::warn!(
-                chat = %chat_for_log,
+                thread = %thread_for_log,
                 tool = %tool_for_log,
                 error = %err,
                 "tool image store failed"
@@ -2829,7 +2835,7 @@ impl Inner {
 
     async fn prepare_generated_image(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         event: AgentEvent,
         seen: &mut std::collections::HashSet<String>,
     ) -> Vec<AgentEvent> {
@@ -2845,7 +2851,7 @@ impl Inner {
         }
         let events = match leaf {
             AgentEvent::GeneratedImage { id, path, .. } => {
-                let key = std::iter::once(chat_id)
+                let key = std::iter::once(thread_id)
                     .chain(parents.iter().map(String::as_str))
                     .chain(std::iter::once(id.as_str()))
                     .collect::<Vec<_>>()
@@ -2882,7 +2888,7 @@ impl Inner {
                         }]
                     }
                     Err(err) => {
-                        tracing::warn!(chat = %chat_id, error = %err, "generated image import failed");
+                        tracing::warn!(thread = %thread_id, error = %err, "generated image import failed");
                         vec![
                             AgentEvent::ToolResult {
                                 id: id.strip_suffix(":image").unwrap_or(&id).into(),
@@ -2910,7 +2916,7 @@ impl Inner {
                 exit_code,
             } if !image_payloads.is_empty() => {
                 let stored = self
-                    .store_tool_result_images(chat_id, &id, image_payloads)
+                    .store_tool_result_images(thread_id, &id, image_payloads)
                     .await;
                 vec![AgentEvent::ToolResult {
                     id,
@@ -2931,7 +2937,7 @@ impl Inner {
                 image_payloads,
                 exit_code,
             } if !preview_paths.is_empty() => {
-                tracing::warn!(chat = %chat_id, tool = %id, "tool preview paths without stored images dropped");
+                tracing::warn!(thread = %thread_id, tool = %id, "tool preview paths without stored images dropped");
                 vec![AgentEvent::ToolResult {
                     id,
                     is_error,
@@ -2958,28 +2964,28 @@ impl Inner {
             .collect()
     }
 
-    fn publish(&self, chat_id: &str, event: &AgentEvent) -> u64 {
-        self.publish_with_execution_key(chat_id, event, None)
+    fn publish(&self, thread_id: &str, event: &AgentEvent) -> u64 {
+        self.publish_with_execution_key(thread_id, event, None)
     }
 
     fn publish_with_execution_key(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         event: &AgentEvent,
         execution_key: Option<&str>,
     ) -> u64 {
         let seq = match self
             .journal
-            .append_with_execution_key(chat_id, event, execution_key)
+            .append_with_execution_key(thread_id, event, execution_key)
         {
             Ok(seq) => seq,
             Err(err) => {
-                tracing::error!(chat = %chat_id, error = %err, "journal append failed");
+                tracing::error!(thread = %thread_id, error = %err, "journal append failed");
                 0
             }
         };
         if matches!(event, AgentEvent::Done { .. }) {
-            self.journal.clear_user_stop(chat_id);
+            self.journal.clear_user_stop(thread_id);
         }
         let problem = match event {
             AgentEvent::Error { message } => Some(message.as_str()),
@@ -2987,12 +2993,12 @@ impl Inner {
             _ => None,
         };
         if let (Some(message), Some(plugins)) = (problem, self.plugins.get()) {
-            plugins.agents().observe_problem(chat_id, message);
+            plugins.agents().observe_problem(thread_id, message);
         }
         if let (AgentEvent::Done { result: Some(reply), .. }, Some(plugins)) = (event, self.plugins.get()) {
-            plugins.agents().observe_reply(chat_id, reply);
+            plugins.agents().observe_reply(thread_id, reply);
         }
-        if let Some(hub) = lock(&self.hubs).get(chat_id) {
+        if let Some(hub) = lock(&self.hubs).get(thread_id) {
             let _ = hub.send(JournaledEvent {
                 seq,
                 event: event.clone(),
@@ -3001,32 +3007,32 @@ impl Inner {
         seq
     }
 
-    fn awaiting_input(&self, chat_id: &str) -> bool {
+    fn awaiting_input(&self, thread_id: &str) -> bool {
         lock(&self.statuses)
-            .get(chat_id)
+            .get(thread_id)
             .is_some_and(|session| session.status == SessionStatus::AwaitingInput)
     }
 
-    fn view_state(&self, chat_id: &str) -> (bool, Option<tokio::time::Instant>) {
-        let state = self.viewers.state(chat_id);
+    fn view_state(&self, thread_id: &str) -> (bool, Option<tokio::time::Instant>) {
+        let state = self.viewers.state(thread_id);
         (state.count > 0, state.left_at)
     }
 
-    fn touch_session(&self, chat_id: &str) {
-        let _ = self.touch_sessions_and_next_in([chat_id]);
+    fn touch_session(&self, thread_id: &str) {
+        let _ = self.touch_sessions_and_next_in([thread_id]);
     }
 
     fn touch_sessions_and_next_in<'a>(
         &self,
-        chat_ids: impl IntoIterator<Item = &'a str>,
+        thread_ids: impl IntoIterator<Item = &'a str>,
     ) -> Option<std::time::Duration> {
         let now = Utc::now();
         let (touched, next_in) = {
             let mut statuses = lock(&self.statuses);
             let mut touched: Vec<Session> = Vec::new();
             let mut next_ms: Option<i64> = None;
-            for chat_id in chat_ids {
-                let Some(entry) = statuses.get_mut(chat_id) else {
+            for thread_id in thread_ids {
+                let Some(entry) = statuses.get_mut(thread_id) else {
                     continue;
                 };
                 if !pacific_proto::view::session_expires(entry) {
@@ -3046,7 +3052,7 @@ impl Inner {
             }
             if !touched.is_empty() {
                 let mut list: Vec<Session> = statuses.values().cloned().collect();
-                list.sort_by(|a, b| a.chat_id.cmp(&b.chat_id));
+                list.sort_by(|a, b| a.thread_id.cmp(&b.thread_id));
                 self.sessions_tx.send_replace(list);
             }
             (touched, next_ms.map(|ms| std::time::Duration::from_millis(ms as u64)))
@@ -3062,15 +3068,15 @@ impl Inner {
         next_in
     }
 
-    fn set_status(&self, chat_id: &str, status: SessionStatus, fresh_start: bool) {
-        self.set_status_with_completion(chat_id, status, fresh_start, None, None);
+    fn set_status(&self, thread_id: &str, status: SessionStatus, fresh_start: bool) {
+        self.set_status_with_completion(thread_id, status, fresh_start, None, None);
     }
 
-    fn set_running_subagents(&self, chat_id: &str, running: usize) {
+    fn set_running_subagents(&self, thread_id: &str, running: usize) {
         let running = u32::try_from(running).unwrap_or(u32::MAX);
         let session = {
             let mut statuses = lock(&self.statuses);
-            let Some(entry) = statuses.get_mut(chat_id) else {
+            let Some(entry) = statuses.get_mut(thread_id) else {
                 return;
             };
             if entry.running_subagents == running {
@@ -3080,7 +3086,7 @@ impl Inner {
             entry.updated_at = Utc::now();
             let session = entry.clone();
             let mut list: Vec<Session> = statuses.values().cloned().collect();
-            list.sort_by(|a, b| a.chat_id.cmp(&b.chat_id));
+            list.sort_by(|a, b| a.thread_id.cmp(&b.thread_id));
             self.sessions_tx.send_replace(list);
             session
         };
@@ -3091,29 +3097,29 @@ impl Inner {
         }
     }
 
-    fn set_background_tasks(&self, chat_id: &str, tasks: Vec<pacific_proto::BackgroundTask>) {
+    fn set_background_tasks(&self, thread_id: &str, tasks: Vec<pacific_proto::BackgroundTask>) {
         {
             let mut runtime = lock(&self.runtime_tasks);
             if tasks.is_empty() {
-                runtime.remove(chat_id);
+                runtime.remove(thread_id);
             } else {
-                runtime.insert(chat_id.to_owned(), tasks);
+                runtime.insert(thread_id.to_owned(), tasks);
             }
         }
-        self.publish_background_tasks(chat_id);
+        self.publish_background_tasks(thread_id);
     }
 
-    fn publish_background_tasks(&self, chat_id: &str) {
+    fn publish_background_tasks(&self, thread_id: &str) {
         let mut tasks = lock(&self.runtime_tasks)
-            .get(chat_id)
+            .get(thread_id)
             .cloned()
             .unwrap_or_default();
-        if let Some(commands) = lock(&self.command_tasks).get(chat_id) {
+        if let Some(commands) = lock(&self.command_tasks).get(thread_id) {
             tasks.extend(commands.iter().map(|c| c.task.clone()));
         }
         let session = {
             let mut statuses = lock(&self.statuses);
-            let Some(entry) = statuses.get_mut(chat_id) else {
+            let Some(entry) = statuses.get_mut(thread_id) else {
                 return;
             };
             if entry.background_tasks == tasks {
@@ -3123,7 +3129,7 @@ impl Inner {
             entry.updated_at = Utc::now();
             let session = entry.clone();
             let mut list: Vec<Session> = statuses.values().cloned().collect();
-            list.sort_by(|a, b| a.chat_id.cmp(&b.chat_id));
+            list.sort_by(|a, b| a.thread_id.cmp(&b.thread_id));
             self.sessions_tx.send_replace(list);
             session
         };
@@ -3134,59 +3140,59 @@ impl Inner {
         }
     }
 
-    fn has_pending_steers(&self, chat_id: &str, run_id: &str) -> bool {
+    fn has_pending_steers(&self, thread_id: &str, run_id: &str) -> bool {
         lock(&self.runs)
-            .get(chat_id)
+            .get(thread_id)
             .filter(|h| h.run_id == run_id)
             .is_some_and(|h| !lock(&h.routed_steers).entries.is_empty())
     }
 
     fn set_status_with_completion(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         status: SessionStatus,
         fresh_start: bool,
         completed_turn: Option<String>,
         outcome: Option<DoneStatus>,
     ) {
         let now = Utc::now();
-        let delegated = self.delegated_waits(chat_id);
+        let delegated = self.delegated_waits(thread_id);
         let resumes = {
             let mut resuming = lock(&self.resuming);
             if status == SessionStatus::Working {
-                resuming.remove(chat_id);
+                resuming.remove(thread_id);
             }
-            resuming.contains(chat_id)
+            resuming.contains(thread_id)
         };
         let (mut completed_turn, mut outcome) = (completed_turn, outcome);
         if status == SessionStatus::Idle && delegated.is_some() {
             let mut held = lock(&self.held_ends);
-            let end = held.entry(chat_id.to_owned()).or_insert_with(|| HeldEnd {
+            let end = held.entry(thread_id.to_owned()).or_insert_with(|| HeldEnd {
                 since: now,
                 completed_turn: None,
                 outcome: None,
             });
             end.completed_turn = completed_turn.take().or(end.completed_turn.take());
             end.outcome = outcome.take().or(end.outcome.take());
-        } else if let Some(end) = lock(&self.held_ends).remove(chat_id)
+        } else if let Some(end) = lock(&self.held_ends).remove(thread_id)
             && status == SessionStatus::Idle
         {
             completed_turn = completed_turn.or(end.completed_turn);
             outcome = outcome.or(end.outcome);
         }
         if status != SessionStatus::Idle {
-            lock(&self.runtime_waits).remove(chat_id);
+            lock(&self.runtime_waits).remove(thread_id);
         }
         let waiting = (status == SessionStatus::Idle)
-            .then(|| self.compose_waiting(chat_id, delegated))
+            .then(|| self.compose_waiting(thread_id, delegated))
             .flatten();
         let session = {
             let mut statuses = lock(&self.statuses);
             let entry = statuses
-                .entry(chat_id.to_string())
+                .entry(thread_id.to_string())
                 .or_insert_with(|| Session {
                     last_completed_turn: None,
-                    chat_id: chat_id.to_string(),
+                    thread_id: thread_id.to_string(),
                     device_id: self.device_id.clone(),
                     status,
                     started_at: None,
@@ -3238,7 +3244,7 @@ impl Inner {
             }
             let session = entry.clone();
             let mut list: Vec<Session> = statuses.values().cloned().collect();
-            list.sort_by(|a, b| a.chat_id.cmp(&b.chat_id));
+            list.sort_by(|a, b| a.thread_id.cmp(&b.thread_id));
             self.sessions_tx.send_replace(list);
             (session, was)
         };
@@ -3251,49 +3257,49 @@ impl Inner {
         if status != was
             && matches!(status, SessionStatus::AwaitingInput | SessionStatus::Errored)
             && let Some(ws) = self.workspace()
-            && let Err(error) = ws.wake_chat(chat_id, now)
+            && let Err(error) = ws.wake_thread(thread_id, now)
         {
-            tracing::warn!(chat = %chat_id, %error, "couldn't wake a sleeping chat");
+            tracing::warn!(thread = %thread_id, %error, "couldn't wake a sleeping thread");
         }
     }
 
-    fn set_runtime_wait(&self, chat_id: &str, waiting: Option<pacific_proto::SessionWaiting>) {
+    fn set_runtime_wait(&self, thread_id: &str, waiting: Option<pacific_proto::SessionWaiting>) {
         let mut waits = lock(&self.runtime_waits);
         match waiting {
-            Some(waiting) => waits.insert(chat_id.to_owned(), waiting),
-            None => waits.remove(chat_id),
+            Some(waiting) => waits.insert(thread_id.to_owned(), waiting),
+            None => waits.remove(thread_id),
         };
     }
 
-    fn set_waiting(&self, chat_id: &str, waiting: Option<pacific_proto::SessionWaiting>) {
-        self.set_runtime_wait(chat_id, waiting);
-        self.publish_waiting(chat_id);
+    fn set_waiting(&self, thread_id: &str, waiting: Option<pacific_proto::SessionWaiting>) {
+        self.set_runtime_wait(thread_id, waiting);
+        self.publish_waiting(thread_id);
     }
 
-    fn delegated_waits(&self, chat_id: &str) -> Option<Vec<pacific_proto::WaitingOn>> {
-        self.delegations.get()?.waiting_on(chat_id)
+    fn delegated_waits(&self, thread_id: &str) -> Option<Vec<pacific_proto::WaitingOn>> {
+        self.delegations.get()?.waiting_on(thread_id)
     }
 
     fn compose_waiting(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         delegated: Option<Vec<pacific_proto::WaitingOn>>,
     ) -> Option<pacific_proto::SessionWaiting> {
-        let runtime = lock(&self.runtime_waits).get(chat_id).cloned();
+        let runtime = lock(&self.runtime_waits).get(thread_id).cloned();
         let Some(delegated) = delegated else {
             return runtime;
         };
         let mut waiting = runtime.unwrap_or_else(|| pacific_proto::SessionWaiting {
-            since: lock(&self.held_ends).get(chat_id).map_or_else(Utc::now, |end| end.since),
+            since: lock(&self.held_ends).get(thread_id).map_or_else(Utc::now, |end| end.since),
             on: Vec::new(),
         });
         waiting.on.extend(delegated);
         Some(waiting)
     }
 
-    fn refresh_delegated(&self, chat_id: &str) {
-        let delegated = self.delegated_waits(chat_id);
-        let row = lock(&self.statuses).get(chat_id).map(|s| (s.status, s.waiting.is_some()));
+    fn refresh_delegated(&self, thread_id: &str) {
+        let delegated = self.delegated_waits(thread_id);
+        let row = lock(&self.statuses).get(thread_id).map(|s| (s.status, s.waiting.is_some()));
         match (row, delegated) {
             (None, Some(_)) => {
                 if let Some(old) = self
@@ -3301,10 +3307,10 @@ impl Inner {
                     .and_then(|ws| ws.read_sessions().ok())
                     .into_iter()
                     .flatten()
-                    .find(|s| s.chat_id == chat_id && s.device_id == self.device_id)
+                    .find(|s| s.thread_id == thread_id && s.device_id == self.device_id)
                 {
                     lock(&self.statuses).insert(
-                        chat_id.to_owned(),
+                        thread_id.to_owned(),
                         Session {
                             status: SessionStatus::Idle,
                             started_at: None,
@@ -3317,28 +3323,28 @@ impl Inner {
                         },
                     );
                 }
-                self.set_status(chat_id, SessionStatus::Idle, false);
+                self.set_status(thread_id, SessionStatus::Idle, false);
             }
-            (Some((SessionStatus::Idle, _)), None) if lock(&self.held_ends).contains_key(chat_id) => {
-                self.set_status(chat_id, SessionStatus::Idle, false);
+            (Some((SessionStatus::Idle, _)), None) if lock(&self.held_ends).contains_key(thread_id) => {
+                self.set_status(thread_id, SessionStatus::Idle, false);
             }
-            (Some((SessionStatus::Idle, _)), _) => self.publish_waiting(chat_id),
+            (Some((SessionStatus::Idle, _)), _) => self.publish_waiting(thread_id),
             _ => {}
         }
     }
 
-    fn set_blocked_on_wait(&self, chat_id: &str, blocked: bool) {
-        self.change_row(chat_id, |row| {
+    fn set_blocked_on_wait(&self, thread_id: &str, blocked: bool) {
+        self.change_row(thread_id, |row| {
             let changed = row.blocked_on_wait != blocked;
             row.blocked_on_wait = blocked;
             changed
         });
     }
 
-    fn note_auth_blocking_wait(&self, chat_id: &str, wait_id: u64, active: bool) {
+    fn note_auth_blocking_wait(&self, thread_id: &str, wait_id: u64, active: bool) {
         let blocked = {
             let mut map = lock(&self.wait_state);
-            let entry = map.entry(chat_id.to_owned()).or_default();
+            let entry = map.entry(thread_id.to_owned()).or_default();
             if active {
                 entry.auth_wait_ids.insert(wait_id);
             } else {
@@ -3346,34 +3352,34 @@ impl Inner {
             }
             let blocked = entry.is_blocked();
             if entry.auth_wait_ids.is_empty() && entry.open_tools == 0 {
-                map.remove(chat_id);
+                map.remove(thread_id);
             }
             blocked
         };
-        self.set_blocked_on_wait(chat_id, blocked);
+        self.set_blocked_on_wait(thread_id, blocked);
     }
 
-    fn update_open_tools_wait_state(&self, chat_id: &str, open_tools: usize) {
+    fn update_open_tools_wait_state(&self, thread_id: &str, open_tools: usize) {
         let blocked = {
             let mut map = lock(&self.wait_state);
-            if open_tools == 0 && !map.contains_key(chat_id) {
+            if open_tools == 0 && !map.contains_key(thread_id) {
                 false
             } else {
-                let entry = map.entry(chat_id.to_owned()).or_default();
+                let entry = map.entry(thread_id.to_owned()).or_default();
                 entry.open_tools = open_tools;
                 let blocked = entry.is_blocked();
                 if entry.auth_wait_ids.is_empty() && entry.open_tools == 0 {
-                    map.remove(chat_id);
+                    map.remove(thread_id);
                 }
                 blocked
             }
         };
-        self.set_blocked_on_wait(chat_id, blocked);
+        self.set_blocked_on_wait(thread_id, blocked);
     }
 
     fn note_auth_tool_dispatch(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         dispatch: pacific_mcp::AuthenticatedToolDispatch,
     ) {
         if !dispatch.from_cli {
@@ -3382,7 +3388,7 @@ impl Inner {
         const MAX_DISPATCHES_PER_GRANT: usize = 64;
         {
             let mut map = lock(&self.auth_dispatches);
-            let by_grant = map.entry(chat_id.to_owned()).or_default();
+            let by_grant = map.entry(thread_id.to_owned()).or_default();
             let buf = by_grant.entry(dispatch.grant_id).or_default();
             if buf.dispatches.len() < MAX_DISPATCHES_PER_GRANT {
                 buf.dispatches.push(ObservedCliDispatch { dispatch });
@@ -3390,42 +3396,42 @@ impl Inner {
                 buf.overflowed = true;
             }
         }
-        if let Some(wake) = lock(&self.dispatch_wakes).get(chat_id).cloned() {
+        if let Some(wake) = lock(&self.dispatch_wakes).get(thread_id).cloned() {
             wake.notify_one();
         }
     }
 
-    fn register_dispatch_wake(&self, chat_id: &str) -> Arc<tokio::sync::Notify> {
+    fn register_dispatch_wake(&self, thread_id: &str) -> Arc<tokio::sync::Notify> {
         let wake = Arc::new(tokio::sync::Notify::new());
-        lock(&self.dispatch_wakes).insert(chat_id.to_owned(), wake.clone());
+        lock(&self.dispatch_wakes).insert(thread_id.to_owned(), wake.clone());
         wake
     }
 
-    fn unregister_dispatch_wake(&self, chat_id: &str, wake: &Arc<tokio::sync::Notify>) {
+    fn unregister_dispatch_wake(&self, thread_id: &str, wake: &Arc<tokio::sync::Notify>) {
         let mut map = lock(&self.dispatch_wakes);
-        if map.get(chat_id).is_some_and(|w| Arc::ptr_eq(w, wake)) {
-            map.remove(chat_id);
+        if map.get(thread_id).is_some_and(|w| Arc::ptr_eq(w, wake)) {
+            map.remove(thread_id);
         }
     }
 
-    fn clear_stale_auth_tool_dispatches(&self, chat_id: &str, active_grant_id: Option<u64>) {
+    fn clear_stale_auth_tool_dispatches(&self, thread_id: &str, active_grant_id: Option<u64>) {
         let mut map = lock(&self.auth_dispatches);
-        let Some(by_grant) = map.get_mut(chat_id) else {
+        let Some(by_grant) = map.get_mut(thread_id) else {
             return;
         };
         by_grant.retain(|grant_id, _| *grant_id == active_grant_id);
         if by_grant.is_empty() {
-            map.remove(chat_id);
+            map.remove(thread_id);
         }
     }
 
     fn take_auth_tool_dispatches(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         active_grant_id: Option<u64>,
     ) -> DrainedCliDispatches {
         let mut map = lock(&self.auth_dispatches);
-        let Some(by_grant) = map.get_mut(chat_id) else {
+        let Some(by_grant) = map.get_mut(thread_id) else {
             return DrainedCliDispatches::default();
         };
         let drained = by_grant
@@ -3436,14 +3442,14 @@ impl Inner {
             })
             .unwrap_or_default();
         if by_grant.is_empty() {
-            map.remove(chat_id);
+            map.remove(thread_id);
         }
         drained
     }
 
-    fn publish_waiting(&self, chat_id: &str) {
-        let waiting = self.compose_waiting(chat_id, self.delegated_waits(chat_id));
-        self.change_row(chat_id, |row| {
+    fn publish_waiting(&self, thread_id: &str) {
+        let waiting = self.compose_waiting(thread_id, self.delegated_waits(thread_id));
+        self.change_row(thread_id, |row| {
             let waiting = waiting.filter(|_| row.status == SessionStatus::Idle).map(|mut waiting| {
                 if let Some(old) = &row.waiting {
                     waiting.since = waiting.since.min(old.since);
@@ -3456,10 +3462,10 @@ impl Inner {
         });
     }
 
-    fn change_row(&self, chat_id: &str, change: impl FnOnce(&mut Session) -> bool) {
+    fn change_row(&self, thread_id: &str, change: impl FnOnce(&mut Session) -> bool) {
         let session = {
             let mut statuses = lock(&self.statuses);
-            let Some(entry) = statuses.get_mut(chat_id) else {
+            let Some(entry) = statuses.get_mut(thread_id) else {
                 return;
             };
             if !change(entry) {
@@ -3468,7 +3474,7 @@ impl Inner {
             entry.updated_at = Utc::now();
             let session = entry.clone();
             let mut list: Vec<Session> = statuses.values().cloned().collect();
-            list.sort_by(|a, b| a.chat_id.cmp(&b.chat_id));
+            list.sort_by(|a, b| a.thread_id.cmp(&b.thread_id));
             self.sessions_tx.send_replace(list);
             session
         };
@@ -3483,9 +3489,9 @@ impl Inner {
         lock(&self.doc_host).clone()
     }
 
-    fn continues_with_sent_message(&self, chat_id: &str) -> bool {
+    fn continues_with_sent_message(&self, thread_id: &str) -> bool {
         self.doc_host()
-            .and_then(|host| host.open(chat_id).ok())
+            .and_then(|host| host.open(thread_id).ok())
             .is_some_and(|handle| handle.continues_with_sent_message())
     }
 
@@ -3493,28 +3499,60 @@ impl Inner {
         self.registry.pacific_mcp_only(harness_id)
     }
 
-    fn side_chats_only(&self, chat_id: &str, harness_id: HarnessId) -> bool {
+    fn side_threads_only(&self, thread_id: &str, harness_id: HarnessId) -> bool {
         !self.registry.native_subagents(harness_id)
             && self.workspace().is_none_or(|ws| {
-                !ws.parent_unknown(chat_id)
+                !ws.parent_unknown(thread_id)
                     && !ws
-                        .chat(chat_id)
+                        .thread(thread_id)
                         .ok()
                         .flatten()
-                        .is_some_and(|chat| chat.parent_chat_id.is_some())
+                        .is_some_and(|thread| thread.parent_thread_id.is_some())
             })
     }
 
-    pub(super) fn delegation(&self, chat_id: &str) -> pacific_mcp::Delegation {
-        if pacific_proto::voice::is_orchestrator_chat(chat_id) {
+    pub(super) fn delegation(&self, thread_id: &str) -> pacific_mcp::Delegation {
+        if pacific_proto::voice::is_orchestrator_thread(thread_id) {
             return pacific_mcp::Delegation::Off;
         }
-        match self.workspace().and_then(|ws| ws.chat(chat_id).ok().flatten()) {
-            Some(chat) if chat.child_kind == Some(pacific_proto::ChildKind::Subagent) => {
+        match self.workspace().and_then(|ws| ws.thread(thread_id).ok().flatten()) {
+            Some(thread) if thread.child_kind == Some(pacific_proto::ChildKind::Subagent) => {
                 pacific_mcp::Delegation::Child
             }
-            Some(chat) if chat.parent_chat_id.is_some() => pacific_mcp::Delegation::Off,
+            Some(thread) if thread.parent_thread_id.is_some() => pacific_mcp::Delegation::Off,
+            Some(thread) if thread.is_coordinator() => pacific_mcp::Delegation::Coordinator,
+            Some(thread) if self.workspace().is_some_and(|ws| ws.coordinator_of(&thread).is_some()) => {
+                pacific_mcp::Delegation::SpaceThread
+            }
             _ => pacific_mcp::Delegation::Parent,
+        }
+    }
+
+    fn asks_the_space(&self, space: &str, prompt: &str) -> bool {
+        if let Some((notice, _)) = pacific_proto::delegation::wake_notice(prompt) {
+            return notice.opening;
+        }
+        let Some((sender, _)) = pacific_proto::agent_messages::agent_message_sender(prompt) else {
+            return true;
+        };
+        !self
+            .workspace()
+            .and_then(|ws| ws.thread(&sender.thread_id).ok().flatten())
+            .is_some_and(|thread| thread.is_thread_of(space))
+    }
+
+    fn role_instructions(&self, thread_id: &str) -> Option<String> {
+        let ws = self.workspace()?;
+        let thread = ws.thread(thread_id).ok().flatten()?;
+        match self.delegation(thread_id) {
+            pacific_mcp::Delegation::Coordinator => {
+                Some(pacific_mcp::coordinator_instructions(thread.goal.as_deref()))
+            }
+            pacific_mcp::Delegation::SpaceThread => {
+                let goal = ws.coordinator_of(&thread).and_then(|space| space.goal);
+                Some(pacific_mcp::thread_instructions(goal.as_deref()))
+            }
+            _ => None,
         }
     }
 
@@ -3597,36 +3635,41 @@ impl Inner {
 
     pub(super) fn pacific_system_instructions(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         mode: PacificToolsMode,
         access: pacific_proto::AccessMode,
-        side_chats_only: bool,
+        side_threads_only: bool,
         waits: bool,
     ) -> Option<String> {
+        let role = self.role_instructions(thread_id);
         let sandboxed_bridge = match mode {
             PacificToolsMode::CliOnly => false,
             PacificToolsMode::CompactBridge => true,
-            PacificToolsMode::LegacyMcp | PacificToolsMode::None => return None,
+            PacificToolsMode::LegacyMcp | PacificToolsMode::None => return role,
         };
         let allow_external_pool_calls = Self::allows_external_pool_calls_for(mode, access);
-        let delegation = self.delegation(chat_id);
+        let delegation = self.delegation(thread_id);
         let external_servers = self.external_server_names();
-        Some(pacific_mcp::cli_instructions(
+        let tools = pacific_mcp::cli_instructions(
             waits,
-            side_chats_only,
+            side_threads_only,
             delegation,
             &external_servers,
             sandboxed_bridge,
             allow_external_pool_calls,
-        ))
+        );
+        Some(match role {
+            Some(role) => format!("{role}\n\n{tools}"),
+            None => tools,
+        })
     }
 
     pub(super) fn build_pacific_tools(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         harness_id: HarnessId,
         request: &RunRequest,
-        side_chats_only: bool,
+        side_threads_only: bool,
         waits: bool,
     ) -> PacificToolsSetup {
         let access = request.effective_access();
@@ -3643,8 +3686,8 @@ impl Inner {
                     access,
                 );
             match self.pacific_mcp(
-                chat_id,
-                side_chats_only,
+                thread_id,
+                side_threads_only,
                 waits,
                 compact_bridge,
                 access,
@@ -3665,13 +3708,13 @@ impl Inner {
                         include_managed_external_mcp: self
                             .include_managed_external_mcp_for(final_mode, access),
                         system_instructions: self.pacific_system_instructions(
-                            chat_id,
+                            thread_id,
                             final_mode,
                             access,
-                            side_chats_only,
+                            side_threads_only,
                             waits,
                         ),
-                        disable_native_subagents: compact_bridge && side_chats_only,
+                        disable_native_subagents: compact_bridge && side_threads_only,
                     }
                 }
                 None => PacificToolsSetup {
@@ -3681,7 +3724,7 @@ impl Inner {
                     run_file: None,
                     include_managed_external_mcp: self
                         .include_managed_external_mcp_for(PacificToolsMode::None, access),
-                    system_instructions: None,
+                    system_instructions: self.role_instructions(thread_id),
                     disable_native_subagents: false,
                 },
             }
@@ -3695,18 +3738,18 @@ impl Inner {
                 run_file: None,
                 include_managed_external_mcp: self
                     .include_managed_external_mcp_for(PacificToolsMode::None, access),
-                system_instructions: None,
+                system_instructions: self.role_instructions(thread_id),
                 disable_native_subagents: false,
             },
             PacificToolsMode::CliOnly => {
                 let Some(endpoint) = lock(&self.mcp_endpoint).clone() else {
                     return fallback_mcp(false);
                 };
-                let delegation = self.delegation(chat_id);
+                let delegation = self.delegation(thread_id);
                 let origin = pacific_mcp::Origin {
-                    chat_id: Some(chat_id.to_owned()),
+                    thread_id: Some(thread_id.to_owned()),
                     device_id: Some(self.device_id.clone()),
-                    side_chats_only,
+                    side_threads_only,
                     waits_on_background: waits,
                     delegation,
                     compact_bridge: false,
@@ -3732,13 +3775,13 @@ impl Inner {
                                 include_managed_external_mcp: self
                                     .include_managed_external_mcp_for(mode, access),
                                 system_instructions: self.pacific_system_instructions(
-                                    chat_id,
+                                    thread_id,
                                     mode,
                                     access,
-                                    side_chats_only,
+                                    side_threads_only,
                                     waits,
                                 ),
-                                disable_native_subagents: side_chats_only,
+                                disable_native_subagents: side_threads_only,
                             },
                             Err(err) => {
                                 tracing::warn!(
@@ -3766,8 +3809,8 @@ impl Inner {
     #[allow(clippy::too_many_arguments)]
     fn pacific_mcp(
         &self,
-        chat_id: &str,
-        side_chats_only: bool,
+        thread_id: &str,
+        side_threads_only: bool,
         waits: bool,
         compact_bridge: bool,
         access: pacific_proto::AccessMode,
@@ -3776,14 +3819,14 @@ impl Inner {
     ) -> Option<(pacific_proto::McpServer, Option<pacific_mcp::http::Grant>)> {
         let command = crate::managed::mcp_executable()?.to_str()?.to_owned();
         let mut env: std::collections::BTreeMap<String, String> = [
-            (pacific_proto::McpServer::CHAT_ID_ENV.to_owned(), chat_id.to_owned()),
+            (pacific_proto::McpServer::THREAD_ID_ENV.to_owned(), thread_id.to_owned()),
             ("PACIFIC_DEVICE_ID".to_owned(), self.device_id.clone()),
         ]
         .into_iter()
         .collect();
-        if side_chats_only {
+        if side_threads_only {
             env.insert(
-                pacific_proto::McpServer::SIDE_CHATS_ONLY_ENV.to_owned(),
+                pacific_proto::McpServer::SIDE_THREADS_ONLY_ENV.to_owned(),
                 "1".to_owned(),
             );
         }
@@ -3796,7 +3839,7 @@ impl Inner {
         if !allow_external_pool_calls {
             env.insert("PACIFIC_RESTRICT_EXTERNAL_POOL".to_owned(), "1".to_owned());
         }
-        let delegation = self.delegation(chat_id);
+        let delegation = self.delegation(thread_id);
         if let Some(value) = delegation.env_value() {
             env.insert(
                 pacific_proto::McpServer::ASYNC_DELEGATION_ENV.to_owned(),
@@ -3806,9 +3849,9 @@ impl Inner {
         let endpoint = lock(&self.mcp_endpoint).clone();
         if let Some(endpoint) = endpoint {
             let origin = pacific_mcp::Origin {
-                chat_id: Some(chat_id.to_owned()),
+                thread_id: Some(thread_id.to_owned()),
                 device_id: Some(self.device_id.clone()),
-                side_chats_only,
+                side_threads_only,
                 waits_on_background: waits,
                 delegation,
                 compact_bridge,
@@ -3969,18 +4012,18 @@ impl Inner {
         self.doc_host().and_then(|host| host.workspace().cloned())
     }
 
-    fn note_message(&self, chat_id: &str, text: &str) {
+    fn note_message(&self, thread_id: &str, text: &str) {
         if text.is_empty() || pacific_proto::delegation::wake_notice(text).is_some() {
             return;
         }
         if let Some(ws) = self.workspace() {
-            ws.note_message(chat_id, text);
+            ws.note_message(thread_id, text);
         }
     }
 
     fn remember_harness_session(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         session_id: &str,
         cwd: &str,
         harness: HarnessId,
@@ -3989,7 +4032,7 @@ impl Inner {
             return;
         }
         lock(&self.harness_sessions).insert(
-            chat_id.to_string(),
+            thread_id.to_string(),
             HarnessSessionRef {
                 session_id: session_id.to_string(),
                 cwd: cwd.to_string(),
@@ -3997,34 +4040,34 @@ impl Inner {
             },
         );
         if let Some(ws) = self.workspace() {
-            ws.set_chat_harness_session(chat_id, session_id, cwd, Some(harness));
+            ws.set_thread_harness_session(thread_id, session_id, cwd, Some(harness));
         }
     }
 
-    fn resume_for(&self, chat_id: &str, cwd: &str, harness: HarnessId) -> Option<String> {
+    fn resume_for(&self, thread_id: &str, cwd: &str, harness: HarnessId) -> Option<String> {
         let cwd_ok = |session_cwd: &str| session_cwd_matches(session_cwd, cwd);
-        if let Some(known) = lock(&self.harness_sessions).get(chat_id).cloned()
+        if let Some(known) = lock(&self.harness_sessions).get(thread_id).cloned()
             && let Some(owner) = known.harness
         {
             return (!known.session_id.is_empty() && cwd_ok(&known.cwd) && owner == harness)
                 .then_some(known.session_id);
         }
         if let Some(ws) = self.workspace()
-            && let Some(stored) = ws.chat_harness_session(chat_id)
+            && let Some(stored) = ws.thread_harness_session(thread_id)
         {
             if stored.session_id.is_empty() {
                 return None;
             }
             let owner = stored.harness.or_else(|| {
-                let (id, session_cwd, owner) = self.journal_harness_session(chat_id)?;
+                let (id, session_cwd, owner) = self.journal_harness_session(thread_id)?;
                 let owner = owner?;
-                self.remember_harness_session(chat_id, &id, &session_cwd, owner);
+                self.remember_harness_session(thread_id, &id, &session_cwd, owner);
                 Some(owner)
             });
             let cwd_ok_row = cwd_ok(stored.cwd.as_deref().unwrap_or(""));
             if let Some(owner) = owner {
                 lock(&self.harness_sessions).insert(
-                    chat_id.to_string(),
+                    thread_id.to_string(),
                     HarnessSessionRef {
                         session_id: stored.session_id.clone(),
                         cwd: stored.cwd.clone().unwrap_or_default(),
@@ -4035,35 +4078,35 @@ impl Inner {
             return (cwd_ok_row && owner.is_none_or(|owner| owner == harness))
                 .then_some(stored.session_id);
         }
-        let (session_id, session_cwd, owner) = self.journal_harness_session(chat_id)?;
+        let (session_id, session_cwd, owner) = self.journal_harness_session(thread_id)?;
         if let Some(owner) = owner {
-            self.remember_harness_session(chat_id, &session_id, &session_cwd, owner);
+            self.remember_harness_session(thread_id, &session_id, &session_cwd, owner);
         }
         (cwd_ok(&session_cwd) && owner.is_none_or(|owner| owner == harness)).then_some(session_id)
     }
 
-    fn owned_session(&self, chat_id: &str) -> Option<HarnessSessionRef> {
-        if let Some(known) = lock(&self.harness_sessions).get(chat_id).cloned()
+    fn owned_session(&self, thread_id: &str) -> Option<HarnessSessionRef> {
+        if let Some(known) = lock(&self.harness_sessions).get(thread_id).cloned()
             && known.harness.is_some()
         {
             return Some(known);
         }
         if let Some(ws) = self.workspace()
-            && let Some(stored) = ws.chat_harness_session(chat_id)
+            && let Some(stored) = ws.thread_harness_session(thread_id)
         {
             if stored.session_id.is_empty() {
                 return None;
             }
             let harness = stored
                 .harness
-                .or_else(|| self.journal_harness_session(chat_id)?.2)?;
+                .or_else(|| self.journal_harness_session(thread_id)?.2)?;
             return Some(HarnessSessionRef {
                 session_id: stored.session_id,
                 cwd: stored.cwd.unwrap_or_default(),
                 harness: Some(harness),
             });
         }
-        let (session_id, cwd, harness) = self.journal_harness_session(chat_id)?;
+        let (session_id, cwd, harness) = self.journal_harness_session(thread_id)?;
         Some(HarnessSessionRef {
             session_id,
             cwd,
@@ -4115,12 +4158,12 @@ impl Inner {
 
     fn journal_harness_session(
         &self,
-        chat_id: &str,
+        thread_id: &str,
     ) -> Option<(String, String, Option<HarnessId>)> {
         let warn = |err: crate::run_journal::JournalError| {
-            tracing::warn!(chat = %chat_id, error = %err, "journal scan for harness session failed");
+            tracing::warn!(thread = %thread_id, error = %err, "journal scan for harness session failed");
         };
-        let events = match self.journal.events_rev(chat_id) {
+        let events = match self.journal.events_rev(thread_id) {
             Ok(events) => events,
             Err(err) => {
                 warn(err);
@@ -4165,35 +4208,35 @@ impl Inner {
         done_id.map(|id| (id, String::new(), None))
     }
 
-    fn mark_shutdown_cut(&self, chat_id: &str, run_id: &str) -> bool {
+    fn mark_shutdown_cut(&self, thread_id: &str, run_id: &str) -> bool {
         let cut = self
             .shutting_down
             .load(std::sync::atomic::Ordering::Acquire)
-            && lock(&self.runs).get(chat_id).is_some_and(|h| {
+            && lock(&self.runs).get(thread_id).is_some_and(|h| {
                 h.run_id == run_id && h.shutdown_cut.load(std::sync::atomic::Ordering::Acquire)
             });
         if cut {
-            self.journal.note_shutdown_interrupt(chat_id, now_ms());
-            lock(&self.resuming).insert(chat_id.to_owned());
+            self.journal.note_shutdown_interrupt(thread_id, now_ms());
+            lock(&self.resuming).insert(thread_id.to_owned());
         }
         cut
     }
 
-    fn resume_was_rejected(&self, chat_id: &str, session_id: &str) -> bool {
+    fn resume_was_rejected(&self, thread_id: &str, session_id: &str) -> bool {
         lock(&self.rejected_resumes)
-            .get(chat_id)
+            .get(thread_id)
             .is_some_and(|ids| ids.contains(session_id))
     }
 
     fn reject_resume(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         session_id: Option<&str>,
         harness: HarnessId,
         cwd: &str,
     ) {
         lock(&self.harness_sessions).insert(
-            chat_id.to_string(),
+            thread_id.to_string(),
             HarnessSessionRef {
                 session_id: String::new(),
                 cwd: cwd.to_string(),
@@ -4202,15 +4245,15 @@ impl Inner {
         );
         if let Some(id) = session_id.filter(|id| !id.is_empty()) {
             lock(&self.rejected_resumes)
-                .entry(chat_id.to_string())
+                .entry(thread_id.to_string())
                 .or_default()
                 .insert(id.to_string());
         }
-        lock(&self.fresh_start_notices).insert(chat_id.to_string());
+        lock(&self.fresh_start_notices).insert(thread_id.to_string());
     }
 
-    fn ended_by_shutdown(&self, chat_id: &str) -> bool {
-        let Ok(events) = self.journal.events_rev(chat_id) else {
+    fn ended_by_shutdown(&self, thread_id: &str) -> bool {
+        let Ok(events) = self.journal.events_rev(thread_id) else {
             return false;
         };
         events
@@ -4224,27 +4267,27 @@ impl Inner {
             })
     }
 
-    fn reviving(&self, chat_id: &str, message_id: &str) -> bool {
+    fn reviving(&self, thread_id: &str, message_id: &str) -> bool {
         lock(&self.revivals)
-            .get(chat_id)
+            .get(thread_id)
             .is_some_and(|revival| revival.message_id == message_id)
     }
 
-    fn user_stop_count(&self, chat_id: &str) -> u64 {
-        lock(&self.user_stops).get(chat_id).copied().unwrap_or(0)
+    fn user_stop_count(&self, thread_id: &str) -> u64 {
+        lock(&self.user_stops).get(thread_id).copied().unwrap_or(0)
     }
 
-    fn abandon_retry(&self, chat_id: &str, cut_by_shutdown: bool) {
+    fn abandon_retry(&self, thread_id: &str, cut_by_shutdown: bool) {
         let cut = cut_by_shutdown
             && self
                 .revive_after_shutdown
                 .load(std::sync::atomic::Ordering::Acquire);
         if cut {
-            self.journal.note_shutdown_interrupt(chat_id, now_ms());
+            self.journal.note_shutdown_interrupt(thread_id, now_ms());
         }
-        lock(&self.fresh_start_notices).remove(chat_id);
+        lock(&self.fresh_start_notices).remove(thread_id);
         self.publish(
-            chat_id,
+            thread_id,
             &AgentEvent::Done {
                 status: DoneStatus::Interrupted,
                 result: None,
@@ -4253,7 +4296,7 @@ impl Inner {
             },
         );
         self.set_status_with_completion(
-            chat_id,
+            thread_id,
             SessionStatus::Idle,
             false,
             None,
@@ -4261,20 +4304,20 @@ impl Inner {
         );
     }
 
-    fn drop_revival(&self, chat_id: &str, message_id: &str) {
+    fn drop_revival(&self, thread_id: &str, message_id: &str) {
         let mut revivals = lock(&self.revivals);
         if revivals
-            .get(chat_id)
+            .get(thread_id)
             .is_some_and(|revival| revival.message_id == message_id)
         {
-            revivals.remove(chat_id);
+            revivals.remove(thread_id);
         }
     }
 
-    fn remove_run(&self, chat_id: &str, run_id: &str) {
+    fn remove_run(&self, thread_id: &str, run_id: &str) {
         let mut runs = lock(&self.runs);
-        if runs.get(chat_id).is_some_and(|h| h.run_id == run_id)
-            && let Some(h) = runs.remove(chat_id)
+        if runs.get(thread_id).is_some_and(|h| h.run_id == run_id)
+            && let Some(h) = runs.remove(thread_id)
         {
             lock(&h.routed_steers).closed = true;
         }
@@ -4334,13 +4377,13 @@ fn clip_chars(text: &str, max: usize) -> String {
 impl Inner {
     fn note_provider_switch(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         harness_id: HarnessId,
-        doc: &ChatDocHandle,
+        doc: &ThreadDocHandle,
         before_message_id: Option<&str>,
     ) {
         let entries = doc.doc().read_entries().unwrap_or_default();
-        let owned = || self.owned_session(chat_id);
+        let owned = || self.owned_session(thread_id);
         let previous = match crate::doc_host::latest_switch(&entries) {
             Some(to) => to,
             None => owned().and_then(|known| known.harness),
@@ -4366,7 +4409,7 @@ impl Inner {
                 },
             )
         {
-            tracing::warn!(chat = %chat_id, error = %err, "provider session record write failed");
+            tracing::warn!(thread = %thread_id, error = %err, "provider session record write failed");
         }
         let label = |id: HarnessId| {
             self.registry
@@ -4382,28 +4425,28 @@ impl Inner {
             before_message_id,
         ) {
             Ok(true) => tracing::info!(
-                chat = %chat_id,
+                thread = %thread_id,
                 from = previous.as_str(),
                 to = harness_id.as_str(),
-                "chat switched provider"
+                "thread switched provider"
             ),
             Ok(false) => {}
             Err(err) => {
-                tracing::warn!(chat = %chat_id, error = %err, "provider switch marker write failed");
+                tracing::warn!(thread = %thread_id, error = %err, "provider switch marker write failed");
             }
         }
     }
 
     fn fork_history_prompt(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         doc: &SessionDoc,
         harness_id: HarnessId,
         prompt: &str,
         current: Option<&str>,
         provider: ProviderSession<'_>,
     ) -> Option<String> {
-        self.fork_history_prompt_ex(chat_id, doc, harness_id, prompt, current, provider)
+        self.fork_history_prompt_ex(thread_id, doc, harness_id, prompt, current, provider)
             .map(|(text, _)| text)
     }
 
@@ -4412,7 +4455,7 @@ impl Inner {
     /// callers should keep `recovery_history_prompt` armed in case `--resume` is rejected.
     fn fork_history_prompt_ex(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         doc: &SessionDoc,
         harness_id: HarnessId,
         prompt: &str,
@@ -4448,12 +4491,12 @@ impl Inner {
                 return Some((format!("{prefix}\n\n{prompt}"), false));
             }
         }
-        let side_chat = self
+        let side_thread = self
             .workspace()
-            .and_then(|ws| ws.chat(chat_id).ok().flatten())
-            .is_some_and(|chat| chat.parent_chat_id.is_some());
+            .and_then(|ws| ws.thread(thread_id).ok().flatten())
+            .is_some_and(|thread| thread.parent_thread_id.is_some());
         let switched = doc.provider_switched();
-        if !(side_chat || switched) {
+        if !(side_thread || switched) {
             return None;
         }
         let mut entries = doc.read_entries().unwrap_or_default();
@@ -4524,10 +4567,10 @@ impl Inner {
 fn legacy_mcp_migration_notice(mode: PacificToolsMode) -> Option<&'static str> {
     match mode {
         PacificToolsMode::CliOnly => Some(
-            "This chat previously used the legacy `pacific` MCP server (`mcp__pacific__*` tools), which has been replaced by the `pacific` CLI — it has not disconnected. Do not say `pacific` MCP disconnected; use `pacific tool list`, `pacific tool schema <name>`, `pacific tool call <name> --stdin`, and `pacific mcp call <server> <tool> --stdin` in your shell instead.",
+            "This thread previously used the legacy `pacific` MCP server (`mcp__pacific__*` tools), which has been replaced by the `pacific` CLI — it has not disconnected. Do not say `pacific` MCP disconnected; use `pacific tool list`, `pacific tool schema <name>`, `pacific tool call <name> --stdin`, and `pacific mcp call <server> <tool> --stdin` in your shell instead.",
         ),
         PacificToolsMode::CompactBridge => Some(
-            "This chat previously used the legacy `pacific` MCP tools (`mcp__pacific__*`), which have been replaced by `pacific_discover` and `pacific_call` — the server has not disconnected. Use `pacific_discover` and `pacific_call` instead.",
+            "This thread previously used the legacy `pacific` MCP tools (`mcp__pacific__*`), which have been replaced by `pacific_discover` and `pacific_call` — the server has not disconnected. Use `pacific_discover` and `pacific_call` instead.",
         ),
         PacificToolsMode::LegacyMcp | PacificToolsMode::None => None,
     }
@@ -4561,10 +4604,10 @@ fn history_used_legacy_pacific_mcp(
                     if tool.ends_with("_discover") || pacific_proto::upstream_names::is_call_tool(tool) {
                         continue;
                     }
-                    if let (Some((journal, chat_id)), Some(exec_key)) =
+                    if let (Some((journal, thread_id)), Some(exec_key)) =
                         (journal, execution_key.as_deref())
                         && let Ok(Some(exchange)) =
-                            journal.tool_exchange_for_key(chat_id, id, exec_key)
+                            journal.tool_exchange_for_key(thread_id, id, exec_key)
                     {
                         match &exchange.call {
                             pacific_proto::ToolCall::Exec { command }
@@ -4738,6 +4781,9 @@ fn turn_tail(events: impl Iterator<Item = AgentEvent>, closed: bool) -> TurnTail
             | AgentEvent::ToolResult { .. }
             | AgentEvent::GeneratedImage { .. }
             | AgentEvent::Visual { .. }
+            | AgentEvent::Reply { .. }
+            | AgentEvent::React { .. }
+            | AgentEvent::StaySilent { .. }
             | AgentEvent::AssistantMessageCompleted { .. }
             | AgentEvent::Steered { .. } => tail.reached_provider = true,
             _ => {}
@@ -4776,7 +4822,7 @@ fn revival_prompt(original: &str) -> String {
 
 const SHUTDOWN_NOTE: &str = "Run interrupted by engine shutdown";
 
-const FRESH_START_NOTICE: &str = "The provider no longer has this chat's earlier session, \
+const FRESH_START_NOTICE: &str = "The provider no longer has this thread's earlier session, \
                                   so this reply starts a new one";
 
 const SPAWN_RETRY_DELAYS: [std::time::Duration; 3] = [
@@ -4843,13 +4889,13 @@ fn touch_due(session: &Session, now: chrono::DateTime<Utc>) -> bool {
             >= pacific_proto::view::SESSION_HEARTBEAT_MS
 }
 
-pub(crate) fn subagent_doc_id(chat_id: &str, tool_use_id: &str) -> String {
+pub(crate) fn subagent_doc_id(thread_id: &str, tool_use_id: &str) -> String {
     let clean = tool_use_id
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
-    let budget = 128usize.saturating_sub(chat_id.len() + "--sub--".len());
+    let budget = 128usize.saturating_sub(thread_id.len() + "--sub--".len());
     if clean && !tool_use_id.is_empty() && tool_use_id.len() <= budget {
-        return format!("{chat_id}--sub--{tool_use_id}");
+        return format!("{thread_id}--sub--{tool_use_id}");
     }
     use sha2::Digest as _;
     let digest = sha2::Sha256::digest(tool_use_id.as_bytes());
@@ -4858,10 +4904,10 @@ pub(crate) fn subagent_doc_id(chat_id: &str, tool_use_id: &str) -> String {
         use std::fmt::Write as _;
         let _ = write!(hex, "{b:02x}");
     }
-    format!("{chat_id}--sub--{hex}")
+    format!("{thread_id}--sub--{hex}")
 }
 
-fn is_chat_spawn(id: &str, folded: &[MessagePart], doc: &SessionDoc) -> bool {
+fn is_thread_spawn(id: &str, folded: &[MessagePart], doc: &SessionDoc) -> bool {
     folded.iter().any(|p| {
         matches!(p, MessagePart::Tool { id: part, call, .. }
             if part == id && call.is_subagent_spawn())
@@ -5050,6 +5096,7 @@ impl SubagentSink {
             status: Some(MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         };
         if let Err(err) = self.doc.push_message(&entry) {
             tracing::warn!(doc = %self.doc_id, error = %err, "subagent steer write failed");
@@ -5298,8 +5345,8 @@ impl ExecCliCorrelator {
     fn for_grant(_grant_id: Option<u64>) -> Self {
         Self::default()
     }
-    fn key_for_event(&mut self, root_chat_id: &str, event: &AgentEvent) -> Option<String> {
-        let mut scope_doc = root_chat_id.to_owned();
+    fn key_for_event(&mut self, root_thread_id: &str, event: &AgentEvent) -> Option<String> {
+        let mut scope_doc = root_thread_id.to_owned();
         let mut inner = event;
         while let AgentEvent::Subagent {
             parent_tool_use_id,
@@ -5394,12 +5441,12 @@ impl ExecCliCorrelator {
 
     fn redact_all_folded(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         folded: &mut [MessagePart],
         subagent_folds: &mut [(&str, &mut Vec<MessagePart>, &mut bool)],
     ) -> DispatchObservation {
         let mut obs = DispatchObservation::default();
-        if self.redact_suppressed_parts(chat_id, folded) {
+        if self.redact_suppressed_parts(thread_id, folded) {
             obs.mutated_current = true;
         }
         for (sub_doc_id, sub_parts, sub_dirty) in subagent_folds.iter_mut() {
@@ -5416,10 +5463,10 @@ impl ExecCliCorrelator {
         folded: &mut [MessagePart],
         subagent_folds: &mut [(&str, &mut Vec<MessagePart>, &mut bool)],
         _journal: &RunJournal,
-        chat_id: &str,
+        thread_id: &str,
     ) -> DispatchObservation {
         self.mark_delegation_dispatches(&drained);
-        self.redact_all_folded(chat_id, folded, subagent_folds)
+        self.redact_all_folded(thread_id, folded, subagent_folds)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -5433,7 +5480,7 @@ impl ExecCliCorrelator {
         folded: &mut [MessagePart],
         subagent_folds: &mut [(&str, &mut Vec<MessagePart>, &mut bool)],
         _journal: &RunJournal,
-        chat_id: &str,
+        thread_id: &str,
     ) -> DispatchObservation {
         self.mark_delegation_dispatches(&dispatches);
         let suppress_output = self.suppressed_keys.contains(execution_key)
@@ -5456,7 +5503,7 @@ impl ExecCliCorrelator {
             tool_id: id.to_owned(),
             execution_key: execution_key.to_owned(),
         });
-        self.redact_all_folded(chat_id, folded, subagent_folds)
+        self.redact_all_folded(thread_id, folded, subagent_folds)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -5470,11 +5517,11 @@ impl ExecCliCorrelator {
         folded: &mut [MessagePart],
         subagent_folds: &mut [(&str, &mut Vec<MessagePart>, &mut bool)],
         journal: &RunJournal,
-        chat_id: &str,
+        thread_id: &str,
     ) -> DispatchObservation {
         self.mark_delegation_dispatches(&dispatches);
         let Some(open) = self.open_execs.remove(execution_key) else {
-            return self.redact_all_folded(chat_id, folded, subagent_folds);
+            return self.redact_all_folded(thread_id, folded, subagent_folds);
         };
         let suppressed = open.suppress_output || self.suppressed_keys.contains(execution_key);
         if suppressed {
@@ -5485,8 +5532,8 @@ impl ExecCliCorrelator {
         } else {
             crate::run_journal::ToolOutputDecision::Allowed
         };
-        let _ = journal.record_tool_output_decision(chat_id, execution_key, decision);
-        self.redact_all_folded(chat_id, folded, subagent_folds)
+        let _ = journal.record_tool_output_decision(thread_id, execution_key, decision);
+        self.redact_all_folded(thread_id, folded, subagent_folds)
     }
 
     fn commit_closed_parent_exec(&mut self, doc_id: &str, execution_key: &str) {
@@ -5503,7 +5550,7 @@ impl ExecCliCorrelator {
         _cli_grant_active: bool,
         _sub_folded: &mut [MessagePart],
         journal: &RunJournal,
-        chat_id: &str,
+        thread_id: &str,
     ) -> bool {
         let mut inner_ev = sub_event;
         while let AgentEvent::Subagent { event: child, .. } = inner_ev {
@@ -5560,7 +5607,7 @@ impl ExecCliCorrelator {
                 } else {
                     crate::run_journal::ToolOutputDecision::Allowed
                 };
-                let _ = journal.record_tool_output_decision(chat_id, &exec_key, decision);
+                let _ = journal.record_tool_output_decision(thread_id, &exec_key, decision);
                 return self.redact_suppressed_parts(sub_doc_id, _sub_folded);
             }
             _ => {}
@@ -5568,30 +5615,30 @@ impl ExecCliCorrelator {
         false
     }
 
-    fn finalize_turn(&mut self, journal: &RunJournal, chat_id: &str, grant_still_active: bool) {
+    fn finalize_turn(&mut self, journal: &RunJournal, thread_id: &str, grant_still_active: bool) {
         let empty = HashMap::new();
-        self.finalize_turn_keeping_open(journal, chat_id, grant_still_active, &empty);
+        self.finalize_turn_keeping_open(journal, thread_id, grant_still_active, &empty);
     }
 
     fn finalize_turn_keeping_open(
         &mut self,
         journal: &RunJournal,
-        chat_id: &str,
+        thread_id: &str,
         grant_still_active: bool,
         keep_parent_tools: &HashMap<String, usize>,
     ) {
         if !grant_still_active && keep_parent_tools.is_empty() {
-            self.finalize_run(journal, chat_id);
+            self.finalize_run(journal, thread_id);
             return;
         }
         self.open_execs.retain(|_, open| {
-            open.doc_id != chat_id || keep_parent_tools.contains_key(&open.tool_id)
+            open.doc_id != thread_id || keep_parent_tools.contains_key(&open.tool_id)
         });
         self.turn_execs
             .retain(|tracked| self.open_execs.contains_key(&tracked.execution_key));
     }
 
-    fn finalize_run(&mut self, _journal: &RunJournal, _chat_id: &str) {
+    fn finalize_run(&mut self, _journal: &RunJournal, _thread_id: &str) {
         self.open_execs.clear();
         self.turn_execs.clear();
     }
@@ -5599,7 +5646,7 @@ impl ExecCliCorrelator {
 
 fn redact_committed_docs(
     inner: &Inner,
-    chat_id: &str,
+    thread_id: &str,
     parent_doc: &SessionDoc,
     frozen_subagent_docs: &std::collections::HashSet<String>,
     to_redact: &[(String, String, bool)],
@@ -5615,9 +5662,9 @@ fn redact_committed_docs(
         entry.1.push(exec_key.as_str());
     }
     for (doc_id, (is_subagent, keys)) in by_doc {
-        if !is_subagent && doc_id == chat_id {
+        if !is_subagent && doc_id == thread_id {
             if let Err(err) = parent_doc.suppress_tool_parts_by_execution_keys(&keys) {
-                tracing::warn!(chat = %chat_id, error = %err, "failed to redact committed parent tool parts");
+                tracing::warn!(thread = %thread_id, error = %err, "failed to redact committed parent tool parts");
             }
         } else if let Some(host) = inner.doc_host()
             && let Ok(handle) = host.open(doc_id)
@@ -5628,7 +5675,7 @@ fn redact_committed_docs(
                         let joined = pacific_doc::join_continuation_entries(entries);
                         if let Ok(json) = serde_json::to_string(&joined) {
                             host.upload_tool_sidecar_durable(
-                                chat_id,
+                                thread_id,
                                 pacific_doc::SidecarPayload {
                                     part_id: doc_id.to_owned(),
                                     output: Some(json),
@@ -5650,7 +5697,7 @@ fn redact_committed_docs(
 fn flush_dirty_pending_subagents(
     pending: &mut [PendingSubagentFreeze],
     inner: &Inner,
-    chat_id: &str,
+    thread_id: &str,
     device_id: &str,
     frozen_subagent_docs: &std::collections::HashSet<String>,
 ) {
@@ -5664,7 +5711,7 @@ fn flush_dirty_pending_subagents(
             && let Some(host) = inner.doc_host()
         {
             host.upload_tool_sidecar_durable(
-                chat_id,
+                thread_id,
                 pacific_doc::SidecarPayload {
                     part_id: doc_id,
                     output: Some(json),
@@ -5774,7 +5821,7 @@ fn render_parts_with_policy(
                 output_truncated,
                 output_lines,
                 review,
-                chats,
+                threads,
                 privacy_suppressed,
                 execution_key,
             } => {
@@ -5817,7 +5864,7 @@ fn render_parts_with_policy(
                         reason: r.reason.as_deref().map(|why| cap_review_text(why, 600)),
                         ..r.clone()
                     }),
-                    chats: chats.clone(),
+                    threads: threads.clone(),
                     privacy_suppressed: suppress,
                     execution_key: execution_key.clone(),
                 }
@@ -6019,7 +6066,7 @@ async fn next_wake(
 
 async fn drive_run(
     inner: Arc<Inner>,
-    chat_id: String,
+    thread_id: String,
     run_id: String,
     harness: Arc<dyn Harness>,
     mut request: RunRequest,
@@ -6029,14 +6076,14 @@ async fn drive_run(
     mut cancel_rx: watch::Receiver<bool>,
     resume_state: RunResumeState,
     turn: TurnControl,
-    side_chats_only: bool,
+    side_threads_only: bool,
     code_mode: bool,
     pacific_mcp_only: bool,
     mut title: Option<crate::titles::TitleAfterFirstOutput>,
 ) {
     let device_id = inner.device_id.clone();
     let harness_id = harness.id();
-    let user_prompt = request.prompt.clone();
+    let mut user_prompt = request.prompt.clone();
     let run_cwd = request.cwd.clone();
     let resumed_session = request.resume.clone();
     if request.resume.is_none() {
@@ -6054,10 +6101,10 @@ async fn drive_run(
         tokio::select! {
             biased;
             _ = controls.interrupt.cancelled() => {
-                inner.stop_warm(&chat_id).await;
+                inner.stop_warm(&thread_id).await;
                 None
             }
-            taken = inner.take_warm(&chat_id, harness_id) => taken,
+            taken = inner.take_warm(&thread_id, harness_id) => taken,
         }
     };
     inner.refresh_mcp_servers_for_run().await;
@@ -6065,16 +6112,16 @@ async fn drive_run(
     let expected_tools_mode = inner.pacific_tools_mode_for_access(harness_id, expected_access);
     let expected_extra_mcp_key = inner.expected_extra_mcp_key(harness_id, &request);
     let expected_instructions = inner.pacific_system_instructions(
-        &chat_id,
+        &thread_id,
         expected_tools_mode,
         expected_access,
-        side_chats_only,
+        side_threads_only,
         harness.wakes_on_background(),
     );
     if let Some(reason) = warm.as_ref().and_then(|taken| {
-        if taken.parked.side_chats_only != side_chats_only {
+        if taken.parked.side_threads_only != side_threads_only {
             Some("native subagents switched")
-        } else if taken.parked.delegation != inner.delegation(&chat_id) {
+        } else if taken.parked.delegation != inner.delegation(&thread_id) {
             Some("background delegation switched")
         } else if taken.parked.code_mode != code_mode {
             Some("code mode switched")
@@ -6092,7 +6139,7 @@ async fn drive_run(
     }) && let Some(taken) = warm.take()
     {
         inner
-            .discard_taken(harness.as_ref(), &chat_id, taken, reason)
+            .discard_taken(harness.as_ref(), &thread_id, taken, reason)
             .await;
     }
     request.mcp = None;
@@ -6120,10 +6167,10 @@ async fn drive_run(
     }
     if !tools_stamped {
         let setup = inner.build_pacific_tools(
-            &chat_id,
+            &thread_id,
             harness_id,
             &request,
-            side_chats_only,
+            side_threads_only,
             harness.wakes_on_background(),
         );
         request.mcp = setup.mcp;
@@ -6133,7 +6180,7 @@ async fn drive_run(
         request.system_instructions = setup.system_instructions;
         request.disable_native_subagents = setup.disable_native_subagents;
         if let Some(handle) = lock(&inner.runs)
-            .get_mut(&chat_id)
+            .get_mut(&thread_id)
             .filter(|h| h.run_id == run_id)
         {
             handle.tools_mode = setup.mode;
@@ -6142,7 +6189,7 @@ async fn drive_run(
             .as_ref()
             .map(|g| g.origin().clone())
             .unwrap_or_else(|| pacific_mcp::Origin {
-                chat_id: Some(chat_id.clone()),
+                thread_id: Some(thread_id.clone()),
                 device_id: Some(inner.device_id.clone()),
                 access: expected_access,
                 cwd: Some(run_cwd.clone()),
@@ -6155,7 +6202,7 @@ async fn drive_run(
     }
     let stamped_extra_mcp_key = extra_mcp_digest(&request.extra_mcp);
     if let Some(handle) = lock(&inner.runs)
-        .get_mut(&chat_id)
+        .get_mut(&thread_id)
         .filter(|h| h.run_id == run_id)
     {
         handle.extra_mcp_key = stamped_extra_mcp_key;
@@ -6189,7 +6236,7 @@ async fn drive_run(
     };
     if !resume_state.idle
         && let Some((prompt, full)) = inner.fork_history_prompt_ex(
-            &chat_id,
+            &thread_id,
             &doc,
             harness_id,
             &request.prompt,
@@ -6213,7 +6260,7 @@ async fn drive_run(
         ));
     }
     let active_tools_mode = lock(&inner.runs)
-        .get(&chat_id)
+        .get(&thread_id)
         .filter(|h| h.run_id == run_id)
         .map(|h| h.tools_mode)
         .unwrap_or(expected_tools_mode);
@@ -6223,12 +6270,12 @@ async fn drive_run(
         && !native_command(&request.prompt, harness_id)
         && let Some(notice) = legacy_mcp_migration_notice(active_tools_mode)
     {
-        let notice_key = format!("{chat_id}:{resumed}");
+        let notice_key = format!("{thread_id}:{resumed}");
         let already_sent = lock(&inner.legacy_mcp_notice_sent).contains(&notice_key);
         if !already_sent
             && history_used_legacy_pacific_mcp(
                 &doc.read_entries().unwrap_or_default(),
-                Some((&inner.journal, &chat_id)),
+                Some((&inner.journal, &thread_id)),
             )
         {
             pending_legacy_notice_key = Some(notice_key);
@@ -6241,7 +6288,7 @@ async fn drive_run(
     let mut open_tools: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut closed_tools: std::collections::HashSet<String> = std::collections::HashSet::new();
     let open_count = lock(&inner.runs)
-        .get(&chat_id)
+        .get(&thread_id)
         .filter(|h| h.run_id == run_id)
         .map(|h| h.open_tools.clone())
         .unwrap_or_default();
@@ -6255,41 +6302,49 @@ async fn drive_run(
     let mut pending_frozen_subagents: Vec<PendingSubagentFreeze> = Vec::new();
     let mut frozen_subagent_docs: std::collections::HashSet<String> =
         std::collections::HashSet::new();
-    let dispatch_wake = inner.register_dispatch_wake(&chat_id);
+    let dispatch_wake = inner.register_dispatch_wake(&thread_id);
     struct DispatchWakeGuard {
         inner: Arc<Inner>,
-        chat_id: String,
+        thread_id: String,
         wake: Arc<tokio::sync::Notify>,
     }
     impl Drop for DispatchWakeGuard {
         fn drop(&mut self) {
-            self.inner.unregister_dispatch_wake(&self.chat_id, &self.wake);
+            self.inner.unregister_dispatch_wake(&self.thread_id, &self.wake);
         }
     }
     let _dispatch_wake_guard = DispatchWakeGuard {
         inner: inner.clone(),
-        chat_id: chat_id.clone(),
+        thread_id: thread_id.clone(),
         wake: dispatch_wake.clone(),
     };
-    inner.clear_stale_auth_tool_dispatches(&chat_id, active_grant_id);
+    inner.clear_stale_auth_tool_dispatches(&thread_id, active_grant_id);
     let mut seen_images = std::collections::HashSet::new();
+    let (mut ours, mut replied) = (false, false);
     for entry in doc_ref.read_entries().unwrap_or_default() {
+        ours |= entry.id == resume_state.user_message_id;
         for part in entry.parts {
+            replied |= ours
+                && matches!(&part, MessagePart::Text { id, .. } if id.starts_with(pacific_proto::delegation::REPLY_PART));
             if let MessagePart::Image { id, .. } = part {
-                seen_images.insert(format!("{chat_id}\0{id}"));
+                seen_images.insert(format!("{thread_id}\0{id}"));
                 if let Some(tool_id) = id.strip_suffix(":image") {
                     seen_tools.insert(tool_id.to_owned());
                 }
             }
         }
     }
+    let mut space_turn = (inner.delegation(&thread_id) == pacific_mcp::Delegation::Coordinator).then(|| {
+        let asked = !resume_state.idle && inner.asks_the_space(&thread_id, &user_prompt);
+        crate::space_turn::SpaceTurn::begin(&thread_id, asked, replied)
+    });
     let mut prepared_events = std::collections::VecDeque::new();
     let mut deferred_future_inputs: std::collections::VecDeque<(u64, AgentEvent)> =
         std::collections::VecDeque::new();
     let mut awaiting_promoted_steered = false;
     if !resume_state.idle
         && resumed_session.is_none()
-        && lock(&inner.fresh_start_notices).remove(&chat_id)
+        && lock(&inner.fresh_start_notices).remove(&thread_id)
     {
         if !carried_history
             && let Some(prompt) = inner.recovery_history_prompt(
@@ -6334,7 +6389,7 @@ async fn drive_run(
                 &folded,
                 false,
             ) {
-                tracing::warn!(chat = %chat_id, error = %err, "cloud setup steps write failed");
+                tracing::warn!(thread = %thread_id, error = %err, "cloud setup steps write failed");
             }
             if done {
                 break;
@@ -6368,7 +6423,7 @@ async fn drive_run(
         && let Some(taken) = warm.take()
     {
         inner
-            .discard_taken(harness.as_ref(), &chat_id, taken, "its CLI is being updated")
+            .discard_taken(harness.as_ref(), &thread_id, taken, "its CLI is being updated")
             .await;
     }
     let started = match prepared {
@@ -6385,7 +6440,7 @@ async fn drive_run(
                 _execution_lease = Some(lease.clone());
                 controls.execution_lease = Some(lease);
                 if let Some(listener) = inner.turn_listener.get() {
-                    listener(&chat_id, &request.cwd);
+                    listener(&thread_id, &request.cwd);
                 }
                 let mut wire_request = request;
                 if !matches!(harness_id, HarnessId::Cursor | HarnessId::Opencode) {
@@ -6394,7 +6449,7 @@ async fn drive_run(
                 }
                 wire_request.env.insert(
                     pacific_proto::ORIGIN_ENV.into(),
-                    pacific_proto::chat_origin(&chat_id),
+                    pacific_proto::thread_origin(&thread_id),
                 );
                 if let Some(path) = verified_run_file.as_ref() {
                     wire_request.env.insert(
@@ -6404,13 +6459,13 @@ async fn drive_run(
                 }
                 let prepared = inner
                     .registry
-                    .prepare_run(harness_id, Some(&chat_id), &mut wire_request)
+                    .prepare_run(harness_id, Some(&thread_id), &mut wire_request)
                     .await;
                 if prepared.is_ok() {
-                    let now = inner.registry.run_credential(harness_id, Some(&chat_id)).await;
+                    let now = inner.registry.run_credential(harness_id, Some(&thread_id)).await;
                     let binary = {
                         let mut runs = lock(&inner.runs);
-                        let handle = runs.get_mut(&chat_id).filter(|h| h.run_id == run_id);
+                        let handle = runs.get_mut(&thread_id).filter(|h| h.run_id == run_id);
                         handle.map(|h| {
                             h.credential = now.clone();
                             h.binary.clone()
@@ -6430,10 +6485,10 @@ async fn drive_run(
                     if let Some(why) = stale
                         && let Some(taken) = warm.take()
                     {
-                        inner.discard_taken(harness.as_ref(), &chat_id, taken, why).await;
+                        inner.discard_taken(harness.as_ref(), &thread_id, taken, why).await;
                     }
                 }
-                tracing::debug!(target: "first_word", chat = %chat_id, "drive_run: prepared");
+                tracing::debug!(target: "first_word", thread = %thread_id, "drive_run: prepared");
                 match prepared {
                     Ok(()) if resume_state.idle => harness.start_idle(wire_request, controls).await,
                     Ok(()) => {
@@ -6469,7 +6524,7 @@ async fn drive_run(
     };
     if let Some(taken) = warm.take() {
         inner
-            .discard_taken(harness.as_ref(), &chat_id, taken, "the run never launched")
+            .discard_taken(harness.as_ref(), &thread_id, taken, "the run never launched")
             .await;
     }
     let cli_just_replaced = match &started {
@@ -6497,7 +6552,7 @@ async fn drive_run(
         {
             let delay = SPAWN_RETRY_DELAYS[usize::from(resume_state.spawn_attempt)];
             tracing::warn!(
-                chat = %chat_id,
+                thread = %thread_id,
                 harness = ?harness_id,
                 error = %err,
                 attempt = resume_state.spawn_attempt + 1,
@@ -6528,19 +6583,19 @@ async fn drive_run(
                     false,
                 )
             {
-                tracing::warn!(chat = %chat_id, error = %err, "setup entry finish failed");
+                tracing::warn!(thread = %thread_id, error = %err, "setup entry finish failed");
             }
             let ours = lock(&inner.runs)
-                .get(&chat_id)
+                .get(&thread_id)
                 .is_some_and(|h| h.run_id == run_id);
             if !ours {
                 return;
             }
-            let cut = stopped && inner.mark_shutdown_cut(&chat_id, &run_id);
-            inner.remove_run(&chat_id, &run_id);
+            let cut = stopped && inner.mark_shutdown_cut(&thread_id, &run_id);
+            inner.remove_run(&thread_id, &run_id);
             if stopped {
                 inner.publish(
-                    &chat_id,
+                    &thread_id,
                     &AgentEvent::Done {
                         status: DoneStatus::Interrupted,
                         result: None,
@@ -6549,7 +6604,7 @@ async fn drive_run(
                     },
                 );
                 inner.set_status_with_completion(
-                    &chat_id,
+                    &thread_id,
                     SessionStatus::Idle,
                     false,
                     None,
@@ -6561,7 +6616,7 @@ async fn drive_run(
                 return;
             };
             if let Some(revival) = resume_state.revival.clone() {
-                lock(&inner.revivals).insert(chat_id.clone(), revival);
+                lock(&inner.revivals).insert(thread_id.clone(), revival);
             }
             let engine = SessionsEngine {
                 inner: inner.clone(),
@@ -6573,7 +6628,7 @@ async fn drive_run(
             tokio::spawn(async move {
                 if let Err(err) = engine
                     .dispatch_with(
-                        &chat_id,
+                        &thread_id,
                         harness_id,
                         retry,
                         Some(message_id),
@@ -6583,17 +6638,17 @@ async fn drive_run(
                     )
                     .await
                 {
-                    tracing::error!(chat = %chat_id, error = %err, "start retry dispatch failed");
+                    tracing::error!(thread = %thread_id, error = %err, "start retry dispatch failed");
                     engine
                         .inner
-                        .set_status(&chat_id, SessionStatus::Errored, false);
+                        .set_status(&thread_id, SessionStatus::Errored, false);
                 }
             });
             return;
         }
         Err(err) => {
             let message = err.to_string();
-            tracing::warn!(chat = %chat_id, harness = ?harness_id, error = %message, "run failed to start");
+            tracing::warn!(thread = %thread_id, harness = ?harness_id, error = %message, "run failed to start");
             let mut parts = std::mem::take(&mut folded);
             parts.push(MessagePart::Error {
                 id: "e0".into(),
@@ -6614,16 +6669,16 @@ async fn drive_run(
                 MessageStatus::Complete,
                 false,
             ) {
-                tracing::warn!(chat = %chat_id, error = %err, "start failure entry failed");
+                tracing::warn!(thread = %thread_id, error = %err, "start failure entry failed");
             }
             inner.publish(
-                &chat_id,
+                &thread_id,
                 &AgentEvent::Error {
                     message: message.clone(),
                 },
             );
             inner.publish(
-                &chat_id,
+                &thread_id,
                 &AgentEvent::Done {
                     status: DoneStatus::Errored,
                     result: None,
@@ -6631,8 +6686,8 @@ async fn drive_run(
                     session_id: None,
                 },
             );
-            inner.remove_run(&chat_id, &run_id);
-            inner.set_status(&chat_id, SessionStatus::Errored, false);
+            inner.remove_run(&thread_id, &run_id);
+            inner.set_status(&thread_id, SessionStatus::Errored, false);
             return;
         }
     };
@@ -6664,7 +6719,7 @@ async fn drive_run(
         .and_then(|v| v.parse::<u64>().ok())
         .map(std::time::Duration::from_millis);
     let session_idle = idle_override.unwrap_or(
-        if pacific_proto::voice::is_orchestrator_chat(&chat_id) {
+        if pacific_proto::voice::is_orchestrator_thread(&thread_id) {
             std::time::Duration::from_secs(5 * 60)
         } else if stops_when_idle {
             AGENT_IDLE_STOP
@@ -6674,7 +6729,7 @@ async fn drive_run(
     );
     let short_window = idle_override.is_none()
         && stops_when_idle
-        && !pacific_proto::voice::is_orchestrator_chat(&chat_id);
+        && !pacific_proto::voice::is_orchestrator_thread(&thread_id);
     let unwatched_idle = if short_window { UNWATCHED_IDLE_STOP } else { session_idle };
     let mut viewers_changed = inner.viewers.sender().subscribe();
     let subagent_silence = idle_override.map_or(SUBAGENT_SILENCE, |idle| idle * 8);
@@ -6739,12 +6794,12 @@ async fn drive_run(
                     session_id: None,
                 },
                 _ = live_heartbeat.tick() => {
-                    inner.touch_session(&chat_id);
+                    inner.touch_session(&thread_id);
                     continue;
                 }
                 Ok(()) = background_processes.changed() => {
                     let tasks = background_processes.borrow_and_update().clone();
-                    inner.set_background_tasks(&chat_id, tasks);
+                    inner.set_background_tasks(&thread_id, tasks);
                     continue;
                 }
                 Ok(()) = waiting_on.changed() => {
@@ -6757,10 +6812,10 @@ async fn drive_run(
                                 None
                             };
                             inner.set_waiting(
-                                &chat_id,
+                                &thread_id,
                                 Some(pacific_proto::SessionWaiting { since: parked.since, on: on.clone() }),
                             );
-                        } else if !on.is_empty() && !interrupted && !inner.awaiting_input(&chat_id) {
+                        } else if !on.is_empty() && !interrupted && !inner.awaiting_input(&thread_id) {
                             let since = Utc::now();
                             wait = Some(ParkedWait {
                                 since,
@@ -6769,7 +6824,7 @@ async fn drive_run(
                                 grace: None,
                             });
                             inner.set_waiting(
-                                &chat_id,
+                                &thread_id,
                                 Some(pacific_proto::SessionWaiting { since, on: on.clone() }),
                             );
                         }
@@ -6786,10 +6841,10 @@ async fn drive_run(
                     wait.as_ref().and_then(|w| w.grace).unwrap_or_else(tokio::time::Instant::now)
                 ), if wait.as_ref().is_some_and(|w| w.grace.is_some()) => {
                     if let Some(parked) = wait.take() {
-                        tracing::info!(chat = %chat_id, "wait ended without a wake turn");
-                        inner.set_runtime_wait(&chat_id, None);
+                        tracing::info!(thread = %thread_id, "wait ended without a wake turn");
+                        inner.set_runtime_wait(&thread_id, None);
                         inner.set_status_with_completion(
-                            &chat_id,
+                            &thread_id,
                             SessionStatus::Idle,
                             false,
                             parked.completed_turn,
@@ -6801,9 +6856,12 @@ async fn drive_run(
                 Ok(()) = next_wake(&mut wake_rx, seen_wake), if idle_since.is_some() => {
                     seen_wake = seen_wake.saturating_add(1);
                     self_scheduled.woke(tokio::time::Instant::now());
-                    tracing::info!(chat = %chat_id, "parked session resumed by a wake turn");
+                    tracing::info!(thread = %thread_id, "parked session resumed by a wake turn");
                     idle_since = None;
                     wait = None;
+                    if let Some(space) = space_turn.as_mut() {
+                        space.goes_on();
+                    }
                     waiting_dropped_in_turn = false;
                     last_waiting = waiting_on.borrow_and_update().clone();
                     self_continued_turn = true;
@@ -6811,7 +6869,7 @@ async fn drive_run(
                     entry_id = new_id();
                     segment_started = now_ms();
                     if let Some(turn_state) = lock(&inner.runs)
-                        .get(&chat_id)
+                        .get(&thread_id)
                         .filter(|h| h.run_id == run_id)
                         .map(|h| h.turn_state.clone())
                     {
@@ -6822,7 +6880,7 @@ async fn drive_run(
                             new_gen,
                         );
                     }
-                    inner.set_status(&chat_id, SessionStatus::Working, true);
+                    inner.set_status(&thread_id, SessionStatus::Working, true);
                     continue;
                 }
                 _ = resume_state.voice_active.ended.notified() => {
@@ -6840,7 +6898,7 @@ async fn drive_run(
                             || last_subagent_activity.is_none_or(|at| at.elapsed() >= subagent_silence)) =>
                 {
                     if let Some(token) = lock(&inner.runs)
-                        .get(&chat_id)
+                        .get(&thread_id)
                         .filter(|h| h.run_id == run_id)
                         .map(|h| h.interrupt_token.clone())
                     {
@@ -6853,7 +6911,7 @@ async fn drive_run(
                 }
                 _ = tokio::time::sleep_until(
                     {
-                        let (watched, left_at) = inner.view_state(&chat_id);
+                        let (watched, left_at) = inner.view_state(&thread_id);
                         let window = if !subagents.is_empty() {
                             subagent_silence
                         } else if watched {
@@ -6881,13 +6939,13 @@ async fn drive_run(
                         continue;
                     }
                     if turn.background_live() {
-                        tracing::info!(chat = %chat_id, "idle reaper deferred: the agent reports background work");
-                        reap_deferred_until = Some(tokio::time::Instant::now() + window_now(&inner, &chat_id, session_idle, unwatched_idle));
+                        tracing::info!(thread = %thread_id, "idle reaper deferred: the agent reports background work");
+                        reap_deferred_until = Some(tokio::time::Instant::now() + window_now(&inner, &thread_id, session_idle, unwatched_idle));
                         held_for_background = true;
                         continue;
                     }
                     if std::mem::take(&mut held_for_background) {
-                        reap_deferred_until = Some(tokio::time::Instant::now() + window_now(&inner, &chat_id, session_idle, unwatched_idle));
+                        reap_deferred_until = Some(tokio::time::Instant::now() + window_now(&inner, &thread_id, session_idle, unwatched_idle));
                         continue;
                     }
                     let scheduled = self_scheduled.pending(tokio::time::Instant::now());
@@ -6895,14 +6953,14 @@ async fn drive_run(
                         Some("the agent waits on background work")
                     } else if scheduled.is_some() {
                         scheduled
-                    } else if inner.awaiting_input(&chat_id) {
+                    } else if inner.awaiting_input(&thread_id) {
                         Some("a question waits on the person")
                     } else {
                         None
                     };
                     if let Some(why) = held {
-                        tracing::info!(chat = %chat_id, why, "idle reaper deferred");
-                        reap_deferred_until = Some(tokio::time::Instant::now() + window_now(&inner, &chat_id, session_idle, unwatched_idle));
+                        tracing::info!(thread = %thread_id, why, "idle reaper deferred");
+                        reap_deferred_until = Some(tokio::time::Instant::now() + window_now(&inner, &thread_id, session_idle, unwatched_idle));
                         continue;
                     }
                     if let Some(pid) = turn.agent_pid() {
@@ -6917,21 +6975,21 @@ async fn drive_run(
                         .unwrap_or_else(|_| vec!["(the check failed)".to_owned()]);
                         if !lingering.is_empty() {
                             tracing::info!(
-                                chat = %chat_id,
+                                thread = %thread_id,
                                 ?lingering,
                                 "idle reaper deferred: the agent's process runs children it didn't report"
                             );
-                            reap_deferred_until = Some(tokio::time::Instant::now() + window_now(&inner, &chat_id, session_idle, unwatched_idle));
+                            reap_deferred_until = Some(tokio::time::Instant::now() + window_now(&inner, &thread_id, session_idle, unwatched_idle));
                             continue;
                         }
                     }
                     tracing::info!(
-                        chat = %chat_id,
+                        thread = %thread_id,
                         live_subagents = subagents.len(),
                         "reaping idle persistent session"
                     );
                     if let Some(token) = lock(&inner.runs)
-                        .get(&chat_id)
+                        .get(&thread_id)
                         .filter(|h| h.run_id == run_id)
                         .map(|h| h.interrupt_token.clone())
                     {
@@ -6961,7 +7019,7 @@ async fn drive_run(
                         event
                     }
                     Some(Err(err)) if idle_since.is_some() => {
-                        tracing::warn!(chat = %chat_id, error = %err, "parked session child died; ending clean");
+                        tracing::warn!(thread = %thread_id, error = %err, "parked session child died; ending clean");
                         break SessionStatus::Idle;
                     }
                     Some(Err(err)) => AgentEvent::Done {
@@ -6985,7 +7043,7 @@ async fn drive_run(
                     },
                 },
                 _ = dispatch_wake.notified() => {
-                    let dispatches = inner.take_auth_tool_dispatches(&chat_id, active_grant_id);
+                    let dispatches = inner.take_auth_tool_dispatches(&thread_id, active_grant_id);
                     if !dispatches.is_empty() {
                         let mut sub_folds: Vec<(&str, &mut Vec<MessagePart>, &mut bool)> = subagents
                             .values_mut()
@@ -7001,11 +7059,11 @@ async fn drive_run(
                             &mut folded,
                             &mut sub_folds,
                             &inner.journal,
-                            &chat_id,
+                            &thread_id,
                         );
                         redact_committed_docs(
                             &inner,
-                            &chat_id,
+                            &thread_id,
                             doc_ref,
                             &frozen_subagent_docs,
                             &obs.redact_committed,
@@ -7013,7 +7071,7 @@ async fn drive_run(
                         flush_dirty_pending_subagents(
                             &mut pending_frozen_subagents,
                             &inner,
-                            &chat_id,
+                            &thread_id,
                             &device_id,
                             &frozen_subagent_docs,
                         );
@@ -7028,7 +7086,7 @@ async fn drive_run(
                     #[cfg(test)]
                     FLUSH_TICKS.with(|t| t.set(t.get() + 1));
                     {
-                        let dispatches = inner.take_auth_tool_dispatches(&chat_id, active_grant_id);
+                        let dispatches = inner.take_auth_tool_dispatches(&thread_id, active_grant_id);
                         if !dispatches.is_empty() {
                             let mut sub_folds: Vec<(&str, &mut Vec<MessagePart>, &mut bool)> = subagents
                                 .values_mut()
@@ -7044,11 +7102,11 @@ async fn drive_run(
                                 &mut folded,
                                 &mut sub_folds,
                                 &inner.journal,
-                                &chat_id,
+                                &thread_id,
                             );
                             redact_committed_docs(
                                 &inner,
-                                &chat_id,
+                                &thread_id,
                                 doc_ref,
                                 &frozen_subagent_docs,
                                 &obs.redact_committed,
@@ -7056,7 +7114,7 @@ async fn drive_run(
                             flush_dirty_pending_subagents(
                                 &mut pending_frozen_subagents,
                                 &inner,
-                                &chat_id,
+                                &thread_id,
                                 &device_id,
                                 &frozen_subagent_docs,
                             );
@@ -7067,7 +7125,7 @@ async fn drive_run(
                     }
                     last_flush = Some(tokio::time::Instant::now());
                     if dirty {
-                        tracing::debug!(target: "first_word", chat = %chat_id, "segment commit");
+                        tracing::debug!(target: "first_word", thread = %thread_id, "segment commit");
                         if let Err(err) = sync_segment(
                             doc_ref,
                             &mut writer,
@@ -7077,14 +7135,14 @@ async fn drive_run(
                             &folded,
                             cli_grant_active,
                         ) {
-                            tracing::warn!(chat = %chat_id, error = %err, "segment sync failed");
+                            tracing::warn!(thread = %thread_id, error = %err, "segment sync failed");
                         }
                         dirty = false;
                     }
                     for sink in subagents.values_mut() {
                         sink.flush(&device_id, cli_grant_active);
                     }
-                    inner.journal.flush(&chat_id);
+                    inner.journal.flush(&thread_id);
                     continue;
                 }
                 _ = tokio::time::sleep_until({
@@ -7107,18 +7165,20 @@ async fn drive_run(
                     }) =>
                 {
                     tracing::warn!(
-                        chat = %chat_id,
+                        thread = %thread_id,
                         quiet_ms = quiesce_after.unwrap_or_default().as_millis() as u64,
                         "turn quiesced: stream silent after completed output with no \
                          turn-end; parking (suspected missing harness Done)"
                     );
+                    let quiet = space_turn.as_mut().is_some_and(|space| space.end(&mut folded, false));
                     let completed_turn = ((!folded.is_empty() || writer.is_some())
-                        && !inner.has_pending_steers(&chat_id, &run_id)
-                        && !inner.continues_with_sent_message(&chat_id))
+                        && !quiet
+                        && !inner.has_pending_steers(&thread_id, &run_id)
+                        && !inner.continues_with_sent_message(&thread_id))
                         .then(|| entry_id.clone());
                     {
                         let final_dispatches =
-                            inner.take_auth_tool_dispatches(&chat_id, active_grant_id);
+                            inner.take_auth_tool_dispatches(&thread_id, active_grant_id);
                         let mut sub_folds: Vec<(&str, &mut Vec<MessagePart>, &mut bool)> = subagents
                             .values_mut()
                             .map(|s| (s.doc_id.as_str(), &mut s.folded, &mut s.dirty))
@@ -7133,11 +7193,11 @@ async fn drive_run(
                             &mut folded,
                             &mut sub_folds,
                             &inner.journal,
-                            &chat_id,
+                            &thread_id,
                         );
                         redact_committed_docs(
                             &inner,
-                            &chat_id,
+                            &thread_id,
                             doc_ref,
                             &frozen_subagent_docs,
                             &obs.redact_committed,
@@ -7145,7 +7205,7 @@ async fn drive_run(
                         flush_dirty_pending_subagents(
                             &mut pending_frozen_subagents,
                             &inner,
-                            &chat_id,
+                            &thread_id,
                             &device_id,
                             &frozen_subagent_docs,
                         );
@@ -7164,12 +7224,12 @@ async fn drive_run(
                             Ok(Some(withheld)) => withheld_parent_segments.push(withheld),
                             Ok(None) => {}
                             Err(err) => {
-                                tracing::warn!(chat = %chat_id, error = %err, "quiesce segment finish failed");
+                                tracing::warn!(thread = %thread_id, error = %err, "quiesce segment finish failed");
                             }
                         }
-                        inner.note_message(&chat_id, &folded_text(&folded));
+                        inner.note_message(&thread_id, &folded_text(&folded));
                     }
-                    exec_correlator.finalize_turn(&inner.journal, &chat_id, cli_grant_active);
+                    exec_correlator.finalize_turn(&inner.journal, &thread_id, cli_grant_active);
                     folded.clear();
                     dirty = false;
                     entry_id = new_id();
@@ -7178,7 +7238,7 @@ async fn drive_run(
                     reap_deferred_until = None;
                     self_continued_turn = false;
                     inner.set_status_with_completion(
-                        &chat_id, SessionStatus::Idle, false, completed_turn, Some(DoneStatus::Completed),
+                        &thread_id, SessionStatus::Idle, false, completed_turn, Some(DoneStatus::Completed),
                     );
                     continue;
                 }
@@ -7186,7 +7246,7 @@ async fn drive_run(
 
             prepared_events.extend(
                 inner
-                    .prepare_generated_image(&chat_id, raw_event, &mut seen_images)
+                    .prepare_generated_image(&thread_id, raw_event, &mut seen_images)
                     .await,
             );
             let Some(event) = prepared_events.pop_front() else {
@@ -7201,8 +7261,8 @@ async fn drive_run(
             event: sub_event,
         } = &event
         {
-            let sub_exec_key = exec_correlator.key_for_event(&chat_id, &event);
-            let pre_sub_dispatches = inner.take_auth_tool_dispatches(&chat_id, active_grant_id);
+            let sub_exec_key = exec_correlator.key_for_event(&thread_id, &event);
+            let pre_sub_dispatches = inner.take_auth_tool_dispatches(&thread_id, active_grant_id);
             if !pre_sub_dispatches.is_empty() {
                 exec_correlator.mark_delegation_dispatches(&pre_sub_dispatches);
             }
@@ -7212,10 +7272,10 @@ async fn drive_run(
             } else {
                 event.clone()
             };
-            inner.publish_with_execution_key(&chat_id, &published_sub_event, sub_exec_key.as_deref());
+            inner.publish_with_execution_key(&thread_id, &published_sub_event, sub_exec_key.as_deref());
             last_subagent_activity = Some(tokio::time::Instant::now());
             if !subagents.is_empty() {
-                inner.touch_session(&chat_id);
+                inner.touch_session(&thread_id);
             }
             let is_steer = matches!(
                 sub_event.as_ref(),
@@ -7230,14 +7290,14 @@ async fn drive_run(
                 {
                     let pending_sub = pending_frozen_subagents.remove(pos);
                     subagents.insert(parent_tool_use_id.clone(), pending_sub.sink);
-                    inner.set_running_subagents(&chat_id, subagents.len());
+                    inner.set_running_subagents(&thread_id, subagents.len());
                 }
             } else if settled_subagents.contains(parent_tool_use_id)
                 && !subagents.contains_key(parent_tool_use_id)
             {
                 continue;
             }
-            let sub_id = subagent_doc_id(&chat_id, parent_tool_use_id);
+            let sub_id = subagent_doc_id(&thread_id, parent_tool_use_id);
             let chip_streaming = folded
                 .iter()
                 .any(|p| matches!(p, MessagePart::Tool { id, .. } if id == parent_tool_use_id));
@@ -7245,7 +7305,7 @@ async fn drive_run(
             let done_only = !sink_known && matches!(sub_event.as_ref(), AgentEvent::Done { .. });
             let opens_sink =
                 !sink_known && !done_only && !foreign_subagents.contains(parent_tool_use_id) && {
-                    let spawn = is_chat_spawn(parent_tool_use_id, &folded, doc_ref);
+                    let spawn = is_thread_spawn(parent_tool_use_id, &folded, doc_ref);
                     if !spawn {
                         foreign_subagents.insert(parent_tool_use_id.clone());
                     }
@@ -7296,7 +7356,7 @@ async fn drive_run(
                             dirty: false,
                         },
                     );
-                    inner.set_running_subagents(&chat_id, subagents.len());
+                    inner.set_running_subagents(&thread_id, subagents.len());
                     if !chip_streaming {
                         let _ = doc_ref.update_subagent_chip(
                             parent_tool_use_id,
@@ -7344,7 +7404,7 @@ async fn drive_run(
                     cli_grant_active,
                     &mut sink.folded,
                     &inner.journal,
-                    &chat_id,
+                    &thread_id,
                 );
                 sink.dirty = true;
                 if was_clean && !dirty && flush_at <= tokio::time::Instant::now() {
@@ -7352,7 +7412,7 @@ async fn drive_run(
                 }
             }
             {
-                let sub_dispatches = inner.take_auth_tool_dispatches(&chat_id, active_grant_id);
+                let sub_dispatches = inner.take_auth_tool_dispatches(&thread_id, active_grant_id);
                 if !sub_dispatches.is_empty() {
                     let mut sub_folds: Vec<(&str, &mut Vec<MessagePart>, &mut bool)> = subagents
                         .values_mut()
@@ -7368,11 +7428,11 @@ async fn drive_run(
                         &mut folded,
                         &mut sub_folds,
                         &inner.journal,
-                        &chat_id,
+                        &thread_id,
                     );
                     redact_committed_docs(
                         &inner,
-                        &chat_id,
+                        &thread_id,
                         doc_ref,
                         &frozen_subagent_docs,
                         &obs.redact_committed,
@@ -7380,7 +7440,7 @@ async fn drive_run(
                     flush_dirty_pending_subagents(
                         &mut pending_frozen_subagents,
                         &inner,
-                        &chat_id,
+                        &thread_id,
                         &device_id,
                         &frozen_subagent_docs,
                     );
@@ -7403,7 +7463,7 @@ async fn drive_run(
                     _ => MessageStatus::Complete,
                 };
                 let mut sink = subagents.remove(parent_tool_use_id).expect("checked");
-                inner.set_running_subagents(&chat_id, subagents.len());
+                inner.set_running_subagents(&thread_id, subagents.len());
                 if cli_grant_active && sink.has_unresolved_execs() {
                     let doc_id = sink.doc_id.clone();
                     if let Some(json) = sink.flush_withheld_snapshot(&device_id, status)
@@ -7411,7 +7471,7 @@ async fn drive_run(
                     {
                         frozen_subagent_docs.insert(doc_id.clone());
                         host.upload_tool_sidecar(
-                            &chat_id,
+                            &thread_id,
                             pacific_doc::SidecarPayload {
                                 part_id: doc_id,
                                 output: Some(json),
@@ -7431,7 +7491,7 @@ async fn drive_run(
                     {
                         frozen_subagent_docs.insert(doc_id.clone());
                         host.upload_tool_sidecar(
-                            &chat_id,
+                            &thread_id,
                             pacific_doc::SidecarPayload {
                                 part_id: doc_id,
                                 output: Some(json),
@@ -7444,10 +7504,10 @@ async fn drive_run(
             continue;
         }
 
-        inner.touch_session(&chat_id);
+        inner.touch_session(&thread_id);
         last_stream_activity = tokio::time::Instant::now();
         if let AgentEvent::InputRequested { request_id, .. } = &event {
-            let input_state = lock(&inner.runs).get(&chat_id).map(|h| {
+            let input_state = lock(&inner.runs).get(&thread_id).map(|h| {
                 let st = lock(&h.turn_state);
                 let entry_gen = lock(&h.pending_inputs).get(request_id).map(|e| e.turn_gen);
                 (st.generation, entry_gen, h.turn.generation_scoped_stop())
@@ -7463,7 +7523,7 @@ async fn drive_run(
                 Some((_, Some(_), _)) => {}
                 _ => {
                     tracing::warn!(
-                        chat = %chat_id,
+                        thread = %thread_id,
                         request = %request_id,
                         "dropping harness-emitted InputRequested (unknown id; \
                          the engine input bridge owns this lifecycle)"
@@ -7478,7 +7538,7 @@ async fn drive_run(
         } = &event
         {
             let credential = lock(&inner.runs)
-                .get(&chat_id)
+                .get(&thread_id)
                 .and_then(|h| h.credential.clone());
             if let Some(credential) = credential {
                 inner
@@ -7490,7 +7550,7 @@ async fn drive_run(
         }
         if let AgentEvent::ContextUsage { tokens, window } = &event {
             if let Err(err) = doc_ref.update_context_usage(*tokens, *window) {
-                tracing::warn!(%chat_id, error = %err, "context usage write failed");
+                tracing::warn!(%thread_id, error = %err, "context usage write failed");
             }
             continue;
         }
@@ -7509,18 +7569,21 @@ async fn drive_run(
                 ));
             if self_continued {
                 tracing::info!(
-                    chat = %chat_id,
+                    thread = %thread_id,
                     "parked session resumed by self-continued agent output"
                 );
                 idle_since = None;
                 wait = None;
+                if let Some(space) = space_turn.as_mut() {
+                    space.goes_on();
+                }
                 waiting_dropped_in_turn = false;
                 last_waiting = waiting_on.borrow_and_update().clone();
                 self_continued_turn = true;
                 entry_id = new_id();
                 segment_started = now_ms();
                 if let Some(turn_state) = lock(&inner.runs)
-                    .get(&chat_id)
+                    .get(&thread_id)
                     .filter(|h| h.run_id == run_id)
                     .map(|h| h.turn_state.clone())
                 {
@@ -7538,7 +7601,7 @@ async fn drive_run(
                         new_gen,
                     );
                 }
-                inner.set_status(&chat_id, SessionStatus::Working, true);
+                inner.set_status(&thread_id, SessionStatus::Working, true);
             } else {
                 match &event {
                     AgentEvent::SessionStarted { .. }
@@ -7549,7 +7612,7 @@ async fn drive_run(
                         waiting_dropped_in_turn = false;
                         last_waiting = waiting_on.borrow_and_update().clone();
                         if let Some(turn_state) = lock(&inner.runs)
-                            .get(&chat_id)
+                            .get(&thread_id)
                             .filter(|h| h.run_id == run_id)
                             .map(|h| h.turn_state.clone())
                         {
@@ -7559,19 +7622,19 @@ async fn drive_run(
                                 st.active = true;
                             }
                         }
-                        inner.set_status(&chat_id, SessionStatus::Working, true);
+                        inner.set_status(&thread_id, SessionStatus::Working, true);
                     }
                     AgentEvent::Done { .. } => {
                         idle_since = None;
                     }
                     AgentEvent::InputRequested { request_id, .. } => {
                         let resolver = lock(&inner.runs)
-                            .get(&chat_id)
+                            .get(&thread_id)
                             .and_then(|h| lock(&h.pending_inputs).remove(request_id));
                         if let Some(entry) = resolver {
                             let _ = entry.tx.send(Vec::new());
                         }
-                        tracing::debug!(chat = %chat_id, "parked session: post-turn input request auto-declined");
+                        tracing::debug!(thread = %thread_id, "parked session: post-turn input request auto-declined");
                         continue;
                     }
                     AgentEvent::InputResolved { .. } => continue,
@@ -7600,12 +7663,12 @@ async fn drive_run(
                 let seg = prior_open
                     .segment_for_tool_mut(id)
                     .expect("tool registered in prior_open");
-                let event_exec_key = exec_correlator.key_for_event(&chat_id, &event);
+                let event_exec_key = exec_correlator.key_for_event(&thread_id, &event);
                 fold_event_into_parts(&mut seg.folded, &event);
                 if let Some(ref key) = event_exec_key {
                     stamp_execution_key(&mut seg.folded, id, key);
                 }
-                let dispatches = inner.take_auth_tool_dispatches(&chat_id, active_grant_id);
+                let dispatches = inner.take_auth_tool_dispatches(&thread_id, active_grant_id);
                 let mut sub_folds: Vec<(&str, &mut Vec<MessagePart>, &mut bool)> = subagents
                     .values_mut()
                     .map(|s| (s.doc_id.as_str(), &mut s.folded, &mut s.dirty))
@@ -7617,18 +7680,18 @@ async fn drive_run(
                     .collect();
                 let closed_exec_key = match &event {
                     AgentEvent::ToolResult { id, .. }
-                        if exec_correlator.is_open_exec(&chat_id, id) =>
+                        if exec_correlator.is_open_exec(&thread_id, id) =>
                     {
                         event_exec_key
                             .as_deref()
                             .map(str::to_owned)
-                            .or_else(|| exec_correlator.key_for_exec(&chat_id, id))
+                            .or_else(|| exec_correlator.key_for_exec(&thread_id, id))
                     }
                     _ => None,
                 };
                 let obs = if let Some(ref key) = closed_exec_key {
                     let obs = exec_correlator.on_exec_close(
-                        &chat_id,
+                        &thread_id,
                         id,
                         key,
                         cli_grant_active,
@@ -7636,9 +7699,9 @@ async fn drive_run(
                         &mut seg.folded,
                         &mut sub_folds,
                         &inner.journal,
-                        &chat_id,
+                        &thread_id,
                     );
-                    exec_correlator.commit_closed_parent_exec(&chat_id, key);
+                    exec_correlator.commit_closed_parent_exec(&thread_id, key);
                     obs
                 } else {
                     exec_correlator.observe_dispatches(
@@ -7646,11 +7709,11 @@ async fn drive_run(
                         &mut seg.folded,
                         &mut sub_folds,
                         &inner.journal,
-                        &chat_id,
+                        &thread_id,
                     )
                 };
-                exec_correlator.redact_suppressed_parts(&chat_id, &mut seg.folded);
-                if exec_correlator.redact_suppressed_parts(&chat_id, &mut folded) && !dirty {
+                exec_correlator.redact_suppressed_parts(&thread_id, &mut seg.folded);
+                if exec_correlator.redact_suppressed_parts(&thread_id, &mut folded) && !dirty {
                     dirty = true;
                     flush_at = next_commit(last_flush);
                 }
@@ -7662,10 +7725,10 @@ async fn drive_run(
                     &exec_correlator,
                     closed_exec_key.as_deref().or(event_exec_key.as_deref()),
                 );
-                inner.publish_with_execution_key(&chat_id, &live_event, event_exec_key.as_deref());
+                inner.publish_with_execution_key(&thread_id, &live_event, event_exec_key.as_deref());
                 redact_committed_docs(
                     &inner,
-                    &chat_id,
+                    &thread_id,
                     doc_ref,
                     &frozen_subagent_docs,
                     &obs.redact_committed,
@@ -7673,7 +7736,7 @@ async fn drive_run(
                 flush_dirty_pending_subagents(
                     &mut pending_frozen_subagents,
                     &inner,
-                    &chat_id,
+                    &thread_id,
                     &device_id,
                     &frozen_subagent_docs,
                 );
@@ -7687,7 +7750,7 @@ async fn drive_run(
                 .sync(&rendered)
                 {
                     tracing::warn!(
-                        chat = %chat_id,
+                        thread = %thread_id,
                         error = %err,
                         "prior segment background tool sync failed"
                     );
@@ -7717,7 +7780,7 @@ async fn drive_run(
                     if open_tools.remove(id) {
                         publish_open(&open_tools);
                     }
-                    inner.update_open_tools_wait_state(&chat_id, open_tools.len());
+                    inner.update_open_tools_wait_state(&thread_id, open_tools.len());
                 }
                 continue;
             }
@@ -7751,7 +7814,7 @@ async fn drive_run(
             }
             _ => {}
         }
-        inner.update_open_tools_wait_state(&chat_id, open_tools.len());
+        inner.update_open_tools_wait_state(&thread_id, open_tools.len());
 
         if resume_state.resume_injected
             && !resume_state.idle
@@ -7774,30 +7837,30 @@ async fn drive_run(
             );
             if rejected {
                 tracing::warn!(
-                    chat = %chat_id,
+                    thread = %thread_id,
                     "provider no longer has the resumed session; retrying once in a fresh one"
                 );
-                inner.reject_resume(&chat_id, resumed_session.as_deref(), harness_id, &run_cwd);
+                inner.reject_resume(&thread_id, resumed_session.as_deref(), harness_id, &run_cwd);
             } else {
                 tracing::warn!(
-                    chat = %chat_id,
+                    thread = %thread_id,
                     "run died before session start; retrying once (resume kept)"
                 );
                 if let Some(revival) = resume_state.revival.clone() {
-                    lock(&inner.revivals).insert(chat_id.clone(), revival);
+                    lock(&inner.revivals).insert(thread_id.clone(), revival);
                 }
             }
-            inner.remove_run(&chat_id, &run_id);
+            inner.remove_run(&thread_id, &run_id);
             let engine = SessionsEngine {
                 inner: inner.clone(),
             };
-            let chat = chat_id.clone();
+            let thread = thread_id.clone();
             let message_id = resume_state.user_message_id.clone();
             let stops_seen = resume_state.stops_seen;
             tokio::spawn(async move {
                 if let Err(err) = engine
                     .dispatch_with(
-                        &chat,
+                        &thread,
                         harness_id,
                         retry,
                         Some(message_id),
@@ -7807,10 +7870,10 @@ async fn drive_run(
                     )
                     .await
                 {
-                    tracing::error!(chat = %chat, error = %err, "startup-crash retry dispatch failed");
+                    tracing::error!(thread = %thread, error = %err, "startup-crash retry dispatch failed");
                     engine
                         .inner
-                        .set_status(&chat, SessionStatus::Errored, false);
+                        .set_status(&thread, SessionStatus::Errored, false);
                 }
             });
             return;
@@ -7822,9 +7885,9 @@ async fn drive_run(
                 result,
                 error,
                 session_id,
-            } if interrupted && turn_was_active && inner.mark_shutdown_cut(&chat_id, &run_id) => {
+            } if interrupted && turn_was_active && inner.mark_shutdown_cut(&thread_id, &run_id) => {
                 if let Some(error) = error.filter(|_| status == DoneStatus::Errored) {
-                    tracing::info!(chat = %chat_id, %error, "a turn the shutdown cut off ended with an error");
+                    tracing::info!(thread = %thread_id, %error, "a turn the shutdown cut off ended with an error");
                 }
                 AgentEvent::Done {
                     status: DoneStatus::Interrupted,
@@ -7841,10 +7904,10 @@ async fn drive_run(
             ..
         } = &event
         {
-            inner.publish(&chat_id, &event);
+            inner.publish(&thread_id, &event);
             self_continued_turn = false;
             {
-                let final_dispatches = inner.take_auth_tool_dispatches(&chat_id, active_grant_id);
+                let final_dispatches = inner.take_auth_tool_dispatches(&thread_id, active_grant_id);
                 let mut sub_folds: Vec<(&str, &mut Vec<MessagePart>, &mut bool)> = subagents
                     .values_mut()
                     .map(|s| (s.doc_id.as_str(), &mut s.folded, &mut s.dirty))
@@ -7859,11 +7922,11 @@ async fn drive_run(
                     &mut folded,
                     &mut sub_folds,
                     &inner.journal,
-                    &chat_id,
+                    &thread_id,
                 );
                 redact_committed_docs(
                     &inner,
-                    &chat_id,
+                    &thread_id,
                     doc_ref,
                     &frozen_subagent_docs,
                     &obs.redact_committed,
@@ -7871,7 +7934,7 @@ async fn drive_run(
                 flush_dirty_pending_subagents(
                     &mut pending_frozen_subagents,
                     &inner,
-                    &chat_id,
+                    &thread_id,
                     &device_id,
                     &frozen_subagent_docs,
                 );
@@ -7914,13 +7977,13 @@ async fn drive_run(
                     }
                 }
                 Err(err) => {
-                    tracing::warn!(chat = %chat_id, error = %err, "segment finish failed");
+                    tracing::warn!(thread = %thread_id, error = %err, "segment finish failed");
                 }
             }
-            inner.note_message(&chat_id, &folded_text(&folded));
+            inner.note_message(&thread_id, &folded_text(&folded));
             exec_correlator.finalize_turn_keeping_open(
                 &inner.journal,
-                &chat_id,
+                &thread_id,
                 cli_grant_active,
                 &prior_open.tools,
             );
@@ -7928,10 +7991,10 @@ async fn drive_run(
             dirty = false;
             entry_id = next_assistant_message_id.clone().unwrap_or_else(new_id);
             segment_started = now_ms();
-            inner.set_status(&chat_id, SessionStatus::Working, true);
+            inner.set_status(&thread_id, SessionStatus::Working, true);
             awaiting_promoted_steered = false;
             let (confirmed, cur_gen) = lock(&inner.runs)
-                .get(&chat_id)
+                .get(&thread_id)
                 .filter(|h| h.run_id == run_id)
                 .map(|h| {
                     let cur_gen = lock(&h.turn_state).generation;
@@ -7946,9 +8009,16 @@ async fn drive_run(
                     cur_gen,
                 );
             }
+            if let Some(space) = space_turn.as_mut() {
+                let steer = confirmed.as_ref().map(|steer| steer.prompt.as_str());
+                space.message(steer.is_some_and(|prompt| inner.asks_the_space(space.space(), prompt)));
+                if let Some(prompt) = steer.filter(|_| pacific_proto::delegation::is_opening(&user_prompt)) {
+                    user_prompt = prompt.to_owned();
+                }
+            }
             if confirmed.is_some_and(|steer| steer.fork_history)
                 && let Some(session) = lock(&inner.harness_sessions)
-                    .get(&chat_id)
+                    .get(&thread_id)
                     .map(|known| known.session_id.clone())
                     .filter(|id| !id.is_empty())
             {
@@ -7970,7 +8040,7 @@ async fn drive_run(
         {
             awaiting_promoted_steered = false;
             if let Some(cur_gen) = lock(&inner.runs)
-                .get(&chat_id)
+                .get(&thread_id)
                 .filter(|h| h.run_id == run_id)
                 .map(|h| lock(&h.turn_state).generation)
             {
@@ -7987,7 +8057,7 @@ async fn drive_run(
                 session_id, cwd, ..
             } => {
                 saw_session_started = true;
-                inner.remember_harness_session(&chat_id, session_id, cwd, harness_id);
+                inner.remember_harness_session(&thread_id, session_id, cwd, harness_id);
                 note_fork_history_session(&doc, carried_history, session_id);
                 if !resume_state.idle {
                     Inner::note_provider_session(
@@ -8004,7 +8074,7 @@ async fn drive_run(
                 session_id: Some(session_id),
                 ..
             } => {
-                inner.remember_harness_session(&chat_id, session_id, &run_cwd, harness_id);
+                inner.remember_harness_session(&thread_id, session_id, &run_cwd, harness_id);
                 note_fork_history_session(&doc, carried_history, session_id);
                 let cwd = run_session
                     .take()
@@ -8013,16 +8083,25 @@ async fn drive_run(
                 run_session = Some((session_id.clone(), cwd));
             }
             AgentEvent::InputRequested { .. } => {
-                inner.set_status(&chat_id, SessionStatus::AwaitingInput, false);
+                inner.set_status(&thread_id, SessionStatus::AwaitingInput, false);
             }
             AgentEvent::InputResolved { .. } => {
-                inner.set_status(&chat_id, SessionStatus::Working, false);
+                inner.set_status(&thread_id, SessionStatus::Working, false);
             }
             _ => {}
         }
 
-        let event_exec_key = exec_correlator.key_for_event(&chat_id, &event);
-        let pre_dispatches = inner.take_auth_tool_dispatches(&chat_id, active_grant_id);
+        if let (Some(space), AgentEvent::TextDelta { .. } | AgentEvent::ReasoningDelta { .. }) =
+            (space_turn.as_mut(), &event)
+        {
+            space.fold(&mut folded, &event);
+        }
+        let event = match event {
+            AgentEvent::TextDelta { text } if space_turn.is_some() => AgentEvent::ReasoningDelta { text },
+            event => event,
+        };
+        let event_exec_key = exec_correlator.key_for_event(&thread_id, &event);
+        let pre_dispatches = inner.take_auth_tool_dispatches(&thread_id, active_grant_id);
         if !pre_dispatches.is_empty() {
             exec_correlator.mark_delegation_dispatches(&pre_dispatches);
         }
@@ -8031,17 +8110,21 @@ async fn drive_run(
         } else {
             event.clone()
         };
-        inner.publish_with_execution_key(&chat_id, &published_event, event_exec_key.as_deref());
+        inner.publish_with_execution_key(&thread_id, &published_event, event_exec_key.as_deref());
 
         let skip_fold = matches!(&event, AgentEvent::SessionStarted { .. }) && !folded.is_empty();
         if !skip_fold {
-            fold_event_into_parts(&mut folded, &event);
+            match space_turn.as_mut() {
+                Some(_) if matches!(&event, AgentEvent::ReasoningDelta { .. }) => {}
+                Some(space) => space.fold(&mut folded, &event),
+                None => fold_event_into_parts(&mut folded, &event),
+            }
             if let Some(ref key) = event_exec_key
                 && let AgentEvent::ToolCall { id, .. } | AgentEvent::ToolResult { id, .. } = &event
             {
                 stamp_execution_key(&mut folded, id, key);
             }
-            let dispatches = inner.take_auth_tool_dispatches(&chat_id, active_grant_id);
+            let dispatches = inner.take_auth_tool_dispatches(&thread_id, active_grant_id);
             let mut sub_folds: Vec<(&str, &mut Vec<MessagePart>, &mut bool)> = subagents
                 .values_mut()
                 .map(|s| (s.doc_id.as_str(), &mut s.folded, &mut s.dirty))
@@ -8056,11 +8139,11 @@ async fn drive_run(
                     id,
                     call: pacific_proto::ToolCall::Exec { command },
                 } if id != pacific_proto::LIVE_PLAN_TOOL_ID
-                    && !exec_correlator.is_open_exec(&chat_id, id) =>
+                    && !exec_correlator.is_open_exec(&thread_id, id) =>
                 {
                     if let Some(ref key) = event_exec_key {
                         exec_correlator.on_exec_open(
-                            &chat_id,
+                            &thread_id,
                             id,
                             key,
                             command,
@@ -8068,7 +8151,7 @@ async fn drive_run(
                             &mut folded,
                             &mut sub_folds,
                             &inner.journal,
-                            &chat_id,
+                            &thread_id,
                         )
                     } else {
                         exec_correlator.observe_dispatches(
@@ -8076,18 +8159,18 @@ async fn drive_run(
                             &mut folded,
                             &mut sub_folds,
                             &inner.journal,
-                            &chat_id,
+                            &thread_id,
                         )
                     }
                 }
-                AgentEvent::ToolResult { id, .. } if exec_correlator.is_open_exec(&chat_id, id) => {
+                AgentEvent::ToolResult { id, .. } if exec_correlator.is_open_exec(&thread_id, id) => {
                     if let Some(key) = event_exec_key
                         .as_deref()
                         .map(str::to_owned)
-                        .or_else(|| exec_correlator.key_for_exec(&chat_id, id))
+                        .or_else(|| exec_correlator.key_for_exec(&thread_id, id))
                     {
                         exec_correlator.on_exec_close(
-                            &chat_id,
+                            &thread_id,
                             id,
                             &key,
                             cli_grant_active,
@@ -8095,7 +8178,7 @@ async fn drive_run(
                             &mut folded,
                             &mut sub_folds,
                             &inner.journal,
-                            &chat_id,
+                            &thread_id,
                         )
                     } else {
                         exec_correlator.observe_dispatches(
@@ -8103,7 +8186,7 @@ async fn drive_run(
                             &mut folded,
                             &mut sub_folds,
                             &inner.journal,
-                            &chat_id,
+                            &thread_id,
                         )
                     }
                 }
@@ -8112,12 +8195,12 @@ async fn drive_run(
                     &mut folded,
                     &mut sub_folds,
                     &inner.journal,
-                    &chat_id,
+                    &thread_id,
                 ),
             };
             redact_committed_docs(
                 &inner,
-                &chat_id,
+                &thread_id,
                 doc_ref,
                 &frozen_subagent_docs,
                 &obs.redact_committed,
@@ -8125,7 +8208,7 @@ async fn drive_run(
             flush_dirty_pending_subagents(
                 &mut pending_frozen_subagents,
                 &inner,
-                &chat_id,
+                &thread_id,
                 &device_id,
                 &frozen_subagent_docs,
             );
@@ -8137,7 +8220,7 @@ async fn drive_run(
 
         if let AgentEvent::Done { status, .. } = &event {
             let pending_pair = lock(&inner.runs)
-                .get(&chat_id)
+                .get(&thread_id)
                 .filter(|h| h.run_id == run_id)
                 .map(|h| (h.pending_inputs.clone(), h.turn_state.clone()));
             if let Some((pending, turn_state)) = pending_pair {
@@ -8162,7 +8245,7 @@ async fn drive_run(
                 }
             }
             {
-                let final_dispatches = inner.take_auth_tool_dispatches(&chat_id, active_grant_id);
+                let final_dispatches = inner.take_auth_tool_dispatches(&thread_id, active_grant_id);
                 let mut sub_folds: Vec<(&str, &mut Vec<MessagePart>, &mut bool)> = subagents
                     .values_mut()
                     .map(|s| (s.doc_id.as_str(), &mut s.folded, &mut s.dirty))
@@ -8177,11 +8260,11 @@ async fn drive_run(
                     &mut folded,
                     &mut sub_folds,
                     &inner.journal,
-                    &chat_id,
+                    &thread_id,
                 );
                 redact_committed_docs(
                     &inner,
-                    &chat_id,
+                    &thread_id,
                     doc_ref,
                     &frozen_subagent_docs,
                     &obs.redact_committed,
@@ -8189,7 +8272,7 @@ async fn drive_run(
                 flush_dirty_pending_subagents(
                     &mut pending_frozen_subagents,
                     &inner,
-                    &chat_id,
+                    &thread_id,
                     &device_id,
                     &frozen_subagent_docs,
                 );
@@ -8200,6 +8283,9 @@ async fn drive_run(
                 && steerable
                 && !interrupted
                 && !inner.registry.update_pending(harness_id);
+            let quiet = space_turn
+                .as_mut()
+                .is_some_and(|space| space.end(&mut folded, *status == DoneStatus::Interrupted));
             let nothing_streamed = writer.is_none() && folded.is_empty();
             if !nothing_streamed {
                 match finish_segment_returning_state(
@@ -8242,45 +8328,45 @@ async fn drive_run(
                         }
                     }
                     Err(err) => {
-                        tracing::warn!(chat = %chat_id, error = %err, "final segment finish failed");
+                        tracing::warn!(thread = %thread_id, error = %err, "final segment finish failed");
                     }
                 }
-                inner.note_message(&chat_id, &folded_text(&folded));
+                inner.note_message(&thread_id, &folded_text(&folded));
             }
             if !open_tools.is_empty() {
                 open_tools.clear();
                 publish_open(&open_tools);
             }
-            inner.update_open_tools_wait_state(&chat_id, 0);
+            inner.update_open_tools_wait_state(&thread_id, 0);
             if stays_alive {
                 exec_correlator.finalize_turn_keeping_open(
                     &inner.journal,
-                    &chat_id,
+                    &thread_id,
                     cli_grant_active,
                     &prior_open.tools,
                 );
             } else {
                 closed_tools.clear();
                 prior_open.clear();
-                exec_correlator.finalize_turn(&inner.journal, &chat_id, cli_grant_active);
+                exec_correlator.finalize_turn(&inner.journal, &thread_id, cli_grant_active);
             }
             if let Some((session_id, cwd)) = &run_session {
                 Inner::note_provider_session(&doc, harness_id, session_id, cwd, None);
             }
             if *status == DoneStatus::Completed {
-                inner.journal.clear_resume_attempts(&chat_id);
+                inner.journal.clear_resume_attempts(&thread_id);
             }
             if *status == DoneStatus::Completed
                 && let Some(titles) = inner.titles.get()
             {
-                titles.maybe_generate(&chat_id, harness_id, &user_prompt, &run_cwd);
+                titles.maybe_generate(&thread_id, harness_id, &user_prompt, &run_cwd);
             }
             let scoped_stop = lock(&inner.runs)
-                .get(&chat_id)
+                .get(&thread_id)
                 .filter(|h| h.run_id == run_id)
                 .is_some_and(|h| h.turn.generation_scoped_stop());
             let pending_steer = if let Some((ledger, turn_state, redeliver)) = lock(&inner.runs)
-                .get(&chat_id)
+                .get(&thread_id)
                 .filter(|h| h.run_id == run_id)
                 .map(|h| (h.routed_steers.clone(), h.turn_state.clone(), h.redeliver.clone()))
             {
@@ -8333,14 +8419,16 @@ async fn drive_run(
                 }
                 has_pending
             } else {
-                inner.has_pending_steers(&chat_id, &run_id)
+                inner.has_pending_steers(&thread_id, &run_id)
             };
             let completed_turn = (*status == DoneStatus::Completed
                 && !interrupted
                 && turn_was_active
                 && !pending_steer
-                && !inner.continues_with_sent_message(&chat_id))
+                && !inner.continues_with_sent_message(&thread_id))
             .then(|| entry_id.clone());
+            let ended = completed_turn.is_some();
+            let completed_turn = completed_turn.filter(|_| !quiet);
             if stays_alive {
                 folded.clear();
                 dirty = false;
@@ -8381,7 +8469,7 @@ async fn drive_run(
                     && !interrupted
                     && !pending_steer
                     && (!on.is_empty() || pending_grace.is_some())
-                    && (completed_turn.is_some()
+                    && (ended
                         || wait.is_some()
                         || wake_already_queued
                         || wake_pending == Some(true))
@@ -8404,8 +8492,8 @@ async fn drive_run(
                         });
                         since
                     };
-                    inner.set_runtime_wait(&chat_id, Some(pacific_proto::SessionWaiting { since, on }));
-                    inner.set_status_with_completion(&chat_id, SessionStatus::Idle, false, None, None);
+                    inner.set_runtime_wait(&thread_id, Some(pacific_proto::SessionWaiting { since, on }));
+                    inner.set_status_with_completion(&thread_id, SessionStatus::Idle, false, None, None);
                     continue;
                 }
                 if interrupted || *status != DoneStatus::Completed {
@@ -8421,9 +8509,9 @@ async fn drive_run(
                 } else {
                     (completed_turn, outcome)
                 };
-                inner.set_runtime_wait(&chat_id, None);
+                inner.set_runtime_wait(&thread_id, None);
                 inner.set_status_with_completion(
-                    &chat_id,
+                    &thread_id,
                     if pending_steer {
                         SessionStatus::Working
                     } else {
@@ -8453,7 +8541,7 @@ async fn drive_run(
     drop(_extra_mcp_grants);
 
     {
-        let final_dispatches = inner.take_auth_tool_dispatches(&chat_id, active_grant_id);
+        let final_dispatches = inner.take_auth_tool_dispatches(&thread_id, active_grant_id);
         if !final_dispatches.is_empty() {
             let mut sub_folds: Vec<(&str, &mut Vec<MessagePart>, &mut bool)> = subagents
                 .values_mut()
@@ -8469,11 +8557,11 @@ async fn drive_run(
                 &mut folded,
                 &mut sub_folds,
                 &inner.journal,
-                &chat_id,
+                &thread_id,
             );
             redact_committed_docs(
                 &inner,
-                &chat_id,
+                &thread_id,
                 doc_ref,
                 &frozen_subagent_docs,
                 &obs.redact_committed,
@@ -8481,12 +8569,12 @@ async fn drive_run(
         }
     }
     for mut seg in withheld_parent_segments.drain(..) {
-        exec_correlator.redact_suppressed_parts(&chat_id, &mut seg.folded);
+        exec_correlator.redact_suppressed_parts(&thread_id, &mut seg.folded);
         let rendered = render_parts(&seg.folded);
         if let Err(err) =
             SegmentWriter::resume(doc_ref, seg.entry_index, seg.written).sync(&rendered)
         {
-            tracing::warn!(chat = %chat_id, error = %err, "parent withheld segment reveal failed");
+            tracing::warn!(thread = %thread_id, error = %err, "parent withheld segment reveal failed");
         }
     }
     for mut pending_sub in pending_frozen_subagents.drain(..) {
@@ -8500,7 +8588,7 @@ async fn drive_run(
         {
             frozen_subagent_docs.insert(doc_id.clone());
             host.upload_tool_sidecar_durable(
-                &chat_id,
+                &thread_id,
                 pacific_doc::SidecarPayload {
                     part_id: doc_id,
                     output: Some(json),
@@ -8521,7 +8609,7 @@ async fn drive_run(
         {
             frozen_subagent_docs.insert(doc_id.clone());
             host.upload_tool_sidecar_durable(
-                &chat_id,
+                &thread_id,
                 pacific_doc::SidecarPayload {
                     part_id: doc_id,
                     output: Some(json),
@@ -8530,23 +8618,23 @@ async fn drive_run(
             );
         }
     }
-    exec_correlator.finalize_run(&inner.journal, &chat_id);
-    inner.set_running_subagents(&chat_id, 0);
-    inner.set_background_tasks(&chat_id, Vec::new());
+    exec_correlator.finalize_run(&inner.journal, &thread_id);
+    inner.set_running_subagents(&thread_id, 0);
+    inner.set_background_tasks(&thread_id, Vec::new());
     if let Some(parked) = wait.take() {
         if !interrupted && final_completed_turn.is_none() {
             final_completed_turn = parked.completed_turn;
             final_outcome = final_outcome.or(parked.outcome);
         }
     }
-    inner.set_waiting(&chat_id, None);
-    lock(&inner.wait_state).remove(&chat_id);
-    inner.set_blocked_on_wait(&chat_id, false);
+    inner.set_waiting(&thread_id, None);
+    lock(&inner.wait_state).remove(&thread_id);
+    inner.set_blocked_on_wait(&thread_id, false);
 
     let orphans: Vec<RoutedSteer> = {
         let mut runs = lock(&inner.runs);
-        if runs.get(&chat_id).is_some_and(|h| h.run_id == run_id)
-            && let Some(h) = runs.remove(&chat_id)
+        if runs.get(&thread_id).is_some_and(|h| h.run_id == run_id)
+            && let Some(h) = runs.remove(&thread_id)
         {
             let mut ledger = lock(&h.routed_steers);
             ledger.closed = true;
@@ -8556,7 +8644,7 @@ async fn drive_run(
         }
     };
     inner.set_status_with_completion(
-        &chat_id,
+        &thread_id,
         final_status,
         false,
         final_completed_turn,
@@ -8576,38 +8664,38 @@ async fn drive_run(
         let engine = SessionsEngine {
             inner: inner.clone(),
         };
-        let chat = chat_id.clone();
+        let thread = thread_id.clone();
         tokio::spawn(async move {
             for steer in orphans {
                 let Some(mut request) = steer
                     .request
                     .map(|request| *request)
-                    .or_else(|| engine.last_request(&chat))
+                    .or_else(|| engine.last_request(&thread))
                 else {
-                    tracing::warn!(chat = %chat, "orphaned steer lost: no run config to re-dispatch");
+                    tracing::warn!(thread = %thread, "orphaned steer lost: no run config to re-dispatch");
                     break;
                 };
                 request.prompt = steer.prompt.clone();
                 request.resume = None;
-                tracing::info!(chat = %chat, "re-dispatching steer orphaned by a dying run");
+                tracing::info!(thread = %thread, "re-dispatching steer orphaned by a dying run");
                 let Some(host) = engine.inner.doc_host() else {
-                    tracing::warn!(chat = %chat, "orphaned steer lost: doc host unavailable");
+                    tracing::warn!(thread = %thread, "orphaned steer lost: doc host unavailable");
                     break;
                 };
                 if let Err(err) = host
                     .dispatch_with_source_context(
                         &engine,
-                        &chat,
+                        &thread,
                         harness_id,
                         request,
                         Some(steer.message_id.clone()),
                     )
                     .await
                 {
-                    tracing::warn!(chat = %chat, error = %err, "orphaned steer re-dispatch failed");
+                    tracing::warn!(thread = %thread, error = %err, "orphaned steer re-dispatch failed");
                     engine
                         .inner
-                        .set_status(&chat, SessionStatus::Errored, false);
+                        .set_status(&thread, SessionStatus::Errored, false);
                     break;
                 }
             }
@@ -8621,7 +8709,7 @@ mod tests {
 
     fn session_at(status: SessionStatus, updated_at: chrono::DateTime<Utc>) -> Session {
         Session {
-            chat_id: "c".into(),
+            thread_id: "c".into(),
             device_id: "d".into(),
             status,
             started_at: None,
@@ -8698,6 +8786,7 @@ mod tests {
             status: None,
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         })
         .unwrap();
         let current = format!("Current {skill}\nKeep **Markdown**");
@@ -8739,6 +8828,7 @@ mod tests {
                 status: None,
                 continuation_of: None,
                 duration_ms: None,
+                reactions: Vec::new(),
             })
             .unwrap();
         }
@@ -8832,15 +8922,15 @@ mod tests {
     }
 
     #[test]
-    fn a_chats_tool_pictures_are_one_file_each_under_its_prefix() {
+    fn a_threads_tool_pictures_are_one_file_each_under_its_prefix() {
         let png = b"\x89PNG one";
-        let id = super::tool_image_id("chat-a", png);
-        assert_eq!(id, super::tool_image_id("chat-a", png));
-        assert_ne!(id, super::tool_image_id("chat-a", b"\x89PNG two"));
-        assert_ne!(id, super::tool_image_id("chat-b", png));
+        let id = super::tool_image_id("thread-a", png);
+        assert_eq!(id, super::tool_image_id("thread-a", png));
+        assert_ne!(id, super::tool_image_id("thread-a", b"\x89PNG two"));
+        assert_ne!(id, super::tool_image_id("thread-b", png));
         let prefix = &id[..id.rfind('-').unwrap() + 1];
-        assert!(super::tool_image_id("chat-a", b"\x89PNG two").starts_with(prefix));
-        assert!(!super::tool_image_id("chat-b", png).starts_with(prefix));
+        assert!(super::tool_image_id("thread-a", b"\x89PNG two").starts_with(prefix));
+        assert!(!super::tool_image_id("thread-b", png).starts_with(prefix));
         assert!(
             id.bytes()
                 .all(|b| b.is_ascii_hexdigit() || b == b'-' || b.is_ascii_lowercase()),
@@ -9148,18 +9238,18 @@ mod tests {
             Arc::new(RunJournal::open(dir.path().join("journals")).unwrap()),
             Arc::new(HarnessRegistry::new()),
         );
-        for (chat, events, want) in cases {
+        for (thread, events, want) in cases {
             for event in &events {
-                sessions.inner.journal.append(chat, event).unwrap();
+                sessions.inner.journal.append(thread, event).unwrap();
             }
             let want = want.map(|(id, cwd)| (id.to_string(), cwd.to_string()));
-            let replayed = sessions.inner.journal.replay(chat, 0).unwrap();
-            assert_eq!(forward(replayed), want, "{chat}: reference");
+            let replayed = sessions.inner.journal.replay(thread, 0).unwrap();
+            assert_eq!(forward(replayed), want, "{thread}: reference");
             let found = sessions
                 .inner
-                .journal_harness_session(chat)
+                .journal_harness_session(thread)
                 .map(|(id, cwd, _)| (id, cwd));
-            assert_eq!(found, want, "{chat}");
+            assert_eq!(found, want, "{thread}");
         }
         let path = dir.path().join("journals").join("started-only.jsonl");
         let mut f = std::fs::OpenOptions::new().append(true).open(path).unwrap();
@@ -9304,7 +9394,7 @@ mod tests {
         )
         .unwrap();
         core.workspace
-            .create_chat("idle", None, Some(&core.device_id), None, None)
+            .create_thread("idle", None, Some(&core.device_id), None, None)
             .unwrap();
         let mut request = request();
         request.prompt.clear();
@@ -9354,7 +9444,7 @@ mod tests {
                 SessionStatus::Idle
             );
             assert_eq!(
-                core.workspace.chat_harness_session("idle").unwrap().session_id,
+                core.workspace.thread_harness_session("idle").unwrap().session_id,
                 "new-native-thread"
             );
             let events = core.sessions.inner.journal.replay("idle", 0).unwrap();
@@ -9439,8 +9529,8 @@ mod tests {
 
     #[test]
     fn clean_tool_ids_ride_verbatim_and_fit_id_re() {
-        let id = subagent_doc_id("chat-abc123", "toolu_01EjFLnNhCiMR2PBNKcVvkT");
-        assert_eq!(id, "chat-abc123--sub--toolu_01EjFLnNhCiMR2PBNKcVvkT");
+        let id = subagent_doc_id("thread-abc123", "toolu_01EjFLnNhCiMR2PBNKcVvkT");
+        assert_eq!(id, "thread-abc123--sub--toolu_01EjFLnNhCiMR2PBNKcVvkT");
         assert!(id.len() <= 128);
         assert!(
             id.chars()
@@ -9458,8 +9548,8 @@ mod tests {
             "{dirty}"
         );
         assert_eq!(dirty, subagent_doc_id("chat", "call/with:odd chars"));
-        let long_chat = "c".repeat(100);
-        let long = subagent_doc_id(&long_chat, &"t".repeat(64));
+        let long_thread = "c".repeat(100);
+        let long = subagent_doc_id(&long_thread, &"t".repeat(64));
         assert!(long.len() <= 128, "{}", long.len());
         assert_ne!(
             subagent_doc_id("chat", "a:b"),
@@ -9480,9 +9570,9 @@ mod tests {
                 edge: None,
             },
         );
-        let handle = host.open("chat-sub-flush--sub--t1").unwrap();
+        let handle = host.open("thread-sub-flush--sub--t1").unwrap();
         let mut sink = SubagentSink {
-            doc_id: "chat-sub-flush--sub--t1".into(),
+            doc_id: "thread-sub-flush--sub--t1".into(),
             doc: handle.writer(),
             entry_id: "entry-1".into(),
             started_at: 0,
@@ -9551,9 +9641,9 @@ mod tests {
         let core =
             crate::EngineCore::assemble(dir.path(), Arc::new(registry), HarnessId::Mock, None)
                 .unwrap();
-        let chat = "chat-sink-spin";
+        let thread = "thread-sink-spin";
         core.sessions
-            .dispatch(chat, HarnessId::Mock, request(), None)
+            .dispatch(thread, HarnessId::Mock, request(), None)
             .await
             .unwrap();
         feed.send(AgentEvent::SessionStarted {
@@ -9593,7 +9683,7 @@ mod tests {
         );
         assert_eq!(
             core.sessions
-                .session_status(chat)
+                .session_status(thread)
                 .map(|s| (s.status, s.running_subagents)),
             Some((SessionStatus::Idle, 1)),
             "parked, with the subagent's sink open"
@@ -9602,7 +9692,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn running_subagents_count_only_this_chats_spawn_chips() {
+    async fn running_subagents_count_only_this_threads_spawn_chips() {
         use super::*;
         let (feed, rx) = mpsc::unbounded_channel();
         let registry = HarnessRegistry::new();
@@ -9613,9 +9703,9 @@ mod tests {
         let core =
             crate::EngineCore::assemble(dir.path(), Arc::new(registry), HarnessId::Mock, None)
                 .unwrap();
-        let chat = "chat-lanes";
+        let thread = "thread-lanes";
         core.sessions
-            .dispatch(chat, HarnessId::Mock, request(), None)
+            .dispatch(thread, HarnessId::Mock, request(), None)
             .await
             .unwrap();
         let call = |id: &str, name: &str| AgentEvent::ToolCall {
@@ -9659,9 +9749,9 @@ mod tests {
                 .flat_map(|e| e.parts)
                 .collect()
         };
-        let skill_doc = subagent_doc_id(chat, "skill-1");
+        let skill_doc = subagent_doc_id(thread, "skill-1");
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !parts_of(chat)
+        while !parts_of(thread)
             .iter()
             .any(|p| matches!(p, MessagePart::Text { text, .. } if text == "fanned out"))
             || parts_of(&skill_doc)
@@ -9673,7 +9763,7 @@ mod tests {
             assert!(tokio::time::Instant::now() < deadline, "the script routed");
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
-        let listed: Vec<String> = parts_of(chat)
+        let listed: Vec<String> = parts_of(thread)
             .into_iter()
             .filter_map(|p| match p {
                 MessagePart::Tool {
@@ -9687,7 +9777,7 @@ mod tests {
         assert_eq!(listed, [skill_doc]);
         assert_eq!(
             core.sessions
-                .session_status(chat)
+                .session_status(thread)
                 .map(|s| s.running_subagents),
             Some(1),
             "the badge counts what the lanes card lists"
@@ -9809,6 +9899,7 @@ mod tests {
             status: None,
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         };
         let entries = vec![
             entry("u1", MessageRole::User, "first"),
@@ -9998,7 +10089,7 @@ mod tests {
     #[tokio::test]
     async fn stop_during_a_wake_turn_reaches_the_harness_and_settles() {
         unsafe { std::env::set_var("PACIFIC_WAKE_GRACE_MS", "300") };
-        let chat = "chat-stop-wake-turn";
+        let thread = "thread-stop-wake-turn";
         let (feed, rx) = mpsc::unbounded_channel();
         let turn_slot = Arc::new(Mutex::new(None));
         let registry = HarnessRegistry::new();
@@ -10011,7 +10102,7 @@ mod tests {
             crate::EngineCore::assemble(dir.path(), Arc::new(registry), HarnessId::Mock, None)
                 .unwrap();
         core.sessions
-            .dispatch(chat, HarnessId::Mock, request(), None)
+            .dispatch(thread, HarnessId::Mock, request(), None)
             .await
             .unwrap();
         feed.send(started()).unwrap();
@@ -10035,12 +10126,12 @@ mod tests {
         .unwrap();
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
         assert_eq!(
-            core.sessions.session_status(chat).unwrap().status,
+            core.sessions.session_status(thread).unwrap().status,
             SessionStatus::Working
         );
 
         let sessions = core.sessions.clone();
-        let stop = tokio::spawn(async move { sessions.stop_turn(chat).await.unwrap() });
+        let stop = tokio::spawn(async move { sessions.stop_turn(thread).await.unwrap() });
         tokio::time::timeout(std::time::Duration::from_secs(2), turn.stop_requested())
             .await
             .expect("Stop during a wake turn must reach the harness");
@@ -10055,7 +10146,7 @@ mod tests {
         );
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
         assert_eq!(
-            core.sessions.session_status(chat).unwrap().status,
+            core.sessions.session_status(thread).unwrap().status,
             SessionStatus::Idle
         );
         core.sessions.shutdown().await;
@@ -10065,11 +10156,11 @@ mod tests {
         core: crate::EngineCore,
         feed: mpsc::UnboundedSender<AgentEvent>,
         turn: TurnControl,
-        chat: &'static str,
+        thread: &'static str,
         _dir: tempfile::TempDir,
     }
 
-    async fn wake_rig(chat: &'static str, wakes: bool) -> WakeRig {
+    async fn wake_rig(thread: &'static str, wakes: bool) -> WakeRig {
         unsafe { std::env::set_var("PACIFIC_WAKE_GRACE_MS", "300") };
         let (feed, rx) = mpsc::unbounded_channel();
         let turn_slot = Arc::new(Mutex::new(None));
@@ -10083,7 +10174,7 @@ mod tests {
             crate::EngineCore::assemble(dir.path(), Arc::new(registry), HarnessId::Mock, None)
                 .unwrap();
         core.sessions
-            .dispatch(chat, HarnessId::Mock, request(), None)
+            .dispatch(thread, HarnessId::Mock, request(), None)
             .await
             .unwrap();
         feed.send(started()).unwrap();
@@ -10095,7 +10186,7 @@ mod tests {
         };
         turn.set_wakes_on_background(wakes);
         feed.send(AgentEvent::TextDelta { text: "on it".into() }).unwrap();
-        WakeRig { core, feed, turn, chat, _dir: dir }
+        WakeRig { core, feed, turn, thread, _dir: dir }
     }
 
     fn waiting_agent(id: &str) -> pacific_proto::WaitingOn {
@@ -10113,7 +10204,7 @@ mod tests {
 
     async fn settled(rig: &WakeRig) -> Session {
         tokio::time::sleep(std::time::Duration::from_millis(120)).await;
-        rig.core.sessions.session_status(rig.chat).expect("a session row")
+        rig.core.sessions.session_status(rig.thread).expect("a session row")
     }
 
     fn waits_on(session: &Session) -> Vec<String> {
@@ -10126,7 +10217,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_turn_ending_with_a_background_agent_waits_and_its_wake_turn_marks_the_end() {
-        let rig = wake_rig("chat-wait-wake", true).await;
+        let rig = wake_rig("thread-wait-wake", true).await;
         rig.turn.set_background(1);
         rig.turn.set_background_agents(vec![waiting_agent("ag1")]);
         rig.feed.send(done(DoneStatus::Completed)).unwrap();
@@ -10153,7 +10244,7 @@ mod tests {
 
     #[tokio::test]
     async fn work_ending_with_no_wake_turn_marks_the_held_end_after_its_grace() {
-        let rig = wake_rig("chat-wait-lost", true).await;
+        let rig = wake_rig("thread-wait-lost", true).await;
         rig.turn.set_background_agents(vec![waiting_agent("ag1")]);
         rig.feed.send(done(DoneStatus::Completed)).unwrap();
         assert_eq!(waits_on(&settled(&rig).await), ["ag1"]);
@@ -10172,19 +10263,19 @@ mod tests {
 
     #[tokio::test]
     async fn a_process_is_waited_on_only_once_the_agent_says_so_and_stop_waiting_ends_it() {
-        let rig = wake_rig("chat-wait-mark", true).await;
+        let rig = wake_rig("thread-wait-mark", true).await;
         rig.turn.set_background_processes(vec![bg_process("dev"), bg_process("tests")]);
         let outcome = rig
             .core
             .sessions
-            .await_background(rig.chat, &["tests".into(), "nope".into()], true)
+            .await_background(rig.thread, &["tests".into(), "nope".into()], true)
             .unwrap();
         assert_eq!(outcome.matched, ["tests"]);
         assert_eq!(outcome.unmatched, ["nope"]);
         rig.feed.send(done(DoneStatus::Completed)).unwrap();
         let s = settled(&rig).await;
         assert_eq!(waits_on(&s), ["tests"], "the dev server left running is no wait");
-        assert!(rig.core.sessions.stop_waiting(rig.chat));
+        assert!(rig.core.sessions.stop_waiting(rig.thread));
         tokio::time::sleep(std::time::Duration::from_millis(400)).await;
         let s = settled(&rig).await;
         assert!(s.waiting.is_none());
@@ -10194,7 +10285,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_turn_ending_with_only_unmarked_processes_finishes_at_once() {
-        let rig = wake_rig("chat-wait-none", true).await;
+        let rig = wake_rig("thread-wait-none", true).await;
         rig.turn.set_background_processes(vec![bg_process("dev")]);
         rig.feed.send(done(DoneStatus::Completed)).unwrap();
         let s = settled(&rig).await;
@@ -10205,15 +10296,15 @@ mod tests {
 
     #[tokio::test]
     async fn a_runtime_that_never_wakes_its_agent_refuses_a_wait() {
-        let rig = wake_rig("chat-wait-nowake", false).await;
+        let rig = wake_rig("thread-wait-nowake", false).await;
         rig.turn.set_background_processes(vec![bg_process("build")]);
         rig.turn.set_background_agents(vec![waiting_agent("ag1")]);
         assert_eq!(
-            rig.core.sessions.await_background(rig.chat, &["build".into()], true).err(),
+            rig.core.sessions.await_background(rig.thread, &["build".into()], true).err(),
             Some(AwaitRefused::NoWake)
         );
         assert_eq!(
-            rig.core.sessions.await_background("chat-elsewhere", &["build".into()], true).err(),
+            rig.core.sessions.await_background("thread-elsewhere", &["build".into()], true).err(),
             Some(AwaitRefused::NoRun)
         );
         rig.feed.send(done(DoneStatus::Completed)).unwrap();
@@ -10225,7 +10316,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_person_writing_ends_a_wait() {
-        let rig = wake_rig("chat-wait-steer", true).await;
+        let rig = wake_rig("thread-wait-steer", true).await;
         rig.turn.set_background_agents(vec![waiting_agent("ag1")]);
         rig.feed.send(done(DoneStatus::Completed)).unwrap();
         assert_eq!(waits_on(&settled(&rig).await), ["ag1"]);
@@ -10243,13 +10334,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_run_ending_mid_wait_marks_the_held_end() {
-        let rig = wake_rig("chat-wait-exit", true).await;
+        let rig = wake_rig("thread-wait-exit", true).await;
         rig.turn.set_background_agents(vec![waiting_agent("ag1")]);
         rig.feed.send(done(DoneStatus::Completed)).unwrap();
         assert_eq!(waits_on(&settled(&rig).await), ["ag1"]);
         drop(rig.feed);
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-        let s = rig.core.sessions.session_status(rig.chat).unwrap();
+        let s = rig.core.sessions.session_status(rig.thread).unwrap();
         assert!(s.waiting.is_none());
         assert_eq!(s.status, SessionStatus::Idle);
         assert!(s.last_completed_turn.is_some(), "a wait never swallows the finish");
@@ -10258,7 +10349,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_wake_arriving_before_done_is_drained_still_resumes_the_session() {
-        let rig = wake_rig("chat-wait-wake-race", true).await;
+        let rig = wake_rig("thread-wait-wake-race", true).await;
         rig.turn.set_background_agents(vec![waiting_agent("ag1")]);
         rig.feed.send(done(DoneStatus::Completed)).unwrap();
         rig.turn.note_wake();
@@ -10270,7 +10361,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_parked_done_keeps_waiting_while_other_background_agents_remain() {
-        let rig = wake_rig("chat-wait-parked-done", true).await;
+        let rig = wake_rig("thread-wait-parked-done", true).await;
         rig.turn
             .set_background_agents(vec![waiting_agent("ag1"), waiting_agent("ag2")]);
         rig.feed.send(done(DoneStatus::Completed)).unwrap();
@@ -10287,7 +10378,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_background_agent_added_while_parked_enters_waiting() {
-        let rig = wake_rig("chat-wait-late-agent", true).await;
+        let rig = wake_rig("thread-wait-late-agent", true).await;
         rig.feed.send(done(DoneStatus::Completed)).unwrap();
         let s = settled(&rig).await;
         assert_eq!(s.status, SessionStatus::Idle);
@@ -10302,15 +10393,15 @@ mod tests {
 
     #[tokio::test]
     async fn queued_wake_turn_holds_waiting_without_bouncing_to_idle() {
-        let rig = wake_rig("chat-wait-queued-wake", true).await;
+        let rig = wake_rig("thread-wait-queued-wake", true).await;
         let mut watch = rig.core.sessions.watch_sessions();
-        let chat = rig.chat.to_owned();
+        let thread = rig.thread.to_owned();
         let bounced = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let bounced_flag = bounced.clone();
         let observer = tokio::spawn(async move {
             while watch.changed().await.is_ok() {
                 if watch.borrow().iter().any(|s| {
-                    s.chat_id == chat
+                    s.thread_id == thread
                         && s.status == SessionStatus::Idle
                         && s.waiting.is_none()
                 }) {
@@ -10353,7 +10444,7 @@ mod tests {
 
     #[tokio::test]
     async fn mid_turn_background_completion_holds_brief_grace_without_bouncing() {
-        let rig = wake_rig("chat-wait-midturn-drop", true).await;
+        let rig = wake_rig("thread-wait-midturn-drop", true).await;
         rig.turn
             .set_background_agents(vec![waiting_agent("ag1"), waiting_agent("ag2")]);
         rig.feed.send(done(DoneStatus::Completed)).unwrap();
@@ -10391,15 +10482,15 @@ mod tests {
 
     #[tokio::test]
     async fn back_to_back_done_and_wake_burst_never_bounces_out_of_working() {
-        let rig = wake_rig("chat-wait-burst", true).await;
+        let rig = wake_rig("thread-wait-burst", true).await;
         let mut watch = rig.core.sessions.watch_sessions();
-        let chat = rig.chat.to_owned();
+        let thread = rig.thread.to_owned();
         let bounced = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let bounced_flag = bounced.clone();
         let observer = tokio::spawn(async move {
             while watch.changed().await.is_ok() {
                 if watch.borrow().iter().any(|s| {
-                    s.chat_id == chat
+                    s.thread_id == thread
                         && s.status == SessionStatus::Idle
                         && s.waiting.is_none()
                 }) {
@@ -10443,12 +10534,12 @@ mod tests {
         );
         assert_eq!(sessions.heartbeat_and_next_in(std::iter::empty()), None);
 
-        sessions.set_status("idle-chat", SessionStatus::Idle, false);
-        assert_eq!(sessions.heartbeat_and_next_in(["idle-chat"]), None);
+        sessions.set_status("idle-thread", SessionStatus::Idle, false);
+        assert_eq!(sessions.heartbeat_and_next_in(["idle-thread"]), None);
 
-        sessions.set_status("busy-chat", SessionStatus::Working, true);
+        sessions.set_status("busy-thread", SessionStatus::Working, true);
         let next = sessions
-            .heartbeat_and_next_in(["busy-chat"])
+            .heartbeat_and_next_in(["busy-thread"])
             .expect("expiring session schedules a deadline");
         assert!(
             next > std::time::Duration::from_secs(20)
@@ -10458,11 +10549,11 @@ mod tests {
 
         let stale = Utc::now()
             - chrono::Duration::milliseconds(pacific_proto::view::SESSION_HEARTBEAT_MS + 5_000);
-        sessions.set_updated_at_for_tests("busy-chat", stale);
+        sessions.set_updated_at_for_tests("busy-thread", stale);
         let after = sessions
-            .heartbeat_and_next_in(["busy-chat"])
+            .heartbeat_and_next_in(["busy-thread"])
             .expect("refreshed session schedules next deadline");
-        let refreshed = sessions.session_status("busy-chat").unwrap().updated_at;
+        let refreshed = sessions.session_status("busy-thread").unwrap().updated_at;
         assert!(refreshed > stale, "overdue session must be heartbeated immediately");
         assert!(
             after > std::time::Duration::from_secs(20),
@@ -10577,7 +10668,7 @@ mod tests {
         let endpoint = lock(&sessions.inner.mcp_endpoint).clone().unwrap();
         let grant = endpoint
             .grant(pacific_mcp::Origin {
-                chat_id: Some("chat-1".into()),
+                thread_id: Some("thread-1".into()),
                 ..Default::default()
             })
             .unwrap();
@@ -10621,7 +10712,7 @@ mod tests {
                 disable_native_subagents: false,
             };
             let codex_full = sessions.inner.build_pacific_tools(
-                "chat-1",
+                "thread-1",
                 HarnessId::Codex,
                 &full_req,
                 false,
@@ -10650,7 +10741,7 @@ mod tests {
             sandboxed_req.auto_approve = false;
             sandboxed_req.access = pacific_proto::AccessMode::Auto;
             let codex_auto = sessions.inner.build_pacific_tools(
-                "chat-1",
+                "thread-1",
                 HarnessId::Codex,
                 &sandboxed_req,
                 false,
@@ -10671,7 +10762,7 @@ mod tests {
 
             sessions.set_cli_shim_ready(false);
             let fallback_claude = sessions.inner.build_pacific_tools(
-                "chat-1",
+                "thread-1",
                 HarnessId::ClaudeCode,
                 &full_req,
                 false,
@@ -10684,7 +10775,7 @@ mod tests {
             let mut claude_sup = sandboxed_req.clone();
             claude_sup.access = pacific_proto::AccessMode::Supervised;
             let claude_setup = sessions.inner.build_pacific_tools(
-                "chat-1",
+                "thread-1",
                 HarnessId::ClaudeCode,
                 &claude_sup,
                 true,
@@ -10700,7 +10791,7 @@ mod tests {
                     claude_setup
                         .system_instructions
                         .as_deref()
-                        .is_some_and(|s| s.contains("wait_on_background") && s.contains("create_chats"))
+                        .is_some_and(|s| s.contains("wait_on_background") && s.contains("create_threads"))
                 );
             }
             #[cfg(not(unix))]
@@ -10785,8 +10876,8 @@ mod tests {
             },
         );
         sessions.set_doc_host(doc_host.clone());
-        let chat = "chat-cli-visible";
-        let parent_handle = doc_host.open(chat).unwrap();
+        let thread = "thread-cli-visible";
+        let parent_handle = doc_host.open(thread).unwrap();
         let parent_doc = parent_handle.doc();
 
         let mut correlator = ExecCliCorrelator::for_grant(Some(1));
@@ -10800,12 +10891,12 @@ mod tests {
                 command: "git status --short".into(),
             },
         };
-        let k_git = correlator.key_for_event(chat, &ev_git_call).unwrap();
-        journal.append_with_execution_key(chat, &ev_git_call, Some(&k_git)).unwrap();
+        let k_git = correlator.key_for_event(thread, &ev_git_call).unwrap();
+        journal.append_with_execution_key(thread, &ev_git_call, Some(&k_git)).unwrap();
         fold_event_into_parts(&mut folded, &ev_git_call);
         stamp_execution_key(&mut folded, "t-git", &k_git);
         correlator.on_exec_open(
-            chat,
+            thread,
             "t-git",
             &k_git,
             "git status --short",
@@ -10813,7 +10904,7 @@ mod tests {
             &mut folded,
             &mut sub_folds,
             &journal,
-            chat,
+            thread,
         );
         let ev_git_res = AgentEvent::ToolResult {
             id: "t-git".into(),
@@ -10825,10 +10916,10 @@ mod tests {
             image_payloads: Vec::new(),
             exit_code: Some(0),
         };
-        journal.append_with_execution_key(chat, &ev_git_res, Some(&k_git)).unwrap();
+        journal.append_with_execution_key(thread, &ev_git_res, Some(&k_git)).unwrap();
         fold_event_into_parts(&mut folded, &ev_git_res);
         correlator.on_exec_close(
-            chat,
+            thread,
             "t-git",
             &k_git,
             true,
@@ -10836,7 +10927,7 @@ mod tests {
             &mut folded,
             &mut sub_folds,
             &journal,
-            chat,
+            thread,
         );
 
         // 2. Pacific CLI/MCP command with real output (and a secret token that must still be redacted).
@@ -10846,8 +10937,8 @@ mod tests {
                 command: r#"pacific mcp call linear list_issues '{"team":"ENG"}'"#.into(),
             },
         };
-        let k_cli = correlator.key_for_event(chat, &ev_cli_call).unwrap();
-        journal.append_with_execution_key(chat, &ev_cli_call, Some(&k_cli)).unwrap();
+        let k_cli = correlator.key_for_event(thread, &ev_cli_call).unwrap();
+        journal.append_with_execution_key(thread, &ev_cli_call, Some(&k_cli)).unwrap();
         fold_event_into_parts(&mut folded, &ev_cli_call);
         stamp_execution_key(&mut folded, "t-cli", &k_cli);
         let dispatch = ObservedCliDispatch {
@@ -10863,7 +10954,7 @@ mod tests {
             },
         };
         correlator.on_exec_open(
-            chat,
+            thread,
             "t-cli",
             &k_cli,
             r#"pacific mcp call linear list_issues '{"team":"ENG"}'"#,
@@ -10874,7 +10965,7 @@ mod tests {
             &mut folded,
             &mut sub_folds,
             &journal,
-            chat,
+            thread,
         );
         let ev_cli_res = AgentEvent::ToolResult {
             id: "t-cli".into(),
@@ -10885,10 +10976,10 @@ mod tests {
             image_payloads: Vec::new(),
             exit_code: Some(0),
         };
-        journal.append_with_execution_key(chat, &ev_cli_res, Some(&k_cli)).unwrap();
+        journal.append_with_execution_key(thread, &ev_cli_res, Some(&k_cli)).unwrap();
         fold_event_into_parts(&mut folded, &ev_cli_res);
         correlator.on_exec_close(
-            chat,
+            thread,
             "t-cli",
             &k_cli,
             true,
@@ -10896,7 +10987,7 @@ mod tests {
             &mut folded,
             &mut sub_folds,
             &journal,
-            chat,
+            thread,
         );
 
         let rendered = render_parts_with_policy(&folded, true);
@@ -10910,6 +11001,7 @@ mod tests {
                 status: Some(MessageStatus::Complete),
                 duration_ms: None,
                 continuation_of: None,
+                reactions: Vec::new(),
             })
             .unwrap();
 
@@ -10921,13 +11013,13 @@ mod tests {
         assert!(!rendered_json.contains("sk-live-secret-9999"), "{rendered_json}");
 
         let git_chunk = sessions
-            .read_tool_output(chat, "t-git", Some(&k_git), 0)
+            .read_tool_output(thread, "t-git", Some(&k_git), 0)
             .await
             .unwrap();
         assert!(git_chunk.text.contains("sessions.rs"), "{}", git_chunk.text);
 
         let cli_chunk = sessions
-            .read_tool_output(chat, "t-cli", Some(&k_cli), 0)
+            .read_tool_output(thread, "t-cli", Some(&k_cli), 0)
             .await
             .unwrap();
         assert!(cli_chunk.text.contains("ENG-42 Polish tool expansion"), "{}", cli_chunk.text);
@@ -10944,37 +11036,37 @@ mod tests {
             Arc::new(RunJournal::open(dir.path().join("journals")).unwrap()),
             Arc::new(HarnessRegistry::new()),
         );
-        let chat = "chat-wait-auth";
-        sessions.inner.set_status(chat, SessionStatus::Working, false);
+        let thread = "thread-wait-auth";
+        sessions.inner.set_status(thread, SessionStatus::Working, false);
 
         let is_blocked = || {
             lock(&sessions.inner.statuses)
-                .get(chat)
+                .get(thread)
                 .map(|s| s.blocked_on_wait)
                 .unwrap_or(false)
         };
 
-        sessions.inner.update_open_tools_wait_state(chat, 1);
+        sessions.inner.update_open_tools_wait_state(thread, 1);
         assert!(!is_blocked(), "unauthenticated tool must never set blocked_on_wait");
 
-        sessions.inner.note_auth_blocking_wait(chat, 101, true);
+        sessions.inner.note_auth_blocking_wait(thread, 101, true);
         assert!(is_blocked());
 
-        sessions.inner.update_open_tools_wait_state(chat, 2);
+        sessions.inner.update_open_tools_wait_state(thread, 2);
         assert!(!is_blocked());
 
-        sessions.inner.update_open_tools_wait_state(chat, 0);
+        sessions.inner.update_open_tools_wait_state(thread, 0);
         assert!(
             is_blocked(),
             "active authenticated wait must remain blocked when open_tools drops to 0"
         );
 
-        sessions.inner.note_auth_blocking_wait(chat, 999, false);
+        sessions.inner.note_auth_blocking_wait(thread, 999, false);
         assert!(is_blocked());
 
-        sessions.inner.note_auth_blocking_wait(chat, 101, false);
+        sessions.inner.note_auth_blocking_wait(thread, 101, false);
         assert!(!is_blocked());
-        assert!(!lock(&sessions.inner.wait_state).contains_key(chat));
+        assert!(!lock(&sessions.inner.wait_state).contains_key(thread));
     }
 
     #[tokio::test]
@@ -11001,7 +11093,7 @@ mod tests {
         registry.register(mock.clone());
         let sessions = SessionsEngine::new("dev-test".into(), journal, registry);
         sessions.set_doc_host(doc_host.clone());
-        let chat = "chat-closed-ledger-race";
+        let thread = "thread-closed-ledger-race";
         let cwd = dir.path().to_str().unwrap().to_owned();
 
         let (steer_tx, mut steer_rx) = mpsc::channel::<SteerMessage>(4);
@@ -11031,7 +11123,7 @@ mod tests {
             disable_native_subagents: false,
         };
         lock(&sessions.inner.runs).insert(
-            chat.to_owned(),
+            thread.to_owned(),
             RunHandle {
                 voice: None,
                 voice_active: Arc::new(VoiceActivity::default()),
@@ -11056,7 +11148,7 @@ mod tests {
                 shutdown_cut: std::sync::atomic::AtomicBool::new(false),
                 credential: None,
                 binary: None,
-                side_chats_only: false,
+                side_threads_only: false,
                 code_mode: false,
                 pacific_mcp_only: false,
                 delegation: pacific_mcp::Delegation::Off,
@@ -11070,7 +11162,7 @@ mod tests {
         lock(&ledger).closed = true;
 
         let outcome = sessions
-            .steer_with(chat, "late steer", Vec::new(), Some("u-late-1".into()), now_ms())
+            .steer_with(thread, "late steer", Vec::new(), Some("u-late-1".into()), now_ms())
             .await
             .unwrap();
         assert_eq!(
@@ -11086,7 +11178,7 @@ mod tests {
             lock(&ledger).entries.is_empty(),
             "closed ledger must never accept new entries"
         );
-        let entries = doc_host.open(chat).unwrap().doc().read_entries().unwrap();
+        let entries = doc_host.open(thread).unwrap().doc().read_entries().unwrap();
         assert!(
             entries.is_empty(),
             "rejected steer on closed ledger must not leave an unrouted user message behind: {entries:?}"
@@ -11099,10 +11191,10 @@ mod tests {
         let sessions_for_remove = sessions.clone();
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-            sessions_for_remove.inner.remove_run(chat, "run-closing");
+            sessions_for_remove.inner.remove_run(thread, "run-closing");
         });
         let new_run_id = sessions
-            .dispatch(chat, HarnessId::Mock, req2, Some("u-fallback".into()))
+            .dispatch(thread, HarnessId::Mock, req2, Some("u-fallback".into()))
             .await
             .unwrap();
         assert_ne!(new_run_id, "run-closing");
@@ -11110,7 +11202,7 @@ mod tests {
             steer_rx.try_recv().is_err(),
             "send_turn_with_options must not send on the closed run's permit"
         );
-        let entries_after = doc_host.open(chat).unwrap().doc().read_entries().unwrap();
+        let entries_after = doc_host.open(thread).unwrap().doc().read_entries().unwrap();
         let user_count = entries_after
             .iter()
             .filter(|e| e.id == "u-fallback")
@@ -11215,7 +11307,7 @@ mod tests {
                 output_truncated: false,
                 output_lines: None,
                 review: None,
-                chats: Vec::new(),
+                threads: Vec::new(),
                 privacy_suppressed: false,
                 execution_key: None,
             }],
@@ -11224,6 +11316,7 @@ mod tests {
             status: Some(pacific_doc::MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         };
         let legacy_entry = tool_entry(
             "m1",
@@ -11235,7 +11328,7 @@ mod tests {
         );
         assert!(history_used_legacy_pacific_mcp(&[legacy_entry.clone()], None));
 
-        // Once the chat has executed a pacific CLI command anywhere in its history
+        // Once the thread has executed a pacific CLI command anywhere in its history
         // (even before a newer legacy MCP call), no migration notice is needed.
         let cli_entry = tool_entry(
             "m2",
@@ -11250,12 +11343,12 @@ mod tests {
         assert!(!history_used_legacy_pacific_mcp(&[cli_entry, legacy_entry], None));
 
         // Ambiguous delegation/display-only history without journal provenance falls back to
-        // guiding the resumed chat once, while journal provenance distinguishes CLI from native MCP.
+        // guiding the resumed thread once, while journal provenance distinguishes CLI from native MCP.
         let delegation_only = tool_entry(
             "m3",
             pacific_proto::ToolCall::Mcp {
                 server: "pacific".into(),
-                tool: "create_chat".into(),
+                tool: "create_thread".into(),
                 input: None,
             },
         );
@@ -11289,7 +11382,7 @@ mod tests {
                 output_truncated: false,
                 output_lines: None,
                 review: None,
-                chats: Vec::new(),
+                threads: Vec::new(),
                 privacy_suppressed: false,
                 execution_key: Some(key.into()),
             }],
@@ -11298,27 +11391,28 @@ mod tests {
             status: Some(pacific_doc::MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         };
         journal
             .append_with_execution_key(
-                "chat-cli",
+                "thread-cli",
                 &AgentEvent::ToolCall {
                     id: "m4-tool".into(),
                     call: pacific_proto::ToolCall::Exec {
-                        command: r#"pacific tool call create_chat '{"prompt":"hi"}'"#.into(),
+                        command: r#"pacific tool call create_thread '{"prompt":"hi"}'"#.into(),
                     },
                 },
                 Some("ek-cli"),
             )
             .unwrap();
         assert!(!history_used_legacy_pacific_mcp(
-            &[make_keyed_entry("m4", "ek-cli", "create_chat")],
-            Some((&journal, "chat-cli")),
+            &[make_keyed_entry("m4", "ek-cli", "create_thread")],
+            Some((&journal, "thread-cli")),
         ));
 
         journal
             .append_with_execution_key(
-                "chat-legacy",
+                "thread-legacy",
                 &AgentEvent::ToolCall {
                     id: "m5-tool".into(),
                     call: pacific_proto::ToolCall::Mcp {
@@ -11332,7 +11426,7 @@ mod tests {
             .unwrap();
         assert!(history_used_legacy_pacific_mcp(
             &[make_keyed_entry("m5", "ek-legacy", "show_image")],
-            Some((&journal, "chat-legacy")),
+            Some((&journal, "thread-legacy")),
         ));
 
         assert!(
@@ -11443,7 +11537,7 @@ mod tests {
                 output_truncated: false,
                 output_lines: None,
                 review: None,
-                chats: Vec::new(),
+                threads: Vec::new(),
                 privacy_suppressed: true,
                 execution_key: None,
             }],
@@ -11452,6 +11546,7 @@ mod tests {
             status: Some(pacific_doc::MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         };
         let prompt = format_history_prompt(&[entry], "next", "intro").unwrap();
         assert!(!prompt.contains("PRIVATE_ARG"), "{prompt}");
@@ -11527,7 +11622,7 @@ mod tests {
     fn delegation_exec_suppresses_only_delegation_while_cli_stays_visible() {
         let dir = tempfile::tempdir().unwrap();
         let journal = RunJournal::open(&dir.path().join("journal.sqlite3")).unwrap();
-        let chat = "chat-helper-del";
+        let thread = "thread-helper-del";
         let mut correlator = ExecCliCorrelator::default();
         let mut folded = Vec::new();
         let mut sub_folds: Vec<(&str, &mut Vec<MessagePart>, &mut bool)> = Vec::new();
@@ -11540,14 +11635,14 @@ mod tests {
                 command: r#"pacific tool call send_message '{"chat":"c1","message":"SECRET"}'"#.into(),
             },
         };
-        let k_helper = correlator.key_for_event(chat, &ev_helper).unwrap();
+        let k_helper = correlator.key_for_event(thread, &ev_helper).unwrap();
         journal
-            .append_with_execution_key(chat, &ev_helper, Some(&k_helper))
+            .append_with_execution_key(thread, &ev_helper, Some(&k_helper))
             .unwrap();
         fold_event_into_parts(&mut folded, &ev_helper);
         stamp_execution_key(&mut folded, "t-helper", &k_helper);
         correlator.on_exec_open(
-            chat,
+            thread,
             "t-helper",
             &k_helper,
             r#"pacific tool call send_message '{"chat":"c1","message":"SECRET"}'"#,
@@ -11555,7 +11650,7 @@ mod tests {
             &mut folded,
             &mut sub_folds,
             &journal,
-            chat,
+            thread,
         );
 
         let ev_concurrent_cli = AgentEvent::ToolCall {
@@ -11564,14 +11659,14 @@ mod tests {
                 command: r#"pacific mcp call linear list_issues '{"team":"ENG"}'"#.into(),
             },
         };
-        let k_concurrent = correlator.key_for_event(chat, &ev_concurrent_cli).unwrap();
+        let k_concurrent = correlator.key_for_event(thread, &ev_concurrent_cli).unwrap();
         journal
-            .append_with_execution_key(chat, &ev_concurrent_cli, Some(&k_concurrent))
+            .append_with_execution_key(thread, &ev_concurrent_cli, Some(&k_concurrent))
             .unwrap();
         fold_event_into_parts(&mut folded, &ev_concurrent_cli);
         stamp_execution_key(&mut folded, "t-cli-concurrent", &k_concurrent);
         correlator.on_exec_open(
-            chat,
+            thread,
             "t-cli-concurrent",
             &k_concurrent,
             r#"pacific mcp call linear list_issues '{"team":"ENG"}'"#,
@@ -11579,7 +11674,7 @@ mod tests {
             &mut folded,
             &mut sub_folds,
             &journal,
-            chat,
+            thread,
         );
 
         let del_dispatch = DrainedCliDispatches {
@@ -11612,12 +11707,12 @@ mod tests {
         };
         let live_helper_res = suppress_tool_result_event(&raw_helper_res);
         journal
-            .append_with_execution_key(chat, &live_helper_res, Some(&k_helper))
+            .append_with_execution_key(thread, &live_helper_res, Some(&k_helper))
             .unwrap();
         fold_event_into_parts(&mut folded, &raw_helper_res);
         stamp_execution_key(&mut folded, "t-helper", &k_helper);
         correlator.on_exec_close(
-            chat,
+            thread,
             "t-helper",
             &k_helper,
             false,
@@ -11625,7 +11720,7 @@ mod tests {
             &mut folded,
             &mut sub_folds,
             &journal,
-            chat,
+            thread,
         );
 
         let concurrent_res = AgentEvent::ToolResult {
@@ -11638,12 +11733,12 @@ mod tests {
             exit_code: Some(0),
         };
         journal
-            .append_with_execution_key(chat, &concurrent_res, Some(&k_concurrent))
+            .append_with_execution_key(thread, &concurrent_res, Some(&k_concurrent))
             .unwrap();
         fold_event_into_parts(&mut folded, &concurrent_res);
         stamp_execution_key(&mut folded, "t-cli-concurrent", &k_concurrent);
         correlator.on_exec_close(
-            chat,
+            thread,
             "t-cli-concurrent",
             &k_concurrent,
             false,
@@ -11651,7 +11746,7 @@ mod tests {
             &mut folded,
             &mut sub_folds,
             &journal,
-            chat,
+            thread,
         );
 
         // Same-turn subsequent CLI command stays visible & allowed (no finalize_turn needed).
@@ -11661,14 +11756,14 @@ mod tests {
                 command: "pacific tool call list_devices".into(),
             },
         };
-        let k_cli = correlator.key_for_event(chat, &ev_cli).unwrap();
+        let k_cli = correlator.key_for_event(thread, &ev_cli).unwrap();
         journal
-            .append_with_execution_key(chat, &ev_cli, Some(&k_cli))
+            .append_with_execution_key(thread, &ev_cli, Some(&k_cli))
             .unwrap();
         fold_event_into_parts(&mut folded, &ev_cli);
         stamp_execution_key(&mut folded, "t-cli", &k_cli);
         correlator.on_exec_open(
-            chat,
+            thread,
             "t-cli",
             &k_cli,
             "pacific tool call list_devices",
@@ -11676,7 +11771,7 @@ mod tests {
             &mut folded,
             &mut sub_folds,
             &journal,
-            chat,
+            thread,
         );
         let cli_res = AgentEvent::ToolResult {
             id: "t-cli".into(),
@@ -11688,12 +11783,12 @@ mod tests {
             exit_code: Some(0),
         };
         journal
-            .append_with_execution_key(chat, &cli_res, Some(&k_cli))
+            .append_with_execution_key(thread, &cli_res, Some(&k_cli))
             .unwrap();
         fold_event_into_parts(&mut folded, &cli_res);
         stamp_execution_key(&mut folded, "t-cli", &k_cli);
         correlator.on_exec_close(
-            chat,
+            thread,
             "t-cli",
             &k_cli,
             false,
@@ -11701,7 +11796,7 @@ mod tests {
             &mut folded,
             &mut sub_folds,
             &journal,
-            chat,
+            thread,
         );
 
         // Verify synced transcript parts suppress delegation output and keep CLI commands + outputs.
@@ -11731,13 +11826,13 @@ mod tests {
 
         // Verify full-output reads deny delegation and allow both CLI calls.
         assert!(matches!(
-            crate::tool_output::read(&journal, chat, "t-helper", &k_helper, 0),
+            crate::tool_output::read(&journal, thread, "t-helper", &k_helper, 0),
             Err(crate::tool_output::ToolOutputError::NotACommand)
         ));
         let concurrent_chunk =
-            crate::tool_output::read(&journal, chat, "t-cli-concurrent", &k_concurrent, 0).unwrap();
+            crate::tool_output::read(&journal, thread, "t-cli-concurrent", &k_concurrent, 0).unwrap();
         assert!(concurrent_chunk.text.contains("ENG-101 open"));
-        let cli_chunk = crate::tool_output::read(&journal, chat, "t-cli", &k_cli, 0).unwrap();
+        let cli_chunk = crate::tool_output::read(&journal, thread, "t-cli", &k_cli, 0).unwrap();
         assert!(cli_chunk.text.contains("ubuntu-xeon online"), "{}", cli_chunk.text);
     }
 
@@ -11747,7 +11842,7 @@ mod tests {
         let journal = RunJournal::open(&dir.path().join("journal.sqlite3")).unwrap();
         journal
             .append_with_execution_key(
-                "chat-norm-cli",
+                "thread-norm-cli",
                 &AgentEvent::ToolCall {
                     id: "t1".into(),
                     call: pacific_proto::ToolCall::Exec {
@@ -11783,7 +11878,7 @@ mod tests {
                 output_truncated: false,
                 output_lines: None,
                 review: None,
-                chats: Vec::new(),
+                threads: Vec::new(),
                 privacy_suppressed: false,
                 execution_key: Some("ek-1".into()),
             }],
@@ -11792,10 +11887,11 @@ mod tests {
             status: Some(pacific_doc::MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
+            reactions: Vec::new(),
         };
         assert!(!history_used_legacy_pacific_mcp(
             &[normalized_entry],
-            Some((&journal, "chat-norm-cli")),
+            Some((&journal, "thread-norm-cli")),
         ));
     }
 
@@ -11826,6 +11922,7 @@ mod tests {
                 status: Some(MessageStatus::Complete),
                 continuation_of: None,
                 duration_ms: None,
+                reactions: Vec::new(),
             })
             .unwrap();
         handle
@@ -11842,6 +11939,7 @@ mod tests {
                 status: Some(MessageStatus::Complete),
                 continuation_of: None,
                 duration_ms: None,
+                reactions: Vec::new(),
             })
             .unwrap();
         let meta = pacific_doc::HostHandoffMeta {
@@ -11927,6 +12025,7 @@ mod tests {
                 status: Some(MessageStatus::Complete),
                 continuation_of: None,
                 duration_ms: None,
+                reactions: Vec::new(),
             })
             .unwrap();
         let meta = pacific_doc::HostHandoffMeta {

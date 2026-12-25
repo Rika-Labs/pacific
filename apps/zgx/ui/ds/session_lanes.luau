@@ -194,7 +194,7 @@ return ui.component(function(props: Props): Node
 			at = function(): number?
 				return now:get().updated
 			end,
-			fallback_icon = "side-chat",
+			fallback_icon = "side-thread",
 			on_click = function()
 				props.on_open_side(now:peek())
 			end,
@@ -217,7 +217,7 @@ return ui.component(function(props: Props): Node
 			at = function(): number?
 				return now:get().at
 			end,
-			fallback_icon = "side-chat",
+			fallback_icon = "side-thread",
 			on_click = function()
 				props.on_open_subagent(now:peek())
 			end,
@@ -270,7 +270,7 @@ return ui.component(function(props: Props): Node
 		border_color = "$pacific.settings.edge",
 		bg = material.pick("$pacific.menu.tint", "$pacific.settings.card"),
 		heading(
-			locale.t("ds.session_lanes.side_chats"),
+			locale.t("ds.session_lanes.side_threads"),
 			ui.show(function(): boolean
 				return #props.side() > 0
 			end, ui.row {

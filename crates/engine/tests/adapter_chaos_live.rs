@@ -7,7 +7,7 @@ use pacific_harness::{
     AcpHarness, ClaudeHarness, CodexHarness, CursorHarness, Harness, OpencodeHarness, PiHarness,
 };
 use pacific_proto::{
-    AgentEvent, ChatConfig, HarnessId, ReasoningLevel, RunRequest, SandboxLevel, SessionStatus,
+    AgentEvent, ThreadConfig, HarnessId, ReasoningLevel, RunRequest, SandboxLevel, SessionStatus,
 };
 
 struct Suite {
@@ -21,7 +21,7 @@ struct Suite {
     sleep_base: u32,
 }
 
-struct Chat<'a> {
+struct Thread<'a> {
     suite: &'a Suite,
     id: String,
     sends: Arc<Mutex<Vec<Instant>>>,
@@ -151,17 +151,17 @@ impl Suite {
         tree.len()
     }
 
-    fn chat(&self, scenario: &str, round: usize) -> Chat<'_> {
+    fn thread(&self, scenario: &str, round: usize) -> Thread<'_> {
         let id = format!("{scenario}-{round}");
         self.core
             .workspace
-            .create_chat(&id, Some("space"), None, None, None)
+            .create_thread(&id, Some("space"), None, None, None)
             .unwrap();
         self.core
             .workspace
-            .set_chat_config(
+            .set_thread_config(
                 &id,
-                &ChatConfig {
+                &ThreadConfig {
                     harness: self.id,
                     model: self.model.clone(),
                     reasoning: None,
@@ -178,12 +178,12 @@ impl Suite {
         let monitor = {
             let sessions = self.core.sessions.clone();
             let timeline = timeline.clone();
-            let chat = id.clone();
+            let thread = id.clone();
             tokio::spawn(async move {
                 let mut last = None;
                 loop {
                     let now = sessions
-                        .session_status(&chat)
+                        .session_status(&thread)
                         .map(|s| (s.status, s.last_completed_turn));
                     if now.is_some() && now != last {
                         let (status, ping) = now.clone().unwrap();
@@ -197,7 +197,7 @@ impl Suite {
                 }
             })
         };
-        Chat {
+        Thread {
             suite: self,
             id,
             sends: Default::default(),
@@ -212,7 +212,7 @@ impl Suite {
     }
 }
 
-impl Chat<'_> {
+impl Thread<'_> {
     fn sentinel(&mut self, tag: &str) -> String {
         let token = sentinel_token(tag);
         self.sentinels.push(token.clone());
@@ -313,7 +313,7 @@ impl Chat<'_> {
         let sentinels = self.sentinels.clone();
         self.until(
             secs,
-            "the chat to settle Idle with every sentinel",
+            "the thread to settle Idle with every sentinel",
             move |c| {
                 c.status() == Some(SessionStatus::Idle) && {
                     let text = c.text();
@@ -515,25 +515,25 @@ fn pixel(dir: &std::path::Path) -> String {
 const ESSAY: &str = "Write a 500-word essay about rivers. Do not use any tools.";
 
 async fn scenario(suite: &Suite, name: &str, round: usize) -> Vec<String> {
-    let mut chat = suite.chat(name, round);
+    let mut thread = suite.thread(name, round);
     match name {
         "rapid_steers" => {
-            chat.say(ESSAY);
-            if chat.streaming("the essay to stream").await {
-                let token = chat.sentinel("RS");
-                chat.say("Remember the word ALPHA.");
+            thread.say(ESSAY);
+            if thread.streaming("the essay to stream").await {
+                let token = thread.sentinel("RS");
+                thread.say("Remember the word ALPHA.");
                 tokio::time::sleep(Duration::from_millis(300)).await;
-                chat.say("Remember the word BRAVO.");
+                thread.say("Remember the word BRAVO.");
                 tokio::time::sleep(Duration::from_millis(300)).await;
-                chat.say(&format!(
+                thread.say(&format!(
                     "Stop the essay. Say hi to my cat {token}, then list every word I asked you to remember. No tools."
                 ));
-                if chat.settled(240).await {
-                    let text = chat.text();
+                if thread.settled(240).await {
+                    let text = thread.text();
                     let tail = &text[text.find(&token).unwrap_or(0)..];
                     for word in ["ALPHA", "BRAVO"] {
                         if !tail.contains(word) {
-                            chat.errors
+                            thread.errors
                                 .push(format!("steer {word} never reached the agent"));
                         }
                     }
@@ -541,128 +541,128 @@ async fn scenario(suite: &Suite, name: &str, round: usize) -> Vec<String> {
             }
         }
         "steer_during_tool" => {
-            let first = chat.sentinel("TA");
-            chat.say(&format!(
+            let first = thread.sentinel("TA");
+            thread.say(&format!(
                 "Run this exact shell command in the FOREGROUND and wait for it: {} . Then say hi to my cat {first}.",
                 suite.probe(1, 15)
             ));
             let marker = suite.probe_marker(1);
-            if chat
+            if thread
                 .until(180, "the command to start", |c| c.tool_started(&marker))
                 .await
             {
-                let second = chat.sentinel("TB");
-                chat.say(&format!(
+                let second = thread.sentinel("TB");
+                thread.say(&format!(
                     "When that is done, also say hi to my cat {second}."
                 ));
-                chat.settled(240).await;
+                thread.settled(240).await;
             }
         }
         "boundary_race" => {
-            let first = chat.sentinel("BA");
-            chat.say(&format!(
+            let first = thread.sentinel("BA");
+            thread.say(&format!(
                 "Just say hi to my cat {first} in one short sentence."
             ));
-            if chat
+            if thread
                 .until(120, "the first reply", |c| {
                     c.text().contains(first.as_str())
                 })
                 .await
             {
-                let second = chat.sentinel("BB");
-                chat.say(&format!(
+                let second = thread.sentinel("BB");
+                thread.say(&format!(
                     "Just say hi to my cat {second} in one short sentence."
                 ));
-                chat.settled(180).await;
+                thread.settled(180).await;
             }
-            let third = chat.sentinel("BC");
-            chat.say(&format!(
+            let third = thread.sentinel("BC");
+            thread.say(&format!(
                 "Just say hi to my cat {third} in one short sentence."
             ));
-            chat.settled(180).await;
+            thread.settled(180).await;
         }
         "stop_races" => {
-            chat.say(ESSAY);
-            chat.stop();
-            chat.runs_sent -= 1;
-            chat.until(60, "the instant stop to settle", |c| {
+            thread.say(ESSAY);
+            thread.stop();
+            thread.runs_sent -= 1;
+            thread.until(60, "the instant stop to settle", |c| {
                 c.status() == Some(SessionStatus::Idle)
             })
             .await;
-            let token = chat.sentinel("SR");
-            chat.say(&format!(
+            let token = thread.sentinel("SR");
+            thread.say(&format!(
                 "Just say hi to my cat {token} in one short sentence."
             ));
-            chat.settled(180).await;
-            chat.say(&format!(
+            thread.settled(180).await;
+            thread.say(&format!(
                 "Run this exact shell command in the FOREGROUND and wait for it: {} . Then reply FINISHED.",
                 suite.probe(2, 300)
             ));
             let marker = suite.probe_marker(2);
-            if chat
+            if thread
                 .until(180, "the command to start", |c| c.tool_started(&marker))
                 .await
             {
-                chat.stop();
-                let token = chat.sentinel("SS");
-                chat.say(&format!(
+                thread.stop();
+                let token = thread.sentinel("SS");
+                thread.say(&format!(
                     "Just say hi to my cat {token} in one short sentence."
                 ));
-                chat.settled(180).await;
-                if !chat
+                thread.settled(180).await;
+                if !thread
                     .until(20, "the stopped command's process to be gone", |c| {
                         c.suite.probes_alive() == 0
                     })
                     .await
                 {
-                    chat.errors
+                    thread.errors
                         .push("a Stop left the agent's command running".into());
                 }
             }
         }
         "image_mid_turn" => {
-            chat.say(ESSAY);
-            if chat.streaming("the essay to stream").await {
-                let token = chat.sentinel("IM");
+            thread.say(ESSAY);
+            if thread.streaming("the essay to stream").await {
+                let token = thread.sentinel("IM");
                 let mut request = suite.request(&format!(
                     "Stop the essay. I attached a 1x1 test image. Just say hi to my cat {token} in one short sentence. No tools."
                 ));
                 request.attachments = vec![pixel(suite.dir.path())];
-                chat.send(request);
-                chat.settled(240).await;
+                thread.send(request);
+                thread.settled(240).await;
             }
         }
         "model_switch_mid_turn" => {
             let Some(other) = suite.other_model.clone() else {
                 return Vec::new();
             };
-            chat.say(ESSAY);
-            if chat.streaming("the essay to stream").await {
-                let token = chat.sentinel("MS");
+            thread.say(ESSAY);
+            if thread.streaming("the essay to stream").await {
+                let token = thread.sentinel("MS");
                 let mut request = suite.request(&format!(
                     "Stop the essay. Just say hi to my cat {token} in one short sentence. No tools."
                 ));
                 request.model = Some(other.clone());
-                chat.send(request);
-                if chat.settled(240).await {
-                    let token = chat.sentinel("MT");
+                thread.send(request);
+                if thread.settled(240).await {
+                    let token = thread.sentinel("MT");
                     let mut request = suite.request(&format!(
                         "Just say hi to my cat {token} in one short sentence."
                     ));
                     request.model = Some(other);
-                    chat.send(request);
-                    chat.settled(180).await;
+                    thread.send(request);
+                    thread.settled(180).await;
                 }
             }
         }
         "long_reasoning" => {
-            let token = chat.sentinel("LR");
+            let token = thread.sentinel("LR");
             let mut request = suite.request(&format!(
                 "Think carefully step by step (privately) about this: how many distinct ways can you make change for 100 cents using pennies, nickels, dimes and quarters? Do not use tools. Then say hi to my cat {token} and tell me the number."
             ));
             request.reasoning = Some(ReasoningLevel::Max);
-            chat.send(request);
-            chat.settled(600).await;
+            thread.send(request);
+            thread.settled(600).await;
         }
         "subagent_steer" => {
             let delegate = match suite.id {
@@ -674,39 +674,39 @@ async fn scenario(suite: &Suite, name: &str, round: usize) -> Vec<String> {
                     "Delegate to one subagent (your task/subagent tool, if you have one; otherwise do it yourself) and wait for it"
                 }
             };
-            let first = chat.sentinel("SA");
-            chat.say(&format!(
+            let first = thread.sentinel("SA");
+            thread.say(&format!(
                 "{delegate}: its task is to run this exact shell command in the foreground: {} and then reply ok. After it returns, say hi to my cat {first}.",
                 suite.probe(3, 20)
             ));
-            if chat
+            if thread
                 .until(240, "the subagent's command to start", |c| {
                     c.suite.probes_alive() > 0
                 })
                 .await
             {
-                let second = chat.sentinel("SB");
-                chat.say(&format!(
+                let second = thread.sentinel("SB");
+                thread.say(&format!(
                     "Also, at the very end, say hi to my cat {second}."
                 ));
-                chat.settled(300).await;
+                thread.settled(300).await;
             }
         }
         "question" => {
             if suite.id != HarnessId::ClaudeCode {
                 return Vec::new();
             }
-            let token = chat.sentinel("QA");
-            chat.say(&format!(
+            let token = thread.sentinel("QA");
+            thread.say(&format!(
                 "Use the AskUserQuestion tool to ask me to pick exactly one of two colors, red or blue. After I answer, say hi to my cat {token} and tell me my choice. No other tools."
             ));
-            if chat
+            if thread
                 .until(180, "the question", |c| {
                     c.status() == Some(SessionStatus::AwaitingInput)
                 })
                 .await
             {
-                let asked = chat.events().into_iter().rev().find_map(|e| match e {
+                let asked = thread.events().into_iter().rev().find_map(|e| match e {
                     AgentEvent::InputRequested {
                         request_id,
                         questions,
@@ -715,76 +715,76 @@ async fn scenario(suite: &Suite, name: &str, round: usize) -> Vec<String> {
                 });
                 if let Some((request_id, questions)) = asked {
                     let answers = answer_all(&questions);
-                    chat.sends.lock().unwrap().push(Instant::now());
+                    thread.sends.lock().unwrap().push(Instant::now());
                     if !suite
                         .core
                         .sessions
-                        .respond_input(&chat.id, &request_id, answers)
+                        .respond_input(&thread.id, &request_id, answers)
                         .unwrap()
                     {
-                        chat.errors
+                        thread.errors
                             .push("the answer found no pending question".into());
                     }
-                    chat.settled(180).await;
+                    thread.settled(180).await;
                 } else {
-                    chat.errors
+                    thread.errors
                         .push("AwaitingInput without an InputRequested event".into());
                 }
             }
         }
         "steer_then_stop" => {
-            chat.say(&format!(
+            thread.say(&format!(
                 "Run this exact shell command in the FOREGROUND and wait for it: {} . Then reply FINISHED.",
                 suite.probe(4, 300)
             ));
             let marker = suite.probe_marker(4);
-            if chat
+            if thread
                 .until(180, "the command to start", |c| c.tool_started(&marker))
                 .await
             {
-                chat.say("Also list the files in this directory afterwards.");
-                chat.stop();
-                chat.until(60, "the stop to settle", |c| {
+                thread.say("Also list the files in this directory afterwards.");
+                thread.stop();
+                thread.until(60, "the stop to settle", |c| {
                     c.status() == Some(SessionStatus::Idle)
                 })
                 .await;
-                if !chat
+                if !thread
                     .until(20, "the stopped command to be gone", |c| {
                         c.suite.probes_alive() == 0
                     })
                     .await
                 {
-                    chat.errors
+                    thread.errors
                         .push("a Stop left the agent's command running".into());
                 }
-                let token = chat.sentinel("ST");
-                chat.say(&format!(
+                let token = thread.sentinel("ST");
+                thread.say(&format!(
                     "Just say hi to my cat {token} in one short sentence."
                 ));
-                chat.settled(180).await;
-                chat.runs_sent -= 1;
+                thread.settled(180).await;
+                thread.runs_sent -= 1;
             }
         }
         "burst_idle" => {
-            let first = chat.sentinel("BU");
-            chat.say(&format!(
+            let first = thread.sentinel("BU");
+            thread.say(&format!(
                 "Just say hi to my cat {first} in one short sentence."
             ));
-            if chat.settled(180).await {
+            if thread.settled(180).await {
                 let words = ["ALPHA", "BRAVO", "CHARLIE"];
                 for word in words {
-                    chat.say(&format!("Remember the word {word}. Reply only OK."));
+                    thread.say(&format!("Remember the word {word}. Reply only OK."));
                 }
-                let last = chat.sentinel("BZ");
-                chat.say(&format!(
+                let last = thread.sentinel("BZ");
+                thread.say(&format!(
                     "Say hi to my cat {last}, then list every word I asked you to remember. No tools."
                 ));
-                if chat.settled(300).await {
-                    let text = chat.text();
+                if thread.settled(300).await {
+                    let text = thread.text();
                     let tail = &text[text.rfind(last.as_str()).unwrap_or(0)..];
                     for word in words {
                         if !tail.contains(word) {
-                            chat.errors
+                            thread.errors
                                 .push(format!("queued message {word} never reached the agent"));
                         }
                     }
@@ -792,74 +792,74 @@ async fn scenario(suite: &Suite, name: &str, round: usize) -> Vec<String> {
             }
         }
         "idle_stop" => {
-            let first = chat.sentinel("IA");
-            chat.say(&format!(
+            let first = thread.sentinel("IA");
+            thread.say(&format!(
                 "Just say hi to my cat {first} in one short sentence."
             ));
-            if chat.settled(180).await {
-                chat.stop();
-                chat.stops -= 1;
+            if thread.settled(180).await {
+                thread.stop();
+                thread.stops -= 1;
                 tokio::time::sleep(Duration::from_secs(2)).await;
-                let second = chat.sentinel("IB");
-                chat.say(&format!(
+                let second = thread.sentinel("IB");
+                thread.say(&format!(
                     "Just say hi to my cat {second} in one short sentence."
                 ));
-                chat.settled(180).await;
+                thread.settled(180).await;
             }
         }
         "silent_command" => {
-            let token = chat.sentinel("SC");
-            chat.say(&format!(
+            let token = thread.sentinel("SC");
+            thread.say(&format!(
                 "Run this exact shell command in the FOREGROUND and wait for it to finish (it takes about 75 seconds and prints nothing): {} . Then say hi to my cat {token}.",
                 suite.probe(5, 75)
             ));
-            chat.settled(420).await;
+            thread.settled(420).await;
         }
         "crash_recovery" => {
             let word = format!("PELICAN{}", &uuid::Uuid::new_v4().simple().to_string()[..4])
                 .to_uppercase();
-            let first = chat.sentinel("CA");
-            chat.say(&format!(
+            let first = thread.sentinel("CA");
+            thread.say(&format!(
                 "Hi! I named my new boat {word}. Just say hi to my cat {first} in one short sentence."
             ));
-            if chat.settled(180).await {
-                chat.say(&format!(
+            if thread.settled(180).await {
+                thread.say(&format!(
                     "Run this exact shell command in the FOREGROUND and wait for it: {} . Then reply FINISHED.",
                     suite.probe(6, 300)
                 ));
                 let marker = suite.probe_marker(6);
-                if chat
+                if thread
                     .until(180, "the command to start", |c| c.tool_started(&marker))
                     .await
                 {
-                    chat.allow_errored = true;
-                    chat.stops += 1;
+                    thread.allow_errored = true;
+                    thread.stops += 1;
                     let killed = suite.crash_agents();
                     if killed == 0 {
-                        chat.errors.push("found no agent process to kill".into());
+                        thread.errors.push("found no agent process to kill".into());
                     }
-                    chat.until(120, "the crashed turn to end", |c| {
+                    thread.until(120, "the crashed turn to end", |c| {
                         c.status() != Some(SessionStatus::Working)
                     })
                     .await;
-                    let ended = chat
+                    let ended = thread
                         .events()
                         .iter()
                         .rev()
                         .any(|e| matches!(e, AgentEvent::Done { .. }));
                     if !ended {
-                        chat.errors
+                        thread.errors
                             .push("the crash ended the turn without a Done".into());
                     }
-                    let second = chat.sentinel("CB");
-                    let said = chat.text().len();
-                    chat.say(&format!(
+                    let second = thread.sentinel("CB");
+                    let said = thread.text().len();
+                    thread.say(&format!(
                         "What did I name my boat? Also say hi to my cat {second}. No tools."
                     ));
-                    if chat.settled(240).await {
-                        let reply = chat.text()[said..].to_uppercase();
+                    if thread.settled(240).await {
+                        let reply = thread.text()[said..].to_uppercase();
                         if !reply.contains(&word) {
-                            chat.errors.push(format!(
+                            thread.errors.push(format!(
                                 "the conversation did not survive the crash: {word} missing from {reply:?}"
                             ));
                         }
@@ -868,43 +868,43 @@ async fn scenario(suite: &Suite, name: &str, round: usize) -> Vec<String> {
             }
         }
         "concurrent_chats" => {
-            let mut other = suite.chat(&format!("{name}-b"), round);
-            chat.say(ESSAY);
+            let mut other = suite.thread(&format!("{name}-b"), round);
+            thread.say(ESSAY);
             other.say(ESSAY);
-            if chat.streaming("chat A to stream").await && other.streaming("chat B to stream").await
+            if thread.streaming("thread A to stream").await && other.streaming("thread B to stream").await
             {
-                let a = chat.sentinel("CA");
+                let a = thread.sentinel("CA");
                 let b = other.sentinel("CB");
-                chat.say(&format!(
+                thread.say(&format!(
                     "Stop the essay. Just say hi to my cat {a} in one short sentence. No tools."
                 ));
                 other.say(&format!(
                     "Stop the essay. Just say hi to my cat {b} in one short sentence. No tools."
                 ));
-                chat.settled(240).await;
+                thread.settled(240).await;
                 other.settled(240).await;
-                if chat.text().contains(b.as_str()) || other.text().contains(a.as_str()) {
-                    chat.errors.push("a reply reached the other chat".into());
+                if thread.text().contains(b.as_str()) || other.text().contains(a.as_str()) {
+                    thread.errors.push("a reply reached the other thread".into());
                 }
             }
             let other_id = other.id.clone();
             let mut errors = other.verdict().await;
             let _ = suite.core.sessions.terminate(&other_id).await;
             for e in errors.drain(..) {
-                chat.errors.push(format!("chat B: {e}"));
+                thread.errors.push(format!("thread B: {e}"));
             }
         }
         "approval" => {
-            let token = chat.sentinel("AP");
+            let token = thread.sentinel("AP");
             let mut request = suite.request(&format!(
                 "Run this exact shell command: echo approved > approval.txt . Then say hi to my cat {token}."
             ));
             request.auto_approve = false;
-            chat.send(request);
+            thread.send(request);
             let deadline = Instant::now() + Duration::from_secs(300);
             let mut answered = std::collections::HashSet::new();
             loop {
-                let pending = chat
+                let pending = thread
                     .events()
                     .into_iter()
                     .filter_map(|e| match e {
@@ -917,27 +917,27 @@ async fn scenario(suite: &Suite, name: &str, round: usize) -> Vec<String> {
                     .filter(|(id, _)| !answered.contains(id))
                     .collect::<Vec<_>>();
                 for (request_id, questions) in pending {
-                    chat.sends.lock().unwrap().push(Instant::now());
+                    thread.sends.lock().unwrap().push(Instant::now());
                     let _ = suite.core.sessions.respond_input(
-                        &chat.id,
+                        &thread.id,
                         &request_id,
                         answer_all(&questions),
                     );
                     answered.insert(request_id);
                 }
-                let done = chat.status() == Some(SessionStatus::Idle)
-                    && chat.text().contains(token.as_str());
+                let done = thread.status() == Some(SessionStatus::Idle)
+                    && thread.text().contains(token.as_str());
                 if done || Instant::now() > deadline {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
-            chat.settled(30).await;
+            thread.settled(30).await;
         }
         other => panic!("unknown scenario {other}"),
     }
-    let id = chat.id.clone();
-    let errors = chat.verdict().await;
+    let id = thread.id.clone();
+    let errors = thread.verdict().await;
     let _ = suite.core.sessions.terminate(&id).await;
     suite.kill_probes();
     errors
@@ -1012,15 +1012,15 @@ async fn adapter_chaos() {
     assert!(failures.is_empty(), "failed: {failures:?}");
 }
 
-const RESTART_CHAT: &str = "restart";
+const RESTART_THREAD: &str = "restart";
 
 fn status_of(core: &EngineCore) -> Option<SessionStatus> {
-    core.sessions.session_status(RESTART_CHAT).map(|s| s.status)
+    core.sessions.session_status(RESTART_THREAD).map(|s| s.status)
 }
 
 fn text_of(core: &EngineCore) -> String {
     core.sessions
-        .subscribe(RESTART_CHAT, 0)
+        .subscribe(RESTART_THREAD, 0)
         .map(|(events, _)| {
             events
                 .into_iter()
@@ -1035,7 +1035,7 @@ fn text_of(core: &EngineCore) -> String {
 
 fn completed_of(core: &EngineCore) -> usize {
     core.sessions
-        .subscribe(RESTART_CHAT, 0)
+        .subscribe(RESTART_THREAD, 0)
         .map(|(events, _)| {
             events
                 .iter()
@@ -1068,7 +1068,7 @@ async fn ask(core: &EngineCore, name: &str, cwd: &str, prompt: &str, what: &str)
 
 fn resumed_to_end(core: &EngineCore) -> bool {
     core.sessions
-        .subscribe(RESTART_CHAT, 0)
+        .subscribe(RESTART_THREAD, 0)
         .is_ok_and(|(events, _)| {
             events
                 .iter()
@@ -1093,7 +1093,7 @@ fn resumed_to_end(core: &EngineCore) -> bool {
 fn send_to(core: &EngineCore, request: RunRequest) {
     core.doc_host
         .queue_command(
-            RESTART_CHAT,
+            RESTART_THREAD,
             SessionCommandPayload::Run {
                 request,
                 message_id: uuid::Uuid::new_v4().to_string(),
@@ -1138,7 +1138,7 @@ async fn wait_for(secs: u64, what: &str, mut predicate: impl FnMut() -> bool) {
 fn dump(core: &EngineCore) -> String {
     let events: Vec<String> = core
         .sessions
-        .subscribe(RESTART_CHAT, 0)
+        .subscribe(RESTART_THREAD, 0)
         .map(|(events, _)| {
             events
                 .into_iter()
@@ -1154,7 +1154,7 @@ fn dump(core: &EngineCore) -> String {
         .unwrap_or_default();
     let entries: Vec<String> = core
         .doc_host
-        .open(RESTART_CHAT)
+        .open(RESTART_THREAD)
         .ok()
         .and_then(|h| h.doc().read_entries().ok())
         .unwrap_or_default()
@@ -1195,12 +1195,12 @@ async fn restart_durability() {
         .create_space("space", &core.device_id, &cwd, None, false)
         .unwrap();
     core.workspace
-        .create_chat(RESTART_CHAT, Some("space"), None, None, None)
+        .create_thread(RESTART_THREAD, Some("space"), None, None, None)
         .unwrap();
     core.workspace
-        .set_chat_config(
-            RESTART_CHAT,
-            &ChatConfig {
+        .set_thread_config(
+            RESTART_THREAD,
+            &ThreadConfig {
                 harness: id,
                 model: std::env::var("PACIFIC_TEST_MODEL").ok(),
                 reasoning: None,

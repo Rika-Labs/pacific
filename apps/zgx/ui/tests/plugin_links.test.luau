@@ -13,7 +13,7 @@ local function open(settings: any): any
 end
 
 local function pr_tab(app: any): boolean
-	return app:has('#panel-strip >> role:tab "#12"')
+	return app:has('#session-tabs >> role:tab "#12"')
 end
 
 test("a pull request's link opens the plugin's tab, once however often it's clicked", function()
@@ -24,7 +24,7 @@ test("a pull request's link opens the plugin's tab, once however often it's clic
 	expect(app:state("links_last")).to_be("app:https://github.com/acme/atlas/pull/12/files")
 	app:command("click_pr_link")
 	app:frames(40)
-	local count = select(2, string.gsub(app:tree("#panel-strip"), 'tab "#12"', ""))
+	local count = select(2, string.gsub(app:tree("#session-tabs"), 'tab "#12"', ""))
 	expect(count).to_be(1)
 	expect(app:error()).to_be_nil()
 end)

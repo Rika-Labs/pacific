@@ -116,6 +116,7 @@ fn variant(seed: Seeds<'_>) -> ThemeVariant {
     let colors = ThemeColors {
         background,
         shell,
+        sidebar: None,
         raised,
         card,
         dialog: card.mix(raised, if dark { 0.18 } else { 0.04 }),

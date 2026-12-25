@@ -407,8 +407,8 @@ local function row_chip(item: Item, row: State<Item>, props: Props): Node
 				then ui.image { src = item.icon, absolute = true, right = -4, bottom = -4, w = 14, h = 14, fit = "contain", aria_hidden = true }
 				else nil,
 		}
-	elseif item.kind == "chat" then
-		glyph = if item.mark then Mark { name = item.mark, size = glyph_size - 2, bare = true } else Icon { name = "side-chat", size = glyph_size - 2 }
+	elseif item.kind == "thread" then
+		glyph = if item.mark then Mark { name = item.mark, size = glyph_size - 2, bare = true } else Icon { name = "side-thread", size = glyph_size - 2 }
 	else
 		glyph = Icon { name = "wrap-text", size = glyph_size - 2 }
 	end

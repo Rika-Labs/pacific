@@ -37,14 +37,14 @@ pub(crate) fn tool(id: &str, call: ToolCall, is_error: bool, output: Option<&str
         output_truncated: false,
         output_lines: None,
         review: None,
-        chats: Vec::new(),
+        threads: Vec::new(),
         privacy_suppressed: false,
         execution_key: None,
     }
 }
 
 fn agent(
-    chat: &str,
+    thread: &str,
     id: &str,
     description: &str,
     input: serde_json::Value,
@@ -67,15 +67,15 @@ fn agent(
         ..
     } = &mut part
     {
-        *subagent_ref = Some(subagent_doc_id(chat, id));
+        *subagent_ref = Some(subagent_doc_id(thread, id));
         *subagent_status = Some(status);
         *subagent_tail = tail.map(str::to_owned);
     }
     part
 }
 
-pub(crate) fn subagent_doc_id(chat: &str, tool_id: &str) -> String {
-    format!("{chat}--sub--{tool_id}")
+pub(crate) fn subagent_doc_id(thread: &str, tool_id: &str) -> String {
+    format!("{thread}--sub--{tool_id}")
 }
 
 pub(crate) const VEIL_AGENTS: &[(&str, bool)] = &[
@@ -269,6 +269,7 @@ pub(crate) fn entry(
         status: Some(MessageStatus::Complete),
         continuation_of: None,
         duration_ms: (role == MessageRole::Assistant).then_some(48_000),
+        reactions: Vec::new(),
     }
 }
 
@@ -413,7 +414,7 @@ fn veil(host: &str, now: i64) -> Vec<SessionMessageEntry> {
                 Some("test result: ok. 14 passed; 0 failed; 0 ignored"),
             ),
             agent(
-                "chat-veil",
+                "thread-veil",
                 VEIL_AGENTS[1].0,
                 "Benchmark the veil on 600 turns",
                 serde_json::json!({ "subagent_type": "general-purpose" }),
@@ -507,7 +508,7 @@ fn veil(host: &str, now: i64) -> Vec<SessionMessageEntry> {
                 ),
                 edit("k4", "crates/ui/src/markdown/veil.rs", 31, 4),
                 agent(
-                    "chat-veil",
+                    "thread-veil",
                     VEIL_AGENTS[0].0,
                     "Audit grapheme splits in veil.rs",
                     serde_json::json!({ "subagent_type": "Explore", "model": "claude-haiku-5" }),
@@ -515,7 +516,7 @@ fn veil(host: &str, now: i64) -> Vec<SessionMessageEntry> {
                     None,
                 ),
                 agent(
-                    "chat-veil",
+                    "thread-veil",
                     VEIL_AGENTS[2].0,
                     "Review the fade-curve tests",
                     serde_json::json!({ "subagent_type": "reviewer", "model": "claude-opus-5" }),
@@ -712,7 +713,7 @@ fn errored(host: &str, now: i64) -> Vec<SessionMessageEntry> {
 
 fn scroll(host: &str, now: i64) -> Vec<SessionMessageEntry> {
     let attach = crate::attachments::with_attachments(
-        "The transcript goes blank until I scroll after reopening a long chat.",
+        "The transcript goes blank until I scroll after reopening a long thread.",
         &[DEMO_IMAGES[1].0.to_owned()],
     );
     vec![
@@ -894,7 +895,7 @@ fn easing(host: &str, now: i64) -> Vec<SessionMessageEntry> {
         server: "pacific".into(),
         tool: "send_message".into(),
         input: Some(serde_json::json!({
-            "chat": "chat-side",
+            "chat": "thread-side",
             "text": "Keeping the power curve for the veil. Which EMA window should the fade track so the cadence stays steady?",
             "wait": true,
         })),
@@ -907,7 +908,7 @@ fn easing(host: &str, now: i64) -> Vec<SessionMessageEntry> {
             now - 340_000,
             vec![
                 text("t0", "A critically damped spring settles in ~2.4τ, but it overshoots nothing and can't be retimed mid-fade — the `1 − (1−p)^1.6` curve keeps the cadence-tracking duration. Keep the curve; use the spring only for the follow scroll."),
-                text("t1", "The fade still needs its EMA window, so I'll ask the timing chat."),
+                text("t1", "The fade still needs its EMA window, so I'll ask the timing thread."),
                 tool("k1", send, false, None),
                 text("t2", "Track α = 0.2: it settles within five appends and ignores a single slow chunk."),
             ],
@@ -917,8 +918,8 @@ fn easing(host: &str, now: i64) -> Vec<SessionMessageEntry> {
 
 fn side(host: &str, now: i64) -> Vec<SessionMessageEntry> {
     let sent = pacific_proto::agent_messages::agent_message(
-        "Spring vs. power curve for the veil (chat-sid)",
-        "chat-side-easing",
+        "Spring vs. power curve for the veil (thread-sid)",
+        "thread-side-easing",
         "Keeping the power curve for the veil. Which EMA window should the fade track so the cadence stays steady?",
     );
     vec![
@@ -929,7 +930,7 @@ fn side(host: &str, now: i64) -> Vec<SessionMessageEntry> {
             "m4",
             host,
             now - 100_000,
-            vec![text("t0", "Track α = 0.2: it settles within five appends and ignores a single slow chunk. I've replied to your chat with the numbers.")],
+            vec![text("t0", "Track α = 0.2: it settles within five appends and ignores a single slow chunk. I've replied to your thread with the numbers.")],
         ),
     ]
 }
@@ -937,7 +938,7 @@ fn side(host: &str, now: i64) -> Vec<SessionMessageEntry> {
 fn release(host: &str, now: i64) -> Vec<SessionMessageEntry> {
     let call = ToolCall::Mcp {
         server: "pacific".into(),
-        tool: "create_chats".into(),
+        tool: "create_threads".into(),
         input: Some(serde_json::json!({ "requests": [
             { "title": "Audit the parser", "harness": "codex", "device": "dev-vps", "prompt": "Audit crates/parser for panics on untrusted input." },
             { "title": "Draft the release notes", "harness": "claude-code", "prompt": "Draft release notes for the commits since 0.3.19." },
@@ -946,12 +947,12 @@ fn release(host: &str, now: i64) -> Vec<SessionMessageEntry> {
         ] })),
     };
     let mut handed = tool("k1", call, false, None);
-    if let MessagePart::Tool { chats, .. } = &mut handed {
-        *chats = vec![
-            "chat-release-audit".into(),
-            "chat-release-notes".into(),
-            "chat-release-branch".into(),
-            "chat-release-bench".into(),
+    if let MessagePart::Tool { threads, .. } = &mut handed {
+        *threads = vec![
+            "thread-release-audit".into(),
+            "thread-release-notes".into(),
+            "thread-release-branch".into(),
+            "thread-release-bench".into(),
         ];
     }
     vec![
@@ -1029,49 +1030,99 @@ fn release_branch(host: &str, now: i64) -> Vec<SessionMessageEntry> {
     ]
 }
 
-pub(crate) fn fixture(chat_id: &str, host: &str, last_activity: i64) -> Vec<SessionMessageEntry> {
+pub(crate) fn fixture(thread_id: &str, host: &str, last_activity: i64) -> Vec<SessionMessageEntry> {
     let now = last_activity;
-    match chat_id {
-        "chat-veil" => veil(host, crate::now_ms()),
-        "chat-picker" => picker(host, now),
-        "chat-tabs" => tabs(host, now),
-        "chat-errored" => errored(host, now),
-        "chat-ios-scroll" => scroll(host, now),
-        "chat-home" => home(host, now),
-        "chat-cjk" => cjk(host, now),
-        "chat-visuals" => visuals(host, now),
-        "chat-deploy" => short(
+    match thread_id {
+        "space-lead-pacific" => vec![
+            assistant(
+                "space-open-1",
+                host,
+                now - 60_000,
+                vec![
+                    reasoning("r-open", "Check active mobile threads before greeting the user."),
+                    tool("t-open", read("apps/ios/Pacific/Shell/MainTabController.swift"), false, Some("ok")),
+                    text(
+                        "reply:1",
+                        "Hey! I'm coordinating work on **pacific** — mobile drawer polish is currently running in the background. Tell me what you'd like to tackle next.",
+                    ),
+                ],
+            ),
+            {
+                let mut u = user("space-u-1", now - 20_000, "Keep me posted if anything needs review.");
+                u.reactions = vec!["👍".into()];
+                u
+            },
+            assistant(
+                "space-reply-2",
+                host,
+                now,
+                vec![
+                    reasoning("r-2", "Acknowledge concisely via the reply tool."),
+                    text(
+                        "reply:2",
+                        "Will do — I'll only chime in when something is ready for your eyes or needs a decision.",
+                    ),
+                ],
+            ),
+        ],
+        "space-lead-edge" => vec![assistant(
+            "space-edge-open-1",
+            host,
+            now,
+            vec![
+                reasoning("r-edge", "Summarize edge worker status."),
+                text(
+                    "reply:1",
+                    "All workers are healthy and hibernation flushes are quiet. Let me know if you want to queue a rollout or audit logs.",
+                ),
+            ],
+        )],
+        "thread-space-drawer" => short(
+            host,
+            now,
+            "Tune the mobile drawer edge swipe and spring curve.",
+            "Adjusted interactive pan velocity and scrim fade to settle cleanly without fighting scroll views.",
+        ),
+        "thread-veil" => veil(host, crate::now_ms()),
+        "thread-picker" => picker(host, now),
+        "thread-tabs" => tabs(host, now),
+        "thread-errored" => errored(host, now),
+        "thread-ios-scroll" => scroll(host, now),
+        "thread-home" => home(host, now),
+        "thread-cjk" => cjk(host, now),
+        "thread-visuals" => visuals(host, now),
+        "thread-deploy" => short(
             host,
             now,
             "Audit the wrangler config for hibernation hygiene.",
             "Flush timer now only arms while dirty; ping/pong uses the auto-response path so the DO never wakes for keepalives.",
         ),
-        "chat-ios-keyboard" => short(
+        "thread-ios-keyboard" => short(
             host,
             now,
             "The composer jumps when the keyboard animates in.",
             "Tracking `keyboardLayoutGuide` instead of the notification frame fixes it — the composer now rides the guide with the system curve.",
         ),
-        "chat-blog" => short(
+        "thread-blog" => short(
             host,
             now,
             "Draft the launch post outline.",
             "## Outline\n\n1. Why a phone viewport\n2. The CRDT under the hood\n3. What's next",
         ),
-        "chat-release" => release(host, now),
-        "chat-release-audit" => release_audit(host, now),
-        "chat-release-branch" => release_branch(host, now),
-        "chat-release-notes" => vec![user("m1", now - 230_000, "Draft release notes for the commits since 0.3.19.")],
-        "chat-release-bench" => short(host, now, "Run bench.py and report its time.", "`bench.py` reported **0.90s** for 60 runs (10.9s wall clock, most of it the script's own 10s sleep)."),
-        "chat-side" => side(host, now),
-        "chat-side-easing" => easing(host, now),
-        "chat-oklch" => short(
+        "thread-release" => release(host, now),
+        "thread-release-audit" => release_audit(host, now),
+        "thread-release-branch" => release_branch(host, now),
+        "thread-release-notes" => vec![user("m1", now - 230_000, "Draft release notes for the commits since 0.3.19.")],
+        "thread-release-bench" => short(host, now, "Run bench.py and report its time.", "`bench.py` reported **0.90s** for 60 runs (10.9s wall clock, most of it the script's own 10s sleep)."),
+        "thread-side" => side(host, now),
+        "thread-side-easing" => easing(host, now),
+        "thread-oklch" => short(
             host,
             now,
             "OKLCH conversion drifts from the desktop.",
             "Gamma encode matches now.",
         ),
-        "chat-presence" => short(
+        "thread-presence" => short(
             host,
             now,
             "Presence beats spam the DO.",

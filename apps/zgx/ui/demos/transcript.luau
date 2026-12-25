@@ -72,8 +72,8 @@ local function with_delegation(list: { Message }): { Message }
 				kind = "delegated",
 				what = "subagents",
 				tasks = {
-					{ title = "Audit the parser", agent = "openai", chat = "demo-audit" },
-					{ title = "Draft the release notes", agent = "cursor", chat = "demo-notes" },
+					{ title = "Audit the parser", agent = "openai", thread = "demo-audit" },
+					{ title = "Draft the release notes", agent = "cursor", thread = "demo-notes" },
 					{ title = "Time the benchmark", agent = "claude", failed = true },
 				},
 			},
@@ -121,7 +121,7 @@ ToolDetail.fetch = function(blob_ref: string): any
 	}
 end
 
-local ReplyImages = require("@app/screens/chat/reply_images")
+local ReplyImages = require("@app/screens/thread/reply_images")
 local pictures = ReplyImages.for_session(function(): any
 	return { id = "gallery", cwd = "/gallery" }
 end, function(_target: any, path: string): any
@@ -132,7 +132,7 @@ end, function(_target: any, path: string): any
 				if rel and string.sub(rel, 1, 7) == "assets/" then
 					ok({ src = rel })
 				else
-					err("No such file in the chat's folder")
+					err("No such file in the thread's folder")
 				end
 			end)
 		end,
@@ -323,7 +323,7 @@ return {
 					offset = offset,
 					draft = draft,
 					pictures = pictures,
-					chat_of = function(id: string): any
+					thread_of = function(id: string): any
 						return CHILDREN[id]
 					end,
 					on_mention = function(q)

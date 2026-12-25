@@ -2,14 +2,14 @@
   "loading": "Loading",
   "try_again": "Try again",
   "device": {
-    "unknown": "this chat's device"
+    "unknown": "this thread's device"
   },
   "tab": {
     "changes": "Changes",
     "history": "History",
     "asking": "Asking git…",
-    "no_session_title": "No chat here",
-    "no_session_body": "Git shows a chat's checkout. Open it from a chat's panel."
+    "no_session_title": "No thread here",
+    "no_session_body": "Git shows a thread's checkout. Open it from a thread's panel."
   },
   "empty_page": {
     "changes": "Changes",
@@ -22,7 +22,7 @@
     "branch": "Branch",
     "branch_about": "Everything since this branch left its base",
     "turn": "Last turn",
-    "turn_about": "What this chat's last turn changed",
+    "turn_about": "What this thread's last turn changed",
     "against": "against",
     "base_label": "Compare with",
     "base_choose": "Choose a branch"
@@ -61,7 +61,7 @@
     "branch_title": "No changes on this branch",
     "branch_body": "It has nothing {base} doesn't.",
     "turn_title": "Nothing changed this turn",
-    "turn_body": "The chat's last turn left every file as it was."
+    "turn_body": "The thread's last turn left every file as it was."
   },
   "pull": {
     "button": "Pull {n}"
@@ -197,7 +197,7 @@
     },
     "old_engine": {
       "title": "A newer Pacific is needed on {device}",
-      "body": "Update Pacific there to use Git with this chat."
+      "body": "Update Pacific there to use Git with this thread."
     },
     "interrupted": {
       "title": "Git stopped on {device}",
@@ -210,11 +210,11 @@
   "code": {
     "not_a_repo": {
       "title": "Not a git repository",
-      "body": "This chat's folder isn't in a git repository, so there's nothing to compare."
+      "body": "This thread's folder isn't in a git repository, so there's nothing to compare."
     },
     "no_checkout": {
       "title": "No folder",
-      "body": "This chat isn't working in a folder."
+      "body": "This thread isn't working in a folder."
     },
     "rejected": {
       "title": "The branch moved on {remote}",
@@ -250,7 +250,7 @@
     },
     "no_turn": {
       "title": "No turn seen yet",
-      "body": "Changes since a turn show once this chat starts its next one."
+      "body": "Changes since a turn show once this thread starts its next one."
     },
     "detached": {
       "title": "No branch to push",
@@ -282,7 +282,7 @@
     },
     "git": {
       "title": "git couldn't do it",
-      "body": "Git stopped in this chat's folder on {device}. Try again; if it keeps happening, run the same there in a terminal to see all of it."
+      "body": "Git stopped in this thread's folder on {device}. Try again; if it keeps happening, run the same there in a terminal to see all of it."
     },
     "no_ref": {
       "title": "There's no branch named {words} here",
@@ -306,7 +306,7 @@
   },
   "comment": {
     "placeholder": "Say what to change here…",
-    "add": "Add to chat",
+    "add": "Add to thread",
     "where_old": "{where} (old)"
   }
 }

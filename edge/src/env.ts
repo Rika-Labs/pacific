@@ -38,7 +38,7 @@ export interface Env {
    * that derives the seq from the rows: older code reads the stored copy,
    * and a stale one would stamp new rows below cursors clients already hold. */
   REGISTRY_ROOM_WRITE_THROUGH?: string;
-  /** Who the chat rooms offer the relay layer to (docs/design/relay-layer.md): "1" for
+  /** Who the thread rooms offer the relay layer to (docs/design/relay-layer.md): "1" for
    * everyone, or a comma-separated list of user ids. Empty, nothing changes at all. */
   CHAT_RELAY_LAYER?: string;
   /** Optional overrides for the WorkOS trust anchor. */
@@ -135,7 +135,7 @@ export interface Env {
    * secret, so it changes without a deploy. */
   CLOUD_ACCESS?: string;
   /** WorkOS user ids, separated by commas or spaces, that no limit of ours holds
-   * back in any organization: credits, chats awake or in all, files waiting. A
+   * back in any organization: credits, threads awake or in all, files waiting. A
    * secret, so it changes without a deploy. */
   CLOUD_UNLIMITED?: string;
   /** Named provider snapshot new session sandboxes start from (engine
@@ -205,13 +205,13 @@ export const apnsConfig = (env: Env) =>
  * the caller's JWT. DOs trust it blindly — they are only reachable through
  * the Worker (design §2: "DO never sees an unauthenticated frame"). */
 export const AUTH_USER_HEADER = "x-pacific-auth-user";
-/** Worker-controlled, like the user header: the caller's org, for a chat room
- * that has to ask the registry who hosts its chat. */
+/** Worker-controlled, like the user header: the caller's org, for a thread room
+ * that has to ask the registry who hosts its thread. */
 export const AUTH_ORG_HEADER = "x-pacific-auth-org";
 
 /** Header the Worker stamps on requests forwarded into workspace-doc rooms
  * (`ws/{orgId}`). Membership (JWT org claim == orgId) is enforced at the
- * Worker; the SessionRoom DO sees this and skips its per-chat
+ * Worker; the SessionRoom DO sees this and skips its per-thread
  * claim-on-first-join ownership discipline for the room. */
 export const ROOM_KIND_HEADER = "x-pacific-room-kind";
 
@@ -227,7 +227,7 @@ export const RUNNER_DEVICE_HEADER = "x-pacific-runner-device";
  * spaces. Same strip-then-stamp discipline. */
 export const RUNNER_ACCOUNT_HEADER = "x-pacific-runner-account";
 
-/** Companion of RUNNER_DEVICE_HEADER on a forward into another chat's or
+/** Companion of RUNNER_DEVICE_HEADER on a forward into another thread's or
  * device's room that the runner reaches only through its session's
  * `devices` reach: the revocation epoch the registry admitted it at
  * (runner-revocation.ts). Same strip-then-stamp discipline. */

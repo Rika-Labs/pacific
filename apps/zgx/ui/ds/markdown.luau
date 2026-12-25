@@ -417,7 +417,7 @@ local function chip_icon(icon: { [string]: any }): { [string]: any }
 end
 
 local function mention_chip(span: { [any]: any }, target: string, name: string)
-	local chat = string.match(target, "^pacific%-chat:") ~= nil
+	local thread = string.match(target, "^pacific%-chat:") ~= nil
 	local dir = string.sub(target, -1) == "/"
 	local file = string.match(string.match(target, "^[^#]*") or target, "([^/]+)/?$") or name
 	file = string.match(file, "^(.-):%d") or file
@@ -430,8 +430,8 @@ local function mention_chip(span: { [any]: any }, target: string, name: string)
 	span[1] = name
 	span.padding = chip_padding(span)
 	span.radius = CHIP_RADIUS
-	span.icon = if chat
-		then chip_icon { src = "assets/icons/ui/side-chat.svg", tint = "$pacific.chip.glyph" }
+	span.icon = if thread
+		then chip_icon { src = "assets/icons/ui/side-thread.svg", tint = "$pacific.chip.glyph" }
 		else chip_icon { src = `assets/icons/files/{set}/{FileIcon.of(if string.find(file, ".", 1, true) or dir then file else name, dir)}.svg` }
 end
 
@@ -494,7 +494,7 @@ local function attachment_chip(span: { [any]: any }, name: string, item: { kind:
 	span[1] = name
 	span.padding = chip_padding(span)
 	span.radius = CHIP_RADIUS
-	local glyph = if item.kind == "chat" then "side-chat" elseif item.kind == "image" then "gallery" else item.icon
+	local glyph = if item.kind == "thread" then "side-thread" elseif item.kind == "image" then "gallery" else item.icon
 	span.icon = if glyph
 		then chip_icon { src = `assets/icons/ui/{glyph}.svg`, tint = "$pacific.chip.glyph" }
 		else chip_icon { src = `assets/icons/files/{set}/{FileIcon.of(name, false)}.svg` }

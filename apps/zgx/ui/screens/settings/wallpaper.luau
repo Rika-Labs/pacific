@@ -1,4 +1,4 @@
--- A new chat's picture of your own, as the shipping app's "New thread background" (crates/ui settings.rs, settings/appearance.rs): one image, chosen, replaced, ad
+-- A new thread's picture of your own, as the shipping app's "New thread background" (crates/ui settings.rs, settings/appearance.rs): one image, chosen, replaced, ad
 
 local ds = require("@ds")
 local appearance = require("@app/screens/shell/appearance")

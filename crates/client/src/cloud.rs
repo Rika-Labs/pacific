@@ -2,9 +2,9 @@ use chrono::Utc;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use pacific_proto::{
-    BillingLink, BillingStatus, Chat, CloudSession, CloudSessions, CloudSnapshotInfo,
-    CloudSnapshots, CloudState, CloudStatus, GithubConnectProgress, GithubDeviceFlow, GithubRepo,
-    MoveChatHostParams, MoveChatHostResult, VaultAccount, VaultProvider, VaultStatus,
+    BillingLink, BillingStatus, CloudSession, CloudSessions, CloudSnapshotInfo, CloudSnapshots,
+    CloudState, CloudStatus, GithubConnectProgress, GithubDeviceFlow, GithubRepo,
+    MoveChatHostParams, MoveChatHostResult, Thread, VaultAccount, VaultProvider, VaultStatus,
 };
 
 use crate::Client;
@@ -117,7 +117,7 @@ impl Client {
         }
     }
 
-    pub async fn cloud_session_action(&self, chat_id: &str, wake: bool) -> Result<CloudSession> {
+    pub async fn cloud_session_action(&self, thread_id: &str, wake: bool) -> Result<CloudSession> {
         if self.inner.is_demo() {
             return Err(ClientError::Unsupported(
                 "No Cloud machines in the demo.".into(),
@@ -126,7 +126,7 @@ impl Client {
         let action = if wake { "wake" } else { "sleep" };
         self.cloud_call::<CloudSession>(
             reqwest::Method::POST,
-            &["cloud", "sessions", chat_id, action],
+            &["cloud", "sessions", thread_id, action],
             &[],
             Some(serde_json::json!({})),
             if wake {
@@ -139,7 +139,7 @@ impl Client {
         .map_err(Failure::into_error)
     }
 
-    pub async fn cloud_delete_session(&self, chat_id: &str) -> Result<CloudSession> {
+    pub async fn cloud_delete_session(&self, thread_id: &str) -> Result<CloudSession> {
         if self.inner.is_demo() {
             return Err(ClientError::Unsupported(
                 "No Cloud machines in the demo.".into(),
@@ -147,7 +147,7 @@ impl Client {
         }
         self.cloud_call::<CloudSession>(
             reqwest::Method::DELETE,
-            &["cloud", "sessions", chat_id],
+            &["cloud", "sessions", thread_id],
             &[],
             None,
             "Delete the Cloud agent",
@@ -162,12 +162,12 @@ impl Client {
                 "Moving chats between machines isn't available in the demo.".into(),
             ));
         }
-        let chat = self
+        let thread = self
             .inner
             .workspace
-            .chat(&params.chat_id)
+            .thread(&params.chat_id)
             .ok_or_else(|| ClientError::NotFound(params.chat_id.clone()))?;
-        let orchestrator = if pacific_proto::is_cloud_device(&chat.device_id, "") {
+        let orchestrator = if pacific_proto::is_cloud_device(&thread.device_id, "") {
             if params.target == "cloud" || pacific_proto::is_cloud_device(&params.target, "") {
                 return Err(ClientError::InvalidArgument(
                     "Choose a non-Cloud device to move a Cloud chat to.".into(),
@@ -175,7 +175,7 @@ impl Client {
             }
             params.target.as_str()
         } else {
-            chat.device_id.as_str()
+            thread.device_id.as_str()
         };
         let payload = serde_json::to_value(params)
             .map_err(|e| ClientError::Internal(format!("serialize MoveChatHostParams: {e}")))?;
@@ -260,15 +260,15 @@ impl Client {
         .map_err(Failure::into_error)
     }
 
-    pub(crate) fn delete_cloud_machines(&self, chat_ids: Vec<String>) {
-        if chat_ids.is_empty() || self.inner.is_demo() {
+    pub(crate) fn delete_cloud_machines(&self, thread_ids: Vec<String>) {
+        if thread_ids.is_empty() || self.inner.is_demo() {
             return;
         }
         let client = self.clone();
         crate::runtime::handle().spawn(async move {
-            for chat_id in chat_ids {
-                if let Err(err) = client.cloud_delete_session(&chat_id).await {
-                    tracing::warn!(chat = %chat_id, error = %err, "Cloud machine not deleted");
+            for thread_id in thread_ids {
+                if let Err(err) = client.cloud_delete_session(&thread_id).await {
+                    tracing::warn!(thread = %thread_id, error = %err, "Cloud machine not deleted");
                 }
             }
         });
@@ -647,7 +647,7 @@ impl Client {
     pub async fn create_cloud_session(
         &self,
         space_id: &str,
-        config: Option<pacific_proto::ChatConfig>,
+        config: Option<pacific_proto::ThreadConfig>,
         branch: Option<String>,
         title: Option<String>,
     ) -> Result<String> {
@@ -671,9 +671,9 @@ impl Client {
                     .into(),
             )
             })?;
-        let chat_id = crate::new_id();
+        let thread_id = crate::new_id();
         let mut body = serde_json::json!({
-            "chatId": chat_id,
+            "chatId": thread_id,
             "spaceId": space_id,
             "repo": {
                 "fullName": repo.full_name,
@@ -694,8 +694,8 @@ impl Client {
             )
             .await
             .map_err(Failure::into_error)?;
-        let chat = Chat {
-            id: chat_id.clone(),
+        let thread = Thread {
+            id: thread_id.clone(),
             device_id: session.device_id,
             title: title.filter(|t| !t.trim().is_empty()),
             archived: false,
@@ -716,14 +716,20 @@ impl Client {
             space_id: Some(space_id.to_owned()),
             last_seen_at: None,
             room_gen: Some(2),
-            parent_chat_id: None,
+            parent_thread_id: None,
             child_kind: None,
             sleep: None,
             host_epoch: 0,
             dormant_cloud_device_id: None,
+            role: None,
+            goal: None,
+            coordinator_id: None,
+            archived_at: None,
+            artifacts: Vec::new(),
+            opening: false,
         };
-        self.inner.registry_write(|doc| doc.upsert_chat(&chat))?;
-        Ok(chat_id)
+        self.inner.registry_write(|doc| doc.upsert_thread(&thread))?;
+        Ok(thread_id)
     }
 
     pub async fn cloud_models(&self, harness: &str) -> Vec<crate::catalog::ModelInfo> {

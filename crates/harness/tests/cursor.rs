@@ -691,7 +691,7 @@ async fn mcp_injection_reaches_shim_on_new_and_resumed_runs() {
             name: "pacific".into(),
             command: "/path with spaces/pacific".into(),
             args: vec!["mcp".into()],
-            env: [("PACIFIC_CHAT_ID".into(), "origin-chat".into())].into(),
+            env: [("PACIFIC_CHAT_ID".into(), "origin-thread".into())].into(),
             http: None,
         });
         let (controls, _steer, _token) = controls();

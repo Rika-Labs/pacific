@@ -333,6 +333,8 @@ pub struct TranscriptView {
 }
 
 fn session_input(snap: &pacific_client::SessionSnapshot, client: &crate::client_ffi::CoreClient) -> TranscriptInput {
+    let workspace = client.client().workspace();
+    let is_space = workspace.session(&snap.thread_id).is_some_and(|row| row.is_space);
     TranscriptInput {
         entries: snap.transcript_messages(),
         pending: snap
@@ -346,7 +348,8 @@ fn session_input(snap: &pacific_client::SessionSnapshot, client: &crate::client_
         working: snap.working,
         working_since_ms: snap.working_since_ms,
         streaming: snap.streaming,
-        workspace: Some(client.client().workspace()),
+        workspace: Some(workspace),
+        is_space,
     }
 }
 
@@ -362,6 +365,7 @@ impl pacific_client::SubagentSink for SubagentInput {
             working_since_ms: None,
             streaming: live,
             workspace: None,
+            is_space: false,
         };
         let _ = self.0.lock().unwrap().send(Msg::Input(input));
     }
@@ -413,8 +417,8 @@ impl TranscriptView {
         self.visuals.session(&id)
     }
 
-    pub fn attach(&self, client: Arc<crate::client_ffi::CoreClient>, chat_id: String) -> bool {
-        let Some(handle) = client.session_handle(&chat_id) else {
+    pub fn attach(&self, client: Arc<crate::client_ffi::CoreClient>, thread_id: String) -> bool {
+        let Some(handle) = client.session_handle(&thread_id) else {
             return false;
         };
         let tx = Mutex::new(self.tx.lock().unwrap().clone());
@@ -437,12 +441,12 @@ impl TranscriptView {
     pub fn attach_subagent(
         &self,
         client: Arc<crate::client_ffi::CoreClient>,
-        chat_id: String,
+        thread_id: String,
         doc_id: String,
         frozen: bool,
     ) -> bool {
         let sink = Arc::new(SubagentInput(Mutex::new(self.tx.lock().unwrap().clone())));
-        let follow = crate::client_ffi::companions::follow_subagent(&client, &chat_id, &doc_id, frozen, sink);
+        let follow = crate::client_ffi::companions::follow_subagent(&client, &thread_id, &doc_id, frozen, sink);
         let attached = follow.is_some();
         *self.subagent.lock().unwrap() = follow;
         attached
@@ -518,6 +522,7 @@ pub(crate) fn debug_input(entries: Vec<DebugEntry>, working: bool) -> Transcript
                     status: Some(if e.streaming { MessageStatus::Streaming } else { MessageStatus::Complete }),
                     continuation_of: None,
                     duration_ms: None,
+                    reactions: Vec::new(),
                 })
             })
             .collect(),
@@ -526,6 +531,7 @@ pub(crate) fn debug_input(entries: Vec<DebugEntry>, working: bool) -> Transcript
         working_since_ms: None,
         streaming: working,
         workspace: None,
+        is_space: false,
     }
 }
 

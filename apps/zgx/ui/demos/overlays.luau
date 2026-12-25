@@ -40,7 +40,7 @@ return {
 			),
 			dialog.Dialog {
 				open = ask,
-				title = "Rename the chat",
+				title = "Rename the thread",
 				confirm = { label = "Rename" },
 				TextField { value = name, placeholder = "Design system primitives", w_full = true, autofocus = true, name = "Name" },
 			},

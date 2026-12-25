@@ -353,7 +353,7 @@ mod tests {
     fn op(set: BTreeMap<String, Value>) -> RowOp {
         RowOp {
             kind: "sessions".into(),
-            id: "chat-1".into(),
+            id: "thread-1".into(),
             op: OpKind::Upsert,
             set: Some(set),
             hlc: "1794626320340-000000-dev-a".into(),

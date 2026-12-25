@@ -196,24 +196,28 @@ pub async fn serve_ws_listener_scoped(listener: TcpListener, service: Arc<dyn Rp
 
 pub(crate) struct AgentGuard {
     pub(crate) inner: Arc<dyn RpcService>,
-    pub(crate) chat: Option<String>,
+    pub(crate) thread: Option<String>,
     pub(crate) pinned: bool,
 }
 
-const CALLING_CHAT_METHODS: [&str; 7] = [
+const CALLING_THREAD_METHODS: [&str; 11] = [
     crate::methods::PUBLISH_VISUAL,
     crate::methods::PUBLISH_IMAGE,
+    crate::methods::REPLY,
+    crate::methods::REACT,
+    crate::methods::STAY_SILENT,
     crate::methods::AWAIT_BACKGROUND,
     crate::methods::REGISTER_DELEGATED_TASK,
     crate::methods::UPDATE_DELEGATED_TASK,
     crate::methods::NOTE_HANDED,
     crate::methods::LIST_DELEGATED_TASKS,
+    crate::methods::SAVE_ARTIFACT,
 ];
 
-pub fn agent_service(inner: Arc<dyn RpcService>, chat: String) -> Arc<dyn RpcService> {
+pub fn agent_service(inner: Arc<dyn RpcService>, thread: String) -> Arc<dyn RpcService> {
     Arc::new(AgentGuard {
         inner,
-        chat: Some(chat),
+        thread: Some(thread),
         pinned: true,
     })
 }
@@ -222,21 +226,21 @@ pub fn agent_service(inner: Arc<dyn RpcService>, chat: String) -> Arc<dyn RpcSer
 impl RpcService for AgentGuard {
     async fn handle(&self, method: &str, params: serde_json::Value) -> Result<crate::RpcReply, RpcError> {
         if !crate::agent_allowed(method) {
-            tracing::warn!(method, chat = ?self.chat, "rpc: refused an agent's call outside its scope");
+            tracing::warn!(method, thread = ?self.thread, "rpc: refused an agent's call outside its scope");
             return Err(RpcError::Failed(format!(
                 "{method} isn't open to agents: only the person can do that, in Pacific"
             )));
         }
         if self.pinned
-            && CALLING_CHAT_METHODS.contains(&method)
-            && params.get("chatId").and_then(serde_json::Value::as_str) != self.chat.as_deref()
+            && CALLING_THREAD_METHODS.contains(&method)
+            && params.get("chatId").and_then(serde_json::Value::as_str) != self.thread.as_deref()
         {
-            tracing::warn!(method, chat = ?self.chat, "rpc: refused an agent's call on another chat");
+            tracing::warn!(method, thread = ?self.thread, "rpc: refused an agent's call on another thread");
             return Err(RpcError::Failed(format!(
-                "{method} acts on the calling chat only"
+                "{method} acts on the calling thread only"
             )));
         }
-        let caller = crate::Caller::Agent { chat: self.chat.clone() };
+        let caller = crate::Caller::Agent { thread: self.thread.clone() };
         crate::with_caller(caller, self.inner.handle(method, params)).await
     }
 }
@@ -270,12 +274,12 @@ async fn serve_ws_socket(stream: TcpStream, service: Arc<dyn RpcService>, tokens
             return Err(err);
         };
         if agent {
-            let chat = req
+            let thread = req
                 .headers()
-                .get(crate::ipc_auth::CHAT_HEADER)
+                .get(crate::ipc_auth::THREAD_HEADER)
                 .and_then(|value| value.to_str().ok())
-                .map(|chat| chat.chars().take(128).collect::<String>());
-            *scope.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(chat);
+                .map(|thread| thread.chars().take(128).collect::<String>());
+            *scope.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(thread);
         }
         Ok(resp)
     };
@@ -303,7 +307,7 @@ async fn serve_ws_socket(stream: TcpStream, service: Arc<dyn RpcService>, tokens
     });
 
     let service: Arc<dyn RpcService> = match scope.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner) {
-        Some(chat) => Arc::new(AgentGuard { inner: service, chat, pinned: false }),
+        Some(thread) => Arc::new(AgentGuard { inner: service, thread, pinned: false }),
         None => service,
     };
     serve_connection(service, out_tx, in_rx).await;

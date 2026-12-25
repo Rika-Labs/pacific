@@ -1,6 +1,6 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { decodeFrame, encodeFrame, FRAME, type Frame } from "../../src/chat-frames";
+import { decodeFrame, encodeFrame, FRAME, type Frame } from "../../src/thread-frames";
 import { AUTH_USER_HEADER } from "../../src/env";
 
 const user = "review-owner";

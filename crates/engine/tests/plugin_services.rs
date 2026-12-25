@@ -382,7 +382,7 @@ async fn export(e: &Engine, dir: &Path) -> std::path::PathBuf {
 async fn as_agent(e: &Engine, method: &str, params: Value) -> Result<Value, String> {
     use pacific_rpc::RpcService as _;
     let rpc = e.core.rpc_service();
-    let reply = pacific_rpc::with_caller(pacific_rpc::Caller::Agent { chat: Some("chat-1".into()) }, async move {
+    let reply = pacific_rpc::with_caller(pacific_rpc::Caller::Agent { thread: Some("thread-1".into()) }, async move {
         rpc.handle(method, params).await
     })
     .await;

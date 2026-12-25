@@ -10,7 +10,7 @@ use pacific_doc::{
     TranscriptWindowInfo, apply_transcript_frame,
 };
 use pacific_proto::{
-    Chat, Device, HarnessId, Model, ReasoningLevel, Session, SessionStatus, Space, SteeringMode,
+    Thread, Device, HarnessId, Model, ReasoningLevel, Session, SessionStatus, Space, SteeringMode,
 };
 use pacific_rpc::{RpcClient, RpcError, RpcSubscription, connect_ipc_as_agent, methods};
 
@@ -22,9 +22,9 @@ const TRANSCRIPT_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Origin {
-    pub chat_id: Option<String>,
+    pub thread_id: Option<String>,
     pub device_id: Option<String>,
-    pub side_chats_only: bool,
+    pub side_threads_only: bool,
     pub waits_on_background: bool,
     pub delegation: Delegation,
     pub compact_bridge: bool,
@@ -36,9 +36,9 @@ pub struct Origin {
 impl Default for Origin {
     fn default() -> Self {
         Self {
-            chat_id: None,
+            thread_id: None,
             device_id: None,
-            side_chats_only: false,
+            side_threads_only: false,
             waits_on_background: false,
             delegation: Delegation::Off,
             compact_bridge: false,
@@ -62,6 +62,8 @@ pub enum Delegation {
     Off,
     Parent,
     Child,
+    Coordinator,
+    SpaceThread,
 }
 
 impl Delegation {
@@ -70,13 +72,25 @@ impl Delegation {
             Delegation::Off => None,
             Delegation::Parent => Some("parent"),
             Delegation::Child => Some("child"),
+            Delegation::Coordinator => Some("coordinator"),
+            Delegation::SpaceThread => Some("thread"),
         }
+    }
+
+    pub fn hands_out_work(self) -> bool {
+        matches!(self, Delegation::Parent | Delegation::Coordinator | Delegation::SpaceThread)
+    }
+
+    pub fn in_a_space(self) -> bool {
+        matches!(self, Delegation::Coordinator | Delegation::SpaceThread)
     }
 
     fn from_env_value(value: Option<&str>) -> Self {
         match value {
             Some("parent") => Delegation::Parent,
             Some("child") => Delegation::Child,
+            Some("coordinator") => Delegation::Coordinator,
+            Some("thread") => Delegation::SpaceThread,
             _ => Delegation::Off,
         }
     }
@@ -91,9 +105,9 @@ impl Origin {
                 .filter(|v| !v.is_empty())
         };
         Self {
-            chat_id: read("PACIFIC_CHAT_ID"),
+            thread_id: read("PACIFIC_CHAT_ID"),
             device_id: read("PACIFIC_DEVICE_ID"),
-            side_chats_only: read(pacific_proto::McpServer::SIDE_CHATS_ONLY_ENV).as_deref()
+            side_threads_only: read(pacific_proto::McpServer::SIDE_THREADS_ONLY_ENV).as_deref()
                 == Some("1"),
             waits_on_background: read(pacific_proto::McpServer::WAITS_ON_BACKGROUND_ENV)
                 .as_deref()
@@ -324,8 +338,8 @@ impl Pacific {
         self.snapshot_as(methods::WATCH_SPACES, json!({})).await
     }
 
-    pub async fn chats(&self) -> anyhow::Result<Vec<Chat>> {
-        self.snapshot_as(methods::WATCH_CHATS, json!({})).await
+    pub async fn threads(&self) -> anyhow::Result<Vec<Thread>> {
+        self.snapshot_as(methods::WATCH_THREADS, json!({})).await
     }
 
     pub async fn sessions(&self) -> anyhow::Result<Vec<Session>> {
@@ -394,38 +408,38 @@ impl Pacific {
         })
     }
 
-    pub async fn transcript(&self, chat_id: &str) -> anyhow::Result<Vec<SessionMessageEntry>> {
-        self.transcript_on(chat_id, None).await
+    pub async fn transcript(&self, thread_id: &str) -> anyhow::Result<Vec<SessionMessageEntry>> {
+        self.transcript_on(thread_id, None).await
     }
 
-    pub async fn window_of(&self, chat: &Chat, window: TranscriptWindow) -> anyhow::Result<TranscriptView> {
-        if self.local_device_id().await.ok().as_deref() == Some(chat.device_id.as_str()) {
-            return self.transcript_window(&chat.id, None, window).await;
+    pub async fn window_of(&self, thread: &Thread, window: TranscriptWindow) -> anyhow::Result<TranscriptView> {
+        if self.local_device_id().await.ok().as_deref() == Some(thread.device_id.as_str()) {
+            return self.transcript_window(&thread.id, None, window).await;
         }
         match tokio::time::timeout(
             HOST_READ_TIMEOUT,
-            self.transcript_window(&chat.id, Some(&chat.device_id), window.clone()),
+            self.transcript_window(&thread.id, Some(&thread.device_id), window.clone()),
         )
         .await
         {
             Ok(Ok(view)) => Ok(view),
             Ok(Err(err)) => {
-                tracing::debug!(chat = %chat.id, error = %err, "host transcript unavailable; reading the local replica");
-                self.transcript_window(&chat.id, None, window).await
+                tracing::debug!(thread = %thread.id, error = %err, "host transcript unavailable; reading the local replica");
+                self.transcript_window(&thread.id, None, window).await
             }
             Err(_) => {
-                tracing::debug!(chat = %chat.id, "host transcript slow; reading the local replica");
-                self.transcript_window(&chat.id, None, window).await
+                tracing::debug!(thread = %thread.id, "host transcript slow; reading the local replica");
+                self.transcript_window(&thread.id, None, window).await
             }
         }
     }
 
     pub async fn transcript_on(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         device: Option<&str>,
     ) -> anyhow::Result<Vec<SessionMessageEntry>> {
-        let mut follow = self.open_transcript(chat_id, device, None).await?;
+        let mut follow = self.open_transcript(thread_id, device, None).await?;
         tokio::time::timeout(TRANSCRIPT_TIMEOUT, follow.next())
             .await
             .map_err(|_| no_transcript())??;
@@ -434,11 +448,11 @@ impl Pacific {
 
     pub async fn transcript_window(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         device: Option<&str>,
         window: TranscriptWindow,
     ) -> anyhow::Result<TranscriptView> {
-        let mut follow = self.open_transcript(chat_id, device, Some(window)).await?;
+        let mut follow = self.open_transcript(thread_id, device, Some(window)).await?;
         tokio::time::timeout(TRANSCRIPT_TIMEOUT, follow.next())
             .await
             .map_err(|_| no_transcript())??;
@@ -447,20 +461,20 @@ impl Pacific {
 
     pub async fn follow_transcript(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         device: Option<&str>,
         window: TranscriptWindow,
     ) -> anyhow::Result<TranscriptFollow> {
-        self.open_transcript(chat_id, device, Some(window)).await
+        self.open_transcript(thread_id, device, Some(window)).await
     }
 
     async fn open_transcript(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         device: Option<&str>,
         window: Option<TranscriptWindow>,
     ) -> anyhow::Result<TranscriptFollow> {
-        let mut params = json!({ "chatId": chat_id });
+        let mut params = json!({ "chatId": thread_id });
         if let Some(device) = device {
             params["targetDeviceId"] = json!(device);
         }
@@ -483,14 +497,14 @@ impl Pacific {
 
     pub async fn queue_command(
         &self,
-        chat_id: &str,
+        thread_id: &str,
         payload: &SessionCommandPayload,
     ) -> anyhow::Result<String> {
         let command = serde_json::to_value(payload).context("serialize command")?;
         let reply = self
             .call(
                 methods::QUEUE_COMMAND,
-                json!({ "chatId": chat_id, "command": command }),
+                json!({ "chatId": thread_id, "command": command }),
             )
             .await?;
         Ok(reply
@@ -500,11 +514,11 @@ impl Pacific {
             .to_owned())
     }
 
-    pub async fn queue_message(&self, chat_id: &str, text: &str) -> anyhow::Result<String> {
+    pub async fn queue_message(&self, thread_id: &str, text: &str) -> anyhow::Result<String> {
         let reply = self
             .call(
                 methods::QUEUE_MESSAGE,
-                json!({ "chatId": chat_id, "text": text, "holdForTurnEnd": true }),
+                json!({ "chatId": thread_id, "text": text, "holdForTurnEnd": true }),
             )
             .await?;
         Ok(reply
@@ -514,13 +528,13 @@ impl Pacific {
             .to_owned())
     }
 
-    pub async fn resolve_chat(&self, key: &str) -> anyhow::Result<Chat> {
+    pub async fn resolve_thread(&self, key: &str) -> anyhow::Result<Thread> {
         let key = key.trim();
         if key.is_empty() {
-            bail!("chat is required");
+            bail!("thread is required");
         }
-        let chats = self.chats().await?;
-        resolve_chat_in(&chats, key)
+        let threads = self.threads().await?;
+        resolve_thread_in(&threads, key)
     }
 
     pub async fn resolve_space(&self, key: &str) -> anyhow::Result<Space> {
@@ -598,7 +612,7 @@ impl Pacific {
 
     pub async fn wait_for_turn(
         &self,
-        chat: &Chat,
+        thread: &Thread,
         baseline: Option<&Session>,
         expect_turn: bool,
         timeout: Duration,
@@ -631,7 +645,7 @@ impl Pacific {
                         continue;
                     }
                 };
-                let Some(session) = session_for(&sessions, chat) else {
+                let Some(session) = session_for(&sessions, thread) else {
                     if expect_turn {
                         continue;
                     }
@@ -767,23 +781,23 @@ impl TranscriptFollow {
     }
 }
 
-pub fn session_for(sessions: &[Session], chat: &Chat) -> Option<Session> {
-    let mine: Vec<&Session> = sessions.iter().filter(|s| s.chat_id == chat.id).collect();
+pub fn session_for(sessions: &[Session], thread: &Thread) -> Option<Session> {
+    let mine: Vec<&Session> = sessions.iter().filter(|s| s.thread_id == thread.id).collect();
     mine.iter()
-        .find(|s| s.device_id == chat.device_id)
+        .find(|s| s.device_id == thread.device_id)
         .or_else(|| mine.iter().max_by_key(|s| s.updated_at))
         .map(|s| (*s).clone())
 }
 
-pub fn resolve_chat_in(chats: &[Chat], key: &str) -> anyhow::Result<Chat> {
-    if let Some(chat) = chats.iter().find(|c| c.id == key) {
-        return Ok(chat.clone());
+pub fn resolve_thread_in(threads: &[Thread], key: &str) -> anyhow::Result<Thread> {
+    if let Some(thread) = threads.iter().find(|c| c.id == key) {
+        return Ok(thread.clone());
     }
-    let by_prefix: Vec<&Chat> = chats.iter().filter(|c| c.id.starts_with(key)).collect();
+    let by_prefix: Vec<&Thread> = threads.iter().filter(|c| c.id.starts_with(key)).collect();
     if let [one] = by_prefix.as_slice() {
         return Ok((*one).clone());
     }
-    let by_title: Vec<&Chat> = chats
+    let by_title: Vec<&Thread> = threads
         .iter()
         .filter(|c| {
             c.title
@@ -796,7 +810,7 @@ pub fn resolve_chat_in(chats: &[Chat], key: &str) -> anyhow::Result<Chat> {
     }
     if by_prefix.len() > 1 {
         bail!(
-            "{} chats start with {key:?}; be more specific: {}",
+            "{} threads start with {key:?}; be more specific: {}",
             by_prefix.len(),
             by_prefix
                 .iter()
@@ -807,7 +821,7 @@ pub fn resolve_chat_in(chats: &[Chat], key: &str) -> anyhow::Result<Chat> {
     }
     if by_title.len() > 1 {
         bail!(
-            "{} chats are titled {key:?}; use an id: {}",
+            "{} threads are titled {key:?}; use an id: {}",
             by_title.len(),
             by_title
                 .iter()
@@ -816,7 +830,7 @@ pub fn resolve_chat_in(chats: &[Chat], key: &str) -> anyhow::Result<Chat> {
                 .join(", ")
         );
     }
-    bail!("no chat matches {key:?} (id, id prefix, or exact title); try list_chats")
+    bail!("no thread matches {key:?} (id, id prefix, or exact title); try list_threads")
 }
 
 pub fn resolve_space_in(spaces: &[Space], key: &str) -> anyhow::Result<Space> {
@@ -906,7 +920,7 @@ mod tests {
             let client = Pacific::with_client(rpc, Origin::default());
             let (outcome, _) = client
                 .wait_for_turn(
-                    &chat("chat", None),
+                    &thread("chat", None),
                     Some(&baseline),
                     true,
                     Duration::from_millis(50),
@@ -955,7 +969,7 @@ mod tests {
         ])));
         let client = Pacific::with_client(rpc, Origin::default());
         let (outcome, _) = client
-            .wait_for_turn(&chat("chat", None), Some(&baseline), true, Duration::from_millis(80))
+            .wait_for_turn(&thread("chat", None), Some(&baseline), true, Duration::from_millis(80))
             .await
             .unwrap();
         assert_eq!(outcome, TurnOutcome::TimedOut);
@@ -966,7 +980,7 @@ mod tests {
         ])));
         let client = Pacific::with_client(rpc, Origin::default());
         let (outcome, _) = client
-            .wait_for_turn(&chat("chat", None), Some(&baseline), true, Duration::from_millis(80))
+            .wait_for_turn(&thread("chat", None), Some(&baseline), true, Duration::from_millis(80))
             .await
             .unwrap();
         assert_eq!(outcome, TurnOutcome::Completed);
@@ -1007,7 +1021,7 @@ mod tests {
         for _ in 0..16 {
             assert!(client.transcript("quiet").await.unwrap().is_empty());
             client
-                .snapshot(methods::WATCH_CHATS, json!({}))
+                .snapshot(methods::WATCH_THREADS, json!({}))
                 .await
                 .unwrap();
             tokio::time::timeout(Duration::from_secs(1), async {
@@ -1024,8 +1038,8 @@ mod tests {
             .unwrap();
     }
 
-    fn chat(id: &str, title: Option<&str>) -> Chat {
-        Chat {
+    fn thread(id: &str, title: Option<&str>) -> Thread {
+        Thread {
             id: id.into(),
             device_id: "dev".into(),
             title: title.map(str::to_owned),
@@ -1041,7 +1055,7 @@ mod tests {
             harness_session_id: None,
             harness_session_cwd: None,
             harness_session_harness: None,
-            parent_chat_id: None,
+            parent_thread_id: None,
             child_kind: None,
             space_id: None,
             last_seen_at: None,
@@ -1049,29 +1063,35 @@ mod tests {
             sleep: None,
             host_epoch: 0,
             dormant_cloud_device_id: None,
+            role: None,
+            goal: None,
+            coordinator_id: None,
+            archived_at: None,
+            artifacts: Vec::new(),
+            opening: false,
         }
     }
 
     #[test]
-    fn chat_resolution_prefers_id_then_prefix_then_title() {
-        let chats = vec![
-            chat("aaaa1111-1", Some("Fix login")),
-            chat("aaaa2222-2", Some("Fix Login")),
-            chat("bbbb3333-3", Some("Docs")),
+    fn thread_resolution_prefers_id_then_prefix_then_title() {
+        let threads = vec![
+            thread("aaaa1111-1", Some("Fix login")),
+            thread("aaaa2222-2", Some("Fix Login")),
+            thread("bbbb3333-3", Some("Docs")),
         ];
         assert_eq!(
-            resolve_chat_in(&chats, "bbbb3333-3").unwrap().id,
+            resolve_thread_in(&threads, "bbbb3333-3").unwrap().id,
             "bbbb3333-3"
         );
-        assert_eq!(resolve_chat_in(&chats, "bbbb").unwrap().id, "bbbb3333-3");
-        assert_eq!(resolve_chat_in(&chats, "docs").unwrap().id, "bbbb3333-3");
-        let err = resolve_chat_in(&chats, "aaaa").unwrap_err().to_string();
-        assert!(err.contains("2 chats start with"), "{err}");
-        let err = resolve_chat_in(&chats, "fix login")
+        assert_eq!(resolve_thread_in(&threads, "bbbb").unwrap().id, "bbbb3333-3");
+        assert_eq!(resolve_thread_in(&threads, "docs").unwrap().id, "bbbb3333-3");
+        let err = resolve_thread_in(&threads, "aaaa").unwrap_err().to_string();
+        assert!(err.contains("2 threads start with"), "{err}");
+        let err = resolve_thread_in(&threads, "fix login")
             .unwrap_err()
             .to_string();
-        assert!(err.contains("2 chats are titled"), "{err}");
-        assert!(resolve_chat_in(&chats, "zzz").is_err());
+        assert!(err.contains("2 threads are titled"), "{err}");
+        assert!(resolve_thread_in(&threads, "zzz").is_err());
     }
 
     fn space(id: &str, path: &str, name: Option<&str>) -> Space {

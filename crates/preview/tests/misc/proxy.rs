@@ -161,7 +161,7 @@ fn observe(catalog: &Catalog, port: u16, pid: u32) {
                 address: ([127, 0, 0, 1], port).into(),
                 pacific_owned: true,
                 origin: Some("chat:chat".into()),
-                chat_id: Some("chat".into()),
+                thread_id: Some("chat".into()),
                 signing_in: false,
                 test_run: false,
             },

@@ -204,7 +204,7 @@ local function chip_text(app: any, name: string): string
 end
 
 test("composer footer: short of room the effort goes first, the model's name last", function()
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(800, 500)
 	app:frames(60)
 	expect(chip_text(app, "Model")).to_contain("High")
@@ -319,14 +319,14 @@ test("composer place: on Cloud, what its machine reaches stands in the checkout'
 	expect(app:has('"All devices"')).to_be(true)
 	expect(app:has("#composer-place-lead >> .place-lead-cloud")).to_be(true)
 	app:hover('role:menuitem "Reaches"')
-	expect(app:has('"Only its own machine and the chats it starts."')).to_be(true)
-	app:click('role:option "Isolated Only its own machine and the chats it starts."')
+	expect(app:has('"Only its own machine and the threads it starts."')).to_be(true)
+	app:click('role:option "Isolated Only its own machine and the threads it starts."')
 	settle(app)
 	expect(app:state("test_place_reach")).to_be("isolated")
 	expect(app:error()).to_be(nil)
 end)
 
-test("composer place: a new Cloud chat shows the account's default reach until one is picked", function()
+test("composer place: a new Cloud thread shows the account's default reach until one is picked", function()
 	local app = mounted()
 	app:set_state("test_place_devices", { { value = "cloud", label = "Cloud", cloud = true } })
 	app:set_state("test_place_device", "cloud")
@@ -340,7 +340,7 @@ test("composer place: a new Cloud chat shows the account's default reach until o
 	expect(app:error()).to_be(nil)
 end)
 
-test("composer place: an existing chat's chip opens where it works, with nothing to change", function()
+test("composer place: an existing thread's chip opens where it works, with nothing to change", function()
 	local app = mounted()
 	app:set_state("test_place_fixed", { device = "Mac", name = "main", worktree = true, project = "pacific", hue = "violet" })
 	rested(app)
@@ -362,7 +362,7 @@ test("composer place: an existing chat's chip opens where it works, with nothing
 	expect(app:error()).to_be(nil)
 end)
 
-test("composer place: an existing Cloud chat leads with Cloud's glyph, and its reach can change", function()
+test("composer place: an existing Cloud thread leads with Cloud's glyph, and its reach can change", function()
 	local app = mounted()
 	app:set_state("test_place_fixed", { device = "Cloud", name = "main", worktree = false, project = "pacific", cloud = true, reach = "devices" })
 	rested(app)
@@ -373,7 +373,7 @@ test("composer place: an existing Cloud chat leads with Cloud's glyph, and its r
 	expect(showing(app, 'role:menuitem "Reaches"')).to_be(true)
 	expect(app:has('"All devices"')).to_be(true)
 	app:hover('role:menuitem "Reaches"')
-	app:click('role:option "Isolated Only its own machine and the chats it starts."')
+	app:click('role:option "Isolated Only its own machine and the threads it starts."')
 	settle(app)
 	expect(app:state("test_place_reach_picked")).to_be("isolated")
 	expect(app:error()).to_be(nil)

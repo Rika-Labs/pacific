@@ -75,7 +75,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import sh.rikalabs.pacific.android.core.AppModel
 import uniffi.pacific_core.BusyPolicy
-import uniffi.pacific_core.ChatConfig
+import uniffi.pacific_core.ThreadConfig
 import uniffi.pacific_core.ComposerState
 import uniffi.pacific_core.CoreClient
 import uniffi.pacific_core.InputRequest
@@ -208,7 +208,7 @@ fun Composer(
             )
             model.noteDeliveryActivity()
             draft.clear()
-            model.drafts.save(c.chatId, "")
+            model.drafts.save(c.threadId, "")
             error = null
             delivery = Delivery.Queue
             if (queued) transcript.expectQueuedTurn() else transcript.beginOwnTurn()
@@ -217,9 +217,9 @@ fun Composer(
         }
     }
 
-    fun saveDraft() = model.drafts.save(c.chatId, stash?.first ?: draft.text)
+    fun saveDraft() = model.drafts.save(c.threadId, stash?.first ?: draft.text)
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(c.chatId, lifecycle) {
+    DisposableEffect(c.threadId, lifecycle) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) saveDraft()
         }
@@ -237,7 +237,7 @@ fun Composer(
     Column(Modifier.padding(horizontal = 12.dp).padding(bottom = 8.dp)) {
         if (c.queue.isNotEmpty()) QueuePanel(c.queue, handle, editingId, onEdit = ::beginEdit)
         MentionSuggestions(draft, search = { q ->
-            client.searchFiles(c.host.deviceId, c.chatId, null, q)
+            client.searchFiles(c.host.deviceId, c.threadId, null, q)
         })
         error?.let {
             Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 16.dp, bottom = 6.dp))
@@ -315,9 +315,9 @@ private fun SessionChips(client: CoreClient, c: ComposerState, row: SessionRow?,
         }
     }
 
-    fun setConfig(change: (ChatConfig) -> ChatConfig) {
-        val current = client.sessionConfig(c.chatId) ?: ChatConfig(harness, row?.model, row?.reasoning, emptyMap(), SandboxLevel.WORKSPACE_WRITE)
-        runCatching { client.setSessionConfig(c.chatId, change(current)) }
+    fun setConfig(change: (ThreadConfig) -> ThreadConfig) {
+        val current = client.sessionConfig(c.threadId) ?: ThreadConfig(harness, row?.model, row?.reasoning, emptyMap(), SandboxLevel.WORKSPACE_WRITE)
+        runCatching { client.setSessionConfig(c.threadId, change(current)) }
     }
 
     val fallback = remember(harness) { fallbackModels(harness).firstOrNull() }
@@ -438,9 +438,9 @@ private fun gate(item: QueueItem): String? = when (val g = item.gate) {
 @Composable
 private fun SessionModelPicker(client: CoreClient, c: ComposerState, row: SessionRow?, open: Boolean, onDismiss: () -> Unit) {
     val harness = row?.harness ?: "claude-code"
-    fun setConfig(change: (ChatConfig) -> ChatConfig) {
-        val current = client.sessionConfig(c.chatId) ?: ChatConfig(harness, row?.model, row?.reasoning, emptyMap(), SandboxLevel.WORKSPACE_WRITE)
-        runCatching { client.setSessionConfig(c.chatId, change(current)) }
+    fun setConfig(change: (ThreadConfig) -> ThreadConfig) {
+        val current = client.sessionConfig(c.threadId) ?: ThreadConfig(harness, row?.model, row?.reasoning, emptyMap(), SandboxLevel.WORKSPACE_WRITE)
+        runCatching { client.setSessionConfig(c.threadId, change(current)) }
     }
     val sendPending = c.sendState == uniffi.pacific_core.SendState.SENDING || c.sendState == uniffi.pacific_core.SendState.QUEUED
     val hostSwitches = c.host.capabilities.providerSwitch
@@ -466,7 +466,7 @@ private fun SessionModelPicker(client: CoreClient, c: ComposerState, row: Sessio
             hostHarnesses.filter { it.offered }.map { it.id to it.label }
         }
         val tabs = listOf(ModelPickerTab(harness, label) { rowsFor(harness) }) +
-            others.filter { it.first != harness }.map { (h, l) -> ModelPickerTab(h, l, "Your next message continues this chat with $l.") { rowsFor(h) } }
+            others.filter { it.first != harness }.map { (h, l) -> ModelPickerTab(h, l, "Your next message continues this thread with $l.") { rowsFor(h) } }
         val note = when {
             canSwitch -> null
             c.live.turnRunning -> "You can switch provider when this turn ends."

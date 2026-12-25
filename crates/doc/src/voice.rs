@@ -54,6 +54,7 @@ pub fn commit_voice_transcript(
         status: Some(MessageStatus::Complete),
         continuation_of: None,
         duration_ms: None,
+        reactions: Vec::new(),
     })?;
     Ok(Some(id))
 }
@@ -69,7 +70,7 @@ mod tests {
             session_id: "session".into(),
             item_id: "one".into(),
             role: VoiceRole::User,
-            text: "create a chat".into(),
+            text: "create a thread".into(),
             promoted_message_id: None,
         };
         assert!(

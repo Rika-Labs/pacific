@@ -2,6 +2,8 @@ use zgx::input::{InputEvent, Modifiers, PointerButton};
 use zgx::scene::NodeId;
 use zgx_script::{ScriptHost, testing::TestApp};
 
+use crate::sides::Sides;
+
 #[test]
 fn panel_tabs_attach_context_to_composers() {
     let ui = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui");
@@ -278,12 +280,12 @@ fn the_columns_move_as_pacifics_do() {
     app.frames(30);
     let mut faults = Vec::new();
     let mut check = |app: &mut TestApp, what: &str, cmd: &str, id: &str, curve: fn(f32, f32, f32) -> f32| {
-        let from = app.bounds(id).width;
+        let from = app.widest(id).width;
         assert!(app.host.run_command(cmd));
         let mut ws = Vec::new();
         for _ in 0..24 {
             app.frame();
-            ws.push(app.bounds(id).width);
+            ws.push(app.widest(id).width);
         }
         let to = *ws.last().unwrap();
         let Some(first) = ws.iter().position(|w| (w - from).abs() > 0.05) else {
@@ -303,8 +305,8 @@ fn the_columns_move_as_pacifics_do() {
     };
     check(&mut app, "the sidebar folding", "shell.toggle_sidebar", "#shell-sidebar", pacifics);
     check(&mut app, "the sidebar coming back", "shell.toggle_sidebar", "#shell-sidebar", pacifics);
-    check(&mut app, "the panel opening", "shell.toggle_files", "#shell-files", panels);
-    check(&mut app, "the panel closing", "shell.toggle_files", "#shell-files", panels);
+    check(&mut app, "the panel opening", "shell.toggle_files", ".panel-pane", panels);
+    check(&mut app, "the panel closing", "shell.toggle_files", ".panel-pane", panels);
     assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
 
@@ -312,8 +314,8 @@ fn the_columns_move_as_pacifics_do() {
 fn the_sidebars_view_options_never_pass_under_the_title_bars_controls() {
     let mut app = mount();
     app.frames(30);
-    let fwd = app.bounds("#titlebar >> role:button \"Forward\"");
-    let controls_end = fwd.x + fwd.width;
+    let last = app.bounds("#titlebar >> role:button \"Search\"");
+    let controls_end = last.x + last.width;
     let target = zgx_script::driver::parse("role:button \"Sidebar view options\"").unwrap();
     let mut faults = Vec::new();
     let mut open_x: Option<f32> = None;
@@ -350,19 +352,20 @@ fn the_panels_strip_never_passes_under_the_title_bars_toggle() {
     let mut app = mount();
     app.click("#shell-sidebar >> role:button \"Fix the build\"");
     app.frames(20);
-    app.click("#titlebar >> role:button \"Panel\"");
-    app.frames(40);
+    app.click("role:button \"New Tab\"");
+    app.frames(20);
     app.click("#panel-open-files");
     app.frames(40);
-    let bar = app.bounds("#titlebar >> role:button \"Panel\"");
+    app.click("#titlebar-split");
+    app.frames(40);
+    let bar = app.bounds("#titlebar-split");
     let (toggle, foot) = (bar.x, bar.y + bar.height);
-    let beside = ["#session-tabs >> role:tab", "#panel-expand"];
-    let under = ["#panel-strip >> role:tab", "#panel-strip >> role:button \"New Tab\""];
+    let parts = ["#session-tabs >> role:tab", "role:button \"New Tab\""];
     let mut faults = Vec::new();
     let mut watch = |app: &mut TestApp, what: &str| {
         for f in 1..=20 {
             app.frame();
-            for part in beside.iter().chain(&under) {
+            for part in parts {
                 let target = zgx_script::driver::parse(part).unwrap();
                 app.ui.prepare_frame();
                 let found = zgx_script::driver::find_all(&app.ui, &app.handle, &target).unwrap_or_default();
@@ -381,12 +384,10 @@ fn the_panels_strip_never_passes_under_the_title_bars_toggle() {
         app.frames(30);
     };
     assert!(app.host.run_command("shell.toggle_files"));
-    watch(&mut app, "closing");
+    watch(&mut app, "over the whole view");
     assert!(app.host.run_command("shell.toggle_files"));
-    watch(&mut app, "opening");
-    app.click("#panel-expand");
-    app.frames(40);
-    assert!(app.host.run_command("shell.toggle_files"));
-    watch(&mut app, "closing from expanded");
+    watch(&mut app, "split again");
+    app.click("#session-tabs >> role:tab \"Fix the build\"");
+    watch(&mut app, "back to the thread");
     assert!(faults.is_empty(), "{}", faults.join("\n"));
 }

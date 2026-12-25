@@ -10,15 +10,15 @@ use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use pacific_doc::{MessageRole, MessageStatus, SessionDoc};
 use pacific_engine::{
-    EdgeConfig, EngineCore, EngineProfile, HarnessRegistry, chat2_host::EngineChatSink,
+    EdgeConfig, EngineCore, EngineProfile, HarnessRegistry, thread2_host::EngineThreadSink,
 };
 use pacific_harness::CodexHarness;
 use pacific_proto::{HarnessId, ReasoningLevel, RunRequest, SandboxLevel, SessionStatus};
-use pacific_sync::chat_frames::{decode, encode, frame_type};
+use pacific_sync::thread_frames::{decode, encode, frame_type};
 use pacific_sync::{
-    ChatClient, ChatDocSink, CheckpointFetcher, DocsStore, SyncError, chat_client::RowImportOutcome,
+    ThreadClient, ThreadDocSink, CheckpointFetcher, DocsStore, SyncError, thread_client::RowImportOutcome,
 };
-const CHAT: &str = "publication-regression";
+const THREAD: &str = "publication-regression";
 
 struct Fetch(Vec<u8>);
 impl CheckpointFetcher for Fetch {
@@ -240,7 +240,7 @@ async fn turn(core: &EngineCore, cwd: &std::path::Path, live: bool, second: bool
     };
     core.sessions
         .dispatch(
-            CHAT,
+            THREAD,
             HarnessId::Codex,
             RunRequest {
                 mcp: None,
@@ -271,11 +271,11 @@ async fn turn(core: &EngineCore, cwd: &std::path::Path, live: bool, second: bool
         .unwrap();
     wait(|| {
         core.sessions
-            .session_status(CHAT)
+            .session_status(THREAD)
             .is_some_and(|s| s.status == SessionStatus::Idle)
             && core
                 .doc_host
-                .open(CHAT)
+                .open(THREAD)
                 .unwrap()
                 .doc()
                 .read_entries()
@@ -298,7 +298,7 @@ async fn regression(live: bool) {
     core.shutdown().await;
     drop(core);
     let store = Arc::new(DocsStore::open(profile.store_root()).unwrap());
-    let old = store.load_snapshot(CHAT).unwrap().unwrap();
+    let old = store.load_snapshot(THREAD).unwrap().unwrap();
     let old_doc = LoroDoc::new();
     old_doc.import(&old).unwrap();
     for i in 0..136 {
@@ -310,16 +310,16 @@ async fn regression(live: bool) {
     }
     let orphan_snapshot = old_doc.export(ExportMode::Snapshot).unwrap();
     let before_continue = old_doc.oplog_vv();
-    store.delete_snapshot(CHAT).unwrap();
+    store.delete_snapshot(THREAD).unwrap();
     store
-        .save_snapshot_with_cursor(CHAT, &orphan_snapshot, 42, 2)
+        .save_snapshot_with_cursor(THREAD, &orphan_snapshot, 42, 2)
         .unwrap();
     let core = assemble(&profile, live);
     turn(&core, temp.path(), live, true).await;
     println!("resumed turn complete");
-    let handle = core.doc_host.open(CHAT).unwrap();
+    let handle = core.doc_host.open(THREAD).unwrap();
     if live {
-        let (events, _) = core.sessions.subscribe(CHAT, 0).unwrap();
+        let (events, _) = core.sessions.subscribe(THREAD, 0).unwrap();
         let native_sessions: Vec<_> = events
             .iter()
             .filter_map(|e| match &e.event {
@@ -343,7 +343,7 @@ async fn regression(live: bool) {
     desktop.doc().import(&old).unwrap();
     let desktop_dir = tempfile::tempdir().unwrap();
     let desktop_store = Arc::new(DocsStore::open(desktop_dir.path()).unwrap());
-    let desktop_sink = Arc::new(EngineChatSink::new(&desktop, desktop_store, CHAT));
+    let desktop_sink = Arc::new(EngineThreadSink::new(&desktop, desktop_store, THREAD));
     assert_eq!(
         desktop_sink.apply_row(&new_rows, 43),
         RowImportOutcome::PendingDependencies
@@ -360,18 +360,18 @@ async fn regression(live: bool) {
     drop(handle);
     core.shutdown().await;
     drop(core);
-    let pending = store.pending_chat_updates(CHAT).unwrap();
+    let pending = store.pending_thread_updates(THREAD).unwrap();
     assert!(!pending.is_empty());
     let host = Arc::new(SessionDoc::from_doc(LoroDoc::new()));
     host.doc()
-        .import(&store.load_snapshot(CHAT).unwrap().unwrap())
+        .import(&store.load_snapshot(THREAD).unwrap().unwrap())
         .unwrap();
     for (_, bytes) in &pending {
         host.doc().import(bytes).unwrap();
     }
-    let sink = Arc::new(EngineChatSink::new(&host, store.clone(), CHAT));
+    let sink = Arc::new(EngineThreadSink::new(&host, store.clone(), THREAD));
     let (url, room, acks, server) = relay(old.clone()).await;
-    let viewer = ChatClient::connect(
+    let viewer = ThreadClient::connect(
         &url,
         desktop_sink,
         Arc::new(Fetch(old.clone())),
@@ -380,7 +380,7 @@ async fn regression(live: bool) {
     )
     .await
     .unwrap();
-    let writer = ChatClient::connect(
+    let writer = ThreadClient::connect(
         &url,
         sink.clone(),
         Arc::new(Fetch(old.clone())),
@@ -392,16 +392,16 @@ async fn regression(live: bool) {
     wait(|| room.lock().unwrap().rows.len() == pending.len()).await;
     wait(|| desktop.read_entries().unwrap().len() == expected.len()).await;
     assert_eq!(
-        store.pending_chat_updates(CHAT).unwrap().len(),
+        store.pending_thread_updates(THREAD).unwrap().len(),
         pending.len(),
         "lost ACK must retain durable batches"
     );
     drop(writer);
     acks.store(true, Ordering::SeqCst);
-    let writer = ChatClient::connect(&url, sink, Arc::new(Fetch(old)), "writer", 42)
+    let writer = ThreadClient::connect(&url, sink, Arc::new(Fetch(old)), "writer", 42)
         .await
         .unwrap();
-    wait(|| store.pending_chat_updates(CHAT).unwrap().is_empty()).await;
+    wait(|| store.pending_thread_updates(THREAD).unwrap().is_empty()).await;
     assert_eq!(
         room.lock().unwrap().rows.len(),
         pending.len(),
@@ -440,7 +440,7 @@ async fn disconnected_cleanup_is_durable_before_snapshot_debounce() {
         edge: Some(EdgeConfig::with_static_token("http://127.0.0.1:1", "test")),
     };
     let host = DocHost::new(store.clone(), config());
-    let handle = host.open(CHAT).unwrap();
+    let handle = host.open(THREAD).unwrap();
     let before = handle.doc().export_snapshot().unwrap();
     host.disconnect_edge();
     for i in 0..136 {
@@ -453,15 +453,15 @@ async fn disconnected_cleanup_is_durable_before_snapshot_debounce() {
         handle.doc().doc().commit();
     }
     let expected = handle.doc().doc().oplog_vv();
-    assert!(store.pending_chat_updates(CHAT).unwrap().len() >= 136);
+    assert!(store.pending_thread_updates(THREAD).unwrap().len() >= 136);
     drop(handle);
     host.shutdown_workers().await;
     drop(host);
     store
-        .save_snapshot_with_cursor(CHAT, &before, 42, 2)
+        .save_snapshot_with_cursor(THREAD, &before, 42, 2)
         .unwrap();
     let reopened = DocHost::new(store.clone(), config());
-    let handle = reopened.open(CHAT).unwrap();
+    let handle = reopened.open(THREAD).unwrap();
     assert!(handle.doc().doc().oplog_vv().includes_vv(&expected));
     assert_eq!(handle.doc().doc().get_map("cleanup").len(), 136);
     drop(handle);
@@ -477,7 +477,7 @@ async fn supplied_incident_snapshots_reconcile_via_durable_bootstrap() {
     let dir = tempfile::tempdir().unwrap();
     let store = Arc::new(DocsStore::open(dir.path()).unwrap());
     store
-        .save_snapshot_with_cursor(CHAT, &remote, 40331, 2)
+        .save_snapshot_with_cursor(THREAD, &remote, 40331, 2)
         .unwrap();
     let host = DocHost::new(
         store.clone(),
@@ -487,25 +487,25 @@ async fn supplied_incident_snapshots_reconcile_via_durable_bootstrap() {
             edge: Some(EdgeConfig::with_static_token("http://127.0.0.1:1", "test")),
         },
     );
-    let handle = host.open(CHAT).unwrap();
+    let handle = host.open(THREAD).unwrap();
     let expected = handle.doc().read_entries().unwrap();
     let desktop = LoroDoc::new();
     desktop.import(&before).unwrap();
     let desktop = Arc::new(SessionDoc::from_doc(desktop));
-    let updates = store.pending_chat_updates(CHAT).unwrap();
+    let updates = store.pending_thread_updates(THREAD).unwrap();
     assert!(!updates.is_empty());
     for (_, bytes) in &updates {
-        assert!(bytes.len() <= pacific_sync::chat_client::MAX_PUSH_BYTES);
+        assert!(bytes.len() <= pacific_sync::thread_client::MAX_PUSH_BYTES);
     }
     let (url, _, acks, server) = relay(before.clone()).await;
     acks.store(true, Ordering::SeqCst);
     let viewer_dir = tempfile::tempdir().unwrap();
-    let viewer_sink = Arc::new(EngineChatSink::new(
+    let viewer_sink = Arc::new(EngineThreadSink::new(
         &desktop,
         Arc::new(DocsStore::open(viewer_dir.path()).unwrap()),
-        CHAT,
+        THREAD,
     ));
-    let viewer = ChatClient::connect(
+    let viewer = ThreadClient::connect(
         &url,
         viewer_sink,
         Arc::new(Fetch(before.clone())),
@@ -515,11 +515,11 @@ async fn supplied_incident_snapshots_reconcile_via_durable_bootstrap() {
     .await
     .unwrap();
     let source = handle.doc_arc();
-    let writer_sink = Arc::new(EngineChatSink::new(&source, store.clone(), CHAT));
-    let writer = ChatClient::connect(&url, writer_sink, Arc::new(Fetch(before)), "writer", 42)
+    let writer_sink = Arc::new(EngineThreadSink::new(&source, store.clone(), THREAD));
+    let writer = ThreadClient::connect(&url, writer_sink, Arc::new(Fetch(before)), "writer", 42)
         .await
         .unwrap();
-    wait(|| store.pending_chat_updates(CHAT).unwrap().is_empty()).await;
+    wait(|| store.pending_thread_updates(THREAD).unwrap().is_empty()).await;
     wait(|| {
         desktop
             .doc()
@@ -560,11 +560,11 @@ async fn rejected_update_retries_failed_checkpoint_and_retires_only_after_succes
     use pacific_engine::{DocHost, DocHostConfig};
     let dir = tempfile::tempdir().unwrap();
     let store = Arc::new(DocsStore::open(dir.path()).unwrap());
-    let initial = SessionDoc::init(CHAT).unwrap().export_snapshot().unwrap();
+    let initial = SessionDoc::init(THREAD).unwrap().export_snapshot().unwrap();
     store
-        .save_snapshot_with_cursor(CHAT, &initial, 42, 2)
+        .save_snapshot_with_cursor(THREAD, &initial, 42, 2)
         .unwrap();
-    store.initialize_chat_outbox(CHAT, &[]).unwrap();
+    store.initialize_thread_outbox(THREAD, &[]).unwrap();
     let (url, room, acks, server) = relay(initial).await;
     acks.store(true, Ordering::SeqCst);
     let host = DocHost::new(
@@ -578,7 +578,7 @@ async fn rejected_update_retries_failed_checkpoint_and_retires_only_after_succes
             )),
         },
     );
-    let handle = host.open(CHAT).unwrap();
+    let handle = host.open(THREAD).unwrap();
     let mut state = 0x123456789abcdefu64;
     let text: String = (0..2_000_000)
         .map(|_| {
@@ -597,11 +597,11 @@ async fn rejected_update_retries_failed_checkpoint_and_retires_only_after_succes
     handle.doc().doc().commit();
     wait(|| room.lock().unwrap().checkpoint_attempts >= 1).await;
     assert!(
-        !store.rejected_chat_updates(CHAT).unwrap().is_empty(),
+        !store.rejected_thread_updates(THREAD).unwrap().is_empty(),
         "failed POST must retain obligation"
     );
     wait(|| !room.lock().unwrap().checkpoints.is_empty()).await;
-    wait(|| store.rejected_chat_updates(CHAT).unwrap().is_empty()).await;
+    wait(|| store.rejected_thread_updates(THREAD).unwrap().is_empty()).await;
     let (snapshot, frontier) = room.lock().unwrap().checkpoints.last().unwrap().clone();
     let published = LoroDoc::new();
     assert!(published.import(&snapshot).unwrap().pending.is_none());
@@ -626,10 +626,10 @@ async fn rejected_update_retries_failed_checkpoint_and_retires_only_after_succes
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn cold_outbox_is_published_after_restart_without_opening_the_chat() {
+async fn cold_outbox_is_published_after_restart_without_opening_the_thread() {
     use pacific_engine::{DocHost, DocHostConfig};
     let dir = tempfile::tempdir().unwrap();
-    let doc = SessionDoc::init(CHAT).unwrap();
+    let doc = SessionDoc::init(THREAD).unwrap();
     let before = doc.doc().oplog_vv();
     let initial = doc.export_snapshot().unwrap();
     doc.doc()
@@ -640,12 +640,12 @@ async fn cold_outbox_is_published_after_restart_without_opening_the_chat() {
     {
         let store = DocsStore::open(dir.path()).unwrap();
         store
-            .save_snapshot_with_cursor(CHAT, &initial, 42, 2)
+            .save_snapshot_with_cursor(THREAD, &initial, 42, 2)
             .unwrap();
-        store.initialize_chat_outbox(CHAT, &[]).unwrap();
+        store.initialize_thread_outbox(THREAD, &[]).unwrap();
         store
-            .enqueue_chat_update(
-                CHAT,
+            .enqueue_thread_update(
+                THREAD,
                 "cold-batch",
                 &doc.doc().export(ExportMode::updates(&before)).unwrap(),
             )
@@ -666,7 +666,7 @@ async fn cold_outbox_is_published_after_restart_without_opening_the_chat() {
         },
     );
     wait(|| room.lock().unwrap().ids.contains_key("cold-batch")).await;
-    wait(|| !store.has_pending_chat_updates(CHAT).unwrap()).await;
+    wait(|| !store.has_pending_thread_updates(THREAD).unwrap()).await;
     assert_eq!(room.lock().unwrap().ids.len(), 1);
     host.shutdown_workers().await;
     server.abort();

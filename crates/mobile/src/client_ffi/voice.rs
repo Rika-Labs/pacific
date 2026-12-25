@@ -57,7 +57,7 @@ pub enum VoiceSpeaker {
 pub struct VoiceCallState {
     pub phase: VoiceCallPhase,
     pub orb: VoiceOrb,
-    pub chat_id: Option<String>,
+    pub thread_id: Option<String>,
     pub work: VoiceCallWork,
     pub muted: bool,
     pub speaking: bool,
@@ -127,7 +127,7 @@ fn call_state(view: &VoiceView) -> VoiceCallState {
             VoicePhase::Checking | VoicePhase::Starting => VoiceCallPhase::Connecting,
         },
         orb: VoiceOrb::from_state(view.orb_state()),
-        chat_id: view.chat_id().map(str::to_owned),
+        thread_id: view.thread_id().map(str::to_owned),
         work: match view.work() {
             VoiceWork::Idle => VoiceCallWork::Idle,
             VoiceWork::Working => VoiceCallWork::Working,
@@ -371,7 +371,7 @@ impl CoreClient {
                     .voice_transport(&host_device_id)
                     .await
                     .map_err(|_| VoiceRejection::RemoteHost)?;
-                let config = pacific_proto::ChatConfig {
+                let config = pacific_proto::ThreadConfig {
                     harness: pacific_proto::HarnessId::Codex,
                     model: None,
                     reasoning: None,
@@ -491,7 +491,7 @@ mod tests {
             .send(VoiceEvent::Snapshot {
                 snapshot: VoiceSnapshot {
                     session_id: "s".into(),
-                    chat_id: "voice-orchestrator-full".into(),
+                    thread_id: "voice-orchestrator-full".into(),
                     generation: 1,
                     phase: VoicePhase::Active,
                     muted: false,
@@ -517,7 +517,7 @@ mod tests {
         assert_eq!(states[0].phase, VoiceCallPhase::Connecting);
         assert_eq!(states[0].orb, VoiceOrb::Connecting);
         assert_eq!(
-            states[1].chat_id.as_deref(),
+            states[1].thread_id.as_deref(),
             Some("voice-orchestrator-full")
         );
         assert_eq!(states[1].work, VoiceCallWork::AwaitingInput);

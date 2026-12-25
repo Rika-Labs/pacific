@@ -1,14 +1,14 @@
 # The relay layer on phones
 
-How a phone follows a relayed chat, and what Android has to do to catch up with iOS. Read
+How a phone follows a relayed thread, and what Android has to do to catch up with iOS. Read
 [relay-layer.md](relay-layer.md) first: it holds the protocol, the rules about old clients, and the
 local-first guarantee. This covers what's different when the device is a phone: no engine, suspended
 without warning, killed without warning, and paying for every byte.
 
-> **Relay only (2026-11-07).** Peer-to-peer is parked: a phone has no direct link to a chat's host,
+> **Relay only (2026-11-07).** Peer-to-peer is parked: a phone has no direct link to a thread's host,
 > and the room carries everything. The link and its pacing are kept on `pacific/relay-mobile-direct-link`.
 > Terminals still use their own direct path, as they do on `main`. Where this document still talks
-> about a chat's link, it's describing the parked design or the test runs made with it.
+> about a thread's link, it's describing the parked design or the test runs made with it.
 
 ## In one paragraph
 
@@ -28,8 +28,8 @@ Everything below lives in `crates/client` and `crates/sync`, and runs the moment
 | Each room's `hello` says `relay: 1`, `gen: 3` when the row does, and carries `hostDevice` | `live/room.rs` (`RoomRelay::apply_route`) |
 | Live relay frames into the doc and the transcript | `ViewerSink::relay_import` |
 | The journal: kept in `chat_inbox` until a save covers it, replayed on open | `ViewerSink::relay_import`, `Persister::flush`, `load_local` |
-| Sends: outbox, then `enqueue` for a relayed chat whose host reads the queue, `push` otherwise | `ChatClient::push_kind`, `RelayHandle::set_queue_pushes` |
-| Catch-up by version exchange, with resumable transfers | `crates/sync/src/chat_relay.rs` |
+| Sends: outbox, then `enqueue` for a relayed thread whose host reads the queue, `push` otherwise | `ThreadClient::push_kind`, `RelayHandle::set_queue_pushes` |
+| Catch-up by version exchange, with resumable transfers | `crates/sync/src/thread_relay.rs` |
 | Cloud checkpoints, at most one download per checkpoint, none off screen | `fetch_once`, `relay_defer_checkpoint`, `Room::set_route` |
 | No serving other viewers: only the host can pull from a phone | `RelayHandle::set_serve_host_only` |
 | Following a generation flip, a host move, or a host losing the capability, without rejoining | `SessionCore::refresh_relay` |
@@ -72,7 +72,7 @@ did on stored rows.
 
 | Call | iOS | Android | Why the layer needs it |
 |---|---|---|---|
-| `onForeground()` | `sceneWillEnterForeground` | `ProcessLifecycleOwner.onStart` (`PacificApplication.kt`) | Redials the chat on screen after 8 s away, probes the rest |
+| `onForeground()` | `sceneWillEnterForeground` | `ProcessLifecycleOwner.onStart` (`PacificApplication.kt`) | Redials the thread on screen after 8 s away, probes the rest |
 | `onBackground()` | `sceneDidEnterBackground` | `ProcessLifecycleOwner.onStop` | Saves every doc, which retires the journal |
 | `setNetworkOnline` | `NWPathMonitor` status | `registerDefaultNetworkCallback` | Parks dials instead of burning them, and drives the Offline state |
 | `networkPathChanged` | `NWPathMonitor` interface change | `onCapabilitiesChanged` / `onLost` on the default network | Drops connections whose path is gone, and the room redials |
@@ -94,12 +94,12 @@ Check two things on Android that iOS doesn't have:
 | `READY` | none: show the transcript | |
 | `SYNCING` | Syncing… | spinner |
 | `RECONNECTING` | Reconnecting… | spinner |
-| `OFFLINE` | Offline — this chat loads when you're back online | warning dot |
-| `HOST_AWAY` | This chat lives on another device — it loads when that device is back online | warning dot |
+| `OFFLINE` | Offline — this thread loads when you're back online | warning dot |
+| `HOST_AWAY` | This thread lives on another device — it loads when that device is back online | warning dot |
 
 Use exactly these strings: they're the desktop's. iOS draws them centered where its loader sits
 (`SessionViewController.renderEmptyNotice`), and any of them also ends the loader's wait. On Android,
-put it over `Transcript(...)` in `SessionScreen.kt`. A chat with messages stored here is always `READY`, and it
+put it over `Transcript(...)` in `SessionScreen.kt`. A thread with messages stored here is always `READY`, and it
 never shows these. Don't add a spinner to the warning states: nothing is happening, and that's the point.
 
 One more line: `Composer.kt` has `val running = c.live.turnRunning`, which decides the stop button. Make it
@@ -113,13 +113,13 @@ Nothing else in the UI changes. The composer's existing banner states cover send
 | Event | What the phone does | Radio and data |
 |---|---|---|
 | Launch | Opens the local store, restores the registry, opens 4 warm sessions from local snapshots | Each warm room dials once |
-| Chat opened | Local snapshot and journal first, so content is on screen before any socket. Room kicked | One socket probe |
-| Chat left on screen, idle | Nothing beyond the room's socket | Nothing until something happens. The room's socket probes every 15 min |
+| Thread opened | Local snapshot and journal first, so content is on screen before any socket. Room kicked | One socket probe |
+| Thread left on screen, idle | Nothing beyond the room's socket | Nothing until something happens. The room's socket probes every 15 min |
 | Background | Saves docs. The OS suspends the rest | None |
 | Killed | Nothing runs. Outbox and journal are on disk | None |
-| Relaunch | Delivery resumes any send with a pending receipt without waiting for a screen | One room per pending chat |
+| Relaunch | Delivery resumes any send with a pending receipt without waiting for a screen | One room per pending thread |
 | Network switch | `networkPathChanged`: connections close, the room redials | One socket |
-| Foreground after 8 s or more | The chat on screen redials at once instead of waiting out a 10 s probe | One socket and a version exchange |
+| Foreground after 8 s or more | The thread on screen redials at once instead of waiting out a 10 s probe | One socket and a version exchange |
 | Push notification | Alert only: it doesn't wake the app, so nothing syncs until it's tapped | None |
 
 ### What a suspended phone can't do
@@ -147,10 +147,10 @@ only retired by a save whose export began after it was noted, so a save can't re
 
 Not covered, because nothing was stored here to begin with:
 
-- A chat never opened on this phone. It's `HOST_AWAY` or `OFFLINE`, not empty.
+- A thread never opened on this phone. It's `HOST_AWAY` or `OFFLINE`, not empty.
 - Subagent transcripts and terminals, which are live host RPCs and were never local.
 
-Warm rooms make this better than it sounds: the 4 preloaded chats and anything opened recently follow along while
+Warm rooms make this better than it sounds: the 4 preloaded threads and anything opened recently follow along while
 the app is in front, so their copies are current when the host goes away.
 
 ## What changed in shared code
@@ -158,27 +158,27 @@ the app is in front, so their copies are current when the host goes away.
 Android gets all of these automatically, and has nothing to adopt. They're listed because they change behaviour
 that engines share.
 
-- `ChatClient` holds a batch meant for the queue out of `POST /rows` until a socket answers or this network turns out
+- `ThreadClient` holds a batch meant for the queue out of `POST /rows` until a socket answers or this network turns out
   to have no sockets. A stored row in a room that remembers relaying can park on an old reader.
 - The bootstrap pull and the first socket share one checkpoint download (`fetch_once`). They used to download it
-  twice on every fresh open, on stored chats too.
+  twice on every fresh open, on stored threads too.
 - A parked row doesn't read a checkpoint this doc already holds, with the layer on. That read can't fill the gap.
 - `delete_snapshot` clears `chat_inbox`.
 - `Mux::stream_count` and `ViewerPeers::release_if_idle` are new.
-- A send waiting on a path or a host doesn't age into "Not delivered". This applies to stored chats too, and the 120 s
+- A send waiting on a path or a host doesn't age into "Not delivered". This applies to stored threads too, and the 120 s
   clock starts when the path returns.
-- A streaming tail with no path or no host doesn't read as working, on stored chats too.
+- A streaming tail with no path or no host doesn't read as working, on stored threads too.
 - A device counts as socketless only after 30 s of failing dials, not just three. See [Traps](#traps).
-- `CHAT_LINK_PREFIX` moved to `pacific_proto::relay_gen`.
+- `THREAD_LINK_PREFIX` moved to `pacific_proto::relay_gen`.
 
 ## Old and new together
 
 | Mix | What happens | Proven by |
 |---|---|---|
-| A shipped phone in an account of new devices | Its registry `hello` has no `relay`, so the room lists it, hosts see the list and hold chats on stored rows. Arriving at a chat on 3 brings the host back to heal. With the host away it sits quiet on what it has, and heals on the host's return | App built from `main`, on a simulator, against real workerd. See [test status](#test-status) |
-| A new phone with old devices | It says `relay: 1`, the old device's row lacks the capability, so nothing flips. It behaves as a stored client | `an_edge_with_the_flag_off…`, `a_chats_generation_decides…` |
-| A host moves back to an older build | Its row loses `chat-relay-v1`, and sends go back to rows at once | `a_chats_generation_decides…` |
-| Flip 2 → 3 → 2 mid-session | Each send goes where the current generation says. None is lost | `a_chats_generation_decides…` |
+| A shipped phone in an account of new devices | Its registry `hello` has no `relay`, so the room lists it, hosts see the list and hold threads on stored rows. Arriving at a thread on 3 brings the host back to heal. With the host away it sits quiet on what it has, and heals on the host's return | App built from `main`, on a simulator, against real workerd. See [test status](#test-status) |
+| A new phone with old devices | It says `relay: 1`, the old device's row lacks the capability, so nothing flips. It behaves as a stored client | `an_edge_with_the_flag_off…`, `a_threads_generation_decides…` |
+| A host moves back to an older build | Its row loses `chat-relay-v1`, and sends go back to rows at once | `a_threads_generation_decides…` |
+| Flip 2 → 3 → 2 mid-session | Each send goes where the current generation says. None is lost | `a_threads_generation_decides…` |
 | Edge flag off | The room doesn't answer `relay: 1`: stored rows | `an_edge_with_the_flag_off…` |
 | A phone upgrades in place | Same device id. Its next `hello` removes it from the room's list | Room tests in `edge/test/workerd` |
 
@@ -205,14 +205,14 @@ env -u PACIFIC_APP -u PACIFIC_DATA_DIR -u PACIFIC_EDGE_URL -u PACIFIC_IPC_PORT -
   PACIFIC_HARNESS=mock PACIFIC_MOCK_DELAY_MS=400 PACIFIC_RELAY_LAYER=1 RUST_LOG=info \
   target/debug/pacific headless
 
-cargo run -p pacific-rpc --example relay_rig -- 27811 /tmp/relay-host create   # prints the chat id
-cargo run -p pacific-rpc --example relay_rig -- 27811 /tmp/relay-host run <chat> "go"
+cargo run -p pacific-rpc --example relay_rig -- 27811 /tmp/relay-host create   # prints the thread id
+cargo run -p pacific-rpc --example relay_rig -- 27811 /tmp/relay-host run <thread> "go"
 curl -H 'authorization: Bearer relaytest@org1' http://localhost:27650/chat2/<chat>/stats
 ```
 
 `stats` is the truth for what's on the edge: `headSeq` should not move during a turn on generation 3, and `relayQueue`
 holds what's waiting. Read the phone's own store to see the journal and the outbox:
-`sqlite3 <data dir>/docs.sqlite3 'select count(*) from chat_inbox; select count(*) from chat_outbox;'`.
+`sqlite3 <data dir>/docs.sqlite3 'select count(*) from chat_inbox; select count(*) from thread_outbox;'`.
 
 **3. Flows to run on an emulator, then a device.** Each of these found something, or could have, on iOS.
 
@@ -221,13 +221,13 @@ holds what's waiting. Read the phone's own store to see the journal and the outb
 | 1 | Streaming turn, watching | Text arrives, `headSeq` doesn't move, `chat_inbox` drains to 0 |
 | 2 | Force-stop mid-stream, relaunch with the edge down | Everything received shows, with no spinner |
 | 3 | Send with the network off, force-stop, relaunch, network on | Echo stays, the outbox drains, `relayQueue` rises then empties when the host returns |
-| 4 | Host stopped, chat never opened on this phone | `HOST_AWAY` text, no spinner. Start the host: the chat fills by itself |
-| 5 | Network off, chat never opened | `OFFLINE` text |
+| 4 | Host stopped, thread never opened on this phone | `HOST_AWAY` text, no spinner. Start the host: the thread fills by itself |
+| 5 | Network off, thread never opened | `OFFLINE` text |
 | 6 | Room with a checkpoint, host stopped | Loads once. Count downloads across 5 relaunches |
 | 7 | Background for 30 s during a turn, return | Caught up within seconds of returning, no duplicates |
 | 8 | Wi-Fi to cellular mid-stream, on a device | The room redials on the new path. Nothing's lost |
-| 9 | Debug switch off, in an account with a host on the layer | Host's chats stay on or return to generation 2 |
-| 10 | Leave a chat on screen, idle, for 2 minutes | No traffic beyond the room's socket probe |
+| 9 | Debug switch off, in an account with a host on the layer | Host's threads stay on or return to generation 2 |
+| 10 | Leave a thread on screen, idle, for 2 minutes | No traffic beyond the room's socket probe |
 
 For a link on an emulator, expect pairing to depend on your NAT. Falling back to the room is a pass.
 
@@ -237,7 +237,7 @@ link carried it. Cutting the whole edge proves nothing, because signaling goes w
 host on another machine with a local edge, tunnel it: `ssh -R 27681:127.0.0.1:27650 -L 27871:127.0.0.1:27871 <machine>`, with
 `PACIFIC_EDGE_URL=http://localhost:27681` on the engine. That gave a real internet path between a simulator and a server.
 
-**4. Measure on a real device before relying on it:** data used by a day of warm rooms, and battery with a chat left on
+**4. Measure on a real device before relying on it:** data used by a day of warm rooms, and battery with a thread left on
 screen. Neither has been measured on any phone.
 
 ## Traps
@@ -246,16 +246,16 @@ These cost real time on iOS, or would have.
 
 - **A `RelayHandle` must be spawned inside the runtime.** `Room::start` runs on a platform thread. `RelayHandle::spawn`
   calls `tokio::spawn`, and it panics there without `runtime::handle().enter()`. Already handled; keep it.
-- **`relay=1` on every pull, not just the socket.** A registry or chat pull without it marks the device as an old reader,
+- **`relay=1` on every pull, not just the socket.** A registry or thread pull without it marks the device as an old reader,
   and one poll is enough to put the whole account back on stored rows.
 - **`announce_relay_layer` is process-wide**, and it has to run before the registry's first `hello`. It can't be
-  un-said, so tests of a client without the layer belong in their own test binary, or only assert on chat frames.
-- **`hydrated` doesn't mean loaded.** On a relayed chat, being caught up with a room that stores nothing says nothing
+  un-said, so tests of a client without the layer belong in their own test binary, or only assert on thread frames.
+- **`hydrated` doesn't mean loaded.** On a relayed thread, being caught up with a room that stores nothing says nothing
   about content. Use `transcriptLoad`. Neither app reads `hydrated`.
 - **Don't drop `run_link`'s future when stopping a link.** Its last act tells the relay task the link is gone, and until
   then frames keep going down it and being skipped on the room. Cancel its token and await it.
 - **`watch::Ref` isn't `Send`.** Awaiting across `wait_for`'s return in a `select!` won't compile on a spawned task. See
-  `chat_link::until`.
+  `thread_link::until`.
 - **A closed stream doesn't close the connection.** ICE keeps talking under an open `Mux` with no streams, which is why
   `release_if_idle` exists.
 - **A phone's ids sort after a host's only sometimes.** Whoever sorts lower makes the WebRTC offer. Both directions
@@ -270,22 +270,22 @@ These cost real time on iOS, or would have.
 - **A simulator doesn't suspend a backgrounded app when you'd expect.** It kept receiving frames 12 s after another app
   took the front, which proves nothing. Freeze the process instead (`kill -STOP`, then `-CONT`), and cut its sockets at the
   forwarder. On Android, `adb shell am set-inactive` and Doze are closer to the real thing, and the same doubt applies.
-- **Playing an old phone makes its host store.** While it has a chat open, and for 10 minutes after, that chat's turns are
+- **Playing an old phone makes its host store.** While it has a thread open, and for 10 minutes after, that thread's turns are
   stored rows, not relay frames. Don't read that as relaying having failed.
 - **A second space at the same path is the first one.** `createChat` then fails with "no such space". `relay_rig` makes
-  a folder per chat for this reason.
+  a folder per thread for this reason.
 - **Signaling going down takes the direct links with it.** `ViewerPeers`' signaling loop clears its peers when its socket
   drops, so an edge outage ends the link too, and frames wait for the room. Nothing's lost, and this matches what engines do.
 - **Three failed dials used to mean "socketless".** They can take 2 s, and a network coming back answers HTTPS first. The
-  next pull then said `fallback=1`, the room treated the phone as an old reader, and the chat left relaying for every device
+  next pull then said `fallback=1`, the room treated the phone as an old reader, and the thread left relaying for every device
   for 10 minutes. It now takes 30 s of failing dials. A phone on a poor network could have done this often.
 - **A rig's engine can reach things it shouldn't.** With no `PACIFIC_EDGE_URL` it uses production. A fresh data dir with a real
   `HOME` also snapshots real agent logins. Use a private `HOME`, a `PATH` without agent CLIs, and the mock harness.
 - **`Syncing…` right after a host stops is correct.** Presence stays fresh for 45 s after the last beat, and the 20 s patience
   usually ends the wait first.
-- **A shipped build can't say why a chat is empty.** On a chat that was only ever relayed, with its host away, it shows a blank
+- **A shipped build can't say why a thread is empty.** On a thread that was only ever relayed, with its host away, it shows a blank
   transcript until the host returns and heals. Its transcript fills by itself then, and nothing's lost, but that binary can't
-  change. It applies to shipped Android builds too, and a current build on a device that never opened the chat sees the same empty chat.
+  change. It applies to shipped Android builds too, and a current build on a device that never opened the thread sees the same empty thread.
 
 ## Test status
 
@@ -304,17 +304,17 @@ and the phone's own `docs.sqlite3` and the room's `/stats` read directly.
 | Then the host returns | `relayQueue` is 0 within 2 s. The host answers and the reply arrives |
 | Never loaded, host away | "Syncing…", then the host-away text within 24 s. Fills by itself within 2 s of the host's return |
 | Never loaded, no network | The offline text, no spinner |
-| Direct link, host on the same Mac | With only the chat room cut, a turn arrived by link, and a send reached the host by link while the outbox held it until the room returned |
+| Direct link, host on the same Mac | With only the thread room cut, a turn arrived by link, and a send reached the host by link while the outbox held it until the room returned |
 | Direct link, host on another machine over the internet | The same. A Mac behind home NAT and a Linux server paired |
 | 1,000 tokens from that host through a freeze, a network loss and a kill | 1,000 of 1,000 in the phone's saved copy, read from its store. No stored rows. The kill left 5 journal rows, replayed on relaunch |
-| Link on an idle chat | Closes after 60 s, and a new turn opens another |
-| App built from `main`, relayed chat, host away | 60 s with 0 checkpoint reads, 0 joins, 0 row pulls. Blank transcript |
+| Link on an idle thread | Closes after 60 s, and a new turn opens another |
+| App built from `main`, relayed thread, host away | 60 s with 0 checkpoint reads, 0 joins, 0 row pulls. Blank transcript |
 | Then the host returns | It heals, the transcript fills, and 30 s more shows no further reads or joins |
-| App built from `main`, host present | The chat moves to generation 2 in 4 s. Turns store rows and reach it |
+| App built from `main`, host present | The thread moves to generation 2 in 4 s. Turns store rows and reach it |
 | New build installed back over it | The room's list empties. Generation 3 in 5 s, stored rows for the 10-minute hold |
 | Fresh install, room has a checkpoint, host away | Loads it with one read, and three relaunches read nothing more. Then opens with no network |
 
-**Tests only:** a Cloud machine's checkpoint and sleep as a phone sees them (`a_sleeping_machines_checkpoint…`, `a_chat_off_screen…`,
+**Tests only:** a Cloud machine's checkpoint and sleep as a phone sees them (`a_sleeping_machines_checkpoint…`, `a_thread_off_screen…`,
 with a checkpoint a host posted, not a real sandbox), and a host losing the capability. A phone with the layer on against a real
 edge with the flag off, and against `main`'s edge from before the layer, passes `a_phone_with_the_layer_works_on_an_edge_without_it`
 with the real `Client` and real workerd, but not on a simulator.

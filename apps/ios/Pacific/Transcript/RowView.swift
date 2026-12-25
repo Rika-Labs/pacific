@@ -63,7 +63,7 @@ final class RowView: UIView {
         linkElements = d.links.map { l in
             let e = UIAccessibilityElement(accessibilityContainer: self)
             let url = URL(string: l.url)
-            e.accessibilityLabel = url?.scheme == "pacific-chat" ? "Open chat" : url?.host() ?? l.url
+            e.accessibilityLabel = url?.scheme == "pacific-chat" ? "Open thread" : url?.host() ?? l.url
             e.accessibilityValue = l.url
             e.accessibilityTraits = .link
             e.accessibilityIdentifier = "transcript-link"

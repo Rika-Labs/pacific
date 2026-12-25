@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use pacific_doc::{REGISTRY_DOC_ID, RegistryDoc};
-use pacific_proto::{Chat, Device, Session, SessionStatus};
+use pacific_proto::{Thread, Device, Session, SessionStatus};
 use pacific_sync::registry::mock_server::MockRegistryServer;
 use pacific_sync::{DocsStore, RegistryClient, RegistryEvent};
 
@@ -24,8 +24,8 @@ fn device(id: &str) -> Device {
     }
 }
 
-fn chat(id: &str, device_id: &str) -> Chat {
-    Chat {
+fn thread(id: &str, device_id: &str) -> Thread {
+    Thread {
         id: id.into(),
         device_id: device_id.into(),
         title: Some("chat".into()),
@@ -41,7 +41,7 @@ fn chat(id: &str, device_id: &str) -> Chat {
         harness_session_id: None,
         harness_session_cwd: None,
         harness_session_harness: None,
-        parent_chat_id: None,
+        parent_thread_id: None,
         child_kind: None,
         space_id: None,
         last_seen_at: None,
@@ -49,6 +49,12 @@ fn chat(id: &str, device_id: &str) -> Chat {
         sleep: None,
         host_epoch: 0,
         dormant_cloud_device_id: None,
+        role: None,
+        goal: None,
+        coordinator_id: None,
+        archived_at: None,
+        artifacts: Vec::new(),
+        opening: false,
     }
 }
 
@@ -78,7 +84,7 @@ async fn two_clients_converge_and_stream_live_updates() {
     {
         let mut doc = doc_a.lock().unwrap();
         doc.upsert_device(&device("dev-a")).unwrap();
-        doc.upsert_chat(&chat("chat-1", "dev-a")).unwrap();
+        doc.upsert_thread(&thread("thread-1", "dev-a")).unwrap();
         assert_eq!(doc.pending_len(), 2);
     }
 
@@ -92,18 +98,18 @@ async fn two_clients_converge_and_stream_live_updates() {
     let client_b = RegistryClient::connect(&server.url(), doc_b.clone(), "dev-b")
         .await
         .expect("b connects");
-    wait_until(|| doc_b.lock().unwrap().read_chats().unwrap().len() == 1).await;
+    wait_until(|| doc_b.lock().unwrap().read_threads().unwrap().len() == 1).await;
 
     {
         let mut doc = doc_b.lock().unwrap();
-        assert!(doc.rename_chat("chat-1", "from b").unwrap());
+        assert!(doc.rename_thread("thread-1", "from b").unwrap());
     }
     client_b.nudge();
     wait_until(|| {
         doc_a
             .lock()
             .unwrap()
-            .chat("chat-1")
+            .thread("thread-1")
             .unwrap()
             .is_some_and(|c| c.title.as_deref() == Some("from b"))
     })
@@ -117,7 +123,7 @@ async fn two_clients_converge_and_stream_live_updates() {
             terminal_activity: None,
             running_subagents: 0,
             background_tasks: Vec::new(),
-            chat_id: "chat-1".into(),
+            thread_id: "thread-1".into(),
             device_id: "dev-a".into(),
             status: SessionStatus::Working,
             started_at: Some(ts(3_000)),
@@ -149,7 +155,7 @@ async fn cursor_delta_sync_on_reconnect() {
     let doc_a = new_doc("dev-a");
     {
         let mut doc = doc_a.lock().unwrap();
-        doc.upsert_chat(&chat("chat-1", "dev-a")).unwrap();
+        doc.upsert_thread(&thread("thread-1", "dev-a")).unwrap();
     }
     let client_a = RegistryClient::connect(&server.url(), doc_a.clone(), "dev-a")
         .await
@@ -163,8 +169,8 @@ async fn cursor_delta_sync_on_reconnect() {
     let doc_b = new_doc("dev-b");
     {
         let mut doc = doc_b.lock().unwrap();
-        doc.upsert_chat(&chat("chat-2", "dev-b")).unwrap();
-        doc.upsert_chat(&chat("chat-3", "dev-b")).unwrap();
+        doc.upsert_thread(&thread("thread-2", "dev-b")).unwrap();
+        doc.upsert_thread(&thread("thread-3", "dev-b")).unwrap();
     }
     let client_b = RegistryClient::connect(&server.url(), doc_b.clone(), "dev-b")
         .await
@@ -176,7 +182,7 @@ async fn cursor_delta_sync_on_reconnect() {
     let client_a = RegistryClient::connect(&server.url(), doc_a.clone(), "dev-a")
         .await
         .expect("a reconnects");
-    wait_until(|| doc_a.lock().unwrap().read_chats().unwrap().len() == 3).await;
+    wait_until(|| doc_a.lock().unwrap().read_threads().unwrap().len() == 3).await;
     assert!(doc_a.lock().unwrap().cursor() > cursor_before);
     client_a.shutdown().await;
 }
@@ -187,7 +193,7 @@ async fn unacked_writes_replay_idempotently_after_reconnect() {
     let doc = new_doc("dev-a");
     {
         let mut d = doc.lock().unwrap();
-        d.upsert_chat(&chat("chat-1", "dev-a")).unwrap();
+        d.upsert_thread(&thread("thread-1", "dev-a")).unwrap();
     }
     let client = RegistryClient::connect(&server.url(), doc.clone(), "dev-a")
         .await
@@ -198,7 +204,7 @@ async fn unacked_writes_replay_idempotently_after_reconnect() {
 
     {
         let mut d = doc.lock().unwrap();
-        d.rename_chat("chat-1", "replayed").unwrap();
+        d.rename_thread("thread-1", "replayed").unwrap();
     }
     client.nudge();
     wait_until(|| doc.lock().unwrap().pending_len() == 0).await;
@@ -213,7 +219,7 @@ async fn unacked_writes_replay_idempotently_after_reconnect() {
     assert_eq!(server.seq(), seq_after_first);
     assert_eq!(
         server
-            .row("chats", "chat-1")
+            .row("chats", "thread-1")
             .expect("row")
             .fields
             .get("title")
@@ -230,8 +236,8 @@ async fn server_wipe_reseeds_from_client_rows() {
     {
         let mut d = doc.lock().unwrap();
         d.upsert_device(&device("dev-a")).unwrap();
-        d.upsert_chat(&chat("chat-1", "dev-a")).unwrap();
-        d.rename_chat("chat-1", "kept title").unwrap();
+        d.upsert_thread(&thread("thread-1", "dev-a")).unwrap();
+        d.rename_thread("thread-1", "kept title").unwrap();
     }
     let client = RegistryClient::connect(&server.url(), doc.clone(), "dev-a")
         .await
@@ -250,14 +256,14 @@ async fn server_wipe_reseeds_from_client_rows() {
     wait_until(|| server.row_count() == 2).await;
     assert_eq!(
         server
-            .row("chats", "chat-1")
+            .row("chats", "thread-1")
             .expect("row")
             .fields
             .get("title")
             .and_then(|v| v.as_str()),
         Some("kept title")
     );
-    assert_eq!(doc.lock().unwrap().read_chats().unwrap().len(), 1);
+    assert_eq!(doc.lock().unwrap().read_threads().unwrap().len(), 1);
     client.shutdown().await;
 }
 
@@ -267,7 +273,7 @@ async fn gc_floor_forces_full_resync() {
     let doc_a = new_doc("dev-a");
     {
         let mut d = doc_a.lock().unwrap();
-        d.upsert_chat(&chat("chat-1", "dev-a")).unwrap();
+        d.upsert_thread(&thread("thread-1", "dev-a")).unwrap();
     }
     let client = RegistryClient::connect(&server.url(), doc_a.clone(), "dev-a")
         .await
@@ -279,7 +285,7 @@ async fn gc_floor_forces_full_resync() {
     let doc_b = new_doc("dev-b");
     {
         let mut d = doc_b.lock().unwrap();
-        d.upsert_chat(&chat("chat-2", "dev-b")).unwrap();
+        d.upsert_thread(&thread("thread-2", "dev-b")).unwrap();
     }
     let client_b = RegistryClient::connect(&server.url(), doc_b.clone(), "dev-b")
         .await
@@ -292,7 +298,7 @@ async fn gc_floor_forces_full_resync() {
     let client = RegistryClient::connect(&server.url(), doc_a.clone(), "dev-a")
         .await
         .expect("reconnects");
-    wait_until(|| doc_a.lock().unwrap().read_chats().unwrap().len() == 2).await;
+    wait_until(|| doc_a.lock().unwrap().read_threads().unwrap().len() == 2).await;
     client.shutdown().await;
 }
 
@@ -349,7 +355,7 @@ async fn persisted_doc_survives_restart_with_docs_store() {
     let doc = new_doc("dev-a");
     {
         let mut d = doc.lock().unwrap();
-        d.upsert_chat(&chat("chat-1", "dev-a")).unwrap();
+        d.upsert_thread(&thread("thread-1", "dev-a")).unwrap();
     }
     let client = RegistryClient::connect(&server.url(), doc.clone(), "dev-a")
         .await
@@ -358,7 +364,7 @@ async fn persisted_doc_survives_restart_with_docs_store() {
     wait_until(|| doc.lock().unwrap().pending_len() == 0).await;
     {
         let mut d = doc.lock().unwrap();
-        d.rename_chat("chat-1", "offline rename").unwrap();
+        d.rename_thread("thread-1", "offline rename").unwrap();
         let bytes = d.to_bytes().unwrap();
         store.save_snapshot(REGISTRY_DOC_ID, &bytes).unwrap();
         d.mark_disconnected();
@@ -379,7 +385,7 @@ async fn persisted_doc_survives_restart_with_docs_store() {
     wait_until(|| restored.lock().unwrap().pending_len() == 0).await;
     assert_eq!(
         server
-            .row("chats", "chat-1")
+            .row("chats", "thread-1")
             .expect("row")
             .fields
             .get("title")
@@ -395,7 +401,7 @@ async fn churn_stays_bounded_no_history_growth() {
     let doc = new_doc("dev-a");
     {
         let mut d = doc.lock().unwrap();
-        d.upsert_chat(&chat("chat-1", "dev-a")).unwrap();
+        d.upsert_thread(&thread("thread-1", "dev-a")).unwrap();
     }
     let client = RegistryClient::connect(&server.url(), doc.clone(), "dev-a")
         .await
@@ -411,7 +417,7 @@ async fn churn_stays_bounded_no_history_growth() {
                 terminal_activity: None,
                 running_subagents: 0,
                 background_tasks: Vec::new(),
-                chat_id: "chat-1".into(),
+                thread_id: "thread-1".into(),
                 device_id: "dev-a".into(),
                 status: if i % 2 == 0 {
                     SessionStatus::Working
@@ -457,7 +463,7 @@ async fn applied_events_fire_for_republish() {
     let mut events = client_b.events();
     {
         let mut d = client_a.doc().lock().unwrap();
-        d.upsert_chat(&chat("chat-1", "dev-a")).unwrap();
+        d.upsert_thread(&thread("thread-1", "dev-a")).unwrap();
     }
     client_a.nudge();
     let event = tokio::time::timeout(Duration::from_secs(5), async {
@@ -514,7 +520,7 @@ async fn unreadable_http_ack_retries_instead_of_stranding_the_batch() {
     let doc = new_doc("dev-a");
     {
         let mut d = doc.lock().unwrap();
-        d.upsert_chat(&chat("chat-1", "dev-a")).unwrap();
+        d.upsert_thread(&thread("thread-1", "dev-a")).unwrap();
         assert_eq!(d.pending_len(), 1);
     }
     let client = RegistryClient::connect_via_transport(
@@ -547,7 +553,7 @@ async fn unreadable_http_ack_retries_instead_of_stranding_the_batch() {
 /// A session row whose agent left a shell running with an 11 KB heredoc as
 /// its command, listed again as its description: the row the room refused
 /// as too large (176 queued rewrites in the field incident).
-fn heredoc_session(chat: &str, at: i64) -> Session {
+fn heredoc_session(thread: &str, at: i64) -> Session {
     let heredoc = format!(
         "cat > tests/settings.rs <<'EOF'\n{}EOF",
         "// settings test line\n".repeat(530)
@@ -563,7 +569,7 @@ fn heredoc_session(chat: &str, at: i64) -> Session {
             description: Some(heredoc),
             started_at: ts(3_100),
         }],
-        chat_id: chat.into(),
+        thread_id: thread.into(),
         device_id: "dev-a".into(),
         status: SessionStatus::Idle,
         started_at: Some(ts(3_000)),
@@ -581,7 +587,7 @@ async fn a_session_with_a_long_background_command_syncs_and_nothing_is_refused()
     {
         let mut d = doc.lock().unwrap();
         for i in 0..176 {
-            d.upsert_session(&heredoc_session("chat-1", 4_000 + i * 10_000))
+            d.upsert_session(&heredoc_session("thread-1", 4_000 + i * 10_000))
                 .unwrap();
         }
     }
@@ -591,7 +597,7 @@ async fn a_session_with_a_long_background_command_syncs_and_nothing_is_refused()
     client.nudge();
     wait_until(|| doc.lock().unwrap().pending_len() == 0).await;
     assert_eq!(server.refusals(), 0);
-    let row = server.row("sessions", "chat-1").expect("the session row arrived");
+    let row = server.row("sessions", "thread-1").expect("the session row arrived");
     let command = row.fields["backgroundTasks"][0]["command"].as_str().unwrap();
     assert!(command.starts_with("cat > tests/settings.rs") && command.len() <= 512);
     let first = server.push_bytes();
@@ -616,17 +622,17 @@ async fn refused_batch_over_the_socket(legacy: bool) {
     let doc = new_doc("dev-a");
     {
         let mut d = doc.lock().unwrap();
-        d.upsert_chat(&chat("poison", "dev-a")).unwrap();
-        d.upsert_chat(&chat("chat-2", "dev-a")).unwrap();
-        d.upsert_chat(&chat("chat-3", "dev-a")).unwrap();
+        d.upsert_thread(&thread("poison", "dev-a")).unwrap();
+        d.upsert_thread(&thread("thread-2", "dev-a")).unwrap();
+        d.upsert_thread(&thread("thread-3", "dev-a")).unwrap();
     }
     let client = RegistryClient::connect(&server.url(), doc.clone(), "dev-a")
         .await
         .expect("connects");
     client.nudge();
     // The writes behind the refused one land either way.
-    wait_until(|| server.row("chats", "chat-3").is_some()).await;
-    assert!(server.row("chats", "chat-2").is_some());
+    wait_until(|| server.row("chats", "thread-3").is_some()).await;
+    assert!(server.row("chats", "thread-2").is_some());
     assert!(server.row("chats", "poison").is_none());
     if legacy {
         // Unnamed refusal: the batch can't be told apart, so it stays queued
@@ -720,9 +726,9 @@ async fn refused_batch_over_https(named: bool) {
     {
         let mut d = doc.lock().unwrap();
         // The refused batch is the oldest: it heads the queue.
-        d.upsert_chat(&chat("poison", "dev-a")).unwrap();
-        d.upsert_chat(&chat("chat-2", "dev-a")).unwrap();
-        d.upsert_chat(&chat("chat-3", "dev-a")).unwrap();
+        d.upsert_thread(&thread("poison", "dev-a")).unwrap();
+        d.upsert_thread(&thread("thread-2", "dev-a")).unwrap();
+        d.upsert_thread(&thread("thread-3", "dev-a")).unwrap();
     }
     let client = RegistryClient::connect_via_transport(
         Arc::new(pacific_sync::StaticUrl("ws://127.0.0.1:1/ws".into())),
@@ -740,7 +746,7 @@ async fn refused_batch_over_https(named: bool) {
     // Before, the cycle stopped at the refused head and nothing behind it
     // was ever sent while the socket stayed down.
     wait_until(|| acked.lock().unwrap().len() >= 2).await;
-    assert_eq!(acked.lock().unwrap()[..2], ["upsert chat-2", "upsert chat-3"]);
+    assert_eq!(acked.lock().unwrap()[..2], ["upsert thread-2", "upsert thread-3"]);
     if named {
         wait_until(|| doc.lock().unwrap().pending_len() == 0).await;
     } else {
@@ -763,17 +769,17 @@ async fn https_sync_retires_a_batch_refused_for_good() {
 #[tokio::test]
 async fn https_sync_keeps_writes_to_a_row_whose_create_it_keeps_for_a_retry() {
     // The queue as a cycle that kept the refused create leaves it: a rename
-    // of that chat queued while the create was in flight is a batch of its
-    // own, and so is an unrelated chat.
+    // of that thread queued while the create was in flight is a batch of its
+    // own, and so is an unrelated thread.
     let acked = Arc::new(Mutex::new(Vec::new()));
     let deployed = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let doc = new_doc("dev-a");
     {
         let mut d = doc.lock().unwrap();
-        d.upsert_chat(&chat("poison", "dev-a")).unwrap();
+        d.upsert_thread(&thread("poison", "dev-a")).unwrap();
         assert_eq!(d.take_pushable_over_https().len(), 1);
-        assert!(d.rename_chat("poison", "Renamed").unwrap());
-        d.upsert_chat(&chat("chat-3", "dev-a")).unwrap();
+        assert!(d.rename_thread("poison", "Renamed").unwrap());
+        d.upsert_thread(&thread("thread-3", "dev-a")).unwrap();
         d.release_https();
         assert_eq!(d.pending_len(), 3);
     }
@@ -790,12 +796,12 @@ async fn https_sync_keeps_writes_to_a_row_whose_create_it_keeps_for_a_retry() {
     )
     .await
     .expect("transport clients construct immediately");
-    // The unrelated chat lands; the rename waits with the create it needs
+    // The unrelated thread lands; the rename waits with the create it needs
     // (sent, the room would ack it as a no-op and it would be gone).
-    wait_until(|| acked.lock().unwrap().iter().any(|op| op == "upsert chat-3")).await;
+    wait_until(|| acked.lock().unwrap().iter().any(|op| op == "upsert thread-3")).await;
     wait_until(|| client.stats().rejected >= 1).await;
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    assert_eq!(*acked.lock().unwrap(), ["upsert chat-3"]);
+    assert_eq!(*acked.lock().unwrap(), ["upsert thread-3"]);
     assert_eq!(doc.lock().unwrap().pending_len(), 2);
 
     // A room that takes the create: a later cycle (the next dial's backoff,
@@ -804,7 +810,7 @@ async fn https_sync_keeps_writes_to_a_row_whose_create_it_keeps_for_a_retry() {
     wait_until(|| doc.lock().unwrap().pending_len() == 0).await;
     assert_eq!(
         *acked.lock().unwrap(),
-        ["upsert chat-3", "upsert poison", "update poison"]
+        ["upsert thread-3", "upsert poison", "update poison"]
     );
     client.shutdown().await;
 }
@@ -851,7 +857,7 @@ impl pacific_sync::registry::RegistryTransport for GatedTransport {
 #[tokio::test]
 async fn a_rename_queued_while_https_holds_the_create_reaches_the_room_after_it() {
     // A network that won't pass the socket: the client syncs over HTTPS,
-    // whose push of the chat's create is slow to come back.
+    // whose push of the thread's create is slow to come back.
     let server = Arc::new(MockRegistryServer::start().await);
     server.set_refuse_joins(true);
     let gate = Arc::new(tokio::sync::Notify::new());
@@ -859,7 +865,7 @@ async fn a_rename_queued_while_https_holds_the_create_reaches_the_room_after_it(
     let doc = new_doc("dev-a");
     doc.lock()
         .unwrap()
-        .upsert_chat(&chat("chat-1", "dev-a"))
+        .upsert_thread(&thread("thread-1", "dev-a"))
         .unwrap();
     let client = RegistryClient::connect_via_transport(
         Arc::new(pacific_sync::StaticUrl(server.url())),
@@ -878,29 +884,29 @@ async fn a_rename_queued_while_https_holds_the_create_reaches_the_room_after_it(
     wait_until(|| pushes.load(std::sync::atomic::Ordering::SeqCst) == 1).await;
     assert!(!client.stats().connected);
 
-    // The socket rejoins while HTTPS still holds the create, and the chat
+    // The socket rejoins while HTTPS still holds the create, and the thread
     // is renamed.
     server.set_refuse_joins(false);
     wait_until(|| client.stats().connected).await;
-    assert!(doc.lock().unwrap().rename_chat("chat-1", "Renamed").unwrap());
+    assert!(doc.lock().unwrap().rename_thread("thread-1", "Renamed").unwrap());
     client.nudge();
     tokio::time::sleep(Duration::from_millis(300)).await;
     // Before, the socket sent the rename at once: an update of a row the
     // room doesn't have, acked as a no-op and retired, and the create,
-    // landing after it, left the chat with its old title.
+    // landing after it, left the thread with its old title.
     assert_eq!(
         server.pushes("dev-a"),
         0,
         "nothing reached the room past the create HTTPS holds"
     );
-    assert!(server.row("chats", "chat-1").is_none());
+    assert!(server.row("chats", "thread-1").is_none());
     assert_eq!(doc.lock().unwrap().pending_len(), 2);
 
     // The create lands; the rename follows it.
     gate.notify_one();
     wait_until(|| {
         server
-            .row("chats", "chat-1")
+            .row("chats", "thread-1")
             .is_some_and(|row| row.fields["title"] == "Renamed")
     })
     .await;
@@ -968,14 +974,14 @@ fn slow_pull_transport(server: &Arc<MockRegistryServer>, gate_pulls: bool) -> Sl
 
 #[tokio::test]
 async fn an_https_pull_older_than_what_the_socket_applied_meanwhile_puts_nothing_back() {
-    // Over HTTPS the chat's create lands, and the cycle's pull reads the
-    // room (the chat as created) but is slow to come back.
+    // Over HTTPS the thread's create lands, and the cycle's pull reads the
+    // room (the thread as created) but is slow to come back.
     let server = Arc::new(MockRegistryServer::start().await);
     server.set_refuse_joins(true);
     let doc = new_doc("dev-a");
     doc.lock()
         .unwrap()
-        .upsert_chat(&chat("chat-1", "dev-a"))
+        .upsert_thread(&thread("thread-1", "dev-a"))
         .unwrap();
     let transport = slow_pull_transport(&server, true);
     let (gate, pulls, answered) = (
@@ -995,11 +1001,11 @@ async fn an_https_pull_older_than_what_the_socket_applied_meanwhile_puts_nothing
     wait_until(|| pulls.load(std::sync::atomic::Ordering::SeqCst) == 1).await;
     assert_eq!(doc.lock().unwrap().pending_len(), 0);
 
-    // The socket joins meanwhile, and the chat is renamed over it: rows
+    // The socket joins meanwhile, and the thread is renamed over it: rows
     // applied, batch acked.
     server.set_refuse_joins(false);
     wait_until(|| client.stats().connected).await;
-    assert!(doc.lock().unwrap().rename_chat("chat-1", "Renamed").unwrap());
+    assert!(doc.lock().unwrap().rename_thread("thread-1", "Renamed").unwrap());
     client.nudge();
     wait_until(|| {
         let d = doc.lock().unwrap();
@@ -1015,7 +1021,7 @@ async fn an_https_pull_older_than_what_the_socket_applied_meanwhile_puts_nothing
     {
         let d = doc.lock().unwrap();
         assert_eq!(
-            d.chat("chat-1").unwrap().unwrap().title.as_deref(),
+            d.thread("thread-1").unwrap().unwrap().title.as_deref(),
             Some("Renamed")
         );
         assert_eq!(d.cursor(), 2);
@@ -1025,18 +1031,18 @@ async fn an_https_pull_older_than_what_the_socket_applied_meanwhile_puts_nothing
 
 #[tokio::test]
 async fn a_rename_waits_across_the_handover_for_a_create_the_room_may_yet_take() {
-    // The room refuses the chat's create, not for good (a field it doesn't
-    // know yet), and acks an update of the chat as a no-op. The rename was
+    // The room refuses the thread's create, not for good (a field it doesn't
+    // know yet), and acks an update of the thread as a no-op. The rename was
     // queued while the create was out, a batch of its own.
     let server = Arc::new(MockRegistryServer::start().await);
     server.set_refuse_joins(true);
-    server.refuse_create(Some("chat-1"));
+    server.refuse_create(Some("thread-1"));
     let doc = new_doc("dev-a");
     {
         let mut d = doc.lock().unwrap();
-        d.upsert_chat(&chat("chat-1", "dev-a")).unwrap();
+        d.upsert_thread(&thread("thread-1", "dev-a")).unwrap();
         let _ = d.take_pushable();
-        assert!(d.rename_chat("chat-1", "Renamed").unwrap());
+        assert!(d.rename_thread("thread-1", "Renamed").unwrap());
         d.mark_disconnected();
         assert_eq!(d.pending_len(), 2);
     }
@@ -1070,7 +1076,7 @@ async fn a_rename_waits_across_the_handover_for_a_create_the_room_may_yet_take()
     server.drop_all_connections();
     wait_until(|| {
         server
-            .row("chats", "chat-1")
+            .row("chats", "thread-1")
             .is_some_and(|row| row.fields["title"] == "Renamed")
     })
     .await;

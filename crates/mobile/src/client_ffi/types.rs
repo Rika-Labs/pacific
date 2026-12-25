@@ -261,7 +261,7 @@ pub struct Connectivity {
     pub state: ConnectivityState,
     pub retry_at_ms: Option<i64>,
     pub last_failure: Option<String>,
-    pub degraded_chats: Vec<String>,
+    pub degraded_threads: Vec<String>,
 }
 
 impl From<zc::Connectivity> for Connectivity {
@@ -275,7 +275,7 @@ impl From<zc::Connectivity> for Connectivity {
             },
             retry_at_ms: c.retry_at_ms,
             last_failure: c.last_failure,
-            degraded_chats: c.degraded_chats,
+            degraded_threads: c.degraded_threads,
         }
     }
 }
@@ -286,11 +286,11 @@ pub enum ClientEvent {
         revision: u64,
     },
     SessionChanged {
-        chat_id: String,
+        thread_id: String,
         revision: u64,
     },
     ComposerChanged {
-        chat_id: String,
+        thread_id: String,
         revision: u64,
     },
     ConnectivityChanged {
@@ -310,11 +310,11 @@ impl From<zc::ClientEvent> for ClientEvent {
             zc::ClientEvent::WorkspaceChanged { revision } => {
                 ClientEvent::WorkspaceChanged { revision }
             }
-            zc::ClientEvent::SessionChanged { chat_id, revision } => {
-                ClientEvent::SessionChanged { chat_id, revision }
+            zc::ClientEvent::SessionChanged { thread_id, revision } => {
+                ClientEvent::SessionChanged { thread_id, revision }
             }
-            zc::ClientEvent::ComposerChanged { chat_id, revision } => {
-                ClientEvent::ComposerChanged { chat_id, revision }
+            zc::ClientEvent::ComposerChanged { thread_id, revision } => {
+                ClientEvent::ComposerChanged { thread_id, revision }
             }
             zc::ClientEvent::ConnectivityChanged(c) => ClientEvent::ConnectivityChanged {
                 connectivity: c.into(),
@@ -328,7 +328,7 @@ impl From<zc::ClientEvent> for ClientEvent {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum ChatIndicator {
+pub enum ThreadIndicator {
     Working,
     AwaitingInput,
     Waiting,
@@ -337,15 +337,15 @@ pub enum ChatIndicator {
     Idle,
 }
 
-impl From<zc::ChatIndicator> for ChatIndicator {
-    fn from(i: zc::ChatIndicator) -> Self {
+impl From<zc::ThreadIndicator> for ThreadIndicator {
+    fn from(i: zc::ThreadIndicator) -> Self {
         match i {
-            zc::ChatIndicator::Working => ChatIndicator::Working,
-            zc::ChatIndicator::Waiting => ChatIndicator::Waiting,
-            zc::ChatIndicator::AwaitingInput => ChatIndicator::AwaitingInput,
-            zc::ChatIndicator::Errored => ChatIndicator::Errored,
-            zc::ChatIndicator::Completed => ChatIndicator::Completed,
-            zc::ChatIndicator::Idle => ChatIndicator::Idle,
+            zc::ThreadIndicator::Working => ThreadIndicator::Working,
+            zc::ThreadIndicator::Waiting => ThreadIndicator::Waiting,
+            zc::ThreadIndicator::AwaitingInput => ThreadIndicator::AwaitingInput,
+            zc::ThreadIndicator::Errored => ThreadIndicator::Errored,
+            zc::ThreadIndicator::Completed => ThreadIndicator::Completed,
+            zc::ThreadIndicator::Idle => ThreadIndicator::Idle,
         }
     }
 }
@@ -429,8 +429,8 @@ pub struct SessionRow {
     pub reasoning: Option<String>,
     pub branch: Option<String>,
     pub cwd: Option<String>,
-    pub indicator: ChatIndicator,
-    pub host_indicator: ChatIndicator,
+    pub indicator: ThreadIndicator,
+    pub host_indicator: ThreadIndicator,
     pub working_since_ms: Option<i64>,
     pub last_activity_ms: i64,
     pub time_label: String,
@@ -441,7 +441,7 @@ pub struct SessionRow {
     pub section_id: Option<String>,
     pub pull_request: Option<PullRequest>,
     pub send_state: Option<SendState>,
-    pub parent_chat_id: Option<String>,
+    pub parent_thread_id: Option<String>,
     pub delegated: bool,
     pub waiting_on: Vec<String>,
     pub waiting_since_ms: Option<i64>,
@@ -450,6 +450,10 @@ pub struct SessionRow {
     pub sleep_until_ms: Option<i64>,
     pub woke_at_ms: Option<i64>,
     pub waits_on_process: bool,
+    pub is_space: bool,
+    pub goal: Option<String>,
+    pub coordinator_id: Option<String>,
+    pub space_thread_count: u32,
 }
 
 impl From<&zc::SessionRow> for SessionRow {
@@ -488,7 +492,7 @@ impl From<&zc::SessionRow> for SessionRow {
             section_id: r.section_id.clone(),
             pull_request: r.pull_request.as_ref().map(PullRequest::from),
             send_state: r.send_state.map(Into::into),
-            parent_chat_id: r.parent_chat_id.clone(),
+            parent_thread_id: r.parent_thread_id.clone(),
             delegated: r.delegated,
             waiting_on: r.waiting_on.clone(),
             waiting_since_ms: r.waiting_since_ms,
@@ -497,6 +501,10 @@ impl From<&zc::SessionRow> for SessionRow {
             sleep_until_ms: r.sleep_until_ms,
             woke_at_ms: r.woke_at_ms,
             waits_on_process: r.waits_on_process,
+            is_space: r.is_space,
+            goal: r.goal.clone(),
+            coordinator_id: r.coordinator_id.clone(),
+            space_thread_count: r.space_thread_count,
         }
     }
 }
@@ -515,6 +523,7 @@ pub struct SectionView {
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct FrontPage {
+    pub spaces: Vec<SessionRow>,
     pub pinned: Vec<SessionRow>,
     pub sections: Vec<SectionView>,
     pub recent: Vec<SessionRow>,
@@ -523,6 +532,7 @@ pub struct FrontPage {
 impl From<&zc::FrontPage> for FrontPage {
     fn from(f: &zc::FrontPage) -> Self {
         Self {
+            spaces: rows(&f.spaces),
             pinned: rows(&f.pinned),
             sections: f
                 .sections
@@ -554,7 +564,7 @@ pub struct ProjectView {
     pub created_at_ms: i64,
     pub group_key: String,
     pub group_name: String,
-    pub indicator: ChatIndicator,
+    pub indicator: ThreadIndicator,
     pub unseen_count: u32,
     pub sessions: Vec<SessionRow>,
 }
@@ -699,7 +709,7 @@ pub enum SandboxLevel {
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
-pub struct ChatConfig {
+pub struct ThreadConfig {
     pub harness: String,
     pub model: Option<String>,
     pub reasoning: Option<String>,
@@ -722,8 +732,8 @@ fn from_wire<T: serde::de::DeserializeOwned>(value: &str, what: &str) -> CoreRes
     })
 }
 
-impl From<&zc::ChatConfig> for ChatConfig {
-    fn from(c: &zc::ChatConfig) -> Self {
+impl From<&zc::ThreadConfig> for ThreadConfig {
+    fn from(c: &zc::ThreadConfig) -> Self {
         Self {
             harness: wire(&c.harness),
             model: c.model.clone(),
@@ -745,10 +755,10 @@ impl From<&zc::ChatConfig> for ChatConfig {
     }
 }
 
-impl TryFrom<ChatConfig> for zc::ChatConfig {
+impl TryFrom<ThreadConfig> for zc::ThreadConfig {
     type Error = CoreError;
 
-    fn try_from(c: ChatConfig) -> CoreResult<Self> {
+    fn try_from(c: ThreadConfig) -> CoreResult<Self> {
         let raw = c.reasoning.filter(|r| !r.is_empty());
         let reasoning = raw
             .as_deref()
@@ -758,7 +768,7 @@ impl TryFrom<ChatConfig> for zc::ChatConfig {
                 message: format!("unknown harness `{}`", c.harness),
             }
         })?;
-        Ok(zc::ChatConfig {
+        Ok(zc::ThreadConfig {
             harness,
             model: c.model,
             unrecognized_reasoning: raw.filter(|_| reasoning.is_none()),
@@ -781,8 +791,8 @@ impl TryFrom<ChatConfig> for zc::ChatConfig {
 }
 
 /// The phone's config record has no access mode, plan flag or raw sandbox value, so a save keeps
-/// the chat's own.
-pub(crate) fn keep_what_the_phone_cannot_edit(next: &mut zc::ChatConfig, current: &zc::ChatConfig) {
+/// the thread's own.
+pub(crate) fn keep_what_the_phone_cannot_edit(next: &mut zc::ThreadConfig, current: &zc::ThreadConfig) {
     next.access = current.access;
     next.plan = current.plan;
     if next.sandbox == current.sandbox && next.unrecognized_sandbox.is_none() {
@@ -799,7 +809,7 @@ pub enum SessionTarget {
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct NewSession {
     pub target: SessionTarget,
-    pub config: Option<ChatConfig>,
+    pub config: Option<ThreadConfig>,
     pub branch: Option<String>,
     pub cwd: Option<String>,
     pub title: Option<String>,
@@ -820,6 +830,32 @@ impl TryFrom<NewSession> for zc::NewSession {
             branch: n.branch,
             cwd: n.cwd,
             title: n.title,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct NewSpace {
+    pub target: SessionTarget,
+    pub title: String,
+    pub goal: Option<String>,
+    pub config: Option<ThreadConfig>,
+}
+
+impl TryFrom<NewSpace> for zc::NewSpace {
+    type Error = CoreError;
+
+    fn try_from(n: NewSpace) -> CoreResult<Self> {
+        Ok(zc::NewSpace {
+            target: match n.target {
+                SessionTarget::Project { space_id } => zc::SessionTarget::Project { space_id },
+                SessionTarget::Projectless { device_id } => {
+                    zc::SessionTarget::Projectless { device_id }
+                }
+            },
+            title: n.title,
+            goal: n.goal,
+            config: n.config.map(TryInto::try_into).transpose()?,
         })
     }
 }
@@ -1023,11 +1059,11 @@ pub struct PushPrefs {
 }
 
 #[cfg(test)]
-mod chat_config_tests {
+mod thread_config_tests {
     use super::*;
 
-    fn phone_config(reasoning: &str) -> ChatConfig {
-        ChatConfig {
+    fn phone_config(reasoning: &str) -> ThreadConfig {
+        ThreadConfig {
             harness: "codex".into(),
             model: Some("gpt-6.3-astra".into()),
             reasoning: Some(reasoning.into()),
@@ -1038,18 +1074,18 @@ mod chat_config_tests {
 
     #[test]
     fn persistent_reaches_the_phone_as_itself() {
-        let core: zc::ChatConfig = serde_json::from_value(serde_json::json!({
+        let core: zc::ThreadConfig = serde_json::from_value(serde_json::json!({
             "harness": "codex",
             "model": "gpt-6.3-astra",
             "reasoning": "persistent",
             "sandbox": "workspace-write"
         }))
         .unwrap();
-        let phone = ChatConfig::from(&core);
+        let phone = ThreadConfig::from(&core);
         assert_eq!(phone.harness, "codex");
         assert_eq!(phone.model.as_deref(), Some("gpt-6.3-astra"));
         assert_eq!(phone.reasoning.as_deref(), Some("persistent"));
-        let back = zc::ChatConfig::try_from(phone).unwrap();
+        let back = zc::ThreadConfig::try_from(phone).unwrap();
         assert_eq!(
             back.reasoning,
             Some(pacific_proto::ReasoningLevel::Persistent)
@@ -1058,27 +1094,27 @@ mod chat_config_tests {
 
     #[test]
     fn a_level_this_build_does_not_know_shows_and_saves_as_itself() {
-        let core: zc::ChatConfig = serde_json::from_value(serde_json::json!({
+        let core: zc::ThreadConfig = serde_json::from_value(serde_json::json!({
             "harness": "codex",
             "model": "gpt-6.3-astra",
             "reasoning": "hyperfocus",
             "sandbox": "workspace-write"
         }))
         .unwrap();
-        let phone = ChatConfig::from(&core);
+        let phone = ThreadConfig::from(&core);
         assert_eq!(phone.model.as_deref(), Some("gpt-6.3-astra"));
         assert_eq!(phone.reasoning.as_deref(), Some("hyperfocus"));
 
-        let saved = zc::ChatConfig::try_from(phone_config("hyperfocus")).unwrap();
+        let saved = zc::ThreadConfig::try_from(phone_config("hyperfocus")).unwrap();
         assert_eq!(saved.reasoning, None);
         assert_eq!(
             serde_json::to_value(&saved).unwrap()["reasoning"],
             serde_json::json!("hyperfocus")
         );
-        let known = zc::ChatConfig::try_from(phone_config("xhigh")).unwrap();
+        let known = zc::ThreadConfig::try_from(phone_config("xhigh")).unwrap();
         assert_eq!(known.reasoning, Some(pacific_proto::ReasoningLevel::XHigh));
         assert_eq!(known.unrecognized_reasoning, None);
-        let empty = zc::ChatConfig::try_from(phone_config("")).unwrap();
+        let empty = zc::ThreadConfig::try_from(phone_config("")).unwrap();
         assert_eq!(
             (empty.reasoning, empty.unrecognized_reasoning),
             (None, None)
@@ -1087,27 +1123,27 @@ mod chat_config_tests {
 
     #[test]
     fn a_provider_this_build_does_not_know_shows_and_saves_as_itself() {
-        let core: zc::ChatConfig = serde_json::from_value(serde_json::json!({
+        let core: zc::ThreadConfig = serde_json::from_value(serde_json::json!({
             "harness": "nova-code",
             "model": "nova-2",
             "reasoning": "high",
             "sandbox": "network-jail"
         }))
         .unwrap();
-        let phone = ChatConfig::from(&core);
+        let phone = ThreadConfig::from(&core);
         assert_eq!(phone.harness, "nova-code");
         assert_eq!(phone.model.as_deref(), Some("nova-2"));
         assert_eq!(phone.reasoning.as_deref(), Some("high"));
-        let saved = zc::ChatConfig::try_from(phone).unwrap();
+        let saved = zc::ThreadConfig::try_from(phone).unwrap();
         assert_eq!(saved.harness, core.harness);
         let mut bad = phone_config("high");
         bad.harness = "Not A Slug".into();
-        assert!(zc::ChatConfig::try_from(bad).is_err());
+        assert!(zc::ThreadConfig::try_from(bad).is_err());
     }
 
     #[test]
     fn a_save_from_the_phone_keeps_access_plan_and_a_newer_sandbox() {
-        let current: zc::ChatConfig = serde_json::from_value(serde_json::json!({
+        let current: zc::ThreadConfig = serde_json::from_value(serde_json::json!({
             "harness": "codex",
             "model": "gpt-6.3-astra",
             "reasoning": "persistent",
@@ -1116,10 +1152,10 @@ mod chat_config_tests {
             "plan": true
         }))
         .unwrap();
-        let mut phone = ChatConfig::from(&current);
+        let mut phone = ThreadConfig::from(&current);
         phone.model = Some("gpt-6.2-sol".into());
         phone.reasoning = Some("xhigh".into());
-        let mut next = zc::ChatConfig::try_from(phone).unwrap();
+        let mut next = zc::ThreadConfig::try_from(phone).unwrap();
         keep_what_the_phone_cannot_edit(&mut next, &current);
         assert_eq!(next.model.as_deref(), Some("gpt-6.2-sol"));
         assert_eq!(next.reasoning, Some(pacific_proto::ReasoningLevel::XHigh));
@@ -1127,9 +1163,9 @@ mod chat_config_tests {
         assert!(next.plan);
         assert_eq!(next.sandbox_wire(), "network-jail");
 
-        let mut phone = ChatConfig::from(&current);
+        let mut phone = ThreadConfig::from(&current);
         phone.sandbox = SandboxLevel::WorkspaceWrite;
-        let mut next = zc::ChatConfig::try_from(phone).unwrap();
+        let mut next = zc::ThreadConfig::try_from(phone).unwrap();
         keep_what_the_phone_cannot_edit(&mut next, &current);
         assert_eq!(
             next.sandbox_wire(),

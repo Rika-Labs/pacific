@@ -14,7 +14,7 @@ use pacific_proto::{
     SteeringMode,
 };
 
-const CHAT: &str = "chat-sleep-quiesce";
+const THREAD: &str = "thread-sleep-quiesce";
 
 struct HoldingHarness {
     release: Arc<Notify>,
@@ -95,7 +95,7 @@ async fn wait_for(mut predicate: impl FnMut() -> bool, what: &str) {
 fn answered(core: &EngineCore, prompt: &str) -> bool {
     let text = format!("answered: {prompt}");
     core.doc_host
-        .open(CHAT)
+        .open(THREAD)
         .ok()
         .and_then(|h| h.doc().read_entries().ok())
         .unwrap_or_default()
@@ -111,7 +111,7 @@ fn answered(core: &EngineCore, prompt: &str) -> bool {
 
 fn user_message(core: &EngineCore, id: &str) -> bool {
     core.doc_host
-        .open(CHAT)
+        .open(THREAD)
         .ok()
         .and_then(|h| h.doc().read_entries().ok())
         .unwrap_or_default()
@@ -122,7 +122,7 @@ fn user_message(core: &EngineCore, id: &str) -> bool {
 fn send(core: &EngineCore, id: &str, prompt: &str) {
     core.doc_host
         .queue_command(
-            CHAT,
+            THREAD,
             SessionCommandPayload::Run {
                 request: RunRequest {
                     mcp: None,
@@ -152,23 +152,23 @@ fn send(core: &EngineCore, id: &str, prompt: &str) {
         .expect("queue run command");
 }
 
-async fn create_chat(core: &EngineCore) {
+async fn create_thread(core: &EngineCore) {
     let client = pacific_rpc::memory_client(core.rpc_service());
     client
         .call(
             pacific_rpc::methods::MUTATE,
-            serde_json::json!({ "op": "createChat", "chatId": CHAT, "deviceId": core.device_id }),
+            serde_json::json!({ "op": "createChat", "chatId": THREAD, "deviceId": core.device_id }),
         )
         .await
         .expect("createChat");
-    core.workspace.rename_chat(CHAT, "Pre-titled").unwrap();
+    core.workspace.rename_thread(THREAD, "Pre-titled").unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_message_sent_while_the_machine_goes_to_sleep_waits_instead_of_being_cut_off() {
     let tmp = tempfile::tempdir().unwrap();
     let core = assemble(tmp.path(), Arc::new(Notify::new()));
-    create_chat(&core).await;
+    create_thread(&core).await;
     send(&core, "m-before", "before the sleep");
     wait_for(|| answered(&core, "before the sleep"), "the first turn").await;
 
@@ -198,7 +198,7 @@ async fn a_turn_in_flight_declines_the_sleep_and_work_goes_on() {
     let tmp = tempfile::tempdir().unwrap();
     let release = Arc::new(Notify::new());
     let core = assemble(tmp.path(), release.clone());
-    create_chat(&core).await;
+    create_thread(&core).await;
     send(&core, "m-long", "hold on");
     wait_for(|| user_message(&core, "m-long"), "the long turn to start").await;
 

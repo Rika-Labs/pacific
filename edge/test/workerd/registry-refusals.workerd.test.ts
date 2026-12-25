@@ -16,15 +16,15 @@ const hlc = () => `${String(Date.now()).padStart(13, "0")}-${String(++tick % 1_0
 
 /** A session row whose background task carries an 11 KB heredoc twice, as
  * a command and as its description: the shape that was refused. */
-const oversizedSession = (chat: string): Op => {
+const oversizedSession = (thread: string): Op => {
   const heredoc = `cat > tests/settings.rs <<'EOF'\n${"// settings test line\n".repeat(530)}EOF`;
   return {
     kind: "sessions",
-    id: chat,
+    id: thread,
     op: "upsert",
     hlc: hlc(),
     set: {
-      chatId: chat,
+      chatId: thread,
       deviceId: "mac",
       status: "idle",
       updatedAt: Date.now(),
@@ -32,7 +32,7 @@ const oversizedSession = (chat: string): Op => {
     }
   };
 };
-const smallChat = (id: string): Op => ({ kind: "chats", id, op: "upsert", hlc: hlc(), set: { id, deviceId: "mac", title: "Fix login" } });
+const smallThread = (id: string): Op => ({ kind: "chats", id, op: "upsert", hlc: hlc(), set: { id, deviceId: "mac", title: "Fix login" } });
 
 const pushHttp = (name: string, batch: string, ops: Op[]) =>
   room(name).fetch("https://registry/push?device=mac", {
@@ -53,7 +53,7 @@ describe("a refused push names its batch", () => {
       batch: "b-big",
       permanent: true
     });
-    const next = await pushHttp("http-refusal", "b-next", [smallChat("c2")]);
+    const next = await pushHttp("http-refusal", "b-next", [smallThread("c2")]);
     expect(next.status).toBe(200);
     expect(await next.json()).toMatchObject({ batch: "b-next", applied: 1 });
   });
@@ -72,7 +72,7 @@ describe("a refused push names its batch", () => {
     const refused = await room("http-malformed").fetch("https://registry/push?device=mac", {
       method: "POST",
       headers: H,
-      body: JSON.stringify({ ops: [smallChat("c1")] })
+      body: JSON.stringify({ ops: [smallThread("c1")] })
     });
     expect(refused.status).toBe(400);
     expect(await refused.json()).toEqual({ error: "bad_push", message: "malformed push" });
@@ -88,7 +88,7 @@ describe("a refused push names its batch", () => {
     await expect.poll(() => frames.some((f) => f.t === "state")).toBe(true);
 
     socket.send(JSON.stringify({ t: "push", batch: "b-big", ops: [oversizedSession("c1")] }));
-    socket.send(JSON.stringify({ t: "push", batch: "b-next", ops: [smallChat("c2")] }));
+    socket.send(JSON.stringify({ t: "push", batch: "b-next", ops: [smallThread("c2")] }));
     await expect.poll(() => frames.some((f) => f.t === "ack" && f.batch === "b-next")).toBe(true);
     expect(frames.find((f) => f.t === "error")).toEqual({
       t: "error",

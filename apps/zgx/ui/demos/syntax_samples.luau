@@ -391,7 +391,7 @@ the _plan mode_ notes.
 
 - [x] Access modes for every agent
 - [ ] Folded bubbles fade out
-1. Long chats scroll smoothly again
+1. Long threads scroll smoothly again
 
 > Upgrade with the in-app updater; no restart needed.
 

@@ -149,7 +149,7 @@ pub(crate) fn read_handoff_applied_marker(
 }
 
 fn native_export_request(
-    chat: &pacific_proto::Chat,
+    chat: &pacific_proto::Thread,
     cwd: &Path,
     data_dir: &Path,
 ) -> Option<NativeSessionExportRequest> {
@@ -212,7 +212,7 @@ fn refuse_cloud_peer(method: &str) -> Result<(), RpcError> {
 impl EngineRpc {
     fn resolve_local_handoff_dir(
         &self,
-        chat: &pacific_proto::Chat,
+        chat: &pacific_proto::Thread,
         target_cwd: Option<&str>,
         target_space_id: Option<&str>,
     ) -> Result<PathBuf, RpcError> {
@@ -283,7 +283,7 @@ impl EngineRpc {
     ) -> Result<(String, handoff::HandoffManifest), RpcError> {
         let chat = self
             .workspace
-            .chat(chat_id)
+            .thread(chat_id)
             .map_err(failed)?
             .ok_or_else(|| RpcError::Failed(format!("Chat not found: {chat_id}")))?;
         let local_id = self.workspace.device_id();
@@ -386,7 +386,7 @@ impl EngineRpc {
         }
         let chat = self
             .workspace
-            .chat(chat_id)
+            .thread(chat_id)
             .map_err(failed)?
             .ok_or_else(|| RpcError::Failed(format!("Chat not found: {chat_id}")))?;
         let target_dir = self.resolve_local_handoff_dir(&chat, target_cwd, target_space_id)?;
@@ -500,7 +500,7 @@ impl EngineRpc {
         let p: MoveChatHostParams = parse_params(params)?;
         let chat = self
             .workspace
-            .chat(&p.chat_id)
+            .thread(&p.chat_id)
             .map_err(failed)?
             .ok_or_else(|| RpcError::Failed(format!("Chat not found: {}", p.chat_id)))?;
         let local_id = self.workspace.device_id().to_owned();

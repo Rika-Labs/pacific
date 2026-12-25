@@ -1,18 +1,18 @@
--- Review comments on a file's lines (the shipping app's comments.rs): left on a line of the editor, staged on the chat's composer, folded into the next message as
+-- Review comments on a file's lines (the shipping app's comments.rs): left on a line of the editor, staged on the thread's composer, folded into the next message as
 
 export type Comment = { id: string, line: number, body: string }
 
 local M = {}
 
-local function chat(): any?
+local function thread(): any?
 	local ok, shared = pcall(function(): any
-		return (require :: any)("@app/screens/chat/shared")
+		return (require :: any)("@app/screens/thread/shared")
 	end)
 	return if ok then shared else nil
 end
 
 local function call(name: string): ((...any) -> any)?
-	local shared = chat()
+	local shared = thread()
 	if shared and type(shared[name]) == "function" then
 		return shared[name]
 	end
@@ -29,7 +29,7 @@ function M.add(c: { path: string, line: number, body: string, root: string? }): 
 end
 
 function M.of(root: string?, path: string): { Comment }
-	local shared = chat()
+	local shared = thread()
 	if not shared or not shared.cargo then
 		return {}
 	end

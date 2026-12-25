@@ -64,8 +64,8 @@ enum Command {
     #[command(about = "Trigger an Appshot in the running headed instance (desktop shortcut fallback).")]
     Appshot,
     #[command(
-        about = "Serve the Pacific MCP (Model Context Protocol) server on stdin/stdout, proxying to the running engine's IPC. Agents use it to create, read, and message chats. Logs go to stderr; stdout is the protocol.",
-        long_about = "Serve the Pacific MCP (Model Context Protocol) server on stdin/stdout, proxying to the running engine's IPC. Agents use it to create, read, and message chats. Logs go to stderr; stdout is the protocol.\n\nWith a subcommand, manage the other MCP servers Pacific gives agents (Linear, Notion, your own…) through the running Pacific, as Settings → MCP does."
+        about = "Serve the Pacific MCP (Model Context Protocol) server on stdin/stdout, proxying to the running engine's IPC. Agents use it to create, read, and message threads. Logs go to stderr; stdout is the protocol.",
+        long_about = "Serve the Pacific MCP (Model Context Protocol) server on stdin/stdout, proxying to the running engine's IPC. Agents use it to create, read, and message threads. Logs go to stderr; stdout is the protocol.\n\nWith a subcommand, manage the other MCP servers Pacific gives agents (Linear, Notion, your own…) through the running Pacific, as Settings → MCP does."
     )]
     Mcp {
         #[command(subcommand)]

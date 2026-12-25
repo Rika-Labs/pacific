@@ -48,7 +48,7 @@ fn every_resize_edge_shows_its_cursor_alone_and_in_a_split() {
             assert_eq!(app.ui.input.cursor_at(&scene, e.x + e.width / 2., y), Some(Cursor::ColResize), "{when}: the panel's edge, y {y}");
         }
     };
-    check(&mut app, "a chat alone");
+    check(&mut app, "a thread alone");
     let row = app.bounds("#shell-sidebar >> role:button \"Tidy the tests\"");
     let page = app.bounds("shell-page");
     let (sx, sy) = (row.x + 40., row.y + row.height / 2.);

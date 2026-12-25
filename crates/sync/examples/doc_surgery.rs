@@ -25,19 +25,19 @@ fn main() {
             println!("{}", serde_json::to_string_pretty(&value).unwrap());
         }
         "inspect-workspace" => {
-            let chat_id = args.get(3).expect("chat id");
+            let thread_id = args.get(3).expect("thread id");
             let doc = load_doc(&store, "workspace2");
             let value = doc.get_deep_value().to_json_value();
             let row = value
                 .get("chats")
-                .and_then(|c| c.get(chat_id.as_str()))
+                .and_then(|c| c.get(thread_id.as_str()))
                 .cloned()
                 .unwrap_or(serde_json::Value::Null);
             println!("{}", serde_json::to_string_pretty(&row).unwrap());
         }
-        "inspect-chat" => {
-            let chat_id = args.get(3).expect("chat id");
-            let doc = load_doc(&store, chat_id);
+        "inspect-thread" => {
+            let thread_id = args.get(3).expect("thread id");
+            let doc = load_doc(&store, thread_id);
             let value = doc.get_deep_value().to_json_value();
             let msgs = value
                 .get("messages")
@@ -79,10 +79,10 @@ fn main() {
                 println!("[{i:3}] {role:9} {status:9} {at} {id} :: {preview}");
             }
         }
-        "cut-chat" => {
-            let chat_id = args.get(3).expect("chat id");
+        "cut-thread" => {
+            let thread_id = args.get(3).expect("thread id");
             let from: usize = args.get(4).expect("from index").parse().expect("index");
-            let doc = load_doc(&store, chat_id);
+            let doc = load_doc(&store, thread_id);
             let list = doc.get_list("messages");
             let len = list.len();
             assert!(from < len, "from {from} out of range (len {len})");
@@ -90,22 +90,22 @@ fn main() {
             doc.commit();
             let session = SessionDoc::from_doc(doc);
             let bytes = session.export_snapshot().expect("export");
-            store.save_snapshot(chat_id, &bytes).expect("save");
+            store.save_snapshot(thread_id, &bytes).expect("save");
             println!(
-                "cut chat {chat_id}: removed entries [{from}..{len}), {} remain; snapshot saved ({} bytes)",
+                "cut thread {thread_id}: removed entries [{from}..{len}), {} remain; snapshot saved ({} bytes)",
                 from,
                 bytes.len()
             );
         }
         "set-preview" => {
-            let chat_id = args.get(3).expect("chat id");
+            let thread_id = args.get(3).expect("thread id");
             let preview = args.get(4).expect("preview");
             let at: i64 = args.get(5).expect("at ms").parse().expect("ms");
             let doc = load_doc(&store, "workspace2");
-            let chats = doc.get_map("chats");
-            let row = match chats.get(chat_id) {
+            let threads = doc.get_map("chats");
+            let row = match threads.get(thread_id) {
                 Some(loro::ValueOrContainer::Container(loro::Container::Map(m))) => m,
-                _ => panic!("no chat row {chat_id}"),
+                _ => panic!("no thread row {thread_id}"),
             };
             row.insert("lastMessagePreview", preview.as_str())
                 .expect("preview");
@@ -116,7 +116,7 @@ fn main() {
                 .expect("export workspace");
             store.save_snapshot("workspace2", &bytes).expect("save");
             println!(
-                "workspace2 preview updated for {chat_id} ({} bytes)",
+                "workspace2 preview updated for {thread_id} ({} bytes)",
                 bytes.len()
             );
         }

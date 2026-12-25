@@ -7,7 +7,7 @@ use pacific_doc::{MessagePart, MessageRole, MessageStatus, SessionMessageEntry};
 use pacific_engine::{EngineCore, HarnessRegistry};
 use pacific_harness::{Harness, HarnessError, RunControls};
 use pacific_proto::{
-    AgentEvent, ChatConfig, DoneStatus, HarnessId, Model, ReasoningLevel, RunRequest, SandboxLevel,
+    AgentEvent, ThreadConfig, DoneStatus, HarnessId, Model, ReasoningLevel, RunRequest, SandboxLevel,
     SessionStatus, SteeringMode,
 };
 use pacific_rpc::methods;
@@ -130,7 +130,7 @@ fn rig_with(gated: Option<HarnessId>, codex_failures: usize) -> Rig {
     }
     let core = EngineCore::assemble(dir.path(), Arc::new(registry), CLAUDE, None).unwrap();
     core.workspace
-        .create_chat(
+        .create_thread(
             "main",
             None,
             Some(&core.device_id),
@@ -224,13 +224,14 @@ impl Rig {
                 status: Some(MessageStatus::Complete),
                 continuation_of: None,
                 duration_ms: None,
+                reactions: Vec::new(),
             })
             .unwrap();
         self.turn(harness, prompt, message_id).await
     }
 
-    fn row(&self) -> pacific_proto::Chat {
-        self.core.workspace.chat("main").unwrap().unwrap()
+    fn row(&self) -> pacific_proto::Thread {
+        self.core.workspace.thread("main").unwrap().unwrap()
     }
 
     fn entries(&self) -> Vec<SessionMessageEntry> {
@@ -263,7 +264,7 @@ async fn switching_provider_drops_the_foreign_resume_id_and_replays_the_history_
     assert_eq!(first.resume, None);
     assert_eq!(
         first.prompt, "Remember PINEAPPLE",
-        "a plain chat is never wrapped"
+        "a plain thread is never wrapped"
     );
     assert_eq!(
         rig.row().harness_session_id.as_deref(),
@@ -453,7 +454,7 @@ async fn a_switch_survives_an_engine_restart_and_a_retried_dispatch_writes_one_s
     {
         let core = make(dir.path());
         core.workspace
-            .create_chat(
+            .create_thread(
                 "main",
                 None,
                 Some(&core.device_id),
@@ -477,7 +478,7 @@ async fn a_switch_survives_an_engine_restart_and_a_retried_dispatch_writes_one_s
                 .is_none_or(|s| s.status != SessionStatus::Idle)
                 || core
                     .workspace
-                    .chat("main")
+                    .thread("main")
                     .unwrap()
                     .unwrap()
                     .harness_session_harness
@@ -563,7 +564,7 @@ async fn rows_from_before_the_owner_tag_resume_and_are_tagged_from_the_journal()
     rig.turn(CLAUDE, "hello", "u1").await;
     rig.core
         .workspace
-        .set_chat_harness_session("main", "claude-session", "/tmp", None);
+        .set_thread_harness_session("main", "claude-session", "/tmp", None);
     assert_eq!(rig.row().harness_session_harness, None);
 
     let same = rig.turn(CLAUDE, "still here", "u2").await;
@@ -595,12 +596,13 @@ async fn replayed_history_is_capped_to_the_newest_messages() {
                 device_id: "device".into(),
                 status: Some(MessageStatus::Complete),
                 continuation_of: None,
+                reactions: Vec::new(),
             })
             .unwrap();
     }
     rig.core
         .workspace
-        .set_chat_harness_session("main", "claude-session", "/tmp", Some(CLAUDE));
+        .set_thread_harness_session("main", "claude-session", "/tmp", Some(CLAUDE));
 
     let received = rig.turn(CODEX, "summarize", "final").await;
     assert!(
@@ -624,9 +626,9 @@ async fn provider_cannot_change_while_a_turn_is_running() {
     let rig = rig(Some(CLAUDE));
     rig.core
         .workspace
-        .set_chat_config(
+        .set_thread_config(
             "main",
-            &ChatConfig {
+            &ThreadConfig {
                 harness: CLAUDE,
                 model: None,
                 reasoning: None,
@@ -662,7 +664,7 @@ async fn provider_cannot_change_while_a_turn_is_running() {
         serde_json::json!({
             "op": "setChatConfig",
             "chatId": "main",
-            "config": ChatConfig {
+            "config": ThreadConfig {
                 harness,
                 model: None,
                 reasoning: None,
@@ -727,7 +729,7 @@ async fn every_switch_writes_its_own_seam() {
 }
 
 #[tokio::test]
-async fn a_switched_side_chat_counts_only_its_own_seams() {
+async fn a_switched_side_thread_counts_only_its_own_seams() {
     let rig = rig(None);
     let doc = rig.core.doc_host.open("main").unwrap();
     for (id, part) in [
@@ -747,7 +749,7 @@ async fn a_switched_side_chat_counts_only_its_own_seams() {
             "fork:main",
             MessagePart::Fork {
                 id: "fork:main".into(),
-                source_chat_id: "parent".into(),
+                source_thread_id: "parent".into(),
                 source_title: "Parent".into(),
             },
         ),
@@ -762,11 +764,12 @@ async fn a_switched_side_chat_counts_only_its_own_seams() {
                 device_id: "device".into(),
                 status: Some(MessageStatus::Complete),
                 continuation_of: None,
+                reactions: Vec::new(),
             })
             .unwrap();
     }
     rig.turn(CLAUDE, "hello", "u1").await;
-    assert_eq!(rig.seams().len(), 1, "no seam for the side chat's first run");
+    assert_eq!(rig.seams().len(), 1, "no seam for the side thread's first run");
     rig.turn(CODEX, "over to you", "u2").await;
-    assert_eq!(rig.seams().len(), 2, "the side chat's own switch is marked");
+    assert_eq!(rig.seams().len(), 2, "the side thread's own switch is marked");
 }

@@ -23,17 +23,17 @@ return function(props: Props): Node
 	local px = ui.state("shell_wallpaper_px", 0.5)
 	local py = ui.state("shell_wallpaper_py", 0.5)
 	local function home(): boolean
-		return route.chat:get().name == "home"
+		return route.thread:get().name == "home"
 	end
 	local function in_session(): boolean
-		return route.chat:get().name == "session"
+		return route.thread:get().name == "session"
 	end
 	local function on_plugin(): boolean
 		return route.current:get().name == "plugin"
 	end
 
 	local view = ui.presence(function(): string
-		if route.chat:get().name == "plugin" then
+		if route.thread:get().name == "plugin" then
 			return "none"
 		end
 		return if in_session() then "session" else "home"
@@ -42,12 +42,12 @@ return function(props: Props): Node
 			return ui.div {}
 		end
 		if kind == "session" then
-			return boundary.screen(boundary.named("shell.boundary.screen.session_page"), "@app/screens/chat", function(chat): Node
-				return chat.Session()
+			return boundary.screen(boundary.named("shell.boundary.screen.session_page"), "@app/screens/thread", function(thread): Node
+				return thread.Session()
 			end)
 		end
-		return boundary.screen(boundary.named("shell.boundary.screen.new_chat_page"), "@app/screens/chat", function(chat): Node
-			return chat.Home()
+		return boundary.screen(boundary.named("shell.boundary.screen.new_thread_page"), "@app/screens/thread", function(thread): Node
+			return thread.Home()
 		end)
 	end, { w_full = true, h_full = true })
 
@@ -112,19 +112,19 @@ return function(props: Props): Node
 		end,
 		view,
 	})
-	local chat_screen = boundary.load("@app/screens/chat")
-	if chat_screen and chat_screen.Composer then
-		table.insert(pane, boundary.screen(boundary.named("shell.boundary.screen.composer"), "@app/screens/chat", function(c): Node
+	local thread_screen = boundary.load("@app/screens/thread")
+	if thread_screen and thread_screen.Composer then
+		table.insert(pane, boundary.screen(boundary.named("shell.boundary.screen.composer"), "@app/screens/thread", function(c): Node
 			return c.Composer()
 		end, { pass = true }))
 	end
 	table.insert(pane, ui.div {})
-	local open_chat = ui.computed(function(): sessions.Chat?
+	local open_thread = ui.computed(function(): sessions.Thread?
 		local s = route.session:get()
 		if not s then
 			return nil
 		end
-		for _, c in sessions.now:get().chats do
+		for _, c in sessions.now:get().threads do
 			if c.id == s.id then
 				return c
 			end
@@ -136,15 +136,15 @@ return function(props: Props): Node
 		end
 		return nil
 	end)
-	local has_chat = ui.computed(function(): boolean
-		return open_chat:get() ~= nil
+	local has_thread = ui.computed(function(): boolean
+		return open_thread:get() ~= nil
 	end)
-	local chat_title = ui.computed(function(): string
-		local c = open_chat:get()
+	local thread_title = ui.computed(function(): string
+		local c = open_thread:get()
 		return if c then c.title else ""
 	end)
-	local chat_agent = ui.computed(function(): string
-		local c = open_chat:get()
+	local thread_agent = ui.computed(function(): string
+		local c = open_thread:get()
 		return if c and c.agent then c.agent else ""
 	end)
 	local inset = (ui.theme.get("space.4") :: number?) or 16
@@ -168,7 +168,7 @@ return function(props: Props): Node
 		pane,
 		ui.show(
 			function(): boolean
-				return has_chat:get() and not on_plugin()
+				return has_thread:get() and not on_plugin()
 			end,
 			ui.row {
 				id = "session-header",
@@ -202,7 +202,7 @@ return function(props: Props): Node
 					gap = "$pacific.space.tight",
 					items = "center",
 					ui.presence(function(): string
-						return chat_agent:get()
+						return thread_agent:get()
 					end, function(mark: string): Node
 						if mark == "" then
 							return ui.div {}
@@ -211,7 +211,7 @@ return function(props: Props): Node
 					end),
 					ds.FadeText {
 						function(): string
-							return chat_title:get()
+							return thread_title:get()
 						end,
 						grow = 1,
 						min_w = 0,
@@ -316,14 +316,14 @@ return function(props: Props): Node
 		if vw <= 0 or not shown:get() then
 			return
 		end
-		local allowed = vw - side - tree - fit.CHAT_PANEL_MIN
+		local allowed = vw - side - tree - fit.THREAD_PANEL_MIN
 		local r = right_w:peek()
 		if pref ~= was.pref then
 			r = math.min(pref, allowed)
 		elseif r > allowed then
 			r = allowed
 		elseif vw > was.vw and r < pref then
-			local was_allowed = was.vw - was.side - was.tree - fit.CHAT_PANEL_MIN
+			local was_allowed = was.vw - was.side - was.tree - fit.THREAD_PANEL_MIN
 			if r >= was_allowed - 0.5 then
 				r = math.min(pref, allowed)
 			end
@@ -378,11 +378,11 @@ return function(props: Props): Node
 	local easing: any = nil
 	local steps = 0
 	local function owner(peek: boolean): string
-		local c: any = if peek then route.chat:peek() else route.chat:get()
+		local c: any = if peek then route.thread:peek() else route.thread:get()
 		if c.name == "plugin" then
 			return `page:{c.plugin or ""}/{c.page or ""}`
 		end
-		return if c.name == "session" then `chat:{c.session or ""}` else c.name or ""
+		return if c.name == "session" then `thread:{c.session or ""}` else c.name or ""
 	end
 	local function now_of(): { [string]: any }
 		local f = fit.current:peek()
@@ -475,7 +475,7 @@ return function(props: Props): Node
 				local keep = reserve()
 				files_w:set(keep + fit.content_split(math.max(vw - side - keep, 0)))
 			else
-				local allowed = vw - side - tree_part() - fit.CHAT_PANEL_MIN
+				local allowed = vw - side - tree_part() - fit.THREAD_PANEL_MIN
 				local r = math.max(math.min(math.max(right_pref(), fit.RIGHT_PANE_MIN - tree_part()), allowed), 0)
 				if r ~= right_w:peek() then
 					right_w:set(r)
@@ -491,7 +491,7 @@ return function(props: Props): Node
 	end
 	local function set_width(want: number)
 		local tree = if fit.current:peek().files then TREE else 0
-		local most = math.max(FILES_MIN, fit.viewport:peek() - sidebar_settled() - fit.CHAT_PANEL_MIN)
+		local most = math.max(FILES_MIN, fit.viewport:peek() - sidebar_settled() - fit.THREAD_PANEL_MIN)
 		local w = math.clamp(want, FILES_MIN, most)
 		files_w:set(reserve() + w - tree)
 		if not chosen:peek() then

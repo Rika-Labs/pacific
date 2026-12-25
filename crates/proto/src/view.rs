@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 
-use crate::{AuthState, Chat, ChatIndicator, Session, SessionStatus, Space, WorkspaceScope};
+use crate::{AuthState, Thread, ThreadIndicator, Session, SessionStatus, Space, WorkspaceScope};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConnectionStatus {
@@ -111,65 +111,65 @@ fn without_stale_wait<'a>(
     Some(std::borrow::Cow::Borrowed(session))
 }
 
-pub fn display_status(chat: &Chat, session: Option<&Session>, now: DateTime<Utc>) -> ChatIndicator {
-    display_status_from(chat.seen_marks(), session, now)
+pub fn display_status(thread: &Thread, session: Option<&Session>, now: DateTime<Utc>) -> ThreadIndicator {
+    display_status_from(thread.seen_marks(), session, now)
 }
 
 pub fn display_status_from(
-    chat: crate::SeenMarks,
+    thread: crate::SeenMarks,
     session: Option<&Session>,
     now: DateTime<Utc>,
-) -> ChatIndicator {
+) -> ThreadIndicator {
     if session.is_some_and(|s| session_stale(s, now)) {
-        return ChatIndicator::Idle;
+        return ThreadIndicator::Idle;
     }
     let session = without_stale_wait(session, now);
-    crate::entities::indicator_from(chat, session.as_deref(), true)
+    crate::entities::indicator_from(thread, session.as_deref(), true)
 }
 
 pub fn native_display_status(
-    chat: &Chat,
+    thread: &Thread,
     session: Option<&Session>,
     now: DateTime<Utc>,
-) -> ChatIndicator {
+) -> ThreadIndicator {
     if session.is_some_and(|s| {
         matches!(
             s.status,
             SessionStatus::Working | SessionStatus::AwaitingInput
         ) && native_indicator(Some(s), now) == Indicator::None
     }) {
-        return ChatIndicator::Idle;
+        return ThreadIndicator::Idle;
     }
     let session = without_stale_wait(session, now);
-    crate::entities::indicator_from(chat.seen_marks(), session.as_deref(), false)
+    crate::entities::indicator_from(thread.seen_marks(), session.as_deref(), false)
 }
 
-pub fn has_unseen_activity(chat: &Chat, session: Option<&Session>) -> bool {
-    chat.unseen()
+pub fn has_unseen_activity(thread: &Thread, session: Option<&Session>) -> bool {
+    thread.unseen()
         || session
             .and_then(|s| s.terminal_activity.as_ref())
             .is_some_and(|activity| {
                 matches!(
                     activity.report.state,
                     crate::ProgramState::Done | crate::ProgramState::Error
-                ) && chat
+                ) && thread
                     .last_seen_at
                     .is_none_or(|seen| activity.updated_at > seen)
             })
 }
 
-pub fn attention_rank(status: ChatIndicator) -> u8 {
+pub fn attention_rank(status: ThreadIndicator) -> u8 {
     match status {
-        ChatIndicator::AwaitingInput => 0,
-        ChatIndicator::Errored => 1,
-        ChatIndicator::Working => 2,
-        ChatIndicator::Waiting => 3,
-        ChatIndicator::Completed => 4,
-        ChatIndicator::Idle => 5,
+        ThreadIndicator::AwaitingInput => 0,
+        ThreadIndicator::Errored => 1,
+        ThreadIndicator::Working => 2,
+        ThreadIndicator::Waiting => 3,
+        ThreadIndicator::Completed => 4,
+        ThreadIndicator::Idle => 5,
     }
 }
 
-pub fn sort_active(rows: &mut Vec<(ChatIndicator, &Chat)>) {
+pub fn sort_active(rows: &mut Vec<(ThreadIndicator, &Thread)>) {
     rows.sort_by(|(_, a), (_, b)| {
         let ka = a.last_message_at.unwrap_or(a.created_at);
         let kb = b.last_message_at.unwrap_or(b.created_at);
@@ -177,8 +177,8 @@ pub fn sort_active(rows: &mut Vec<(ChatIndicator, &Chat)>) {
     });
 }
 
-pub fn sort_tabs(chats: &mut [&Chat]) {
-    chats.sort_by(|a, b| {
+pub fn sort_tabs(threads: &mut [&Thread]) {
+    threads.sort_by(|a, b| {
         a.created_at
             .cmp(&b.created_at)
             .then_with(|| a.id.cmp(&b.id))
@@ -227,8 +227,8 @@ pub fn representative_space<'a>(spaces: &'a [Space], space: &'a Space) -> &'a Sp
         .unwrap_or(space)
 }
 
-pub fn sort_chats(chats: &mut [Chat]) {
-    chats.sort_by(|a, b| {
+pub fn sort_threads(threads: &mut [Thread]) {
+    threads.sort_by(|a, b| {
         let ka = a.last_message_at.unwrap_or(a.created_at);
         let kb = b.last_message_at.unwrap_or(b.created_at);
         kb.cmp(&ka)
@@ -344,7 +344,7 @@ mod gate_tests {
     fn running_session(running: u32, updated_at: DateTime<Utc>) -> Session {
         Session {
             last_completed_turn: None,
-            chat_id: "chat".into(),
+            thread_id: "chat".into(),
             device_id: "dev".into(),
             status: SessionStatus::Working,
             started_at: None,
@@ -358,14 +358,14 @@ mod gate_tests {
         }
     }
 
-    fn chat_at(now: DateTime<Utc>, seen: Option<DateTime<Utc>>) -> Chat {
-        let mut chat: Chat = serde_json::from_value(serde_json::json!({
+    fn thread_at(now: DateTime<Utc>, seen: Option<DateTime<Utc>>) -> Thread {
+        let mut thread: Thread = serde_json::from_value(serde_json::json!({
             "id": "chat", "deviceId": "dev", "archived": false,
             "createdAt": now, "lastMessageAt": now,
         }))
         .unwrap();
-        chat.last_seen_at = seen;
-        chat
+        thread.last_seen_at = seen;
+        thread
     }
 
     fn waiting_session(updated_at: DateTime<Utc>) -> Session {
@@ -381,42 +381,42 @@ mod gate_tests {
     #[test]
     fn a_wait_shows_while_its_engine_holds_it_and_reads_finished_once_gone() {
         let now = Utc::now();
-        let chat = chat_at(now, None);
+        let thread = thread_at(now, None);
         let fresh = waiting_session(now - chrono::Duration::seconds(10));
-        assert_eq!(display_status(&chat, Some(&fresh), now), ChatIndicator::Waiting);
+        assert_eq!(display_status(&thread, Some(&fresh), now), ThreadIndicator::Waiting);
         assert!(waiting(Some(&fresh), now).is_some());
         let stale = waiting_session(now - chrono::Duration::milliseconds(SESSION_STALE_MS + 1));
         assert!(waiting(Some(&stale), now).is_none());
-        assert_eq!(display_status(&chat, Some(&stale), now), ChatIndicator::Completed);
-        assert_eq!(native_display_status(&chat, Some(&stale), now), ChatIndicator::Completed);
+        assert_eq!(display_status(&thread, Some(&stale), now), ThreadIndicator::Completed);
+        assert_eq!(native_display_status(&thread, Some(&stale), now), ThreadIndicator::Completed);
     }
 
     #[test]
     fn asking_and_working_beat_waiting() {
         let now = Utc::now();
-        let chat = chat_at(now, None);
+        let thread = thread_at(now, None);
         let mut s = waiting_session(now);
         s.status = SessionStatus::AwaitingInput;
-        assert_eq!(display_status(&chat, Some(&s), now), ChatIndicator::AwaitingInput);
+        assert_eq!(display_status(&thread, Some(&s), now), ThreadIndicator::AwaitingInput);
         s.status = SessionStatus::Working;
-        assert_eq!(display_status(&chat, Some(&s), now), ChatIndicator::Working);
+        assert_eq!(display_status(&thread, Some(&s), now), ThreadIndicator::Working);
     }
 
     #[test]
     fn sleep_states_follow_time_early_wakes_and_seen() {
-        use crate::{ChatSleep, SleepState};
+        use crate::{ThreadSleep, SleepState};
         let now = Utc::now();
         let hour = chrono::Duration::hours(1);
-        let mut chat = chat_at(now - hour * 3, Some(now - hour * 3));
-        assert_eq!(chat.sleep_state(now), SleepState::Awake);
-        chat.sleep = Some(ChatSleep { until: now + hour, at: now - hour, woke_at: None });
-        assert_eq!(chat.sleep_state(now), SleepState::Asleep { until: now + hour });
-        assert_eq!(chat.sleep_state(now + hour * 2), SleepState::Woke { at: now + hour });
-        chat.last_seen_at = Some(now + hour + chrono::Duration::seconds(1));
-        assert_eq!(chat.sleep_state(now + hour * 2), SleepState::Awake);
-        chat.last_seen_at = Some(now - hour);
-        chat.sleep.as_mut().unwrap().woke_at = Some(now);
-        assert_eq!(chat.sleep_state(now), SleepState::Woke { at: now });
+        let mut thread = thread_at(now - hour * 3, Some(now - hour * 3));
+        assert_eq!(thread.sleep_state(now), SleepState::Awake);
+        thread.sleep = Some(ThreadSleep { until: now + hour, at: now - hour, woke_at: None });
+        assert_eq!(thread.sleep_state(now), SleepState::Asleep { until: now + hour });
+        assert_eq!(thread.sleep_state(now + hour * 2), SleepState::Woke { at: now + hour });
+        thread.last_seen_at = Some(now + hour + chrono::Duration::seconds(1));
+        assert_eq!(thread.sleep_state(now + hour * 2), SleepState::Awake);
+        thread.last_seen_at = Some(now - hour);
+        thread.sleep.as_mut().unwrap().woke_at = Some(now);
+        assert_eq!(thread.sleep_state(now), SleepState::Woke { at: now });
     }
 
     #[test]
@@ -436,15 +436,15 @@ mod gate_tests {
     fn native_and_terminal_activity_share_attention_and_seen_rules() {
         use crate::{DoneStatus, ProgramInputKind, ProgramState, ProgramStatus, TerminalActivity};
         let now = Utc::now();
-        let mut chat: Chat = serde_json::from_value(serde_json::json!({
+        let mut thread: Thread = serde_json::from_value(serde_json::json!({
             "id": "chat", "deviceId": "dev", "archived": false,
             "createdAt": now, "lastMessageAt": now,
         }))
         .unwrap();
         let mut session = running_session(0, now);
         assert_eq!(
-            display_status(&chat, Some(&session), now),
-            ChatIndicator::Working
+            display_status(&thread, Some(&session), now),
+            ThreadIndicator::Working
         );
         session.terminal_activity = Some(TerminalActivity {
             terminal_id: "pty".into(),
@@ -460,8 +460,8 @@ mod gate_tests {
             },
         });
         assert_eq!(
-            display_status(&chat, Some(&session), now),
-            ChatIndicator::AwaitingInput
+            display_status(&thread, Some(&session), now),
+            ThreadIndicator::AwaitingInput
         );
         assert_eq!(
             effective_indicator(Some(&session), now),
@@ -469,8 +469,8 @@ mod gate_tests {
         );
         let later = now + chrono::Duration::milliseconds(SESSION_STALE_MS + 1);
         assert_eq!(
-            display_status(&chat, Some(&session), later),
-            ChatIndicator::Idle
+            display_status(&thread, Some(&session), later),
+            ThreadIndicator::Idle
         );
         assert!(session_stale(&session, later));
         session.terminal_activity = None;
@@ -481,8 +481,8 @@ mod gate_tests {
             resumes: false,
         });
         assert_eq!(
-            display_status(&chat, Some(&session), now),
-            ChatIndicator::Idle
+            display_status(&thread, Some(&session), now),
+            ThreadIndicator::Idle
         );
         session.last_turn_outcome = Some(crate::NativeTurnOutcome {
             status: DoneStatus::Completed,
@@ -490,13 +490,13 @@ mod gate_tests {
             resumes: false,
         });
         assert_eq!(
-            display_status(&chat, Some(&session), now),
-            ChatIndicator::Completed
+            display_status(&thread, Some(&session), now),
+            ThreadIndicator::Completed
         );
-        chat.last_seen_at = Some(now);
+        thread.last_seen_at = Some(now);
         assert_eq!(
-            display_status(&chat, Some(&session), now),
-            ChatIndicator::Idle
+            display_status(&thread, Some(&session), now),
+            ThreadIndicator::Idle
         );
         session.terminal_activity = Some(TerminalActivity {
             terminal_id: "pty".into(),
@@ -511,32 +511,32 @@ mod gate_tests {
                 progress: None,
             },
         });
-        assert!(has_unseen_activity(&chat, Some(&session)));
+        assert!(has_unseen_activity(&thread, Some(&session)));
         assert_eq!(
-            display_status(&chat, Some(&session), later),
-            ChatIndicator::Completed
+            display_status(&thread, Some(&session), later),
+            ThreadIndicator::Completed
         );
         session.terminal_activity.as_mut().unwrap().report.state = ProgramState::Error;
         assert_eq!(
-            display_status(&chat, Some(&session), later),
-            ChatIndicator::Errored
+            display_status(&thread, Some(&session), later),
+            ThreadIndicator::Errored
         );
-        chat.last_seen_at = Some(later);
-        assert!(!has_unseen_activity(&chat, Some(&session)));
+        thread.last_seen_at = Some(later);
+        assert!(!has_unseen_activity(&thread, Some(&session)));
         assert_eq!(
-            display_status(&chat, Some(&session), later),
-            ChatIndicator::Idle
+            display_status(&thread, Some(&session), later),
+            ThreadIndicator::Idle
         );
         session.terminal_activity.as_mut().unwrap().report.state = ProgramState::Blocked;
         session.updated_at = later;
         assert_eq!(
-            display_status(&chat, Some(&session), later),
-            ChatIndicator::AwaitingInput
+            display_status(&thread, Some(&session), later),
+            ThreadIndicator::AwaitingInput
         );
         assert_eq!(native_indicator(Some(&session), later), Indicator::None);
         assert_eq!(
-            native_display_status(&chat, Some(&session), later),
-            ChatIndicator::Idle
+            native_display_status(&thread, Some(&session), later),
+            ThreadIndicator::Idle
         );
     }
 
@@ -624,9 +624,9 @@ pub fn parse_auth_state(value: &serde_json::Value) -> Option<AuthState> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct ChatGroup<'a> {
+pub struct ThreadGroup<'a> {
     pub label: String,
-    pub chats: Vec<&'a Chat>,
+    pub threads: Vec<&'a Thread>,
 }
 
 pub fn project_label(cwd: Option<&str>) -> String {
@@ -643,15 +643,15 @@ pub fn project_label(cwd: Option<&str>) -> String {
         .unwrap_or_else(|| cwd.to_string())
 }
 
-pub fn group_chats<'a>(chats: impl IntoIterator<Item = &'a Chat>) -> Vec<ChatGroup<'a>> {
-    let mut groups: Vec<ChatGroup<'a>> = Vec::new();
-    for chat in chats {
-        let label = project_label(chat.cwd.as_deref());
+pub fn group_threads<'a>(threads: impl IntoIterator<Item = &'a Thread>) -> Vec<ThreadGroup<'a>> {
+    let mut groups: Vec<ThreadGroup<'a>> = Vec::new();
+    for thread in threads {
+        let label = project_label(thread.cwd.as_deref());
         match groups.iter_mut().find(|g| g.label == label) {
-            Some(group) => group.chats.push(chat),
-            None => groups.push(ChatGroup {
+            Some(group) => group.threads.push(thread),
+            None => groups.push(ThreadGroup {
                 label,
-                chats: vec![chat],
+                threads: vec![thread],
             }),
         }
     }
@@ -686,14 +686,14 @@ pub fn format_time_ago(then: DateTime<Utc>, now: DateTime<Utc>) -> String {
     format!("{}y", d / 365)
 }
 
-pub fn chat_location(chat: &Chat) -> Option<String> {
-    let project = chat
+pub fn thread_location(thread: &Thread) -> Option<String> {
+    let project = thread
         .cwd
         .as_deref()
         .map(str::trim)
         .filter(|c| !crate::projectless::is_projectless_cwd(Some(c)))
         .map(|c| project_label(Some(c)));
-    let reference = chat
+    let reference = thread
         .branch
         .as_deref()
         .map(str::trim)

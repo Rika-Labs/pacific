@@ -1,5 +1,5 @@
-local logic = require("../screens/chat/cloud_machine")
-local TurnState = require("../screens/chat/turn_state")
+local logic = require("../screens/thread/cloud_machine")
+local TurnState = require("../screens/thread/turn_state")
 
 local named_test = test
 local function test(name: string, body: () -> ())
@@ -16,7 +16,7 @@ local NOW = 1800000000
 local DAY = 86400
 
 local function session(fields: { [string]: any }): any
-	local s: { [string]: any } = { chat = "c1", device = "cloud-1", state = "sleeping", repo = "acme/atlas", machine = "default" }
+	local s: { [string]: any } = { thread = "c1", device = "cloud-1", state = "sleeping", repo = "acme/atlas", machine = "default" }
 	for k, v in fields do
 		s[k] = v
 	end
@@ -46,7 +46,7 @@ test("the rate reads as the edge gives it, with no trailing places", function()
 	expect(logic.rate(nil)).to_be("1×")
 end)
 
-test("what a machine holds rounds down, what a chat needs rounds up", function()
+test("what a machine holds rounds down, what a thread needs rounds up", function()
 	expect(logic.holds_gb(110.9)).to_be(110)
 	expect(logic.needs_gb(110.1)).to_be(111)
 	expect(logic.specs(MACHINES[3])).to_be("4 vCPU · 16 GB memory · 111 GB disk")
@@ -97,11 +97,11 @@ test("a wake far slower than normal says so plainly, until it's up", function()
 	expect(alert_of(session({ state = "starting", stage = "slow" }))).to_be(nil)
 end)
 
-test("a chat whose machine rebuilt its store says so quietly, until put away", function()
+test("a thread whose machine rebuilt its store says so quietly, until put away", function()
 	local at = NOW - 3600
 	local a = alert_of(session({ state = "ready", restored = at })) :: any
 	expect(a.kind).to_be("restored")
-	expect(a.title).to_be("This chat was restored from its server copy")
+	expect(a.title).to_be("This thread was restored from its server copy")
 	expect(a.tone).to_be("neutral")
 	expect(a.dismissable).to_be(true)
 	expect(a.action).to_be(nil)
@@ -123,7 +123,7 @@ test("a chat whose machine rebuilt its store says so quietly, until put away", f
 end)
 
 test("an old edge's session raises nothing", function()
-	local s = { chat = "c1", device = "cloud-1", state = "ready" }
+	local s = { thread = "c1", device = "cloud-1", state = "ready" }
 	expect(alert_of(s)).to_be(nil)
 	expect(logic.line(s)).to_be(nil)
 end)
@@ -151,7 +151,7 @@ test("alerts never compete: the worst is the one raised", function()
 	expect(kind({ state = "ready", disk = { used = 5, capacity = 50, level = "ok" } })).to_be(nil)
 end)
 
-test("the wake-blocked alert says what the chat needs", function()
+test("the wake-blocked alert says what the thread needs", function()
 	local a = alert_of(session({ wake_blocked = { reason = "disk_too_small", needed = 149.2 } }))
 	expect(a.title).to_be("Machine can't wake")
 	expect(a.summary).to_be("It needs 150 GB of disk")
@@ -171,7 +171,7 @@ test("a refused wake says why, in words", function()
 	local function body(word: string): string
 		return alert_of(session({}), { failure = word }).body
 	end
-	expect(body("disk_too_small")).to_be("That size can't hold this chat's files. Pick a bigger one.")
+	expect(body("disk_too_small")).to_be("That size can't hold this thread's files. Pick a bigger one.")
 	expect(body("offline")).to_be("You're offline. Try again once you're back.")
 	expect(body("You're out of Cloud credits. Add some in Settings → Billing.")).to_contain("out of Cloud credits")
 	expect(body("failed")).to_be("The machine didn't wake. Try again in a moment.")
@@ -180,7 +180,7 @@ end)
 test("the disk warning says how full it is", function()
 	local a = alert_of(session({ state = "ready", disk = { used = 41.5, capacity = 50, level = "warn" } }))
 	expect(a.title).to_be("Disk 83% full")
-	expect(a.summary).to_be("42 of 50 GB on this chat's machine")
+	expect(a.summary).to_be("42 of 50 GB on this thread's machine")
 	expect(a.tone).to_be("warning")
 	expect(a.dismissable).to_be(true)
 	expect(a.picks).to_be(true)
@@ -231,17 +231,17 @@ test("a size holding exactly what's needed will do", function()
 	expect(row_named(logic.picker(s, MACHINES, alert_of(s)), "large").disabled).to_be(false)
 end)
 
-test("nothing big enough says so and offers a new chat, its files left alone", function()
+test("nothing big enough says so and offers a new thread, its files left alone", function()
 	local s = session({ wake_blocked = { reason = "disk_too_small", needed = 900 } })
 	local p = logic.picker(s, MACHINES, alert_of(s))
 	expect(p.none_fit).to_be(true)
 	for _, r in p.rows do
 		expect(r.disabled).to_be(true)
 	end
-	expect(p.body).to_be("This chat's machine can't wake: it needs 900 GB of disk.")
+	expect(p.body).to_be("This thread's machine can't wake: it needs 900 GB of disk.")
 	expect(p.note).to_contain("No machine holds the 900 GB")
-	expect(p.note).to_contain("this chat and its files stay as they are")
-	expect(p.action).to_be("new_chat")
+	expect(p.note).to_contain("this thread and its files stay as they are")
+	expect(p.action).to_be("new_thread")
 end)
 
 test("a disk warning offers only what's bigger than it has", function()
@@ -506,18 +506,18 @@ test("a pick on its way takes nothing more, and a refused one says why", functio
 	expect(busy.spinner).to_be(true)
 	expect(busy.more[4].action).to_be(nil)
 	local refused = deck(blocked, { failure = "disk_too_small" })
-	expect(refused.note).to_be("That size can't hold this chat's files. Pick a bigger one.")
+	expect(refused.note).to_be("That size can't hold this thread's files. Pick a bigger one.")
 	expect(refused.more[4].action).to_be("Wake here")
 end)
 
-test("nothing big enough: its way on is the new chat", function()
+test("nothing big enough: its way on is the new thread", function()
 	local s = session({ wake_blocked = { reason = "disk_too_small", needed = 900 } })
 	local a = alert_of(s)
 	local p = logic.picker(s, MACHINES, a)
 	local d = logic.deck_alert(a, p)
-	expect(d.action).to_be("Start a new chat")
-	expect((logic.way_on(a, p))).to_be("new_chat")
-	expect(d.body).to_be("This chat's machine can't wake: it needs 900 GB of disk.")
+	expect(d.action).to_be("Start a new thread")
+	expect((logic.way_on(a, p))).to_be("new_thread")
+	expect(d.body).to_be("This thread's machine can't wake: it needs 900 GB of disk.")
 	expect(d.note).to_contain("No machine holds the 900 GB")
 end)
 
@@ -597,7 +597,7 @@ local function open_deck(app: any)
 end
 
 local function on_cloud(case: string, open: boolean?): any
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(960, 760)
 	app:command("go_s2")
 	app:frames(30)
@@ -626,7 +626,7 @@ test("nothing opens itself: each alert waits in the pill for the person", functi
 	for _, case in { "waking", "failed", "blocked", "disk_warn", "expiring", "expired" } do
 		local app = on_cloud(case)
 		expect(app:has('role:button "Open Alerts"')).to_be(true)
-		expect(app:state("chat_tray")).to_be(nil)
+		expect(app:state("thread_tray")).to_be(nil)
 		expect(showing(app, LIST)).to_be(false)
 		expect(app:error()).to_be(nil)
 	end
@@ -676,7 +676,7 @@ test("asleep raises no pill of its own; with a draft, it's said", function()
 	expect(app:has('role:button "Open Alerts"')).to_be(false)
 end)
 
-test("a sleeping chat on Cloud says so, never that it can't reach the host", function()
+test("a sleeping thread on Cloud says so, never that it can't reach the host", function()
 	local app = on_cloud("sleeping")
 	app:type('role:textbox "Message"', "Ship it")
 	app:frames(10)
@@ -713,13 +713,13 @@ test("a machine that's up says nothing, and the deck goes", function()
 	to_case(app, "ready")
 	expect(app:has('role:button "Open Alerts"')).to_be(false)
 	expect(app:has('role:tab "Fold Alerts"')).to_be(false)
-	expect(app:state("chat_tray")).to_be(nil)
+	expect(app:state("thread_tray")).to_be(nil)
 	app:type('role:textbox "Message"', "Ship it")
 	app:frames(10)
 	expect(app:has('role:button "Open Alerts"')).to_be(false)
 end)
 
-test("a chat with no session row keeps the old notice", function()
+test("a thread with no session row keeps the old notice", function()
 	local app = on_cloud("gone")
 	app:type('role:textbox "Message"', "Ship it")
 	app:frames(10)
@@ -838,7 +838,7 @@ test("the trailing slot holds why at the same place as a pick", function()
 	expect(math.abs(reason - pick) <= 1).to_be(true)
 end)
 
-test("picking a size that fits wakes the chat on it; it's asleep already, so no sleep first", function()
+test("picking a size that fits wakes the thread on it; it's asleep already, so no sleep first", function()
 	local app = on_cloud("blocked", true)
 	app:click(`{size("Extra large")} >> role:button "Wake here"`)
 	app:frames(30)
@@ -854,28 +854,28 @@ test("a pick the edge refuses as too small says so and stays up", function()
 	app:click(`{size("Extra large")} >> role:button "Wake here"`)
 	app:frames(30)
 	expect(asked(app, "cloud.wake:s2:xlarge")).to_be(true)
-	expect(showing(app, in_deck('~"That size can\'t hold this chat\'s files."'))).to_be(true)
+	expect(showing(app, in_deck('~"That size can\'t hold this thread\'s files."'))).to_be(true)
 	expect(showing(app, `{size("Extra large")} >> role:button "Wake here"`)).to_be(true)
 end)
 
-test("nothing big enough offers a new chat in its project, and wakes nothing", function()
+test("nothing big enough offers a new thread in its project, and wakes nothing", function()
 	local app = on_cloud("blocked_none", true)
 	expect(showing(app, in_deck('~"No machine holds the 900 GB"'))).to_be(true)
 	expect(app:has(`{size("Extra large")} >> ~"holds 400 GB"`)).to_be(true)
 	expect(app:has(in_deck('role:button "Wake here"'))).to_be(false)
 	expect(app:has(in_deck('~"Pick a size"'))).to_be(false)
-	app:click(in_deck('role:button "Start a new chat"'))
+	app:click(in_deck('role:button "Start a new thread"'))
 	app:frames(30)
 	expect(asked_like(app, "cloud.wake:")).to_be(0)
 	expect(asked_like(app, "cloud.retry:")).to_be(0)
 	expect(asked_like(app, "cloud.sleep:")).to_be(0)
-	expect(app:state("shell_new_chat_project")).to_be("atlas")
+	expect(app:state("shell_new_thread_project")).to_be("atlas")
 end)
 
 test("the disk warning is put away until it worsens, not message by message", function()
 	local app = on_cloud("disk_warn", true)
 	expect(showing(app, in_deck('~"Disk 83% full"'))).to_be(true)
-	expect(showing(app, in_deck('~"42 of 50 GB on this chat\'s machine"'))).to_be(true)
+	expect(showing(app, in_deck('~"42 of 50 GB on this thread\'s machine"'))).to_be(true)
 	expect(app:has("role:dialog")).to_be(false)
 	app:type('role:textbox "Message"', "Still here")
 	app:click(in_deck('role:button "Dismiss Disk 83% full"'))
@@ -885,7 +885,7 @@ test("the disk warning is put away until it worsens, not message by message", fu
 	expect(app:has('role:button "Open Alerts"')).to_be(false)
 	to_case(app, "disk_critical")
 	expect(app:has('role:button "Open Alerts"')).to_be(true)
-	expect(app:state("chat_tray")).to_be(nil)
+	expect(app:state("thread_tray")).to_be(nil)
 	open_deck(app)
 	expect(showing(app, in_deck('~"Disk 96% full"'))).to_be(true)
 	app:click(in_deck('role:button "Dismiss Disk 96% full"'))
@@ -969,8 +969,8 @@ test("an old edge shows state, and nothing of sizes", function()
 	expect(app:error()).to_be(nil)
 end)
 
-test("nothing about a machine shows on a chat that isn't on Cloud", function()
-	local app = mount("chat_fixture.luau")
+test("nothing about a machine shows on a thread that isn't on Cloud", function()
+	local app = mount("thread_fixture.luau")
 	app:resize(960, 760)
 	app:command("go_s2")
 	app:frames(30)
@@ -1004,8 +1004,8 @@ end)
 
 test("the restored note sits in the deck until dismissed, and stays away", function()
 	local app = on_cloud("restored", true)
-	expect(showing(app, in_deck('~"This chat was restored from its server copy"'))).to_be(true)
-	app:click(in_deck('role:button "Dismiss This chat was restored from its server copy"'))
+	expect(showing(app, in_deck('~"This thread was restored from its server copy"'))).to_be(true)
+	app:click(in_deck('role:button "Dismiss This thread was restored from its server copy"'))
 	app:frames(30)
 	expect(app:has('role:button "Open Alerts"')).to_be(false)
 	to_case(app, "restored")
@@ -1077,7 +1077,7 @@ test("a reply that's running on a machine that's up keeps its working word", fun
 end)
 
 test("on another computer gone quiet, the same: it's named", function()
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(960, 760)
 	app:command("go_s2")
 	app:frames(30)
@@ -1090,7 +1090,7 @@ test("on another computer gone quiet, the same: it's named", function()
 end)
 
 test("on this computer, a turn that stopped reporting reads as interrupted", function()
-	local app = mount("chat_fixture.luau")
+	local app = mount("thread_fixture.luau")
 	app:resize(960, 760)
 	app:command("go_s2")
 	app:frames(30)
@@ -1187,7 +1187,7 @@ end)
 
 test("the outbox's sends are queue rows, removable only where the engine can", function()
 	local list = {
-		{ id = "c1", text = "Already in the chat" },
+		{ id = "c1", text = "Already in the thread" },
 		{ id = "o1", text = "Uploading", held = true },
 		{ id = "o2", text = "Stopped", held = true, failure = "upload failed" },
 	}
@@ -1341,7 +1341,7 @@ test("one that waited past its week won't run, and isn't said", function()
 	expect(app:has('role:button "Open Alerts"')).to_be(false)
 end)
 
-test("a message the store refused says why in the chat, and goes again from there", function()
+test("a message the store refused says why in the thread, and goes again from there", function()
 	local app = on_cloud("sleeping")
 	app:command("waiting_store_full")
 	app:frames(30)
@@ -1449,9 +1449,9 @@ test("a size the edge refuses goes back, and says so", function()
 	expect(app:has(`{PAGE} >> ~"Couldn't change the default machine."`)).to_be(true)
 end)
 
-test("what new chats reach is the person's pick in Settings → Cloud, and sticks", function()
+test("what new threads reach is the person's pick in Settings → Cloud, and sticks", function()
 	local app = settings()
-	local select = `{PAGE} >> role:button "New chats reach"`
+	local select = `{PAGE} >> role:button "New threads reach"`
 	expect(app:has(select)).to_be(true)
 	expect(app:has(`{PAGE} >> ~"Works with your other devices"`)).to_be(true)
 	app:click(select)
@@ -1465,7 +1465,7 @@ end)
 
 test("an old edge says nothing of reach, and shows no choice of it", function()
 	local app = settings(true)
-	expect(showing(app, `{PAGE} >> role:button "New chats reach"`)).to_be(false)
+	expect(showing(app, `{PAGE} >> role:button "New threads reach"`)).to_be(false)
 end)
 
 test("an old edge offers no choice, and no section", function()

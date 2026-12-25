@@ -37,7 +37,7 @@ struct DelegatedAsk: Equatable {
 
 final class DelegatedAgentCell: UICollectionViewListCell {
     enum Answer {
-        case allow, deny, option(String), openChat
+        case allow, deny, option(String), openThread
     }
 
     var onAnswer: ((Answer) -> Void)?
@@ -158,7 +158,7 @@ final class DelegatedAgentCell: UICollectionViewListCell {
         card.isHidden = !hasAsk
         if let ask, hasAsk { card.configure(ask, held: held) }
 
-        accessibilityIdentifier = "companion-delegated-\(row.chatId ?? row.id)"
+        accessibilityIdentifier = "companion-delegated-\(row.threadId ?? row.id)"
         let word = asking ? (approval ? "needs approval" : "has a question") : running ? "working" : row.state == .failed ? "failed" : "done"
         accessibilityLabel = [row.title, word, source].filter { !$0.isEmpty }.joined(separator: ", ")
         setNeedsLayout()
@@ -257,7 +257,7 @@ final class DelegatedAskView: UIView {
                 trailingButtons = false
                 buttons = ask.options.map { option in
                     Self.button(option, style: .choice, id: "delegated-option") { [weak self] in self?.onAnswer?(.option(option)) }
-                } + [Self.button("Answer in its chat", style: .ghost, id: "delegated-open") { [weak self] in self?.onAnswer?(.openChat) }]
+                } + [Self.button("Answer in its thread", style: .ghost, id: "delegated-open") { [weak self] in self?.onAnswer?(.openThread) }]
             }
             buttons.forEach(addSubview)
         }

@@ -3,6 +3,7 @@ local M = {}
 function M.setup()
 	ui.theme.tokens { palette = require("@self/palette") }
 	local material = require("@self/material")
+	local locale = require("@self/locale")
 	ui.effect(function()
 		local through = material.menus_see_through()
 		ui.theme.tokens {
@@ -41,6 +42,7 @@ function M.setup()
 				tint = "{surface.overlay}",
 				solid = "{surface.overlay}",
 				shadow = "{shadow.lg}",
+				popover_shadow = if locale.platform() == "macos" then "0 10 14 0 #00000052" else "{pacific.menu.shadow}",
 				selected = "{pacific.selected.flat.bg}",
 				danger = "alpha({danger}, 0.14)",
 				row = 28,
@@ -57,6 +59,7 @@ function M.setup()
 				control = 24,
 				gap = 2,
 				group = 8,
+				bar_gap = 5,
 				tint = "{pacific.menu.tint}",
 				blur = 20,
 				shadow = "{shadow.sm}",

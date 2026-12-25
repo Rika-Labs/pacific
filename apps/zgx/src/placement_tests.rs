@@ -37,7 +37,7 @@ fn a_sessions_composer_sits_on_the_page_foot_and_its_menu_opens_at_the_click() {
         settle(&app);
         settle(&app);
 
-        let dock = app.find("#chat-composer-dock").expect("the session's composer");
+        let dock = app.find("#thread-composer-dock").expect("the session's composer");
         let d = app.ui.scene.borrow().transformed_bounds(dock);
         let page = app.find("#shell-page").expect("the page");
         let p = app.ui.scene.borrow().transformed_bounds(page);

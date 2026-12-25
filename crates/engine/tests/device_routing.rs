@@ -512,7 +512,7 @@ async fn checkout_change_request_stream_matches_locally_and_through_device_routi
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn checkout_change_request_accepts_a_local_chats_source_root() {
+async fn checkout_change_request_accepts_a_local_threads_source_root() {
     let dirs = tempfile::tempdir().expect("tempdir");
     let checkout = dirs.path().join("checkout");
     init_git_repo(&checkout);
@@ -527,8 +527,8 @@ async fn checkout_change_request_accepts_a_local_chats_source_root() {
         change_request_lookup(&checkout),
     );
     core.workspace
-        .create_chat(
-            "chat-outside-projects",
+        .create_thread(
+            "thread-outside-projects",
             None,
             Some("device-b"),
             None,
@@ -536,8 +536,8 @@ async fn checkout_change_request_accepts_a_local_chats_source_root() {
         )
         .expect("chat");
     core.workspace
-        .set_chat_source_context(
-            "chat-outside-projects",
+        .set_thread_source_context(
+            "thread-outside-projects",
             &pacific_proto::ConversationSourceContext {
                 checkout_id: "checkout".into(),
                 repo_root: repo_root.to_string_lossy().into_owned(),
@@ -556,7 +556,7 @@ async fn checkout_change_request_accepts_a_local_chats_source_root() {
             serde_json::json!({ "cwd": repo_root }),
         )
         .await
-        .expect("a local chat's source root is a known checkout");
+        .expect("a local thread's source root is a known checkout");
     tokio::time::timeout(Duration::from_secs(5), watch.recv())
         .await
         .expect("frame before timeout")
@@ -670,14 +670,14 @@ async fn git_status_is_computed_on_the_checkout_host_through_the_relay() {
         )
         .unwrap();
     host.workspace
-        .create_chat("remote-chat", Some("remote-space"), None, None, None)
+        .create_thread("remote-thread", Some("remote-space"), None, None, None)
         .unwrap();
     host.diff_sync.reconcile_now().await;
     let local_client = pacific_rpc::memory_client(host.rpc_service());
     let mut local = local_client
         .subscribe_checked(
             methods::WATCH_WORKSPACE_GIT_STATUS,
-            serde_json::json!({"chatId": "remote-chat"}),
+            serde_json::json!({"chatId": "remote-thread"}),
         )
         .await
         .unwrap();
@@ -705,7 +705,7 @@ async fn git_status_is_computed_on_the_checkout_host_through_the_relay() {
         client
             .subscribe_checked(
                 methods::WATCH_WORKSPACE_GIT_STATUS,
-                serde_json::json!({"chatId": "remote-chat"})
+                serde_json::json!({"chatId": "remote-thread"})
             )
             .await
             .is_err()
@@ -715,7 +715,7 @@ async fn git_status_is_computed_on_the_checkout_host_through_the_relay() {
         match client
             .subscribe_checked(
                 methods::WATCH_WORKSPACE_GIT_STATUS,
-                serde_json::json!({"chatId": "remote-chat", "targetDeviceId": "host-device"}),
+                serde_json::json!({"chatId": "remote-thread", "targetDeviceId": "host-device"}),
             )
             .await
         {
@@ -753,7 +753,7 @@ async fn target_device_id_routes_over_the_relay() {
     link_config.probe_timeout = Duration::from_secs(5);
     core_a.set_links(LinkCache::new(link_config));
 
-    let handle_b = core_b.doc_host.open("chat-remote").expect("open chat on B");
+    let handle_b = core_b.doc_host.open("thread-remote").expect("open thread on B");
     handle_b
         .write_user_message("m-b-1", "hello from B", 1_000)
         .expect("write user message");
@@ -797,7 +797,7 @@ async fn target_device_id_routes_over_the_relay() {
     std::fs::write(&source, payload).unwrap();
     let image = core_b
         .uploads
-        .import_generated_image(&source, &generated_root, "chat-remote\0image")
+        .import_generated_image(&source, &generated_root, "thread-remote\0image")
         .unwrap();
     let local_b = pacific_rpc::memory_client(core_b.rpc_service());
     let local_image = local_b
@@ -827,13 +827,13 @@ async fn target_device_id_routes_over_the_relay() {
             .is_err()
     );
 
-    let pictures = dirs.path().join("b-chat-folder");
+    let pictures = dirs.path().join("b-thread-folder");
     std::fs::create_dir_all(&pictures).unwrap();
     std::fs::write(pictures.join("shot.png"), payload).unwrap();
     core_b
         .workspace
-        .create_chat(
-            "chat-pictures",
+        .create_thread(
+            "thread-pictures",
             None,
             Some("device-b"),
             None,
@@ -841,25 +841,25 @@ async fn target_device_id_routes_over_the_relay() {
         )
         .unwrap();
     let params = serde_json::json!({
-        "chatId": "chat-pictures",
+        "chatId": "thread-pictures",
         "path": pictures.join("shot.png"),
         "offset": 0,
     });
     let local_picture = local_b
-        .call(methods::READ_CHAT_IMAGE_CHUNK, params.clone())
+        .call(methods::READ_THREAD_IMAGE_CHUNK, params.clone())
         .await
         .unwrap();
     let mut targeted = params.clone();
     targeted["targetDeviceId"] = "device-b".into();
     let remote_picture = client
-        .call(methods::READ_CHAT_IMAGE_CHUNK, targeted)
+        .call(methods::READ_THREAD_IMAGE_CHUNK, targeted)
         .await
         .unwrap();
     assert_eq!(remote_picture, local_picture);
     assert_eq!(remote_picture["mimeType"], "image/png");
     assert!(
         client
-            .call(methods::READ_CHAT_IMAGE_CHUNK, params)
+            .call(methods::READ_THREAD_IMAGE_CHUNK, params)
             .await
             .is_err()
     );
@@ -923,7 +923,7 @@ async fn target_device_id_routes_over_the_relay() {
     let mut stream = client
         .subscribe_scoped(
             methods::WATCH_DOC_MESSAGES,
-            serde_json::json!({ "chatId": "chat-remote", "targetDeviceId": "device-b" }),
+            serde_json::json!({ "chatId": "thread-remote", "targetDeviceId": "device-b" }),
         )
         .await
         .expect("remote subscribe");
@@ -981,7 +981,7 @@ async fn target_device_id_routes_over_the_relay() {
         .call(
             methods::QUEUE_COMMAND,
             serde_json::json!({
-                "chatId": "chat-remote",
+                "chatId": "thread-remote",
                 "targetDeviceId": "device-b",
                 "command": command,
             }),
@@ -1072,14 +1072,14 @@ async fn target_device_id_routes_over_the_relay() {
 
     core_b
         .workspace
-        .create_chat("chat-actions", Some("space-actions"), None, None, None)
-        .expect("Action chat on B");
+        .create_thread("thread-actions", Some("space-actions"), None, None, None)
+        .expect("Action thread on B");
     let run = client
         .call(
             methods::RUN_PROJECT_ACTION,
             serde_json::json!({
                 "spaceId": "space-actions",
-                "chatId": "chat-actions",
+                "chatId": "thread-actions",
                 "actionId": action_id,
                 "cols": 80,
                 "rows": 24,
@@ -1335,8 +1335,8 @@ async fn exercise_terminal_relay(projectless: bool) {
     }
     core_b
         .workspace
-        .create_chat(
-            "chat-term",
+        .create_thread(
+            "thread-term",
             if projectless {
                 None
             } else {
@@ -1346,14 +1346,14 @@ async fn exercise_terminal_relay(projectless: bool) {
             None,
             None,
         )
-        .expect("chat row on B");
+        .expect("thread row on B");
     let _host = core_b.start_host_relay(&relay_url);
 
     let core_a = assemble(&dirs.path().join("a"), "device-a");
     core_a
         .workspace
-        .create_chat(
-            "chat-term",
+        .create_thread(
+            "thread-term",
             None,
             Some("device-b"),
             None,
@@ -1364,7 +1364,7 @@ async fn exercise_terminal_relay(projectless: bool) {
                     .into_owned(),
             ),
         )
-        .expect("decoy chat row on A");
+        .expect("decoy thread row on A");
     let mut link_config =
         LinkCacheConfig::new(relay_url.clone(), Arc::new(StaticToken("test-user".into())));
     link_config.probe_timeout = Duration::from_secs(5);
@@ -1377,7 +1377,7 @@ async fn exercise_terminal_relay(projectless: bool) {
             .call(
                 methods::OPEN_TERMINAL,
                 serde_json::json!({
-                    "chatId": "chat-term",
+                    "chatId": "thread-term",
                     "cols": 80,
                     "rows": 24,
                     "targetDeviceId": "device-b",
@@ -1397,15 +1397,15 @@ async fn exercise_terminal_relay(projectless: bool) {
     };
     let terminal_id = session["id"].as_str().expect("terminal id").to_string();
     let expected_cwd = if projectless {
-        let chat = core_b.workspace.chat("chat-term").unwrap().unwrap();
-        let chat_cwd = chat.cwd.clone().unwrap();
+        let thread = core_b.workspace.thread("thread-term").unwrap().unwrap();
+        let thread_cwd = thread.cwd.clone().unwrap();
         assert!(
-            pacific_proto::projectless::is_scratch_cwd(&chat_cwd),
-            "{chat_cwd}"
+            pacific_proto::projectless::is_scratch_cwd(&thread_cwd),
+            "{thread_cwd}"
         );
-        assert_eq!(chat.space_id, None);
+        assert_eq!(thread.space_id, None);
         assert!(core_b.workspace.read_spaces().unwrap().is_empty());
-        let name = chat_cwd.rsplit('/').next().unwrap();
+        let name = thread_cwd.rsplit('/').next().unwrap();
         dirs.path()
             .join("b")
             .join("scratch")
@@ -1418,7 +1418,7 @@ async fn exercise_terminal_relay(projectless: bool) {
     assert_eq!(
         session["cwd"].as_str(),
         Some(expected_cwd.as_str()),
-        "cwd from B's chat row"
+        "cwd from B's thread row"
     );
 
     let mut stream = client
@@ -1512,8 +1512,8 @@ async fn workspace_file_surface_proxies_over_the_relay() {
         .expect("space on B");
     core_b
         .workspace
-        .create_chat("chat-files", Some("space-files"), None, None, None)
-        .expect("chat on B");
+        .create_thread("thread-files", Some("space-files"), None, None, None)
+        .expect("thread on B");
     let _host = core_b.start_host_relay(&relay_url);
 
     let core_a = assemble(&dirs.path().join("a-files"), "device-a");
@@ -1529,7 +1529,7 @@ async fn workspace_file_surface_proxies_over_the_relay() {
             .call(
                 methods::LIST_WORKSPACE_DIRECTORY,
                 serde_json::json!({
-                    "chatId": "chat-files",
+                    "chatId": "thread-files",
                     "targetDeviceId": "device-b",
                 }),
             )
@@ -1555,7 +1555,7 @@ async fn workspace_file_surface_proxies_over_the_relay() {
         .call(
             methods::SEARCH_WORKSPACE_FILES,
             serde_json::json!({
-                "chatId": "chat-files",
+                "chatId": "thread-files",
                 "query": "remote",
                 "targetDeviceId": "device-b",
             }),
@@ -1568,7 +1568,7 @@ async fn workspace_file_surface_proxies_over_the_relay() {
         .call(
             methods::WARM_WORKSPACE_SEARCH,
             serde_json::json!({
-                "chatId": "chat-files",
+                "chatId": "thread-files",
                 "targetDeviceId": "device-b",
             }),
         )
@@ -1580,7 +1580,7 @@ async fn workspace_file_surface_proxies_over_the_relay() {
         .call(
             methods::SEARCH_WORKSPACE_CONTENT,
             serde_json::json!({
-                "chatId": "chat-files",
+                "chatId": "thread-files",
                 "query": "REMOTE",
                 "targetDeviceId": "device-b",
             }),
@@ -1598,7 +1598,7 @@ async fn workspace_file_surface_proxies_over_the_relay() {
         .call(
             methods::READ_WORKSPACE_FILE,
             serde_json::json!({
-                "chatId": "chat-files",
+                "chatId": "thread-files",
                 "path": "src/remote.rs",
                 "targetDeviceId": "device-b",
             }),
@@ -1617,7 +1617,7 @@ async fn workspace_file_surface_proxies_over_the_relay() {
         .call(
             methods::READ_WORKSPACE_IMAGE,
             serde_json::json!({
-                "chatId": "chat-files", "path": "remote-image.svg", "targetDeviceId": "device-b",
+                "chatId": "thread-files", "path": "remote-image.svg", "targetDeviceId": "device-b",
                 "expectedCheckoutId": read["checkoutId"], "offset": 0,
             }),
         )
@@ -1627,7 +1627,7 @@ async fn workspace_file_surface_proxies_over_the_relay() {
     assert_eq!(image["size"], svg.len());
     assert_eq!(image["done"], true);
     assert!(client.call(methods::READ_WORKSPACE_IMAGE, serde_json::json!({
-        "chatId": "chat-files", "path": "remote-image.svg", "targetDeviceId": "device-b",
+        "chatId": "thread-files", "path": "remote-image.svg", "targetDeviceId": "device-b",
         "expectedCheckoutId": "wrong-checkout", "offset": 0,
     })).await.is_err());
 
@@ -1636,7 +1636,7 @@ async fn workspace_file_surface_proxies_over_the_relay() {
             .call(
                 methods::READ_WORKSPACE_IMAGE,
                 serde_json::json!({
-                    "chatId": "chat-files", "path": "remote-image.svg",
+                    "chatId": "thread-files", "path": "remote-image.svg",
                     "expectedCheckoutId": read["checkoutId"], "offset": 0,
                 })
             )
@@ -1650,7 +1650,7 @@ async fn workspace_file_surface_proxies_over_the_relay() {
     );
     std::fs::write(repo_b.join("remote-image.svg"), &large_svg).unwrap();
     let image_request = serde_json::json!({
-        "chatId": "chat-files", "path": "remote-image.svg", "targetDeviceId": "device-b",
+        "chatId": "thread-files", "path": "remote-image.svg", "targetDeviceId": "device-b",
         "expectedCheckoutId": read["checkoutId"], "offset": 0,
     });
     let first = client
@@ -1703,7 +1703,7 @@ async fn workspace_file_surface_proxies_over_the_relay() {
         .call(
             methods::WRITE_WORKSPACE_FILE,
             serde_json::json!({
-                "chatId": "chat-files",
+                "chatId": "thread-files",
                 "path": "src/remote.rs",
                 "text": "pub const REMOTE: bool = false;\n",
                 "expectedCheckoutId": read["checkoutId"],
@@ -1726,7 +1726,7 @@ async fn workspace_file_surface_proxies_over_the_relay() {
         .subscribe(
             methods::WATCH_WORKSPACE_FILES,
             serde_json::json!({
-                "chatId": "chat-files",
+                "chatId": "thread-files",
                 "targetDeviceId": "device-b",
             }),
         )
@@ -1783,7 +1783,7 @@ async fn remote_target_without_links_fails_clearly() {
             methods::RUN_PROJECT_ACTION,
             serde_json::json!({
                 "spaceId": "remote-space",
-                "chatId": "remote-chat",
+                "chatId": "remote-thread",
                 "actionId": "build",
                 "cols": 80,
                 "rows": 24,
@@ -1821,7 +1821,7 @@ async fn remote_target_without_links_fails_clearly() {
         .call(
             methods::LIST_WORKSPACE_DIRECTORY,
             serde_json::json!({
-                "chatId": "missing-local-chat",
+                "chatId": "missing-local-thread",
                 "targetDeviceId": "device-elsewhere",
             }),
         )
@@ -1836,17 +1836,17 @@ async fn remote_target_without_links_fails_clearly() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn files_with_no_words_queued_on_another_device_reach_the_host() {
-    const CHAT: &str = "chat-files-alone";
+    const THREAD: &str = "thread-files-alone";
     let (relay_url, _relay) = fake_device_room().await;
     let dirs = tempfile::tempdir().expect("tempdir");
     let core_b = assemble(&dirs.path().join("b"), "device-b");
     let core_a = assemble(&dirs.path().join("a"), "device-a");
     for core in [&core_a, &core_b] {
         core.workspace
-            .create_chat(CHAT, None, Some("device-b"), None, None)
-            .expect("create chat");
+            .create_thread(THREAD, None, Some("device-b"), None, None)
+            .expect("create thread");
         core.workspace
-            .rename_chat(CHAT, "Pre-titled")
+            .rename_thread(THREAD, "Pre-titled")
             .expect("avoid auto-title run");
     }
     let _host = core_b.start_host_relay(&relay_url);
@@ -1900,7 +1900,7 @@ async fn files_with_no_words_queued_on_another_device_reach_the_host() {
         .call(
             methods::QUEUE_MESSAGE,
             serde_json::json!({
-                "chatId": CHAT,
+                "chatId": THREAD,
                 "text": "",
                 "attachments": [on_host.clone()],
                 "holdForTurnEnd": true,
@@ -1911,20 +1911,20 @@ async fn files_with_no_words_queued_on_another_device_reach_the_host() {
 
     let rows = core_a
         .doc_host
-        .open(CHAT)
-        .expect("A chat")
+        .open(THREAD)
+        .expect("A thread")
         .doc()
         .read_queue()
         .expect("A queue");
     assert_eq!(rows.len(), 1, "the row survives being read back");
-    let on_b = core_b.doc_host.open(CHAT).expect("B chat");
+    let on_b = core_b.doc_host.open(THREAD).expect("B thread");
     on_b.doc().push_queued(&rows[0]).expect("row reaches B");
 
     client
         .call(
             methods::SEND_QUEUED_MESSAGE_NOW,
             serde_json::json!({
-                "chatId": CHAT,
+                "chatId": THREAD,
                 "id": rows[0].id,
                 "targetDeviceId": "device-b",
             }),
@@ -1957,7 +1957,7 @@ async fn files_with_no_words_queued_on_another_device_reach_the_host() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_run_from_another_device_names_the_hosts_copy_of_its_upload() {
-    const CHAT: &str = "chat-foreign-path";
+    const THREAD: &str = "thread-foreign-path";
     const THEIRS: &str = r"C:\Users\ADMIN\AppData\Local\Pacific\uploads\2fbd2b3b-image.png";
     let (relay_url, _relay) = fake_device_room().await;
     let dirs = tempfile::tempdir().expect("tempdir");
@@ -1965,10 +1965,10 @@ async fn a_run_from_another_device_names_the_hosts_copy_of_its_upload() {
     let core_a = assemble(&dirs.path().join("a"), "device-a");
     for core in [&core_a, &core_b] {
         core.workspace
-            .create_chat(CHAT, None, Some("device-b"), None, None)
-            .expect("create chat");
+            .create_thread(THREAD, None, Some("device-b"), None, None)
+            .expect("create thread");
         core.workspace
-            .rename_chat(CHAT, "Pre-titled")
+            .rename_thread(THREAD, "Pre-titled")
             .expect("avoid auto-title run");
     }
     let _host = core_b.start_host_relay(&relay_url);
@@ -2057,11 +2057,11 @@ async fn a_run_from_another_device_names_the_hosts_copy_of_its_upload() {
     };
     core_b
         .doc_host
-        .ingest_relayed_command(CHAT, entry)
+        .ingest_relayed_command(THREAD, entry)
         .await
         .expect("B takes the relayed run");
 
-    let on_b = core_b.doc_host.open(CHAT).expect("B chat");
+    let on_b = core_b.doc_host.open(THREAD).expect("B thread");
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     let said = loop {
         let user = on_b
@@ -2090,23 +2090,23 @@ async fn a_run_from_another_device_names_the_hosts_copy_of_its_upload() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn queue_watch_and_single_consumption_route_to_the_remote_chat_host() {
+async fn queue_watch_and_single_consumption_route_to_the_remote_thread_host() {
     let (relay_url, _relay) = fake_device_room().await;
     let dirs = tempfile::tempdir().expect("tempdir");
 
     let core_b = assemble(&dirs.path().join("b"), "device-b");
     core_b
         .workspace
-        .create_chat("chat-queue-remote", None, Some("device-a"), None, None)
-        .expect("create remote queue chat");
+        .create_thread("thread-queue-remote", None, Some("device-a"), None, None)
+        .expect("create remote queue thread");
     core_b
         .workspace
-        .rename_chat("chat-queue-remote", "Pre-titled")
+        .rename_thread("thread-queue-remote", "Pre-titled")
         .expect("avoid auto-title run");
     let first_id = core_b
         .doc_host
         .queue_message_with_behavior(
-            "chat-queue-remote",
+            "thread-queue-remote",
             "first from the shared queue",
             Vec::new(),
             true,
@@ -2128,7 +2128,7 @@ async fn queue_watch_and_single_consumption_route_to_the_remote_chat_host() {
             .subscribe_checked(
                 methods::WATCH_QUEUE,
                 serde_json::json!({
-                    "chatId": "chat-queue-remote",
+                    "chatId": "thread-queue-remote",
                     "targetDeviceId": "device-b",
                 }),
             )
@@ -2153,13 +2153,13 @@ async fn queue_watch_and_single_consumption_route_to_the_remote_chat_host() {
 
     core_b
         .workspace
-        .set_chat_host("chat-queue-remote", "device-b")
-        .expect("re-home chat to B");
+        .set_thread_host("thread-queue-remote", "device-b")
+        .expect("re-home thread to B");
     let sent = remote_client
         .call(
             methods::SEND_QUEUED_MESSAGE_NOW,
             serde_json::json!({
-                "chatId": "chat-queue-remote",
+                "chatId": "thread-queue-remote",
                 "id": first_id,
                 "targetDeviceId": "device-b",
             }),
@@ -2170,8 +2170,8 @@ async fn queue_watch_and_single_consumption_route_to_the_remote_chat_host() {
     assert!(
         core_b
             .doc_host
-            .open("chat-queue-remote")
-            .expect("B chat")
+            .open("thread-queue-remote")
+            .expect("B thread")
             .doc()
             .read_queue()
             .expect("B queue")
@@ -2180,8 +2180,8 @@ async fn queue_watch_and_single_consumption_route_to_the_remote_chat_host() {
     assert!(
         core_a
             .doc_host
-            .open("chat-queue-remote")
-            .expect("A chat")
+            .open("thread-queue-remote")
+            .expect("A thread")
             .doc()
             .read_entries()
             .expect("A transcript")
@@ -2191,18 +2191,18 @@ async fn queue_watch_and_single_consumption_route_to_the_remote_chat_host() {
 
     core_b
         .workspace
-        .set_chat_host("chat-queue-remote", "device-a")
+        .set_thread_host("thread-queue-remote", "device-a")
         .expect("pause B drain");
     let second_id = core_b
         .doc_host
-        .queue_message_with_behavior("chat-queue-remote", "consume me once", Vec::new(), true)
+        .queue_message_with_behavior("thread-queue-remote", "consume me once", Vec::new(), true)
         .expect("seed contested row");
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(
         core_b
             .doc_host
-            .open("chat-queue-remote")
-            .expect("B chat")
+            .open("thread-queue-remote")
+            .expect("B thread")
             .doc()
             .read_queue()
             .expect("contested queue")
@@ -2211,15 +2211,15 @@ async fn queue_watch_and_single_consumption_route_to_the_remote_chat_host() {
     );
     core_b
         .workspace
-        .set_chat_host("chat-queue-remote", "device-b")
+        .set_thread_host("thread-queue-remote", "device-b")
         .expect("restore B host");
     let remote_params = serde_json::json!({
-        "chatId": "chat-queue-remote",
+        "chatId": "thread-queue-remote",
         "id": second_id,
         "targetDeviceId": "device-b",
     });
     let local_params = serde_json::json!({
-        "chatId": "chat-queue-remote",
+        "chatId": "thread-queue-remote",
         "id": second_id,
     });
     let (remote_result, local_result) = tokio::join!(
@@ -2312,28 +2312,28 @@ async fn a_warm_start_for_another_device_starts_nothing() {
     let folder = dirs.path().join("project");
     std::fs::create_dir(&folder).unwrap();
     let client = pacific_rpc::memory_client(viewer.rpc_service());
-    let chat = "3f3b2a1c-9d4e-4c5b-8a7f-123456789abc";
+    let thread = "3f3b2a1c-9d4e-4c5b-8a7f-123456789abc";
     let request = serde_json::json!({ "prompt": "", "harness": "mock", "model": "instant-1", "reasoning": null,
         "cwd": folder.to_string_lossy(), "sandbox": "workspace-write", "resume": null });
     let answer = client
         .call(
             methods::WARM_START,
-            serde_json::json!({ "chatId": chat, "targetDeviceId": "warm-host", "typed": false, "request": request }),
+            serde_json::json!({ "chatId": thread, "targetDeviceId": "warm-host", "typed": false, "request": request }),
         )
         .await
         .expect("warm start answered");
     assert_eq!(answer["outcome"], "unsupported");
-    assert!(host.sessions.warm_chats().is_empty(), "never on the chat's device");
-    assert!(viewer.sessions.warm_chats().is_empty(), "nor on the composer's");
+    assert!(host.sessions.warm_threads().is_empty(), "never on the thread's device");
+    assert!(viewer.sessions.warm_threads().is_empty(), "nor on the composer's");
     let answer = client
         .call(
             methods::WARM_START,
-            serde_json::json!({ "chatId": chat, "targetDeviceId": "warm-viewer", "typed": false, "request": request }),
+            serde_json::json!({ "chatId": thread, "targetDeviceId": "warm-viewer", "typed": false, "request": request }),
         )
         .await
         .expect("warm start answered");
     assert_eq!(answer["outcome"], "started");
-    assert_eq!(viewer.sessions.warm_chats(), vec![chat.to_string()]);
+    assert_eq!(viewer.sessions.warm_threads(), vec![thread.to_string()]);
     viewer.shutdown().await;
     host.shutdown().await;
 }
@@ -2369,13 +2369,13 @@ async fn mcp_standalone_session_executes_on_the_selected_device() {
     let tools = Tools::new(Arc::new(Pacific::with_client(
         client,
         Origin {
-            chat_id: Some("coordinator".into()),
+            thread_id: Some("coordinator".into()),
             device_id: Some("device-a".into()),
             ..Default::default()
         },
     )));
     a.workspace
-        .create_chat("coordinator", None, Some("device-a"), None, None)
+        .create_thread("coordinator", None, Some("device-a"), None, None)
         .unwrap();
     let folder = dirs.path().join("remote-project");
     std::fs::create_dir_all(&folder).unwrap();
@@ -2426,38 +2426,38 @@ async fn mcp_standalone_session_executes_on_the_selected_device() {
         .unwrap();
     let created = tools
         .call(
-            "create_chat",
+            "create_thread",
             json!({
-                "kind":"chat", "device":"device-b", "project":project,
+                "kind":"standalone", "device":"device-b", "project":project,
                 "harness":"codex", "title":"Remote MCP session", "prompt":"execute on B",
                 "wait":true, "timeout_secs":30
             }),
         )
         .await
         .unwrap();
-    let chat_id = created["chatId"].as_str().unwrap();
-    assert_eq!(created["kind"], "chat");
-    assert!(created["parentChatId"].is_null());
+    let thread_id = created["threadId"].as_str().unwrap();
+    assert_eq!(created["kind"], "standalone");
+    assert!(created["parentThreadId"].is_null());
     assert_eq!(created["deviceId"], "device-b");
     assert_eq!(created["turn"]["outcome"], "completed", "{created}");
     assert_eq!(created["turn"]["replies"][0]["text"], "remote reply");
     assert_eq!(created["turn"]["replies"][0]["deviceId"], "device-b");
-    let chat = b.workspace.chat(chat_id).unwrap().unwrap();
-    assert_eq!(chat.space_id.as_deref(), Some(project));
+    let thread = b.workspace.thread(thread_id).unwrap().unwrap();
+    assert_eq!(thread.space_id.as_deref(), Some(project));
     assert!(
-        chat.parent_chat_id.is_none(),
+        thread.parent_thread_id.is_none(),
         "eligible for Sessions on every client"
     );
     assert!(
-        a.sessions.session_status(chat_id).is_none(),
+        a.sessions.session_status(thread_id).is_none(),
         "A must not execute the prompt"
     );
     assert!(
-        b.sessions.session_status(chat_id).is_some(),
+        b.sessions.session_status(thread_id).is_some(),
         "B actually ran the harness"
     );
     let read = tools
-        .call("read_chat", json!({"chat":chat_id}))
+        .call("read_thread", json!({"chat":thread_id}))
         .await
         .unwrap();
     assert!(
@@ -2473,7 +2473,7 @@ async fn mcp_standalone_session_executes_on_the_selected_device() {
         .call(
             "send_message",
             json!({
-                "chat":chat_id, "text":"a second remote turn", "wait":true, "timeout_secs":30
+                "chat":thread_id, "text":"a second remote turn", "wait":true, "timeout_secs":30
             }),
         )
         .await
@@ -2486,12 +2486,12 @@ async fn mcp_standalone_session_executes_on_the_selected_device() {
     );
     assert_eq!(sent["turn"]["replies"][0]["deviceId"], "device-b");
     let waited = tools
-        .call("wait_for_turn", json!({"chat":chat_id,"timeout_secs":2}))
+        .call("wait_for_turn", json!({"chat":thread_id,"timeout_secs":2}))
         .await
         .unwrap();
     assert_eq!(waited["turn"]["outcome"], "completed");
     let interrupted = tools
-        .call("interrupt_chat", json!({"chat":chat_id}))
+        .call("interrupt_thread", json!({"chat":thread_id}))
         .await
         .unwrap();
     let interrupt_id = interrupted["commandId"].as_str().unwrap();

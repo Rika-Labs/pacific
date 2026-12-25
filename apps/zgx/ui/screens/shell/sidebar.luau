@@ -19,6 +19,8 @@ local control = require("@ds/control")
 local locale = require("@ds/locale")
 local ds_session_row = require("@ds/session_row")
 local activity = require("@app/screens/shell/activity")
+local spaces = require("@account/spaces")
+local space_form = require("@app/screens/spaces/form")
 
 export type Props = {
 	collapsed: State<boolean>,
@@ -26,6 +28,7 @@ export type Props = {
 	direct: (() -> boolean)?,
 	island: boolean?,
 	top: (number | () -> number)?,
+	head: (() -> number)?,
 	card: boolean?,
 }
 
@@ -146,12 +149,12 @@ ui.effect(function()
 		made = true
 		return
 	end
-	if id and id ~= route.chat:peek().session then
+	if id and id ~= route.thread:peek().session then
 		route.open_session(id)
 	end
 end)
 ui.effect(function()
-	local s = route.chat:get().session
+	local s = route.thread:get().session
 	if shared.selected:peek() ~= s then
 		shared.selected:set(s)
 	end
@@ -203,9 +206,9 @@ local function device_named(name: string, project: string?): string?
 end
 
 local NO_PROJECT = "none"
-local asks = ui.shared("chat.asks", {} :: { [string]: string })
+local asks = ui.shared("thread.asks", {} :: { [string]: string })
 local ASKED: { [string]: string } = { approval = "approval", question = "input" }
-local function asked_under(c: sessions.Chat, asked: { [string]: string }): string?
+local function asked_under(c: sessions.Thread, asked: { [string]: string }): string?
 	if next(asked) == nil then
 		return nil
 	end
@@ -359,7 +362,7 @@ local groups = ui.computed(function(): Groups
 			table.insert(out.list, { id = first.id, name = first.name, hue = l.hue, src = l.src, emoji = l.emoji, sessions = {} })
 		end
 	end
-	table.insert(out.list, { id = NO_PROJECT, name = locale.s("shell.sidebar.chats"), icon = "side-chat", sessions = {} })
+	table.insert(out.list, { id = NO_PROJECT, name = locale.s("shell.sidebar.threads"), icon = "side-thread", sessions = {} })
 	return out
 end)
 
@@ -368,6 +371,9 @@ local shelf = ui.computed(function(): { any }
 	local of = groups:get().of
 	local out = {}
 	for _, c in sessions.archived:get() do
+		if spaces.holds(c) then
+			continue
+		end
 		table.insert(out, {
 			id = c.id,
 			title = c.title,
@@ -379,8 +385,57 @@ local shelf = ui.computed(function(): { any }
 			device = names[c.device] or locale.s("shell.sidebar.unknown_device"),
 			branch = c.branch,
 			project = (c.project and of[c.project]) or NO_PROJECT,
+			space_hue = if spaces.is(c) then route.hue(c.id) else nil,
 		})
 	end
+	return out
+end)
+
+local placed_by_hand = ui.computed(function(): { [string]: boolean }
+	local out: { [string]: boolean } = {}
+	local p = shared.places:get()
+	for _, id in p.pinned do
+		out[id] = true
+	end
+	for _, s in p.sections do
+		for _, id in s.sessions do
+			out[id] = true
+		end
+	end
+	return out
+end)
+
+local held_spaces = ui.computed(function(): { any }
+	local names = devices()
+	local only = narrow:get()
+	local out = {}
+	for _, c in spaces.all:get() do
+		local needs, working = spaces.count(c.id, "needs"), spaces.count(c.id, "working")
+		local status = spaces.status(c)
+		if status == nil and working > 0 then
+			status = "working"
+		end
+		if only and not only.statuses[status or "idle"] then
+			continue
+		end
+		table.insert(out, kept({
+			id = c.id,
+			title = c.title,
+			status = status,
+			time = c.updated,
+			created = c.created,
+			device = names[c.device] or locale.s("shell.sidebar.unknown_device"),
+			space_hue = route.hue(c.id),
+			needs = needs,
+			subagents = c.running_subagents or 0,
+		}))
+	end
+	table.sort(out, function(a: any, b: any): boolean
+		if a.created ~= b.created then
+			return a.created > b.created
+		end
+		return a.id < b.id
+	end)
 	return out
 end)
 
@@ -408,7 +463,11 @@ local projects = ui.computed(function(): { ds.SidebarProject }
 	local loose = made[NO_PROJECT]
 	local just_group = if just then by[just] else nil
 	local listed: { [any]: boolean } = {}
-	for _, c in now.chats do
+	local by_hand = placed_by_hand:get()
+	local function elsewhere(c: sessions.Thread): boolean
+		return spaces.is(c) or (spaces.of(c) ~= nil and not by_hand[c.id])
+	end
+	for _, c in now.threads do
 		local group = if c.project then by[c.project] else nil
 		if group then
 			listed[group] = true
@@ -429,8 +488,8 @@ local projects = ui.computed(function(): { ds.SidebarProject }
 			group.unused = true
 		end
 	end
-	for _, c in now.chats do
-		if just and not (just_group and c.project and by[c.project] == just_group) then
+	for _, c in now.threads do
+		if elsewhere(c) or (just and not (just_group and c.project and by[c.project] == just_group)) then
 			continue
 		end
 		local group = (c.project and by[c.project]) or loose
@@ -455,7 +514,7 @@ local projects = ui.computed(function(): { ds.SidebarProject }
 			agent = c.agent :: any,
 			device = names[c.device] or locale.s("shell.sidebar.unknown_device"),
 			branch = c.branch,
-			subagents = (c.running_subagents or 0) + (c.working_side_chats or 0),
+			subagents = (c.running_subagents or 0) + (c.working_side_threads or 0),
 		}) :: any)
 	end
 	if #loose.sessions > 0 then
@@ -722,14 +781,16 @@ local delete_open = ui.state("shell_delete_open", false)
 local delete_of = ui.state("shell_delete_of", 1)
 local delete_subagents = ui.state("shell_delete_subagents", 0)
 local delete_sides = ui.state("shell_delete_sides", 0)
+local archiving = ui.state("shell_archiving_space", nil :: string?)
+local archive_open = ui.state("shell_archive_space_open", false)
 local sleep_custom = ui.state("shell_sleep_custom_ids", {} :: { string })
 local sleep_custom_at = ui.state("shell_sleep_custom_at", nil :: number?)
 local sleep_custom_open = ui.state("shell_sleep_custom_open", false)
 local new_title = ui.state("shell_rename_title", "")
 
-local function chat(id: string): sessions.Chat?
+local function thread(id: string): sessions.Thread?
 	local now = sessions.now:peek()
-	for _, c in now.chats do
+	for _, c in now.threads do
 		if c.id == id then
 			return c
 		end
@@ -745,12 +806,12 @@ local function chat(id: string): sessions.Chat?
 end
 
 local function is_side(id: string): boolean
-	for _, c in sessions.now:peek().chats do
+	for _, c in sessions.now:peek().threads do
 		if c.id == id then
 			return false
 		end
 	end
-	return chat(id) ~= nil
+	return thread(id) ~= nil
 end
 
 local function put(ids: { string }, where: string?)
@@ -873,11 +934,24 @@ fit.sidebar_width(function(): number
 	return shared.width:get()
 end)
 
-function M.archive(id: string)
+local function archive_now(id: string)
 	if route.current:peek().session == id then
-		route.new_chat()
+		route.new_thread()
 	end
 	sessions.archive(id)
+end
+
+function M.archive(id: string)
+	if #spaces.threads(id) > 0 then
+		archiving:set(id)
+		archive_open:set(true)
+		return
+	end
+	local space = spaces.of(thread(id))
+	if space and route.current:peek().session == id then
+		route.open_session(space.id)
+	end
+	archive_now(id)
 end
 
 local function copy(text: string?, what: string)
@@ -926,7 +1000,7 @@ local function sections_menu(ids: { string }): { any }
 	})
 	return into
 end
-local function copies_menu(c: sessions.Chat): { any }
+local function copies_menu(c: sessions.Thread): { any }
 	local copies: { any } = {
 		{
 			label = locale.s("shell.sidebar.menu.path"),
@@ -975,10 +1049,10 @@ local function copies_menu(c: sessions.Chat): { any }
 	})
 	return copies
 end
-local function sleep_entry(chats: { sessions.Chat }): any
+local function sleep_entry(threads: { sessions.Thread }): any
 	local ids: { string } = {}
 	local awake = false
-	for _, c in chats do
+	for _, c in threads do
 		table.insert(ids, c.id)
 		awake = awake or not c.sleep_until
 	end
@@ -1016,9 +1090,9 @@ local function sleep_entry(chats: { sessions.Chat }): any
 	})
 	return { label = locale.s("shell.activity.sleep.title"), icon = "moon", submenu = times }
 end
-local function stop_waiting_entry(chats: { sessions.Chat }): any
+local function stop_waiting_entry(threads: { sessions.Thread }): any
 	local waiting: { string } = {}
-	for _, c in chats do
+	for _, c in threads do
 		if c.status == "waiting" then
 			for _, w in c.waiting or {} do
 				if w.kind == "process" then
@@ -1043,12 +1117,12 @@ local function stop_waiting_entry(chats: { sessions.Chat }): any
 		end,
 	}
 end
-local function stop_delegated_entry(chats: { sessions.Chat }): any
+local function stop_delegated_entry(threads: { sessions.Thread }): any
 	local waiting: { string } = {}
-	for _, c in chats do
+	for _, c in threads do
 		if c.status == "waiting" then
 			for _, w in c.waiting or {} do
-				if w.kind == "chat" then
+				if w.kind == "thread" then
 					table.insert(waiting, c.id)
 					break
 				end
@@ -1093,21 +1167,22 @@ end
 
 local function menu_of(wanted: { string }): { any }?
 	local ids: { string } = {}
-	local chats: { sessions.Chat } = {}
+	local threads: { sessions.Thread } = {}
 	local busy = 0
 	for _, id in wanted do
-		local c = chat(id)
+		local c = thread(id)
 		if c then
 			table.insert(ids, id)
-			table.insert(chats, c)
+			table.insert(threads, c)
 			busy += if c.status == "working" or c.status == "waiting" then 1 else 0
 		end
 	end
 	if #ids == 0 then
 		return nil
 	end
-	local one = if #ids == 1 then chats[1] else nil
+	local one = if #ids == 1 then threads[1] else nil
 	local side = one ~= nil and is_side(one.id)
+	local space = if spaces.is(one) then one else nil
 	local pinned = all_in(ids, shared.places:peek().pinned)
 	local all: { any } = {
 		one ~= nil and {
@@ -1115,6 +1190,13 @@ local function menu_of(wanted: { string }): { any }?
 			icon = "pen",
 			on_select = function()
 				M.rename(ids[1])
+			end,
+		},
+		space ~= nil and {
+			label = locale.s("shell.sidebar.menu.edit_goal"),
+			icon = "space",
+			on_select = function()
+				space_form.edit_goal(ids[1])
 			end,
 		},
 		not side and {
@@ -1135,9 +1217,16 @@ local function menu_of(wanted: { string }): { any }?
 			icon = "folder-with-files",
 			submenu = sections_menu(ids),
 		},
-		not side and activity.on:peek() and sleep_entry(chats),
-		stop_waiting_entry(chats),
-		stop_delegated_entry(chats),
+		not side and activity.on:peek() and sleep_entry(threads),
+		stop_waiting_entry(threads),
+		stop_delegated_entry(threads),
+		space ~= nil and #spaces.busy(ids[1]) > 0 and {
+			label = locale.s("shell.sidebar.menu.stop_threads"),
+			icon = "stop",
+			on_select = function()
+				spaces.stop_threads(ids[1])
+			end,
+		},
 		{ separator = true },
 		{
 			label = locale.s("common.archive"),
@@ -1237,9 +1326,9 @@ local function project_dialogs(): Node
 		end
 		return locale.s("shell.sidebar.project.its_device")
 	end
-	local function chats_in(id: string): number
+	local function threads_in(id: string): number
 		local n = 0
-		for _, c in sessions.now:peek().chats do
+		for _, c in sessions.now:peek().threads do
 			if c.project == id then
 				n += 1
 			end
@@ -1251,7 +1340,7 @@ local function project_dialogs(): Node
 		local p = project_of(id)
 		local name = if p then p.name else locale.s("shell.sidebar.project.this_project")
 		local n = 0
-		for _, c in sessions.now:get().chats do
+		for _, c in sessions.now:get().threads do
 			if c.project == id then
 				n += 1
 			end
@@ -1295,8 +1384,8 @@ local function project_dialogs(): Node
 					end
 					for _, gone in going do
 						local shown = route.session:peek()
-						if route.chat:peek().project == gone or (shown and shown.project == gone) then
-							route.new_chat()
+						if route.thread:peek().project == gone or (shown and shown.project == gone) then
+							route.new_thread()
 						end
 						project_calls.delete(gone):after(function() end, function(err: any)
 							ds.toast.show { title = locale.s("shell.sidebar.project.couldnt_remove"), body = if type(err) == "string" then err else nil, tone = "danger" }
@@ -1327,7 +1416,7 @@ local function project_dialogs(): Node
 					ui.each(ui.computed(acting_checkouts), function(q: any): Node
 						return ds.Checkbox {
 							label = device_of(q),
-							description = locale.s("shell.sidebar.project.checkout", { n = chats_in(q.id), path = q.path }),
+							description = locale.s("shell.sidebar.project.checkout", { n = threads_in(q.id), path = q.path }),
 							value = function(): boolean
 								return project_remove_chosen:get()[q.id] == true
 							end,
@@ -1348,14 +1437,14 @@ local function project_dialogs(): Node
 	}
 end
 
-local function title_of(c: sessions.Chat?): string
+local function title_of(c: sessions.Thread?): string
 	return if c and c.title ~= "" then (string.gsub(c.title, "%s+", " ")) else locale.s("shell.sidebar.session.new_session")
 end
 local function delete_dialog(): Node
 	local function says(): string
 		local first, of = deleting:get()[1], delete_of:get()
 		local will = if of == 1
-			then locale.s("shell.sidebar.session.will_delete", { title = title_of(if first then chat(first) else nil) })
+			then locale.s("shell.sidebar.session.will_delete", { title = title_of(if first then thread(first) else nil) })
 			else locale.s("shell.sidebar.session.will_delete_some", { n = of })
 		local subagents, sides = delete_subagents:get(), delete_sides:get()
 		local also = if subagents > 0 and sides > 0
@@ -1363,10 +1452,17 @@ local function delete_dialog(): Node
 			elseif subagents > 0 then locale.s("shell.sidebar.session.also_deletes_subagents", { of = of, n = subagents })
 			elseif sides > 0 then locale.s("shell.sidebar.session.also_deletes_side", { of = of, n = sides })
 			else nil
-		if not also then
-			return will
+		if also then
+			will = locale.s("shell.sidebar.session.will_delete_with", { will = will, also = also })
 		end
-		return locale.s("shell.sidebar.session.will_delete_with", { will = will, also = also })
+		local threads = 0
+		for _, id in deleting:get() do
+			threads += #spaces.threads(id) + #spaces.stored(id)
+		end
+		if threads > 0 then
+			will = `{will} {locale.s("shell.sidebar.space.delete_keeps", { n = threads })}`
+		end
+		return will
 	end
 	return ds.Dialog {
 		open = delete_open,
@@ -1382,9 +1478,9 @@ local function delete_dialog(): Node
 				local ids = deleting:peek()
 				deleting:set({})
 				for _, id in ids do
-					local title = title_of(chat(id))
+					local title = title_of(thread(id))
 					if route.current:peek().session == id then
-						route.new_chat()
+						route.new_thread()
 					end
 					sessions.delete(id):after(function() end, function(err: any)
 						ds.toast.show {
@@ -1393,6 +1489,35 @@ local function delete_dialog(): Node
 							tone = "warning",
 						}
 					end)
+				end
+			end,
+		},
+		ui.text { says, w_full = true, wrap = true, text_size = "$font.size.md", line_height = 20, color = "$text.secondary" },
+	}
+end
+
+local function archive_dialog(): Node
+	local function says(): string
+		local id = archiving:get()
+		local c = if id then spaces.get(id) else nil
+		if not id or not c then
+			return ""
+		end
+		local will = locale.s("shell.sidebar.space.archive", { title = title_of(c), n = #spaces.threads(id) })
+		local busy = #spaces.busy(id)
+		return if busy > 0 then `{will} {locale.s("shell.sidebar.space.archive_busy", { n = busy })}` else will
+	end
+	return ds.Dialog {
+		open = archive_open,
+		title = ui.t("shell.sidebar.space.archive_title") :: any,
+		size = "sm",
+		confirm = {
+			label = ui.t("common.archive") :: any,
+			on_click = function()
+				local id = archiving:peek()
+				archiving:set(nil)
+				if id then
+					archive_now(id)
 				end
 			end,
 		},
@@ -1490,6 +1615,7 @@ M.Sidebar = ui.component(function(props: Props): Node
 		end,
 		island = props.island,
 		selected = shared.selected,
+		on_again = view.show_thread,
 		projects = projects,
 		here = function(): string?
 			local _, here = devices()
@@ -1497,10 +1623,13 @@ M.Sidebar = ui.component(function(props: Props): Node
 		end :: any,
 		user = user,
 		top = props.top,
+		head = props.head,
 		card = card,
 		on_new = function(project: string?, device: string?)
-			route.new_chat(if device then project else checkout_here(project), if device then device_named(device, project) else nil)
+			route.new_thread(if device then project else checkout_here(project), if device then device_named(device, project) else nil)
 		end,
+		spaces = held_spaces :: any,
+		on_new_space = space_form.open,
 		on_archive = M.archive,
 		archived = shelf,
 		known = function(): { ds.SidebarProject }
@@ -1520,6 +1649,7 @@ M.Sidebar = ui.component(function(props: Props): Node
 		on_search = function()
 			view.palette:set(true)
 		end,
+		actions = not card,
 		on_user = M.account.on_user,
 		user_open = M.account.user_open,
 		on_settings = M.account.on_settings,
@@ -1585,6 +1715,8 @@ M.Sidebar = ui.component(function(props: Props): Node
 	table.insert(holder, bar)
 	table.insert(holder, rename_dialog())
 	table.insert(holder, delete_dialog())
+	table.insert(holder, archive_dialog())
+	table.insert(holder, space_form.Dialogs())
 	table.insert(holder, sleep_dialog())
 	table.insert(holder, project_dialogs())
 	return ui.div(holder)
@@ -1600,7 +1732,7 @@ function M.rename(id: string)
 		renaming_row:set(id)
 		return
 	end
-	local c = chat(id)
+	local c = thread(id)
 	if c then
 		new_title:set(c.title)
 		renaming:set(id)
