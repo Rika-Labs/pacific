@@ -742,12 +742,16 @@ test("the conversation width setting widens the transcript and the composer", fu
 		end
 		return w
 	end
+	expect(width("#chat-composer")).to_be(896)
+	app:set_state("settings_conversation_width", 660)
+	app:wait("#never-shown", { timeout_ms = 900 })
+	settle(app)
 	expect(width("#chat-composer")).to_be(660)
 	expect(widest_reply() <= 660 + 24).to_be(true)
 	app:set_state("settings_conversation_width", 900)
 	app:wait("#never-shown", { timeout_ms = 900 })
 	settle(app)
-	expect(width("#chat-composer")).to_be(900)
+	expect(width("#chat-composer")).to_be(896)
 	local w = widest_reply()
 	expect(w > 660 + 24 and w <= 900 + 24).to_be(true)
 end)

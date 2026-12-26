@@ -9,6 +9,6 @@
   "screens/shell/page.luau": "3b174e39f27f074f",
   "screens/shell/title_bar.luau": "b6d2acccb1e1ec03",
   "screens/shell/view.luau": "3ce75d3bbfe8f028",
-  "screens/thread/composer.luau": "cb723188d60467db",
+  "screens/thread/composer.luau": "2b9409c1ab35798b",
   "screens/thread/lane_tab.luau": "2d2ea651d64a6639"
 }

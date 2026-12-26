@@ -2,9 +2,6 @@ ui.theme.strict("warn")
 local ds = require("@ds")
 local Composer = require("@ds/composer")
 ds.setup()
-if ui.state("test_place_radii", "default"):peek() == "hot" or ui.shared("test_place_hot_radii", false):peek() == true then
-	ui.theme.tokens { pacific = { composer = { radius = 36, tray = { radius = 24 } } } }
-end
 
 local art = ui.state("test_place_art", true)
 local effect = ui.state("test_place_effect", "scanlines")
@@ -126,8 +123,8 @@ return ui.column {
 		}),
 		ds.Composer {
 			value = ui.state("test_place_draft", ""),
-			expanded = true,
-			menus_below = true,
+			expanded = function() return fixed:get() == nil end,
+			menus_below = function() return fixed:get() == nil end,
 			access = ui.state("test_place_access", "full" :: string?),
 			plan = ui.state("test_place_plan", false),
 			model = ui.state("test_place_model", "opus" :: string?),
@@ -157,9 +154,6 @@ return ui.column {
 			end,
 			usage = function(): Composer.Usage?
 				return usage:get()
-			end,
-			over_art = function(): boolean
-				return art:get()
 			end,
 		},
 	},

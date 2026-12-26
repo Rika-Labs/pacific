@@ -5,11 +5,6 @@ local function mix(a: number, b: number, p: number): number
 	return a + (b - a) * p
 end
 
-local function smoothstep(a: number, b: number, x: number): number
-	local t = math.clamp((x - a) / (b - a), 0, 1)
-	return t * t * (3 - 2 * t)
-end
-
 function M.frame(from: Layout.Geometry, to: Layout.Geometry, progress: number): Layout.Geometry
 	local p = math.clamp(progress, 0, 1)
 	if p == 1 then
@@ -24,37 +19,19 @@ function M.frame(from: Layout.Geometry, to: Layout.Geometry, progress: number): 
 	local bottom = mix(from_bottom, to_bottom, p)
 	local available = math.max(0, g.height - Layout.BORDER * 2 - top - bottom)
 
-	local expanding_x = to.expanded and from.text.left > to.text.left + 0.01
-	local contracting_x = not to.expanded and from.text.left < to.text.left - 0.01
-	local left: number
-	local right: number
-	local control_x_p: number
-	if expanding_x then
-		local p2 = p * p
-		local px = p2 * p2
-		left = mix(from.text.left, to.text.left, px)
-		right = mix(from.text.right, to.text.right, p)
-		control_x_p = smoothstep(0.72, 1, p)
-	elseif contracting_x then
-		local inv = 1 - p
-		local qx = 1 - inv * inv
-		left = mix(from.text.left, to.text.left, qx)
-		right = mix(from.text.right, to.text.right, qx)
-		control_x_p = smoothstep(0, 0.35, p)
-	else
-		left = mix(from.text.left, to.text.left, p)
-		right = mix(from.text.right, to.text.right, p)
-		control_x_p = p
-	end
+	-- The editor stays aligned at the left edge in both modes.
+	local release = if to.expanded then p * p else 1 - (1 - p) * (1 - p)
+	local right = mix(from.text.right, to.text.right, release)
+	local left = mix(from.text.left, to.text.left, p)
 
 	g.controls = {
 		leading = {
-			left = mix(from.controls.leading.left, to.controls.leading.left, control_x_p),
+			left = mix(from.controls.leading.left, to.controls.leading.left, p),
 			bottom = mix(from.controls.leading.bottom, to.controls.leading.bottom, p),
 			height = to.controls.leading.height,
 		},
 		trailing = {
-			right = mix(from.controls.trailing.right, to.controls.trailing.right, control_x_p),
+			right = mix(from.controls.trailing.right, to.controls.trailing.right, p),
 			bottom = mix(from.controls.trailing.bottom, to.controls.trailing.bottom, p),
 			height = to.controls.trailing.height,
 		},
@@ -160,15 +137,10 @@ end
 function M.clip_height(shown: Layout.Geometry, dest: Layout.Geometry): number
 	if not shown.expanded and dest.expanded then
 		local inner_h = shown.height - Layout.BORDER * 2
-		local leading_right = shown.controls.leading.left + shown.controls.leading.height
-		if shown.text.left >= leading_right - 0.01 then
-			local two_lines = math.min(dest.text.height, shown.line_height * 2)
-			local room = math.min(two_lines, math.max(0, inner_h - shown.text.top))
-			return math.max(shown.text.height, room)
-		end
-		local leading_top = inner_h - shown.controls.leading.bottom - shown.controls.leading.height
-		local above_leading = math.max(0, leading_top - shown.text.top)
-		return math.min(shown.text.height, above_leading)
+		-- A just-inserted newline can put the caret on the second line
+		-- before the surface has finished opening.
+		local room = math.min(dest.text.height, shown.line_height * 2, inner_h - shown.text.top)
+		return math.max(shown.text.height, room)
 	end
 	return shown.text.height
 end
@@ -264,7 +236,8 @@ function M.use(target: ReadOnlyState<Layout.Geometry>, snap: State<number>?, set
 			active:set(true)
 		end)
 		run = anime.animate(progress, {
-			value = 1, duration = 220, ease = "out(3)",
+			-- Limit how long a collapsing header repaints the wider transcript.
+			value = 1, duration = if shown.header_height > next.header_height then 128 else 220, ease = "out(3)",
 			onComplete = function()
 				if alive and generation == own then
 					run = nil

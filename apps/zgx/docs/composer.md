@@ -9,7 +9,7 @@ side-thread and v2 consumers share the sizing contract.
 
 | Module | Responsibility |
 | --- | --- |
-| [`ds/composer.luau`](../ui/ds/composer.luau) | Assemble the editor, header, controls, footer and trays; resolve theme inputs; publish sizes. |
+| [`ds/composer.luau`](../ui/ds/composer.luau) | Assemble the editor, controls, metadata and trays. Publish sizes. |
 | [`ds/composer_metrics.luau`](../ui/ds/composer_metrics.luau) | Adapt the editor's natural text metrics into coherent, revisioned samples. |
 | [`ds/composer_layout.luau`](../ui/ds/composer_layout.luau) | Calculate the complete target geometry and explicit text-expansion history. |
 | [`ds/composer_motion.luau`](../ui/ds/composer_motion.luau) | Present one geometry snapshot per animation frame and handle interruption/snap. |
@@ -18,54 +18,54 @@ side-thread and v2 consumers share the sizing contract.
 | [`screens/thread/dock.luau`](../ui/screens/thread/dock.luau) | Dock at the page's foot and calculate transcript clearance. |
 | [`screens/thread/lane_tab.luau`](../ui/screens/thread/lane_tab.luau) | Bind a side thread and publish its presented composer height. |
 
-The data flow is editor metrics → target geometry → presented geometry →
-view and published sizes → page placement/transcript clearance. Footer folding
-and deck/tray layout keep their own responsibilities; their measurements feed
-the size contract without supplying text-layout rules.
+The editor reports metrics to the layout controller. The controller publishes
+one frame at a time for page placement and transcript clearance.
 
 ## Modes and visible layout
 
-In compact mode, one line of text sits between the leading attachment control
-and trailing controls. Text exceeding the available compact width expands the
-composer; an explicit newline also expands it when width is known. New-thread
-placement forces the expanded form. Attachments, an active question and
-dictation also force expansion.
+New Thread centers the 712-point column five percent of the page height above
+the midpoint, with 24-point gutters. The 32-point row above the card selects
+the project, device and branch. Setup appends an editable prompt to the draft.
+The card groups Attach, Access (including Plan) and Model on the left. Voice
+input occupies the right edge while empty. Adding text or attachments reveals
+Send and leaves the microphone available. The default background uses an
+ordered dither of [Hokusai’s public-domain print at The Met](https://www.metmuseum.org/art/collection/search/45434).
+User images and wallpaper plugins take precedence.
 
-Expanded text occupies the width above the controls, with 16-point left/right
-insets. Attachments and questions contribute a measured header above the text.
-The text viewport grows with its natural wrapped content up to its limit;
-additional content scrolls inside the editor. The editor manages caret reveal
-and scrolling. Its native placeholder follows IME composition; a press on blank
-composer space focuses the draft without a second focus change from the press
-layer. Footer chips sit below the surface, and trays/deck content keep
-their existing layout and interaction behavior.
+A session docks at the bottom, with 16-point minimum gutters and a maximum
+width of 896 points. In compact mode the editor occupies the line to the left
+of the actions. A transparent 30-point metadata row below the card holds the
+model, effort, reported usage, machine, configuration and context budget.
+The machine menu retains project, checkout and cloud details. Side threads
+keep the editable location picker until their first message.
+
+Text exceeding compact capacity or containing a newline expands the editor.
+New Thread, attachments, an active question and dictation force expansion.
+The measured header sits above the same textarea. Text beyond the viewport
+scrolls inside the native editor, which owns caret reveal and IME composition.
+A press on blank composer space focuses the draft.
 
 The pure `Layout.calculate(input, previous_text_expanded)` receives available
-width, the last text sample, measured controls/header, resolved theme geometry
-and mode flags. It returns mode, natural/limited surface height, text rectangle,
-control anchors, tray inset and the next text-expansion decision. It reads no
+width, the last text sample, measured controls and header, and mode flags. It returns mode, natural/limited surface height, text rectangle,
+control anchors and the next text-expansion decision. It reads no
 UI state or time and does not mutate its inputs or hidden history.
 
 The current geometry constants are local logical points:
 
 | Constraint | Value |
 | --- | ---: |
-| Surface border | 1 per side |
-| Compact inner height / total surface height | 47 / 49 |
-| Compact text viewport / fallback line height | 22 |
-| Expanded text side insets | 16 per side |
-| Expanded text top/bottom reservation without a header | 16 / 4 |
-| Expanded text box, including that top/bottom reservation | 76–260 |
-| Expanded text viewport | 56–240 |
-| Leading / trailing control height | 28 / 32 |
+| Compact card | 45.6 |
+| Text size / line height | 14 / 16.8, minimum 22 with inline chips |
+| Expanded text insets | 12 on each side |
+| Editor box including 4-point padding | 64–224 |
+| Expanded text viewport | 56–216 |
+| Card padding / gap / control height | 8 / 8 / 28 |
 | Text-contraction hysteresis | 32 |
 
-Expanded total height adds the controls' reserved area, borders and any header
-adjustment to the limited text box. The controls reserve at least 42 points;
-the resolved control corner can increase that reservation. Header gap, corner,
-typography and decoration still use the theme's tokens. `natural_height` is
-computed before the text-box clamp; it is not a displayed height or transcript
-reservation.
+The expanded card starts at 116 points and grows to 276 before adding any
+measured header or deck. The borderless card reserves 44 points below the
+editor for the control row, gap and bottom padding. The layout computes
+`natural_height` before clamping the text box.
 
 Text expansion uses hysteresis: compact text expands above its capacity and
 an expanded draft contracts only at or below capacity minus 32 points. The
@@ -87,8 +87,7 @@ It uses the editor's plain/rich shaping, spans, fonts and fallback, includes a
 final empty line and displayed IME composition, and excludes placeholder,
 padding, border and gutter.
 
-The requested expanded content width is the pill width minus both borders
-and both 16-point insets. It does not follow the animated textarea's insets,
+The requested expanded content width is the card width minus both 12-point insets. It does not follow the animated textarea's insets,
 height or scroll, avoiding feedback from an intermediate viewport into the
 next target geometry.
 
@@ -123,7 +122,7 @@ knows the answer can't change its layout. The composer passes
 cap at the last measured line height has a newline (forced open, its unwrapped
 width unused) and is capped whatever it wraps to, so it is not measured again.
 Finding that out looks for at most a dozen newlines. An estimate is used only
-for the editor, theme and composer line-height token of the last exact
+for the editor, theme and resolved composer line height of the last exact
 measure; a repeated equal estimate is the same request and publishes nothing.
 
 Framework metrics are exact. The first query per revision/width visits all
@@ -137,8 +136,8 @@ metric revision. The API is supplied by the immutable ZGX revision pinned in
 
 ## Geometry transitions and context changes
 
-One controller keeps origin, destination and progress, with a 220 ms `out(3)`
-animation. Every view binding derives from the same presented snapshot. A changed
+One controller keeps origin, destination and progress. The `out(3)` animation
+takes 220 ms, or 128 ms for a collapsing header. Every view binding derives from the same presented snapshot. A changed
 destination cancels the previous animation and starts from the geometry
 currently presented. An unchanged visual destination retains progress, even
 if natural height above the cap or other metadata changes. The view publishes
@@ -149,23 +148,15 @@ motion, frame or binding.
 View bindings share a projection of the complete presented snapshot, so changes
 to width or measurement metadata alone do not wake unchanged controls/insets.
 
-The vertical envelope, text insets and controls move together. During
-compact-to-expanded and expanded-to-compact transitions, the clip wrapper's
-horizontal insets glide along a smooth arc around the leading `+` button (`p^4`
-when expanding so the pill rises clear of `+` before sliding left;
-`1 - (1 - p)^2` when contracting so the text clears `+` before the pill closes)
-while `Motion.editor_width` holds the textarea at its destination wrapping
-width so text wraps once without mid-flight re-wrapping or a horizontal
-teleport. Settled (or in-mode), `Motion.editor_width` defers to `"100%"` so
-pane resizes flow purely through layout.
+Both modes keep the same left inset. The right edge of the clip opens as
+the draft rises above the trailing actions. `Motion.editor_width` holds the
+destination wrapping width during the transition so the text wraps once.
+Once settled the textarea follows the layout width.
 
-The viewport derives from that frame's surface, top and bottom reservations.
-A separate animated clip surrounds the naturally measured header; the clip's
-height never feeds back into the header measurement. Likewise, the textarea sits
-inside an `overflow = "hidden"` clip sized by `Motion.clip_height` (opening up
-to two lines down to the pill's inner bottom while text still sits to the right
-of `+`, then staying strictly above the controls once `text.left` glides across
-`+`'s column), while its own height (`Motion.editor_height`) holds at least the
+A separate animated clip surrounds the naturally measured header. Its
+height never feeds back into header measurement. `Motion.clip_height`
+reveals up to two lines during expansion so a newline can immediately show
+the caret on the second line. `Motion.editor_height` holds at least the
 growing destination and pending frame-0 edit height (`metrics.pending`) before
 settling back to `shown.text.height`. Single-line growth while already expanded
 settles immediately on frame 0 (backed by synchronous live-edit metrics when
@@ -189,9 +180,9 @@ obsolete generations cannot update a replacement controller.
 
 | Field | Meaning |
 | --- | --- |
-| `rest` | Surface height calculated with no draft/cargo/question/dictation, retaining the forced expanded flag, plus the currently measured footer and deck. |
-| `target` | Target surface height plus measured footer and deck. |
-| `presented` | Actual laid-out root height, including footer/deck. |
+| `rest` | Surface height calculated with no draft/cargo/question/dictation, retaining the forced expanded flag, plus the location or metadata row and measured deck. |
+| `target` | Target surface height plus the location or metadata row and measured deck. |
+| `presented` | Actual laid-out root height, including both the row and deck. |
 | `active` | Whether the internal geometry transition is running. |
 | `ready` | Current metrics are valid and the pill is laid out at target height. |
 | `settling`, `context` | Context snap status and the generation the snapshot belongs to. |

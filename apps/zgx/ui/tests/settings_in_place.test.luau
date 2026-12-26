@@ -384,7 +384,7 @@ end)
 
 test("Appearance's conversation width is a slider kept as set, within production's range", function()
 	local app = open("Appearance")
-	expect(app:state("settings_conversation_width")).to_be(660)
+	expect(app:state("settings_conversation_width")).to_be(896)
 	local slider = `{PAGE} >> role:slider ~"Conversation width"`
 	expect(app:has(slider)).to_be(true)
 	app:scroll(PAGE, 600)

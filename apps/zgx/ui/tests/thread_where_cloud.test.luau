@@ -57,7 +57,7 @@ local function chip(app: any): string
 	if app:has('role:button "Branch" >> #composer-place-branch') then
 		return app:text('role:button "Branch" >> #composer-place-branch[1]')
 	end
-	return app:text('role:button "Branch" >> #composer-place-project[1]')
+	return app:text('role:button "Project" >> #composer-place-project[1]')
 end
 local function close(app: any)
 	app:key("Escape")

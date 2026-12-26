@@ -338,8 +338,8 @@ fn removing_last_attachment_to_skinny_avoids_transcript_repaint_storm() {
 
         let settled_h = app.bounds("#chat-composer").height;
         assert!(
-            (settled_h - 81.0).abs() < 2.0,
-            "{label}: composer should settle to compact skinny height (~81), got {settled_h:.2}"
+            (settled_h - 75.6).abs() < 2.0,
+            "{label}: composer should settle to compact skinny height (~76), got {settled_h:.2}"
         );
         assert!(
             max_anim_frame_damage < 250_000.0,
