@@ -147,8 +147,7 @@ const routeFetch = async (request: Request, env: Env, ctx: ExecutionContext, url
     const vaultRouted = await handleVaultRoute(request, env, auth, url);
     if (vaultRouted) return vaultRouted;
 
-    const drive = driveRoute(request, env, auth, url);
-    if (drive) return drive;
+    if (url.pathname.startsWith("/drive/")) return driveRoute(request, env, auth, url);
     const preview = previewRoute(request, env, auth);
     if (preview) return preview;
 

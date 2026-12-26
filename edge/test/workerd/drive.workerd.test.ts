@@ -1,5 +1,6 @@
 import { env, evictDurableObject, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { call, newUser, readySession, runnerToken, userBearer } from "./cloud-helpers";
 import { driveName, drivePrefix } from "../../src/drive";
 import { AUTH_ORG_HEADER, AUTH_USER_HEADER } from "../../src/env";
 
@@ -30,6 +31,27 @@ const workspace = (user: string, org = "org") => {
 };
 
 describe("private Drive", () => {
+  it("shares artifacts with an enrolled Cloud thread until it is removed", async () => {
+    const user = newUser();
+    const local = workspace(user.userId, user.orgId);
+    const { deviceId, key, chatId } = await readySession(user);
+    const token = await runnerToken(user, deviceId, key);
+    const path = "Projects/pacific/threads/plan.md";
+    const saved = await local.call("write", { path, text: "cloud plan" }, token);
+    expect(saved.status).toBe(200);
+    const { id } = await saved.json<{ id: string }>();
+    const entry = await local.ok("read", { id });
+    expect(entry.text).toBe("cloud plan");
+    await local.ok("write", { path, text: "local revision", rev: entry.rev });
+    expect(await (await local.call("read", { id }, token)).json()).toMatchObject({ text: "local revision" });
+    expect((await workspace(user.userId, "elsewhere").call("read", { id }, token)).status).toBe(403);
+    expect((await workspace("other", user.orgId).call("read", { id })).status).toBe(404);
+    expect((await call("DELETE", `/cloud/${user.orgId}/sessions/${chatId}`, userBearer(user))).ok).toBe(true);
+    expect((await local.call("read", { id }, token)).status).toBe(403);
+    expect((await local.call("delete", { path }, token)).status).toBe(403);
+    expect((await local.ok("read", { id })).text).toBe("local revision");
+  });
+
   it("binds each request to the signed-in owner and workspace, even by id", async () => {
     const alice = workspace("alice");
     const file = await alice.ok("write", { path: "secret", text: "private", requestId: "same" });

@@ -26,6 +26,10 @@ export const runnerRefusal = (auth: Verified, method: string, url: URL): string 
   }
   if (LEGACY_ROOTS.has(root)) return "runner tokens cannot use the legacy rooms";
   switch (root) {
+    case "drive":
+      if (method === "POST" && parts.length === 3 && parts[1] === auth.orgId &&
+          ["list", "search", "read", "write", "mkdir", "move", "delete"].includes(parts[2])) return undefined;
+      return "runner tokens may only use their own organization's Drive";
     case "automations":
       if (method === "POST" && parts.length === 3 && parts[1] === auth.orgId) return undefined;
       return "runner tokens may only use their own organization's automations";

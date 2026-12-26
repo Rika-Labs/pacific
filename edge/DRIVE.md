@@ -1,8 +1,9 @@
 # Private Drive integration
 
-Send a JSON object by `POST /drive/{orgId}/{action}` with the signed-in user's
-`Authorization: Bearer …` header. The org must match the token. Runner tokens
-are refused. Devices using the same user and workspace see the same files.
+Send a JSON object by `POST /drive/{orgId}/{action}` with the user or Cloud runner's
+`Authorization: Bearer …` header. The org must match the token. Cloud requests
+also require a current enrollment for that user, account and session device.
+Devices using the same user and workspace see the same files.
 There is no public object URL or caller-supplied owner.
 
 An entry has `id`, `path`, `name`, `dir` (boolean), `size` (bytes),

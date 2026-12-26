@@ -4,7 +4,7 @@ import { automationRoom } from "../../src/automations/routes";
 import { AUTH_USER_HEADER } from "../../src/env";
 import { encodeHlc } from "../../src/registry-core";
 import {
-  call, enableCloud, enroll, enrollCodeFor, newUser, runnerKey, runnerToken, sessions, userBearer, waitForSession
+  call, enableCloud, enroll, enrollCodeFor, newUser, readySession, runnerKey, runnerToken, sessions, userBearer, waitForSession
 } from "./cloud-helpers";
 
 const deviceId = "a962d582-af76-4cad-ab96-12cc0b51ac3b";
@@ -38,7 +38,9 @@ describe("automation owner room", () => {
       { triggers: [{ type: "push" }] }, { triggers: [{ ...schedule, timezone: "Fake/Zone" }] },
       { triggers: [] }, { enabled: 1 }, { prompt: "" }
     ]) expect((await post("create", { ...spec, ...patch })).status).toBe(400);
-    const agent = `Bearer runner:${user.userId}@org1:cloud-agent`;
+    const runner = await readySession(user);
+    const agent = "Bearer " + await runnerToken(user, runner.deviceId, runner.key);
+    expect((await post("create", spec, `Bearer runner:${user.userId}@org1:cloud-agent`)).status).toBe(403);
     const body = { ...spec, enabled: false, triggers: [schedule], requestId: "create-1" };
     const { automation } = await api("create", body, agent);
     expect(automation).toMatchObject({ enabled: false, threadMode: "new", ...spec });
@@ -224,7 +226,9 @@ describe("unattended Cloud dispatch", () => {
     expect((await enroll(user, runner, code, key.publicKey)).status).toBe(200);
     await waitForSession(user, chatId, "ready");
     const bearer = "Bearer " + await runnerToken(user, runner, key);
-    const other = `Bearer runner:${user.userId}@org1:cloud-wrong`;
+    const second = await readySession(user);
+    const other = "Bearer " + await runnerToken(user, second.deviceId, second.key);
+    expect(await api("claim", { deviceId: second.deviceId }, other)).toEqual({ job: null });
     expect((await post("claim", { deviceId: runner }, other)).status).toBe(403);
     expect((await post("claim", { deviceId }, bearer)).status).toBe(403);
     expect((await post("claim", { deviceId: runner })).status).toBe(403);
@@ -241,7 +245,9 @@ describe("unattended Cloud dispatch", () => {
     await api("run", { id });
     await runDurableObjectAlarm(stub);
     await expect.poll(assigned).toHaveLength(1);
-    expect(await sessions(user)).toMatchObject([{ chatId, deviceId: runner, state: expect.stringMatching(/starting|ready/) }]);
+    expect((await sessions(user)).filter(s => s.chatId === chatId)).toMatchObject([
+      { chatId, deviceId: runner, state: expect.stringMatching(/starting|ready/) }
+    ]);
     expect((await api("claim", { deviceId: runner }, bearer)).job.run.threadId).toBe(chatId);
   });
 

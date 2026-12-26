@@ -1,3 +1,4 @@
+import { workspaceRunner } from "../runner-access";
 import type { Verified } from "../auth";
 import { sha256B64url } from "../cloud/crypto";
 import type { Env } from "../env";
@@ -40,7 +41,7 @@ export async function automationRoute(request: Request, env: Env, auth: Verified
   if (extra || !actions.has(action) || !/^[A-Za-z0-9_-]{1,128}$/.test(orgId)) return notFound();
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
   if (!/^Bearer /i.test(request.headers.get("authorization") ?? "")) return json({ error: "unauthenticated" }, 401);
-  if (orgId !== auth.orgId || (auth.kind === "runner" && !auth.deviceId)) return json({ error: "forbidden" }, 403);
+  if (orgId !== auth.orgId || (auth.kind === "runner" && !await workspaceRunner(env, auth))) return json({ error: "forbidden" }, 403);
   const ns = env.AUTOMATIONS;
   if (!ns) return unavailable();
   const input = await read(request);

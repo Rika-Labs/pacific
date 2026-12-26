@@ -417,8 +417,7 @@ const routeFixture = async (request: Request, env: Env, ctx: ExecutionContext, u
     if (handoff) return handoff;
     const vault = await handleVaultRoute(request, env, auth, url);
     if (vault) return vault;
-    const drive = driveRoute(request, env, auth, url);
-    if (drive) return drive;
+    if (url.pathname.startsWith("/drive/")) return driveRoute(request, env, auth, url);
     const preview = previewRoute(request, env, auth);
     if (preview) return preview;
     const parts = url.pathname.split("/").filter(Boolean);

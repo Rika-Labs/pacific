@@ -1,3 +1,4 @@
+import { cloudAccountName } from "./cloud/policy";
 import type { Verified } from "./auth";
 import { AUTH_USER_HEADER, type Env } from "./env";
 import {
@@ -7,6 +8,14 @@ import {
   OverloadedDurableObjectError
 } from "./errors";
 import { json } from "./http";
+
+export async function workspaceRunner(env: Env, auth: Verified): Promise<boolean> {
+  const { userId, orgId, deviceId, accountDeviceId } = auth;
+  const ns = env.CLOUD_ACCOUNTS;
+  if (!ns || !orgId || !deviceId || !accountDeviceId) return false;
+  const account = ns.get(ns.idFromName(cloudAccountName(orgId, userId)));
+  return account.workspaceRunner({ orgId, userId, deviceId, accountDeviceId });
+}
 
 const OWN_TTL_MS = 5 * 60_000;
 const MAX_CACHE = 10_000;

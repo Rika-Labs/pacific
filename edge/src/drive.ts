@@ -1,3 +1,4 @@
+import { workspaceRunner } from "./runner-access";
 import type { Verified } from "./auth";
 import { DriveDirectory, DriveError, drivePath, entry, initDrive, invalid } from "./drive-directory";
 import { AUTH_ORG_HEADER, AUTH_USER_HEADER, type Env } from "./env";
@@ -12,13 +13,13 @@ const MAX_JSON = 8 * 1024 * 1024;
 export const driveName = (userId: string) => `drive1/${userId}`;
 export const drivePrefix = (userId: string) => `drive/${userId}/`;
 
-export function driveRoute(request: Request, env: Env, auth: Verified, url: URL) {
-  if (!url.pathname.startsWith("/drive/")) return;
+export async function driveRoute(request: Request, env: Env, auth: Verified, url: URL) {
   const route = ROUTE.exec(url.pathname);
   if (!route) return json({ error: "not_found" }, 404);
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
   if (!request.headers.get("authorization")?.toLowerCase().startsWith("bearer ")) return json({ error: "unauthenticated" }, 401);
-  if (auth.kind !== "user" || !ID.test(auth.userId) || auth.orgId !== route[1]) return json({ error: "forbidden" }, 403);
+  if (!ID.test(auth.userId) || auth.orgId !== route[1] ||
+      (auth.kind === "runner" && !await workspaceRunner(env, auth))) return json({ error: "forbidden" }, 403);
   // Build a fresh request. Neither caller headers nor JSON can select an
   // owner, and the account workflow's internal /purge is never forwarded.
   return fetchDurableObject(env.DRIVE_ROOMS, driveName(auth.userId), request, () =>

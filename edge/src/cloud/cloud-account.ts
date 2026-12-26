@@ -2168,6 +2168,14 @@ export class CloudAccount extends DurableObject<Env> {
     return this.sessionByDevice(deviceId)?.repo.fullName;
   }
 
+  // A runner token can outlive the session that minted it. Recheck the
+  // current enrollment before serving private files or scheduling work.
+  workspaceRunner(caller: CloudCaller & { deviceId: string; accountDeviceId: string }): boolean {
+    if (!this.matches(caller) || this.acct.deviceId !== caller.accountDeviceId) return false;
+    const s = this.sessionByDevice(caller.deviceId);
+    return Boolean(s?.runnerKey && !s.pendingDelete && !s.detached && s.state !== "off" && s.state !== "deleting");
+  }
+
   sessionForRunnerDevice(
     caller: CloudCaller & { deviceId: string }
   ): { readonly repoFullName: string; readonly cloneUrl: string; readonly baseBranch: string } | undefined {
