@@ -700,7 +700,7 @@ impl Pacific {
                         // It records a native outcome without a public completion.
                         let quiet_space = thread.is_coordinator()
                             && session.last_turn_outcome.is_some_and(|o| o.status == pacific_proto::DoneStatus::Completed)
-                            && baseline.is_some_and(|b| b.last_turn_outcome != session.last_turn_outcome);
+                            && baseline.is_none_or(|b| b.last_turn_outcome != session.last_turn_outcome);
                         if turn_changed || saw_working || quiet_space {
                             return Ok((TurnOutcome::Completed, Some(session)));
                         }
@@ -1019,6 +1019,7 @@ mod tests {
         let mut baseline = current.clone();
         baseline.last_turn_outcome = None;
         let wait = Duration::from_millis(80);
+        assert_eq!(client.wait_for_turn(&space, None, true, wait).await.unwrap().0, TurnOutcome::Completed);
         assert_eq!(client.wait_for_turn(&space, Some(&baseline), true, wait).await.unwrap().0, TurnOutcome::Completed);
         assert_eq!(client.wait_for_turn(&space, Some(&current), true, wait).await.unwrap().0, TurnOutcome::TimedOut);
     }
