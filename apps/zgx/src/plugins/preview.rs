@@ -14,6 +14,8 @@ pub const BLOCKED: &[&str] = &[
     "terminal.write",
     "terminal.command",
     "account.",
+    "drive.",
+    "automations.",
     "plugins.install",
     "plugins.update",
     "plugins.new",

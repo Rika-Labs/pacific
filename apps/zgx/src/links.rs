@@ -5,10 +5,21 @@ use zgx_script::{ScriptHost, Shared, Value};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
     Thread(String),
+    Drive(String),
     Settings(&'static str),
 }
 
 pub fn parse(url: &str) -> Option<(Target, Option<String>)> {
+    // Drive links carry an opaque id, never a path or account credentials.
+    // Resolution always goes through the current user's authenticated Drive.
+    if let Some(id) = url.strip_prefix("pacific://open/drive/") {
+        if !(1..=128).contains(&id.len())
+            || !id.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+        {
+            return None;
+        }
+        return Some((Target::Drive(id.to_owned()), None));
+    }
     if let Some(target) = pacific_notify::link_target(url) {
         return Some(if target == pacific_notify::AGENT_UPDATES_TARGET {
             (Target::Settings("providers"), None)
@@ -82,6 +93,7 @@ fn tell(target: Target) {
     let mut fields = vec![("seq", Value::from(seq as f64))];
     match target {
         Target::Thread(id) => fields.push(("thread", Value::from(id.as_str()))),
+        Target::Drive(id) => fields.push(("drive", Value::from(id.as_str()))),
         Target::Settings(page) => fields.push(("settings", Value::from(page))),
     }
     let value = Value::record(fields);
@@ -107,6 +119,14 @@ mod tests {
             };
             (text("thread"), text("settings"))
         })
+    }
+
+    #[test]
+    fn drive_links_resolve_only_opaque_ids() {
+        assert_eq!(parse("pacific://open/drive/file-123_abc"), Some((Target::Drive("file-123_abc".into()), None)));
+        for id in ["", "/etc/passwd", "../secret", "file?path=a", "folder%2ffile", "#"] {
+            assert!(parse(&format!("pacific://open/drive/{id}")).is_none());
+        }
     }
 
     #[test]

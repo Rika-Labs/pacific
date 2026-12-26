@@ -11,6 +11,7 @@ mod carried_settings;
 mod carried_threads;
 mod thread;
 mod cloud;
+mod workspace_services;
 mod dev;
 mod dictation;
 mod completion;
@@ -683,6 +684,7 @@ fn script_host_at(cx: &mut WindowContext, path: PathBuf, entry: &str) -> ScriptH
         acp_registry::install(cx, &host);
         github::install(cx, &host);
         cloud::install(cx, &host);
+        workspace_services::install(&host);
         sessions::install(cx, &host);
         updates::install(&host);
         projects::install(&host);

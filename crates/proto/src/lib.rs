@@ -2,6 +2,7 @@
 pub const HOME_FOLDER: &str = ".pacific";
 
 pub mod upstream_names;
+pub mod workspace_services;
 pub mod agent;
 pub mod agent_messages;
 pub mod attachment_mentions;

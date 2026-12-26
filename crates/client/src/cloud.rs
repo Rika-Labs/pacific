@@ -795,6 +795,30 @@ impl Client {
             .map_err(Failure::into_error)
     }
 
+    pub async fn drive_call(&self, action: &str, body: serde_json::Value) -> Result<serde_json::Value> {
+        self.workspace_call(pacific_proto::workspace_services::Service::Drive, action, body).await
+    }
+
+    pub async fn automation_call(&self, action: &str, body: serde_json::Value) -> Result<serde_json::Value> {
+        self.workspace_call(pacific_proto::workspace_services::Service::Automations, action, body).await
+    }
+
+    async fn workspace_call(
+        &self,
+        service: pacific_proto::workspace_services::Service,
+        action: &str,
+        body: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        if !service.accepts(action) || !body.is_object() {
+            return Err(ClientError::InvalidArgument(format!("Invalid {} request", service.root())));
+        }
+        self.cloud_call(reqwest::Method::POST, &[service.root(), action], &[], Some(body), service.root())
+            .await
+            .map_err(|e| match e {
+                Failure::Error(error) | Failure::Missing(error) => error,
+            })
+    }
+
     async fn cloud_call<T: DeserializeOwned>(
         &self,
         method: reqwest::Method,

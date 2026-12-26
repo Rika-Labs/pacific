@@ -1,4 +1,5 @@
 mod cloud;
+mod workspace_services;
 pub(crate) mod companions;
 mod providers;
 pub use providers::UsageWindowInfo;
