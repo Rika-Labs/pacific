@@ -12,6 +12,11 @@ end
 
 return function(open: (target: string) -> (), session: () -> any?): (target: string) -> { Links.Entry }?
 	return function(target: string): { Links.Entry }?
+		if FileLinks.drive_id(target) then
+			return Links.other(target, function()
+				open(target)
+			end)
+		end
 		local thread = string.match(target, "^pacific%-chat:([%w%-_]+)$")
 		if thread then
 			return Links.thread {

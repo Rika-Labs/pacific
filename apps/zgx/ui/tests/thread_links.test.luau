@@ -133,3 +133,12 @@ test("a reply's file links and a prompt's mention open in the session's panel", 
 	expect(after).to_be(before + 1)
 	expect(app:error()).to_be(nil)
 end)
+
+test("Drive links in messages accept only a document id and never open local files", function()
+	local base = "pacific://open/drive/"
+	expect(links.drive_id(base .. "file-A_b1")).to_be("file-A_b1")
+	expect(at(base .. "file-A_b1")).to_be_nil()
+	for _, id in { "", "a/b", "../a", "%2F", "foo?bar", string.rep("x", 129) } do
+		expect(links.drive_id(base .. id)).to_be_nil()
+	end
+end)

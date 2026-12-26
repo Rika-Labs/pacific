@@ -186,6 +186,12 @@ local function inside(path: string, root: string?): string?
 	return if rest ~= "" then rest else nil
 end
 
+-- Drive documents are addressed by id and never resolved against a checkout.
+function M.drive_id(target: string): string?
+	local id = string.match(target, "^pacific://open/drive/([%w_%-]+)$")
+	return if id and #id <= 128 then id else nil
+end
+
 function M.chip(target: string, root: string?): boolean
 	local r = M.resolve(target, root)
 	return r ~= nil and not r.outside
