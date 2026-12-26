@@ -816,20 +816,26 @@ fun RenameDialog(current: String, isSpace: Boolean = false, onDismiss: () -> Uni
 @Composable
 fun NewSpaceDialog(model: AppModel, onDismiss: () -> Unit, onCreated: (String) -> Unit) {
     val workspace by model.workspace.collectAsState()
-    val localProjects = remember(workspace) { workspace?.projects.orEmpty().filter { !it.isCloud } }
+    androidx.compose.runtime.LaunchedEffect(Unit) { if (model.cloud.info == null) model.cloud.refresh() }
+    val projects = workspace?.projects.orEmpty().filter { !it.isCloud || model.cloudOffered }
+    val scope = rememberCoroutineScope()
+    var creating by remember { mutableStateOf(false) }
+    val cloud = model.cloud.info?.deviceId?.takeIf { model.cloudOffered }
     val hosts = remember(workspace) { workspace?.devices.orEmpty().filter { it.isExecutionHost } }
     var name by remember { mutableStateOf("") }
     var goal by remember { mutableStateOf("") }
     val defaultDraft = model.lastDraft
-    var projectId by remember(localProjects) {
+    var projectId by remember(projects) {
         mutableStateOf(
-            defaultDraft.projectId?.takeIf { id -> localProjects.any { it.id == id } }
-                ?: (localProjects.firstOrNull { it.deviceOnline } ?: localProjects.firstOrNull())?.id,
+            defaultDraft.projectId?.takeIf { id -> projects.any { it.id == id } }
+                ?: (projects.firstOrNull { it.deviceOnline } ?: projects.firstOrNull())?.id,
         )
     }
-    val hostId = if (projectId == null) (hosts.firstOrNull { it.online } ?: hosts.firstOrNull())?.id else null
+    var hostId by remember { mutableStateOf((hosts.firstOrNull { it.online } ?: hosts.firstOrNull())?.id) }
     var pickingProject by remember { mutableStateOf(false) }
-    val pickedProject = localProjects.firstOrNull { it.id == projectId }
+    val pickedProject = projects.firstOrNull { it.id == projectId }
+    val useCloud = pickedProject?.isCloud ?: (cloud != null && hostId == cloud)
+    val resetModel = useCloud && defaultDraft.harness !in sh.rikalabs.pacific.android.core.CloudStore.harnesses
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { SpaceMark(24.dp, tint = MaterialTheme.colorScheme.primary) },
@@ -867,6 +873,7 @@ fun NewSpaceDialog(model: AppModel, onDismiss: () -> Unit, onCreated: (String) -
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 pickedProject?.let { "${it.groupName} · ${it.deviceName ?: "Host"}" }
+                                    ?: "Cloud".takeIf { cloud != null && hostId == cloud }
                                     ?: hosts.firstOrNull { it.id == hostId }?.name
                                     ?: "No computer available",
                                 style = MaterialTheme.typography.bodyMedium,
@@ -883,9 +890,23 @@ fun NewSpaceDialog(model: AppModel, onDismiss: () -> Unit, onCreated: (String) -
                         listOf(
                             MenuSection(
                                 "Project",
-                                localProjects.map { p ->
+                                projects.map { p ->
                                     MenuChoice(p.groupName, p.id == projectId, p.deviceName) { projectId = p.id }
-                                } + listOf(MenuChoice("No project", projectId == null) { projectId = null }),
+                                },
+                            ),
+                            MenuSection(
+                                "No project",
+                                hosts.map { host ->
+                                    MenuChoice(host.name, projectId == null && hostId == host.id) {
+                                        projectId = null
+                                        hostId = host.id
+                                    }
+                                } + listOfNotNull(cloud?.let { device ->
+                                    MenuChoice("Cloud", projectId == null && hostId == device) {
+                                        projectId = null
+                                        hostId = device
+                                    }
+                                }),
                             ),
                         ),
                     )
@@ -900,18 +921,22 @@ fun NewSpaceDialog(model: AppModel, onDismiss: () -> Unit, onCreated: (String) -
         confirmButton = {
             TextButton(
                 onClick = {
-                    val id = model.createSpace(
-                        name = name.trim(),
-                        goal = goal.trim().ifEmpty { null },
-                        projectId = projectId,
-                        hostId = hostId,
-                        harness = defaultDraft.harness,
-                        model = defaultDraft.model,
-                        effort = defaultDraft.effort,
-                    )
-                    if (id != null) onCreated(id) else model.toast("Choose a local project or computer to host the space.")
+                    creating = true
+                    scope.launch {
+                        val id = model.createSpace(
+                            name = name.trim(),
+                            goal = goal.trim().ifEmpty { null },
+                            projectId = projectId,
+                            hostId = hostId,
+                            harness = if (resetModel) "claude-code" else defaultDraft.harness,
+                            model = if (resetModel) null else defaultDraft.model,
+                            effort = if (resetModel) null else defaultDraft.effort,
+                        )
+                        creating = false
+                        if (id != null) onCreated(id)
+                    }
                 },
-                enabled = name.isNotBlank() && (projectId != null || hostId != null),
+                enabled = !creating && name.isNotBlank() && (projectId != null || hostId != null),
             ) { Text("Create") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },

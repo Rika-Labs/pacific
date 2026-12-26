@@ -15,6 +15,8 @@ final class NewSpaceViewController: UIViewController, UITextFieldDelegate, UITex
     private let hintLabel = UILabel()
     private var createItem: UIBarButtonItem!
 
+    private var cloudToken: AnyObject?
+    private var creating = false
     private var projectId: String?
     private var hostId: String?
     private var harness: String
@@ -34,12 +36,12 @@ final class NewSpaceViewController: UIViewController, UITextFieldDelegate, UITex
 
     required init?(coder: NSCoder) { fatalError() }
 
-    private var localProjects: [ProjectOption] {
-        app.projectOptions.filter { !$0.isCloud }
+    private var projects: [ProjectOption] {
+        app.projectOptions
     }
 
     private var selectedProject: ProjectOption? {
-        localProjects.first { $0.id == projectId }
+        projects.first { $0.id == projectId }
     }
 
     private var deviceId: String {
@@ -63,15 +65,17 @@ final class NewSpaceViewController: UIViewController, UITextFieldDelegate, UITex
         navigationItem.rightBarButtonItem = createItem
 
         let last = app.lastDraft
-        if let pid = last.projectId, localProjects.contains(where: { $0.id == pid }) {
+        if let pid = last.projectId, projects.contains(where: { $0.id == pid }) {
             projectId = pid
-        } else if let first = localProjects.first(where: \.online) ?? localProjects.first {
+        } else if let first = projects.first(where: \.online) ?? projects.first {
             projectId = first.id
         } else {
             hostId = app.hostOptions.first(where: \.online)?.id ?? app.hostOptions.first?.id
         }
 
         buildUI()
+        cloudToken = app.cloud.observe { [weak self] in self?.refreshPickers() }
+        if app.cloud.info == nil { app.cloud.refresh() }
         loadModels()
     }
 
@@ -211,7 +215,7 @@ final class NewSpaceViewController: UIViewController, UITextFieldDelegate, UITex
 
     @objc private func nameChanged() {
         let ok = !(nameField.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-        createItem.isEnabled = ok && (!deviceId.isEmpty)
+        createItem.isEnabled = !creating && ok && (!deviceId.isEmpty)
     }
 
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
@@ -231,7 +235,13 @@ final class NewSpaceViewController: UIViewController, UITextFieldDelegate, UITex
 
     private func loadModels() {
         let dev = deviceId
-        models = fallbackHarnesses().filter(\.offered).flatMap { h in
+        let cloud = dev.hasPrefix("cloud-")
+        if cloud && !AppModel.cloudHarnesses.contains(harness) {
+            harness = "claude-code"
+            modelId = nil
+            effort = nil
+        }
+        models = fallbackHarnesses().filter { $0.offered && (!cloud || AppModel.cloudHarnesses.contains($0.id)) }.flatMap { h in
             fallbackModels(harness: h.id).map {
                 ModelChoice(harness: h.id, harnessLabel: h.label, id: $0.id, label: $0.label, efforts: $0.reasoningLevels, detail: $0.description)
             }
@@ -240,7 +250,7 @@ final class NewSpaceViewController: UIViewController, UITextFieldDelegate, UITex
         guard !dev.isEmpty else { return }
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let fresh = await self.app.models(for: dev)
+            let fresh = cloud ? await self.app.cloudModels() : await self.app.models(for: dev)
             guard !fresh.isEmpty, self.deviceId == dev else { return }
             self.models = fresh
             self.refreshPickers()
@@ -253,6 +263,10 @@ final class NewSpaceViewController: UIViewController, UITextFieldDelegate, UITex
             pCfg?.title = p.groupName
             pCfg?.subtitle = p.deviceName
             pCfg?.image = ProjectTile.image(name: p.groupName, colorIndex: p.colorIndex, side: 18)
+        } else if deviceId.hasPrefix("cloud-") {
+            pCfg?.title = "No project"
+            pCfg?.subtitle = "Cloud"
+            pCfg?.image = UIImage(systemName: "cloud")
         } else if let host = app.hostOptions.first(where: { $0.id == hostId }) {
             pCfg?.title = "No project"
             pCfg?.subtitle = host.name
@@ -293,8 +307,8 @@ final class NewSpaceViewController: UIViewController, UITextFieldDelegate, UITex
 
     private func buildProjectMenu() -> UIMenu {
         var groups: [[ProjectOption]] = []
-        for p in localProjects {
-            if let i = groups.firstIndex(where: { $0[0].groupKey == p.groupKey }) {
+        for p in projects {
+            if let i = groups.firstIndex(where: { $0[0].groupKey == p.groupKey && $0[0].device == p.device }) {
                 groups[i].append(p)
             } else {
                 groups.append([p])
@@ -316,6 +330,16 @@ final class NewSpaceViewController: UIViewController, UITextFieldDelegate, UITex
                 }
             })
         ]
+        if let device = app.cloud.info?.deviceId, app.cloud.available {
+            sections.append(UIMenu(title: "Cloud", options: .displayInline, children: [
+                UIAction(title: "Cloud · No project", image: UIImage(systemName: "cloud"),
+                         state: projectId == nil && hostId == device ? .on : .off) { [weak self] _ in
+                    self?.projectId = nil
+                    self?.hostId = device
+                    self?.loadModels()
+                }
+            ]))
+        }
         if !app.hostOptions.isEmpty {
             sections.append(UIMenu(title: "No project", options: .displayInline, children: app.hostOptions.map { h in
                 UIAction(
@@ -342,7 +366,8 @@ final class NewSpaceViewController: UIViewController, UITextFieldDelegate, UITex
             let rows = choices.map { ModelPickerRow(id: $0.id, label: $0.label, detail: $0.detail) }
             return ModelPickerTab(harness: h, label: first.harnessLabel) { rows }
         }
-        let host = (name: app.deviceName(deviceId), symbol: "desktopcomputer")
+        let cloud = deviceId.hasPrefix("cloud-")
+        let host = (name: cloud ? "Cloud" : app.deviceName(deviceId), symbol: cloud ? "cloud" : "desktopcomputer")
         let sheet = ModelPickerViewController.sheet(tabs: tabs, harness: harness, model: modelId, host: host) { [weak self] h, model in
             guard let self else { return }
             if h != self.harness { self.effort = nil }
@@ -357,26 +382,32 @@ final class NewSpaceViewController: UIViewController, UITextFieldDelegate, UITex
         let name = nameField.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !name.isEmpty else { return }
         let goal = goalView.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let spaceId = app.createSpace(
-            name: name,
-            goal: goal.isEmpty ? nil : goal,
-            projectId: projectId,
-            hostId: hostId,
-            harness: harness,
-            model: modelId ?? activeModel?.id,
-            effort: effort
-        ) else {
-            let alert = UIAlertController(
-                title: "Couldn't create the space",
-                message: "Choose a local project or computer that can host it.",
-                preferredStyle: .alert
-            )
-            alert.addAction(UIAlertAction(title: "OK", style: .default))
-            present(alert, animated: true)
-            return
-        }
-        dismiss(animated: true) { [onCreated] in
-            onCreated(spaceId)
+        guard !creating else { return }
+        creating = true
+        createItem.isEnabled = false
+        Task { @MainActor in
+            do {
+                guard let spaceId = try await app.createSpace(
+                    name: name,
+                    goal: goal.isEmpty ? nil : goal,
+                    projectId: projectId,
+                    hostId: hostId,
+                    harness: harness,
+                    model: modelId ?? activeModel?.id,
+                    effort: effort
+                ) else { throw CoreError.Closed }
+                dismiss(animated: true) { [onCreated] in onCreated(spaceId) }
+            } catch {
+                creating = false
+                createItem.isEnabled = true
+                let alert = UIAlertController(
+                    title: "Couldn't create the space",
+                    message: CloudStore.message(error),
+                    preferredStyle: .alert
+                )
+                alert.addAction(UIAlertAction(title: "OK", style: .default))
+                present(alert, animated: true)
+            }
         }
     }
 }

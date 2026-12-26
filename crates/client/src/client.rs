@@ -24,6 +24,15 @@ use crate::session::{HostCapabilities, OutgoingAttachment, RoomState, SessionCor
 use crate::workspace::{SearchHit, WorkspaceSnapshot, WorkspaceStore};
 use crate::{lock, now_ms, read, write};
 
+// The mobile FFI exposes synchronous creation. Never nest block_on inside
+// a caller's Tokio runtime, including the client's shared worker pool.
+fn wait_for_cloud<T: Send>(work: impl std::future::Future<Output = Result<T>> + Send) -> Result<T> {
+    std::thread::scope(|scope| {
+        scope.spawn(|| crate::runtime::shared().block_on(work)).join()
+            .map_err(|_| ClientError::Internal("Cloud session request failed".into()))?
+    })
+}
+
 const ATTACHMENT_CACHE_BYTES: usize = 48 * 1024 * 1024;
 const TICK: Duration = Duration::from_secs(1);
 pub const WARM_SESSION_CAP: usize = 6;
@@ -840,7 +849,24 @@ impl Client {
         self.workspace().search(query, limit)
     }
 
+    fn cloud_target(&self, target: &SessionTarget) -> Option<Option<String>> {
+        match target {
+            SessionTarget::Project { space_id } => self.inner.workspace.state().0.spaces.iter()
+                .find(|p| &p.id == space_id && pacific_proto::is_cloud_device(&p.device_id, ""))
+                .map(|_| Some(space_id.clone())),
+            SessionTarget::Projectless { device_id } =>
+                (device_id == "cloud" || pacific_proto::is_cloud_device(device_id, "")).then_some(None),
+        }
+    }
+
+    /// Create on the chosen project's device or projectless host. Cloud targets
+    /// perform a network request, so call from a background thread.
     pub fn create_session(&self, new: NewSession) -> Result<String> {
+        if let Some(project) = self.cloud_target(&new.target) {
+            return wait_for_cloud(self.create_cloud_thread(
+                project.as_deref(), new.config, new.branch, new.title, None, false,
+            ));
+        }
         let (state, _) = self.inner.workspace.state();
         let id = crate::new_id();
         let now = Utc::now();
@@ -922,7 +948,14 @@ impl Client {
         Ok(id)
     }
 
+    /// Create a coordinator on its target machine. For Cloud targets this waits
+    /// for a dedicated allocation. Async clients can use `create_cloud_space`.
     pub fn create_space(&self, new: NewSpace) -> Result<String> {
+        if let Some(project) = self.cloud_target(&new.target) {
+            return wait_for_cloud(self.create_cloud_space(
+                project.as_deref(), new.config, &new.title, new.goal,
+            ));
+        }
         let title: String = new.title.trim().chars().take(200).collect();
         if title.is_empty() {
             return Err(ClientError::InvalidArgument("a space needs a name".into()));
@@ -937,11 +970,6 @@ impl Client {
                     .iter()
                     .find(|s| &s.id == space_id)
                     .ok_or_else(|| ClientError::NotFound(space_id.clone()))?;
-                if space.device_id.starts_with(pacific_proto::CLOUD_DEVICE_PREFIX) {
-                    return Err(ClientError::InvalidArgument(
-                        "Cloud machines can't host a space yet".into(),
-                    ));
-                }
                 (
                     space.device_id.clone(),
                     Some(space.id.clone()),
@@ -949,11 +977,6 @@ impl Client {
                 )
             }
             SessionTarget::Projectless { device_id } => {
-                if device_id.starts_with(pacific_proto::CLOUD_DEVICE_PREFIX) {
-                    return Err(ClientError::InvalidArgument(
-                        "Cloud machines can't host a space yet".into(),
-                    ));
-                }
                 let host = state
                     .devices
                     .iter()
@@ -1036,7 +1059,40 @@ impl Client {
         let root = parent.parent_thread_id.clone().unwrap_or_else(|| parent.id.clone());
         let mut thread = parent;
         thread.id = crate::new_id();
+        if pacific_proto::is_cloud_device(&thread.device_id, "") {
+            let mut body = serde_json::json!({
+                "chatId": thread.id, "parentChatId": root, "childKind": "side", "placement": "fresh",
+            });
+            if let Some(config) = &thread.config {
+                body["config"] = serde_json::json!(config);
+            }
+            let session = wait_for_cloud(self.start_cloud_machine(body))?;
+            if session.device_id == thread.device_id {
+                return Err(ClientError::HostError("Cloud did not allocate a dedicated machine.".into()));
+            }
+            thread.device_id = session.device_id;
+            thread.cwd = session.path;
+            thread.checkout_id = None;
+            thread.source_context = None;
+            thread.isolation = Some(pacific_proto::ThreadIsolation::Cloud);
+            let owner = self.inner.workspace.thread(&root);
+            thread.depth = owner.as_ref().map_or(1, |p| p.depth.saturating_add(1));
+            thread.root_chat_id = Some(owner.and_then(|p| p.root_chat_id).unwrap_or_else(|| root.clone()));
+        }
         thread.parent_thread_id = Some(root);
+        thread.child_kind = Some(pacific_proto::ChildKind::Side);
+        thread.role = None;
+        thread.goal = None;
+        thread.coordinator_id = None;
+        thread.opening = false;
+        thread.artifacts.clear();
+        thread.host_epoch = 0;
+        thread.dormant_cloud_device_id = None;
+        thread.sleep = None;
+        thread.archived_at = None;
+        thread.tree_path = None;
+        thread.stacked_on = None;
+        thread.labels.clear();
         thread.title = None;
         thread.archived = false;
         thread.created_at = Utc::now();
@@ -2039,6 +2095,34 @@ mod tests {
         });
         assert_eq!(pending, 0);
         assert_eq!(title.as_deref(), Some("title 19"));
+    }
+
+    #[tokio::test]
+    async fn cloud_spaces_and_side_threads_have_private_machines() {
+        let dir = tempfile::tempdir().unwrap();
+        let client = Client::new(
+            ClientConfig::new("https://edge.invalid", dir.path()),
+            Credentials::Demo(Default::default()),
+            Arc::new(crate::events::NullListener),
+        ).unwrap();
+        let project = client.create_cloud_project(&client.github_repos(None).await.unwrap()[0].full_name).await.unwrap();
+        for target in [SessionTarget::Project { space_id: project }, SessionTarget::Projectless { device_id: "cloud".into() }] {
+            let id = client.create_space(NewSpace {
+                title: " Test ".into(), target, goal: Some(" Ship ".into()), config: None,
+            }).unwrap();
+            let space = client.inner.workspace.thread(&id).unwrap();
+            assert!(space.is_coordinator() && space.opening);
+            assert_eq!(space.goal.as_deref(), Some("Ship"));
+            assert!(client.workspace().front.spaces.iter().any(|s| s.id == id));
+            let side = client.create_side_thread(&id).unwrap();
+            let side = client.inner.workspace.thread(&side).unwrap();
+            assert_ne!(side.device_id, space.device_id);
+            assert!(side.role.is_none() && !side.opening && side.coordinator_id.is_none());
+            assert_eq!(side.parent_thread_id.as_deref(), Some(id.as_str()));
+            assert_eq!(side.depth, 1);
+            assert_eq!(side.root_chat_id.as_deref(), Some(id.as_str()));
+            assert_eq!(side.isolation, Some(pacific_proto::ThreadIsolation::Cloud));
+        }
     }
 
     #[test]

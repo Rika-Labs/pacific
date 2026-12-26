@@ -8,7 +8,6 @@ use pacific_proto::{
 };
 
 use crate::Client;
-use crate::client::SessionTarget;
 use crate::error::{ClientError, Result};
 
 const CLOUD_HOME: &str = "/home/user";
@@ -648,6 +647,7 @@ impl Client {
             .map(CloudRepoRef::from))
     }
 
+    /// Start a dedicated Cloud session for a GitHub project.
     pub async fn create_cloud_session(
         &self,
         space_id: &str,
@@ -655,59 +655,70 @@ impl Client {
         branch: Option<String>,
         title: Option<String>,
     ) -> Result<String> {
-        if self.inner.is_demo() {
-            return self.create_session(crate::NewSession {
-                target: SessionTarget::Project {
-                    space_id: space_id.to_owned(),
-                },
-                config,
-                branch,
-                cwd: None,
-                title,
-            });
+        self.create_cloud_thread(Some(space_id), config, branch, title, None, false).await
+    }
+
+    /// Start an opening Space coordinator on its own machine. Omit the project
+    /// for a private home directory without a repository checkout.
+    pub async fn create_cloud_space(
+        &self,
+        space_id: Option<&str>,
+        config: Option<pacific_proto::ThreadConfig>,
+        title: &str,
+        goal: Option<String>,
+    ) -> Result<String> {
+        let title: String = title.trim().chars().take(200).collect();
+        if title.is_empty() {
+            return Err(ClientError::InvalidArgument("a space needs a name".into()));
         }
-        let repo = self
-            .cloud_repo_for_project(space_id)
-            .await?
-            .ok_or_else(|| {
-                ClientError::Unsupported(
-                "Cloud can't reach this project's repository — install the Pacific GitHub App on it."
-                    .into(),
-            )
-            })?;
+        let goal = goal.map(|s| s.trim().chars().take(pacific_proto::THREAD_GOAL_MAX_CHARS).collect::<String>())
+            .filter(|s| !s.is_empty());
+        self.create_cloud_thread(space_id, config, None, Some(title), goal, true).await
+    }
+
+    pub(crate) async fn create_cloud_thread(
+        &self,
+        space_id: Option<&str>,
+        config: Option<pacific_proto::ThreadConfig>,
+        branch: Option<String>,
+        title: Option<String>,
+        goal: Option<String>,
+        coordinator: bool,
+    ) -> Result<String> {
         let thread_id = crate::new_id();
-        let mut body = serde_json::json!({
-            "chatId": thread_id,
-            "spaceId": space_id,
-            "repo": {
+        let mut body = serde_json::json!({ "chatId": thread_id });
+        let mut branch = branch;
+        let mut cwd = CLOUD_HOME.to_owned();
+        if let Some(id) = space_id {
+            let repo = self.cloud_repo_for_project(id).await?.ok_or_else(|| {
+                ClientError::Unsupported("Cloud can't reach this project's repository.".into())
+            })?;
+            if let Some(name) = repo.full_name.rsplit('/').next() {
+                cwd = format!("{CLOUD_HOME}/{name}");
+            }
+            body["spaceId"] = id.into();
+            body["repo"] = serde_json::json!({
                 "fullName": repo.full_name,
                 "cloneUrl": repo.clone_url,
                 "defaultBranch": repo.default_branch,
-            },
-        });
-        if let Some(branch) = &branch {
-            body["branch"] = serde_json::Value::String(branch.clone());
+            });
+            if let Some(base) = &branch {
+                body["branch"] = base.clone().into();
+            } else {
+                branch = Some(repo.default_branch);
+            }
+        } else {
+            body["projectless"] = true.into();
+            branch = None;
         }
-        let session = self
-            .cloud_call::<CloudSession>(
-                reqwest::Method::POST,
-                &["cloud", "sessions"],
-                &[],
-                Some(body),
-                "Start a Cloud session",
-            )
-            .await
-            .map_err(Failure::into_error)?;
+        let session = self.start_cloud_machine(body).await?;
         let thread = Thread {
             id: thread_id.clone(),
             device_id: session.device_id,
             title: title.filter(|t| !t.trim().is_empty()),
             archived: false,
-            cwd: session.path.or_else(|| {
-                let name = repo.full_name.rsplit('/').next().unwrap_or("repo");
-                Some(format!("{CLOUD_HOME}/{name}"))
-            }),
-            branch: branch.or(Some(repo.default_branch)),
+            cwd: session.path.or(Some(cwd)),
+            branch,
             checkout_id: None,
             source_context: None,
             config,
@@ -717,7 +728,7 @@ impl Client {
             harness_session_id: None,
             harness_session_harness: None,
             harness_session_cwd: None,
-            space_id: Some(space_id.to_owned()),
+            space_id: space_id.map(str::to_owned),
             last_seen_at: None,
             room_gen: Some(2),
             parent_thread_id: None,
@@ -725,21 +736,35 @@ impl Client {
             sleep: None,
             host_epoch: 0,
             dormant_cloud_device_id: None,
-            role: None,
-            goal: None,
+            role: coordinator.then_some(pacific_proto::ThreadRole::Coordinator),
+            goal,
             coordinator_id: None,
             archived_at: None,
             artifacts: Vec::new(),
-            opening: false,
+            opening: coordinator,
             root_chat_id: None,
             depth: 0,
             tree_path: None,
-            isolation: None,
+            isolation: Some(pacific_proto::ThreadIsolation::Cloud),
             stacked_on: None,
             labels: Vec::new(),
         };
         self.inner.registry_write(|doc| doc.upsert_thread(&thread))?;
         Ok(thread_id)
+    }
+
+    pub(crate) async fn start_cloud_machine(&self, body: serde_json::Value) -> Result<CloudSession> {
+        if self.inner.is_demo() {
+            let name = body["repo"]["fullName"].as_str().and_then(|s| s.rsplit('/').next());
+            return Ok(CloudSession {
+                device_id: format!("cloud-demo-{}", crate::new_id()),
+                path: Some(name.map_or_else(|| CLOUD_HOME.to_owned(), |n| format!("{CLOUD_HOME}/{n}"))),
+                ..Default::default()
+            });
+        }
+        self.cloud_call(
+            reqwest::Method::POST, &["cloud", "sessions"], &[], Some(body), "Start a Cloud session",
+        ).await.map_err(Failure::into_error)
     }
 
     pub async fn cloud_models(&self, harness: &str) -> Vec<crate::catalog::ModelInfo> {
