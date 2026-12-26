@@ -335,6 +335,7 @@ pub mod methods {
     pub const TREE_POLICY_GET: &str = "TreePolicyGet";
     pub const TREE_POLICY_SET: &str = "TreePolicySet";
     pub const STOP_TREE_CASCADE: &str = "StopTreeCascade";
+    pub const AUTOMATION_CALL: &str = "AutomationCall";
     pub const CODEMODE_EXEC: &str = "CodemodeExec";
 }
 
@@ -342,6 +343,7 @@ pub fn local_only(method: &str) -> bool {
     matches!(
         method,
         methods::ACCESS_TOKEN
+            | methods::AUTOMATION_CALL
             | methods::STEP_UP
             | methods::GET_BACKGROUND_SETTINGS
             | methods::SET_BACKGROUND_SETTINGS
@@ -492,6 +494,7 @@ pub fn agent_allowed(method: &str) -> bool {
             | methods::TREE_POLICY_GET
             | methods::STOP_TREE_CASCADE
             | methods::CODEMODE_EXEC
+            | methods::AUTOMATION_CALL
     )
 }
 
