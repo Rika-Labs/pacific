@@ -163,7 +163,7 @@ function M.picker(shown: () -> string?, choose: (id: string) -> (), extra: (() -
 					chosen:set(id)
 				end
 			end)
-			return ds.Select {
+			return ds.Settings.Select {
 				value = chosen,
 				name = ui.t("settings.providers.device"),
 				size = "sm",

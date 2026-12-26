@@ -7,7 +7,7 @@ local host = require("@app/screens/settings/host")
 local M = {}
 
 function M.EffectSelect(value: State<string>): Node
-	return ds.Select {
+	return ds.Settings.Select {
 		value = value,
 		name = ui.t("settings.appearance.effect.label"),
 		w = 160,

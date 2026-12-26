@@ -196,7 +196,7 @@ local function usage(): Node
 							end
 							return ui.t("settings.cloud.usage.left", { credits = M.credits(u.balance) }):get()
 						end,
-						control = ds.Select {
+						control = ds.Settings.Select {
 							value = range,
 							options = M.RANGES,
 							name = ui.t("settings.cloud.usage.range_name"),
@@ -391,7 +391,7 @@ local function default_reach(): Node
 							elseif chosen:get() == "isolated" then ui.t("ds.composer.reach.isolated_hint"):get()
 							else ui.t("ds.composer.reach.devices_hint"):get()
 					end,
-					control = ds.Select {
+					control = ds.Settings.Select {
 						value = chosen,
 						name = ui.t("settings.cloud.reach.title"),
 						w = 160,
@@ -920,7 +920,7 @@ function M.view(): Node
 			return cloud.on()
 		end, ui.column {
 			w_full = true,
-			gap = "$space.6",
+			gap = ds.Settings.SECTION_GAP,
 			usage(),
 			default_machine(),
 			default_reach(),

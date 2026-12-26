@@ -346,7 +346,7 @@ function M.view(): Node
 								then ui.t("settings.about.beta.off", { version = a.beta_minimum }):get()
 								else ui.t("settings.about.beta.off_any"):get()
 						end,
-						control = ds.Switch { value = beta, label = ui.t("settings.about.beta.label"), on_change = M.set_beta },
+						control = ds.Settings.Switch { value = beta, label = ui.t("settings.about.beta.label"), on_change = M.set_beta },
 						}),
 					}),
 				},

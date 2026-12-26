@@ -7,7 +7,6 @@ local cloud_page = require("@app/screens/settings/cloud")
 local search = require("@app/screens/settings/search")
 local toast = require("@ds/toast")
 local locale = require("@ds/locale")
-local material = require("@ds/material")
 
 local M = {}
 
@@ -310,15 +309,13 @@ function M.view(): Node
 			end
 			return ui.t("settings.billing.plan.choose", { plan = p.name }):get()
 		end
-		return ui.column {
+		return ds.Settings.Card {
+			w_full = false,
 			grow = 1,
 			basis = 0,
 			min_w = 150,
 			p = "$space.4",
 			gap = "$space.1",
-			rounded = "$radius.xl",
-			bg = material.pick("$pacific.settings.tint", "$pacific.settings.card"),
-			border = 1,
 			border_color = function(): string
 				return if current() then "$pacific.selected.ring" else "$pacific.settings.edge"
 			end,
@@ -556,7 +553,7 @@ function M.view(): Node
 			return ready() and not unlimited()
 		end, ui.column {
 			w_full = true,
-			gap = "$space.6",
+			gap = ds.Settings.SECTION_GAP,
 			credits(),
 			plans(),
 			extra(),

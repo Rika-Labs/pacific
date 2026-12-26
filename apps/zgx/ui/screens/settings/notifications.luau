@@ -41,7 +41,7 @@ local function load()
 end
 
 local function banner_switch(label: Label, value: State<boolean>, field: string): Node
-	return ds.Switch {
+	return ds.Settings.Switch {
 		value = value,
 		label = label,
 		on_change = function(on: boolean)
@@ -119,19 +119,19 @@ function M.view(): Node
 			ds.Settings.Group {
 				row("sounds", {
 					label = ui.t("settings.notifications.sounds.label"),
-					control = ds.Switch { value = prefs.sounds, label = ui.t("settings.notifications.sounds.label") },
+					control = ds.Settings.Switch { value = prefs.sounds, label = ui.t("settings.notifications.sounds.label") },
 				}),
 				under(prefs.sounds, "sound_done", {
 					label = ui.t("settings.notifications.sound_done.label"),
-					control = ds.Switch { value = prefs.sound("done"), label = ui.t("settings.notifications.sound_done.name") },
+					control = ds.Settings.Switch { value = prefs.sound("done"), label = ui.t("settings.notifications.sound_done.name") },
 				}),
 				under(prefs.sounds, "sound_request", {
 					label = ui.t("settings.notifications.sound_request.label"),
-					control = ds.Switch { value = prefs.sound("request"), label = ui.t("settings.notifications.sound_request.name") },
+					control = ds.Settings.Switch { value = prefs.sound("request"), label = ui.t("settings.notifications.sound_request.name") },
 				}),
 				under(prefs.sounds, "sound_attention", {
 					label = ui.t("settings.notifications.sound_attention.label"),
-					control = ds.Switch { value = prefs.sound("attention"), label = ui.t("settings.notifications.sound_attention.name") },
+					control = ds.Settings.Switch { value = prefs.sound("attention"), label = ui.t("settings.notifications.sound_attention.name") },
 				}),
 			},
 		},

@@ -263,14 +263,14 @@ local function keep_row(): Node
 		ui.show(cleans, ds.Settings.Row {
 			label = ui.t("settings.voice.clean.label"),
 			description = ui.t("settings.voice.clean.description"),
-			control = ds.Switch { value = prefs.dictation_clean, label = ui.t("settings.voice.clean.label") },
+			control = ds.Settings.Switch { value = prefs.dictation_clean, label = ui.t("settings.voice.clean.label") },
 		}),
 		ds.Settings.Row {
 			label = ui.t("settings.voice.keep.label"),
 			description = function(): string
 				return ui.t("settings.voice.keep.description", { name = name(), memory = holds() }):get()
 			end,
-			control = ds.Select {
+			control = ds.Settings.Select {
 				value = prefs.dictation_keep,
 				name = ui.t("settings.voice.keep.label"),
 				options = function(): { any }
@@ -375,7 +375,7 @@ function M.view(): Node
 						end
 						return ui.t("settings.voice.dictation.description"):get()
 					end,
-					control = ds.Switch { value = on, label = ui.t("settings.voice.dictation.label"), on_change = flip },
+					control = ds.Settings.Switch { value = on, label = ui.t("settings.voice.dictation.label"), on_change = flip },
 				}),
 				search.anchor(
 					"microphone",
@@ -389,7 +389,7 @@ function M.view(): Node
 						end,
 						ds.Settings.Row {
 							label = ui.t("settings.voice.microphone"),
-							control = ds.Select { value = prefs.dictation_input, options = microphones, name = ui.t("settings.voice.microphone"), w = 200 },
+							control = ds.Settings.Select { value = prefs.dictation_input, options = microphones, name = ui.t("settings.voice.microphone"), w = 200 },
 						},
 					}
 				),

@@ -265,7 +265,7 @@ local function theme_row(kind: string): Node
 	end
 	return row(`theme_{kind}`, {
 		label = label,
-		control = ds.Select {
+		control = ds.Settings.Select {
 			value = chosen,
 			name = label,
 			w = 220,
@@ -351,12 +351,12 @@ function M.view(): Node
 				row("glass", {
 					label = ui.t("settings.appearance.glass.label"),
 					description = ui.t("settings.appearance.glass.description"),
-					control = ds.Switch { value = material.frosted, label = ui.t("settings.appearance.glass.label") },
+					control = ds.Settings.Switch { value = material.frosted, label = ui.t("settings.appearance.glass.label") },
 				}),
 				row("accented", {
 					label = ui.t("settings.appearance.accented.label"),
 					description = ui.t("settings.appearance.accented.description"),
-					control = ds.Switch { value = ds.look.accented, label = ui.t("settings.appearance.accented.label") },
+					control = ds.Settings.Switch { value = ds.look.accented, label = ui.t("settings.appearance.accented.label") },
 				}),
 			},
 		},
@@ -371,7 +371,7 @@ function M.view(): Node
 						end
 						return ui.t("settings.appearance.reduce_motion.description"):get()
 					end,
-					control = ds.Switch { value = motion.reduce, label = ui.t("settings.appearance.reduce_motion.label") },
+					control = ds.Settings.Switch { value = motion.reduce, label = ui.t("settings.appearance.reduce_motion.label") },
 				}),
 			},
 		},
@@ -386,7 +386,7 @@ function M.view(): Node
 				row("text_size", {
 					label = ui.t("settings.appearance.text_size.label"),
 					description = ui.t("settings.appearance.text_size.description"),
-					control = ds.Select {
+					control = ds.Settings.Select {
 						value = ds.look.text_size,
 						name = ui.t("settings.appearance.text_size.label"),
 						w = 132,
@@ -405,7 +405,7 @@ function M.view(): Node
 				end, row("heavier_text", {
 					label = ui.t("settings.appearance.heavier_text.label"),
 					description = ui.t("settings.appearance.heavier_text.description"),
-					control = ds.Switch { value = prefs.heavier_text, label = ui.t("settings.appearance.heavier_text.label") },
+					control = ds.Settings.Switch { value = prefs.heavier_text, label = ui.t("settings.appearance.heavier_text.label") },
 				})),
 				row("code_font", {
 					label = ui.t("settings.appearance.code_font.label"),
@@ -415,7 +415,7 @@ function M.view(): Node
 				row("code_font_size", {
 					label = ui.t("settings.appearance.code_font_size.label"),
 					description = ui.t("settings.appearance.code_font_size.description"),
-					control = ds.Select {
+					control = ds.Settings.Select {
 						value = prefs.code_font_size,
 						name = ui.t("settings.appearance.code_font_size.label"),
 						w = 112,
@@ -445,11 +445,11 @@ function M.view(): Node
 				row("render_math", {
 					label = ui.t("settings.appearance.render_math.label"),
 					description = ui.t("settings.appearance.render_math.description"),
-					control = ds.Switch { value = math_.render, label = ui.t("settings.appearance.render_math.label") },
+					control = ds.Settings.Switch { value = math_.render, label = ui.t("settings.appearance.render_math.label") },
 				}),
 				row("math_font", {
 					label = ui.t("settings.appearance.math_font.label"),
-					control = ds.Select {
+					control = ds.Settings.Select {
 						value = math_.face,
 						name = ui.t("settings.appearance.math_font.label"),
 						w = 180,
@@ -468,7 +468,7 @@ function M.view(): Node
 				row("math_size", {
 					label = ui.t("settings.appearance.math_size.label"),
 					description = ui.t("settings.appearance.math_size.description"),
-					control = ds.Select {
+					control = ds.Settings.Select {
 						value = math_.size,
 						name = ui.t("settings.appearance.math_size.label"),
 						w = 112,
@@ -527,7 +527,7 @@ function M.view(): Node
 										end,
 									},
 								},
-								ds.Select {
+								ds.Settings.Select {
 									value = pick,
 									name = ui.t("settings.appearance.wallpaper.label"),
 									placeholder = function(): string

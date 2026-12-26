@@ -58,7 +58,7 @@ function M.view(): Node
 				row("view", {
 					label = ui.t("settings.activity.view.label"),
 					description = ui.t("settings.activity.view.description"),
-					control = ds.Switch { value = activity.on, label = ui.t("settings.activity.view.label") },
+					control = ds.Settings.Switch { value = activity.on, label = ui.t("settings.activity.view.label") },
 				}),
 			},
 		},
@@ -68,7 +68,7 @@ function M.view(): Node
 				while_on("working", {
 					label = ui.t("settings.activity.working.label"),
 					description = ui.t("settings.activity.working.description"),
-					control = ds.Switch { value = activity.working_shelf, label = ui.t("settings.activity.working.label") },
+					control = ds.Settings.Switch { value = activity.working_shelf, label = ui.t("settings.activity.working.label") },
 				}),
 				while_on("sleep", {
 					label = ui.t("settings.activity.sleep.label"),
@@ -82,7 +82,7 @@ function M.view(): Node
 				while_on("archive_after", {
 					label = ui.t("settings.activity.archive_after.label"),
 					description = ui.t("settings.activity.archive_after.description"),
-					control = ds.Select {
+					control = ds.Settings.Select {
 						value = activity.archive_after,
 						name = ui.t("settings.activity.archive_after.label"),
 						w = 160,

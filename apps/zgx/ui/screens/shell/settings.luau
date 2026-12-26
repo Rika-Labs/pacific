@@ -73,6 +73,7 @@ function M.add(page: Page)
 end
 
 local TITLE_H = 38
+local PAGE_TOP = 64
 local EXTRAS_BEFORE = "Pacific"
 
 M.add {
@@ -198,17 +199,12 @@ function M.View(props: { inset: boolean?, collapsed: State<boolean>?, top: numbe
 		w_full = true,
 		h_full = true,
 		min_h = 0,
-		pl = if inset then ui.raw(1, "as far in as the sidebar") else nil,
 		ui.div {
 			id = "settings-nav",
 			hook = "settings.nav",
 			h_full = true,
 			shrink = 0,
 			relative = true,
-			rounded = if inset then "$pacific.inset.radius" else nil,
-			bg = if inset then "$pacific.sidebar.bg" else nil,
-			border = if inset then 1 else nil,
-			border_color = if inset then "$pacific.sidebar.edge" else nil,
 			overflow = if inset then "hidden" else nil,
 			w = if inset
 				then function(): number
@@ -315,7 +311,7 @@ function M.View(props: { inset: boolean?, collapsed: State<boolean>?, top: numbe
 			min_w = 0,
 			h_full = true,
 			rounded = if inset then "$pacific.inset.radius" else nil,
-			bg = if inset then "$pacific.inset.bg" else nil,
+			bg = if inset then "$pacific.inset.bg" else "$surface.raised",
 			border = if inset then 1 else nil,
 			border_color = if inset then "$pacific.inset.edge" else nil,
 			overflow = if inset then "hidden" else nil,
@@ -336,8 +332,8 @@ function M.View(props: { inset: boolean?, collapsed: State<boolean>?, top: numbe
 						laid_out(size.h)
 					end,
 					w_full = true,
-					px = "$space.6",
-					pt = "$space.4",
+					px = "$space.5",
+					pt = ui.raw(math.max(0, PAGE_TOP - top), "the drag strip counts toward the page's top inset"),
 					pb = "$space.8",
 					items = "center",
 					ui.presence(function(): string

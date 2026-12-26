@@ -17,6 +17,7 @@ export type Props = {
 	hint: (control.Live<string> | Message)?,
 	error: Props_error,
 	size: control.Size?,
+	inline: boolean?,
 	disabled: Props_disabled,
 	name: Label?,
 	on_change: ((value: any) -> ())?,
@@ -70,13 +71,14 @@ return ui.component(function(props: Props): Node
 		label = props.label or props.name,
 		disabled = props.disabled,
 		dim = control.dim(props.disabled),
-		h = control.H[size],
+		h = if props.inline then control.H.sm else control.H[size],
 		px = control.PAD[size],
-		pr = "$space.2",
+		pr = if props.inline then 0 else "$space.2",
+		justify = if props.inline then "end" else nil,
 		gap = "$space.2",
 		w_full = true,
-		rounded = control.RADIUS[size],
-		border = 1,
+		rounded = if props.inline then control.RADIUS.sm else control.RADIUS[size],
+		border = if props.inline then 0 else 1,
 		cursor = function(): any
 			return if control.value(props.disabled) then "default" else "pointer"
 		end,
@@ -84,6 +86,9 @@ return ui.component(function(props: Props): Node
 			return open:get()
 		end,
 		bg = function()
+			if props.inline then
+				return if hovered:get() or open:get() then "$hover" else "#00000000"
+			end
 			return if material.see_through() then (if hovered:get() or open:get() then "$pacific.field.glass_hover" else "$pacific.field.glass") elseif hovered:get() or open:get() then "$pacific.field.hover" else "$pacific.field.bg"
 		end,
 		border_color = function()
@@ -145,8 +150,8 @@ return ui.component(function(props: Props): Node
 				local o = chosen()
 				return if o then (control.text(o.label) or "") else (control.text(props.placeholder) or locale.s("ds.select.placeholder"))
 			end,
-			grow = 1,
-			text_size = control.TEXT[size],
+			grow = if props.inline then 0 else 1,
+			text_size = if props.inline then "$font.size.md" else control.TEXT[size],
 			color = function()
 				return if chosen() then "$text.primary" else "$pacific.field.placeholder"
 			end,

@@ -192,6 +192,14 @@ test("past fifty, Show more shows the rest", function()
 	app:frames(30)
 	app:click("#archived-more")
 	app:frames(30)
+	-- Rows outside the visible dates are virtualized.
+	for y = 2000, 5000, 400 do
+		app:set_state("shell_settings_scroll", y)
+		app:frames(5)
+		if app:has(row("Old 30")) then
+			break
+		end
+	end
 	expect(app:has(row("Old 30"))).to_be(true)
 	expect(app:has("#archived-more")).to_be(false)
 end)
@@ -208,10 +216,16 @@ local function threads(app: any): { { n: number, y: number, h: number, w: number
 end
 
 local function in_step(rows: { any }, what: string)
-	for i = 2, #rows do
-		local a, b = rows[i - 1], rows[i]
-		if b.n == a.n + 1 then
-			expect(`{what}: Thread {b.n} {b.y - a.y}`).to_be(`{what}: Thread {b.n} {a.h + 1}`)
+	local expected = 0
+	for i, row in rows do
+		local prior = rows[i - 1]
+		if prior and row.n == prior.n + 1 then
+			-- The tree rounds each endpoint to whole points. Check the cumulative
+			-- distance so a missing half-point rule still fails over several rows.
+			expected += prior.h + 0.5
+			expect(`{what}: Thread {row.n} {math.abs(row.y - expected) <= 1}`).to_be(`{what}: Thread {row.n} true`)
+		else
+			expected = row.y
 		end
 	end
 end
@@ -282,24 +296,24 @@ test("a row's height is what the list was told, at every text size, with a line 
 	expect(threads(app)[1].h > at_13[1].h).to_be(true)
 end)
 
-test("the header's words and the groups' names sit on the cards' text edge", function()
+test("the page and group headings align with the edges of archived cards", function()
 	local app = open()
 	local card = box(app, `{PAGE} >> role:group "Today"`)
 	local title = box(app, `{PAGE} >> role:heading "Archived"`)
 	local today = box(app, `{PAGE} >> role:heading "Today"`)
-	expect(math.abs(title.x - (card.x + 17)) < 0.5).to_be(true)
-	expect(math.abs(today.x - (card.x + 17)) < 0.5).to_be(true)
+	expect(title.x).to_be(card.x)
+	expect(today.x).to_be(card.x)
 	local wash = box(app, `{PAGE} >> role:group "Today" >> .catalog-row[1]`)
 	local first = box(app, row("Port the sidebar fold"))
-	expect(first.x).to_be(card.x + 1)
-	expect(first.w).to_be(card.w - 2)
+	expect(math.abs(first.x - card.x - 0.5) <= 0.5).to_be(true)
+	expect(first.w).to_be(card.w - 1)
 	expect(wash.x).to_be(first.x)
 	expect(wash.w).to_be(first.w)
 	local initial = box(app, `{row("Port the sidebar fold")} >> "A"`)
-	expect(math.abs(initial.x + initial.w / 2 - (card.x + 17 + 14)) < 1).to_be(true)
+	expect(math.abs(initial.x + initial.w / 2 - (first.x + 16 + 14)) < 1).to_be(true)
 	local delete = box(app, "#archived-delete-all")
 	expect(math.abs((delete.y + delete.h / 2) - (title.y + title.h / 2)) < 2).to_be(true)
-	expect(math.abs((delete.x + delete.w - 10) - (card.x + card.w - 17)) < 0.5).to_be(true)
+	expect(math.abs((delete.x + delete.w - 10) - (card.x + card.w)) < 0.5).to_be(true)
 end)
 
 test("narrow, Delete all goes under the title", function()

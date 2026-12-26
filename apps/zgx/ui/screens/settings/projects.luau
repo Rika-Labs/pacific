@@ -598,7 +598,7 @@ local function list_body(kind: string): Node
 			return g.id
 		end,
 		w_full = true,
-		gap = "$space.6",
+		gap = ds.Settings.SECTION_GAP,
 	})
 end
 

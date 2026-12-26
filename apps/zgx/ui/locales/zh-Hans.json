@@ -1172,6 +1172,7 @@
   },
   "settings": {
     "general": {
+      "interface": "界面",
       "language": {
         "label": "语言",
         "terms": "语言 区域 翻译 中文 简体 英文 language locale translation chinese english",

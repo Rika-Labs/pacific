@@ -1,15 +1,18 @@
 export type Props = {
 	value: State<boolean>,
+	size: ("sm" | "md")?,
 	label: Label?,
 	on_change: ((on: boolean) -> ())?,
 }
 
 local motion = require("@self/motion")
 
-local W, H, KNOB, INSET = 40, 24, 18, 3
+local SMALL = { w = 28, h = 16, knob = 12, inset = 2 }
+local REGULAR = { w = 40, h = 24, knob = 18, inset = 3 }
 
 return function(props: Props): Node
 	local value = props.value
+	local size = if props.size == "sm" then SMALL else REGULAR
 	local function flip()
 		value:toggle()
 		if props.on_change then
@@ -31,8 +34,8 @@ return function(props: Props): Node
 			end
 			return false
 		end,
-		w = W,
-		h = H,
+		w = size.w,
+		h = size.h,
 		shrink = 0,
 		relative = true,
 		rounded = "$radius.full",
@@ -40,14 +43,14 @@ return function(props: Props): Node
 		ui.div {
 			id = "switch-knob",
 			absolute = true,
-			left = INSET,
-			top = INSET,
-			w = KNOB,
-			h = KNOB,
+			left = size.inset,
+			top = size.inset,
+			w = size.knob,
+			h = size.knob,
 			rounded = "$radius.full",
 			bg = "$pacific.switch.knob",
 			shadow = "$pacific.switch.knob_lift",
-			x = motion.spring(value, { from = 0, to = W - KNOB - INSET * 2, stiffness = 420, damping = 30 }),
+			x = motion.spring(value, { from = 0, to = size.w - size.knob - size.inset * 2, stiffness = 420, damping = 30 }),
 		},
 	}
 end
