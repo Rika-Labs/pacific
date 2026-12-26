@@ -1,6 +1,9 @@
+import { prepareAccountDeletion } from "./account-deletion-fixture";
 import { SELF, env, runInDurableObject } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { UserDirectory, signWorkOsPayload, verifyWorkOsSignature } from "../../src/user-directory";
+
+beforeAll(prepareAccountDeletion);
 
 const SECRET = "workos_whsec_test";
 

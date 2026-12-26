@@ -1,8 +1,11 @@
+import { prepareAccountDeletion } from "./account-deletion-fixture";
 import { SELF, env, runInDurableObject } from "cloudflare:test";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { CARD_SCENES, cardHash, deriveCard } from "../../src/card";
 import { V3_BETA_CUTOFF_MS } from "../../src/earned-badges";
 import { UserDirectory, signWorkOsPayload } from "../../src/user-directory";
+
+beforeAll(prepareAccountDeletion);
 
 const SECRET = "workos_whsec_test";
 const JOINED = "2026-10-01T10:00:00.000Z";
