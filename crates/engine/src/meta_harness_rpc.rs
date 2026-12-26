@@ -1151,27 +1151,55 @@ impl EngineCodeModeHost {
             _ => CompletionWake::default(),
         };
 
-        self.rpc
-            .workspace()
-            .create_thread_hosted_with_meta(
+        let of_space = parent.is_coordinator();
+        let device = spec.get("deviceId").or_else(|| spec.get("device")).and_then(Value::as_str);
+        let project = spec.get("spaceId").or_else(|| spec.get("project")).and_then(Value::as_str);
+        let cloud_alias = device.is_some_and(|id| id.eq_ignore_ascii_case("cloud"));
+        let (project, device, cwd) = if project.is_some() || (device.is_some() && !cloud_alias) {
+            self.rpc.spawn_target(&parent, project, device.filter(|_| !cloud_alias))
+                .map_err(|e| e.to_string())?
+        } else {
+            (parent.space_id.clone(), parent.device_id.clone(), parent.cwd.clone())
+        };
+        let cloud = cloud_alias || pacific_proto::is_cloud_device(&device, "")
+            || isolation == Some(ThreadIsolation::Cloud)
+            || spec.get("cloud").and_then(Value::as_bool) == Some(true);
+        let isolation = if cloud { Some(ThreadIsolation::Cloud) } else { isolation };
+        let meta = ChatMetaOverlay {
+            root_chat_id: (!of_space).then(|| grant.root_chat_id.clone()),
+            depth: (!of_space).then_some(grant.child_depth),
+            tree_path: (!of_space).then(|| tree_path.clone()),
+            isolation,
+            stacked_on,
+            labels: None,
+        };
+        let child_kind = (!of_space).then_some(ChildKind::Subagent);
+        let host = if cloud {
+            Some(self.rpc.cloud_chat_host(
+                &child_id, project.as_deref(), Some(&parent), of_space, child_kind,
+                None, config.as_ref(), None, &meta,
+            ).await.map_err(|e| e.to_string())?)
+        } else {
+            None
+        };
+        let target_device_id = host.as_ref().map_or_else(|| device.clone(), |h| h.device_id.clone());
+        if !host.as_ref().is_some_and(|h| h.row_written) {
+            self.rpc.workspace().create_thread_inner(
                 &child_id,
-                parent.space_id.as_deref(),
-                Some(&parent.device_id),
-                None,
+                project.as_deref(),
+                Some(&device),
+                host.as_ref().map(|h| h.device_id.as_str()),
                 config,
-                parent.cwd.clone(),
-                Some(parent.id.clone()),
-                Some(ChildKind::Subagent),
-                ChatMetaOverlay {
-                    root_chat_id: Some(grant.root_chat_id.clone()),
-                    depth: Some(grant.child_depth),
-                    tree_path: Some(tree_path.clone()),
-                    isolation,
-                    stacked_on,
-                    labels: None,
+                host.as_ref().map_or(cwd, |h| h.cwd.clone()),
+                (!of_space).then(|| parent.id.clone()),
+                child_kind,
+                pacific_proto::Coordination {
+                    coordinator_id: of_space.then(|| parent.id.clone()),
+                    ..Default::default()
                 },
-            )
-            .map_err(|e| e.to_string())?;
+                meta,
+            ).map_err(|e| e.to_string())?;
+        }
         if let Some(ref t) = title
             && let Err(err) = self.rpc.workspace().rename_thread(&child_id, t)
         {
@@ -1220,7 +1248,7 @@ impl EngineCodeModeHost {
                 parent_thread_id: parent.id.clone(),
                 parent_turn_id,
                 child_thread_id: child_id.clone(),
-                target_device_id: parent.device_id.clone(),
+                target_device_id,
                 message_id,
                 harness,
                 model,
@@ -1228,7 +1256,7 @@ impl EngineCodeModeHost {
                 mode: DelegationMode::Async,
                 completion_wake: wake,
                 baseline,
-                of_space: false,
+                of_space,
             },
             crate::delegation::NestedTaskMeta {
                 root_chat_id: Some(grant.root_chat_id.clone()),
@@ -2097,6 +2125,51 @@ mod tests {
         for op in ["mcp.search", "mcp.schema", "mcp.call"] {
             let err = host.invoke(op, json!({ "server": "s", "tool": "t" })).await;
             assert!(err.is_err(), "expected {op} to be refused for Supervised agent");
+        }
+    }
+
+    #[tokio::test]
+    async fn cloud_and_local_spawn_preserve_space_membership() {
+        let env = TestEnv::new().await;
+        let ws = env.rpc.workspace();
+        ws.create_coordinated_thread(
+            "space", None, Some("dev-1"), None, None, Some("~".into()), None, None,
+            pacific_proto::Coordination {
+                role: Some(pacific_proto::ThreadRole::Coordinator),
+                ..Default::default()
+            },
+        ).unwrap();
+        let host = EngineCodeModeHost::new(
+            env.rpc.clone(), Some("space".into()),
+            pacific_rpc::Caller::Agent { thread: Some("space".into()) },
+        );
+        host.invoke("threads.spawn", json!({"prompt":"work"})).await.unwrap();
+        let tasks = env.rpc.sessions().delegations().of_parent("space");
+        assert_eq!(tasks.len(), 1);
+        assert!(tasks[0].of_space);
+        let member = ws.thread(&tasks[0].child_thread_id).unwrap().unwrap();
+        assert_eq!(member.coordinator_id.as_deref(), Some("space"));
+        assert_eq!(member.parent_thread_id, None);
+        assert_eq!(member.depth, 0);
+        let err = host.invoke("threads.spawn", json!({"prompt":"work", "device":"cloud"})).await.unwrap_err();
+        assert!(err.contains("Cloud"), "{err}");
+        assert_eq!(env.rpc.sessions().delegations().of_parent("space").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn cloud_spawn_never_falls_back_to_a_shared_or_local_thread() {
+        let env = TestEnv::new().await;
+        let ws = env.rpc.workspace();
+        for (parent, device, isolation) in [("runner", "cloud-runner", "shared"), ("local", "dev-1", "cloud")] {
+            ws.create_thread_hosted(parent, None, None, Some(device), None, Some("~".into()), None, None).unwrap();
+            let host = EngineCodeModeHost::new(
+                env.rpc.clone(), Some(parent.into()),
+                pacific_rpc::Caller::Agent { thread: Some(parent.into()) },
+            );
+            let error = host.invoke("threads.spawn", json!({"prompt":"work", "isolation": isolation})).await.unwrap_err();
+            assert!(error.contains("Cloud"), "{error}");
+            assert!(env.rpc.sessions().delegations().of_parent(parent).is_empty());
+            assert!(!ws.read_threads().unwrap().iter().any(|t| t.parent_thread_id.as_deref() == Some(parent)));
         }
     }
 

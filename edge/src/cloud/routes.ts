@@ -561,8 +561,25 @@ export const handleCloudRoute = async (
       if (!isEdgeOrigin(edgeUrl)) return jsonError(500, "misconfigured", "Bad CLOUD_EDGE_URL.");
       const body = await readJsonBody(request, MAX_RUNNER_BODY);
       if (!isObject(body)) return jsonError(400, "bad_request", "Body must be a JSON object.");
-      if (auth.kind === "runner") {
-        const { chatId: threadId, parentChatId: parentThreadId, branch, config, childKind, placement, forkFromParent } = body;
+      if (auth.kind === "runner" || body.parentChatId !== undefined || body.coordinatorId !== undefined) {
+        const { chatId: threadId, branch, config, childKind, placement, forkFromParent, maxDepth, treePath } = body;
+        const coordinator = body.coordinatorId !== undefined;
+        const { labels, stackedOn } = body;
+        if (labels !== undefined && (!Array.isArray(labels) || labels.some((label) => typeof label !== "string") ||
+            JSON.stringify(labels).length > 4096)) return jsonError(400, "bad_request", "Bad labels.");
+        if (stackedOn !== undefined && (typeof stackedOn !== "string" || stackedOn.length > 255)) {
+          return jsonError(400, "bad_request", "Bad stackedOn.");
+        }
+        if (coordinator && (body.parentChatId !== undefined || childKind !== undefined)) {
+          return jsonError(400, "bad_request", "A Space thread has no parentChatId or childKind.");
+        }
+        if (maxDepth !== undefined && (typeof maxDepth !== "number" || !Number.isInteger(maxDepth) || maxDepth < 1 || maxDepth > 8)) {
+          return jsonError(400, "bad_request", "Bad maxDepth.");
+        }
+        if (treePath !== undefined && (typeof treePath !== "string" || !/^[0-9.]{1,128}$/.test(treePath))) {
+          return jsonError(400, "bad_request", "Bad treePath.");
+        }
+        const parentThreadId = coordinator ? body.coordinatorId : body.parentChatId;
         if (parentThreadId === undefined) {
           return jsonError(403, "forbidden", "A Cloud machine starts sessions only for the thread it hosts.");
         }
@@ -582,32 +599,18 @@ export const handleCloudRoute = async (
           return jsonError(400, "bad_request", "Expected forkFromParent boolean.");
         }
         return rpc(() =>
-          stub.createChildSession(caller, threadId, parentThreadId, edgeUrl, branch, config, childKind, placement, forkFromParent)
-        );
-      }
-      if (body.parentChatId !== undefined) {
-        const { chatId: threadId, parentChatId: parentThreadId, branch, config, childKind, placement, forkFromParent } = body;
-        if (typeof threadId !== "string" || !ID_RE.test(threadId)) return jsonError(400, "bad_request", "Bad chatId.");
-        if (typeof parentThreadId !== "string" || !ID_RE.test(parentThreadId)) return jsonError(400, "bad_request", "Bad parentChatId.");
-        if (branch !== undefined && (typeof branch !== "string" || branch.length > 255)) return jsonError(400, "bad_request", "Bad branch.");
-        if (config !== undefined && !isChildConfig(config)) {
-          return jsonError(400, "bad_request", "Expected config with a supported Cloud harness.");
-        }
-        if (childKind !== undefined && !isChildKind(childKind)) {
-          return jsonError(400, "bad_request", "Expected childKind 'side' or 'subagent'.");
-        }
-        if (placement !== undefined && !isPlacement(placement)) {
-          return jsonError(400, "bad_request", "Expected placement 'shared' or 'fresh'.");
-        }
-        if (forkFromParent !== undefined && typeof forkFromParent !== "boolean") {
-          return jsonError(400, "bad_request", "Expected forkFromParent boolean.");
-        }
-        return rpc(() =>
-          stub.createChildSession(caller, threadId, parentThreadId, edgeUrl, branch, config, childKind, placement, forkFromParent)
+          stub.createChildSession(caller, threadId, parentThreadId, edgeUrl, branch, config, childKind, placement, forkFromParent,
+            { coordinator, maxDepth, treePath, labels, stackedOn })
         );
       }
       const { chatId: threadId, spaceId, repo, branch, reach } = body;
       if (typeof threadId !== "string" || !ID_RE.test(threadId)) return jsonError(400, "bad_request", "Bad chatId.");
+      if (body.projectless === true) {
+        if (spaceId !== undefined || repo !== undefined || branch !== undefined || (reach !== undefined && !isRunnerReach(reach))) {
+          return jsonError(400, "bad_request", "A projectless session takes no project, repository or branch.");
+        }
+        return rpc(() => stub.createSession(caller, threadId, "", undefined, edgeUrl, undefined, undefined, reach));
+      }
       if (typeof spaceId !== "string" || !ID_RE.test(spaceId)) return jsonError(400, "bad_request", "Bad spaceId.");
       if (!isObject(repo)) return jsonError(400, "bad_request", "Expected repo {fullName, cloneUrl, defaultBranch}.");
       if (branch !== undefined && (typeof branch !== "string" || branch.length > 255)) {

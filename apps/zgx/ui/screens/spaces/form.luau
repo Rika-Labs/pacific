@@ -2,6 +2,7 @@
 
 local ds = require("@ds")
 local locale = require("@ds/locale")
+local cloud = require("@account/cloud")
 local sessions = require("@account/sessions")
 local spaces = require("@account/spaces")
 local route = require("@app/screens/shell/route")
@@ -18,6 +19,7 @@ local open = ui.state("space_form_open", false)
 local used = ui.state("space_form_used", false)
 local name = ui.state("space_form_name", "")
 local goal = ui.state("space_form_goal", "")
+local machine = ui.state("space_form_machine", nil :: string?)
 local project = ui.state("space_form_project", NO_PROJECT)
 local model = ui.state("space_form_model", nil :: string?)
 local effort = ui.state("space_form_effort", nil :: string?)
@@ -56,8 +58,23 @@ local function project_of(id: string?): sessions.Project?
 end
 
 local function device_now(): string?
-	local p = project_of(project:get())
-	return if p then p.device else sessions.here:get()
+	return machine:get()
+end
+
+local function machines(): { any }
+	local out: { any } = {}
+	for _, d in sessions.computers(sessions.devices:get(), true) do
+		table.insert(out, { value = d.id, label = d.name, you = d.here })
+	end
+	local account = cloud.device()
+	if account then
+		table.insert(out, { value = account, label = "Cloud", cloud = true })
+	end
+	return out
+end
+
+local function available(p: sessions.Project, device: string?): boolean
+	return p.device == device or (device ~= nil and device == cloud.device() and cloud.reaches(p.github) ~= nil)
 end
 
 local function pick(m: any, level: string?)
@@ -109,7 +126,7 @@ function M.open()
 	local mine = hosts()
 	local chosen = NO_PROJECT
 	local now = route.project:peek()
-	if now and now.device and mine[now.device] then
+	if now and now.device and (mine[now.device] or now.device == cloud.device()) then
 		chosen = now.id
 	else
 		for _, p in sessions.projects:peek() do
@@ -123,6 +140,8 @@ function M.open()
 	ui.batch(function()
 		name:set("")
 		goal:set("")
+		local p = project_of(chosen)
+		machine:set(if p then p.device else sessions.here:peek())
 		project:set(chosen)
 		model:set(d.model)
 		effort:set(d.effort)
@@ -153,12 +172,14 @@ function M.edit_goal(id: string)
 end
 
 local function ready(): boolean
+	local device = device_now()
 	return trim(name:get()) ~= "" and model:get() ~= nil and not busy:get()
+		and device ~= nil and (hosts()[device] ~= nil or device == cloud.device())
 end
 
 local function create()
 	local title = trim(name:peek())
-	if title == "" or model:peek() == nil or busy:peek() then
+	if not ready() then
 		return
 	end
 	local harness: string? = nil
@@ -176,7 +197,7 @@ local function create()
 		name = string.sub(title, 1, NAME_MAX),
 		goal = string.sub(trim(goal:peek()), 1, GOAL_MAX),
 		project = if into then into.id else nil,
-		device = sessions.here:peek(),
+		device = device_now(),
 		pick = {
 			harness = harness,
 			model = model:peek(),
@@ -195,7 +216,9 @@ local function create()
 		shared.focus:add(1)
 	end, function(err: any)
 		busy:set(false)
-		failed:set(if err == "offline" then "spaces.form.offline" else "spaces.form.failed")
+		local message = if type(err) == "table" then err.message else err
+		failed:set(if message == "offline" then locale.s("spaces.form.offline")
+			elseif type(message) == "string" and #message > 12 then message else locale.s("spaces.form.failed"))
 	end)
 end
 
@@ -214,7 +237,7 @@ local function projects(): { any }
 	local out: { any } = {}
 	for _, p in sessions.projects:get() do
 		local d = mine[p.device]
-		if d then
+		if available(p, device_now()) then
 			local l: any = route.look(p.id) or { hue = route.hue(p.id) }
 			table.insert(out, {
 				value = p.id,
@@ -223,7 +246,7 @@ local function projects(): { any }
 				src = l.src,
 				emoji = l.emoji,
 				project = p.id,
-				hint = if d.here then nil else d.name,
+				hint = if d and d.id ~= device_now() then d.name else nil,
 			})
 		end
 	end
@@ -274,6 +297,20 @@ local function new_dialog(): Node
 					w_full = true,
 				},
 				labelled(
+					"spaces.form.machine",
+					ds.Dropdown {
+						value = machine,
+						items = machines,
+						tone = "filled",
+						on_choose = function(id: string)
+							local p = project_of(project:peek())
+							if p and not available(p, id) then
+								project:set(NO_PROJECT)
+							end
+						end,
+					}
+				),
+				labelled(
 					"spaces.form.project",
 					ds.Dropdown {
 						value = project :: any,
@@ -314,8 +351,7 @@ local function new_dialog(): Node
 					return failed:get() ~= nil
 				end, ui.text {
 					function(): string
-						local key = failed:get()
-						return if key then locale.s(key) else ""
+						return failed:get() or ""
 					end,
 					role = "alert",
 					w_full = true,

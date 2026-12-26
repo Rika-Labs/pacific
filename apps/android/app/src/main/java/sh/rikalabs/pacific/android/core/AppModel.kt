@@ -663,7 +663,7 @@ class AppModel(private val app: Application) {
         }
     }
 
-    fun createSpace(
+    suspend fun createSpace(
         name: String,
         goal: String?,
         projectId: String?,
@@ -680,11 +680,14 @@ class AppModel(private val app: Application) {
         }
         val config = ThreadConfig(harness, model, effort, emptyMap(), SandboxLevel.WORKSPACE_WRITE)
         return try {
-            val id = client.createSpace(NewSpace(target, name, goal?.takeIf { it.isNotBlank() }, config))
+            val id = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                client.createSpace(NewSpace(target, name, goal?.takeIf { it.isNotBlank() }, config))
+            }
             noteDeliveryActivity()
             refreshWorkspace()
             id
         } catch (e: Exception) {
+            toast(CloudStore.message(e))
             Log.w("Pacific", "create space failed", e)
             null
         }

@@ -866,7 +866,7 @@ final class AppModel {
         }
     }
 
-    func createSpace(
+    @MainActor func createSpace(
         name: String,
         goal: String?,
         projectId: String?,
@@ -874,7 +874,7 @@ final class AppModel {
         harness: String,
         model: String?,
         effort: String?
-    ) -> String? {
+    ) async throws -> String? {
         guard let client else { return nil }
         let target: SessionTarget
         if let p = projectId {
@@ -885,15 +885,11 @@ final class AppModel {
             return nil
         }
         let config = ThreadConfig(harness: harness, model: model, reasoning: effort, modelOptions: [:], sandbox: .workspaceWrite)
-        do {
-            let id = try client.createSpace(newSpace: NewSpace(target: target, title: name, goal: goal, config: config))
-            noteDeliveryActivity()
-            refreshWorkspace()
-            return id
-        } catch {
-            NSLog("create space failed: \(error)")
-            return nil
-        }
+        let request = NewSpace(target: target, title: name, goal: goal, config: config)
+        let id = try await Task.detached { try client.createSpace(newSpace: request) }.value
+        noteDeliveryActivity()
+        refreshWorkspace()
+        return id
     }
 }
 

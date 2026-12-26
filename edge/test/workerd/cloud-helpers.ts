@@ -1,4 +1,6 @@
-import { SELF } from "cloudflare:test";
+import { cloudAccountName } from "../../src/cloud/policy";
+import type { Env } from "../../src/env";
+import { SELF, env, runInDurableObject } from "cloudflare:test";
 import { expect } from "vitest";
 import { b64urlEncode, runnerTokenMessage } from "../../src/cloud/crypto";
 
@@ -205,4 +207,19 @@ export const runnerToken = async (u: TestUser, deviceId: string, key: RunnerKey)
   const reply = await requestToken(u, deviceId, key);
   expect(reply.status, await reply.clone().text()).toBe(200);
   return ((await reply.json()) as { accessToken: string }).accessToken;
+};
+
+// Seed a pre-upgrade session without teaching the creation endpoint to share machines.
+export const legacyChild = async (u: TestUser, parent: string, chatId: string) => {
+  const ns = (env as unknown as Env).CLOUD_ACCOUNTS!;
+  const account = ns.get(ns.idFromName(cloudAccountName(u.orgId, u.userId)));
+  await runInDurableObject(account, async (inst, state) => {
+    const host = (await state.storage.get<Record<string, unknown>>(`session:${parent}`))!;
+    const record = {
+      chatId, parentChatId: parent, sharedSandbox: true, repo: host.repo, spaceId: host.spaceId,
+      deviceId: host.deviceId, createdAt: Date.now(), state: host.state, activeRuns: 0, clients: 0, generation: Date.now()
+    };
+    await state.storage.put(`session:${chatId}`, record);
+    (inst as unknown as { sessions: Map<string, unknown> }).sessions.set(chatId, record);
+  });
 };

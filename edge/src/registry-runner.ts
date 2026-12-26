@@ -7,7 +7,7 @@ export const isRunnerReach = (value: unknown): value is RunnerReach => value ===
 const HOSTED_KINDS = new Set(["chats", "spaces", "sessions"]);
 
 const HOST_FIELD = "deviceId";
-const PROTECTED_HOST_FIELDS = new Set(["hostEpoch", "dormantCloudDeviceId", "parentChatId"]);
+const PROTECTED_HOST_FIELDS = new Set(["hostEpoch", "dormantCloudDeviceId", "parentChatId", "coordinatorId"]);
 
 const CHILD_FIELDS = new Set(["title", "archived"]);
 
@@ -29,13 +29,19 @@ export const runnerOpRefusal = (
   before: Row | undefined,
   op: Op,
   reach: RunnerReach,
-  children: ReadonlySet<string> = NO_SCOPE.children
+  children: ReadonlySet<string> = NO_SCOPE.children,
+  localOwner?: Row
 ): string | null => {
   if (op.kind === "devices") return op.id === device ? null : "not this runner's device row";
   if (!HOSTED_KINDS.has(op.kind)) return `kind ${op.kind} is not writable by a runner`;
   if (op.kind === "chats" && op.op !== "delete") {
     const keys = [...Object.keys(op.set ?? {}), ...Object.keys(op.clocks ?? {})];
-    const protectedField = keys.find((key) => PROTECTED_HOST_FIELDS.has(key));
+    const localDelegate = !before && op.op === "upsert" && reach === "devices" && localOwner &&
+      hostOf(localOwner) === device && op.set?.role == null && op.set?.hostEpoch == null &&
+      op.set?.dormantCloudDeviceId == null && (op.set?.coordinatorId == null
+        ? op.set?.parentChatId === localOwner.id
+        : op.set.parentChatId == null && op.set.coordinatorId === localOwner.id && localOwner.fields.role === "coordinator");
+    const protectedField = keys.find((key) => PROTECTED_HOST_FIELDS.has(key) && !localDelegate);
     if (protectedField !== undefined) return `runners cannot modify ${protectedField}`;
   }
   const live = before !== undefined && !before.deleted ? before : undefined;
@@ -75,7 +81,7 @@ export const runnerCanSee = (device: string, row: Row, reach: RunnerReach, scope
 
 export const parentOf = (row: Row | undefined): string | undefined => {
   if (!row || row.deleted || row.kind !== "chats") return undefined;
-  const parent = row.fields.parentChatId;
+  const parent = row.fields.parentChatId ?? row.fields.coordinatorId;
   return typeof parent === "string" && parent !== "" ? parent : undefined;
 };
 

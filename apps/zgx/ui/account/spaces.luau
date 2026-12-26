@@ -215,7 +215,7 @@ function M.create(req: { id: string, name: string, goal: string, project: string
 		title = req.name,
 		goal = req.goal,
 		project = req.project,
-		device = if req.project then nil else req.device,
+		device = req.device,
 		pick = req.pick,
 	})
 end

@@ -854,6 +854,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn missing_or_non_executable_hooks_are_skipped() {
+        let _guard = crate::runner::lock_setup_for_test().await;
         let repo = tempfile::tempdir().unwrap();
         let data = tempfile::tempdir().unwrap();
 

@@ -30,6 +30,7 @@ import {
   boatState,
   call,
   enableCloud,
+  legacyChild,
   newUser,
   readySession,
   runnerToken,
@@ -1047,25 +1048,14 @@ describe("Keep awake 4h, Boat host ports & shared-vs-fresh placement", () => {
     expect((await call("POST", `/cloud/${u.orgId}/sessions/${a.chatId}/host-port`, userBearer(u), { port: 70000 })).status).toBe(400);
   });
 
-  it("handles placement: shared (reuses VM, safe delete without vault revoke) and placement: fresh (forks independent VM)", async () => {
+  it("keeps old shared sessions safe to delete and forks new sessions onto independent machines", async () => {
     const u = newUser("s5-pl");
     const user = userBearer(u);
     const main = await readySession(u);
     const runner = `Bearer ${await runnerToken(u, main.deviceId, main.key)}`;
 
     const sharedId = `shared-s5-${rand()}`;
-    const sharedRes = await call("POST", `/cloud/${u.orgId}/sessions`, runner, {
-      chatId: sharedId,
-      parentChatId: main.chatId,
-      placement: "shared",
-      config: { harness: "claude-code" }
-    });
-    expect(sharedRes.status).toBe(200);
-    expect(await sharedRes.json()).toMatchObject({
-      deviceId: main.deviceId,
-      sharedSandbox: true,
-      sandbox: { id: main.sandboxId }
-    });
+    await legacyChild(u, main.chatId, sharedId);
 
     const sharedCreates = (await boatState()).calls.filter(
       (c) =>

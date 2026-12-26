@@ -726,13 +726,7 @@ pub fn install(cx: &mut WindowContext, host: &ScriptHost) {
     let a = s.clone();
     host.async_action("sessions.create", move |args| {
         let a = a.clone();
-        async move {
-            if args.field("cloud").is_some_and(Value::truthy) {
-                a.create_on_cloud(args).await
-            } else {
-                a.create(args).await.map_err(String::from)
-            }
-        }
+        async move { a.create(args).await }
     });
     let a = s.clone();
     host.async_action("sessions.fork", move |args| {
@@ -1309,16 +1303,17 @@ impl Sessions {
             .map_err(|error| fail(&error))
     }
 
-    async fn create(&self, args: Value) -> Result<Value, Outcome> {
+    async fn create(&self, args: Value) -> Result<Value, String> {
         let field = |key: &str| args.field(key).map(text).filter(|s| !s.is_empty());
         let id = field("id").filter(|id| plain_id(id)).unwrap_or_else(new_id);
         let config = args
             .field("config")
             .filter(|c| !matches!(c, Value::Nil))
             .and_then(|c| serde_json::from_str::<Json>(&c.to_json()).ok());
+        let cloud_request = args.field("cloud").is_some_and(Value::truthy);
         let mut params = json!({ "op": "createChat", "chatId": id });
         if let Some(parent) = field("parent") {
-            let Some(at) = where_parent_is(&self.threads.borrow(), &parent) else { return Err("missing") };
+            let Some(at) = where_parent_is(&self.threads.borrow(), &parent) else { return Err("missing".into()) };
             for (k, v) in at.as_object().into_iter().flatten() {
                 params[k] = v.clone();
             }
@@ -1349,53 +1344,38 @@ impl Sessions {
         let device = field("device")
             .or_else(|| params["deviceId"].as_str().map(str::to_owned))
             .or_else(|| self.here.borrow().clone());
-        if field("project").is_none() && params["spaceId"].is_null() {
+        if !cloud_request && field("space").is_none() && field("project").is_none() && params["spaceId"].is_null() {
             match device {
                 Some(device) => params["deviceId"] = Json::from(device),
-                None => return Err("offline"),
+                None => return Err("offline".into()),
             }
         }
-        let reply = engine::get().call("Mutate", params.clone()).await.map_err(|error| fail(&error))?;
+        let cloud = cloud_request || params["deviceId"].as_str().is_some_and(|d| d.starts_with("cloud-"));
+        if cloud {
+            params["cloud"] = Json::Bool(true);
+            if let Some(reach) = field("reach").filter(|r| matches!(r.as_str(), "devices" | "isolated")) {
+                params["cloudReach"] = Json::from(reach);
+            }
+        }
+        let reply = engine::get().call("Mutate", params.clone()).await.map_err(|error| {
+            if cloud { cloud_words(&error) } else { fail(&error).to_owned() }
+        })?;
         if let Some(device) = reply["deviceId"].as_str().filter(|d| !d.is_empty()) {
             params["deviceId"] = Json::from(device);
+        }
+        if let Some(cwd) = reply["cwd"].as_str().filter(|cwd| !cwd.is_empty()) {
+            params["cwd"] = Json::from(cwd);
         }
         crate::thread::made(&params);
         if let Some(title) = field("title") {
             let _ = self.mutate(json!({ "op": "renameChat", "chatId": id, "title": title })).await;
         }
+        // The Cloud composer consumes both fields. Other callers open the returned ID.
+        if cloud_request {
+            let cwd = reply["cwd"].as_str().unwrap_or_default();
+            return Ok(Value::record([("id", Value::from(id.as_str())), ("cwd", Value::from(cwd))]));
+        }
         Ok(Value::from(id.as_str()))
-    }
-
-    async fn create_on_cloud(&self, args: Value) -> Result<Value, String> {
-        let field = |key: &str| args.field(key).map(text).filter(|s| !s.is_empty());
-        let project = field("project").ok_or("Cloud sessions run in a project.")?;
-        let id = field("id").filter(|id| plain_id(id)).unwrap_or_else(new_id);
-        let mut params = json!({ "op": "createChat", "chatId": id, "spaceId": project, "cloud": true });
-        if let Some(branch) = field("branch") {
-            params["branch"] = Json::from(branch);
-        }
-        if let Some(reach) = field("reach").filter(|r| matches!(r.as_str(), "devices" | "isolated")) {
-            params["cloudReach"] = Json::from(reach);
-        }
-        if let Some(config) = args
-            .field("config")
-            .filter(|c| !matches!(c, Value::Nil))
-            .and_then(|c| serde_json::from_str::<Json>(&c.to_json()).ok())
-        {
-            params["config"] = config;
-        }
-        let made = engine::get().call("Mutate", params).await.map_err(|error| {
-            eprintln!("pacific-zgx: sessions: no Cloud session: {error}");
-            match engine::outcome(&error) {
-                "failed" => cloud_words(&error),
-                word => word.to_string(),
-            }
-        })?;
-        let cwd = made["cwd"].as_str().unwrap_or_default();
-        if let Some(device) = made["deviceId"].as_str().filter(|d| !d.is_empty()) {
-            crate::thread::made(&json!({ "chatId": id, "deviceId": device, "spaceId": project }));
-        }
-        Ok(Value::record([("id", Value::from(id.as_str())), ("cwd", Value::from(cwd))]))
     }
 
     async fn fork(&self, args: Value) -> Result<Value, String> {
@@ -1520,8 +1500,14 @@ pub(crate) fn cloud_words(error: &str) -> String {
     if lower.contains("credit") {
         return "You're out of Cloud credits. Add some in Settings → Billing.".into();
     }
+    if lower.contains("too_many_awake") || lower.contains("cloud sessions that may run at once are busy") {
+        return "All available Cloud machines are busy. Wait for one to finish or put one to sleep.".into();
+    }
+    if lower.contains("too_many_sessions") {
+        return "You've reached the Cloud machine limit. Delete an unused machine to start another.".into();
+    }
     let mut words = error.trim();
-    for prefix in ["forwarded:", "github_not_connected:", "failed:"] {
+    for prefix in ["forwarded:", "github_not_connected:", "failed:", "Couldn't start a Cloud session:"] {
         while let Some(rest) = words.strip_prefix(prefix) {
             words = rest.trim();
         }
@@ -1964,6 +1950,14 @@ pub(crate) fn unix_seconds(stamp: &str) -> Option<i64> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cloud_creation_shows_capacity_errors_even_inside_an_rpc_error() {
+        let error = "failed: Couldn't start a Cloud session: All 5 of your Cloud sessions that may run at once are busy. Wait for one to finish, or put one to sleep.";
+        assert!(super::cloud_words(error).contains("busy"));
+        assert!(super::cloud_words("failed: too_many_sessions").contains("limit"));
+        assert!(super::cloud_words("failed: no_credits").contains("credits"));
+    }
+
     #[test]
     fn a_delete_counts_what_goes_with_it() {
         let threads = serde_json::json!([

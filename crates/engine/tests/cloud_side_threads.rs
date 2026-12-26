@@ -4,7 +4,7 @@ use pacific_engine::{EngineCore, HarnessId, default_registry};
 use pacific_rpc::{memory_client, methods};
 
 #[tokio::test]
-async fn a_side_thread_of_a_cloud_thread_runs_on_its_machine_without_a_project() {
+async fn an_explicit_local_target_overrides_cloud_but_unavailable_cloud_never_shares() {
     let dir = tempfile::tempdir().unwrap();
     let core =
         EngineCore::assemble(dir.path(), Arc::new(default_registry()), HarnessId::Mock, None)
@@ -32,9 +32,15 @@ async fn a_side_thread_of_a_cloud_thread_runs_on_its_machine_without_a_project()
         )
         .await
         .unwrap();
-    assert_eq!(created["deviceId"], "cloud-main");
+    assert_eq!(created["deviceId"], core.workspace.device_id());
     let side = core.workspace.thread("side").unwrap().unwrap();
-    assert_eq!(side.device_id, "cloud-main", "the side thread runs on its parent's machine");
+    assert_eq!(side.device_id, core.workspace.device_id());
+    let result: Result<serde_json::Value, _> = client.call_as(
+        methods::MUTATE,
+        serde_json::json!({"op":"createChat","chatId":"unavailable","parentChatId":"main"}),
+    ).await;
+    assert!(result.is_err());
+    assert!(core.workspace.thread("unavailable").unwrap().is_none());
     assert_eq!(side.parent_thread_id.as_deref(), Some("main"));
 }
 

@@ -346,7 +346,15 @@ interface SessionRecord {
   failedAction?: CloudAction;
   idleCheckAt?: number;
   awakeSince?: number;
+  // Provisioning lineage (also used for wake and grants), independent of registry grouping.
   parentChatId?: string;
+  ofSpace?: boolean;
+  depth?: number;
+  rootChatId?: string;
+  treePath?: string;
+  maxDepth?: number;
+  stackedOn?: string;
+  labels?: string[];
   deleteAttempts?: number;
   deleteRetryAt?: number;
   machine?: SandboxMachine;
@@ -670,6 +678,12 @@ export class CloudAccount extends DurableObject<Env> {
   private resolveHostSession(s: SessionRecord): SessionRecord | undefined {
     if (!s.sharedSandbox || !s.parentChatId) return s;
     return this.sessions.get(s.parentChatId);
+  }
+
+  /** Resolve the immediate owner's machine, including pre-upgrade shared threads. */
+  private parentHost(s: SessionRecord): SessionRecord | undefined {
+    const parent = s.parentChatId ? this.sessions.get(s.parentChatId) : undefined;
+    return parent && this.resolveHostSession(parent);
   }
 
   private sessionView(s: SessionRecord): CloudSessionView {
@@ -1057,12 +1071,13 @@ export class CloudAccount extends DurableObject<Env> {
     caller: CloudCaller,
     threadId: string,
     spaceId: string,
-    repo: RepoInput | null,
+    repo: RepoInput | undefined,
     edgeUrl: string,
     baseBranch?: string,
     parentThreadId?: string,
     reach: RunnerReach = this.acct.reach ?? "devices",
     options?: {
+      readonly lineage?: Pick<SessionRecord, "ofSpace" | "rootChatId" | "depth" | "treePath" | "maxDepth" | "labels" | "stackedOn">;
       readonly handoffEpoch?: number;
       readonly machine?: SandboxMachine;
       readonly forkFromSandboxId?: string;
@@ -1074,7 +1089,7 @@ export class CloudAccount extends DurableObject<Env> {
       return fail(403, "forbidden", "A Cloud machine starts only sessions for the thread it hosts.");
     }
     if (!ID_RE.test(threadId)) return fail(400, "bad_request", "Malformed chatId.");
-    if (!ID_RE.test(spaceId)) return fail(400, "bad_request", "Malformed spaceId.");
+    if (repo ? !ID_RE.test(spaceId) : spaceId !== "" || baseBranch !== undefined) return fail(400, "bad_request", "Malformed spaceId.");
     if (baseBranch !== undefined && !isBranch(baseBranch)) return fail(400, "bad_request", "Malformed branch.");
     const existing = this.sessions.get(threadId);
     if (existing) return this.okSession(existing);
@@ -1085,18 +1100,17 @@ export class CloudAccount extends DurableObject<Env> {
     }
     const name = typeof repo?.fullName === "string" ? repo.fullName.split("/")[1] : undefined;
     const root = (this.env.CLOUD_PROJECTS_ROOT ?? CLOUD_PROJECTS_ROOT).replace(/\/+$/, "");
-    // Internal projectless automation sessions run in the Cloud home with
-    // no checkout. Public /cloud sessions still require a validated repo.
-    const path = name ? `${root}/${name}` : root;
-    if (!isCheckoutPath(path) || (repo !== null && (
+    const path = name ? `${root}/${name}` : CLOUD_PROJECTS_ROOT;
+    if (repo && (
       !name ||
       !FULL_NAME_RE.test(repo.fullName) ||
       repo.fullName.split("/").some((part) => part === "." || part === "..") ||
       typeof repo.cloneUrl !== "string" ||
       !isRepoUrl(repo.cloneUrl) ||
       typeof repo.defaultBranch !== "string" ||
-      !isBranch(repo.defaultBranch)
-    ))) {
+      !isBranch(repo.defaultBranch) ||
+      !isCheckoutPath(path)
+    )) {
       return fail(400, "bad_request", "Expected repo {fullName, cloneUrl (https), defaultBranch}.");
     }
     const providerName = activeProviderName(this.env);
@@ -1105,11 +1119,18 @@ export class CloudAccount extends DurableObject<Env> {
     }
     if (!(await this.makeRoomFor(threadId))) return this.tooManyAwake();
     if (this.sessions.has(threadId)) return this.okSession(this.sessions.get(threadId)!);
+    // Another request may have reserved the last slot while an eviction was in flight.
+    if ([...this.sessions.values()].filter((x) => x.state !== "deleting").length >= this.maxSessions()) {
+      return fail(429, "too_many_sessions", "Delete a Cloud machine before starting another.");
+    }
+    if (this.awakeCount() >= this.maxAwake()) return this.tooManyAwake();
     const now = Date.now();
     const s: SessionRecord = {
       chatId: threadId,
       spaceId,
-      repo: { fullName: repo?.fullName ?? "", cloneUrl: repo?.cloneUrl ?? "", defaultBranch: repo?.defaultBranch ?? "main", path },
+      repo: repo ? { fullName: repo.fullName, cloneUrl: repo.cloneUrl, defaultBranch: repo.defaultBranch, path }
+        : { fullName: "", cloneUrl: "", defaultBranch: "", path },
+      ...options?.lineage,
       ...(baseBranch !== undefined ? { baseBranch } : {}),
       deviceId: newCloudDeviceId(),
       createdAt: now,
@@ -1203,26 +1224,25 @@ export class CloudAccount extends DurableObject<Env> {
     branch?: string,
     config?: Record<string, unknown>,
     childKind?: "side" | "subagent",
-    placement: "shared" | "fresh" = "fresh",
-    forkFromParent?: boolean
+    _placement: "shared" | "fresh" = "fresh",
+    forkFromParent?: boolean,
+    options: { coordinator?: boolean; maxDepth?: number; treePath?: string; labels?: string[]; stackedOn?: string } = {}
   ): Promise<CloudResult<CloudSessionView>> {
     const off = this.accountOf(caller);
     if (off) return off;
-    if (caller.deviceId !== undefined) {
-      const parentOfCaller = this.byDevice.get(caller.deviceId);
-      if (parentOfCaller === undefined || parentOfCaller !== parentThreadId) {
-        return fail(403, "forbidden", "A Cloud machine starts sessions only for the thread it hosts.");
-      }
-    }
     const parent = this.sessions.get(parentThreadId);
-    if (!parent) return fail(404, "unknown_session", "No Cloud session for the parent thread.");
-    if (parent.parentChatId !== undefined) {
-      return fail(403, "too_deep", "A delegated thread can't start threads of its own.");
+    const host = parent && this.resolveHostSession(parent);
+    if (caller.deviceId !== undefined && (!host || this.byDevice.get(caller.deviceId) !== host.chatId)) {
+      return fail(403, "forbidden", "A Cloud machine starts sessions only for the thread it hosts.");
+    }
+    if (!parent || !host) return fail(404, "unknown_session", "No Cloud session for the parent thread.");
+    if (parent.pendingDelete || parent.state === "deleting" || parent.detached || host.pendingDelete || host.state === "deleting") {
+      return fail(409, "unavailable", "The parent Cloud thread is no longer attached.");
     }
     if (!ID_RE.test(threadId)) return fail(400, "bad_request", "Malformed chatId.");
     if (branch !== undefined && !isBranch(branch)) return fail(400, "bad_request", "Malformed branch.");
     const existing = this.sessions.get(threadId);
-    if (existing && existing.parentChatId !== parentThreadId) {
+    if (existing && (existing.parentChatId !== parentThreadId || Boolean(existing.ofSpace) !== Boolean(options.coordinator))) {
       return fail(409, "conflict", "That thread already has a Cloud session.");
     }
     if (!existing) {
@@ -1233,60 +1253,59 @@ export class CloudAccount extends DurableObject<Env> {
     let started: CloudResult<CloudSessionView>;
     if (existing) {
       started = this.okSession(existing);
-    } else if (placement === "shared") {
-      if (parent.pendingDelete || parent.state === "deleting") {
-        return fail(409, "deleting", "The parent Cloud thread is being deleted.");
-      }
-      if (parent.state === "data_expired") {
-        return fail(409, "data_expired", DATA_EXPIRED_MESSAGE);
-      }
-      if (this.isOut()) return this.outOfCredits();
-      const live = [...this.sessions.values()].filter((x) => x.state !== "deleting").length;
-      if (live >= this.maxSessions()) {
-        return fail(429, "too_many_sessions", `You have ${live} Cloud threads. Delete some to start another.`);
-      }
-      const now = Date.now();
-      const s: SessionRecord = {
-        chatId: threadId,
-        spaceId: parent.spaceId,
-        repo: { ...parent.repo },
-        ...(branch ?? parent.baseBranch ? { baseBranch: branch ?? parent.baseBranch } : {}),
-        deviceId: parent.deviceId,
-        createdAt: now,
-        state: parent.state,
-        generation: now,
-        ...(parent.provider ? { provider: parent.provider } : {}),
-        activeRuns: 0,
-        clients: 0,
-        parentChatId: parentThreadId,
-        reach: parent.reach ?? "devices",
-        sharedSandbox: true
-      };
-      this.sessions.set(threadId, s);
-      await this.saveSession(s);
-      started = this.okSession(s);
     } else {
+      // Legacy "shared" requests still work but always get an independent Boat machine.
+      const orgId = caller.orgId;
+      const room = this.env.REGISTRY_ROOMS.get(this.env.REGISTRY_ROOMS.idFromName(`reg1/${orgId}/${caller.userId}`));
+      const reply = await room.fetch(new Request(`https://registry/chat-host?chat=${encodeURIComponent(parentThreadId)}`, {
+        headers: { [AUTH_USER_HEADER]: caller.userId }
+      }));
+      if (!reply.ok) return fail(503, "unavailable", "Couldn't verify the parent thread.");
+      const row = await reply.json() as { role?: string; depth?: number; rootChatId?: string; known?: boolean; deviceId?: string };
+      if ((row.known && row.deviceId !== parent.deviceId) || (options.coordinator && row.role !== "coordinator")) {
+        return fail(403, "forbidden", "The machine must host the specified parent or Space.");
+      }
+      const depth = options.coordinator ? 0 : Math.max(parent.depth ?? (parent.parentChatId && !parent.ofSpace ? 1 : 0), row.depth ?? 0) + 1;
+      // DelegationPolicy::validated clamps maxDepth to 1..8. A Space member starts its own tree.
+      const maxDepth = Math.min(options.maxDepth ?? parent.maxDepth ?? 3, parent.maxDepth ?? 8);
+      if (depth > maxDepth) {
+        return fail(409, "depth_limit", "The delegation depth limit has been reached.");
+      }
       const canFork =
         forkFromParent !== false &&
-        Boolean(parent.sandboxId) &&
-        (parent.state === "ready" || parent.state === "sleeping") &&
-        typeof this.providerOf(parent)?.fork === "function";
-      const forkFromSandboxId = canFork ? parent.sandboxId : undefined;
+        Boolean(host.sandboxId) &&
+        (host.state === "ready" || host.state === "sleeping") &&
+        typeof this.providerOf(host)?.fork === "function";
+      const forkFromSandboxId = canFork ? host.sandboxId : undefined;
       started = await this.createSession(
         caller,
         threadId,
         parent.spaceId,
-        { fullName: parent.repo.fullName, cloneUrl: parent.repo.cloneUrl, defaultBranch: parent.repo.defaultBranch },
+        parent.spaceId ? parent.repo : undefined,
         edgeUrl,
         branch ?? parent.baseBranch,
         parentThreadId,
-        parent.reach ?? "devices",
-        forkFromSandboxId ? { forkFromSandboxId } : undefined
+        host.reach ?? "devices",
+        {
+          ...(forkFromSandboxId ? { forkFromSandboxId } : {}),
+          lineage: {
+            labels: options.labels,
+            stackedOn: options.stackedOn,
+            ...(options.coordinator ? { ofSpace: true } : {
+              depth, maxDepth, rootChatId: parent.rootChatId ?? row.rootChatId ?? (parent.ofSpace ? undefined : parent.parentChatId) ?? parentThreadId, treePath: options.treePath
+            })
+          }
+        }
       );
     }
     if (!started.ok) return started;
     const s = this.sessions.get(threadId);
-    if (s) await this.writeChildThreadRow(s, config, branch ?? parent.baseBranch, childKind ?? "subagent");
+    if (!s || s.parentChatId !== parentThreadId || Boolean(s.ofSpace) !== Boolean(options.coordinator)) {
+      return fail(409, "conflict", "That thread already has a Cloud session.");
+    }
+    if (!(await this.writeChildThreadRow(s, config, branch ?? parent.baseBranch, childKind ?? "subagent"))) {
+      return fail(503, "unavailable", "Cloud couldn't publish the thread. Retry with the same thread id.");
+    }
     return started;
   }
 
@@ -1310,21 +1329,21 @@ export class CloudAccount extends DurableObject<Env> {
     config: Record<string, unknown> | undefined,
     branch: string | undefined,
     childKind: "side" | "subagent"
-  ): Promise<void> {
+  ): Promise<boolean> {
     const { orgId, userId } = this.acct;
-    if (!orgId || !userId || !s.parentChatId) return;
+    if (!orgId || !userId || !s.parentChatId) return false;
     const room = this.env.REGISTRY_ROOMS.get(this.env.REGISTRY_ROOMS.idFromName(`reg1/${orgId}/${userId}`));
     const headers = { [AUTH_USER_HEADER]: userId };
     const host = await room.fetch(new Request(`https://registry/chat-host?chat=${encodeURIComponent(s.chatId)}`, { headers }));
     if (!host.ok) {
       console.warn("cloud: reading a delegate's thread row failed", s.chatId, host.status);
-      return;
+      return false;
     }
     const row = (await host.json()) as { deviceId?: unknown; known?: unknown };
-    if (row.deviceId === s.deviceId) return;
+    if (row.deviceId === s.deviceId) return true;
     if (row.known === true) {
       console.warn("cloud: not writing a delegate's row over an existing thread", s.chatId);
-      return;
+      return false;
     }
     const set: Record<string, unknown> = {
       id: s.chatId,
@@ -1332,9 +1351,13 @@ export class CloudAccount extends DurableObject<Env> {
       archived: false,
       cwd: s.repo.path,
       createdAt: Date.now(),
-      spaceId: s.spaceId,
-      parentChatId: s.parentChatId,
-      childKind,
+      ...(s.spaceId ? { spaceId: s.spaceId } : {}),
+      ...(s.sharedSandbox ? {} : { isolation: "cloud" }),
+      ...(s.stackedOn ? { stackedOn: s.stackedOn } : {}),
+      ...(s.labels ? { labels: s.labels } : {}),
+      ...(s.ofSpace ? { coordinatorId: s.parentChatId } : {
+        parentChatId: s.parentChatId, childKind, depth: s.depth, rootChatId: s.rootChatId, treePath: s.treePath
+      }),
       roomGen: 2,
       ...(config ? { config } : {}),
       ...(branch ? { branch } : {})
@@ -1349,7 +1372,9 @@ export class CloudAccount extends DurableObject<Env> {
         })
       })
     );
-    if (!push.ok) console.warn("cloud: writing a delegate's thread row failed", s.chatId, push.status);
+    if (!push.ok) return false;
+    const result = await push.json() as { applied?: number };
+    return result.applied === 1;
   }
 
   private async sweepStaleDevices(): Promise<void> {
@@ -1523,7 +1548,7 @@ export class CloudAccount extends DurableObject<Env> {
     if (!s) return fail(404, "unknown_session", "No Cloud session for that thread.");
     if (caller.deviceId !== undefined) {
       const parent = this.byDevice.get(caller.deviceId);
-      if (parent === undefined || s.parentChatId !== parent) {
+      if (parent === undefined || this.parentHost(s)?.chatId !== parent) {
         return fail(403, "forbidden", "A Cloud machine manages only the sessions it started.");
       }
     }
@@ -2031,7 +2056,7 @@ export class CloudAccount extends DurableObject<Env> {
     if (s.detached && !hasLiveSharedChild) return false;
     if (caller.deviceId !== undefined) {
       const from = this.sessionByDevice(caller.deviceId);
-      if (!from || ((from.reach ?? "devices") === "isolated" && s.parentChatId !== from.chatId)) return false;
+      if (!from || ((from.reach ?? "devices") === "isolated" && this.parentHost(s)?.chatId !== from.chatId)) return false;
     }
     if (s.state === "ready") {
       const now = Date.now();
@@ -2165,7 +2190,7 @@ export class CloudAccount extends DurableObject<Env> {
 
   async repoOfDevice(caller: CloudCaller, deviceId: string): Promise<string | undefined> {
     if (!this.matches(caller)) return undefined;
-    return this.sessionByDevice(deviceId)?.repo.fullName;
+    return this.sessionByDevice(deviceId)?.repo.fullName || undefined;
   }
 
   // A runner token can outlive the session that minted it. Recheck the
@@ -2181,7 +2206,7 @@ export class CloudAccount extends DurableObject<Env> {
   ): { readonly repoFullName: string; readonly cloneUrl: string; readonly baseBranch: string } | undefined {
     if (!this.matches(caller)) return undefined;
     const s = this.sessionByDevice(caller.deviceId);
-    if (!s || s.pendingDelete || s.state === "deleting") return undefined;
+    if (!s || !s.repo.fullName || s.pendingDelete || s.state === "deleting") return undefined;
     return {
       repoFullName: s.repo.fullName,
       cloneUrl: s.repo.cloneUrl,
@@ -2385,7 +2410,7 @@ export class CloudAccount extends DurableObject<Env> {
     await this.saveSession(s);
     await this.saveAccount();
     if (wasWorking && !working && s.parentChatId !== undefined) {
-      const parent = this.sessions.get(s.parentChatId);
+      const parent = this.parentHost(s);
       if (parent && !parent.pendingDelete && parent.state !== "deleting") {
         await this.wake(parent).catch((e: unknown) => console.warn("cloud parent wake failed", explain(e)));
       }

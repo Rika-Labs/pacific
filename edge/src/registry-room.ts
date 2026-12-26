@@ -235,7 +235,8 @@ export class RegistryRoom implements DurableObject {
           hosted.add(raw.id);
           if (typeof fields.spaceId === "string") spaces.add(fields.spaceId);
         }
-        if (typeof fields.parentChatId === "string") parents.push([raw.id, fields.parentChatId]);
+        const parent = fields.parentChatId ?? fields.coordinatorId;
+        if (typeof parent === "string") parents.push([raw.id, parent]);
       } catch {
       }
     }
@@ -250,8 +251,9 @@ export class RegistryRoom implements DurableObject {
     )) {
       try {
         const fields = JSON.parse(raw.fields) as Record<string, unknown>;
-        if (fields.deviceId !== target || typeof fields.parentChatId !== "string") continue;
-        if (threadHost(this.loadRow("chats", fields.parentChatId)) === device) return true;
+        const parent = fields.parentChatId ?? fields.coordinatorId;
+        if (fields.deviceId !== target || typeof parent !== "string") continue;
+        if (threadHost(this.loadRow("chats", parent)) === device) return true;
       } catch {
       }
     }
@@ -548,6 +550,9 @@ export class RegistryRoom implements DurableObject {
       const row = this.loadRow("chats", thread);
       return json({
         deviceId: threadHost(row) ?? null,
+        role: row?.fields.role,
+        depth: typeof row?.fields.depth === "number" ? row.fields.depth : undefined,
+        rootChatId: typeof row?.fields.rootChatId === "string" ? row.fields.rootChatId : undefined,
         known: row !== undefined
       });
     }
@@ -642,7 +647,7 @@ export class RegistryRoom implements DurableObject {
       )) {
         try {
           const fields = JSON.parse(raw.fields) as Record<string, unknown>;
-          if (fields.parentChatId === chatId) childIds.push(raw.id);
+          if ((fields.parentChatId ?? fields.coordinatorId) === chatId) childIds.push(raw.id);
         } catch {
         }
       }
@@ -922,7 +927,14 @@ export class RegistryRoom implements DurableObject {
       const key = `${op.kind} ${op.id}`;
       const before = touched.get(key) ?? this.loadRow(op.kind, op.id);
       if (runner !== undefined) {
-        const refusal = runnerOpRefusal(runner, before, op, reach!, children);
+        // The engine sends a full upsert (including null handoff fields) for an
+        // explicit local target. Verify the relation against existing registry rows.
+        const owner = op.set?.parentChatId ?? op.set?.coordinatorId;
+        const target = op.set?.deviceId;
+        const localOwner = !before && op.kind === "chats" && reach === "devices" &&
+          typeof owner === "string" && typeof target === "string" && !target.startsWith(CLOUD_DEVICE_PREFIX) &&
+          this.knownDevice(target) ? this.loadRow("chats", owner) : undefined;
+        const refusal = runnerOpRefusal(runner, before, op, reach!, children, localOwner);
         if (refusal !== null) {
           rejected.push({ kind: op.kind, id: op.id, error: refusal });
           continue;

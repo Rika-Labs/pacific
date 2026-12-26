@@ -6862,6 +6862,9 @@ impl DocHost {
                 request.pacific_mcp_only = false;
                 self.resolve_request_attachments(&mut request);
                 let worktree_spec = request.worktree.take();
+                if worktree_spec.is_some() && crate::runner::is_cloud_platform() {
+                    return Err(EngineError::Other("A Cloud thread already has its own machine. Choose a local device for a worktree.".into()));
+                }
                 let fresh_worktree = match &worktree_spec {
                     Some(spec) => {
                         let (cwd, fresh) = self.materialize_worktree(thread_id, &spec).await?;
@@ -7286,7 +7289,9 @@ impl DocHost {
     pub(crate) async fn give_worktree_if_isolated(&self, thread_id: &str) -> Result<(), EngineError> {
         let Some(ws) = self.workspace() else { return Ok(()) };
         let Some(thread) = ws.thread(thread_id)? else { return Ok(()) };
-        if thread.isolation != Some(pacific_proto::ThreadIsolation::Worktree) {
+        if thread.isolation != Some(pacific_proto::ThreadIsolation::Worktree)
+            || pacific_proto::is_cloud_device(&thread.device_id, "")
+        {
             return Ok(());
         }
         let parent = match thread.parent_thread_id.as_deref() {

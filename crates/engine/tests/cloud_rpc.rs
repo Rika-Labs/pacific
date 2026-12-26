@@ -422,10 +422,10 @@ fn cloud_edge(request: &str, body: &str) -> (u16, String) {
         let name = json["repo"]["fullName"]
             .as_str()
             .and_then(|full| full.split('/').nth(1))
-            .unwrap_or_default();
+            .unwrap_or(if json["parentChatId"] == "thread-1" { "app" } else { "" });
         let session = serde_json::json!({
             "chatId": thread_id, "deviceId": format!("cloud-s-{thread_id}"),
-            "spaceId": json["spaceId"], "repo": json["repo"]["fullName"],
+            "spaceId": json["spaceId"].as_str().unwrap_or_default(), "repo": json["repo"]["fullName"],
             "path": format!("/home/user/{name}"), "state": "provisioning", "createdAt": 1
         });
         return (200, session.to_string());
@@ -525,7 +525,7 @@ async fn threads_run_on_cloud_get_their_own_session_machines() {
     .await
     .unwrap();
     let side = core.workspace.thread("side-1").unwrap().unwrap();
-    assert_eq!(side.device_id, "cloud-s-thread-1");
+    assert_eq!(side.device_id, "cloud-s-side-1");
     assert_eq!(side.cwd.as_deref(), Some("/home/user/app"));
 
     use pacific_rpc::RpcService as _;
@@ -559,7 +559,7 @@ async fn threads_run_on_cloud_get_their_own_session_machines() {
             .unwrap()
             .unwrap()
             .device_id,
-        "cloud-s-thread-1"
+        "cloud-s-side-there"
     );
     agent_creates("side-unnamed", None).await.unwrap();
     assert_eq!(
@@ -568,7 +568,7 @@ async fn threads_run_on_cloud_get_their_own_session_machines() {
             .unwrap()
             .unwrap()
             .device_id,
-        "cloud-s-thread-1"
+        "cloud-s-side-unnamed"
     );
 
     let session_bodies = |thread_id: &str| -> Vec<serde_json::Value> {
@@ -580,6 +580,8 @@ async fn threads_run_on_cloud_get_their_own_session_machines() {
             .filter(|body| body["chatId"] == thread_id)
             .collect()
     };
+    assert_eq!(session_bodies("side-1")[0]["parentChatId"], "thread-1");
+    assert_eq!(session_bodies("side-there")[0]["placement"], "fresh");
     assert!(session_bodies("thread-1")[0].get("reach").is_none());
     create(
         &client,
@@ -648,6 +650,7 @@ async fn threads_run_on_cloud_get_their_own_session_machines() {
         .collect();
     let summary: Vec<(&str, &str, &str, Option<&str>)> = sessions
         .iter()
+        .filter(|body| body["parentChatId"].is_null())
         .map(|body| {
             (
                 body["chatId"].as_str().unwrap(),
@@ -687,6 +690,52 @@ async fn threads_run_on_cloud_get_their_own_session_machines() {
             ),
         ]
     );
+    core.shutdown().await;
+}
+
+#[tokio::test]
+async fn cloud_spaces_route_members_and_nested_delegates_without_sharing() {
+    let (edge_url, seen) = scripted_edge(cloud_edge).await;
+    let dir = tempfile::tempdir().unwrap();
+    let core = EngineCore::assemble(
+        dir.path(), Arc::new(default_registry()), HarnessId::Mock,
+        Some(EdgeConfig::with_static_token(edge_url, "dev-user")),
+    ).unwrap();
+    let client = memory_client(core.rpc_service());
+    use serde_json::json;
+    create(&client, json!({"chatId":"space","role":"coordinator","goal":"Test","deviceId":"cloud"})).await.unwrap();
+    let space = core.workspace.thread("space").unwrap().unwrap();
+    assert!(space.opening && space.is_coordinator());
+    assert_eq!(space.goal.as_deref(), Some("Test"));
+    assert_eq!(space.device_id, "cloud-s-space");
+    assert_eq!(space.space_id, None);
+    create(&client, json!({"chatId":"member","coordinatorId":"space"})).await.unwrap();
+    let member = core.workspace.thread("member").unwrap().unwrap();
+    assert_eq!(member.coordinator_id.as_deref(), Some("space"));
+    assert!(member.parent_thread_id.is_none() && member.role.is_none());
+    assert_eq!(member.device_id, "cloud-s-member");
+    create(&client, json!({"chatId":"child","parentChatId":"member","placement":"shared"})).await.unwrap();
+    create(&client, json!({"chatId":"grandchild","parentChatId":"child"})).await.unwrap();
+    let nested = core.workspace.thread("grandchild").unwrap().unwrap();
+    assert_eq!(nested.parent_thread_id.as_deref(), Some("child"));
+    assert_eq!(nested.depth, 2);
+    assert_eq!(nested.device_id, "cloud-s-grandchild");
+    create(&client, json!({"chatId":"local","coordinatorId":"space","deviceId":core.workspace.device_id()})).await.unwrap();
+    assert_eq!(core.workspace.thread("local").unwrap().unwrap().device_id, core.workspace.device_id());
+    create(&client, json!({"chatId":"remote","parentChatId":"local","isolation":"cloud"})).await.unwrap();
+    assert_eq!(core.workspace.thread("remote").unwrap().unwrap().device_id, "cloud-s-remote");
+    assert!(create(&client, json!({"chatId":"bad","cloud":true,"coordinatorId":"space","parentChatId":"child"})).await.is_err());
+    let calls: Vec<serde_json::Value> = seen.lock().unwrap().iter()
+        .filter(|(req, _)| req.ends_with("/sessions"))
+        .map(|(_, body)| serde_json::from_str(body).unwrap()).collect();
+    assert_eq!(calls.len(), 5);
+    assert_eq!(calls[0]["projectless"], true);
+    assert_eq!(calls[1]["coordinatorId"], "space");
+    assert!(calls[1].get("parentChatId").is_none());
+    assert_eq!(calls[2]["placement"], "fresh");
+    assert_eq!(calls[2]["forkFromParent"], false);
+    assert_eq!(calls[3]["parentChatId"], "child");
+    assert_eq!(calls[4]["projectless"], true);
     core.shutdown().await;
 }
 

@@ -454,8 +454,10 @@ const OPTIONAL_CHECKS: Record<
 };
 
 export const installCommand = (env: SessionEnv): string => {
+  const projectless = env.PACIFIC_CLOUD_REPO === "" && env.PACIFIC_CLOUD_BRANCH === "" && env.PACIFIC_CLOUD_PATH === "/home/user";
   const assignments = (Object.keys(REQUIRED_CHECKS) as (keyof typeof REQUIRED_CHECKS)[]).map((name) => {
     const value = env[name];
+    if (projectless && (name === "PACIFIC_CLOUD_REPO" || name === "PACIFIC_CLOUD_BRANCH")) return `${name}=''`;
     if (!REQUIRED_CHECKS[name](value)) throw new Error(`bad ${name}`);
     return `${name}='${value}'`;
   });

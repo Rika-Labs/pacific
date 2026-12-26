@@ -457,7 +457,7 @@ describe("Cloud detach/attach dormant VM preservation and sweepOrphans", () => {
 });
 
 describe("smart subagent placement (shared vs fresh)", () => {
-  it("placement: 'shared' reuses parent Boat VM with zero extra sandbox creates and safe delete", async () => {
+  it("legacy placement: 'shared' now creates a dedicated Boat machine", async () => {
     const u = newUser("ps");
     const user = userBearer(u);
     const main = await readySession(u);
@@ -471,28 +471,12 @@ describe("smart subagent placement (shared vs fresh)", () => {
     });
     expect(created.status, await created.clone().text()).toBe(200);
     const child = (await created.json()) as SessionView & { sharedSandbox?: boolean };
-    expect(child.deviceId).toBe(main.deviceId);
-    expect(child.sharedSandbox).toBe(true);
-    expect(child.sandbox?.id).toBe(main.sandboxId);
-
-    // Zero extra VM creates or forks for this child or parent!
-    const childCalls = (await boatState()).calls.filter(
-      (c) =>
-        (c.method === "POST" &&
-          c.path === "/sandboxes" &&
-          (c.body as { env?: Record<string, string> } | undefined)?.env?.PACIFIC_CLOUD_CHAT === childId) ||
-        (c.method === "POST" && c.path === `/sandboxes/${main.sandboxId}/fork`)
-    );
-    expect(childCalls).toHaveLength(0);
-
-    // Single VM is not double-counted in awakeSessions.
-    expect((await status(u)).awakeSessions).toBe(1);
-
-    // Child chat row points to parent's deviceId.
-    const row = find(await rows(user), "chats", childId)!;
-    expect(row.fields).toMatchObject({ deviceId: main.deviceId, parentChatId: main.chatId });
-
-    // Deleting the shared child leaves parent VM alive and intact.
+    expect(child.deviceId).not.toBe(main.deviceId);
+    expect(child.sharedSandbox).toBeUndefined();
+    await expect.poll(async () => (await session(u, childId))?.sandbox?.id, { timeout: 10000 }).toBeTruthy();
+    expect((await session(u, childId))?.sandbox?.id).not.toBe(main.sandboxId);
+    expect((await status(u)).awakeSessions).toBe(2);
+    expect(find(await rows(user), "chats", childId)?.fields).toMatchObject({ deviceId: child.deviceId, parentChatId: main.chatId });
     expect((await call("DELETE", `/cloud/${u.orgId}/sessions/${childId}`, runner)).status).toBe(200);
     expect((await session(u, main.chatId))?.state).toBe("ready");
     expect((await boatState()).calls.some((c) => c.sandboxId === main.sandboxId && c.method === "DELETE")).toBe(false);

@@ -45,7 +45,7 @@ export async function dispatchCloud(env: Env, owner: Owner, automation: Automati
   }
   if (automation.threadId) return failed("Cloud thread not found.");
 
-  let repo: RepoInput | null = null;
+  let repo: RepoInput | undefined;
   if (automation.projectId) {
     const res = await registry.fetch(`https://registry/automation-project?id=${automation.projectId}`, { headers });
     if (!res.ok) return failed("Registry unavailable.", true);
@@ -54,13 +54,13 @@ export async function dispatchCloud(env: Env, owner: Owner, automation: Automati
     if (typeof project.githubRepo !== "string" || !project.githubRepo) return failed("This project has no Cloud repository.");
     const listing = await env.VAULT?.githubListing({ ...caller, kind: "user" }, project.githubRepo);
     if (!listing?.ok) return failed("Cannot read project repositories.", !listing || transient(listing.status));
-    repo = listing.value.repos.find(r => r.fullName.toLowerCase() === String(project.githubRepo).toLowerCase()) ?? null;
+    repo = listing.value.repos.find(r => r.fullName.toLowerCase() === String(project.githubRepo).toLowerCase());
     if (!repo) return failed("Cloud cannot access the project's repository.");
   }
 
   // CloudAccount handles idempotency by chat id, metering, credentials,
   // shared account policy, and asynchronous provisioning via Workflows.
-  const created = await account.createSession(caller, threadId, automation.projectId ?? threadId, repo, edgeUrl);
+  const created = await account.createSession(caller, threadId, automation.projectId ?? "", repo, edgeUrl);
   if (!created.ok) return failed(`Cloud provisioning failed (${created.error}).`, transient(created.status));
   const { deviceId, path } = created.value;
   const writer = "cloud-edge";
