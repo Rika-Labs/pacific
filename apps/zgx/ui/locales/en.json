@@ -2888,6 +2888,8 @@
       "unsplit_tooltip": "Full view  {key}"
     },
     "page": {
+      "drive": "Drive",
+      "automations": "Automations",
       "plugin": "Plugin",
       "plugin_off": "Its plugin isn't on right now.",
       "resize_files": "Resize files",

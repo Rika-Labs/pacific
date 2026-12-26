@@ -534,7 +534,28 @@ function M.settings(page: string?)
 	go("settings", { page = to })
 end
 
-local link = ui.shared("app.link", { seq = 0 } :: { seq: number, thread: string?, settings: string? })
+-- Reserved namespace for built-in pages, outside the plugin id alphabet.
+M.WORKSPACE = "~workspace"
+
+local function open_workspace(page: string, id: string?)
+	if id and #id > 0 then
+		if not string.match(id, "^[%w_%-]+$") then
+			return
+		end
+		page ..= "." .. id
+	end
+	go("plugin", { plugin = M.WORKSPACE, page = page })
+end
+
+function M.open_drive(id: string?)
+	open_workspace("drive", id)
+end
+
+function M.open_automations(id: string?)
+	open_workspace("automations", id)
+end
+
+local link = ui.shared("app.link", { seq = 0 } :: { seq: number, thread: string?, settings: string?, drive: string? })
 local followed = ui.state("shell_link_followed", 0)
 ui.effect(function()
 	local l = link:get()
@@ -542,7 +563,9 @@ ui.effect(function()
 		return
 	end
 	followed:set(l.seq)
-	if l.thread then
+	if l.drive then
+		M.open_drive(l.drive)
+	elseif l.thread then
 		M.open_session(l.thread)
 	elseif l.settings then
 		M.settings(l.settings)

@@ -10,6 +10,7 @@ local locale = require("@ds/locale")
 local groups = require("@app/screens/panel/groups")
 local look = require("@app/screens/shell/project_look")
 local route = require("@app/screens/shell/route")
+local workspace_pages = require("@app/screens/shell/workspace_pages")
 local sessions = require("@account/sessions")
 local panes = require("@app/screens/shell/panes")
 local splits = require("@app/screens/shell/split")
@@ -524,15 +525,7 @@ local Tab = ui.component(function(props: { thread: string, strip: any }): Node
 	}
 end)
 
-local function plugin_page(): any
-	local c = route.thread:get()
-	for _, p in (ui.shared("plugins.pages", {} :: { any }):get() or {}) :: { any } do
-		if c.name == "plugin" and p.plugin == c.plugin and p.id == c.page then
-			return p
-		end
-	end
-	return nil
-end
+local plugin_page = workspace_pages.current
 
 local function here_name(): string
 	local p = plugin_page()

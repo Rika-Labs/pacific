@@ -11,6 +11,7 @@ local auth = require("@account/auth")
 local PrivateText = require("@ds/private_text")
 local status = require("@ds/status")
 local route = require("@app/screens/shell/route")
+local workspace_pages = require("@app/screens/shell/workspace_pages")
 local view = require("@app/screens/shell/view")
 local fit = require("@app/screens/shell/fit")
 local motion = require("@ds/motion")
@@ -1642,7 +1643,11 @@ M.Sidebar = ui.component(function(props: Props): Node
 		on_unarchive = function(id: string)
 			sessions.unarchive(id)
 		end,
-		pages = ui.shared("plugins.pages", {} :: { any }),
+		pages = workspace_pages.pages :: any,
+		page_selected = function(page: any): boolean
+			local current = workspace_pages.current()
+			return current ~= nil and current.plugin == page.plugin and current.id == page.id
+		end,
 		on_page = function(page: any)
 			route.plugin_page(page.plugin, page.id)
 		end,

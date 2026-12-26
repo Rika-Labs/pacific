@@ -5,6 +5,7 @@ local motion = require("@ds/motion")
 local seam = require("@ds/seam")
 local locale = require("@ds/locale")
 local route = require("@app/screens/shell/route")
+local workspace_pages = require("@app/screens/shell/workspace_pages")
 local shell_view = require("@app/screens/shell/view")
 local fit = require("@app/screens/shell/fit")
 local sessions = require("@account/sessions")
@@ -394,6 +395,12 @@ return function(props: Props): Node
 	)
 	local function plugin_page(key: string): Node
 		local plugin, page = string.match(key, "^([^/]*)/(.*)$")
+		if plugin == route.WORKSPACE and page then
+			local screen = workspace_pages.render(page)
+			if screen then
+				return screen
+			end
+		end
 		local listed: any = nil
 		for _, p in (ui.shared("plugins.pages", {} :: { any }):peek() or {}) :: { any } do
 			if p.plugin == plugin and p.id == page then

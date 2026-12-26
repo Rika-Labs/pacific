@@ -103,6 +103,7 @@ export type Props = {
 	actions: boolean?,
 	pages: State<{ any }>?,
 	on_page: ((page: any) -> ())?,
+	page_selected: ((page: any) -> boolean)?,
 	on_again: (() -> ())?,
 	on_archive: ((id: string) -> ())?,
 	activity: State<boolean>?,
@@ -1970,13 +1971,16 @@ return ui.component(function(props: Props): Node
 		})
 	end
 	if props.pages then
-		table.insert(top_rows, ui.each(props.pages, function(_: any, _i: number, now: State<any>): Node
+		table.insert(top_rows, ui.each(props.pages, function(item: any, _i: number, now: State<any>): Node
 			local function title(): string
 				return now:get().title or ""
 			end
 			return row {
 				name = title,
-				class = "plugin-page-row",
+				class = if item.builtin then "workspace-page-row" else "plugin-page-row",
+				selected = function(): boolean
+					return props.page_selected ~= nil and props.page_selected(now:get())
+				end,
 				lead = ui.presence(function(): string
 					return now:get().icon or "widget"
 				end, function(icon: string): Node
