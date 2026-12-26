@@ -8,6 +8,7 @@ import { publicCardGate } from "./card-gate";
 import type { Env } from "./env";
 import { SessionRoom } from "./session-room";
 import { previewRoute } from "./preview-route";
+import { driveRoute } from "./drive";
 import { modelListRoute } from "./model-list";
 import { openThreadRoute } from "./open-thread";
 import { releaseRoute } from "./releases";
@@ -47,6 +48,7 @@ import { PrReviewer } from "./pr-reviewer-do";
 import { captureWorkerError, handleErrorIngest, runErrorRetentionCron, withEdgeFetchErrorHandling } from "./errors";
 import installSh from "./install.sh";
 
+export { DriveRoom } from "./drive";
 export { SessionRoom, DeviceRoom, RegistryRoom, ThreadRoom as ChatRoom, PreviewRoom, CloudAccount, CloudIndex, ProjectBakery, UserDirectory, PrReviewer };
 export { ProvisionWorkflow, WakeWorkflow, SleepWorkflow, DeleteWorkflow, SnapshotBuildWorkflow, AccountPurgeWorkflow };
 
@@ -141,6 +143,8 @@ const routeFetch = async (request: Request, env: Env, ctx: ExecutionContext, url
     const vaultRouted = await handleVaultRoute(request, env, auth, url);
     if (vaultRouted) return vaultRouted;
 
+    const drive = driveRoute(request, env, auth, url);
+    if (drive) return drive;
     const preview = previewRoute(request, env, auth);
     if (preview) return preview;
 

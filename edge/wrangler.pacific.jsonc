@@ -29,6 +29,7 @@
       { "name": "DEVICE_ROOMS", "class_name": "DeviceRoom" },
       { "name": "PREVIEW_ROOMS", "class_name": "PreviewRoom" },
       { "name": "REGISTRY_ROOMS", "class_name": "RegistryRoom" },
+      { "name": "DRIVE_ROOMS", "class_name": "DriveRoom" },
       { "name": "CHAT_ROOMS", "class_name": "ChatRoom" },
       { "name": "CLOUD_ACCOUNTS", "class_name": "CloudAccount" },
       { "name": "CLOUD_INDEX", "class_name": "CloudIndex" },
@@ -45,7 +46,8 @@
     { "tag": "v5", "new_sqlite_classes": ["CloudAccount", "CloudIndex"] },
     { "tag": "v6", "new_sqlite_classes": ["UserDirectory"] },
     { "tag": "v7", "new_sqlite_classes": ["PrReviewer"] },
-    { "tag": "v8", "new_sqlite_classes": ["ProjectBakery"] }
+    { "tag": "v8", "new_sqlite_classes": ["ProjectBakery"] },
+    { "tag": "v9", "new_sqlite_classes": ["DriveRoom"] }
   ],
   "workflows": [
     { "name": "pacific-cloud-provision", "binding": "CLOUD_PROVISION", "class_name": "ProvisionWorkflow" },

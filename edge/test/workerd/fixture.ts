@@ -20,6 +20,7 @@ import { deviceParam, forward, isRegistryRowsSafeToRetry } from "../../src/forwa
 import { invalidateRunnerChatCache, runnerThreadGate, runnerDeviceGate } from "../../src/runner-access";
 import type { RunnerDrop } from "../../src/runner-revocation";
 import { previewRoute } from "../../src/preview-route";
+import { driveRoute } from "../../src/drive";
 import { releaseRoute } from "../../src/releases";
 import { modelListRoute } from "../../src/model-list";
 import { runnerRefusal } from "../../src/runner-policy";
@@ -30,6 +31,7 @@ import { handlePluginKeyRoute } from "../../src/plugin-keys";
 import { handleAdminDashboard, isAdminHost } from "../../src/admin-ui";
 import { handleAuthRoute } from "../../src/auth-routes";
 import { handleErrorIngest, withEdgeFetchErrorHandling } from "../../src/errors";
+export { DriveRoom } from "../../src/drive";
 export { DeviceRoom } from "../../src/device-room";
 export { ThreadRoom as ChatRoom } from "../../src/thread-room";
 export { PreviewRoom } from "../../src/preview-room";
@@ -411,6 +413,8 @@ const routeFixture = async (request: Request, env: Env, ctx: ExecutionContext, u
     if (handoff) return handoff;
     const vault = await handleVaultRoute(request, env, auth, url);
     if (vault) return vault;
+    const drive = driveRoute(request, env, auth, url);
+    if (drive) return drive;
     const preview = previewRoute(request, env, auth);
     if (preview) return preview;
     const parts = url.pathname.split("/").filter(Boolean);
