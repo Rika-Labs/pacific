@@ -618,7 +618,7 @@ describe("ProjectBakery & SnapshotBuildWorkflow zero-secret & reliability", () =
       (c) => c.method === "POST" && c.path === "/saved-snapshots" && String(c.body?.name ?? "").startsWith(expectedBase)
     ).length;
 
-    await boatControl("__fail", { op: "commands", match: "SCRUB_VERIFIED=ok", status: 400, code: "SCRUB_FAILED", times: 1 });
+    await boatControl("__fail", { op: "commands", createKeyPrefix: `snap-build-${expectedName2}-`, match: "SCRUB_VERIFIED=ok", status: 400, code: "SCRUB_FAILED", times: 1 });
     expect((await call("POST", `/cloud/${orgId}/snapshots/rebuild`, userBearer(u), { repo })).status).toBe(200);
     await expect
       .poll(async () => (await bakery.latest(repo.fullName, repo.defaultBranch))?.lastError, { timeout: 15_000, interval: 50 })

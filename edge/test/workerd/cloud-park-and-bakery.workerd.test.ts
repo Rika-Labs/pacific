@@ -333,7 +333,7 @@ describe("ProjectBakery and SnapshotBuildWorkflow", () => {
     const expectedName = `${await projectSnapshotName(orgId, u.userId, repo.fullName, repo.defaultBranch)}-g1`;
     const bakery = projectBakeryStub(typedEnv(), orgId, u.userId)!;
 
-    await boatControl("__fail", { op: "commands", match: "SCRUB_VERIFIED=ok", status: 400, code: "scrub_failed", times: 1 });
+    await boatControl("__fail", { op: "commands", createKeyPrefix: `snap-build-${expectedName}-`, match: "SCRUB_VERIFIED=ok", status: 400, code: "scrub_failed", times: 1 });
     const res = await call("POST", `/cloud/${orgId}/snapshots/rebuild`, userBearer(u), { repo });
     expect(res.status).toBe(200);
     await expect

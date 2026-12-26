@@ -49,6 +49,7 @@ interface Call {
 }
 
 interface Failure {
+  createKeyPrefix?: string;
   sandboxId?: string;
   op: string;
   match?: string;
@@ -103,6 +104,7 @@ export const createBoatFake = () => {
       (f) =>
         f.op === op &&
         (!f.sandboxId || f.sandboxId === sandboxId) &&
+        (!f.createKeyPrefix || [...byKey].some(([key, id]) => id === sandboxId && key.startsWith(f.createKeyPrefix!))) &&
         (!f.match || (text !== undefined && text.includes(f.match)))
     );
     if (i < 0) return undefined;
