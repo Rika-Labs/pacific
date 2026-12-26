@@ -812,11 +812,17 @@ impl Client {
         if !service.accepts(action) || !body.is_object() {
             return Err(ClientError::InvalidArgument(format!("Invalid {} request", service.root())));
         }
-        self.cloud_call(reqwest::Method::POST, &[service.root(), action], &[], Some(body), service.root())
-            .await
-            .map_err(|e| match e {
-                Failure::Error(error) | Failure::Missing(error) => error,
-            })
+        let result: serde_json::Value = self.cloud_call(
+            reqwest::Method::POST,
+            &[service.root(), action],
+            &[],
+            Some(body),
+            service.root(),
+        ).await.map_err(Failure::into_error)?;
+        if !result.is_object() {
+            return Err(ClientError::HostError("Unexpected reply from Pacific's servers.".into()));
+        }
+        Ok(result)
     }
 
     async fn cloud_call<T: DeserializeOwned>(
@@ -897,6 +903,10 @@ fn edge_error(status: u16, body: &[u8], what: &str) -> ClientError {
         .filter(|m| !m.is_empty())
         .map(str::to_owned);
     let code = parsed.and_then(|b| b.error);
+    if matches!(what, "drive" | "automations") && status == 409 {
+        let detail = message.as_deref().unwrap_or("This item changed. Refresh before saving again.");
+        return ClientError::HostError(format!("409 {detail}"));
+    }
     let text = message.unwrap_or_else(|| match (code.as_deref(), status) {
         (Some("needs_reconnect"), _) => {
             "The provider rejected the stored sign-in — sign in again.".into()
@@ -1050,6 +1060,10 @@ mod tests {
 
     #[test]
     fn edge_errors_read_as_actions() {
+        assert_eq!(
+            edge_error(409, br#"{"message":"File changed"}"#, "drive"),
+            ClientError::HostError("409 File changed".into())
+        );
         let body = br#"{"error":"out_of_credits"}"#;
         assert_eq!(
             edge_error(402, body, "Start a Cloud session"),

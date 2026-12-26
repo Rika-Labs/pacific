@@ -28,9 +28,7 @@ pub fn install(host: &ScriptHost) {
                     if auth::signed_in().as_ref() != Some(&identity) {
                         return Err("workspace_changed".into());
                     }
-                    if !(200..300).contains(&status) {
-                        return Err(error_message(status, &result));
-                    }
+                    validate_reply(status, &result)?;
                     Ok(plugins::json_value(&result))
                 }
             });
@@ -38,12 +36,19 @@ pub fn install(host: &ScriptHost) {
     }
 }
 
-fn error_message(status: u16, result: &Json) -> String {
+fn validate_reply(status: u16, result: &Json) -> Result<(), String> {
+    if (200..300).contains(&status) {
+        return if result.is_object() {
+            Ok(())
+        } else {
+            Err("Unexpected reply from Pacific's servers.".into())
+        };
+    }
     let reason = result["message"]
         .as_str()
         .or_else(|| result["error"].as_str())
         .unwrap_or("Couldn't complete the request.");
-    format!("{status} {reason}")
+    Err(format!("{status} {reason}"))
 }
 
 #[cfg(test)]
@@ -52,10 +57,17 @@ mod tests {
 
     #[test]
     fn conflicts_are_distinguishable_from_connectivity_failures() {
-        let err = error_message(
+        let err = validate_reply(
             409,
             &json!({ "error": "conflict", "message": "File changed" }),
-        );
+        )
+        .unwrap_err();
         assert_eq!(err, "409 File changed");
+    }
+
+    #[test]
+    fn malformed_responses_cannot_confirm_a_write() {
+        assert!(validate_reply(200, &Json::Null).is_err());
+        assert!(validate_reply(200, &json!({"ok": true})).is_ok());
     }
 }
