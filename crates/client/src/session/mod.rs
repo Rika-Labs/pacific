@@ -12,6 +12,7 @@ use pacific_doc::{
     SessionMessageEntry,
 };
 use pacific_sync::attachment_store::{HeldBody, HeldPayload, HeldSend, HeldUpload};
+use pacific_proto::agent_messages::is_internal_prompt;
 use pacific_proto::{
     ThreadIndicator, ContextUsage, RunRequest, SandboxLevel, UserInputAnswer, WorktreeSpec,
 };
@@ -466,6 +467,7 @@ impl SessionCore {
             .session(&self.thread_id)
             .filter(|row| pacific_proto::is_cloud_device(&row.device_id, ""))
             .and_then(|row| client.cloud_store_restored(&row.device_id, now));
+        let is_space = workspace.session(&self.thread_id).is_some_and(|row| row.is_space);
         drop(workspace);
         let mut transcript_event = None;
         let send_before;
@@ -473,7 +475,6 @@ impl SessionCore {
         let mut ran_uploads: Vec<String> = Vec::new();
         {
             let mut st = lock(&self.state);
-            send_before = oldest_state(&st.pending);
             let change = st.tracker.refresh(self.doc.doc(), &dirty);
             if dirty.queue {
                 st.queue = self.doc.read_queue().unwrap_or_default();
@@ -498,21 +499,23 @@ impl SessionCore {
                     ran_uploads.extend(st.kept.remove(&message).unwrap_or_default());
                 }
             }
-            send_after = oldest_state(&st.pending);
             let previous = self.snapshot();
+            send_before = oldest_state(&previous.pending);
             let streaming = st
                 .tracker
                 .entries()
                 .last()
                 .is_some_and(|e| e.is_streaming());
             let live = LiveFlags {
+                is_space,
                 working: (indicator_working || streaming) && !degraded,
                 working_since_ms,
                 cloud_booting,
                 restored_at_ms,
             };
             let placeholder_changed = refresh_setup_placeholder(&mut st, machine);
-            let live_changed = previous.working != live.working
+            let live_changed = previous.is_space != live.is_space
+                || previous.working != live.working
                 || previous.working_since_ms != live.working_since_ms
                 || previous.hydrated != st.hydrated
                 || previous.restored_at_ms != live.restored_at_ms
@@ -528,6 +531,7 @@ impl SessionCore {
                 transcript_event = Some(snapshot.revision);
                 self.transcript_tx.send_replace(Arc::new(snapshot));
             }
+            send_after = oldest_state(&self.snapshot().pending);
         }
         if let Some(revision) = transcript_event {
             client.events.session(&self.thread_id, revision);
@@ -590,10 +594,11 @@ impl SessionCore {
             queue: st
                 .queue
                 .iter()
+                .filter(|item| !snapshot.is_space || !is_internal_prompt(&item.text))
                 .map(|item| queue_item(item, &client.config.device_id, &st.queue_actions_pending))
                 .collect(),
-            pending_sends: st.pending.clone(),
-            send_state: oldest_state(&st.pending),
+            pending_sends: snapshot.pending.clone(),
+            send_state: oldest_state(&snapshot.pending),
             delivery_degraded: degraded,
             room,
             transfer_progress: st.transfer_progress,
@@ -1029,6 +1034,7 @@ enum MachineWait {
 
 #[derive(Clone, Copy)]
 struct LiveFlags {
+    is_space: bool,
     working: bool,
     working_since_ms: Option<i64>,
     #[allow(dead_code)]
@@ -1128,8 +1134,13 @@ fn build_snapshot(
     let mut entries: Vec<Arc<Entry>> = Vec::with_capacity(transcript.len() + st.pending.len());
     entries.extend(transcript.iter().cloned());
     let transcript_len = entries.len();
-    for pending in &st.pending {
-        if let Some(echo) = st.echoes.get(&pending.message_id) {
+    // The tracker and send ledger remain complete for delivery and command ordering.
+    let pending: Vec<_> = st.pending.iter()
+        .filter(|p| !live.is_space || !is_internal_prompt(&p.text))
+        .cloned()
+        .collect();
+    for send in &pending {
+        if let Some(echo) = st.echoes.get(&send.message_id) {
             entries.push(echo.clone());
         }
     }
@@ -1150,7 +1161,8 @@ fn build_snapshot(
         streaming,
         working: live.working,
         working_since_ms: live.working_since_ms,
-        pending: st.pending.clone(),
+        is_space: live.is_space,
+        pending,
         context_usage: st.context_usage,
         hydrated: st.hydrated,
         restored_at_ms: live.restored_at_ms,
@@ -1287,8 +1299,9 @@ impl SessionHandle {
             return Err(ClientError::InvalidArgument("empty message".into()));
         }
         let composer = self.composer();
-        let starting = composer
-            .pending_sends
+        // Delivery still sees internal commands even when the composer hides them.
+        let starting = lock(&self.core.state)
+            .pending
             .iter()
             .any(|p| p.kind == PendingKind::Run && p.state == SendState::Sending);
         let busy = composer.live.turn_running || starting;
@@ -1571,7 +1584,7 @@ impl SessionHandle {
     }
 
     pub fn move_queued(&self, id: &str, to: usize) -> Result<bool> {
-        {
+        let to = {
             let st = lock(&self.core.state);
             let row = st.queue.iter().find(|q| q.id == id);
             if row.is_none_or(|r| r.delivery_gate.is_some())
@@ -1579,7 +1592,15 @@ impl SessionHandle {
             {
                 return Ok(false);
             }
-        }
+            if self.snapshot().is_space {
+                let Some((index, _)) = st.queue.iter().enumerate()
+                    .filter(|(_, item)| !is_internal_prompt(&item.text)).nth(to)
+                else { return Ok(false) };
+                index
+            } else {
+                to
+            }
+        };
         let moved = self.core.write(|doc| doc.move_queued(id, to))?;
         if moved && let Ok(client) = self.core.client() {
             client.after_command(&self.core, false);
@@ -1588,10 +1609,8 @@ impl SessionHandle {
     }
 
     pub fn move_queued_by(&self, id: &str, delta: i32) -> Result<bool> {
-        let (from, count) = {
-            let st = lock(&self.core.state);
-            (st.queue.iter().position(|q| q.id == id), st.queue.len())
-        };
+        let composer = self.composer();
+        let (from, count) = (composer.queue.iter().position(|q| q.id == id), composer.queue.len());
         let Some(from) = from else { return Ok(false) };
         let to = from as i64 + delta as i64;
         if to < 0 || to >= count as i64 {

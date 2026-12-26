@@ -132,7 +132,7 @@ impl ClientInner {
         let send_states: HashMap<String, SendState> = self
             .cores()
             .iter()
-            .filter_map(|core| core.send_state().map(|s| (core.thread_id.clone(), s)))
+            .filter_map(|core| core.composer().send_state.map(|s| (core.thread_id.clone(), s)))
             .collect();
         let synced = self.synced.load(Ordering::Acquire);
         if let Some(revision) =

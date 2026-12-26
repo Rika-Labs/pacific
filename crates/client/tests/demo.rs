@@ -267,6 +267,29 @@ fn send_streams_a_reply_and_adopts_the_echo() {
 }
 
 #[test]
+fn a_space_keeps_queue_moves_relative_to_visible_prompts() {
+    let (client, _dir) = demo(fast());
+    client.set_network_online(false);
+    let report = pacific_proto::agent_messages::agent_message("Lead", "a", "Internal");
+    let session = client.open_session("space-lead-pacific").unwrap();
+    let first = session.enqueue("First", vec![], true).unwrap();
+    session.enqueue(&report, vec![], true).unwrap();
+    session.enqueue("Second", vec![], true).unwrap();
+    let visible = || session.composer().queue.iter().map(|q| q.text.clone()).collect::<Vec<_>>();
+    assert_eq!(visible(), ["First", "Second"]);
+    assert!(session.move_queued_by(&first, 1).unwrap());
+    assert_eq!(visible(), ["Second", "First"]);
+    let lead = client.open_session("space-lead-edge").unwrap();
+    lead.send(SendRequest::text(report.clone())).unwrap();
+    assert!(lead.snapshot().pending.is_empty());
+    assert!(lead.composer().pending_sends.is_empty());
+    assert!(lead.composer().send_state.is_none());
+    let normal = client.open_session("thread-home").unwrap();
+    normal.enqueue(&report, vec![], true).unwrap();
+    assert_eq!(normal.composer().queue[0].text, report);
+}
+
+#[test]
 fn sends_while_working_park_on_the_queue_and_drain() {
     let (client, _dir) = demo(fast());
     let session = client.open_session("thread-deploy").unwrap();

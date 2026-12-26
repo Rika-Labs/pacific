@@ -514,6 +514,38 @@ async fn a_woken_space_that_has_nothing_to_say_is_no_news() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_space_gets_external_reports_without_promoting_notes_or_notifying() {
+    use pacific_proto::agent_messages::{agent_message, delegated_message, quote_headers};
+
+    let dir = tempfile::tempdir().unwrap();
+    let rig = Rig::opened(dir.path()).await;
+    let report = agent_message("Former lead", "outside", "Internal status");
+    let handover = delegated_message("Elsewhere", "other", "Internal handover");
+    let quote = quote_headers(&report);
+    rig.stage.next([Say("Thanks.")]);
+    rig.ask(&quote).await;
+    let before = rig.news();
+    let bell = || SessionNotificationState::new(&rig.row().unwrap(), chrono::Utc::now());
+    let heard = bell();
+    for prompt in [&report, &handover] {
+        rig.stage.next([Tool("check"), Say("Internal acknowledgement.")]);
+        rig.ask(prompt).await;
+        assert!(rig.written().contains(prompt), "delivery still records the envelope");
+        assert_eq!(rig.news(), before);
+        assert!(bell().ping_since(&heard, false).is_none());
+    }
+    assert_eq!(rig.said(), ["Hello.", "Thanks."]);
+    assert!(rig.parts(SPACE).contains(&("note", "Internal acknowledgement.".into())));
+    rig.stage.next([React("👍"), Reply("The change is ready.")]);
+    rig.ask(&report).await;
+    let reacted = rig.entries(SPACE).into_iter().find(|e| !e.reactions.is_empty()).unwrap();
+    assert!(matches!(&reacted.parts[0], MessagePart::Text { text, .. } if text == &quote));
+    assert_eq!(rig.news().2.as_deref(), Some("The change is ready."));
+    assert!(bell().ping_since(&heard, false).is_some());
+    rig.core.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_quiet_turn_still_asks_what_it_needs() {
     let dir = tempfile::tempdir().unwrap();
     let rig = Rig::opened(dir.path()).await;

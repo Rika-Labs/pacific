@@ -243,7 +243,9 @@ impl RowBuilder {
 
         let mut live_pending = HashSet::new();
         for p in &input.pending {
-            if live_entries.contains(p.id.as_str()) {
+            if live_entries.contains(p.id.as_str())
+                || (input.is_space && pacific_proto::agent_messages::is_internal_prompt(&p.text))
+            {
                 continue;
             }
             live_pending.insert(p.id.clone());
@@ -399,7 +401,9 @@ impl RowBuilder {
                 .collect::<Vec<_>>()
                 .join("\n");
             let gap = if first { Gap::First } else { Gap::Turn };
-            if pacific_proto::delegation::wake_notice(&text).is_some() {
+            if (is_space && pacific_proto::agent_messages::is_internal_prompt(&text))
+                || (!is_space && pacific_proto::delegation::wake_notice(&text).is_some())
+            {
                 return rows;
             }
             rows.push(Placed { core: Arc::new(self.user_row(ctx, &entry.id, &text, &entry.reactions, false, workspace)), gap });
@@ -424,6 +428,7 @@ impl RowBuilder {
         for (pi, part) in entry.parts.iter().enumerate() {
             match part {
                 MessagePart::Tool { .. } | MessagePart::Reasoning { .. } if is_space => {}
+                MessagePart::Text { id, .. } if is_space && !pacific_proto::delegation::is_space_reply(id) => {}
                 MessagePart::Tool { id, call, is_error, resolved, .. }
                     if let Some(sent) = pacific_proto::agent_messages::outgoing_messages(call) =>
                 {

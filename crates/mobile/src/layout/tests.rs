@@ -192,6 +192,37 @@ fn a_spaces_opening_note_shows_nothing_and_its_reply_reads_as_a_message() {
 }
 
 #[test]
+fn a_space_hides_reports_during_delivery_and_after_and_keeps_quotes_and_replies() {
+    use pacific_proto::agent_messages::{agent_message, delegated_message, quote_headers};
+    let report = agent_message("Lead", "lead", "Private report");
+    let handover = delegated_message("Elsewhere", "other", "Private handover");
+    let wake = pacific_proto::delegation::opening_message(None, None, None);
+    let mut w = worker(390.0);
+    let user = |id: &str, text: String| DebugEntry { id: id.into(), user: true, text, streaming: false };
+    w.input = debug_input(vec![
+        user("a", report.clone()),
+        user("b", handover.clone()),
+        user("c", wake.clone()),
+        user("d", quote_headers(&agent_message("Lead", "lead", "Quoted report"))),
+        DebugEntry { id: "e".into(), user: false, text: "Private notes".into(), streaming: true },
+    ], false);
+    Arc::make_mut(&mut w.input.entries[4]).parts.push(MessagePart::Text { id: "reply:1".into(), text: "Published".into() });
+    w.input.pending = [report, handover, wake, "Sending".into()].into_iter().enumerate()
+        .map(|(i, text)| PendingUser { id: format!("p{i}"), text }).collect();
+    let normal = w.pass();
+    assert!(normal.plain_text().contains("Private report"));
+    w.input.is_space = true;
+    for _ in 0..2 {
+        let frame = w.pass();
+        assert_eq!(frame.row_count(), 3);
+        assert!(frame.plain_text().contains("Quoted report"));
+        assert!(frame.plain_text().contains("Sending"));
+        assert!(!frame.plain_text().contains("Private"));
+        assert_eq!(frame.message_text(1).unwrap().trim(), "Published");
+    }
+}
+
+#[test]
 fn a_spaces_thoughts_and_tools_are_hidden_and_only_replies_show() {
     let mut parts = vec![MessagePart::Reasoning { id: "note0".into(), text: "Let me look.".into() }];
     let call = |tool: &str| pacific_proto::ToolCall::Mcp { server: "pacific".into(), tool: tool.into(), input: None };
@@ -223,6 +254,16 @@ fn a_spaces_thoughts_and_tools_are_hidden_and_only_replies_show() {
     assert_eq!(frame.row_count(), 1, "spaces never emit a Working/Thinking row");
     assert_eq!(frame.placement(0).unwrap().kind, RowKind::Markdown);
     assert_eq!(frame.display(0).unwrap().text.trim(), "It shipped.");
+
+    w.input = entry(vec![
+        MessagePart::Image { id: "image".into(), path: "up/file.png".into(), name: "file.png".into(), mime_type: "image/png".into() },
+        MessagePart::Visual { id: "visual".into(), path: "up/chart.luau".into(), title: "Chart".into() },
+        MessagePart::Error { id: "error".into(), message: "Provider error".into() },
+    ], true);
+    let media = w.pass();
+    assert_eq!(media.placement(0).unwrap().kind, RowKind::Image);
+    assert_eq!(media.placement(1).unwrap().kind, RowKind::Visual);
+    assert_eq!(media.placement(2).unwrap().kind, RowKind::Notice);
 
     // User messages in Spaces render emoji reactions directly below the bubble.
     w.input = TranscriptInput {

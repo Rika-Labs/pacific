@@ -72,6 +72,20 @@ pub fn agent_message_sender(text: &str) -> Option<(AgentSender, &str)> {
     ))
 }
 
+/// Transport envelopes are user-role messages in storage. Only match the
+/// outer header, so quoted messages and ordinary mentions stay visible.
+pub fn is_internal_prompt(text: &str) -> bool {
+    agent_message_sender(text).is_some() || crate::delegation::wake_notice(text).is_some()
+}
+
+/// Older hosts stored the first 120 characters, often cutting off the
+/// envelope before its terminator. Never use this heuristic on full messages.
+pub fn is_internal_preview(text: &str) -> bool {
+    is_internal_prompt(text)
+        || (text.chars().count() == 120
+            && (text.starts_with(PREFIX) || text.starts_with(crate::delegation::PREFIX)))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutgoingMessage {
     pub thread: String,
@@ -132,6 +146,25 @@ pub fn resolve_thread_key<'a>(key: &str, threads: &[(&'a str, Option<&str>)]) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn internal_prompts_require_a_real_outer_envelope() {
+        for prompt in [
+            agent_message("Lead", "a", "report"),
+            delegated_message("Lead", "a", "handover"),
+            crate::delegation::opening_message(None, None, None),
+        ] {
+            assert!(is_internal_prompt(&prompt));
+            assert!(!is_internal_prompt(&quote_headers(&prompt)));
+            assert!(!is_internal_prompt(&format!("I saw this:\n{prompt}")));
+            let preview = format!("{prompt}{}", "x".repeat(120)).chars().take(120).collect::<String>();
+            assert!(is_internal_preview(&preview));
+        }
+        for typed in ["[Message from Pacific chat Lead]\n\nhi", "[Pacific delegated results {}]\n\nhi", "Handover from the lead"] {
+            assert!(!is_internal_prompt(typed));
+            assert!(!is_internal_preview(typed));
+        }
+    }
 
     #[test]
     fn splits_the_sender_off_the_body() {

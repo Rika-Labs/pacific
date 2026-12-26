@@ -556,6 +556,8 @@ impl DemoHost {
         let host = self.host_of(&client, thread_id);
         let now = now_ms();
 
+        let is_space = core.snapshot().is_space;
+        let internal = is_space && user.as_ref().is_some_and(|(_, prompt, _)| pacific_proto::agent_messages::is_internal_prompt(prompt));
         if let Some((message_id, prompt, author)) = &user {
             let adopted = core
                 .snapshot()
@@ -571,6 +573,8 @@ impl DemoHost {
                 );
                 let _ = core.write(|doc| doc.push_message(&entry));
             }
+        }
+        if let Some((_, prompt, _)) = &user && !internal {
             let preview = crate::attachments::parse_user_message(prompt).text;
             let untitled = client
                 .workspace
@@ -657,7 +661,11 @@ impl DemoHost {
                     let continuing = matches!(parts.last(), Some(MessagePart::Text { .. }));
                     if !continuing {
                         parts.push(MessagePart::Text {
-                            id: format!("t{}", parts.len()),
+                            id: if is_space && !internal {
+                                format!("{}{}", pacific_proto::delegation::REPLY_PART, parts.len())
+                            } else {
+                                format!("t{}", parts.len())
+                            },
                             text: String::new(),
                         });
                     }
@@ -741,7 +749,7 @@ impl DemoHost {
             .unwrap_or_default();
         let viewing = core.snapshot().revision > 0 && self.is_viewing(&core);
         let _ = client.registry_write(|doc| {
-            if !preview.is_empty() {
+            if !internal && !preview.is_empty() {
                 doc.set_thread_last_message(thread_id, &preview, Utc::now())?;
             }
             if viewing {
@@ -761,7 +769,7 @@ impl DemoHost {
             &client,
             thread_id,
             status,
-            (!aborted && !awaiting).then_some(entry_id.as_str()),
+            (!internal && !aborted && !awaiting).then_some(entry_id.as_str()),
         );
     }
 

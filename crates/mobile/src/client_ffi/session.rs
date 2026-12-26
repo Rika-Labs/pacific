@@ -473,15 +473,23 @@ impl SessionHandle {
     pub fn message_text(&self, entry_id: String) -> Option<String> {
         let snap = self.inner.snapshot();
         let entry = snap.entry(&entry_id)?;
+        if snap.is_space && entry.message.is_internal_prompt() {
+            return None;
+        }
+        let reply_only = snap.is_space && entry.message.role != zc::MessageRole::User;
         let texts: Vec<&str> = entry
             .message
             .parts
             .iter()
             .filter_map(|p| match p {
-                zc::MessagePart::Text { text, .. } => Some(text.as_str()),
+                zc::MessagePart::Text { id, text }
+                    if !reply_only || pacific_proto::delegation::is_space_reply(id) => Some(text.as_str()),
                 _ => None,
             })
             .collect();
+        if reply_only && texts.is_empty() {
+            return None;
+        }
         let joined = texts.join("\n\n");
         Some(if entry.message.role == zc::MessageRole::User {
             zc::attachments::parse_user_message(&joined).text

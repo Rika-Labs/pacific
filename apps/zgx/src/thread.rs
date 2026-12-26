@@ -5,6 +5,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use pacific_proto::agent_messages::is_internal_prompt;
 use serde_json::{Value as Json, json};
 use zgx_desktop::WindowContext;
 use zgx_script::{List, ScriptHost, Shared, Str, Value};
@@ -487,9 +488,9 @@ fn plainly_has_row_for(entry: &Json, space: bool) -> bool {
         return false;
     }
     match entry["role"].as_str() {
-        Some("user") => true,
+        Some("user") => !space || (!internal_space_entry(entry) && !image_note_only(entry)),
         Some("assistant") if space => entry["parts"].as_array().into_iter().flatten().any(|part| match part["kind"].as_str() {
-            Some("text") => !part["text"].as_str().unwrap_or_default().trim().is_empty(),
+            Some("text") => space_reply(part) && !part["text"].as_str().unwrap_or_default().trim().is_empty(),
             Some("error") => !part["message"].as_str().unwrap_or_default().trim().is_empty(),
             Some("visual" | "image") => true,
             _ => false,
@@ -3704,6 +3705,7 @@ impl View {
                 }
                 if let Some(json) = &e.json
                     && json["role"].as_str() == Some("user")
+                    && !context.space
                 {
                     prompt = Some((e.id.to_string(), json["createdAt"].as_f64().unwrap_or(0.) / 1000.));
                 }
@@ -3728,6 +3730,7 @@ impl View {
             let open = &*open;
             if let Some(last) = open.entries.last()
                 && last["role"].as_str() == Some("user")
+                && (!context.space || open.built.get(&last.id).is_some_and(|b| b.row.is_some()))
                 && let Some(Value::Map(_)) = list.last()
             {
                 let sent = last["createdAt"].as_f64().unwrap_or(0.) / 1000.;
@@ -3755,7 +3758,7 @@ impl View {
                 }
             }
             if let Some(pending) = self.pending.borrow().get(&open.id) {
-                list.extend(pending.iter().map(Pending::value));
+                list.extend(pending.iter().filter(|p| !context.space || !is_internal_prompt(&p.words)).map(Pending::value));
             }
             one_row_per_id(&mut list);
             threads.apply_pending_switches(&open.id, &mut list);
@@ -4436,7 +4439,15 @@ impl View {
             }
             Some("move") => {
                 let to = args.field("to").and_then(Value::as_f64).unwrap_or(1.);
-                params["toIndex"] = json!((to as i64 - 1).max(0));
+                let to = (to as i64 - 1).max(0) as usize;
+                let index = if threads.is_space(&id) {
+                    let open = self.open.borrow();
+                    let queue = &open.as_ref().filter(|o| o.id == id).ok_or("missing")?.queue;
+                    queue.iter().enumerate().filter(|(_, q)| visible_queue_item(q, true)).nth(to).ok_or("missing")?.0
+                } else {
+                    to
+                };
+                params["toIndex"] = json!(index);
                 ("MoveQueuedMessage", params)
             }
             _ => return Err("failed"),
@@ -5350,6 +5361,12 @@ fn build_context(open: &mut Open, threads: &Threads) -> Rc<RowContext> {
         if open.entries.iter().all(|e| e.json.is_some()) {
             open.built.clear();
         } else {
+            // Rows folded before the registry identified a Space still have
+            // the normal sender UI. Don't publish them during the full reload.
+            if space && open.built_space == Some(false) {
+                open.folding = None;
+                open.built.clear();
+            }
             open.model_moved = true;
         }
         open.built_model = Some(model.clone());
@@ -5969,11 +5986,22 @@ pub(crate) fn host_of(doc: &str) -> Option<String> {
     threads.target(&threads.thread(source)?)
 }
 
-fn entry_text(entry: &Json) -> String {
+fn internal_space_entry(entry: &Json) -> bool {
+    entry["parts"].as_array().into_iter().flatten()
+        .find(|p| p["kind"].as_str() == Some("text"))
+        .and_then(|p| p["text"].as_str())
+        .is_some_and(is_internal_prompt)
+}
+
+fn space_reply(part: &Json) -> bool {
+    part["id"].as_str().is_some_and(pacific_proto::delegation::is_space_reply)
+}
+
+fn entry_text(entry: &Json, space: bool) -> String {
     let mut out = String::new();
     for p in entry["parts"].as_array().into_iter().flatten() {
         let words = match p["kind"].as_str() {
-            Some("text") => p["text"].as_str().unwrap_or_default().to_owned(),
+            Some("text") if !space || space_reply(p) => p["text"].as_str().unwrap_or_default().to_owned(),
             Some("error") => format!("> {}", p["message"].as_str().unwrap_or_default()),
             _ => continue,
         };
@@ -6091,6 +6119,9 @@ pub(crate) fn message_for(entry: &Json, model: Option<&str>, space: bool) -> Opt
                 return if space { None } else { Some(wake_row(id)) };
             }
             let sender = pacific_proto::agent_messages::agent_message_sender(&text);
+            if space && sender.is_some() {
+                return None;
+            }
             let body = sender.as_ref().map_or(text.as_str(), |(_, body)| *body);
             let sender = sender.as_ref().map_or(Value::Nil, |(from, _)| {
                 Value::record([("thread", Value::from(from.thread_id.as_str())), ("title", Value::from(from.title.as_str()))])
@@ -6142,7 +6173,7 @@ pub(crate) fn message_for(entry: &Json, model: Option<&str>, space: bool) -> Opt
             let mut fields = vec![
                 ("id", Value::from(id)),
                 ("role", Value::from("assistant")),
-                ("text", Value::from(entry_text(entry).as_str())),
+                ("text", Value::from(entry_text(entry, space).as_str())),
                 ("tools", Value::List(tools.into())),
                 ("blocks", shown),
                 ("streaming", Value::Bool(streaming)),
@@ -6159,7 +6190,7 @@ pub(crate) fn message_for(entry: &Json, model: Option<&str>, space: bool) -> Opt
                 if let Some(at) = stamp(created as i64) {
                     fields.push(("at", Value::from(at.as_str())));
                 }
-                fields.push(("copy", copy_value(&reply_copy_text(entry))));
+                fields.push(("copy", copy_value(&reply_copy_text(entry, space))));
             }
             if !space && let Some(ms) = entry["durationMs"].as_f64() {
                 fields.push(("worked", Value::Num((ms / 1000.).round().max(1.))));
@@ -6260,12 +6291,12 @@ fn reactions_value(entry: &Json) -> Value {
     if list.is_empty() { Value::Nil } else { Value::List(list.into()) }
 }
 
-fn reply_copy_text(entry: &Json) -> String {
+fn reply_copy_text(entry: &Json, space: bool) -> String {
     entry["parts"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|p| p["kind"].as_str() == Some("text"))
+        .filter(|p| p["kind"].as_str() == Some("text") && (!space || space_reply(p)))
         .filter_map(|p| p["text"].as_str())
         .filter(|t| !t.trim().is_empty())
         .collect::<Vec<_>>()
@@ -6287,7 +6318,7 @@ fn space_blocks(entry: &Json) -> Value {
                 out.extend(images_block(&mut pictures));
                 out.push(visual_block(part));
             }
-            Some("text") => {
+            Some("text") if space_reply(part) => {
                 out.extend(images_block(&mut pictures));
                 let words = part["text"].as_str().unwrap_or_default();
                 if !words.trim().is_empty() {
@@ -7295,6 +7326,10 @@ fn thread_offline(no_connection: bool, unreachable: bool) -> bool {
     no_connection && unreachable
 }
 
+fn visible_queue_item(item: &Json, space: bool) -> bool {
+    !space || !item["text"].as_str().is_some_and(is_internal_prompt)
+}
+
 fn session_value(threads: &Threads, open: &Open, offline: bool) -> Value {
     let thread = threads.thread(&open.id);
     let state = if open.heard && (thread.is_some() || !open.entries.is_empty() || !threads.threads_heard.get()) {
@@ -7330,10 +7365,12 @@ fn session_value(threads: &Threads, open: &Open, offline: bool) -> Value {
     let ask = asked(open.entries.iter().rev().filter_map(|e| e.json.as_ref())).and_then(|p| ask_value(p, answered)).unwrap_or(Value::Nil);
     let session = threads.sessions.borrow().get(&open.id).cloned().unwrap_or(Json::Null);
     let live = threads.running(&open.id);
-    let tasks = background_tasks(&session);
+    let space = threads.is_space(&open.id);
+    let tasks = if space { Vec::new() } else { background_tasks(&session) };
     let queue: Vec<Value> = open
         .queue
         .iter()
+        .filter(|q| visible_queue_item(q, space))
         .map(|q| {
             let mut fields = vec![("id", s(&q["id"])), ("text", s(&q["text"]))];
             if let Some(ms) = q["issuedAt"].as_f64() {
@@ -7379,10 +7416,10 @@ fn session_value(threads: &Threads, open: &Open, offline: bool) -> Value {
         ("context_window", open.context_usage.1.map(Value::Num).unwrap_or(Value::Nil)),
         ("ask", ask),
         ("queue", Value::List(queue.into())),
-        ("waiting", waiting_value(&open.waiting)),
+        ("waiting", waiting_value(&open.waiting, space)),
         ("cloud", Value::Bool(thread["cloud"].as_bool() == Some(true))),
         ("dormant_cloud_device_id", s(&thread["dormantCloudDeviceId"])),
-        ("todos", todos(open)),
+        ("todos", if space { Value::List(List::from([])) } else { todos(open) }),
         ("tasks", Value::List(tasks.into())),
     ];
     if let Some(branch) = thread["branch"].as_str() {
@@ -7509,7 +7546,7 @@ pub(crate) fn draft_of_for(e: &Json, space: bool) -> Value {
         _ => parts
             .iter()
             .rev()
-            .find(|p| p["kind"].as_str() == Some("text")),
+            .find(|p| p["kind"].as_str() == Some("text") && (!space || space_reply(p))),
     });
     let words = match tail {
         Some(tail) => Value::record([
@@ -7524,7 +7561,7 @@ pub(crate) fn draft_of_for(e: &Json, space: bool) -> Value {
                 Value::from(tail["text"].as_str().unwrap_or_default()),
             ),
         ]),
-        None => draft_value(id, &entry_text(e)),
+        None => draft_value(id, &entry_text(e, space)),
     };
     if space { words } else { with_thought(words, e["parts"].as_array()) }
 }
@@ -7587,7 +7624,7 @@ fn held_removal_failure(error: &str) -> Outcome {
     }
 }
 
-fn waiting_value(items: &[Json]) -> Value {
+fn waiting_value(items: &[Json], space: bool) -> Value {
     let secs = |v: &Json| v.as_f64().map_or(Value::Nil, |ms| Value::Num(ms / 1000.));
     let s = |v: &Json| v.as_str().filter(|t| !t.is_empty()).map_or(Value::Nil, Value::from);
     let words = |v: &Json| {
@@ -7599,6 +7636,7 @@ fn waiting_value(items: &[Json]) -> Value {
     Value::List(
         items
             .iter()
+            .filter(|w| !space || !w["prompt"].as_str().is_some_and(is_internal_prompt))
             .map(|w| {
                 Value::record([
                     ("id", s(&w["id"])),
@@ -9441,7 +9479,7 @@ mod tests {
         assert!(matches!(apply(&mut entries, &mut reset), Ok(Change::Rows)));
         let mut words = json!({ "upsert": [], "remove": [], "append": [{ "entry": "a", "part": "t0", "text": "lo", "len": 5 }], "count": 2 });
         assert!(matches!(apply(&mut entries, &mut words), Ok(Change::Words)));
-        assert_eq!(entry_text(entries[1].json.as_ref().unwrap()), "Hello");
+        assert_eq!(entry_text(entries[1].json.as_ref().unwrap(), false), "Hello");
         let mut wrong = json!({ "upsert": [], "remove": [], "append": [{ "entry": "a", "part": "t0", "text": "!", "len": 9 }], "count": 2 });
         assert!(apply(&mut entries, &mut wrong).is_err());
     }
@@ -9698,6 +9736,38 @@ mod tests {
     }
 
     #[test]
+    fn a_space_filters_internal_rows_before_folding_and_copying() {
+        use pacific_proto::agent_messages::{agent_message, delegated_message, quote_headers};
+        let user = |text: &str| json!({ "id": "u", "role": "user", "parts": [{ "id": "t", "kind": "text", "text": text }] });
+        for text in [
+            agent_message("Lead", "lead", "report"),
+            delegated_message("Other", "other", "handover"),
+            pacific_proto::delegation::opening_message(None, None, None),
+        ] {
+            let entry = user(&text);
+            assert!(message_for(&entry, None, true).is_none());
+            assert!(!plainly_has_row_for(&entry, true));
+            assert!(fold_off(0, "u".into(), &entry, "s", None, None, true).bytes.is_none());
+            assert!(message(&entry, None).is_some());
+            let quote = quote_headers(&text);
+            let shown = message_for(&user(&quote), None, true).unwrap();
+            assert_eq!(shown.field("copy"), Some(&Value::from(quote.as_str())));
+        }
+        let mut entry = json!({ "id": "a", "role": "assistant", "status": "streaming",
+            "parts": [{ "kind": "text", "id": "reply:1", "text": "Published" },
+                      { "kind": "text", "id": "t1", "text": "Private notes" }] });
+        let draft = draft_of_for(&entry, true);
+        assert_eq!(draft.field("text"), Some(&Value::from("Published")));
+        entry["status"] = json!("complete");
+        let shown = message_for(&entry, None, true).unwrap();
+        assert_eq!(shown.field("copy"), Some(&Value::from("Published")));
+        assert!(!shown.to_json().contains("Private notes"));
+        entry["parts"].as_array_mut().unwrap().remove(0);
+        assert!(!plainly_has_row_for(&entry, true));
+        assert!(message_for(&entry, None, true).is_none());
+    }
+
+    #[test]
     fn a_space_shows_only_its_replies_and_hides_thoughts_and_tools() {
         let note = |id: &str| json!({ "id": id, "kind": "reasoning", "text": "Let me look." });
         let said = |id: &str| json!({ "id": id, "kind": "text", "text": id });
@@ -9745,9 +9815,11 @@ mod tests {
         });
         let user_row = message_for(&reacted_user, None, true).expect("user row");
         assert_eq!(user_row.field("reactions"), Some(&Value::List(vec![Value::from("🙌"), Value::from("🔥")].into())));
-        // Errors still surface in a Space.
-        let errored = message_for(&entry("complete", vec![note("r0"), err]), None, true).expect("errors still show");
-        assert_eq!(kinds(errored.field("blocks").unwrap()), ["text > Provider error"]);
+        // Media and errors still surface in a Space.
+        let image = json!({ "id": "i", "kind": "image", "path": "file.png" });
+        let visual = json!({ "id": "v", "kind": "visual", "title": "Chart" });
+        let errored = message_for(&entry("complete", vec![note("r0"), image, visual, err]), None, true).expect("errors still show");
+        assert_eq!(kinds(errored.field("blocks").unwrap()), ["images", "visual", "text > Provider error"]);
         // Folded Space entries only count as plainly having a row if they hold visible content.
         assert!(!plainly_has_row_for(&entry("complete", quiet_parts), true));
         assert!(plainly_has_row_for(&entry("complete", vec![said("reply:1")]), true));
@@ -10200,7 +10272,7 @@ mod tests {
             json!({ "id": "o1", "chatId": "s2", "prompt": "With files", "issuedBy": "mac", "sentAt": 1_800_000_000_000_i64,
                 "held": true, "failure": "too many files are waiting for Cloud machines to collect them; retry once one has" }),
         ];
-        let out: Json = serde_json::from_str(&super::waiting_value(&items).to_json()).unwrap();
+        let out: Json = serde_json::from_str(&super::waiting_value(&items, false).to_json()).unwrap();
         assert_eq!(out[0]["text"], "Ship it");
         assert_eq!(out[0]["message"], "m1");
         assert_eq!(out[0]["sent"], 1_800_000_000.0);
@@ -10219,7 +10291,7 @@ mod tests {
             json!({ "id": "o1", "prompt": format!("Look at these{trailer}"), "held": true }),
             json!({ "id": "o2", "prompt": format!("See the attached image(s).{trailer}"), "held": true }),
         ];
-        let out: Json = serde_json::from_str(&super::waiting_value(&items).to_json()).unwrap();
+        let out: Json = serde_json::from_str(&super::waiting_value(&items, false).to_json()).unwrap();
         assert_eq!(out[0]["text"], "Look at these");
         assert_eq!(out[1]["text"], "a.png, b.pdf");
     }

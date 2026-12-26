@@ -1588,7 +1588,7 @@ impl SessionsEngine {
                         history_sent.store(true, std::sync::atomic::Ordering::Release);
                     }
                     self.set_status(thread_id, SessionStatus::Working, false);
-                    self.inner.note_message(thread_id, &request.prompt);
+                    self.inner.note_prompt(thread_id, &request.prompt);
                     return Ok(run_id);
                 }
                 let reclaimed = {
@@ -1598,7 +1598,7 @@ impl SessionsEngine {
                     ledger.entries.len() != before
                 };
                 if !reclaimed {
-                    self.inner.note_message(thread_id, &request.prompt);
+                    self.inner.note_prompt(thread_id, &request.prompt);
                     return Ok(run_id);
                 }
                 message_id = Some(user_id);
@@ -1835,7 +1835,7 @@ impl SessionsEngine {
             true,
         );
         if !idle {
-            self.inner.note_message(thread_id, &request.prompt);
+            self.inner.note_prompt(thread_id, &request.prompt);
         }
 
         let title = (!idle)
@@ -2191,7 +2191,7 @@ impl SessionsEngine {
                 history_sent.store(true, std::sync::atomic::Ordering::Release);
             }
             self.set_status(thread_id, SessionStatus::Working, false);
-            self.inner.note_message(thread_id, prompt);
+            self.inner.note_prompt(thread_id, prompt);
             return Ok(SteerOutcome::Accepted);
         }
         let reclaimed = {
@@ -2203,7 +2203,7 @@ impl SessionsEngine {
         if reclaimed {
             return Ok(SteerOutcome::NotSteerable);
         }
-        self.inner.note_message(thread_id, prompt);
+        self.inner.note_prompt(thread_id, prompt);
         Ok(SteerOutcome::Accepted)
     }
 
@@ -3620,19 +3620,6 @@ impl Inner {
         }
     }
 
-    fn asks_the_space(&self, space: &str, prompt: &str) -> bool {
-        if let Some((notice, _)) = pacific_proto::delegation::wake_notice(prompt) {
-            return notice.opening;
-        }
-        let Some((sender, _)) = pacific_proto::agent_messages::agent_message_sender(prompt) else {
-            return true;
-        };
-        !self
-            .workspace()
-            .and_then(|ws| ws.thread(&sender.thread_id).ok().flatten())
-            .is_some_and(|thread| thread.is_thread_of(space))
-    }
-
     fn role_instructions(&self, thread_id: &str) -> Option<String> {
         let ws = self.workspace()?;
         let thread = ws.thread(thread_id).ok().flatten()?;
@@ -4083,6 +4070,15 @@ impl Inner {
 
     fn workspace(&self) -> Option<crate::workspace_host::WorkspaceHost> {
         self.doc_host().and_then(|host| host.workspace().cloned())
+    }
+
+    fn note_prompt(&self, thread_id: &str, text: &str) {
+        if pacific_proto::agent_messages::agent_message_sender(text).is_some()
+            && self.workspace().and_then(|ws| ws.thread(thread_id).ok().flatten()).is_some_and(|t| t.is_coordinator())
+        {
+            return;
+        }
+        self.note_message(thread_id, text);
     }
 
     fn note_message(&self, thread_id: &str, text: &str) {
@@ -6410,8 +6406,8 @@ async fn drive_run(
         }
     }
     let mut space_turn = (inner.delegation(&thread_id) == pacific_mcp::Delegation::Coordinator).then(|| {
-        let asked = !resume_state.idle && inner.asks_the_space(&thread_id, &user_prompt);
-        crate::space_turn::SpaceTurn::begin(&thread_id, asked, replied)
+        let asked = !resume_state.idle && crate::space_turn::asks_the_space(&user_prompt);
+        crate::space_turn::SpaceTurn::begin(asked, replied)
     });
     let mut prepared_events = std::collections::VecDeque::new();
     let mut deferred_future_inputs: std::collections::VecDeque<(u64, AgentEvent)> =
@@ -8086,7 +8082,7 @@ async fn drive_run(
             }
             if let Some(space) = space_turn.as_mut() {
                 let steer = confirmed.as_ref().map(|steer| steer.prompt.as_str());
-                space.message(steer.is_some_and(|prompt| inner.asks_the_space(space.space(), prompt)));
+                space.message(steer.is_some_and(crate::space_turn::asks_the_space));
                 if let Some(prompt) = steer.filter(|_| pacific_proto::delegation::is_opening(&user_prompt)) {
                     user_prompt = prompt.to_owned();
                 }
