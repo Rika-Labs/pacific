@@ -61,6 +61,7 @@ export type View = {
 	reveal: State<string?>,
 	doc: State<Doc?>,
 	dirty: State<boolean>,
+	pending: State<string?>,
 	opening: number,
 }
 
@@ -103,11 +104,12 @@ end
 
 local cache: { [string]: Workspace } = {}
 
-type ViewSlot = { active: State<string?>, reveal: State<string?>, doc: State<Doc?>, dirty: State<boolean> }
+type ViewSlot = { pending: State<string?>, active: State<string?>, reveal: State<string?>, doc: State<Doc?>, dirty: State<boolean> }
 local VIEW_SLOTS = 48
 local view_slots: { ViewSlot } = {}
 for i = 1, VIEW_SLOTS do
 	view_slots[i] = {
+		pending = ui.state(`view{i}.pending`, nil :: string?),
 		active = ui.state(`view{i}.active`, nil :: string?),
 		reveal = ui.state(`view{i}.reveal`, nil :: string?),
 		doc = ui.state(`view{i}.doc`, nil :: Doc?),
@@ -333,9 +335,13 @@ end
 
 function M.view(w: Workspace, id: string): View
 	uses += 1
-	view_used[id] = uses
 	local v = view_cache[id]
-	if v and v.w == w then
+	if v and v.w ~= w then
+		M.release(id)
+		v = nil
+	end
+	view_used[id] = uses
+	if v then
 		w.views[id] = v
 		return v
 	end
@@ -373,6 +379,7 @@ function M.view(w: Workspace, id: string): View
 		end
 		local slot = view_slots[i :: number]
 		ui.batch(function()
+			slot.pending:set(nil)
 			slot.active:set(nil)
 			slot.reveal:set(nil)
 			slot.doc:set(nil)
@@ -384,15 +391,13 @@ function M.view(w: Workspace, id: string): View
 	local made: View = {
 		id = id,
 		w = w,
+		pending = slot.pending,
 		active = slot.active,
 		reveal = slot.reveal,
 		doc = slot.doc,
 		dirty = slot.dirty,
 		opening = 0,
 	}
-	if v then
-		v.w.views[id] = nil
-	end
 	view_cache[id] = made
 	w.views[id] = made
 	return made
@@ -473,9 +478,15 @@ function M.relative(document: string, target: string): (string?, string?)
 	return table.concat(parts, "/"), anchor
 end
 
+local function revision(w: Workspace, path: string): string?
+	local info = w.info[path]
+	return if info then info.rev else nil
+end
+
 local pictures = ui.state("files_pictures", {} :: { [string]: string | false })
 local PICTURES = 32
-local reading: { [string]: boolean } = {}
+local reading: { [string]: number } = {}
+local picture_request = 0
 local function count_of(t: { [string]: any }): number
 	local n = 0
 	for _ in t do
@@ -494,19 +505,25 @@ function M.picture(w: Workspace, document: string, src: string): string?
 	if w.here:get() and w.target.root and id and not w.model.nodes[id].dir then
 		return `{w.target.root}/{path}`
 	end
-	local key = `{w.key}\0{path}`
+	local key = `{w.key}\0{path}\0{w.checkout or ""}\0{revision(w, path) or ""}`
 	local have = pictures:get()[key]
 	if have ~= nil then
 		return have or nil
 	end
 	if not reading[key] and count_of(pictures:peek()) + count_of(reading) < PICTURES then
-		reading[key] = true
+		picture_request += 1
+		local mine = picture_request
+		reading[key] = mine
+		local function finish(src: string | false)
+			if reading[key] == mine then
+				reading[key] = nil
+				pictures:set_key(key, src)
+			end
+		end
 		api.image(w.target, path, w.checkout or ""):after(function(r: any)
-			reading[key] = nil
-			pictures:set_key(key, r.src)
+			finish(r.src)
 		end, function()
-			reading[key] = nil
-			pictures:set_key(key, false)
+			finish(false)
 		end)
 	end
 	return nil
@@ -544,7 +561,85 @@ local function bump(w: Workspace)
 end
 
 local function absolute(w: Workspace, path: string): string?
+	if string.sub(path, 1, 1) == "/" then
+		return path
+	end
 	return if w.target.root then `{w.target.root}/{path}` else nil
+end
+
+-- Most recent last. Bound decoded text and remote image data across all workspaces.
+type Cached = { key: string, checkout: string?, rev: string?, hash: string?, doc: Doc, bytes: number }
+local recent: { Cached } = {}
+local used = 0
+local MAX_DOCS, MAX_BYTES = 16, 16 * 1024 * 1024
+
+local function evict(i: number)
+	used -= recent[i].bytes
+	table.remove(recent, i)
+end
+
+local function drop_docs(w: Workspace, path: string?)
+	for i = #recent, 1, -1 do
+		local item = recent[i]
+		if item.key == w.key and (not path or under(item.doc.path, path)) then
+			evict(i)
+		end
+	end
+end
+
+local function invalidate(w: Workspace, path: string?)
+	drop_docs(w, path)
+	-- Inline Markdown images may also be in flight when a file moves.
+	local function matches(key: string): boolean
+		local workspace, file = string.match(key, "^([^%z]+)%z([^%z]+)")
+		return workspace == w.key and file ~= nil and (not path or under(file, path))
+	end
+	for key in reading do
+		if matches(key) then
+			reading[key] = nil
+		end
+	end
+	for key in pictures:peek() do
+		if matches(key) then
+			pictures:set_key(key, nil)
+		end
+	end
+end
+
+local function remember(w: Workspace, d: Doc)
+	drop_docs(w, d.path)
+	local bytes = #(d.text or "") + #(d.image or "")
+	if d.state ~= "ready" or bytes > MAX_BYTES then
+		return
+	end
+	while #recent >= MAX_DOCS or used + bytes > MAX_BYTES do
+		evict(1)
+	end
+	local meta = w.meta[d.path]
+	table.insert(recent, {
+		key = w.key, checkout = meta.checkout or w.checkout, rev = revision(w, d.path),
+		hash = meta.hash, doc = table.clone(d), bytes = bytes,
+	})
+	used += bytes
+end
+
+local function cached(w: Workspace, path: string): Doc?
+	local meta = w.meta[path]
+	if not meta or w.saving[path] then
+		return nil
+	end
+	for i = #recent, 1, -1 do
+		local item = recent[i]
+		if item.key == w.key and item.doc.path == path and item.checkout == w.checkout
+			and item.rev == revision(w, path) and item.hash == meta.hash then
+			table.remove(recent, i)
+			table.insert(recent, item)
+			local d = table.clone(item.doc)
+			d.status = M.git_of(w)[path] :: any
+			return d
+		end
+	end
+	return nil
 end
 
 function M.load(w: Workspace, dir: string)
@@ -555,6 +650,7 @@ function M.load(w: Workspace, dir: string)
 	w.inflight[dir] = true
 	api.list(w.target, dir):after(function(listing: api.Listing)
 		w.inflight[dir] = nil
+		local changed = dir == "" and w.listed and w.checkout ~= listing.checkout
 		if dir == "" then
 			w.listed = true
 			w.checkout = listing.checkout
@@ -570,6 +666,12 @@ function M.load(w: Workspace, dir: string)
 				table.insert(entries, { name = e.name, dir = e.dir, size = e.size, ignored = e.ignored })
 			end
 			w.info[e.path] = { rev = e.rev, kind = e.kind }
+		end
+		if changed then
+			invalidate(w)
+			for _, v in w.views do
+				M.open(v, v.active:peek())
+			end
 		end
 		local synced = FileTree.sync(w.model, dir, entries)
 		local marked = FileTree.statuses(w.model, M.git_of(w))
@@ -633,13 +735,11 @@ local function set_meta(w: Workspace, path: string, m: Meta)
 end
 
 local function doc_from(w: Workspace, path: string, f: api.File): Doc
-	set_meta(w, path, { hash = f.hash, checkout = f.checkout, encoding = f.encoding, line_ending = f.line_ending, readonly = f.readonly })
 	local d: Doc = { path = path, state = "ready", size = f.size, absolute = absolute(w, path), status = M.git_of(w)[path] :: any }
 	if IMAGE[ext(path)] then
+		d.image_revision = f.hash
 		if f.here and w.target.root then
 			d.image = absolute(w, path)
-		else
-			d.state = "loading"
 		end
 	elseif f.encoding == "binary" then
 		d.state = "binary"
@@ -654,89 +754,107 @@ local function doc_from(w: Workspace, path: string, f: api.File): Doc
 	return d
 end
 
-local function show(v: View, path: string, f: api.File, mine: number, conflict: boolean?)
+-- The selection can run ahead of the presented file. Both stages of an image
+-- read, watcher refreshes and explicit opens share one generation per view.
+local function read(v: View, path: string, conflict: boolean?, hit: Doc?)
 	local w = v.w
-	local d = doc_from(w, path, f)
-	if conflict then
-		d.conflict = true
-	end
-	v.doc:set(d)
-	if not (IMAGE[ext(path)] and d.state == "loading") then
-		return
-	end
-	local function still(): Doc?
-		local now = v.doc:peek()
-		if mine ~= v.opening or not now or now.path ~= path then
-			return nil
-		end
-		return now
-	end
-	api.image(w.target, path, f.checkout or ""):after(function(r: any)
-		local now = still()
-		if now then
-			local ready = table.clone(now)
-			ready.state = "ready"
-			ready.image = r.src
-			v.doc:set(ready)
-		end
-	end, function(err: any)
-		local now = still()
-		if now then
-			local failed = table.clone(now)
-			failed.state = "error"
-			failed.error = said(err)
-			v.doc:set(failed)
-		end
-	end)
-end
-
-function M.open(v: View, path: string?)
-	local w = v.w
-	v.opening += 1
 	local mine = v.opening
-	if not path then
-		v.doc:set(nil)
-		return
+	local rev = revision(w, path)
+	local function current(): boolean
+		return view_cache[v.id] == v and mine == v.opening and v.active:peek() == path
 	end
-	local id = w.model.by_path[path]
-	local size = if id then w.model.nodes[id].size else nil
-	v.doc:set({ path = path, state = "loading", size = size, absolute = absolute(w, path) })
-	if w.creating[path] then
-		return
+	local function present(d: Doc)
+		ui.batch(function()
+			v.doc:set(d)
+			v.pending:set(nil)
+		end)
 	end
-	api.read(w.target, path):after(function(f: api.File)
-		if mine == v.opening then
-			show(v, path, f, mine)
-		end
-	end, function(err: any)
-		if mine ~= v.opening then
+	local function failed(err: any)
+		if not current() then
 			return
+		end
+		invalidate(w, path)
+		if not v.pending:peek() then
+			return -- A background refresh can fail without taking down a live editor.
 		end
 		local m = string.lower(message(err))
 		local gone = string.find(m, "not found", 1, true) ~= nil or string.find(m, "no such", 1, true) ~= nil
-		v.doc:set({
-			path = path,
-			state = if gone then "gone" else "error",
-			error = if gone then nil else said(err),
-			absolute = absolute(w, path),
+		present({
+			path = path, state = if gone then "gone" else "error",
+			error = if gone then nil else said(err), absolute = absolute(w, path),
 		})
+	end
+	api.read(w.target, path):after(function(f: api.File)
+		if not current() then
+			return
+		end
+		if w.checkout and f.checkout and f.checkout ~= "" and w.checkout ~= f.checkout then
+			failed({ message = ui.t("files.workspace.changed"):get() })
+			M.load(w, "")
+			return
+		end
+		local d = doc_from(w, path, f)
+		local function finish()
+			if not current() then
+				return
+			end
+			if rev and revision(w, path) ~= rev then
+				M.open(v, path)
+				return
+			end
+			set_meta(w, path, { hash = f.hash, checkout = f.checkout, encoding = f.encoding, line_ending = f.line_ending, readonly = f.readonly })
+			d.status = M.git_of(w)[path] :: any
+			remember(w, d)
+			if conflict then
+				d.conflict = true
+			end
+			present(d)
+		end
+		if hit and hit.image and f.hash and f.hash == hit.image_revision then
+			d.image = hit.image
+		end
+		if IMAGE[ext(path)] and not d.image then
+			api.image(w.target, path, f.checkout or ""):after(function(r: any)
+				d.image = r.src
+				finish()
+			end, failed)
+		else
+			finish()
+		end
+	end, failed)
+end
+
+function M.open(v: View, path: string?)
+	if v.active:peek() ~= path or view_cache[v.id] ~= v then
+		return
+	end
+	local w = v.w
+	v.opening += 1
+	if not path then
+		ui.batch(function()
+			v.pending:set(nil)
+			v.doc:set(nil)
+			v.dirty:set(false)
+		end)
+		return
+	end
+	local hit = cached(w, path)
+	ui.batch(function()
+		v.pending:set(path)
+		if hit then
+			v.doc:set(hit)
+		end
 	end)
+	if not w.creating[path] then
+		read(v, path, nil, hit)
+	end
 end
 
 local function reread(v: View, path: string, conflict: boolean?)
-	local w = v.w
-	local mine = v.opening
-	api.read(w.target, path):after(function(f: api.File)
-		local d = v.doc:peek()
-		if mine ~= v.opening or not d or d.path ~= path then
-			return
-		end
-		local meta = w.meta[path]
-		if not conflict and meta and meta.hash and meta.hash == f.hash and d.state == "ready" then
-			return
-		end
-		show(v, path, f, mine, conflict)
-	end, function() end)
+	if v.active:peek() == path then
+		v.opening += 1
+		read(v, path, conflict)
+	end
 end
 
 function M.save(v: View, path: string, text: string)
@@ -776,6 +894,7 @@ function M.save(v: View, path: string, text: string)
 		w.problem:set(trouble("files.workspace.cant_save_here", path, { ours = "files.workspace.read_only" }))
 		return
 	end
+	invalidate(w, path)
 	w.saving[path] = true
 	w.retry = nil
 	api.write(w.target, {
@@ -788,16 +907,26 @@ function M.save(v: View, path: string, text: string)
 	}):after(function(r: any)
 		w.saving[path] = nil
 		if r.status == "written" then
+			invalidate(w, path)
 			meta.hash = r.hash
 			set_meta(w, path, meta)
 			for _, o in w.views do
 				local d = o.doc:peek()
+				if o.active:peek() ~= path then
+					continue
+				end
 				if d and d.path == path and d.state == "ready" then
+					o.opening += 1
 					local next_doc = table.clone(d)
 					next_doc.text = text
 					next_doc.size = r.size or #text
 					next_doc.conflict = nil
-					o.doc:set(next_doc)
+					ui.batch(function()
+						o.doc:set(next_doc)
+						o.pending:set(nil)
+					end)
+				else
+					M.open(o, path)
 				end
 			end
 			local p = w.problem:peek()
@@ -819,6 +948,7 @@ function M.save(v: View, path: string, text: string)
 end
 
 function M.resync(w: Workspace)
+	invalidate(w)
 	enqueue(w, "")
 	for _, n in w.model.nodes do
 		if n.dir and n.parent >= 0 and n.loaded ~= false then
@@ -830,7 +960,9 @@ function M.resync(w: Workspace)
 	end
 	for _, v in w.views do
 		local d = v.doc:peek()
-		if d and d.state == "ready" then
+		if v.pending:peek() then
+			M.open(v, v.active:peek())
+		elseif d and d.state == "ready" then
 			reread(v, d.path)
 		end
 	end
@@ -844,49 +976,38 @@ function M.apply(w: Workspace, frame: api.Frame, defer_flush: boolean?)
 	end
 	w.sequence = frame.sequence or w.sequence
 	local queued_any = false
-	local has_views = next(w.views) ~= nil
-	local reread_seen: { [View]: { [string]: boolean } }? = nil
+	local refresh: { [View]: string } = {}
 	for _, c in frame.changes do
-		if enqueue(w, parent_of(c.path)) then
-			queued_any = true
+		invalidate(w, c.path)
+		queued_any = enqueue(w, parent_of(c.path)) or queued_any
+		if c.old_path then
+			invalidate(w, c.old_path)
+			queued_any = enqueue(w, parent_of(c.old_path)) or queued_any
 		end
-		if c.old_path and enqueue(w, parent_of(c.old_path)) then
-			queued_any = true
-		end
-		if has_views then
-			for _, v in w.views do
+		for _, v in w.views do
+			local path = v.active:peek()
+			if not path then
+				continue
+			end
+			if c.kind == "renamed" and c.old_path and under(path, c.old_path) then
+				v.active:set(c.path .. string.sub(path, #c.old_path + 1))
+			elseif c.kind == "removed" and under(path, c.path) then
+				refresh[v] = nil
+				v.opening += 1
+				v.pending:set(nil)
 				local d = v.doc:peek()
-				if d then
-					if c.kind == "renamed" and c.old_path and under(d.path, c.old_path) then
-						v.active:set(c.path .. string.sub(d.path, #c.old_path + 1))
-					elseif c.kind == "removed" and under(d.path, c.path) then
-						if reread_seen and reread_seen[v] then
-							reread_seen[v][d.path] = nil
-						end
-						if w.dirty[d.path] and d.state == "ready" then
-							M.mark_deleted(v, d.path)
-						else
-							v.doc:set({ path = d.path, state = "gone", absolute = d.absolute })
-						end
-					elseif (c.kind == "modified" or c.kind == "created" or c.kind == "renamed") and c.path == d.path and not w.saving[d.path] then
-						local seen = reread_seen
-						if not seen then
-							seen = {}
-							reread_seen = seen
-						end
-						local for_view = (seen :: { [View]: { [string]: boolean } })[v]
-						if not for_view then
-							for_view = {}
-							;(seen :: { [View]: { [string]: boolean } })[v] = for_view
-						end
-						if not for_view[d.path] then
-							for_view[d.path] = true
-							reread(v, d.path)
-						end
-					end
+				if w.dirty[path] and d and d.path == path and d.state == "ready" then
+					M.mark_deleted(v, path)
+				else
+					v.doc:set({ path = path, state = "gone", absolute = absolute(w, path) })
 				end
+			elseif (c.kind == "modified" or c.kind == "created" or c.kind == "renamed") and c.path == path and not w.saving[path] then
+				refresh[v] = path
 			end
 		end
+	end
+	for v, path in refresh do
+		reread(v, path)
 	end
 	if queued_any and not defer_flush then
 		arm_flush(w)
@@ -975,9 +1096,14 @@ local function move_one(w: Workspace, from: string, to: string)
 		refused(w, "files.workspace.not_moved", from, { ours = "files.workspace.changed" }, { parent_of(from), parent_of(to) })
 		return
 	end
+	invalidate(w, from)
+	invalidate(w, to)
 	api.move(w.target, { from = from, to = to, rev = info.rev :: string, kind = info.kind, checkout = w.checkout or "" }):after(function(r: any)
 		if r.status ~= "applied" then
 			refused(w, "files.workspace.not_moved", from, r.message or "", { parent_of(from), parent_of(to) })
+		else
+			invalidate(w, from)
+			invalidate(w, to)
 		end
 	end, function(err: any)
 		refused(w, "files.workspace.not_moved", from, err, { parent_of(from), parent_of(to) })
@@ -1003,6 +1129,7 @@ function M.move(w: Workspace, paths: { string }, into: string): string?
 end
 
 function M.create(w: Workspace, path: string, dir: boolean): string?
+	invalidate(w, path)
 	w.creating[path] = true
 	api.create(w.target, path, dir, w.checkout or ""):after(function(r: any)
 		w.creating[path] = nil
@@ -1044,6 +1171,7 @@ function M.delete(w: Workspace, paths: { string }, confirmed: boolean): string?
 	for _, p in paths do
 		local info = w.info[p]
 		if info and info.rev then
+			invalidate(w, p)
 			api.delete(w.target, {
 				path = p,
 				rev = info.rev :: string,
@@ -1053,6 +1181,8 @@ function M.delete(w: Workspace, paths: { string }, confirmed: boolean): string?
 			}):after(function(r: any)
 				if r.status ~= "applied" then
 					refused(w, "files.workspace.not_deleted", p, r.message or "", { parent_of(p) })
+				else
+					invalidate(w, p)
 				end
 			end, function(err: any)
 				refused(w, "files.workspace.not_deleted", p, err, { parent_of(p) })
@@ -1124,6 +1254,8 @@ M.base_name = base_name
 M.parent_of = parent_of
 
 function M.forget()
+	recent = {}
+	used = 0
 	cache = {}
 	view_cache = {}
 end

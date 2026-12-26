@@ -15,6 +15,7 @@ local badge = require("@self/badge")
 local CodeEditor = require("@self/code_editor")
 local Syntax = require("@self/syntax")
 local SelectionMenu = require("@self/selection_menu")
+local Spinner = require("@self/status").Spinner
 local Motion = require("@self/motion")
 local locale = require("@self/locale")
 
@@ -25,6 +26,7 @@ export type Doc = {
 	state: string,
 	text: string?,
 	image: string?,
+	image_revision: string?,
 	width: number?,
 	height: number?,
 	size: number?,
@@ -36,6 +38,7 @@ export type Doc = {
 }
 export type Props = {
 	doc: State<Doc?> | () -> Doc?,
+	pending: State<string?>?,
 	root: string?,
 	limit: number?,
 	on_crumb: ((folder: string) -> ())?,
@@ -73,7 +76,7 @@ local function head_height(head: Head?): number
 end
 local FOOT = 26
 local ROOM_SWITCH, ROOM_TOOLS, ROOM_ALL = 440, 440, 640
-local QUIET = 140
+local QUIET = 150
 local STEPS = { 0.1, 0.25, 0.33, 0.5, 0.67, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, 8, 12, 16 }
 local MIN_ZOOM, MAX_ZOOM = 0.02, 32
 local CHECK = 8
@@ -197,24 +200,6 @@ local function notice(icon: Icon.Name, title: () -> string, body: () -> string, 
 		ui.text { body, literal = true, text_size = "$font.size.md", color = "$text.secondary", align = "center", wrap = true, max_w = 420 },
 		if ways and #ways > 0 then ui.row(buttons) else nil,
 	}
-end
-
-local WIDTHS = { 0.42, 0.66, 0.58, 0.3, 0, 0.72, 0.5, 0.62, 0.38, 0, 0.55, 0.46, 0.7, 0.34 }
-local function loading(): Node
-	local bars: ContainerProps = { w_full = true, gap = "$space.2", p = "$space.4", opacity = 0 }
-	for i, w in WIDTHS do
-		table.insert(bars, ui.div {
-			h = 12,
-			w = if w > 0 then `{math.floor(w * 100)}%` else 0,
-			ml = if i % 3 == 0 then "$space.5" else 0,
-			rounded = "$radius.sm",
-			bg = "$pacific.secondary.bg",
-		})
-	end
-	bars.on_mount = function(el)
-		anime.animate(el, Motion.params({ opacity = { to = 1, duration = 240, delay = QUIET } }))
-	end
-	return ui.column(bars)
 end
 
 local function image_view(doc: Doc, zoom_label: State<string>, commands: { [string]: () -> () }): Node
@@ -527,6 +512,25 @@ local function component(props: Props): Node
 		end
 		return (doc_of :: State<Doc?>):peek()
 	end
+	local function locked(): boolean
+		return props.pending ~= nil and props.pending:get() ~= nil
+	end
+	local spinning = ui.use_state(false)
+	local cancel: (() -> ())? = nil
+	ui.effect(function()
+		local pending = if props.pending then props.pending:get() else nil
+		local d = if pending then nil else doc()
+		if cancel then
+			cancel()
+			cancel = nil
+		end
+		spinning:set(false)
+		if pending or (d and d.state == "loading") then
+			cancel = ui.after(QUIET, function()
+				spinning:set(true)
+			end)
+		end
+	end)
 	local find_open = ui.use_state(false)
 	local wrap = ui.use_state(if props.wrap_default then props.wrap_default() else false)
 	if props.wrap_default then
@@ -567,6 +571,25 @@ local function component(props: Props): Node
 			own_drafts[path] = d
 		end
 	end
+	-- Keep transient UI state and small undo stacks for recent documents only.
+	-- Drafts and editor positions have a separate lifetime in the workspace.
+	type Visit = { path: string, preview: boolean, offset: number, history: CodeEditor.History }
+	local visits: { Visit } = {}
+	local function visit(path: string): Visit
+		for i, item in visits do
+			if item.path == path then
+				table.remove(visits, i)
+				table.insert(visits, item)
+				return item
+			end
+		end
+		if #visits >= 8 then
+			table.remove(visits, 1)
+		end
+		local item: Visit = { path = path, preview = true, offset = 0, history = {} }
+		table.insert(visits, item)
+		return item
+	end
 	local opened: string? = nil
 	local focus_ref = ui.ref()
 	local bar = ui.ref()
@@ -595,7 +618,10 @@ local function component(props: Props): Node
 		local path = if d then d.path else nil
 		local t = if d and d.state == "ready" then d.text or "" else ""
 		if path ~= opened then
-			if opened and dirty:peek() then
+			if opened then
+				visit(opened).preview = rendered:peek()
+			end
+			if opened and (dirty:peek() or stale:peek()) then
 				keep_draft(opened, { text = text:peek(), base = base:peek() })
 			end
 			opened = path
@@ -604,6 +630,8 @@ local function component(props: Props): Node
 				keep_draft(path, nil)
 			end
 			ui.batch(function()
+				rendered:set(if path then visit(path).preview else true)
+				dirty:set(draft ~= nil and draft.text ~= draft.base)
 				base:set(if draft then draft.base else t)
 				text:set(if draft then draft.text else t)
 				stale:set(draft ~= nil and d ~= nil and d.state == "ready" and not d.deleted and draft.base ~= t)
@@ -624,6 +652,10 @@ local function component(props: Props): Node
 		end
 	end)
 	ui.effect(function()
+		local d = doc()
+		if d and is_markdown(d.path) and rendered:get() and not readonly then
+			dirty:set(text:get() ~= base:get())
+		end
 		local on = dirty:get()
 		if props.on_dirty and opened then
 			props.on_dirty(opened, on)
@@ -967,7 +999,14 @@ local function component(props: Props): Node
 		end
 	end
 	local function save()
-		if editor_commands.save then
+		local d = doc_peek()
+		if locked() or not d or d.path ~= opened or d.state ~= "ready" then
+			return
+		end
+		if is_markdown(d.path) and rendered:peek() and props.on_save then
+			props.on_save(d.path, text:peek())
+			base:set(text:peek())
+		elseif editor_commands.save then
 			editor_commands.save()
 		end
 	end
@@ -995,7 +1034,7 @@ local function component(props: Props): Node
 			if ms then
 				pending = ui.after(ms, function()
 					pending = nil
-					if dirty:peek() and not stale:peek() then
+					if here == opened and dirty:peek() and not stale:peek() then
 						save()
 					end
 				end)
@@ -1230,6 +1269,11 @@ local function component(props: Props): Node
 		border_sides = { 0, 0, 1, 0 },
 		border_color = "$border.subtle",
 		title(),
+		ui.presence(function(): string?
+			return if spinning:get() then "busy" else nil
+		end, function(): Node
+			return ui.div { id = "file-viewer-spinner", Spinner { size = 14, ink = "$text.tertiary" } }
+		end),
 		ui.row {
 			hook = if props.hooks then props.hooks.actions else nil,
 			shrink = 0,
@@ -1294,7 +1338,7 @@ local function component(props: Props): Node
 				label = locale.t("common.discard") :: any,
 				on_click = function()
 					local d = doc_peek()
-					if not d then
+					if not d or locked() then
 						return
 					end
 					ui.batch(function()
@@ -1310,11 +1354,7 @@ local function component(props: Props): Node
 			{
 				label = locale.t("common.save") :: any,
 				primary = true,
-				on_click = function()
-					if editor_commands.save then
-						editor_commands.save()
-					end
-				end,
+				on_click = save,
 			},
 		},
 	})
@@ -1329,14 +1369,19 @@ local function component(props: Props): Node
 			{
 				label = locale.t("ds.file_viewer.keep_mine") :: any,
 				on_click = function()
-					base:set(disk())
-					stale:set(false)
+					if not locked() then
+						base:set(disk())
+						stale:set(false)
+					end
 				end,
 			},
 			{
 				label = locale.t("common.reload") :: any,
 				primary = true,
 				on_click = function()
+					if locked() then
+						return
+					end
 					local t = disk()
 					ui.batch(function()
 						base:set(t)
@@ -1356,6 +1401,10 @@ local function component(props: Props): Node
 			commands = editor_commands,
 			language = language,
 			readonly = readonly,
+			locked = function(): boolean
+				return locked() or opened ~= path
+			end,
+			history = visit(path).history,
 			wrap = wrap,
 			find_open = find_open,
 			status = true,
@@ -1364,7 +1413,7 @@ local function component(props: Props): Node
 			on_add_block = props.on_add_block,
 			on_block_moved = props.on_block_moved,
 			on_save = function(t: string)
-				if props.on_save then
+				if props.on_save and path == opened and not locked() then
 					props.on_save(path, t)
 				end
 			end,
@@ -1389,7 +1438,7 @@ local function component(props: Props): Node
 	local body = ui.presence(function(): string
 		local d = doc()
 		local size = if props.code_size then props.code_size() else nil
-		return if d then `{kind()}\0{d.path}\0{size or ""}` else "none"
+		return if d then `{kind()}\0{d.path}\0{size or ""}\0{d.image_revision or ""}` else "none"
 	end, function(key: string): Node
 		local d = doc_peek()
 		local k = kind()
@@ -1406,7 +1455,7 @@ local function component(props: Props): Node
 		local doc_: Doc = d
 		local name = base_name(doc_.path)
 		if k == "loading" then
-			return loading()
+			return ui.div {}
 		elseif k == "binary" then
 			return notice(
 				"file-code",
@@ -1470,7 +1519,9 @@ local function component(props: Props): Node
 				{
 					if props.on_retry
 						then { label = locale.t("common.try_again"), on_click = function()
-							(props.on_retry :: (string) -> ())(doc_.path)
+							if not locked() and opened == doc_.path then
+								(props.on_retry :: (string) -> ())(doc_.path)
+							end
 						end }
 						else nil :: any,
 				}
@@ -1489,10 +1540,16 @@ local function component(props: Props): Node
 		if k == "markdown" then
 			return ui.presence(rendered, function(on: boolean): Node
 				if on then
+					local item = visit(doc_.path)
+					local offset = ui.use_state(item.offset)
+					ui.on_cleanup(function()
+						item.offset = offset:peek()
+					end)
 					return SelectionMenu { w_full = true, h_full = true, ui.scroll {
 						w_full = true,
 						h_full = true,
 						scrollbar = true,
+						offset = offset,
 						items = "center",
 						ui.column {
 							w_full = true,
@@ -1510,13 +1567,17 @@ local function component(props: Props): Node
 									else nil,
 								open = if props.on_link
 									then function(target: string)
-										(props.on_link :: any)(doc_.path, target)
+										if not locked() and doc_.path == opened then
+											(props.on_link :: any)(doc_.path, target)
+										end
 									end
 									else nil,
 								task = if readonly
 									then nil
 									else function(k: number, done: boolean)
-										text:set(tick_task(text:peek(), k, done))
+										if not locked() and doc_.path == opened then
+											text:set(tick_task(text:peek(), k, done))
+										end
 									end,
 							},
 						},
@@ -1526,9 +1587,6 @@ local function component(props: Props): Node
 			end, {
 				w_full = true,
 				h_full = true,
-				enter = Motion.transition({ opacity = { 0, 1 }, duration = 140 }),
-				exit = Motion.transition({ opacity = 0, duration = 80 }),
-				mode = "wait",
 			})
 		end
 		return code(language, doc_.path)
@@ -1536,9 +1594,6 @@ local function component(props: Props): Node
 		w_full = true,
 		grow = 1,
 		h = 0,
-		enter = Motion.transition({ opacity = { 0, 1 }, duration = 120 }),
-		exit = Motion.transition({ opacity = 0, duration = 60 }),
-		mode = "wait",
 	})
 
 	local foot = ui.row {
@@ -1590,7 +1645,7 @@ local function component(props: Props): Node
 
 	local box: { [any]: any } = {}
 	for k, v in props do
-		if k ~= "doc" and k ~= "root" and k ~= "limit" and k ~= "readonly" and k ~= "blocks" and k ~= "block_view" and k ~= "head" and k ~= "lead" and k ~= "hooks" and k ~= "drafts" and k ~= "places" and k ~= "openable" and k ~= "more_menu" and k ~= "wrap_default" and k ~= "autosave" and k ~= "code_size" and k ~= "picture" and k ~= "reveal_line" and k ~= "escape_hint" and string.sub(tostring(k), 1, 3) ~= "on_" and k ~= "children" then
+		if k ~= "doc" and k ~= "pending" and k ~= "root" and k ~= "limit" and k ~= "readonly" and k ~= "blocks" and k ~= "block_view" and k ~= "head" and k ~= "lead" and k ~= "hooks" and k ~= "drafts" and k ~= "places" and k ~= "openable" and k ~= "more_menu" and k ~= "wrap_default" and k ~= "autosave" and k ~= "code_size" and k ~= "picture" and k ~= "reveal_line" and k ~= "escape_hint" and string.sub(tostring(k), 1, 3) ~= "on_" and k ~= "children" then
 			box[k] = v
 		end
 	end
