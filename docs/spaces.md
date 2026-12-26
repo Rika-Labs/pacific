@@ -10,6 +10,18 @@ Code: `ThreadRole`, `Coordination` and `ThreadArtifact` (`crates/proto/src/entit
 (starting, waking, stopping), `crates/engine/src/coordination.rs` (artifacts, what shipped),
 `crates/mcp/src/coordinator.rs` (instructions), `apps/zgx/ui/account/spaces.luau` and `apps/zgx/ui/screens/spaces/`.
 
+## When a Space delegates
+
+A Space can answer from the conversation, existing decisions and results it has already received. Its system
+instructions direct it to delegate fresh research, planning, implementation and verification, even a single lookup.
+The coordinator checks `task_status` first. It can continue with the thread that owns the work through
+`send_message`, or start independent threads together with `create_threads`. Planning requests use `plan: true`.
+
+This behavior comes from the [coordinator instructions](../crates/mcp/src/coordinator.rs) and the
+[Spaces guide](../crates/mcp/skills/pacific-spaces/SKILL.md). It adds no tool restrictions. When diagnosing a
+missed delegation, check the role and placement supplied on the current turn, including provider resume, and
+look for an existing thread that received the follow-up.
+
 ## How a space talks
 
 The person sees only what a space posts with its `reply` tool (along with any visuals, images, or errors) and any emoji reactions it adds with its `react` tool. Several replies in a turn are fine. `stay_silent` ends a turn without one, leaving nothing in the transcript. Model thinking, working notes, tool calls, and the streaming thinking/combobulating indicator are hidden from the space's conversation view on desktop and mobile. Only a space has `reply`, `react`, and `stay_silent`.
@@ -42,7 +54,7 @@ On a thread's registry row:
 - either can have `artifacts` (id, title, date);
 - `archivedAt` is when a thread was archived.
 
-An app that doesn't know these fields shows both as ordinary threads. The phones do today.
+Older clients that do not recognize these fields show both as ordinary threads.
 
 ## The threads of a space
 
@@ -68,6 +80,11 @@ A thread whose worktree can't be made never starts. The space is told why, as it
 on that thread's device, and its row lists it. `read_artifact` reads one from the space or any of its threads.
 
 ## The overview
+
+On the default desktop layout, opening a member from the Space adds or selects its thread tab alongside Overview.
+The Space owns the tab strip. The selected thread owns its editor, approvals and terminal. Closing the tab returns
+to the previous tab and leaves the thread running. The iPhone app provides a thread picker in the Space and a
+return button in each member thread.
 
 A space's Overview tab (`screens/spaces/panel.luau`) stands beside its conversation, and the split button puts it away:
 
