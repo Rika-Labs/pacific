@@ -26,6 +26,9 @@ export const runnerRefusal = (auth: Verified, method: string, url: URL): string 
   }
   if (LEGACY_ROOTS.has(root)) return "runner tokens cannot use the legacy rooms";
   switch (root) {
+    case "automations":
+      if (method === "POST" && parts.length === 3 && parts[1] === auth.orgId) return undefined;
+      return "runner tokens may only use their own organization's automations";
     case "vault":
       if (method === "POST" && parts.length === 3 && (parts[2] === "grant" || parts[2] === "grants")) return undefined;
       if (method === "GET" && parts.length === 3 && parts[2] === "connections") return undefined;

@@ -62,6 +62,7 @@ export default defineConfig({
           ERROR_INGEST: { namespace_id: "2", simple: { limit: 60, period: 60 } }
         },
         durableObjects: {
+          AUTOMATIONS: { className: "AutomationRoom", useSQLite: true },
           DEVICE_ROOMS: { className: "DeviceRoom", useSQLite: true },
           TEST_LOG: { className: "TestLogRoom", useSQLite: true },
           CHAT_ROOMS: { className: "ChatRoom", useSQLite: true },

@@ -20,6 +20,7 @@ import { CloudAccount } from "./cloud/cloud-account";
 import { CloudIndex } from "./cloud/cloud-index";
 import { ProjectBakery, SnapshotBuildWorkflow } from "./cloud/project-bakery";
 import { DeleteWorkflow, ProvisionWorkflow, SleepWorkflow, WakeWorkflow } from "./cloud/workflows";
+import { automationRoute, automationWebhook } from "./automations/routes";
 import { handleBoatWebhookRoute } from "./cloud/webhooks";
 import { handleHandoffRoute } from "./cloud/handoff";
 import { CLOUD_DEVICE_PREFIX } from "./cloud/policy";
@@ -51,6 +52,7 @@ import installSh from "./install.sh";
 export { DriveRoom } from "./drive";
 export { SessionRoom, DeviceRoom, RegistryRoom, ThreadRoom as ChatRoom, PreviewRoom, CloudAccount, CloudIndex, ProjectBakery, UserDirectory, PrReviewer };
 export { ProvisionWorkflow, WakeWorkflow, SleepWorkflow, DeleteWorkflow, SnapshotBuildWorkflow, AccountPurgeWorkflow };
+export { AutomationRoom } from "./automations/room";
 
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
@@ -118,11 +120,13 @@ const routeFetch = async (request: Request, env: Env, ctx: ExecutionContext, url
     const cardRouted = await publicCardGate(request, env, url, () => handlePublicCardRoute(request, env, ctx, url));
     if (cardRouted) return cardRouted;
 
+    if (url.pathname.startsWith("/webhooks/automations/")) return automationWebhook(request, env, url);
     const auth = await authenticate(env, request);
     if (!auth) return json({ error: "unauthenticated" }, 401);
 
     const refused = runnerRefusal(auth, request.method, url);
     if (refused) return json({ error: "forbidden", message: refused }, 403);
+    if (parts[0] === "automations") return automationRoute(request, env, auth, url);
 
     if (url.pathname === "/dev/cloud/fake-sandboxes" && request.method === "GET") {
       const fake = env.AUTH_MODE === "dev" ? sandboxProvider(env, "fake") : undefined;

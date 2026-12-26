@@ -35,7 +35,8 @@
       { "name": "CLOUD_INDEX", "class_name": "CloudIndex" },
       { "name": "USER_DIRECTORY", "class_name": "UserDirectory" },
       { "name": "PR_REVIEWERS", "class_name": "PrReviewer" },
-      { "name": "PROJECT_BAKERY", "class_name": "ProjectBakery" }
+      { "name": "PROJECT_BAKERY", "class_name": "ProjectBakery" },
+      { "name": "AUTOMATIONS", "class_name": "AutomationRoom" }
     ]
   },
   "migrations": [
@@ -47,7 +48,8 @@
     { "tag": "v6", "new_sqlite_classes": ["UserDirectory"] },
     { "tag": "v7", "new_sqlite_classes": ["PrReviewer"] },
     { "tag": "v8", "new_sqlite_classes": ["ProjectBakery"] },
-    { "tag": "v9", "new_sqlite_classes": ["DriveRoom"] }
+    { "tag": "v9", "new_sqlite_classes": ["DriveRoom"] },
+    { "tag": "v10", "new_sqlite_classes": ["AutomationRoom"] }
   ],
   "workflows": [
     { "name": "pacific-cloud-provision", "binding": "CLOUD_PROVISION", "class_name": "ProvisionWorkflow" },

@@ -1057,7 +1057,7 @@ export class CloudAccount extends DurableObject<Env> {
     caller: CloudCaller,
     threadId: string,
     spaceId: string,
-    repo: RepoInput,
+    repo: RepoInput | null,
     edgeUrl: string,
     baseBranch?: string,
     parentThreadId?: string,
@@ -1085,17 +1085,18 @@ export class CloudAccount extends DurableObject<Env> {
     }
     const name = typeof repo?.fullName === "string" ? repo.fullName.split("/")[1] : undefined;
     const root = (this.env.CLOUD_PROJECTS_ROOT ?? CLOUD_PROJECTS_ROOT).replace(/\/+$/, "");
-    const path = name ? `${root}/${name}` : "";
-    if (
+    // Internal projectless automation sessions run in the Cloud home with
+    // no checkout. Public /cloud sessions still require a validated repo.
+    const path = name ? `${root}/${name}` : root;
+    if (!isCheckoutPath(path) || (repo !== null && (
       !name ||
       !FULL_NAME_RE.test(repo.fullName) ||
       repo.fullName.split("/").some((part) => part === "." || part === "..") ||
       typeof repo.cloneUrl !== "string" ||
       !isRepoUrl(repo.cloneUrl) ||
       typeof repo.defaultBranch !== "string" ||
-      !isBranch(repo.defaultBranch) ||
-      !isCheckoutPath(path)
-    ) {
+      !isBranch(repo.defaultBranch)
+    ))) {
       return fail(400, "bad_request", "Expected repo {fullName, cloneUrl (https), defaultBranch}.");
     }
     const providerName = activeProviderName(this.env);
@@ -1108,7 +1109,7 @@ export class CloudAccount extends DurableObject<Env> {
     const s: SessionRecord = {
       chatId: threadId,
       spaceId,
-      repo: { fullName: repo.fullName, cloneUrl: repo.cloneUrl, defaultBranch: repo.defaultBranch, path },
+      repo: { fullName: repo?.fullName ?? "", cloneUrl: repo?.cloneUrl ?? "", defaultBranch: repo?.defaultBranch ?? "main", path },
       ...(baseBranch !== undefined ? { baseBranch } : {}),
       deviceId: newCloudDeviceId(),
       createdAt: now,
@@ -1430,7 +1431,7 @@ export class CloudAccount extends DurableObject<Env> {
     const branch = s.baseBranch ?? project.defaultBranch;
     let snapshotName: string | undefined;
     let snapshotSha: string | undefined;
-    if (!sandboxId) {
+    if (!sandboxId && project.fullName) {
       const bakery = projectBakeryStub(this.env, caller.orgId, caller.userId);
       if (bakery) {
         try {

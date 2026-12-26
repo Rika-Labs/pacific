@@ -538,6 +538,11 @@ export class RegistryRoom implements DurableObject {
       });
     }
 
+    if (url.pathname === "/automation-project" && request.method === "GET") {
+      const row = this.loadRow("spaces", url.searchParams.get("id") ?? "");
+      return json({ githubRepo: row?.fields.githubRepo ?? null, known: !!row && !row.deleted });
+    }
+
     if (url.pathname === "/chat-host" && request.method === "GET") {
       const thread = url.searchParams.get("chat") ?? "";
       const row = this.loadRow("chats", thread);

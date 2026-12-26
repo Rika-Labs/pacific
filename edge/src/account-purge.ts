@@ -15,6 +15,7 @@
 // holds an unexpired access token can't sync the threads back.
 
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
+import { automationRoom } from "./automations/routes";
 import { forgetCard } from "./card-cache";
 import { cloudAccountName } from "./cloud/policy";
 import { driveName, drivePrefix } from "./drive";
@@ -49,6 +50,7 @@ export type PurgeReport = {
 
 type PurgeEnv = Pick<
   Env,
+  | "AUTOMATIONS"
   | "CHAT_ROOMS"
   | "SESSION_ROOMS"
   | "DEVICE_ROOMS"
@@ -229,6 +231,11 @@ export class AccountPurgeWorkflow extends WorkflowEntrypoint<Env, AccountPurgePa
         return [...new Set([...event.payload.orgIds, ...known])].sort();
       });
       report.orgs = orgIds.length;
+      await step.do("automations", STEP, async () => {
+        for (const orgId of orgIds) {
+          await purgeRoom(env.AUTOMATIONS, automationRoom(orgId, userId), userId);
+        }
+      });
       const inventory = await step.do("inventory", STEP, () => purgeInventory(env, userId, orgIds));
 
       report.cloudSessionsLeft = await step.do("cloud", STEP, () => destroyCloud(env, userId, orgIds));

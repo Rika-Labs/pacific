@@ -5,6 +5,7 @@ import type { CloudIndex } from "./cloud/cloud-index";
 import type { ProjectBakery, SnapshotBuildParams } from "./cloud/project-bakery";
 
 export interface Env {
+  AUTOMATIONS?: DurableObjectNamespace;
   SESSION_ROOMS: DurableObjectNamespace;
   DEVICE_ROOMS: DurableObjectNamespace;
   PREVIEW_ROOMS: DurableObjectNamespace;

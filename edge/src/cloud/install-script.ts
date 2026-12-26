@@ -440,7 +440,7 @@ const REQUIRED_CHECKS: Record<
   PACIFIC_DEVICE_PLATFORM: (v) => ID_RE.test(v),
   PACIFIC_CLOUD_ACCOUNT: (v) => ID_RE.test(v),
   PACIFIC_CLOUD_CHAT: (v) => ID_RE.test(v),
-  PACIFIC_CLOUD_REPO: isRepoUrl,
+  PACIFIC_CLOUD_REPO: (v) => v === "" || isRepoUrl(v),
   PACIFIC_CLOUD_PATH: isCheckoutPath,
   PACIFIC_CLOUD_BRANCH: isBranch
 };
