@@ -3,7 +3,7 @@ use super::{Inner, lock};
 use crate::{EngineError, coordination::Artifacts};
 use pacific_doc::MessagePart;
 use pacific_proto::{
-    AgentEvent, THREAD_ARTIFACT_MAX_TITLE_CHARS, delegation::REPLY_PART, proposed_plan,
+    AgentEvent, THREAD_ARTIFACT_MAX_TITLE_CHARS, ThreadArtifact, delegation::REPLY_PART, proposed_plan,
 };
 
 pub(super) fn for_journal(event: &mut AgentEvent, parts: &[MessagePart], space: bool) {
@@ -80,13 +80,25 @@ fn name(text: &str, thread: Option<&str>) -> String {
         .collect()
 }
 
+// References in the transcript carry two different keys. The artifact id
+// identifies the editable document in this thread. The stable file id in
+// the URL follows it through Drive moves. Older artifacts have just "id".
+fn drive_id(artifact: &serde_json::Value) -> Option<&str> {
+    ["driveId", "driveFileId", "id"].into_iter().find_map(|key| {
+        artifact.get(key)?.as_str().filter(|id| {
+            !id.is_empty()
+                && id.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+        })
+    })
+}
+
 fn save(
     artifacts: Artifacts,
     workspace: crate::workspace_host::WorkspaceHost,
     thread_id: &str,
     previous: Option<&str>,
     text: &str,
-) -> Result<String, EngineError> {
+) -> Result<ThreadArtifact, EngineError> {
     let thread = workspace
         .thread(thread_id)?
         .ok_or_else(|| EngineError::Other("no such thread".into()))?;
@@ -102,11 +114,9 @@ fn save(
         .find(|a| existing.map_or_else(|| a.title == title, |id| a.id == id))
         && artifacts.read(&workspace, thread_id, &prior.id)?.text == text
     {
-        return Ok(prior.id.clone());
+        return Ok(prior.clone());
     }
-    Ok(artifacts
-        .save(&workspace, thread_id, existing, &title, text)?
-        .id)
+    artifacts.save(&workspace, thread_id, existing, &title, text)
 }
 
 pub(super) async fn finish(
@@ -135,12 +145,15 @@ pub(super) async fn finish(
     .await
     .unwrap_or_else(|error| Err(EngineError::Other(error.to_string())));
     match result {
-        Ok(id) => {
-            parts.push(MessagePart::Text {
-                id: format!("{}{id}", proposed_plan::LINK_PART),
-                text: format!("[Open in Drive](pacific://open/drive/{id})"),
-            });
-            *previous = Some(id);
+        Ok(artifact) => {
+            let metadata = serde_json::json!(artifact);
+            if let Some(file) = drive_id(&metadata) {
+                parts.push(MessagePart::Text {
+                    id: format!("{}{}", proposed_plan::LINK_PART, artifact.id),
+                    text: format!("[Open in Drive](pacific://open/drive/{file})"),
+                });
+            }
+            *previous = Some(artifact.id);
         }
         Err(error) => {
             tracing::warn!(%thread, %error, "could not save the plan");
@@ -167,6 +180,17 @@ mod tests {
             id: id.into(),
             text: raw.into(),
         }
+    }
+
+    #[test]
+    fn proposed_plan_link_prefers_the_stable_drive_file() {
+        use serde_json::json;
+        for field in ["driveId", "driveFileId"] {
+            let saved = json!({ "id": "editable", (field): "stable_file-3" });
+            assert_eq!(drive_id(&saved), Some("stable_file-3"));
+        }
+        assert_eq!(drive_id(&json!({"id": "one-id"})), Some("one-id"));
+        assert_eq!(drive_id(&json!({"id": "a/b)"})), None);
     }
 
     #[test]
