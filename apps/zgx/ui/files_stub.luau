@@ -86,6 +86,17 @@ ui.every(16, function()
 	end
 	return true
 end)
+ui.command {
+	id = "files_reply_newest",
+	title = "Resolve the most recent held reply",
+	run = function()
+		local reply = table.remove(due)
+		if reply then
+			reply()
+		end
+	end,
+}
+
 local function settle(value: any, err: string?): any
 	return {
 		await = function(_): any
@@ -112,6 +123,31 @@ local function root_of(target: api.Target): string
 	return if target.root == "/other" then "other/" else ""
 end
 
+local checkout = "c1"
+ui.command {
+	id = "files_change_checkout",
+	title = "Switch checkouts while a file is pending",
+	run = function()
+		checkout = "c2"
+		disk["long.txt"] = "other checkout"
+		Workspace.load(Workspace.get("here:/proj", { thread = "thread-1", root = "/proj" }, "proj"), "")
+	end,
+}
+local requested = ui.state("test_files_request", "")
+ui.command {
+	id = "files_request",
+	title = "Open a relative path in the fixture pane",
+	run = function()
+		Workspace.show_in_view("pane:here:/proj", requested:peek())
+	end,
+}
+ui.command {
+	id = "files_move_long",
+	title = "Move a file without a watcher echo",
+	run = function()
+		Workspace.rename(Workspace.get("here:/proj", { thread = "thread-1", root = "/proj" }, "proj"), "long.txt", "zeta.txt")
+	end,
+}
 local stub = api :: any
 local away = ui.state("test_files_away", false)
 stub.list = function(target: api.Target, dir: string): any
@@ -159,7 +195,7 @@ stub.list = function(target: api.Target, dir: string): any
 	for path in dirs do
 		walk(path, nil)
 	end
-	return settle({ checkout = "c1", can_move = true, can_delete = true, here = not away:peek(), truncated = false, entries = entries })
+	return settle({ checkout = checkout, can_move = true, can_delete = true, here = not away:peek(), truncated = false, entries = entries })
 end
 stub.read = function(target: api.Target, path: string): any
 	note(`read:{path}`)
@@ -168,9 +204,9 @@ stub.read = function(target: api.Target, path: string): any
 		return settle(nil, "file not found")
 	end
 	if string.find(path, "%.png$") then
-		return settle({ checkout = "c1", path = path, hash = hash(text), size = #text, encoding = "binary", truncated = false, here = false })
+		return settle({ checkout = checkout, path = path, hash = hash(text), size = #text, encoding = "binary", truncated = false, here = false })
 	end
-	return settle({ checkout = "c1", path = path, text = text, hash = hash(text), size = #text, encoding = "utf8", line_ending = "lf", truncated = false, here = true })
+	return settle({ checkout = checkout, path = path, text = text, hash = hash(text), size = #text, encoding = "utf8", line_ending = "lf", truncated = false, here = true })
 end
 stub.image = function(_target: api.Target, path: string, checkout: string): any
 	note(`image:{path}@{checkout}`)

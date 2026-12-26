@@ -21,11 +21,15 @@ export type BlockContext = { inset: () -> number, joined: boolean, reveal: { off
 export type BlockView = (block: Block, context: BlockContext) -> Node
 
 type Row = View.Row
+type Step = { at: number, old: string, new: string, a0: number, f0: number, a1: number, f1: number, time: number }
+export type History = { text: string?, past: { Step }?, future: { Step }? }
 
 export type Props = {
 	value: State<string>,
 	language: (string | State<string?> | (() -> string?))?,
 	readonly: boolean?,
+	locked: (() -> boolean)?,
+	history: History?,
 	line_numbers: boolean?,
 	wrap: (boolean | State<boolean>)?,
 	on_save: ((text: string) -> ())?,
@@ -78,6 +82,8 @@ local OWN = {
 	escape_hint = true,
 	language = true,
 	readonly = true,
+	locked = true,
+	history = true,
 	line_numbers = true,
 	wrap = true,
 	on_save = true,
@@ -527,6 +533,9 @@ end
 return ui.component(function(props: Props): Node
 	local value = props.value
 	local readonly = props.readonly == true
+	local function locked(): boolean
+		return readonly or (props.locked ~= nil and props.locked())
+	end
 	local numbered = props.line_numbers ~= false
 	local folding = props.folding ~= false
 	local show_status = if props.status == nil then not readonly else props.status
@@ -841,9 +850,29 @@ return ui.component(function(props: Props): Node
 		rescan()
 	end
 
-	type Step = { at: number, old: string, new: string, a0: number, f0: number, a1: number, f1: number, time: number }
 	local past: { Step } = {}
 	local future: { Step } = {}
+	local history = props.history
+	if history then
+		if history.text == view.text then
+			past, future = history.past or {}, history.future or {}
+		end
+		table.clear(history)
+		ui.on_cleanup(function()
+			if #past + #future == 0 then
+				return
+			end
+			local bytes = #view.text
+			for _, steps in { past, future } do
+				for _, step in steps do
+					bytes += #step.old + #step.new
+				end
+			end
+			if bytes <= 1024 * 1024 then
+				history.text, history.past, history.future = view.text, past, future
+			end
+		end)
+	end
 	local function record(at: number, old: string, new: string, a0: number, f0: number, a1: number, f1: number)
 		table.clear(future)
 		local now = os.clock()
@@ -875,6 +904,10 @@ return ui.component(function(props: Props): Node
 		local now = shown:peek()
 		local old = win.text
 		if now == old then
+			return false
+		end
+		if locked() then
+			shown:set(old)
 			return false
 		end
 		local p, n, m = 0, #old, #now
@@ -913,6 +946,9 @@ return ui.component(function(props: Props): Node
 	end)
 
 	local function apply(from: number, to: number, text: string, sa: number, sf: number?)
+		if locked() then
+			return
+		end
 		reconcile()
 		local removed = string.sub(view.text, from + 1, to)
 		local line = view:line_of(from)
@@ -1378,7 +1414,7 @@ return ui.component(function(props: Props): Node
 	end
 
 	local function save()
-		if readonly then
+		if locked() then
 			return
 		end
 		reconcile()
@@ -1582,7 +1618,7 @@ return ui.component(function(props: Props): Node
 		end))
 	end
 	local function replace_one()
-		if readonly then
+		if locked() then
 			return
 		end
 		local all = matches()
@@ -1602,7 +1638,7 @@ return ui.component(function(props: Props): Node
 		end
 	end
 	local function replace_all()
-		if readonly then
+		if locked() then
 			return
 		end
 		local all = matches()
@@ -2064,7 +2100,7 @@ return ui.component(function(props: Props): Node
 			local rows = math.max(1, math.floor(room:peek().h / LINE) - 1)
 			return page(if k == "pageup" then -rows else rows, e.shift)
 		end
-		if readonly then
+		if locked() then
 			return nil
 		end
 		if not cmd and not e.ctrl and k ~= "shift" and k ~= "alt" and k ~= "meta" then
@@ -2327,7 +2363,7 @@ return ui.component(function(props: Props): Node
 			ref = editor,
 			label = props.label or locale.t("ds.code_editor.code"),
 			value = shown,
-			read_only = readonly,
+			read_only = locked,
 			wrap = false,
 			highlight = colours(lang),
 			font = "$font.mono",

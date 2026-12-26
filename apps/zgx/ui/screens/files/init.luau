@@ -201,7 +201,7 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 		v.active:set(props.initial)
 	end
 	local d = v.doc:peek()
-	local last: string? = if d and w.meta[d.path] then d.path else nil
+	local last: string? = if d and w.meta[d.path] and not v.pending:peek() then d.path else nil
 	ui.effect(function()
 		local a = v.active:get()
 		if a == last then
@@ -309,6 +309,7 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 				end),
 			},
 			doc = v.doc,
+			pending = v.pending,
 			drafts = w.drafts,
 			places = w.places,
 			root = w.name,
