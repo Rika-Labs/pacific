@@ -50,7 +50,7 @@ function M.render(page: string): Node?
 	return boundary.screen(destination(id).title, module, function(Screen): Node
 		return Screen {
 			initial = if initial == "" then nil else initial,
-			on_open_thread = route.open_session,
+			on_open_thread = route.open_thread_link,
 		}
 	end)
 end
