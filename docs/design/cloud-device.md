@@ -24,10 +24,10 @@ device list shows it.
   Each session sandbox clones its project's repository from the branch picked in the composer;
   agents get the user's own GitHub token, narrowed to that repository, for `git push` and
   `gh pr create`, so pushes and pull requests are the user's (see "GitHub").
-- **Side threads and delegation placement.** Subagent threads (`parentChatId`) default to
-  `placement: "fresh"` (dedicated Cloud sandbox inheriting the parent's repository and reach, one
-  level deep), with opt-in `placement: "shared"` (runs inside the parent session's sandbox,
-  sharing its checkout and files).
+- **Spaces and delegation.** Each new Cloud thread gets a dedicated Boat machine,
+  including coordinators, members of Spaces, side threads and nested subagents. A Space can
+  start with a GitHub project or a private home directory. Its threads default to its machine
+  type. Choosing a particular computer runs the new thread there.
 - Opt-in. Nothing is provisioned, and no credential leaves a device, until the user enables
   Cloud in Settings → Cloud. Local login stays the default everywhere.
 
@@ -220,26 +220,28 @@ User bearers are unaffected by all of the above.
 
 #### Delegation
 
-A session's machine may start and manage **delegates** of the thread it runs
-(Pacific MCP `create_thread { cloud: true }`), one level deep. A delegate is a Cloud session of
-its own, on its own machine, recorded with `parentChatId` = the parent's thread.
+A Space is a thread with `role: "coordinator"`. Its first turn uses the ordinary
+`opening` flag and optional `goal`. A member has `coordinatorId` and stays visible in the
+Space. Side threads and subagents have `parentChatId` and `childKind`. These two
+relationships are mutually exclusive. The registry's isolated view and room admission
+recognize both relationships. The session record tracks the immediate provisioning
+parent for lifecycle operations, completion wakeups and GitHub grants.
 
-- **Start** (`POST /cloud/{org}/sessions {chatId, parentChatId, branch?, config?}` with a
-  runner bearer → `CloudAccount.createChildSession`): `parentChatId` must be the thread the
-  runner's device runs (`byDevice`), and that thread must not itself be a delegate (403
-  `too_deep`). The delegate takes the parent's project and repository — a machine never names
-  another repository — and `config.harness` must be one of the 11 built-in Cloud harnesses
-  (`CLOUD_AGENTS`, checked by `isChildConfig`). The usual limits
-  hold: credits, and `CLOUD_MAX_AWAKE` machines at once. A runner request without
-  `parentChatId` is refused (a machine never acts as the user).
-- **Its thread row** is written by the edge, as the user (`chats/{chatId}`: the new machine as
-  host, `parentChatId`, the parent's `spaceId`, `roomGen: 2`, the asked-for `config`): only
-  the edge knows which machine it just made.
-- **Manage** (`DELETE /cloud/{org}/sessions/{chatId}`, `POST …/{wake|sleep}`): only sessions
-  whose `parentChatId` is its thread. Retry, the session list, projects, billing and Cloud
-  on/off stay the user's.
-- **Delete**: the registry lets it delete its delegates' thread and session rows
-  (`runnerChildren`) — never re-home them.
+The user or the runner hosting the owner can call `POST /cloud/{org}/sessions` with
+`chatId`, exactly one of `coordinatorId` or `parentChatId`, and optional `branch`, `config`,
+`placement`, `forkFromParent`, `maxDepth`, `treePath`, `labels` and `stackedOn`. Only a parented thread takes
+`childKind`. The runner must own the specified session. A coordinator must also have
+a live coordinator row. The edge inherits the project, repository and reach and validates
+the harness against `CLOUD_AGENTS`. It publishes the correct relationship and the new
+host in a generation 2 thread row. The engine registers and queues work for the returned
+device. A member starts its own delegation tree. For nested subagents the harness
+derives depth and the root policy. The edge checks depth against `maxDepth` (default 3,
+range 1–8), returning `409 depth_limit` when exceeded. A nested caller can lower the
+inherited limit. It cannot raise it.
+
+Runner lifecycle calls (`DELETE /cloud/{org}/sessions/{chatId}` and `POST …/{wake|sleep}`)
+are limited to machines started by the caller's thread. They never transfer ownership.
+Retry, session listing, projects, billing and account changes stay with the user.
 
 A stolen runner key therefore reaches what any of the person's devices reaches. Directly, at
 the edge: their threads (reading them, messaging them, starting threads on their devices) and
@@ -799,8 +801,7 @@ Rules:
   can push always beats one that can only read. A read-only pick isn't kept while another login
   couldn't answer, since that one might push.
 - **A session keeps its login and installation** from its first grant, whatever is connected or
-  chosen later. The vault holds this per device and repository, so machines need no change and a
-  side thread on the same machine shares it. A delegate
+  chosen later. The vault holds this per device and repository. A delegate
   (`create_child_session`) takes its parent's: the main Worker names the parent's device
   (`inheritFrom`, runners only, never from a request's body) at its first grant.
 - **A dead login** (`needs_reconnect`) refuses its sessions' grants by name
@@ -932,7 +933,7 @@ refresh contract changes is caught within a day, before users' grants start fail
   mints the device, so the first send's nudge queues while the machine boots instead of
   404ing. `ListCloudBranches {repo, defaultBranch?}` lists the branches a session can start from
   (GitHub's, default first; `GET /vault/{org}/github/branches?repo=`). A side thread
-  (`parentChatId`) whose parent runs on a session machine is hosted on that same machine. `ListHarnesses` / `ListModels` aimed at any Cloud
+  (`parentChatId`) of a Cloud session gets a dedicated machine unless explicitly targeted locally. `ListHarnesses` / `ListModels` aimed at any Cloud
   device are answered by the asking engine (every built-in agent; models from the edge's list
   where it has one, else the asking device's own catalog), and anything else aimed at the
   logical device fails fast — it has no engine. The edge's list is Claude Code's and Codex's
@@ -964,7 +965,8 @@ the bearer's `org_id`.
 | `POST /cloud/{orgId}/enable` | user | `{}` → `CloudStatus` (instant; mints the logical device id) |
 | `DELETE /cloud/{orgId}` | user | → `CloudStatus` (`deleting` → `off`; deletes every session sandbox after capturing usage) |
 | `GET /cloud/{orgId}/sessions` | user | → `{sessions: CloudSession[]}`, each with `machine`, and when known `disk: {usedGiB, capacityGiB, level}`, `wakeBlocked: {reason, neededGiB}`, `expiresAt` (Unix ms) |
-| `POST /cloud/{orgId}/sessions` | user | `{chatId, spaceId, repo {fullName, cloneUrl, defaultBranch}, branch?}` → `CloudSession` (idempotent per thread; starts provisioning) |
+| `POST /cloud/{orgId}/sessions` | user | `{chatId, spaceId, repo {fullName, cloneUrl, defaultBranch}, branch?, reach?}` or `{chatId, projectless: true, reach?}` → `CloudSession` |
+| `POST /cloud/{orgId}/sessions` | user or hosting runner | `{chatId, coordinatorId, config?}` or `{chatId, parentChatId, childKind?, config?, maxDepth?}` → `CloudSession`. See [Delegation](#delegation) for additional fields and ownership checks. |
 | `PUT /cloud/{orgId}/machine` | user | `{machine}` → `CloudStatus` (the size new sessions start on) |
 | `POST /cloud/{orgId}/sessions/{chatId}/wake` | user | `{machine?, wake?}` → `CloudSession`. `wake: false` only records the size for its next wake. `409`: `machine_too_small` {`machine`, `neededGiB`, `capacityGiB`}, `machine_awake`, `data_expired` |
 | `POST /cloud/{orgId}/sessions/{chatId}/sleep` | user | → `CloudSession` |
@@ -1183,12 +1185,35 @@ Users can temporarily suppress idle sleep for a Cloud session (`CloudKeepAwake {
   `health_code` is unchanged, clear when resolved, and re-surface immediately if `health_code`
   changes to a different code.
 
-### Subagent placement (`shared` vs `fresh`)
+### Cloud hosting APIs
 
-When spawning a subagent/delegate Cloud thread (`createChildSession`), callers can select:
+`Mutate` accepts `{op: "createChat", chatId, cloud: true, role: "coordinator", goal?, spaceId?, config?}`.
+Here `spaceId` identifies the project. The resulting coordinator's `chatId` identifies the
+Space. `deviceId` can name a computer or the logical Cloud device. A Cloud project,
+`cloud: true` or `isolation: "cloud"` also requests Cloud. A delegate inherits its owner's
+host when no destination is supplied. A local owner can request Cloud. Its engine uses
+the user session API and writes the original membership or parent fields. The mutation
+returns `{ok, deviceId, cwd}`. Keep the returned session device for the first send.
 
-- **`shared`**: attaches the child thread to the parent session's sandbox and checkout (fast,
-  zero extra VM cost, shared filesystem).
-- **`fresh`** (default for isolated delegation in `CloudAccount.createChildSession`): provisions a
-  separate Cloud sandbox inheriting the parent's repository, GitHub login/installation, and reach
-  (`devices` or `isolated`), one level deep.
+Rust clients can await `Client::create_cloud_space(project_id, config, title, goal)`.
+The synchronous `Client::create_space(NewSpace)` also routes Cloud projects and
+projectless Cloud devices to the provisioning endpoint. Use a background thread for it.
+Both return the coordinator ID. Local project and scratch creation stay local.
+
+For a projectless root, send `{chatId, projectless: true, reach?}` to
+`POST /cloud/{org}/sessions` with a user bearer. Omit repository, project and branch.
+The session view uses empty `spaceId` and `repo` strings for compatibility. The registry
+omits project membership. The runner works in `/home/user` and skips repository setup.
+Project-backed roots use the existing repository, branch and snapshot flow.
+
+Creation is idempotent by thread ID. The legacy `placement: "shared"` spelling is accepted
+as `fresh`. Historical `sharedSandbox` records still follow the original machine's sleep,
+wake, retry, attach and deletion lifecycle. A fork is an independent sandbox with its own
+runner identity. A transcript fork on Cloud stays directly under the source thread so
+its runner can deliver the transcript even with isolated reach. Local sibling forks and
+worktrees stay on computers. Moving or resuming an existing
+thread continues to use its original host epoch and handoff flow.
+
+Creation can return `402 no_credits`, `409 too_many_awake`, `429 too_many_sessions`
+or `503 unavailable`. Surface the failure and keep the user's target. No local fallback or
+parent machine is allocated in response to a capacity error.

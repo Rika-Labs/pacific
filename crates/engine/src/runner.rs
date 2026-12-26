@@ -2021,6 +2021,24 @@ mod tests {
         assert_eq!(format_wait(Duration::from_millis(4_200)), "4.2s");
     }
 
+    #[tokio::test]
+    async fn projectless_cloud_boot_and_resume_need_no_checkout_or_github_grant() {
+        let _guard = lock_setup_for_test().await;
+        let dir = tempfile::tempdir().unwrap();
+        let session = CloudSession::resolve_with(dir.path(), |key| match key {
+            "PACIFIC_CLOUD_REPO" | "PACIFIC_CLOUD_BRANCH" => Some(String::new()),
+            "PACIFIC_CLOUD_PATH" => Some("/home/user".into()),
+            _ => session_vars(key),
+        }).unwrap();
+        assert!(session.github_repo().is_none());
+        assert!(session.branch.is_none());
+        prepare_checkout(&session, None).await.unwrap();
+        let resumed = CloudSession::resolve_with(dir.path(), |_| None).unwrap();
+        assert_eq!(resumed.thread_id, session.thread_id);
+        assert_eq!(resumed.path.as_deref(), Some("/home/user"));
+        assert!(resumed.repo.is_none());
+    }
+
     #[test]
     fn github_grants_name_the_session_repository_as_owner_slash_name() {
         let dir = tempfile::tempdir().unwrap();

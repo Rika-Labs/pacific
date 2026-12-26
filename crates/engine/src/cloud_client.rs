@@ -256,6 +256,23 @@ impl CloudClient {
         }
     }
 
+    /// Start a dedicated machine without a checkout or project setup hooks.
+    pub async fn create_projectless_session(
+        &self,
+        thread_id: &str,
+        reach: Option<CloudReach>,
+    ) -> Result<CloudSession, EngineError> {
+        require_id(thread_id, "chatId")?;
+        let mut body = serde_json::json!({ "chatId": thread_id, "projectless": true });
+        if let Some(reach) = reach {
+            body["reach"] = reach.as_str().into();
+        }
+        self.target()?
+            .call(reqwest::Method::POST, &["cloud", "sessions"], &[], Some(body), "Start a Cloud session")
+            .await
+            .map_err(Failure::into_error)
+    }
+
     pub async fn create_session(
         &self,
         thread_id: &str,
@@ -292,9 +309,8 @@ impl CloudClient {
         if let Some(reach) = reach {
             body["reach"] = reach.as_str().into();
         }
-        if let Some(placement) = placement {
-            body["placement"] = serde_json::to_value(placement)
-                .unwrap_or_else(|_| serde_json::Value::String("fresh".into()));
+        if placement.is_some() {
+            body["placement"] = "fresh".into();
         }
         self.target()?
             .call::<CloudSession>(
@@ -442,6 +458,8 @@ impl CloudClient {
         .await
     }
 
+    /// Compatibility API for older callers. Both placement values start a
+    /// dedicated machine. Replaying a historical session keeps its original host.
     pub async fn create_child_session_with_placement(
         &self,
         thread_id: &str,
@@ -449,11 +467,47 @@ impl CloudClient {
         branch: Option<&str>,
         config: Option<&pacific_proto::ThreadConfig>,
         child_kind: Option<pacific_proto::ChildKind>,
-        placement: Option<CloudDelegatePlacement>,
+        _placement: Option<CloudDelegatePlacement>,
+    ) -> Result<CloudSession, EngineError> {
+        self.start_delegate(thread_id, parent_thread_id, false, branch, config, child_kind, None, None).await
+    }
+
+    /// Provision an independent machine. Space membership and side/subagent ancestry
+    /// are mutually exclusive on the registry wire.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn start_delegate(
+        &self,
+        thread_id: &str,
+        owner: &str,
+        of_space: bool,
+        branch: Option<&str>,
+        config: Option<&pacific_proto::ThreadConfig>,
+        child_kind: Option<pacific_proto::ChildKind>,
+        max_depth: Option<u8>,
+        meta: Option<&crate::workspace_host::ChatMetaOverlay>,
     ) -> Result<CloudSession, EngineError> {
         require_id(thread_id, "chatId")?;
-        require_id(parent_thread_id, "parentChatId")?;
-        let mut body = serde_json::json!({ "chatId": thread_id, "parentChatId": parent_thread_id });
+        let relation = if of_space { "coordinatorId" } else { "parentChatId" };
+        require_id(owner, relation)?;
+        let mut body = serde_json::json!({
+            "chatId": thread_id, (relation): owner, "placement": "fresh",
+            // Start normal delegates via the checkout/setup flow. Side forks retain their source files.
+            "forkFromParent": child_kind == Some(pacific_proto::ChildKind::Side),
+        });
+        if let Some(max_depth) = max_depth {
+            body["maxDepth"] = max_depth.into();
+        }
+        if let Some(meta) = meta {
+            if let Some(path) = &meta.tree_path {
+                body["treePath"] = path.clone().into();
+            }
+            if let Some(labels) = &meta.labels {
+                body["labels"] = serde_json::json!(labels);
+            }
+            if let Some(base) = &meta.stacked_on {
+                body["stackedOn"] = base.clone().into();
+            }
+        }
         if let Some(branch) = branch {
             body["branch"] = serde_json::Value::String(branch.to_owned());
         }
@@ -463,10 +517,6 @@ impl CloudClient {
         }
         if let Some(child_kind) = child_kind {
             body["childKind"] = serde_json::Value::String(child_kind.as_str().to_owned());
-        }
-        if let Some(placement) = placement {
-            body["placement"] = serde_json::to_value(placement)
-                .unwrap_or_else(|_| serde_json::Value::String("fresh".into()));
         }
         self.target()?
             .call::<CloudSession>(

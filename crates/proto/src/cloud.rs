@@ -301,8 +301,10 @@ pub struct CloudHookLogResult {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CloudDelegatePlacement {
+    /// Allocate an independent machine for the new thread.
     #[default]
     Fresh,
+    /// Legacy wire spelling. New sessions always use fresh placement.
     Shared,
 }
 

@@ -2071,7 +2071,8 @@ impl Tools {
             None if args.cloud => Some(pacific_proto::ThreadIsolation::Cloud),
             None => None,
         };
-        let is_cloud = args.cloud || isolation == Some(pacific_proto::ThreadIsolation::Cloud);
+        let cloud_device = args.device.as_deref().is_some_and(|d| d.trim().eq_ignore_ascii_case("cloud"));
+        let requested_cloud = args.cloud || cloud_device || isolation == Some(pacific_proto::ThreadIsolation::Cloud);
         let stacked_on = args
             .stacked_on
             .as_deref()
@@ -2129,17 +2130,24 @@ impl Tools {
             root_chat_id = Some(parent_root);
             child_depth = next_depth;
         }
-        let (space, device_id) = self
+        let (space, mut device_id) = self
             .pacific
-            .resolve_target(args.project.as_deref(), args.device.as_deref())
+            .resolve_target(args.project.as_deref(), args.device.as_deref().filter(|_| !cloud_device))
             .await?;
+        if args.project.is_none() && (args.device.is_none() || cloud_device)
+            && let Some(owner) = coordinator_id.as_ref().or(parent_thread_id.as_ref())
+            && let Some(parent) = all_threads.iter().find(|t| &t.id == owner)
+        {
+            device_id = parent.device_id.clone();
+        }
+        let is_cloud = requested_cloud || pacific_proto::is_cloud_device(&device_id, "");
+        let isolation = if is_cloud { Some(pacific_proto::ThreadIsolation::Cloud) } else { isolation };
         let own_config = own.as_ref().and_then(|own| own.config.clone());
         let own_model = own_config.as_ref().map(|c| (c.harness, c.model.clone()));
         let inherited = own
             .filter(|_| threading || kind == ThreadKind::Subagent && self.delegation().hands_out_work())
             .filter(|own| {
                 args.project.is_none()
-                    && (threading || !is_cloud)
                     && own.device_id == device_id
                     && (threading || parent_thread_id.as_deref() == Some(own.id.as_str()))
             });
@@ -2356,7 +2364,7 @@ impl Tools {
         let mut cwd = match &worktree {
             Some(spec) => Some(spec.repo_path.clone()),
             None => given_cwd
-                .or_else(|| inherited.as_ref().filter(|_| !args.cloud).and_then(|own| own.cwd.clone())),
+                .or_else(|| inherited.as_ref().filter(|_| !is_cloud).and_then(|own| own.cwd.clone())),
         };
         if space.is_none()
             && cwd.is_none()
@@ -2378,8 +2386,8 @@ impl Tools {
         }
         if is_cloud {
             mutate["cloud"] = json!(true);
-            if let Some(placement) = args.placement {
-                mutate["placement"] = json!(placement);
+            if args.placement.is_some() {
+                mutate["placement"] = json!("fresh");
             }
         }
         let created = self.pacific.mutate(mutate).await?;
@@ -4008,6 +4016,24 @@ mod tests {
             find(&|m, p| m == methods::MUTATE && p["op"] == "createChat"),
             find(&|m, _| m == methods::QUEUE_COMMAND),
         )
+    }
+
+    #[tokio::test]
+    async fn a_cloud_space_defaults_to_a_fresh_machine_but_accepts_a_local_target() {
+        let mut world = space_world();
+        Arc::get_mut(&mut world).unwrap().extra_threads[0]["deviceId"] = json!("cloud-space");
+        let space = space_tools(&world, "space-thread", Delegation::Coordinator);
+        let made = space.call("create_thread", json!({"title":"Import", "prompt":"Go", "placement":"shared"})).await.unwrap();
+        assert_eq!(made["deviceId"], "cloud-child");
+        let (row, run) = last_created(&world);
+        assert_eq!(row["placement"], "fresh");
+        assert_eq!(row["coordinatorId"], "space-thread");
+        assert_eq!(row["spaceId"], "space-1");
+        assert!(row.get("parentChatId").is_none());
+        assert!(run["command"]["request"]["worktree"].is_null());
+        let local = space.call("create_thread", json!({"device":"dev-local","title":"Import","prompt":"Go"})).await.unwrap();
+        assert_eq!(local["deviceId"], "dev-local");
+        assert!(last_created(&world).0.get("cloud").is_none());
     }
 
     #[tokio::test]

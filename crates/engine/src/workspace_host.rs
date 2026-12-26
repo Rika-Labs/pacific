@@ -1050,7 +1050,7 @@ impl WorkspaceHost {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn create_thread_inner(
+    pub(crate) fn create_thread_inner(
         &self,
         thread_id: &str,
         space_id: Option<&str>,
@@ -1075,6 +1075,9 @@ impl WorkspaceHost {
         };
         let host_device = match (&space, device_id, host) {
             (_, _, Some(host)) => host.to_string(),
+            (Some(space), Some(device), None) if space.device_id != device => {
+                return Err(EngineError::Other("Choose a project on the selected machine.".into()));
+            }
             (Some(space), _, None) => space.device_id.clone(),
             (None, Some(device_id), _) => device_id.to_string(),
             (None, None, _) => {
@@ -1083,11 +1086,6 @@ impl WorkspaceHost {
                 ));
             }
         };
-        if coordination.role.is_some() && pacific_proto::is_cloud_device(&host_device, "") {
-            return Err(EngineError::Other(
-                "A space runs on one of your own devices. Its threads can run on Cloud.".into(),
-            ));
-        }
         let created_at = Utc::now();
         let cwd = match &space {
             Some(space) => cwd.unwrap_or_else(|| space.path.clone()),

@@ -793,10 +793,10 @@ struct FetchToolBlobParams {
     blob_ref: String,
 }
 
-struct CloudHost {
-    device_id: String,
-    cwd: Option<String>,
-    row_written: bool,
+pub(crate) struct CloudHost {
+    pub(crate) device_id: String,
+    pub(crate) cwd: Option<String>,
+    pub(crate) row_written: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -826,8 +826,9 @@ enum MutateParams {
         cloud: bool,
         #[serde(default)]
         cloud_reach: Option<pacific_proto::CloudReach>,
-        #[serde(default)]
-        placement: Option<pacific_proto::CloudDelegatePlacement>,
+        // Validate the old wire field, but never allocate another shared session.
+        #[serde(default, rename = "placement")]
+        _placement: Option<pacific_proto::CloudDelegatePlacement>,
         #[serde(default)]
         root_chat_id: Option<String>,
         #[serde(default)]
@@ -1633,106 +1634,74 @@ impl EngineRpc {
         RpcReply::value(&refs)
     }
 
+    /// Resolve an explicit Code Mode target with the same project and folder
+    /// containment used by agent createChat calls.
+    pub(crate) fn spawn_target(
+        &self,
+        parent: &pacific_proto::Thread,
+        project: Option<&str>,
+        device: Option<&str>,
+    ) -> Result<(Option<String>, String, Option<String>), RpcError> {
+        let target = self.validate_agent_create_chat_containment(
+            &parent.id, Some(parent), Some(parent), project, device, None,
+        )?;
+        Ok((target.space_id, target.device_id.unwrap_or_else(|| parent.device_id.clone()), target.cwd))
+    }
+
     #[allow(clippy::too_many_arguments)]
-    async fn cloud_chat_host_with_placement(
+    pub(crate) async fn cloud_chat_host(
         &self,
         thread_id: &str,
         space_id: Option<&str>,
-        device_id: Option<&str>,
-        parent_thread_id: Option<&str>,
+        owner: Option<&pacific_proto::Thread>,
+        of_space: bool,
         child_kind: Option<pacific_proto::ChildKind>,
         branch: Option<&str>,
-        cloud: bool,
-        reach: Option<pacific_proto::CloudReach>,
         config: Option<&ThreadConfig>,
-        placement: Option<pacific_proto::CloudDelegatePlacement>,
-    ) -> Result<Option<CloudHost>, RpcError> {
+        reach: Option<pacific_proto::CloudReach>,
+        meta: &crate::workspace_host::ChatMetaOverlay,
+    ) -> Result<CloudHost, RpcError> {
         let failed = |e: crate::EngineError| RpcError::Failed(e.to_string());
-        let on_cloud = |device_id: &str| device_id.starts_with(pacific_proto::CLOUD_DEVICE_PREFIX);
-        let elsewhere = |parent: &str| {
-            matches!(pacific_rpc::caller(), pacific_rpc::Caller::Agent { .. })
-                && device_id.is_some_and(|device| !device.is_empty() && device != parent)
-        };
-        if !cloud
-            && let Some(parent) = parent_thread_id
-            && let Some(parent) = self.workspace.thread(parent).map_err(failed)?
-            && on_cloud(&parent.device_id)
-            && !elsewhere(&parent.device_id)
-        {
-            return Ok(Some(CloudHost {
-                device_id: parent.device_id,
-                cwd: parent.cwd,
-                row_written: false,
-            }));
+        let start_failed = |e: crate::EngineError| RpcError::Failed(format!("Couldn't start a Cloud session: {e}"));
+        if let Some(existing) = self.workspace.thread(thread_id).map_err(failed)? {
+            return Ok(CloudHost { device_id: existing.device_id, cwd: existing.cwd, row_written: true });
         }
-        if !cloud {
-            return Ok(None);
-        }
-        if let Some(existing) = self.workspace.thread(thread_id).map_err(failed)?
-            && on_cloud(&existing.device_id)
-        {
-            return Ok(Some(CloudHost {
-                device_id: existing.device_id,
-                cwd: existing.cwd,
-                row_written: crate::runner::session().is_some(),
-            }));
-        }
-        if let Some(session) = crate::runner::session() {
-            let parent = parent_thread_id.ok_or_else(|| {
-                RpcError::Failed(
-                    "A Cloud machine starts Cloud threads only as children of its thread.".into(),
-                )
-            })?;
-            if parent != session.thread_id {
-                return Err(RpcError::Failed(
-                    "A Cloud machine starts Cloud threads only as children of the thread it runs."
-                        .into(),
-                ));
+        let runner = crate::runner::session();
+        if let Some(parent) = owner.filter(|p| pacific_proto::is_cloud_device(&p.device_id, "")) {
+            // A historical shared machine may host more than its original thread.
+            // The account verifies the requested parent belongs to this runner.
+            if runner.is_some() && self.doc_host.device_id() != parent.device_id {
+                return Err(RpcError::Failed("A Cloud machine can only delegate its own thread.".into()));
             }
-            let started = self
-                .cloud()
-                .create_child_session_with_placement(
-                    thread_id,
-                    parent,
-                    branch,
-                    config,
-                    child_kind,
-                    placement,
-                )
-                .await
-                .map_err(|e| RpcError::Failed(format!("Couldn't start a Cloud session: {e}")))?;
-            self.await_thread_row(thread_id).await?;
-            return Ok(Some(CloudHost {
+            if space_id.is_some() && space_id != parent.space_id.as_deref() {
+                return Err(RpcError::BadParams("A Cloud delegate must use its parent's project.".into()));
+            }
+            let max_depth = meta.root_chat_id.as_deref()
+                .map(|root| self.meta_harness.governance.get_policy(root).max_depth);
+            let started = self.cloud().start_delegate(
+                thread_id, &parent.id, of_space, branch, config, child_kind, max_depth, Some(meta),
+            ).await.map_err(start_failed)?;
+            if started.device_id == parent.device_id {
+                return Err(RpcError::Failed("Cloud did not allocate a dedicated machine.".into()));
+            }
+            // Runner tokens cannot stamp ownership. Wait for the edge-authored row.
+            // User devices can also materialize it locally before registry sync.
+            if runner.is_some() {
+                self.await_thread_row(thread_id).await?;
+            }
+            return Ok(CloudHost {
                 device_id: started.device_id,
                 cwd: started.path,
-                row_written: true,
-            }));
+                row_written: runner.is_some(),
+            });
         }
-        if let Some(parent) = parent_thread_id
-            && let Some(parent_row) = self.workspace.thread(parent).map_err(failed)?
-            && on_cloud(&parent_row.device_id)
-        {
-            let started = self
-                .cloud()
-                .create_child_session_with_placement(
-                    thread_id,
-                    parent,
-                    branch,
-                    config,
-                    child_kind,
-                    placement,
-                )
-                .await
-                .map_err(|e| RpcError::Failed(format!("Couldn't start a Cloud session: {e}")))?;
-            self.await_thread_row(thread_id).await?;
-            return Ok(Some(CloudHost {
-                device_id: started.device_id,
-                cwd: started.path,
-                row_written: true,
-            }));
+        if runner.is_some() {
+            return Err(RpcError::Failed("A Cloud machine can only delegate its own thread.".into()));
         }
-        let space_id =
-            space_id.ok_or_else(|| RpcError::Failed("Cloud sessions run in a project.".into()))?;
+        let Some(space_id) = space_id else {
+            let session = self.cloud().create_projectless_session(thread_id, reach).await.map_err(start_failed)?;
+            return Ok(CloudHost { device_id: session.device_id, cwd: session.path, row_written: false });
+        };
         let space = self
             .workspace
             .space(space_id)
@@ -1757,11 +1726,7 @@ impl EngineRpc {
             .create_session_with_placement(thread_id, space_id, &repo, branch, reach, None)
             .await
             .map_err(|e| RpcError::Failed(format!("Couldn't start a Cloud session: {e}")))?;
-        Ok(Some(CloudHost {
-            device_id: session.device_id,
-            cwd: session.path,
-            row_written: false,
-        }))
+        Ok(CloudHost { device_id: session.device_id, cwd: session.path, row_written: false })
     }
 
     async fn await_thread_row(&self, thread_id: &str) -> Result<(), RpcError> {
@@ -2516,7 +2481,7 @@ impl EngineRpc {
                 child_kind,
                 cloud: _,
                 cloud_reach: _,
-                placement: _,
+                _placement: _,
                 root_chat_id,
                 depth,
                 tree_path,
@@ -4614,6 +4579,10 @@ impl RpcService for EngineRpc {
                         "Fork must be created on the source device".into(),
                     ));
                 }
+                // A Cloud fork is provisioned by its source runner. Its direct
+                // parent must be that source for isolated transcript delivery.
+                let on_cloud = pacific_proto::is_cloud_device(&source.device_id, "");
+                let parent_thread_id = if on_cloud { source.id.clone() } else { parent_thread_id };
                 if let Some(existing) = self
                     .workspace
                     .thread(&p.thread_id)
@@ -4643,6 +4612,15 @@ impl RpcService for EngineRpc {
                 let mut thread = source.clone();
                 thread.id = p.thread_id;
                 thread.parent_thread_id = Some(parent_thread_id);
+                thread.child_kind = Some(pacific_proto::ChildKind::Side);
+                thread.coordinator_id = None;
+                thread.role = None;
+                thread.goal = None;
+                thread.artifacts.clear();
+                thread.host_epoch = 0;
+                thread.dormant_cloud_device_id = None;
+                thread.sleep = None;
+                thread.archived_at = None;
                 thread.title = None;
                 thread.archived = false;
                 thread.opening = false;
@@ -4653,6 +4631,16 @@ impl RpcService for EngineRpc {
                 thread.harness_session_id = None;
                 thread.harness_session_cwd = None;
                 thread.room_gen = Some(2);
+                if on_cloud {
+                    let meta = self.derive_chat_meta_overlay(Some(&source.id), None, None, None, None, None, vec![]);
+                    let host = Box::pin(self.cloud_chat_host(
+                        &thread.id, source.space_id.as_deref(), Some(&source), false,
+                        Some(pacific_proto::ChildKind::Side), None, source.config.as_ref(), None, &meta,
+                    )).await?;
+                    thread = self.workspace.thread(&thread.id).map_err(failed)?
+                        .filter(|row| row.device_id == host.device_id)
+                        .ok_or_else(|| RpcError::Failed("Cloud side thread has not synced yet.".into()))?;
+                }
                 let target = self.doc_host.open(&thread.id).map_err(failed)?;
                 let existing = target
                     .doc()
@@ -4713,7 +4701,9 @@ impl RpcService for EngineRpc {
                         .map_err(|e| RpcError::Failed(e.to_string()))?;
                 }
                 self.doc_host.persist_fork(&target).map_err(failed)?;
-                self.workspace.import_thread_row(&thread).map_err(failed)?;
+                if !on_cloud {
+                    self.workspace.import_thread_row(&thread).map_err(failed)?;
+                }
                 RpcReply::value(&thread)
             }
             methods::POST_NOTIFICATION => {
@@ -5398,6 +5388,22 @@ impl RpcService for EngineRpc {
                     *device_id = eff_device;
                     *cwd = eff_cwd;
                     *config = eff_config;
+                    self.coordination(parent_thread_id.as_deref(), *role, goal.clone(), coordinator_id.clone())?;
+                    if let Some(id) = parent_thread_id.as_deref().or(coordinator_id.as_deref())
+                        && let Some(owner) = self.workspace.thread(id).map_err(|e| RpcError::Failed(e.to_string()))?
+                    {
+                        if space_id.is_none() && device_id.as_deref().is_none_or(|d| d == owner.device_id) {
+                            *space_id = owner.space_id.clone();
+                        }
+                        if device_id.is_none() && space_id.as_ref() == owner.space_id.as_ref() {
+                            *device_id = Some(owner.device_id);
+                        }
+                    }
+                    if let Some(project) = space_id.as_deref()
+                        && let Some(space) = self.workspace.space(project).map_err(|e| RpcError::Failed(e.to_string()))?
+                    {
+                        device_id.get_or_insert(space.device_id);
+                    }
                 }
                 if let MutateParams::CreateThread {
                     thread_id,
@@ -5410,7 +5416,7 @@ impl RpcService for EngineRpc {
                     child_kind,
                     cloud,
                     cloud_reach,
-                    placement,
+                    _placement: _,
                     root_chat_id,
                     depth,
                     tree_path,
@@ -5421,33 +5427,26 @@ impl RpcService for EngineRpc {
                     goal,
                     coordinator_id,
                 } = &p
-                    && let Some(host) = Box::pin(self.cloud_chat_host_with_placement(
-                        thread_id,
-                        space_id.as_deref(),
-                        device_id.as_deref(),
-                        parent_thread_id.as_deref(),
-                        *child_kind,
-                        branch.as_deref().filter(|b| !b.is_empty()),
-                        *cloud,
-                        cloud_reach.filter(|_| pacific_rpc::caller().is_local()),
-                        config.as_ref(),
-                        *placement,
-                    ))
-                    .await?
+                    && (*cloud || *isolation == Some(pacific_proto::ThreadIsolation::Cloud)
+                        || device_id.as_deref().is_some_and(|id| id == "cloud" || pacific_proto::is_cloud_device(id, "")))
                 {
+                    let owner = parent_thread_id.as_deref().or(coordinator_id.as_deref())
+                        .and_then(|id| self.workspace.thread(id).ok().flatten());
                     let meta = self.derive_chat_meta_overlay(
                         parent_thread_id.as_deref(),
                         root_chat_id.clone(),
                         *depth,
                         tree_path.clone(),
-                        *isolation,
+                        Some(pacific_proto::ThreadIsolation::Cloud),
                         stacked_on.clone(),
                         labels.clone(),
                     );
+                    let host = Box::pin(self.cloud_chat_host(
+                        thread_id, space_id.as_deref(), owner.as_ref(), coordinator_id.is_some(),
+                        *child_kind, branch.as_deref().filter(|b| !b.is_empty()), config.as_ref(),
+                        cloud_reach.filter(|_| pacific_rpc::caller().is_local()), &meta,
+                    )).await?;
                     if host.row_written {
-                        if !meta.is_empty() {
-                            let _ = self.workspace.set_thread_meta(thread_id, meta);
-                        }
                         return RpcReply::value(&serde_json::json!({
                             "ok": true, "deviceId": host.device_id, "cwd": host.cwd,
                         }));
