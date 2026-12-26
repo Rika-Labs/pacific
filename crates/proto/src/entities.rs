@@ -496,8 +496,10 @@ impl Thread {
     }
 
     pub fn seen_marks(&self) -> SeenMarks {
+        let hidden = self.is_coordinator()
+            && self.last_message_preview.as_deref().is_some_and(crate::agent_messages::is_internal_preview);
         SeenMarks {
-            last_message_at: self.last_message_at,
+            last_message_at: self.last_message_at.filter(|_| !hidden),
             last_seen_at: self.last_seen_at,
         }
     }

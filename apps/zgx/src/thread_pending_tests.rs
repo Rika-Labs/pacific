@@ -421,3 +421,43 @@ fn forgetting_pending_prompt_also_clears_its_optimistic_switch() {
     THREADS.with(|c| assert!(!c.pending_switches.borrow().contains_key("switch-thread-3")));
 }
 
+
+#[test]
+fn a_space_omits_internal_prompts_from_pending_waiting_and_queued_rows() {
+    let (_app, view, _sending) = pending_thread();
+    let id = "other-thread";
+    let threads = THREADS.with(Rc::clone);
+    threads.made(id, json!({ "id": id, "role": "coordinator" }));
+    view.open_thread(Some(id.into()));
+    let report = pacific_proto::agent_messages::agent_message("Lead", "lead", "Private report");
+    let handover = pacific_proto::agent_messages::delegated_message("Other", "other", "Private handover");
+    let wake = pacific_proto::delegation::opening_message(None, None, None);
+    let prompt = |id: &str, text: &str| json!({
+        "id": id, "role": "user", "createdAt": now_seconds() * 1000,
+        "parts": [{ "kind": "text", "id": "t", "text": text }]
+    });
+    view.heard_frame(json!({ "reset": [prompt("u", "Hello"), prompt("hidden", &report)] }));
+    let mut held = Vec::new();
+    for (i, text) in [&report, &handover, &wake, "Visible"].into_iter().enumerate() {
+        let mut item = held_send(&format!("m{i}"), None);
+        item["prompt"] = json!(text);
+        held.push(item);
+    }
+    view.follow_held(&held);
+    let shown = messages(&view);
+    assert_eq!(shown.as_array().unwrap().len(), 2);
+    assert_eq!(shown[0]["text"], "Hello");
+    assert!(shown[0]["waiting"].is_null());
+    assert_eq!(shown[1]["text"], "Visible");
+    let mut slot = view.open.borrow_mut();
+    let open = slot.as_mut().unwrap();
+    open.queue = held.iter().map(|p| json!({ "id": p["id"], "text": p["prompt"] })).collect();
+    open.waiting = held;
+    let session: Json = serde_json::from_str(&session_value(&threads, open, false).to_json()).unwrap();
+    for key in ["queue", "waiting"] {
+        assert_eq!(session[key].as_array().unwrap().len(), 1);
+        assert_eq!(session[key][0]["text"], "Visible");
+    }
+    assert_eq!(open.queue.len(), 4);
+    assert_eq!(open.waiting.len(), 4);
+}

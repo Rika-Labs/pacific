@@ -44,6 +44,16 @@ pub struct SessionMessageEntry {
     pub reactions: Vec<String>,
 }
 
+impl SessionMessageEntry {
+    pub fn is_internal_prompt(&self) -> bool {
+        self.role == MessageRole::User
+            && self.parts.iter().find_map(|p| match p {
+                MessagePart::Text { text, .. } => Some(text.as_str()),
+                _ => None,
+            }).is_some_and(pacific_proto::agent_messages::is_internal_prompt)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct DocPartJson {
@@ -1235,7 +1245,7 @@ impl SessionDoc {
                             .filter_map(|p| p["text"].as_str())
                             .collect::<Vec<_>>()
                             .join("\n\n");
-                        pacific_proto::delegation::wake_notice(&text).is_none()
+                        !pacific_proto::agent_messages::is_internal_prompt(&text)
                     }
                 }
             };

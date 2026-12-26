@@ -151,7 +151,7 @@ pub struct DelegatedTaskView {
     pub unreachable: bool,
 }
 
-const PREFIX: &str = "[Pacific delegated ";
+pub(crate) const PREFIX: &str = "[Pacific delegated ";
 const QUOTED: &str = "[Quoted Pacific delegated ";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1465,6 +1465,11 @@ pub fn is_speaking(call: &crate::ToolCall) -> bool {
 }
 
 pub const REPLY_PART: &str = "reply:";
+/// Explicit Space replies and final answers promoted by SpaceTurn carry this id prefix.
+pub fn is_space_reply(id: &str) -> bool {
+    id.starts_with(REPLY_PART)
+}
+
 pub const REPLY_MAX_BYTES: usize = 100_000;
 
 /// Whether `call` invokes a Pacific delegation tool, either directly (MCP,

@@ -1643,7 +1643,9 @@ fn seen_marks(thread: &Json) -> SeenMarks {
     let at = |key: &str| {
         thread[key].as_str().and_then(unix_seconds).and_then(|s| chrono::DateTime::from_timestamp(s, 0))
     };
-    SeenMarks { last_message_at: at("lastMessageAt"), last_seen_at: at("lastSeenAt") }
+    let hidden = thread["role"].as_str() == Some("coordinator")
+        && thread["lastMessagePreview"].as_str().is_some_and(pacific_proto::agent_messages::is_internal_preview);
+    SeenMarks { last_message_at: at("lastMessageAt").filter(|_| !hidden), last_seen_at: at("lastSeenAt") }
 }
 
 fn status_of(
@@ -2072,6 +2074,16 @@ mod tests {
         assert_eq!(out, vec![section(json!({ "action": "assign", "sessionId": "a", "sectionId": null }))]);
         let out = changes(&to, &places(&[], &[]));
         assert_eq!(out, vec![section(json!({ "action": "delete", "id": "s1" }))]);
+    }
+
+    #[test]
+    fn a_space_with_a_truncated_internal_preview_has_no_unread_dot() {
+        let report = pacific_proto::agent_messages::agent_message("Former lead", "01234567-89ab-cdef-0123-456789abcdef", "Internal");
+        let mut row = json!({ "role": "coordinator", "lastMessageAt": "2026-10-31T21:27:23Z",
+            "lastMessagePreview": report.chars().take(120).collect::<String>() });
+        assert!(!seen_marks(&row).unseen());
+        row["role"] = Json::Null;
+        assert!(seen_marks(&row).unseen());
     }
 
     #[test]

@@ -497,6 +497,7 @@ fn build_row(thread: &Thread, rc: &RowContext<'_>, cx: &DeriveContext<'_>) -> Ar
         preview: thread
             .last_message_preview
             .as_deref()
+            .filter(|text| !is_space || !pacific_proto::agent_messages::is_internal_preview(text))
             .map(pacific_proto::view::single_line)
             .filter(|p| !p.is_empty()),
         project,
@@ -1175,9 +1176,13 @@ mod tests {
             }))
             .unwrap()
         };
+        let mut lead = make("sp-1", Some(ThreadRole::Coordinator), None, Some("proj"));
+        let report = pacific_proto::agent_messages::delegated_message("privatelead", "outside", "Internal");
+        lead.last_message_preview = Some(report.chars().take(120).collect());
+        lead.last_message_at = Some(now);
         let state = WorkspaceState {
             threads: vec![
-                make("sp-1", Some(ThreadRole::Coordinator), None, Some("proj")),
+                lead,
                 make("sp-1-child", None, Some("sp-1"), Some("proj")),
                 make("ordinary", None, None, Some("proj")),
             ],
@@ -1216,6 +1221,9 @@ mod tests {
         let space_ids: Vec<&str> = snapshot.front.spaces.iter().map(|r| r.id.as_str()).collect();
         let recent_ids: Vec<&str> = snapshot.front.recent.iter().map(|r| r.id.as_str()).collect();
         let proj_ids: Vec<&str> = snapshot.projects[0].sessions.iter().map(|r| r.id.as_str()).collect();
+        let lead = snapshot.session("sp-1").unwrap();
+        assert!(!lead.unseen && lead.preview.is_none());
+        assert!(snapshot.search("privatelead", 10).is_empty());
         assert_eq!(space_ids, ["sp-1"]);
         assert_eq!(recent_ids, ["ordinary"], "spaces and space-owned threads stay out of recent threads");
         assert_eq!(proj_ids, ["ordinary"], "spaces and space-owned threads stay out of project thread groups");

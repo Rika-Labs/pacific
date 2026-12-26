@@ -696,7 +696,12 @@ impl Pacific {
                             None if expect_turn => session.last_completed_turn.is_some(),
                             None => true,
                         };
-                        if turn_changed || saw_working {
+                        // A quiet Space can finish before the watch subscribes.
+                        // It records a native outcome without a public completion.
+                        let quiet_space = thread.is_coordinator()
+                            && session.last_turn_outcome.is_some_and(|o| o.status == pacific_proto::DoneStatus::Completed)
+                            && baseline.is_none_or(|b| b.last_turn_outcome != session.last_turn_outcome);
+                        if turn_changed || saw_working || quiet_space {
                             return Ok((TurnOutcome::Completed, Some(session)));
                         }
                         last = Some(session);
@@ -988,6 +993,35 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(outcome, TurnOutcome::Completed);
+    }
+
+    #[tokio::test]
+    async fn a_space_can_finish_quietly_before_its_sender_subscribes() {
+        use futures::StreamExt;
+        struct Service(Session);
+        #[async_trait::async_trait]
+        impl pacific_rpc::RpcService for Service {
+            async fn handle(&self, _: &str, _: Value) -> Result<pacific_rpc::RpcReply, RpcError> {
+                Ok(pacific_rpc::RpcReply::Stream(
+                    futures::stream::iter([json!([self.0])]).chain(futures::stream::pending()).boxed(),
+                ))
+            }
+        }
+        let now = Utc::now();
+        let current: Session = serde_json::from_value(json!({
+            "chatId":"chat", "deviceId":"dev", "status":"idle", "updatedAt":now,
+            "lastTurnOutcome":{"status":"completed", "finishedAt":now}
+        })).unwrap();
+        let mut space = thread("chat", None);
+        space.role = Some(pacific_proto::ThreadRole::Coordinator);
+        let rpc = pacific_rpc::memory_client(Arc::new(Service(current.clone())));
+        let client = Pacific::with_client(rpc, Origin::default());
+        let mut baseline = current.clone();
+        baseline.last_turn_outcome = None;
+        let wait = Duration::from_millis(80);
+        assert_eq!(client.wait_for_turn(&space, None, true, wait).await.unwrap().0, TurnOutcome::Completed);
+        assert_eq!(client.wait_for_turn(&space, Some(&baseline), true, wait).await.unwrap().0, TurnOutcome::Completed);
+        assert_eq!(client.wait_for_turn(&space, Some(&current), true, wait).await.unwrap().0, TurnOutcome::TimedOut);
     }
 
     #[tokio::test]

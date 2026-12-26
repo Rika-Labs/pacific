@@ -56,6 +56,7 @@ impl SnapshotDelta {
 
 #[derive(Debug, Clone, Default)]
 pub struct SessionSnapshot {
+    pub is_space: bool,
     pub thread_id: String,
     pub revision: u64,
     pub entries: Vec<Arc<Entry>>,

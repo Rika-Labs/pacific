@@ -1591,7 +1591,7 @@ impl SessionsEngine {
                         history_sent.store(true, std::sync::atomic::Ordering::Release);
                     }
                     self.set_status(thread_id, SessionStatus::Working, false);
-                    self.inner.note_message(thread_id, &request.prompt);
+                    self.inner.note_prompt(thread_id, &request.prompt);
                     return Ok(run_id);
                 }
                 let reclaimed = {
@@ -1601,7 +1601,7 @@ impl SessionsEngine {
                     ledger.entries.len() != before
                 };
                 if !reclaimed {
-                    self.inner.note_message(thread_id, &request.prompt);
+                    self.inner.note_prompt(thread_id, &request.prompt);
                     return Ok(run_id);
                 }
                 message_id = Some(user_id);
@@ -1838,7 +1838,7 @@ impl SessionsEngine {
             true,
         );
         if !idle {
-            self.inner.note_message(thread_id, &request.prompt);
+            self.inner.note_prompt(thread_id, &request.prompt);
         }
 
         let title = (!idle)
@@ -2194,7 +2194,7 @@ impl SessionsEngine {
                 history_sent.store(true, std::sync::atomic::Ordering::Release);
             }
             self.set_status(thread_id, SessionStatus::Working, false);
-            self.inner.note_message(thread_id, prompt);
+            self.inner.note_prompt(thread_id, prompt);
             return Ok(SteerOutcome::Accepted);
         }
         let reclaimed = {
@@ -2206,7 +2206,7 @@ impl SessionsEngine {
         if reclaimed {
             return Ok(SteerOutcome::NotSteerable);
         }
-        self.inner.note_message(thread_id, prompt);
+        self.inner.note_prompt(thread_id, prompt);
         Ok(SteerOutcome::Accepted)
     }
 
@@ -4062,6 +4062,15 @@ impl Inner {
 
     fn workspace(&self) -> Option<crate::workspace_host::WorkspaceHost> {
         self.doc_host().and_then(|host| host.workspace().cloned())
+    }
+
+    fn note_prompt(&self, thread_id: &str, text: &str) {
+        if pacific_proto::agent_messages::agent_message_sender(text).is_some()
+            && self.workspace().and_then(|ws| ws.thread(thread_id).ok().flatten()).is_some_and(|t| t.is_coordinator())
+        {
+            return;
+        }
+        self.note_message(thread_id, text);
     }
 
     fn note_message(&self, thread_id: &str, text: &str) {

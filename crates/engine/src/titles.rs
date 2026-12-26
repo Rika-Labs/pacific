@@ -81,7 +81,9 @@ impl TitleGenerator {
             .workspace
             .thread(thread_id)?
             .ok_or_else(|| EngineError::Other("thread has no workspace row".into()))?;
-        if thread.title.as_deref().is_some_and(|t| !t.trim().is_empty()) {
+        if thread.title.as_deref().is_some_and(|t| !t.trim().is_empty())
+            || (thread.is_coordinator() && pacific_proto::agent_messages::is_internal_prompt(prompt))
+        {
             return Ok(());
         }
 

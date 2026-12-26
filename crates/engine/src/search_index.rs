@@ -167,15 +167,26 @@ impl SearchIndex {
         if let Some(title) = chat.title.as_deref() {
             extract_refs(title, &mut commit_shas, &mut pr_numbers);
         }
-        if let Some(preview) = chat.last_message_preview.as_deref() {
+        let space = chat.is_coordinator();
+        let preview = chat.last_message_preview.as_deref()
+            .filter(|text| !space || !pacific_proto::agent_messages::is_internal_preview(text));
+        if let Some(preview) = preview {
             extract_refs(preview, &mut commit_shas, &mut pr_numbers);
         }
 
         for entry in entries {
+            if space && entry.is_internal_prompt() {
+                continue;
+            }
             let entry_ts = entry.created_at;
             for part in entry.parts.iter().filter(|p| !p.id().starts_with(pacific_proto::proposed_plan::LINK_PART)) {
                 match part {
-                    MessagePart::Text { text, .. } => {
+                    MessagePart::Text { id, text } => {
+                        if space && entry.role == pacific_doc::MessageRole::Assistant
+                            && !pacific_proto::delegation::is_space_reply(id)
+                        {
+                            continue;
+                        }
                         let trimmed = text.trim();
                         if !trimmed.is_empty() {
                             let visible = if entry.role == pacific_doc::MessageRole::Assistant {
@@ -202,7 +213,6 @@ impl SearchIndex {
                         exit_code,
                         ..
                     } => {
-                        tools_parts.push(format_tool_summary(call, *is_error, *exit_code));
                         if let Some((path, op)) = extract_tool_file_touch(call, cwd_prefix) {
                             let slot = touches.entry((path, op.to_owned())).or_insert(entry_ts);
                             if entry_ts > *slot {
@@ -219,6 +229,12 @@ impl SearchIndex {
                                 }
                             }
                         }
+                        // Keep the file touch index for coordination, but don't expose
+                        // tool calls, arguments or results through Space search.
+                        if space {
+                            continue;
+                        }
+                        tools_parts.push(format_tool_summary(call, *is_error, *exit_code));
                         if let Some(out) = output.as_deref() {
                             let trimmed = out.trim();
                             if !trimmed.is_empty() {
@@ -243,7 +259,7 @@ impl SearchIndex {
         }
 
         if body_parts.is_empty()
-            && let Some(preview) = chat.last_message_preview.as_deref()
+            && let Some(preview) = preview
         {
             body_parts.push(pacific_proto::proposed_plan::parse(preview, false).visible.into_owned());
         }
@@ -2233,6 +2249,38 @@ mod tests {
             duration_ms: None,
             reactions: Vec::new(),
         }
+    }
+
+    #[test]
+    fn space_search_indexes_only_visible_messages() {
+        use pacific_proto::agent_messages::{agent_message, delegated_message, quote_headers};
+        let index = SearchIndex::in_memory().unwrap();
+        let mut chat = make_chat("lead", "Space", None, Utc::now());
+        chat.role = Some(pacific_proto::ThreadRole::Coordinator);
+        let report = agent_message("secretlead", "a", "internalreport");
+        chat.last_message_preview = Some(report.chars().take(120).collect());
+        let entries = [
+            text_entry("a", MessageRole::User, &report, 1),
+            text_entry("b", MessageRole::User, &delegated_message("b", "b", "handover"), 2),
+            text_entry("c", MessageRole::User, &pacific_proto::delegation::opening_message(Some("privatewake"), None, None), 3),
+            text_entry("d", MessageRole::Assistant, "scratchpad", 4),
+            tool_entry("e", ToolCall::Exec { command: "privatecommand".into() }, Some("privateresult"), false, 5),
+            text_entry("f", MessageRole::User, &quote_headers(&agent_message("c", "c", "userquote")), 6),
+            text_entry("reply:g", MessageRole::Assistant, "published", 7),
+        ];
+        let hits = |q: &str| index.search_threads(q, false, 10).unwrap().len();
+        index.index_chat(&chat, "idle", None, None, 0, &entries[..5]).unwrap();
+        assert_eq!(hits("secretlead"), 0, "no preview fallback");
+        index.index_chat(&chat, "idle", None, None, 0, &entries).unwrap();
+        for q in ["internalreport", "handover", "privatewake", "scratchpad", "privatecommand", "privateresult"] {
+            assert_eq!(hits(q), 0, "{q}");
+        }
+        assert_eq!(hits("userquote"), 1);
+        assert_eq!(hits("published"), 1);
+        chat.role = None;
+        index.index_chat(&chat, "idle", None, None, 0, &entries).unwrap();
+        assert_eq!(hits("internalreport"), 1);
+        assert_eq!(hits("privateresult"), 1);
     }
 
     #[test]
