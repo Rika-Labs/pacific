@@ -22,6 +22,7 @@ import {
   boatControl,
   boatState,
   call,
+  legacyChild,
   newUser,
   readySession,
   runnerToken,
@@ -525,16 +526,9 @@ describe("fork noEnv:true, scrub hardening, sharedSandbox retry/attach & Boat UR
   it("resolves host session in retrySession & attachLocalChat for sharedSandbox children", async () => {
     const u = newUser("sh-host");
     const main = await readySession(u);
-    const runner = `Bearer ${await runnerToken(u, main.deviceId, main.key)}`;
     const childId = `sh-r2-${rand()}`;
 
-    const created = await call("POST", `/cloud/${u.orgId}/sessions`, runner, {
-      chatId: childId,
-      parentChatId: main.chatId,
-      placement: "shared",
-      config: { harness: "claude-code" }
-    });
-    expect(created.status).toBe(200);
+    await legacyChild(u, main.chatId, childId);
 
     // Put child into state='error' with NO runnerKey while parent is ready.
     // Calling retry/attach must operate on host, NOT call beginProvision on child!

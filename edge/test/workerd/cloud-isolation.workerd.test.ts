@@ -21,6 +21,7 @@ import {
   boatControl,
   boatState,
   call,
+  legacyChild,
   newUser,
   readySession,
   runnerToken,
@@ -495,16 +496,9 @@ describe("hostPort safety, sharedSandbox lifecycle & fork scrubbing", () => {
   it("derives shared child state from parent and cascade-deletes shared children when parent is deleted", async () => {
     const u = newUser("sh");
     const main = await readySession(u);
-    const runner = `Bearer ${await runnerToken(u, main.deviceId, main.key)}`;
     const childId = `sh-child-${rand()}`;
 
-    const created = await call("POST", `/cloud/${u.orgId}/sessions`, runner, {
-      chatId: childId,
-      parentChatId: main.chatId,
-      placement: "shared",
-      config: { harness: "claude-code" }
-    });
-    expect(created.status).toBe(200);
+    await legacyChild(u, main.chatId, childId);
 
     // Put parent to sleep -> shared child dynamically reflects sleeping state
     expect((await call("POST", `/cloud/${u.orgId}/sessions/${main.chatId}/sleep`, userBearer(u), {})).status).toBe(200);

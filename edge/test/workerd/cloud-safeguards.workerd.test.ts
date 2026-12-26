@@ -17,6 +17,7 @@ import type { Env } from "../../src/env";
 import {
   boatState,
   call,
+  legacyChild,
   newUser,
   readySession,
   runnerToken,
@@ -43,6 +44,7 @@ describe("isChildConfig accepts all 11 Cloud harnesses and rejects unknown", () 
     const main = await readySession(u);
     const runner = `Bearer ${await runnerToken(u, main.deviceId, main.key)}`;
 
+    await accountStub(u).setLimits({ maxAwake: 16, maxSessions: 16 });
     expect(CLOUD_AGENTS.length).toBe(11);
     for (const harness of CLOUD_AGENTS) {
       const childId = `h-${harness}-${rand()}`.slice(0, 64);
@@ -265,16 +267,9 @@ describe("isHttpsUrl DNS/length checks, attachLocalChat host guard & handoff mis
   it("does not overwrite a parent host handoffEpoch when attaching a shared child in error state", async () => {
     const u = newUser("attach-epoch");
     const main = await readySession(u);
-    const runner = `Bearer ${await runnerToken(u, main.deviceId, main.key)}`;
     const childId = `sh-r3-${rand()}`;
 
-    const created = await call("POST", `/cloud/${u.orgId}/sessions`, runner, {
-      chatId: childId,
-      parentChatId: main.chatId,
-      placement: "shared",
-      config: { harness: "opencode" }
-    });
-    expect(created.status).toBe(200);
+    await legacyChild(u, main.chatId, childId);
 
     await runInDurableObject(accountStub(u), async (inst, state) => {
       const hostRec = (await state.storage.get<Record<string, unknown>>(`session:${main.chatId}`))!;

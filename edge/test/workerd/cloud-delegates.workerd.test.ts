@@ -3,8 +3,10 @@ import { describe, expect, it } from "vitest";
 import { encodeHlc, type Op } from "../../src/registry-core";
 import {
   call,
+  enableCloud,
   enrollCodeFor,
   enroll,
+  legacyChild,
   newUser,
   readySession,
   runnerKey,
@@ -82,6 +84,55 @@ const startChild = (u: TestUser, runner: string, threadId: string, parentThreadI
   call("POST", `/cloud/${u.orgId}/sessions`, runner, { chatId: threadId, parentChatId: parentThreadId, config: { harness: "codex" }, ...body });
 
 describe("Cloud delegates", () => {
+  it("hosts a projectless isolated Space and keeps its visible members separate from side threads", async () => {
+    const u = newUser("space");
+    await enableCloud(u);
+    const user = userBearer(u);
+    const id = `space-${rand()}`;
+    const start = await call("POST", "/cloud/org1/sessions", user, { chatId: id, projectless: true, reach: "isolated" });
+    expect(start.status, await start.clone().text()).toBe(200);
+    const { deviceId } = await start.json() as { deviceId: string };
+    const key = await runnerKey();
+    expect((await enroll(u, deviceId, await enrollCodeFor(deviceId), key.publicKey)).status).toBe(200);
+    await waitForSession(u, id, "ready");
+    const runner = `Bearer ${await runnerToken(u, deviceId, key)}`;
+    const push = await call("POST", "/registry/org1/push?device=laptop", user, {
+      batch: rand(), ops: [upsert("chats", id, { deviceId, role: "coordinator", hostEpoch: 2 }, "laptop")]
+    });
+    expect(push.status).toBe(200);
+    const member = `member-${rand()}`;
+    const res = await call("POST", "/cloud/org1/sessions", runner, { chatId: member, coordinatorId: id, config: { harness: "codex" } });
+    expect(res.status, await res.clone().text()).toBe(200);
+    const row = find(await rows(runner), "chats", member)!.fields;
+    expect(row.coordinatorId).toBe(id);
+    expect(row.deviceId).not.toBe(deviceId);
+    for (const field of ["parentChatId", "childKind", "spaceId", "role"]) expect(row[field]).toBeUndefined();
+    expect((await call("GET", `/chat2/${member}/stats`, runner)).status).toBe(200);
+    expect(find(await rows(user), "chats", id)?.fields.hostEpoch).toBe(2);
+    const busy = await startChild(u, runner, `busy-${rand()}`, id, { placement: "shared" });
+    expect(await busy.json()).toMatchObject({ error: "too_many_awake" });
+  });
+
+  it("allows a Space to target a known local device with devices reach and cannot forge a move", async () => {
+    const { user, runner, main } = await world();
+    await call("POST", "/registry/org1/push?device=laptop", user, {
+      batch: rand(), ops: [
+        upsert("chats", main.chatId, { role: "coordinator" }, "laptop"),
+        upsert("devices", "laptop", { name: "Laptop" }, "laptop")
+      ]
+    });
+    const local = { deviceId: "laptop", parentChatId: null, coordinatorId: main.chatId, hostEpoch: null, dormantCloudDeviceId: null };
+    const result = await call("POST", `/registry/org1/push?device=${main.deviceId}`, runner, {
+      batch: rand(), ops: [
+        upsert("chats", "local", local, main.deviceId),
+        upsert("chats", "forged", { ...local, hostEpoch: 5 }, main.deviceId),
+        upsert("chats", "shared", { ...local, deviceId: main.deviceId }, main.deviceId)
+      ]
+    });
+    expect(await result.json()).toMatchObject({ applied: 1, rejected: [{ id: "forged" }, { id: "shared" }] });
+    expect(find(await rows(user), "chats", "local")?.fields).toMatchObject({ coordinatorId: main.chatId, deviceId: "laptop" });
+  });
+
   it("a delegate never takes an existing or deleted thread's id", async () => {
     const { u, user, main, other, runner } = await world();
     const laptopThread = `laptop-${rand()}`;
@@ -110,7 +161,7 @@ describe("Cloud delegates", () => {
   it("a main thread's machine starts a child on a machine of its own, with its thread row", async () => {
     const { u, user, main, runner } = await world();
     const child = `child-${rand()}`;
-    const started = await startChild(u, runner, child, main.chatId);
+    const started = await startChild(u, runner, child, main.chatId, { labels: ["review"], stackedOn: "branch" });
     expect(started.status, await started.clone().text()).toBe(200);
     const { deviceId } = (await started.json()) as { deviceId: string };
     expect(deviceId).not.toBe(main.deviceId);
@@ -120,6 +171,9 @@ describe("Cloud delegates", () => {
       deviceId,
       parentChatId: main.chatId,
       childKind: "subagent",
+      isolation: "cloud",
+      labels: ["review"],
+      stackedOn: "branch",
       spaceId: main.spaceId,
       roomGen: 2,
       archived: false,
@@ -134,6 +188,19 @@ describe("Cloud delegates", () => {
     const startedSide = await startChild(u, runner, side, main.chatId, { childKind: "side" });
     expect(startedSide.status, await startedSide.clone().text()).toBe(200);
     expect(find(await rows(user), "chats", side)?.fields.childKind).toBe("side");
+  });
+
+  it("carries a stricter harness policy to a nested machine", async () => {
+    const { u, main, runner } = await world();
+    const child = `child-${rand()}`;
+    const made = await startChild(u, runner, child, main.chatId, { maxDepth: 1, forkFromParent: false });
+    expect(made.status).toBe(200);
+    const { deviceId } = await made.json() as { deviceId: string };
+    const key = await runnerKey();
+    expect((await enroll(u, deviceId, await enrollCodeFor(deviceId), key.publicKey)).status).toBe(200);
+    const grandchild = await startChild(u, `Bearer ${await runnerToken(u, deviceId, key)}`, `g-${rand()}`, child, { maxDepth: 3 });
+    expect(grandchild.status).toBe(409);
+    expect(await grandchild.json()).toMatchObject({ error: "depth_limit" });
   });
 
   it("sees and reaches its children and every other thread, but hosts only its own room", async () => {
@@ -171,7 +238,22 @@ describe("Cloud delegates", () => {
     expect((await call("DELETE", `/cloud/${u.orgId}`, runner)).status).toBe(403);
   });
 
-  it("starts children only for the thread it hosts, and children start none", async () => {
+  it("gives new work from a historical shared thread a dedicated machine", async () => {
+    const { u, runner, main } = await world();
+    const old = `old-${rand()}`;
+    const next = `next-${rand()}`;
+    await legacyChild(u, main.chatId, old);
+    const started = await startChild(u, runner, next, old);
+    expect(started.status, await started.clone().text()).toBe(200);
+    const { deviceId } = await started.json() as { deviceId: string };
+    expect(deviceId).not.toEqual(main.deviceId);
+    expect(find(await rows(userBearer(u)), "chats", next)?.fields).toMatchObject({
+      parentChatId: old, rootChatId: main.chatId, depth: 2
+    });
+    expect((await call("DELETE", `/cloud/${u.orgId}/sessions/${next}`, runner)).status).toBe(200);
+  });
+
+  it("starts nested delegates on their own machines within the harness depth limit", async () => {
     const { u, main, other, runner } = await world();
     expect((await startChild(u, runner, `x-${rand()}`, other.chatId)).status).toBe(403);
     const asUser = await call("POST", `/cloud/${u.orgId}/sessions`, runner, {
@@ -180,7 +262,6 @@ describe("Cloud delegates", () => {
       repo: { fullName: "someone/else", cloneUrl: "https://github.com/someone/else.git", defaultBranch: "main" }
     });
     expect(asUser.status).toBe(403);
-    expect((await startChild(u, runner, `x-${rand()}`, main.chatId, { config: { harness: "cursor" }, placement: "shared" })).status).toBe(200);
     expect((await startChild(u, runner, `x-${rand()}`, main.chatId, { config: { harness: "unknown-harness" } })).status).toBe(400);
 
     const child = `child-${rand()}`;
@@ -188,9 +269,18 @@ describe("Cloud delegates", () => {
     const key = await runnerKey();
     expect((await enroll(u, deviceId, await enrollCodeFor(deviceId), key.publicKey)).status).toBe(200);
     const childRunner = `Bearer ${await runnerToken(u, deviceId, key)}`;
-    const grandchild = await startChild(u, childRunner, `g-${rand()}`, child);
-    expect(grandchild.status).toBe(403);
-    expect(await grandchild.json()).toMatchObject({ error: "too_deep" });
+    const denied = await startChild(u, childRunner, `g-${rand()}`, child, { maxDepth: 1 });
+    expect(await denied.json()).toMatchObject({ error: "depth_limit" });
+    expect((await call("POST", `/cloud/${u.orgId}/sessions/${main.chatId}/sleep`, userBearer(u), {})).status).toBe(200);
+    await waitForSession(u, main.chatId, "sleeping");
+    const grandchild = `g-${rand()}`;
+    const started = await startChild(u, childRunner, grandchild, child, { placement: "shared", treePath: "1.1" });
+    expect(started.status, await started.clone().text()).toBe(200);
+    const grand = await started.json() as { deviceId: string };
+    expect([main.deviceId, deviceId]).not.toContain(grand.deviceId);
+    expect(find(await rows(userBearer(u)), "chats", grandchild)?.fields).toMatchObject({
+      parentChatId: child, deviceId: grand.deviceId, depth: 2, rootChatId: main.chatId, treePath: "1.1"
+    });
   });
 
   it("wakes a sleeping Cloud thread when it sends to it, as a person's send would", async () => {
