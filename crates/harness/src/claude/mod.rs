@@ -525,6 +525,9 @@ impl ClaudeHarness {
                 }
                 cmd.env("ENABLE_CLAUDEAI_MCP_SERVERS", "false");
             }
+            if let Some(path) = request.env.get(crate::PACIFIC_SKILLS_DIR) {
+                cmd.args(["--plugin-dir", path]);
+            }
             if let Some(instr) = request
                 .system_instructions
                 .as_deref()

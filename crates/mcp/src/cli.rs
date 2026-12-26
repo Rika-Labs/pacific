@@ -2047,6 +2047,38 @@ mod tests {
             assert!(text.contains("list_devices\tlist_devices()"), "{text}");
             assert!(!text.contains("pacific_discover"), "{text}");
 
+            for (id, tool, args) in [
+                (7, "list_pacific_skills", json!({})),
+                (8, "read_pacific_skill", json!({"name":"drive"})),
+            ] {
+                let discover = post_mcp(json!({
+                    "jsonrpc": "2.0", "id": id + 100, "method": "tools/call",
+                    "params": {"name": "pacific_discover", "arguments": {"tool": tool}}
+                }));
+                assert_eq!(discover["result"]["structuredContent"]["name"], tool);
+                let response = post_mcp(json!({
+                    "jsonrpc":"2.0", "id":id, "method":"tools/call",
+                    "params":{"name":"pacific_call", "arguments":{"kind":"pacific", "tool":tool, "arguments":args}}
+                }));
+                assert_eq!(response["result"]["isError"], false, "{response}");
+                let value = &response["result"]["structuredContent"];
+                let mut out = Vec::new();
+                exec_tool(
+                    &ep_for_mcp,
+                    &["call".into(), tool.into(), args.to_string(), "--json".into()],
+                    Some(""), &mut out, &mut err,
+                ).unwrap();
+                let result: Value = serde_json::from_slice(&out).unwrap();
+                let cli = &result["structuredContent"];
+                assert_eq!(cli, value);
+                if id == 7 {
+                    assert_eq!(cli["skills"].as_array().unwrap().len(), 14);
+                    assert!(cli["skills"][0].get("content").is_none());
+                } else {
+                    assert!(cli["content"].as_str().unwrap().contains("write_drive_file"));
+                }
+            }
+
             // BM25 + fuzzy typo search in `pacific tool list --search`.
             let mut out = Vec::new();
             exec_tool(

@@ -3,13 +3,14 @@ mod coordinator;
 pub mod http;
 pub mod hygiene;
 mod jsonrpc;
+pub mod skills;
 pub mod pool;
 pub mod proxy;
 mod tools;
 mod transcript;
 mod pacific;
 
-pub use coordinator::{coordinator_instructions, thread_instructions};
+pub use coordinator::{coordinator_goal, coordinator_instructions, thread_instructions};
 pub use http::{ExternalMcpProxy, ExternalProxyRequest, ExternalProxyResponse};
 pub use jsonrpc::{cli_instructions, serve_stdio};
 pub use pool::{

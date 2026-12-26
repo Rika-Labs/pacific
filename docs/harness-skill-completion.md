@@ -64,6 +64,25 @@ These controls change completion, not arbitrary typed text. Selecting a skill
 stores its identity in the composer. Literal dollar signs, code, and unselected
 text retain their meaning.
 
+## Built-in Pacific guides
+
+The runner and the engine inside Pacific.app embed the same guides. Use
+`pacific tool call list_pacific_skills` for the topics and descriptions, then
+`pacific tool call read_pacific_skill '{"name":"drive"}'` to read one guide.
+Bridge sessions call those tools through `pacific_call`. The guide catalog
+works independently of provider discovery and accepts only built-in names.
+
+In the composer, look for `pacific` or a topic such as `pacific-drive`. The
+engine keeps versioned copies in its own data directory so file references
+survive restarts. An existing skill with the same name takes precedence, even
+if disabled. Pacific leaves home and project skill directories untouched.
+
+Claude Code also gets a private `pacific-guides` plugin directory for the run.
+Pi loads the directory of skill files through `--skill`. Codex receives typed
+skill references on selection. Other adapters use explicit file references.
+The session instructions carry a short topic index and current workspace
+context, including when resuming a conversation.
+
 ## Discovery and delivery
 
 Discovery runs on the selected host in the project directory. Codex uses its

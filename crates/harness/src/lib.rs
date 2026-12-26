@@ -524,6 +524,8 @@ pub mod process;
 mod scratch;
 pub mod shell_env;
 pub(crate) mod skills;
+/// Private run-scoped directory prepared by Pacific's harness registry.
+pub const PACIFIC_SKILLS_DIR: &str = "PACIFIC_BUILTIN_SKILLS_DIR";
 #[cfg(windows)]
 pub mod windows_process;
 

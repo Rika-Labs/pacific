@@ -448,6 +448,10 @@ impl Harness for PiHarness {
                 .and_then(|exe| crate::executable::binary_version(&exe));
             args.extend(no_mcp_arg(version));
         }
+        if let Some(path) = request.env.get(crate::PACIFIC_SKILLS_DIR) {
+            args.push("--skill".into());
+            args.push(Path::new(path).join("skills").to_string_lossy().into_owned());
+        }
         args.extend(append_system_prompt_args(&request));
         let process = self.spawn(
             Path::new(&request.cwd),

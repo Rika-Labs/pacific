@@ -4473,6 +4473,14 @@ impl RpcService for EngineRpc {
                     .discover_skills(p.harness, &root)
                     .await
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
+                let data = self.repos.data_dir().to_owned();
+                let skills = tokio::task::spawn_blocking(move || {
+                    let mut skills = skills?;
+                    crate::registry::builtin_skills::merge(&data, &mut skills);
+                    Some(skills)
+                })
+                .await
+                .map_err(|e| RpcError::Failed(e.to_string()))?;
                 RpcReply::value(&skills)
             }
             methods::LIST_COMMANDS => {
