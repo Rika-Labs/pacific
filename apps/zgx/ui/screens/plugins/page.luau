@@ -253,7 +253,7 @@ local Control = ui.component(function(props: { now: State<any>, on: string? }): 
 		ui.switch(function(): string
 			return kind(now:get())
 		end, {
-			switch = ds.Switch {
+			switch = ds.Settings.Switch {
 				value = on,
 				label = function(): string
 					return now:get().name

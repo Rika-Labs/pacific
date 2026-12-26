@@ -3,9 +3,8 @@ local Links = require("@ds/links")
 local Icon = require("@self/icon")
 local Tile = require("@self/tile")
 local control = require("@self/control")
-local material = require("@self/material")
-local SectionTitle = require("@self/section_title")
-local Hint = require("@self/hint")
+local Switch = require("@self/switch")
+local Select = require("@self/select")
 local FadeText = require("@self/fade_text")
 local PrivateText = require("@self/private_text")
 local look = require("@self/look")
@@ -21,13 +20,34 @@ local MIN_TEXT = 180
 local CHEVRON = 14
 local SEARCH_INK = 1.5
 
-M.TEXT_INSET = 17
+local EDGE = 0.5
+local NAV_GAP = ui.raw(1, "between settings navigation rows")
+M.SECTION_GAP = ui.raw(40, "space between settings sections")
+local ROW_HEIGHT = 64
+
+-- The shell supplies the 24-point gutters outside this measure.
+M.MEASURE = 768 - 2 * 24
+local WIDE_MEASURE = 1024 - 2 * 24
+M.TEXT_INSET = 16 + EDGE
 
 function M.inset(pad: number?): any
-	return ui.raw(M.TEXT_INSET - (pad or 0), "a row's 16 inset, past the card's 1 edge")
+	return ui.raw(M.TEXT_INSET - (pad or 0), "a row's 16 inset, past the card's edge")
+end
+
+function M.Switch(props: Switch.Props): Node
+	local small = table.clone(props)
+	small.size = "sm"
+	return Switch(small)
+end
+
+function M.Select(props: Select.Props): Node
+	local inline = table.clone(props)
+	inline.inline = true
+	return Select(inline)
 end
 
 export type PageProps = {
+	wide: boolean?,
 	title: control.Live<string> | Message,
 	description: (control.Live<string> | Message)?,
 	trail: Node?,
@@ -52,7 +72,7 @@ function M.Page(props: PageProps): Node
 		grow = 1,
 		min_w = 0,
 		w_full = if props.aside then top else true,
-		gap = "$space.6",
+		gap = M.SECTION_GAP,
 		table.unpack(children),
 	}
 	local body: Node
@@ -83,10 +103,10 @@ function M.Page(props: PageProps): Node
 	end
 	return ui.column {
 		w_full = true,
-		max_w = ui.theme.get("pacific.settings.measure") :: number?,
-		gap = "$space.6",
+		max_w = if props.wide then WIDE_MEASURE else M.MEASURE,
+		self = "center",
+		gap = M.SECTION_GAP,
 		ui.row {
-			px = M.inset(),
 			gap = "$space.3",
 			items = "end",
 			flex_wrap = true,
@@ -95,7 +115,7 @@ function M.Page(props: PageProps): Node
 				basis = 0,
 				min_w = MIN_TEXT,
 				gap = "$space.1",
-				ui.text { props.title, literal = true, heading = 1, text_size = "$font.size.xl", line_height = "$font.line.xl", weight = "$font.weight.semibold", color = "$text.primary" },
+				ui.text { props.title, literal = true, heading = 1, text_size = "$pacific.prose.h1.size", line_height = "$pacific.prose.h1.line", weight = "$font.weight.medium", color = "$text.primary" },
 				if props.description
 					then ui.text { props.description, literal = true, text_size = "$font.size.md", line_height = 20, color = "$text.secondary", wrap = true }
 					else nil,
@@ -103,7 +123,7 @@ function M.Page(props: PageProps): Node
 			if props.trail and props.trail_top
 				then ui.row {
 					self = "start",
-					min_h = ui.theme.get("font.line.xl") :: number?,
+					min_h = "$pacific.prose.h1.line",
 					items = "center",
 					props.trail,
 				}
@@ -128,15 +148,39 @@ function M.Section(props: SectionProps): Node
 	local head: Node? = nil
 	if props.title or props.description then
 		head = ui.column {
-			px = M.inset(),
 			gap = "$space.1",
-			if props.title then SectionTitle { props.title, trail = props.trail, heading = 2 } else nil,
-			if props.description then Hint { props.description } else nil,
+			if props.title then ui.row {
+				w_full = true,
+				gap = "$space.2",
+				items = "center",
+				ui.text {
+					props.title,
+					literal = true,
+					heading = 2,
+					grow = 1,
+					min_w = 0,
+					wrap = true,
+					text_size = "$pacific.prose.small.size",
+					line_height = "$pacific.prose.small.line",
+					weight = "$font.weight.medium",
+					color = "$text.primary",
+				},
+				props.trail,
+			} else nil,
+			if props.description then ui.text {
+				props.description,
+				literal = true,
+				text_size = "$font.size.md",
+				line_height = "$font.line.md",
+				weight = "$font.weight.regular",
+				color = "$text.tertiary",
+				wrap = true,
+			} else nil,
 		}
 	end
 	return ui.column {
 		w_full = true,
-		gap = "$space.2",
+		gap = "$space.4",
 		role = "group",
 		label = props.title,
 		head,
@@ -147,8 +191,8 @@ end
 function M.Rule(): Node
 	return ui.div {
 		class = "settings-rule",
-		h = 1,
-		w_full = true,
+		h = EDGE,
+		mx = "$space.4",
 		shrink = 0,
 		bg = "$pacific.settings.rule",
 		aria_hidden = true,
@@ -157,6 +201,17 @@ end
 
 function M.Later(on: () -> boolean, row: Node): Node
 	return ui.show(on, ui.column { w_full = true, M.Rule(), row })
+end
+
+function M.Card(props: ContainerProps): Node
+	local card = table.clone(props)
+	card.w_full = props.w_full ~= false
+	card.rounded = "$radius.lg"
+	card.bg = "$pacific.settings.card"
+	card.border = EDGE
+	card.border_color = props.border_color or "$pacific.settings.edge"
+	card.overflow = "hidden"
+	return ui.column(card)
 end
 
 export type GroupProps = { [number]: Child }
@@ -171,13 +226,7 @@ function M.Group(props: GroupProps): Node
 		table.insert(items, c)
 		n += 1
 	end
-	return ui.column {
-		w_full = true,
-		rounded = "$radius.xl",
-		bg = material.pick("$pacific.settings.tint", "$pacific.settings.card"),
-		border = 1,
-		border_color = "$pacific.settings.edge",
-		overflow = "hidden",
+	return M.Card {
 		table.unpack(items),
 	}
 end
@@ -210,13 +259,7 @@ function M.Each(list: State<{ any }>, row: (item: any, i: number, now: State<any
 		function(): boolean
 			return #list:get() > 0
 		end,
-		ui.column {
-			w_full = true,
-			rounded = "$radius.xl",
-			bg = material.pick("$pacific.settings.tint", "$pacific.settings.card"),
-			border = 1,
-			border_color = "$pacific.settings.edge",
-			overflow = "hidden",
+		M.Card {
 			ui.each(list, function(item: any, i: number, now: State<any>): Node
 				return ui.column {
 					w_full = true,
@@ -224,7 +267,7 @@ function M.Each(list: State<{ any }>, row: (item: any, i: number, now: State<any
 						function(): boolean
 							return not first(item)
 						end,
-						M.Rule()
+						M.Rule
 					),
 					if opts.wash then CatalogRow { row = row(item, i, now) } else row(item, i, now),
 				}
@@ -295,20 +338,14 @@ function M.EachList(list: State<{ any }>, row: (item: any, i: State<number>, now
 		function(): boolean
 			return #unique:get() > 0
 		end,
-		ui.column {
-			w_full = true,
-			rounded = "$radius.xl",
-			bg = "$pacific.settings.card",
-			border = 1,
-			border_color = "$pacific.settings.edge",
-			overflow = "hidden",
+		M.Card {
 			ui.list {
 				data = unique,
 				key = opts.key,
 				heights = function(): { number }
 					local out: { number } = {}
 					for i, item in unique:get() do
-						out[i] = opts.height(item) + (if i > 1 then 1 else 0)
+						out[i] = opts.height(item) + (if i > 1 then EDGE else 0)
 					end
 					return out
 				end,
@@ -330,7 +367,7 @@ function M.EachList(list: State<{ any }>, row: (item: any, i: State<number>, now
 							function(): boolean
 								return i:get() > 1
 							end,
-							M.Rule()
+							M.Rule
 						),
 						row(item, i, now),
 					}
@@ -345,8 +382,8 @@ function M.truncated_row_h(lead: number?): number
 	local function token(name: string, default: number): number
 		return scaled[name] or (ui.theme.get(name) :: number?) or default
 	end
-	local words = token("font.line.md", 18) + token("pacific.space.hair", 2) + token("font.line.sm", 16)
-	return math.max(token("pacific.settings.row", 52), 2 * token("space.3", 12) + math.max(words, lead or 0))
+	local words = 2 * token("font.line.md", 18)
+	return math.max(ROW_HEIGHT, 2 * token("space.3", 12) + math.max(words, lead or 0))
 end
 
 export type RowProps = {
@@ -374,7 +411,6 @@ function M.Row(props: RowProps): Node
 	local text = ui.column {
 		grow = 1,
 		min_w = 0,
-		gap = "$pacific.space.hair",
 		ui.row {
 			gap = "$space.2",
 			items = "center",
@@ -420,14 +456,15 @@ function M.Row(props: RowProps): Node
 			then PrivateText {
 				props.description,
 				truncate = props.truncate,
-				text_size = "$font.size.sm",
-				line_height = "$font.line.sm",
+				text_size = "$font.size.md",
+				line_height = "$font.line.md",
+				weight = "$font.weight.regular",
 				color = "$text.tertiary",
 			}
 			elseif props.description and props.truncate
-			then FadeText { props.description, min_w = 0, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.tertiary" }
+			then FadeText { props.description, min_w = 0, text_size = "$font.size.md", line_height = "$font.line.md", weight = "$font.weight.regular", color = "$text.tertiary" }
 			elseif props.description
-			then ui.text { props.description, literal = true, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.tertiary", wrap = true }
+			then ui.text { props.description, literal = true, text_size = "$font.size.md", line_height = "$font.line.md", weight = "$font.weight.regular", color = "$text.tertiary", wrap = true }
 			else nil,
 		if props.detail
 			then ui.show(function(): boolean
@@ -483,9 +520,10 @@ function M.Row(props: RowProps): Node
 	end
 	local row: { [any]: any } = {
 		w_full = true,
+		min_h = ROW_HEIGHT,
 		px = "$space.4",
 		py = "$space.3",
-		gap = if props.stacked then "$space.3" else "$space.4",
+		gap = if props.stacked then "$space.3" else "$space.5",
 		disabled = props.disabled,
 		opacity = if props.disabled
 			then function(): any
@@ -533,7 +571,7 @@ function M.Row(props: RowProps): Node
 			text,
 		})
 		if trail then
-			table.insert(row, ui.row { shrink = 0, max_w = ui.theme.get("pacific.settings.control") :: number?, items = "center", justify = "end", trail })
+			table.insert(row, ui.row { shrink = 0, min_h = control.H.sm, max_w = ui.theme.get("pacific.settings.control") :: number?, items = "center", justify = "end", trail })
 		end
 	end
 	return ui.row(row)
@@ -562,10 +600,10 @@ function M.Nav(props: NavProps): Node
 		if item.heading then
 			return ui.row {
 				h = "$pacific.menu.heading",
+				pt = "$space.1",
 				px = "$space.2",
-				pt = "$space.2",
 				items = "center",
-				ui.text { item.heading, literal = true, text_size = "$font.size.xs", weight = "$font.weight.medium", color = "$text.tertiary" },
+				ui.text { item.heading, literal = true, text_size = "$font.size.sm", weight = "$font.weight.medium", color = "$text.tertiary" },
 			}
 		else
 			local function on(): boolean
@@ -590,7 +628,7 @@ function M.Nav(props: NavProps): Node
 				color = function()
 					return if on() then "$text.primary" else "$text.secondary"
 				end,
-				hover = { color = "$text.primary" },
+				hover = { color = "$text.primary", bg = "$hover" },
 				focus = { outline = "$pacific.focus.width", outline_color = "$pacific.focus.ring", outline_offset = -2 },
 				on_click = function()
 					if props.on_choose then
@@ -603,14 +641,14 @@ function M.Nav(props: NavProps): Node
 					then Tile {
 						label = item.tile.label,
 						hue = if item.tile.svg then nil else item.tile.hue,
-						size = 16,
+						size = 14,
 						inside = if item.tile.svg
 							then ui.svg { code = item.tile.svg, w = 10, h = 10, shrink = 0, tint = "$text.primary", aria_hidden = true }
 							else nil,
 					}
-					elseif item.icon then ui.div { shrink = 0, y = -0.5, Icon { name = item.icon, size = 16 } }
+					elseif item.icon then ui.div { shrink = 0, y = -0.5, Icon { name = item.icon, size = 14 } }
 					else nil,
-				ui.text { item.label or "", literal = true, text_size = "$font.size.md" },
+				FadeText { item.label or "", grow = 1, text_size = "$font.size.md", weight = "$font.weight.medium" },
 			}
 		end
 	end
@@ -655,14 +693,14 @@ function M.Nav(props: NavProps): Node
 					return item.value or `heading:{item.heading}`
 				end,
 				w_full = true,
-				gap = "$pacific.list.gap",
+				gap = NAV_GAP,
 			})
 		)
 	end
 	local function pages(): Node
 		return ui.column {
 			w_full = true,
-			gap = "$pacific.list.gap",
+			gap = NAV_GAP,
 			role = "tablist",
 			label = locale.t("ds.settings.nav.pages"),
 			focus_group = "vertical",
@@ -673,6 +711,7 @@ function M.Nav(props: NavProps): Node
 		return ui.scroll {
 			w_full = true,
 			grow = 1,
+			basis = 0,
 			min_h = 0,
 			fade = { 12, 12 },
 			fade_overflow = true,
@@ -687,8 +726,7 @@ function M.Nav(props: NavProps): Node
 	return ui.column {
 		w = if width
 			then function(): number
-				local w = math.clamp(width:get(), lo, hi)
-				return if props.card then ui.raw(math.max(w - 2, 0), "inside the settings card's 1-point edge") else w
+				return math.clamp(width:get(), lo, hi)
 			end
 			else props.w or 200,
 		h_full = true,
@@ -698,7 +736,7 @@ function M.Nav(props: NavProps): Node
 		px = "$space.2",
 		pb = "$space.2",
 		pt = if props.top then ui.raw(props.top + (ui.theme.get("space.2") :: number), "the title bar's strip over the rows, then the list's own inset") else "$space.2",
-		gap = "$pacific.list.gap",
+		gap = "$space.2",
 		ui.div {
 			absolute = true,
 			right = 0,
@@ -713,15 +751,21 @@ function M.Nav(props: NavProps): Node
 				return if props.card then "#00000000" else "$border.subtle"
 			end,
 		},
-		if #leads > 0 then ui.column { w_full = true, gap = "$pacific.list.gap", table.unpack(leads) } else nil,
+		if #leads > 0 then ui.column { w_full = true, shrink = 0, table.unpack(leads) } else nil,
 		props.head,
 		if props.hide_rows
 			then ui.show(function(): boolean
 				return not (props.hide_rows :: () -> boolean)()
-			end, scrolled(), ui.div { grow = 1, min_h = 0 })
+			end, scrolled())
 			else scrolled(),
 		props.foot,
-		if props.account then ui.div { w_full = true, shrink = 0, pt = "$space.1", props.account } else nil,
+		if props.account then ui.column {
+			w_full = true,
+			shrink = 0,
+			gap = "$space.2",
+			ui.div { h = EDGE, bg = "$border.subtle", aria_hidden = true },
+			props.account,
+		} else nil,
 		if width
 			then ui.div {
 				absolute = true,
@@ -826,7 +870,7 @@ function M.Catalog(props: CatalogProps): Node
 				w_full = true,
 				ui.show(function(): boolean
 					return not first(item)
-				end, M.Rule()),
+				end, M.Rule),
 				CatalogRow { row = props.row(item, i, now) },
 			}
 		end, { key = key, w_full = true })
@@ -854,7 +898,7 @@ function M.Catalog(props: CatalogProps): Node
 		w_full = true,
 		shrink = 0,
 		p = "$space.1",
-		theme = { radius = { md = control.nest("$radius.xl", 1, "$space.1") } },
+		theme = { radius = { md = control.nest("$radius.lg", EDGE, "$space.1") } },
 		SearchField {
 			value = query,
 			placeholder = props.search.placeholder,
@@ -862,18 +906,12 @@ function M.Catalog(props: CatalogProps): Node
 			size = "sm",
 			quiet = true,
 			w_full = true,
-			pl = M.TEXT_INSET - 1 - ((ui.theme.get("space.1") :: number?) or 4) - SEARCH_INK,
+			pl = M.TEXT_INSET - EDGE - ((ui.theme.get("space.1") :: number?) or 4) - SEARCH_INK,
 		},
 	}
 	local function card(): Node
-		return ui.column {
+		return M.Card {
 			id = "catalog-card",
-			w_full = true,
-			rounded = "$radius.xl",
-			bg = material.pick("$pacific.settings.tint", "$pacific.settings.card"),
-			border = 1,
-			border_color = "$pacific.settings.edge",
-			overflow = "hidden",
 			search,
 			M.Rule(),
 			ui.presence(function(): string

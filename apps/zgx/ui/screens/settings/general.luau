@@ -137,7 +137,7 @@ local function engine_switch(label: Message, read: () -> boolean?, write: (on: b
 			disabled = function()
 				return disabled ~= nil and disabled()
 			end,
-			ds.Switch {
+			ds.Settings.Switch {
 				value = on,
 				label = label,
 				on_change = function(v: boolean)
@@ -184,7 +184,7 @@ local function naming(): Node
 				chosen:set(v)
 			end
 		end)
-		return ds.Select {
+		return ds.Settings.Select {
 			value = chosen,
 			name = ui.t("settings.general.thread_naming.label"),
 			w = 200,
@@ -238,6 +238,7 @@ function M.view(): Node
 	return ds.Settings.Page {
 		title = ui.t("settings.general.title"),
 		ds.Settings.Section {
+			title = ui.t("settings.general.interface"),
 			ds.Settings.Group {
 				row("language", {
 					label = ui.t("settings.general.language.label"),
@@ -248,7 +249,7 @@ function M.view(): Node
 					end,
 					control = ui.div {
 						id = "settings-language",
-						ds.Select { value = language.chosen, name = ui.t("settings.general.language.label"), w = 180, options = language.options },
+						ds.Settings.Select { value = language.chosen, name = ui.t("settings.general.language.label"), w = 180, options = language.options },
 					},
 				}),
 				row("send_with", {
@@ -258,17 +259,17 @@ function M.view(): Node
 							then ui.t("settings.general.send_with.enter"):get()
 							else ui.t("settings.general.send_with.mod_enter"):get()
 					end,
-					control = ds.Select { value = prefs.send_with, name = ui.t("settings.general.send_with.label"), w = 128, options = prefs.SEND_WITH },
+					control = ds.Settings.Select { value = prefs.send_with, name = ui.t("settings.general.send_with.label"), w = 128, options = prefs.SEND_WITH },
 				}),
 				row("compact_mode", {
 					label = ui.t("settings.general.compact_mode.label"),
 					description = ui.t("settings.general.compact_mode.description"),
-					control = ds.Switch { value = prefs.compact_transcript, label = ui.t("settings.general.compact_mode.label") },
+					control = ds.Settings.Switch { value = prefs.compact_transcript, label = ui.t("settings.general.compact_mode.label") },
 				}),
 				row("escape_stops", {
 					label = ui.t("settings.general.escape_stops.label"),
 					description = ui.t("settings.general.escape_stops.description"),
-					control = ds.Switch { value = prefs.escape_stops, label = ui.t("settings.general.escape_stops.label") },
+					control = ds.Settings.Switch { value = prefs.escape_stops, label = ui.t("settings.general.escape_stops.label") },
 				}),
 				row("keep_running", {
 					label = ui.t("settings.general.keep_running.label"),
@@ -294,7 +295,7 @@ function M.view(): Node
 					then row("close_panel", {
 						label = ui.t("settings.general.close_panel.label"),
 						description = ui.t("settings.general.close_panel.description"),
-						control = ds.Switch { value = prefs.close_panel_with_last_tab, label = ui.t("settings.general.close_panel.label") },
+						control = ds.Settings.Switch { value = prefs.close_panel_with_last_tab, label = ui.t("settings.general.close_panel.label") },
 					})
 					else nil,
 			},
@@ -305,7 +306,7 @@ function M.view(): Node
 				row("hide_emails", {
 					label = ui.t("settings.general.hide_emails.label"),
 					description = ui.t("settings.general.hide_emails.description"),
-					control = ds.Switch { value = prefs.hide_emails, label = ui.t("settings.general.hide_emails.label") },
+					control = ds.Settings.Switch { value = prefs.hide_emails, label = ui.t("settings.general.hide_emails.label") },
 				}),
 				row("keep_threads_local", {
 					label = ui.t("settings.general.keep_threads_local.label"),

@@ -260,6 +260,7 @@ function M.Field(): Node
 		M.query:get()
 		M.at:set(1)
 	end)
+	local panel = if ui.theme.get("pacific.inset.bg") then "$pacific.inset.bg" else "$surface.raised"
 	local field = ds.SearchField {
 		value = M.query,
 		placeholder = ui.t("settings.search.placeholder"),
@@ -305,12 +306,21 @@ function M.Field(): Node
 		local function on(): boolean
 			return place() == M.at:get()
 		end
+		local option = ui.ref()
+		ui.effect(function()
+			local el = option:get()
+			if el and on() then
+				el:scroll_into_view({ block = "nearest", animate = false })
+			end
+		end)
 		return ui.row {
+			ref = option,
 			role = "option",
 			label = function()
 				return hit:get().title
 			end,
 			selected = on,
+			min_h = "$pacific.menu.row",
 			cursor = "pointer",
 			w_full = true,
 			px = "$space.2",
@@ -329,7 +339,7 @@ function M.Field(): Node
 				M.at:set(place() or 1)
 				M.open(hit:peek())
 			end,
-			ui.div { shrink = 0, y = -0.5, Icon { name = icon_of(hit:peek().page), size = 16 } },
+			ui.div { shrink = 0, y = -0.5, Icon { name = icon_of(hit:peek().page), size = 14 } },
 			ui.column {
 				grow = 1,
 				min_w = 0,
@@ -374,11 +384,20 @@ function M.Field(): Node
 		id = "settings-search",
 		w_full = true,
 		gap = "$space.2",
-		pb = "$space.2",
-		ui.div { ref = field_ref, w_full = true, field },
+		min_h = "$pacific.menu.row",
+		grow = function(): number
+			return if M.query:get() ~= "" then 1 else 0
+		end,
+		ui.div {
+			ref = field_ref,
+			w_full = true,
+			shrink = 0,
+			theme = { ["font.size.sm"] = "$font.size.md", ["pacific.field.glass"] = panel, ["pacific.field.bg"] = panel },
+			field,
+		},
 		ui.show(function()
 			return M.query:get() ~= ""
-		end, results),
+		end, ui.scroll { w_full = true, grow = 1, basis = 0, min_h = 0, results }),
 	}
 end
 

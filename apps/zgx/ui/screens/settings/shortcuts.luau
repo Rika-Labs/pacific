@@ -241,6 +241,7 @@ function M.view(): Node
 		})
 	end
 	return ds.Settings.Page {
+		wide = true,
 		title = ui.t("settings.shortcuts.title") :: any,
 		description = function(): string
 			if recording:get() then

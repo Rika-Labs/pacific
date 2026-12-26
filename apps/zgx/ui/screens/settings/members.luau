@@ -116,7 +116,7 @@ local function member_row(_m: store.Member, _i: number, m: State<store.Member>):
 			ui.show(can_change, ui.row {
 				gap = "$space.1",
 				items = "center",
-				ds.Select {
+				ds.Settings.Select {
 					value = role,
 					name = ui.t("settings.members.role_of", { name = member_name(first) }),
 					size = "sm",
@@ -411,7 +411,7 @@ local function page_body(key: string): Node
 	end
 	return ui.column {
 		w_full = true,
-		gap = "$space.6",
+		gap = ds.Settings.SECTION_GAP,
 		search.anchor(
 			"people",
 			ds.Settings.Section {

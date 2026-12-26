@@ -233,7 +233,7 @@ function M.view(): Node
 				row("keep_history", {
 					label = ui.t("settings.browser.keep_history.label"),
 					description = ui.t("settings.browser.keep_history.description"),
-					control = ds.Switch { value = data.keep_history, label = ui.t("settings.browser.keep_history.label") },
+					control = ds.Settings.Switch { value = data.keep_history, label = ui.t("settings.browser.keep_history.label") },
 				}),
 				row("clear_history", {
 					label = ui.t("settings.browser.clear_history.label"),
@@ -245,7 +245,7 @@ function M.view(): Node
 						items = "center",
 						ui.div {
 							id = "settings-browser-span",
-							ds.Select { value = span, name = ui.t("settings.browser.clear_history.span"), w = 144, options = span_options },
+							ds.Settings.Select { value = span, name = ui.t("settings.browser.clear_history.span"), w = 144, options = span_options },
 						},
 						ds.Button {
 							id = "settings-browser-clear",
@@ -284,6 +284,7 @@ function M.view(): Node
 			ui.show(function(): boolean
 				return total() > 0
 			end, ds.SearchField {
+				size = "sm",
 				value = query,
 				name = ui.t("settings.browser.history_search"),
 				placeholder = ui.t("settings.browser.history_search"),

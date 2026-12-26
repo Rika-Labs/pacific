@@ -162,12 +162,12 @@ M.view = ui.component(function(_: {}): Node
 				row("enabled", {
 					label = ui.t("settings.appshots.enabled.label"),
 					description = ui.t("settings.appshots.enabled.description"),
-					control = ds.Switch { value = Appshots.enabled, label = ui.t("settings.appshots.enabled.label") },
+					control = ds.Settings.Switch { value = Appshots.enabled, label = ui.t("settings.appshots.enabled.label") },
 				}),
 				row("sound", {
 					label = ui.t("settings.appshots.sound.label"),
 					description = ui.t("settings.appshots.sound.description"),
-					control = ds.Switch { value = Appshots.sound, label = ui.t("settings.appshots.sound.label") },
+					control = ds.Settings.Switch { value = Appshots.sound, label = ui.t("settings.appshots.sound.label") },
 				}),
 				row("shortcut", {
 					label = ui.t("settings.appshots.shortcut.label"),
@@ -189,7 +189,7 @@ M.view = ui.component(function(_: {}): Node
 						end
 						return ui.t("settings.appshots.destination.automatic_description"):get()
 					end,
-					control = ds.Select {
+					control = ds.Settings.Select {
 						value = Appshots.destination,
 						name = ui.t("settings.appshots.destination.label"),
 						w = 148,

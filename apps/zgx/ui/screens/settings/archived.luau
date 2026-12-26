@@ -383,6 +383,7 @@ function M.view(): Node
 			end,
 			ds.SearchField {
 				id = "archived-search",
+				size = "sm",
 				value = query,
 				name = locale.s("settings.archived.search"),
 				placeholder = locale.s("settings.archived.search"),
@@ -409,7 +410,7 @@ function M.view(): Node
 				return g.key
 			end,
 			direction = "column",
-			gap = "$space.6",
+			gap = ds.Settings.SECTION_GAP,
 			w_full = true,
 		}),
 		ui.show(

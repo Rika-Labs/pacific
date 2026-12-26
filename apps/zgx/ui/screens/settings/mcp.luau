@@ -2,7 +2,6 @@
 
 local ds = require("@ds")
 local ds_select = require("@ds/select")
-local material = require("@ds/material")
 local Menu = require("@ds/menu")
 local progress = require("@ds/progress")
 local toast = require("@ds/toast")
@@ -1254,7 +1253,7 @@ local function form_dialog(): Node
 			ds.Settings.Row {
 				label = ui.t("settings.mcp.form.sync"),
 				description = ui.t("settings.mcp.form.sync_description"),
-				control = ds.Switch { value = form_sync, label = ui.t("settings.mcp.form.sync") },
+				control = ds.Settings.Switch { value = form_sync, label = ui.t("settings.mcp.form.sync") },
 			},
 		}),
 		ui.show(function(): boolean
@@ -1672,13 +1671,7 @@ local ServiceCard = ui.component(function(props: { now: State<Service> }): Node
 		return if signs_in() then now:get().servers else {}
 	end)
 	local first = now:peek().servers[1]
-	return ui.column {
-		w_full = true,
-		rounded = "$radius.xl",
-		bg = material.pick("$pacific.settings.tint", "$pacific.settings.card"),
-		border = 1,
-		border_color = "$pacific.settings.edge",
-		overflow = "hidden",
+	return ds.Settings.Card {
 		class = "mcp-service",
 		ds.Settings.Row {
 			label = function(): string
@@ -1707,7 +1700,7 @@ local ServiceCard = ui.component(function(props: { now: State<Service> }): Node
 			control = ui.row {
 				gap = "$space.2",
 				items = "center",
-				ds.Switch {
+				ds.Settings.Switch {
 					value = on,
 					label = function(): string
 						local s = head()

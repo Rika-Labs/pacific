@@ -1,6 +1,6 @@
 local PAGE = "#settings-page"
 local NAV = "#settings-nav"
-local STEP, SLACK = 32, 2
+local STEP, SLACK = 40, 2
 
 local function span(app: any, words: string): (number, number)
 	for line in app:tree(PAGE):gmatch("[^\n]+") do

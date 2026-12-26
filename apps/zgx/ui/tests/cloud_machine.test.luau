@@ -1421,7 +1421,8 @@ test("Settings → Cloud's sizes are the alert's grid, at every width", function
 		for _, r in rows do
 			expect(#r).to_be(#rows[1])
 			for c = 1, #r do
-				expect(r[c]).to_be(rows[1][c])
+				-- The tree rounds x and width separately inside the half-point card edge.
+				expect(math.abs(r[c] - rows[1][c]) <= 1).to_be(true)
 			end
 		end
 	end

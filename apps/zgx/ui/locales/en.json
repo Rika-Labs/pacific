@@ -1177,6 +1177,7 @@
   },
   "settings": {
     "general": {
+      "interface": "Interface",
       "language": {
         "label": "Language",
         "terms": "language locale translation chinese english 中文 简体 语言",

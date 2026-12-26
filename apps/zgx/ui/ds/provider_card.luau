@@ -8,7 +8,6 @@ local Avatar = require("@self/avatar")
 local Badge = require("@self/badge").Badge
 local Tooltip = require("@self/tooltip")
 local Menu = require("@self/menu")
-local Switch = require("@self/switch")
 local Callout = require("@self/banner").Callout
 local progress = require("@self/progress")
 local skeleton = require("@self/skeleton")
@@ -476,7 +475,7 @@ local function banked(c: CardProps, row: State<Account>): Node
 end
 
 local function rule(): Node
-	return ui.div { h = 1, w_full = true, shrink = 0, bg = "$pacific.settings.rule", aria_hidden = true }
+	return Settings.Rule()
 end
 
 local function key_row(provider: Provider, method: LoginMethod, c: CardProps): Node
@@ -1296,7 +1295,7 @@ function M.Card(c: CardProps): Node
 					on_click = c.on_settings,
 				}
 				else nil,
-			if c.fixed then nil else Switch { value = c.enabled, label = locale.t("ds.provider_card.enabled", { name = provider.name }) :: any },
+			if c.fixed then nil else Settings.Switch { value = c.enabled, label = locale.t("ds.provider_card.enabled", { name = provider.name }) :: any },
 		},
 	}
 	local list = ui.each(ui.computed(accounts), function(_a: Account, _i: number, row: State<Account>): Node

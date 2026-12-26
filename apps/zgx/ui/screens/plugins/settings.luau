@@ -215,13 +215,13 @@ local Control = ui.component(function(props: { plugin: string, setting: Setting,
 	end
 	local label = label_of(s)
 	if s.kind == "switch" then
-		return ds.Switch { value = bound(plugin, s), label = label }
+		return ds.Settings.Switch { value = bound(plugin, s), label = label }
 	elseif s.kind == "choice" then
 		local options = s.options or {}
 		if s.style == "segmented" then
 			return ds.Segmented { value = bound(plugin, s), options = options, label = label }
 		end
-		return ds.Select { value = bound(plugin, s), options = options, name = label, w = 168 }
+		return ds.Settings.Select { value = bound(plugin, s), options = options, name = label, w = 168 }
 	elseif s.kind == "text" then
 		local text = ui.use_state(tostring(value_of(plugin, s.id) or ""))
 		local pending: (() -> ())? = nil
@@ -411,7 +411,7 @@ local WallpaperRows = ui.component(function(props: { plugin: string, setting: Se
 					end
 					return ui.t("plugins.settings.wallpaper.off", { name = name }):get()
 				end,
-				control = ds.Switch {
+				control = ds.Settings.Switch {
 					value = on,
 					label = label_of(s),
 					on_change = function(v: boolean)

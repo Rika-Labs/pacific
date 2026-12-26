@@ -35,7 +35,7 @@ local function sub_page(where: Node, page: Node): Node
 	return ui.column {
 		w_full = true,
 		self = "center",
-		max_w = ui.theme.get("pacific.settings.measure") :: number?,
+		max_w = ds.Settings.MEASURE,
 		gap = "$space.4",
 		where,
 		page,
@@ -524,6 +524,7 @@ function M.own_page(nav: Nav): Node
 					label = ui.t("settings.providers.add.own.name"),
 					description = ui.t("settings.providers.add.own.name_hint"),
 					control = ds.TextField {
+						size = "sm",
 						value = name,
 						name = ui.t("settings.providers.add.own.name"),
 						placeholder = ui.t("settings.providers.add.own.name_placeholder"),

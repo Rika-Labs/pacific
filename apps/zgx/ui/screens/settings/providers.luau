@@ -580,9 +580,9 @@ local function body(k: string): Node
 		end, agents.load)
 	end
 	if k == "cloud" then
-		return ui.column { w_full = true, gap = "$space.6", cards() }
+		return ui.column { w_full = true, gap = ds.Settings.SECTION_GAP, cards() }
 	end
-	return ui.column { w_full = true, gap = "$space.6", cards(), more() }
+	return ui.column { w_full = true, gap = ds.Settings.SECTION_GAP, cards(), more() }
 end
 
 local function POLICIES(): { any }
@@ -762,7 +762,7 @@ local function settings_dialog(): Node
 					ds.Settings.Row {
 						label = ui.t("settings.providers.native_subagents.label"),
 						description = ui.t("settings.providers.native_subagents.description"),
-						control = ds.Switch {
+						control = ds.Settings.Switch {
 							value = native,
 							label = ui.t("settings.providers.native_subagents.label"),
 							on_change = function(on: boolean)
@@ -785,7 +785,7 @@ local function settings_dialog(): Node
 				later(supports_code_mode, ds.Settings.Row {
 					label = ui.t("settings.providers.code_mode.label"),
 					description = ui.t("settings.providers.code_mode.description"),
-					control = ds.Switch {
+					control = ds.Settings.Switch {
 						value = code_mode,
 						label = ui.t("settings.providers.code_mode.label"),
 						on_change = function(on: boolean)
@@ -822,7 +822,7 @@ local function settings_dialog(): Node
 							then ui.t("settings.providers.pacific_mcp_only.description", { name = name }):get()
 							else ui.t("settings.providers.pacific_mcp_only.unavailable", { name = name }):get()
 					end,
-					control = ds.Switch {
+					control = ds.Settings.Switch {
 						value = mcp_only,
 						label = ui.t("settings.providers.pacific_mcp_only.label"),
 						on_change = function(on: boolean)
@@ -845,14 +845,14 @@ local function settings_dialog(): Node
 			ds.Settings.Row {
 				label = ui.t("settings.providers.skills_dollar.label"),
 				description = ui.t("settings.providers.skills_dollar.description"),
-				control = ds.Switch { value = dollar, label = ui.t("settings.providers.skills_dollar.label"), on_change = completion("dollar") },
+				control = ds.Settings.Switch { value = dollar, label = ui.t("settings.providers.skills_dollar.label"), on_change = completion("dollar") },
 			},
 			ui.column {
 				w_full = true,
 				ds.Settings.Row {
 					label = ui.t("settings.providers.skills_separate.label"),
 					description = ui.t("settings.providers.skills_separate.description"),
-					control = ds.Switch { value = separate, label = ui.t("settings.providers.skills_separate.label"), on_change = completion("separate") },
+					control = ds.Settings.Switch { value = separate, label = ui.t("settings.providers.skills_separate.label"), on_change = completion("separate") },
 				},
 				later(function()
 					return not own() and not on_cloud()
@@ -862,7 +862,7 @@ local function settings_dialog(): Node
 						local note = POLICY_NOTE[policy:get()]
 						return if note then ui.t(note):get() else ""
 					end,
-					control = ds.Select {
+					control = ds.Settings.Select {
 						value = policy,
 						name = ui.t("settings.providers.update_policy.label"),
 						size = "sm",
