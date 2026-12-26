@@ -2,6 +2,7 @@ local Icon = require("@self/icon")
 local FadeText = require("@self/fade_text")
 local Kbd = require("@self/kbd")
 local glass = require("@self/glass")
+local TitleBar = require("@self/title_bar")
 
 local M = {}
 
@@ -69,7 +70,7 @@ function M.chevron(): Node
 end
 
 function M.row_radius(): string
-	return "$pacific.menu.row_radius"
+	return "$radius.md"
 end
 
 function M.look(props: { [any]: any }, tall: boolean?): { [any]: any }
@@ -87,6 +88,7 @@ function M.look(props: { [any]: any }, tall: boolean?): { [any]: any }
 	if props.cursor == nil then
 		props.cursor = "pointer"
 	end
+	props.focus = props.focus or { outline = 0, bg = "$menu.hover" }
 	if props.hover == nil then
 		props.hover = { bg = "$menu.hover" }
 	end
@@ -345,6 +347,31 @@ function M.panel(props: { [any]: any }): { [any]: any }
 	props.p = props.p or 0
 	props.gap = props.gap or 0
 	return glass.style(props, "menu")
+end
+
+-- Place the painted panel, independent of the native window's shadow margins.
+-- Keep tall lists scrollable so the host never has to clamp them over the button.
+function M.top_bar(props: { [any]: any }): Node
+	local build = props.build
+	props.placement = { side = "bottom", align = "start", offset = 4 }
+	props.build = function(): Node
+		return ui.scroll {
+			w_full = true,
+			overscroll = "contain",
+			max_h = function(): number
+				local window = (ui :: any).window
+				local size = window and window.size and window.size:get()
+				local height = size and size.height
+				if not height or height <= 0 then
+					return 10000
+				end
+				-- Allow the panel's bottom shadow and both hairlines inside the window.
+				return math.max(28, height - TitleBar.bar_height() - 16)
+			end,
+			build(),
+		}
+	end
+	return ui.popover(M.panel(props))
 end
 
 local CORRIDOR_GRACE = 300

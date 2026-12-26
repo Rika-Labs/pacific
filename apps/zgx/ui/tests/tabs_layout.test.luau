@@ -295,7 +295,8 @@ test("the + menu lists what a tab can be, by name and letter, and opens right un
 	end
 	local dialog = box(app, 'role:dialog "New Tab"')
 	expect(math.abs(dialog.x - plus.x) <= 4).to_be(true)
-	expect(dialog.y >= plus.y + plus.h and dialog.y <= plus.y + plus.h + 10).to_be(true)
+	expect(dialog.y - plus.y - plus.h).to_be(4)
+	expect(box(app, "#panel-open-browser").h).to_be(28)
 	app:key("Escape")
 	app:frames(20)
 	expect(app:tree("#panel-menu"):match("[^\n]+")).to_contain(" hidden")
@@ -334,6 +335,11 @@ test("with more tabs than fit, the plus stays in the window and the newest tab i
 	local last = box(app, "#panel-tab-tab8")
 	expect(last.x >= bar.x - 1 and last.x + last.w <= bar.x + bar.w + 1).to_be(true)
 	expect(app:count(".panel-tab")).to_be(8)
+	app:click('#session-tabs >> role:button "New Tab"')
+	app:frames(30)
+	expect(app:count('role:dialog "New Tab"')).to_be(1)
+	local menu = box(app, 'role:dialog "New Tab"')
+	expect(menu.y - plus.y - plus.h).to_be(4)
 	expect(app:error()).to_be_nil()
 end)
 

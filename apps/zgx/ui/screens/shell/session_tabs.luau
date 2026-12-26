@@ -2,7 +2,6 @@
 
 local ds = require("@ds")
 local ContextMenu = require("@ds/context_menu")
-local control = require("@ds/control")
 local SessionRow = require("@ds/session_row")
 local motion = require("@ds/motion")
 local TabStrip = require("@ds/tab_strip")
@@ -373,7 +372,6 @@ local Tab = ui.component(function(props: { thread: string, strip: any }): Node
 	end
 	return ContextMenu {
 		label = ui.t("panel.tab.actions"),
-		ring = "$pacific.tabs.radius",
 		shrink = 0,
 		items = function(): { any }
 			return {
@@ -415,7 +413,7 @@ local Tab = ui.component(function(props: { thread: string, strip: any }): Node
 			relative = true,
 			active = { bg = "$pressed" },
 			color = function(): string
-				return if active() or hovered:get() then "$text.primary" else "$text.secondary"
+				return TabStrip.ink(active(), hovered:get())
 			end,
 			on_hover = function(inside: boolean)
 				hovered:set(inside)
@@ -428,7 +426,7 @@ local Tab = ui.component(function(props: { thread: string, strip: any }): Node
 					route.aux_click(e)
 				end
 			end,
-			focus = control.ring,
+			focus = TabStrip.focus,
 			on_key = strip.keys(id),
 			on_press = function(e: any)
 				strip.press(e)
@@ -564,6 +562,7 @@ end
 local Here = ui.component(function(props: { strip: any }): Node
 	local strip = props.strip
 	local own = ui.ref()
+	local hovered = ui.use_state(false)
 	tab_refs[HERE] = own
 	ui.on_cleanup(function()
 		if tab_refs[HERE] == own then
@@ -572,7 +571,6 @@ local Here = ui.component(function(props: { strip: any }): Node
 	end)
 	return ContextMenu {
 		label = ui.t("panel.tab.actions"),
-		ring = "$pacific.tabs.radius",
 		shrink = 0,
 		items = function(): { any }?
 			local entries = tab_menu.entries(THREAD)
@@ -599,9 +597,12 @@ local Here = ui.component(function(props: { strip: any }): Node
 			rounded = "$pacific.tabs.radius",
 			cursor = "pointer",
 			color = function(): string
-				return if chosen() == HERE then "$text.primary" else "$text.secondary"
+				return TabStrip.ink(chosen() == HERE, hovered:get())
 			end,
-			focus = control.ring,
+			focus = TabStrip.focus,
+			on_hover = function(inside: boolean)
+				hovered:set(inside)
+			end,
 			on_click = view.show_thread,
 			on_key = strip.keys(HERE),
 			on_press = function(e: any)
@@ -620,6 +621,9 @@ local Here = ui.component(function(props: { strip: any }): Node
 			opacity = function(): number
 				return strip.opacity(HERE)
 			end,
+			TabStrip.Wash(function(): boolean
+				return hovered:get() and chosen() ~= HERE
+			end),
 			here_tile(),
 			ds.FadeText { here_name, grow = 1, min_w = 0, text_size = "$font.size.sm", weight = "$font.weight.medium" },
 		},
@@ -902,8 +906,6 @@ function M.Strip(props: StripProps): (Node, () -> TabStrip.Mark?, () -> number)
 				end), motion.TAB_SLIDE_SPRING),
 				rounded = "$pacific.tabs.radius",
 				bg = "$pacific.tabs.group.bg",
-				border = 1,
-				border_color = "$pacific.tabs.group.edge",
 				pointer_events = "none",
 				ui.each(rest, between, {
 					key = function(id: string): string
@@ -920,10 +922,6 @@ function M.Strip(props: StripProps): (Node, () -> TabStrip.Mark?, () -> number)
 		end
 		return out
 	end)
-	local function in_group(): boolean
-		local on = own_id(chosen() or "")
-		return on ~= nil and groups.of(joined:get(), on) ~= nil
-	end
 	local function new_tab(): Node
 		local s = side()
 		if not s then
@@ -971,11 +969,7 @@ function M.Strip(props: StripProps): (Node, () -> TabStrip.Mark?, () -> number)
 						relative = true,
 					}),
 				},
-				strip.Highlight(function(): boolean
-					return panes.attached()
-				end, function(): number
-					return if in_group() then TabStrip.group_inset() else 0
-				end),
+				strip.Highlight(),
 				ui.each(strip.order, function(id: string): Node
 					if id == HERE then
 						return Here { strip = strip }

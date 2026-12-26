@@ -423,9 +423,23 @@ apis.card = function(name: string): any
 	log(`account.card:{name}`)
 	return settled(table.clone(card))
 end
+local second_workspace = ui.state("settings_stub_second_workspace", false)
 apis.orgs = function(): any
 	log("account.orgs")
-	return settled({ { id = "om_ada", organization_id = "org_1", name = "Analytical Engines", role = role:peek() } })
+	local list = { { id = "om_ada", organization_id = "org_1", name = "Analytical Engines", role = role:peek() } }
+	if second_workspace:peek() then
+		table.insert(list, { id = "om_2", organization_id = "org_2", name = "Research", role = "member" })
+	end
+	return settled(list)
+end
+apis.choose_org = function(id: string): any
+	log(`account.choose_org:{id}`)
+	if refuse:peek() then
+		refuse:set(false)
+		return settled(nil, "refused")
+	end
+	auth.account:set_key("organization_id", id)
+	return settled({ organization_id = id })
 end
 apis.invite = function(_org: string, emails: { string }): any
 	log(`account.invite:{#emails}`)

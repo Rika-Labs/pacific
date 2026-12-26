@@ -29,8 +29,9 @@ function M.style(props: { [any]: any }, kind: Kind?): { [any]: any }
 	props.backdrop_blur = function()
 		return if material.menus_see_through() then "$pacific.menu.blur" else 0
 	end
-	props.border = 1
+	props.border = 0.5
 	props.border_color = "$border"
+	props.focus = props.focus or { outline = 0 }
 	props.shadow = props.shadow or "$pacific.menu.popover_shadow"
 	return props
 end

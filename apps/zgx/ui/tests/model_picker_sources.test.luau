@@ -50,7 +50,8 @@ test("every model an agent names a provider for says it, and only those", functi
 	expect(hint).never.to_be_nil()
 	expect(hint.y).to_be(name.y)
 	expect(hint.h).to_be(name.h)
-	expect(hint.x - (name.x + name.w)).to_be(8)
+	-- The tree rounds text bounds separately inside the half-point menu border.
+	expect(math.abs(hint.x - (name.x + name.w) - 8) <= 1).to_be(true)
 
 	app:click('role:tab "Claude"')
 	settle(app)

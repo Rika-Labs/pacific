@@ -450,7 +450,7 @@ local function build_panel(props: PanelProps): Node
 					return "$pacific.menu.danger"
 				end
 				if lit() then
-					return if e.danger then "$pacific.menu.danger" else "$hover"
+					return if e.danger then "$pacific.menu.danger" else "$menu.hover"
 				end
 				return "#00000000"
 			end,

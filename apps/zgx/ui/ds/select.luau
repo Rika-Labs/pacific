@@ -27,7 +27,7 @@ export type Props = {
 
 local OVER_MOST = 8
 local VIEW = 312
-local OVERHANG = 5
+local OVERHANG = 4.5
 local GAP = 2
 
 return ui.component(function(props: Props): Node
@@ -186,7 +186,7 @@ return ui.component(function(props: Props): Node
 		local function on(): boolean
 			return value:get() == o.value
 		end
-		local name = FadeText { o.label, grow = 1, text_size = control.TEXT[size], color = ink }
+		local name = FadeText { o.label, grow = 1, text_size = "$font.size.md", color = ink }
 		local p = Menu.lights(Menu.look({
 			id = `select-option-{i}`,
 			label = o.label,
@@ -209,9 +209,6 @@ return ui.component(function(props: Props): Node
 				else name,
 			ui.row { h = "$font.line.md", shrink = 0, items = "center", Menu.check(on) },
 		}, tall), i, lit, rows)
-		if not tall then
-			p.h = control.H[size] - 4
-		end
 		p.px = nil
 		p.pl = ui.raw(control.PAD_PT[size] + 1, "a field's inset, past its 1 edge")
 		p.pr = ui.raw(9, "the button's 8 end inset, past its 1 edge")
@@ -277,7 +274,7 @@ return ui.component(function(props: Props): Node
 						for i, o in list_now do
 							if rows[i] and (o.value == value:peek() or (value:peek() == nil and not o.disabled)) then
 								rows[i]:focus()
-								local step = control.H[size] - 4 + GAP
+								local step = ((ui.theme.get("pacific.menu.row") :: number?) or 28) + GAP
 								offset:set(math.max(0, (i - 1) * step - (VIEW - step) / 2))
 								return
 							end

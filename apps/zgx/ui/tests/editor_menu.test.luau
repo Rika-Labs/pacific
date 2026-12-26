@@ -51,7 +51,7 @@ test("editor menu: a secondary click in an editor opens the design system's menu
 	expect(names(rows)).to_be("Look Up “hello” | Cut | Copy | Paste | Select All")
 	local panel = string.match(app:tree("role:menu"), "^[^\n]*") or ""
 	expect(string.find(panel, " 232x", 1, true) ~= nil).to_be(true)
-	expect(string.find(app:tree('role:menuitem "Cut"'), " 222x28", 1, true) ~= nil).to_be(true)
+	expect(string.find(app:tree('role:menuitem "Cut"'), " 223x28", 1, true) ~= nil).to_be(true)
 	local function keyed(item: string, key: string): boolean
 		return app:has(`role:menuitem "{item}" >> "⌘{key}"`) or app:has(`role:menuitem "{item}" >> "Ctrl+{key}"`)
 	end

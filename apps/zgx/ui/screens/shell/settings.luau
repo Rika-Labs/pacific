@@ -298,9 +298,14 @@ function M.View(props: { inset: boolean?, collapsed: State<boolean>?, top: numbe
 							return (sidebar.user() :: any).avatar
 						end,
 						on_user = sidebar.account.on_user,
-						user_open = sidebar.account.user_open,
+						display_name = function(): string?
+							return sidebar.user().display_name
+						end,
+						workspace = function(): string?
+							return sidebar.user().workspace
+						end,
 						on_settings = sidebar.account.on_settings,
-						settings_open = sidebar.account.settings_open,
+						extra = sidebar.account.extra,
 					}
 				end)(),
 			},

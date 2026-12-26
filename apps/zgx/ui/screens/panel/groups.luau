@@ -256,10 +256,15 @@ function M.widths(needs: { Need }, room: number, gap: number): { [string]: Frame
 			end
 		end
 	end
-	local x = 0
-	for _, n in needs do
-		out[n.id] = { x = x, w = w[n.id] }
-		x += w[n.id] + gap
+	-- Snap shared edges once. With an odd number of points, rounding each pane
+	-- separately can move a seam when starting a drag or switching tabs.
+	local x, right = 0, 0
+	for i, n in needs do
+		right += w[n.id]
+		local edge = if i == count then free + (count - 1) * gap else math.round(right)
+		out[n.id] = { x = x, w = edge - x }
+		x = edge + gap
+		right += gap
 	end
 	return out
 end

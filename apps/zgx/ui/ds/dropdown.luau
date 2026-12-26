@@ -984,7 +984,7 @@ return ui.component(function(props: Props): Node
 		class = "dropdown-panel",
 		open = open,
 		anchor = trigger,
-		placement = props.placement or { side = "bottom", align = "start", offset = 6 },
+		placement = props.placement or { side = "bottom", align = "start", offset = 4 },
 		w = props.width or "$pacific.menu.width",
 		build = function()
 			local search_el: any = nil

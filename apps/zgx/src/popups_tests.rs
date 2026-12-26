@@ -1,4 +1,4 @@
-use zgx::scene::NodeId;
+use zgx::scene::{NodeId, NodeKind, Rect};
 use zgx_script::{ScriptHost, testing::TestApp};
 
 fn mount() -> TestApp {
@@ -55,56 +55,63 @@ fn a_modal_opening_closes_the_popups_and_draws_over_them() {
 }
 
 #[test]
-fn top_bar_popovers_on_macos_have_no_upward_shadow_bleed_that_appkit_would_clamp() {
+fn top_bar_popovers_keep_four_points_to_the_visible_edge_when_the_window_moves() {
     let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui/shell_fixture.luau");
     let mut app = TestApp::new(|runtime| {
         let host = ScriptHost::new(runtime, path);
         host.shared("platform", "macos");
         host
     });
-    app.ui.set_popup_screens(vec![zgx::scene::Rect::new(0., 0., 1240., 820.)]);
+    let size = app.ui.signal((1240., 820.));
+    app.host.window_size(size.clone());
     app.ui.scene.borrow_mut().resize(1240., 820.);
     app.frames(30);
-    assert_eq!(app.error(), None, "the shell failed");
-
-    let check = |app: &mut TestApp, button_sel: &str, dialog_sel: &str, label: &str| {
-        let btn = app.bounds(button_sel);
-        app.click(button_sel);
-        app.frames(30);
-        let dialog_node = app.find(dialog_sel).unwrap_or_else(|| panic!("{label}: dialog not found"));
-        let dialog = app.ui.scene.borrow().transformed_bounds(dialog_node);
-        assert!(
-            dialog.y >= btn.y + btn.height && dialog.y <= btn.y + btn.height + 8.,
-            "{label}: dialog {dialog:?} not directly below button {btn:?}"
-        );
-        let popup_root = {
-            let scene = app.ui.scene.borrow();
-            let mut cur = Some(dialog_node);
-            let mut found = None;
-            while let Some(id) = cur {
-                if scene.is_popup(id) {
-                    found = Some(id);
-                    break;
-                }
-                cur = scene.parent(id);
-            }
-            found.unwrap_or_else(|| panic!("{label}: no popup root above dialog"))
-        };
-        let bounds = app.ui.scene.borrow().popup_bounds(popup_root).expect("popup bounds");
-        assert!(
-            bounds.y >= 0. && (bounds.y - dialog.y).abs() <= 2.,
-            "{label}: popup_bounds {bounds:?} extends above dialog {dialog:?} (AppKit would clamp it down in fullscreen)"
-        );
-        app.key(zgx::input::Key::Escape);
-        app.frames(20);
-    };
-
-    // 1. Top-left three-dots "Sidebar view options" popover
-    check(&mut app, "role:button \"Sidebar view options\"", "role:dialog \"Sidebar view options\"", "sidebar view options");
-
-    // 2. Tab strip "+" "New Tab" popover
     app.click("#shell-sidebar >> role:button \"Fix the build\"");
     app.frames(30);
-    check(&mut app, "role:button \"New Tab\"", "role:dialog \"New Tab\"", "new tab menu");
+
+    for name in ["Sidebar view options", "New Tab"] {
+        let button = format!("role:button \"{name}\"");
+        let dialog = format!("role:dialog \"{name}\"");
+        app.ui.set_popup_screens(vec![Rect::new(0., 0., 1240., 820.)]);
+        app.frames(5);
+        app.click(&button);
+        app.frames(30);
+        for screen in [
+            Rect::new(0., 0., 1240., 820.),
+            Rect::new(-357., -190., 1920., 1080.),
+            Rect::new(0., 0., 1240., 460.),
+        ] {
+            let h = screen.height.min(820.);
+            size.set((1240., h));
+            app.ui.scene.borrow_mut().resize(1240., h);
+            app.ui.set_popup_screens(vec![screen]);
+            app.frames(30);
+
+            let btn = app.bounds(&button);
+            let id = app.find(&dialog).expect("the menu stays open");
+            let scene = app.ui.scene.borrow();
+            let panel = scene.transformed_bounds(id);
+            let quad = match scene.kind(id) {
+                NodeKind::Panel { quad, .. } | NodeKind::Quad(quad) => quad,
+                _ => panic!("{name}: missing panel"),
+            };
+            // The native window includes the shadow. Only the panel body defines the gap.
+            let visible = quad.body_bounds(panel);
+            assert!((visible.y - btn.y - btn.height - 4.).abs() <= 0.5, "{name}: {btn:?} to {visible:?}");
+            assert!((visible.x - btn.x).abs() <= 0.5, "{name}: {btn:?} to {visible:?}");
+            assert_eq!(quad.border_width, 0.5);
+            assert_eq!(quad.radius, 8.);
+            let mut root = id;
+            while !scene.is_popup(root) {
+                root = scene.parent(root).expect("a native popup root");
+            }
+            let bounds = scene.popup_bounds(root).expect("native window frame");
+            assert!(bounds.y >= screen.y, "{name}: AppKit would clamp {bounds:?} below {screen:?}");
+            assert!((bounds.y - quad.paint_bounds(panel).y).abs() <= 0.5, "{name}: unexpected margin above the shadow");
+            assert!(visible.y + visible.height <= screen.y + screen.height, "{name}: {visible:?} beyond {screen:?}");
+        }
+        app.key(zgx::input::Key::Escape);
+        app.frames(20);
+    }
     assert_eq!(app.error(), None);
 }

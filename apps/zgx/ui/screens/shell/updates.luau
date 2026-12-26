@@ -21,7 +21,7 @@ local MOST_LIST_H = 240
 local ROW_H = 52
 local HEAD_H = 44
 local EDGE_FADE = 20
-local TOP_ROOM = 8
+local TOP_ROOM = 4
 local REVIEW_ROW_H, REVIEW_MARK = 40, 24
 local REVIEW_LIST_H = 6 * REVIEW_ROW_H
 local DIALOG_GONE_MS = 150
@@ -666,7 +666,7 @@ local function panel(open: any, anchor: any, reviewing: any): Node
 		class = "updates-panel",
 		open = open,
 		anchor = anchor,
-		placement = { side = "bottom", align = "end", offset = 6 },
+		placement = { side = "bottom", align = "end", offset = 4 },
 		w = WIDTH,
 		build = function()
 			local offset = ui.use_state(0)

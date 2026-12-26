@@ -812,7 +812,6 @@ M.Panel = ui.component(function(props: Props): Node
 		end
 		return ContextMenu {
 			label = ui.t("panel.tab.actions"),
-			ring = "$pacific.tabs.radius",
 			shrink = 0,
 			items = function(): { any }
 				local entries: { any } = {
@@ -869,7 +868,7 @@ M.Panel = ui.component(function(props: Props): Node
 				relative = true,
 				active = { bg = "$pressed" },
 				color = function(): string
-					return if is_active() or hovered:get() then "$text.primary" else "$text.secondary"
+					return TabStrip.ink(is_active(), hovered:get())
 				end,
 				on_hover = function(inside: boolean)
 					hovered:set(inside)
@@ -882,7 +881,7 @@ M.Panel = ui.component(function(props: Props): Node
 						close(id)
 					end
 				end,
-				focus = control.ring,
+				focus = TabStrip.focus,
 				on_key = strip.keys(id),
 				on_press = function(e: any)
 					strip.press(e)
@@ -990,10 +989,9 @@ M.Panel = ui.component(function(props: Props): Node
 		return string.match(k, "^thread:(.*)$")
 	end
 	local function new_tab_button(): Node
-		return ui.popover(Menu.panel {
+		return Menu.top_bar {
 			open = menu_open,
 			label = ui.t("panel.strip.new_tab"),
-			placement = { side = "bottom", align = "start", offset = 4 },
 			w = "$pacific.menu.width",
 			anchor = IconButton {
 				label = ui.t("panel.strip.new_tab"),
@@ -1027,7 +1025,7 @@ M.Panel = ui.component(function(props: Props): Node
 					end,
 				}
 			end,
-		})
+		}
 	end
 	local function on_key(e: any): boolean?
 		local k = key:peek()

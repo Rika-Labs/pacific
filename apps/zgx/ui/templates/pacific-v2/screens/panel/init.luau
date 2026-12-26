@@ -1,5 +1,6 @@
 local ds = require("@ds")
 local control = require("@ds/control")
+local TabStrip = require("@ds/tab_strip")
 local token = require("@ds/token")
 local motion = require("@ds/motion")
 local Icon = require("@ds/icon")
@@ -700,7 +701,6 @@ M.Panel = ui.component(function(props: Props): Node
 		end
 		return ContextMenu {
 			label = ui.t("panel.tab.actions"),
-			ring = "$radius.md",
 			shrink = 0,
 			items = function(): { any }
 				local entries: { any } = {
@@ -741,6 +741,8 @@ M.Panel = ui.component(function(props: Props): Node
 				role = "tab",
 				label = title,
 				selected = is_active,
+				focus = TabStrip.focus,
+				w = TabStrip.width,
 				h = CHIP_H,
 				shrink = 0,
 				pl = "$space.3",
@@ -756,7 +758,7 @@ M.Panel = ui.component(function(props: Props): Node
 					return if hovered:get() then "$hover" else "#00000000"
 				end,
 				color = function(): string
-					return if is_active() or hovered:get() then "$text.primary" else "$text.secondary"
+					return TabStrip.ink(is_active(), hovered:get())
 				end,
 				on_hover = function(inside: boolean)
 					hovered:set(inside)
@@ -842,7 +844,8 @@ M.Panel = ui.component(function(props: Props): Node
 				ui.div { y = 0.5, shrink = 0, icon },
 				FadeText {
 					title,
-					max_w = LABEL_MAX,
+					grow = 1,
+					min_w = 0,
 					text_size = "$font.size.sm",
 					weight = "$font.weight.medium",
 				},

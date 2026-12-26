@@ -8,6 +8,7 @@ local function project_editor(): any
 	return require("@app/screens/shell/project_editor")
 end
 local auth = require("@account/auth")
+local account = require("@app/screens/shell/account")
 local PrivateText = require("@ds/private_text")
 local status = require("@ds/status")
 local route = require("@app/screens/shell/route")
@@ -636,7 +637,7 @@ local function filter_notice(): Node
 	)
 end
 
-type User = { id: string?, name: string }
+type User = { id: string?, name: string, avatar: string?, display_name: string?, workspace: string? }
 local function user(): User
 	local u = auth.user:get()
 	if u then
@@ -644,7 +645,15 @@ local function user(): User
 		local fallback = if PrivateText.hidden:get() then locale.s("shell.sidebar.you") else u.email
 		local settings_store: any = boundary.load("@app/screens/settings/store")
 		local avatar = if settings_store then settings_store.photo_file(settings_store.photo()) else ""
-		return { id = u.id, name = if name and name ~= "" then name else fallback, avatar = if avatar ~= "" then avatar else nil }
+		local me = settings_store and settings_store.me:get()
+		local org = settings_store and settings_store.org:get()
+		return {
+			id = u.id,
+			name = if name and name ~= "" then name else fallback,
+			display_name = if me and me.name and me.name ~= "" then me.name else nil,
+			avatar = if avatar ~= "" then avatar else nil,
+			workspace = if org and org.organization_id == auth.account:get().organization_id then org.name else account.workspace(),
+		}
 	end
 	if auth.state:get() == "restoring" then
 		return { name = "" }
@@ -857,13 +866,9 @@ M.account = {
 		local c = route.current:get()
 		return c.name == "settings" and c.page == "profile"
 	end,
+	extra = account.extra,
 	on_settings = function()
-		local c = route.current:peek()
-		if c.name == "settings" and c.page ~= "profile" then
-			route.leave_settings()
-		else
-			route.settings(if c.name == "settings" then "general" else nil)
-		end
+		route.settings()
 	end,
 	settings_open = function(): boolean
 		local c = route.current:get()
@@ -1656,6 +1661,7 @@ M.Sidebar = ui.component(function(props: Props): Node
 		end,
 		actions = not card,
 		on_user = M.account.on_user,
+		account_extra = M.account.extra,
 		user_open = M.account.user_open,
 		on_settings = M.account.on_settings,
 		settings_open = M.account.settings_open,

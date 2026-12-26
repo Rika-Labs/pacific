@@ -7,13 +7,12 @@ local island = require("@self/island")
 local TitleBar = require("@self/title_bar")
 local Tile = require("@self/tile")
 local Surface = require("@self/surface")
-local Avatar = require("@self/avatar")
+local AccountRow = require("@self/account_row")
 local Switch = require("@self/switch")
 local Glass = require("@self/glass")
 local Menu = require("@self/menu")
 local icon_button = require("@self/icon_button")
 local IconButton = icon_button.IconButton
-local ToggleButton = require("@self/toggle_button")
 local ContextMenu = require("@self/context_menu")
 local motion = require("@self/motion")
 local locale = require("@self/locale")
@@ -40,7 +39,7 @@ export type Session = {
 }
 export type PullRequest = { number: number, state: ("open" | "merged" | "closed" | "draft")?, title: string? }
 export type Project = { id: string, name: string, hue: string?, src: string?, emoji: string?, icon: string?, empty: boolean?, unused: boolean?, sessions: { Session } }
-export type User = { id: string?, name: string, avatar: string? }
+export type User = { id: string?, name: string, avatar: string?, display_name: string?, workspace: string? }
 export type Organize = string
 export type Details = {
 	branch: State<boolean>,
@@ -87,6 +86,7 @@ export type Props = {
 	activity: State<boolean>?,
 	on_activity_settings: (() -> ())?,
 	on_user: (() -> ())?,
+	account_extra: ((close: () -> ()) -> Node)?,
 	user_open: (() -> boolean)?,
 	on_settings: (() -> ())?,
 	settings_open: (() -> boolean)?,
@@ -113,7 +113,7 @@ export type Props = {
 local WIDE, PAD, SLOT = 256, 8, 30
 local MIN_W, MAX_W = 242, 400
 local TALL = 46
-local TITLE = 24
+local TITLE = SessionRow.TITLE
 local OPTICAL = -0.5
 local FLY_ROW = WIDE - PAD * 2
 local UNKNOWN = "Unknown device"
@@ -2282,6 +2282,10 @@ return ui.component(function(props: Props): Node
 		end
 	end
 
+	local function section_gap(): number
+		-- The preceding row already includes the list gap.
+		return math.max(0, ((ui.theme.get("space.3") :: number?) or 12) - list_gap())
+	end
 	local function build_shape(by: Organize, act: boolean?): Shape
 		fold.shape:get()
 		dnd.gaps_shape:get()
@@ -2368,9 +2372,7 @@ return ui.component(function(props: Props): Node
 			return TITLE + gap_after
 		end
 		local function room(chain: { Fold }, place: string, key: string)
-			add({ kind = "room", key = `room:{key}`, place = place, chain = chain, base = function(): number
-				return (ui.theme.get("pacific.space.hair") :: number?) or 2
-			end })
+			add({ kind = "room", key = `room:{key}`, place = place, chain = chain, base = section_gap })
 		end
 		local function drop_row(chain: { Fold }, place: string, text: string)
 			add({ kind = "drop", key = `drop:{place}`, place = place, chain = chain, text = text, base = function(): number
@@ -3327,7 +3329,7 @@ return ui.component(function(props: Props): Node
 		end)
 		local base_heights = ui.computed(function(): { compact_slot: number?, room_h: number, items: { number }? }
 			local gap_after = list_gap()
-			local room_h = (ui.theme.get("pacific.space.hair") :: number?) or 2
+			local room_h = section_gap()
 			if compact:get() then
 				return { compact_slot = SLOT + gap_after, room_h = room_h, items = nil }
 			end
@@ -3866,63 +3868,26 @@ fn layer(input:LayerInput)->vec4<f32> {
 		local function who(): User
 			return follow(props.user, { name = "" } :: User)
 		end
-		local function name(): string
-			return who().name
-		end
-		local you = row {
-			name = name,
-			on_click = props.on_user,
-			selected = props.user_open,
-			less = if props.on_settings then SLOT + ((ui.theme.get("pacific.list.gap") :: number?) or 2) else nil,
-			lead = ui.presence(function(): string
-				local u = who()
-				return u.id or u.name
-			end, function(seed: string): Node
-				return Avatar {
-					seed = seed,
-					size = 20,
-					label = who().name,
-					src = function(): string?
-						return who().avatar
-					end,
-				}
-			end),
-			words = line(label(name, nil, "$font.weight.medium")),
+		foot = AccountRow {
+			name = function(): string
+				return who().name
+			end,
+			display_name = function(): string?
+				return who().display_name
+			end,
+			workspace = function(): string?
+				return who().workspace
+			end,
+			id = function(): string?
+				return who().id
+			end,
+			avatar = function(): string?
+				return who().avatar
+			end,
+			on_user = props.on_user,
+			on_settings = props.on_settings,
+			extra = props.account_extra,
 		}
-		if props.on_settings then
-			local on = ui.use_state(props.settings_open ~= nil and props.settings_open())
-			if props.settings_open then
-				local open = props.settings_open
-				ui.effect(function()
-					local v = open()
-					if on:peek() ~= v then
-						on:set(v)
-					end
-				end)
-			end
-			local on_settings = props.on_settings
-			foot = ui.row {
-				gap = "$pacific.list.gap",
-				items = "center",
-				you,
-				ToggleButton {
-					on = on,
-					label = locale.s("ds.sidebar.settings"),
-					icon = "settings",
-					tone = "quiet",
-					w = SLOT,
-					h = SLOT,
-					rounded = "$radius.lg",
-					shrink = 0,
-					opacity = shown_wide,
-					on_change = function()
-						on_settings()
-					end,
-				},
-			}
-		else
-			foot = you
-		end
 	end
 
 	if is_island then
@@ -4148,15 +4113,11 @@ fn layer(input:LayerInput)->vec4<f32> {
 				view_open:set(true)
 			end,
 		}
-		view_menu = ui.popover(Glass.style({
+		view_menu = Menu.top_bar {
 			open = view_open,
 			anchor = view_trigger,
 			label = locale.t("ds.sidebar.view.options"),
-			placement = { side = "right", align = "start", offset = PAD + 4 },
 			w = "$pacific.menu.width",
-			p = 0,
-			gap = 0,
-			rounded = "$radius.lg",
 			build = function()
 				local function levels(): { string }
 					return SessionRow.levels(organize:get())
@@ -4253,7 +4214,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 								px = "$space.2",
 								gap = "$space.2",
 								items = "center",
-								rounded = "$pacific.menu.row_radius",
+								rounded = Menu.row_radius(),
 								color = "$text.primary",
 								grip(function(): boolean
 									return true
@@ -4427,7 +4388,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 					},
 				}
 			end,
-		}, "menu"))
+		}
 	end
 
 	do
@@ -4514,9 +4475,8 @@ fn layer(input:LayerInput)->vec4<f32> {
 		if foot then
 			table.insert(feet, ui.column {
 				w_full = true,
-				h = SLOT + PAD,
+				pb = "$space.2",
 				shrink = 0,
-				overflow = "hidden",
 				foot,
 			})
 		end
