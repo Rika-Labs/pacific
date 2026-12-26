@@ -17,6 +17,7 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { forgetCard } from "./card-cache";
 import { cloudAccountName } from "./cloud/policy";
+import { driveName, drivePrefix } from "./drive";
 import { AUTH_USER_HEADER, ROOM_KIND_HEADER, type Env } from "./env";
 import { deletePrefix, PURGE_INVENTORY_PATH, PURGE_PATH } from "./room-purge";
 import { userDirectoryStub, type AccountDeletionSource } from "./user-directory";
@@ -52,6 +53,7 @@ type PurgeEnv = Pick<
   | "SESSION_ROOMS"
   | "DEVICE_ROOMS"
   | "PREVIEW_ROOMS"
+  | "DRIVE_ROOMS"
   | "REGISTRY_ROOMS"
   | "CLOUD_ACCOUNTS"
   | "USER_DIRECTORY"
@@ -160,6 +162,14 @@ export const purgeProfile = async (env: PurgeEnv, userId: string): Promise<numbe
   return deleted;
 };
 
+// Seal the entire account before listing R2, including workspaces no longer
+// present in the organization inventory. Retrying either operation is safe.
+export const purgeDrive = async (env: PurgeEnv, userId: string): Promise<number> => {
+  const result = await purgeRoom(env.DRIVE_ROOMS, driveName(userId), userId);
+  if (result !== "purged") throw new Error("Drive purge failed");
+  return deletePrefix(env.BLOBS, drivePrefix(userId));
+};
+
 export const purgeBlobs = async (env: PurgeEnv, userId: string): Promise<number> =>
   (await deletePrefix(env.BLOBS, `attachments/${userId}/`)) + (await deletePrefix(env.BLOBS, `blob/${userId}/`));
 
@@ -237,6 +247,7 @@ export class AccountPurgeWorkflow extends WorkflowEntrypoint<Env, AccountPurgePa
       report.devices = devices.purged;
       report.devicesSkipped = devices.skipped;
 
+      report.blobs += await step.do("drive", STEP, () => purgeDrive(env, userId));
       report.blobs += await step.do("blobs", STEP, () => purgeBlobs(env, userId));
       report.blobs += await step.do("profile", STEP, () => purgeProfile(env, userId));
       report.vaultPendingRevocations = await step.do("vault", STEP, () => purgeVault(env, userId));

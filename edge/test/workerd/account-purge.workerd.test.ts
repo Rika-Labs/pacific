@@ -195,6 +195,15 @@ describe("admin account deletion", () => {
     ]);
     await seedRegistry(sharedOrg, userId, [{ kind: "chats", id: sharedThread }]);
 
+    const driveWrite = (user: string, org: string) => SELF.fetch(`https://edge.test/drive/${org}/write`, {
+      method: "POST", headers: { authorization: `Bearer ${user}@${org}` },
+      body: JSON.stringify({ path: "Threads/private", text: "secret", requestId: "upload" })
+    });
+    expect((await driveWrite(userId, sharedOrg)).status).toBe(200);
+    expect((await driveWrite(userId, "former_org")).status).toBe(200);
+    expect((await driveWrite(otherUser, sharedOrg)).status).toBe(200);
+    expect(await bucketKeys(`drive/${userId}/`)).toHaveLength(2);
+
     await env.BLOBS.put(`attachments/${userId}/${mine[0]}/up1`, "file");
     await env.BLOBS.put(`blob/${userId}/${mine[0]}/part1`, "tool output");
     await env.BLOBS.put(`backup/chat2/${threadDoIds[0]}/latest.json`, "{}");
@@ -245,6 +254,12 @@ describe("admin account deletion", () => {
     expect(await tables(deviceStub(device))).toEqual(["purge_marker"]);
     expect(await tables(registryStub(soloOrg, userId))).toEqual(["purge_marker"]);
     expect(await tables(registryStub(sharedOrg, userId))).toEqual(["purge_marker"]);
+
+    expect(await tables(env.DRIVE_ROOMS.getByName(`drive1/${userId}`))).toEqual(["purge_marker"]);
+    expect((await driveWrite(userId, sharedOrg)).status).toBe(410);
+    expect((await driveWrite(userId, "former_org")).status).toBe(410);
+    expect(await bucketKeys(`drive/${userId}/`)).toEqual([]);
+    expect(await bucketKeys(`drive/${otherUser}/`)).toHaveLength(1);
 
     expect(await bucketKeys(`attachments/${userId}/`)).toEqual([]);
     expect(await bucketKeys(`blob/${userId}/`)).toEqual([]);
