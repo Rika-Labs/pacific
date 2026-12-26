@@ -19,7 +19,7 @@ The engine (`crates/engine/src/space_turn.rs`) and clients work together:
 - **Reply** adds a text part whose id starts with `reply:` to the current message.
 - **React** adds (or removes) any Unicode emoji reaction on a message (`messageId`, defaulting to the person's latest message) stored directly in the session CRDT (`SessionMessageEntry.reactions`) and shown as reaction pills on desktop and mobile. Reacting satisfies a user's message without promoting working notes into a text reply, and lets a space quietly acknowledge short remarks ("nice", "thanks", "ok") or signal it's on a request without a thinking spinner.
 - **Notes & tools.** A space's non-reply text is stored as reasoning, and clients hide all reasoning, tool parts, and thinking/working words in a space's transcript so only replies (plus visuals, images, errors, and reactions) appear.
-- **No answer is lost.** When the person wrote and the turn ends without `reply`, `react`, or `stay_silent`, its last notes become the reply.
+- **Notes stay private.** Even after a direct question, a turn that ends without `reply` leaves its working notes hidden.
 - **A turn woken by its threads** that ends without `reply` is silent.
 - **A silent turn is no news.** It leaves `lastCompletedTurn`, the preview and the place in the list as they were, so
   nothing rings and nothing turns unread. A question, an approval or an error still does.

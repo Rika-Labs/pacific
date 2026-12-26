@@ -3620,19 +3620,6 @@ impl Inner {
         }
     }
 
-    fn asks_the_space(&self, space: &str, prompt: &str) -> bool {
-        if let Some((notice, _)) = pacific_proto::delegation::wake_notice(prompt) {
-            return notice.opening;
-        }
-        let Some((sender, _)) = pacific_proto::agent_messages::agent_message_sender(prompt) else {
-            return true;
-        };
-        !self
-            .workspace()
-            .and_then(|ws| ws.thread(&sender.thread_id).ok().flatten())
-            .is_some_and(|thread| thread.is_thread_of(space))
-    }
-
     fn role_instructions(&self, thread_id: &str) -> Option<String> {
         let ws = self.workspace()?;
         let thread = ws.thread(thread_id).ok().flatten()?;
@@ -6409,10 +6396,8 @@ async fn drive_run(
             }
         }
     }
-    let mut space_turn = (inner.delegation(&thread_id) == pacific_mcp::Delegation::Coordinator).then(|| {
-        let asked = !resume_state.idle && inner.asks_the_space(&thread_id, &user_prompt);
-        crate::space_turn::SpaceTurn::begin(&thread_id, asked, replied)
-    });
+    let mut space_turn = (inner.delegation(&thread_id) == pacific_mcp::Delegation::Coordinator)
+        .then(|| crate::space_turn::SpaceTurn::begin(replied));
     let mut prepared_events = std::collections::VecDeque::new();
     let mut deferred_future_inputs: std::collections::VecDeque<(u64, AgentEvent)> =
         std::collections::VecDeque::new();
@@ -6934,9 +6919,6 @@ async fn drive_run(
                     tracing::info!(thread = %thread_id, "parked session resumed by a wake turn");
                     idle_since = None;
                     wait = None;
-                    if let Some(space) = space_turn.as_mut() {
-                        space.goes_on();
-                    }
                     waiting_dropped_in_turn = false;
                     last_waiting = waiting_on.borrow_and_update().clone();
                     self_continued_turn = true;
@@ -7245,7 +7227,7 @@ async fn drive_run(
                         "turn quiesced: stream silent after completed output with no \
                          turn-end; parking (suspected missing harness Done)"
                     );
-                    let quiet = space_turn.as_mut().is_some_and(|space| space.end(&mut folded, false));
+                    let quiet = space_turn.as_mut().is_some_and(|space| space.finish_quietly());
                     let completed_turn = ((!folded.is_empty() || writer.is_some())
                         && !quiet
                         && !inner.has_pending_steers(&thread_id, &run_id)
@@ -7649,9 +7631,6 @@ async fn drive_run(
                 );
                 idle_since = None;
                 wait = None;
-                if let Some(space) = space_turn.as_mut() {
-                    space.goes_on();
-                }
                 waiting_dropped_in_turn = false;
                 last_waiting = waiting_on.borrow_and_update().clone();
                 self_continued_turn = true;
@@ -8084,9 +8063,8 @@ async fn drive_run(
                     cur_gen,
                 );
             }
-            if let Some(space) = space_turn.as_mut() {
+            if space_turn.is_some() {
                 let steer = confirmed.as_ref().map(|steer| steer.prompt.as_str());
-                space.message(steer.is_some_and(|prompt| inner.asks_the_space(space.space(), prompt)));
                 if let Some(prompt) = steer.filter(|_| pacific_proto::delegation::is_opening(&user_prompt)) {
                     user_prompt = prompt.to_owned();
                 }
@@ -8361,7 +8339,7 @@ async fn drive_run(
                 && !inner.registry.update_pending(harness_id);
             let quiet = space_turn
                 .as_mut()
-                .is_some_and(|space| space.end(&mut folded, *status == DoneStatus::Interrupted));
+                .is_some_and(|space| space.finish_quietly());
             let nothing_streamed = writer.is_none() && folded.is_empty();
             if !nothing_streamed {
                 match finish_segment_returning_state(

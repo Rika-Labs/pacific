@@ -1,36 +1,15 @@
 use pacific_doc::MessagePart;
-use pacific_proto::{AgentEvent, delegation};
+use pacific_proto::AgentEvent;
 
 const NOTE: &str = "note";
 
 pub(crate) struct SpaceTurn {
-    space: String,
-    asked: bool,
-    owed: bool,
     said: bool,
 }
 
 impl SpaceTurn {
-    pub(crate) fn begin(space: &str, asked: bool, replied: bool) -> Self {
-        Self {
-            space: space.to_owned(),
-            asked,
-            owed: asked && !replied,
-            said: replied,
-        }
-    }
-
-    pub(crate) fn space(&self) -> &str {
-        &self.space
-    }
-
-    pub(crate) fn message(&mut self, asked: bool) {
-        self.owed |= asked;
-        self.asked = self.owed;
-    }
-
-    pub(crate) fn goes_on(&mut self) {
-        self.owed = self.asked;
+    pub(crate) fn begin(replied: bool) -> Self {
+        Self { said: replied }
     }
 
     pub(crate) fn fold(&mut self, folded: &mut Vec<MessagePart>, event: &AgentEvent) {
@@ -38,21 +17,10 @@ impl SpaceTurn {
             AgentEvent::TextDelta { text } => (NOTE, text),
             AgentEvent::ReasoningDelta { text } => ("r", text),
             AgentEvent::Reply { .. } => {
-                self.owed = false;
                 self.said = true;
                 return pacific_doc::fold_event_into_parts(folded, event);
             }
-            AgentEvent::React { remove, .. } => {
-                if !remove {
-                    self.owed = false;
-                }
-                return;
-            }
-            AgentEvent::StaySilent { .. } => {
-                self.owed = false;
-                self.asked = false;
-                return;
-            }
+            AgentEvent::React { .. } | AgentEvent::StaySilent { .. } => return,
             _ => return pacific_doc::fold_event_into_parts(folded, event),
         };
         if text.is_empty() {
@@ -71,36 +39,9 @@ impl SpaceTurn {
         });
     }
 
-    pub(crate) fn end(&mut self, folded: &mut [MessagePart], stopped: bool) -> bool {
-        if std::mem::take(&mut self.owed) && !stopped {
-            say_the_last_notes(folded);
-            self.said = true;
-        }
+    // Only an explicit reply can publish text, even after a wake or a direct question.
+    pub(crate) fn finish_quietly(&mut self) -> bool {
         !std::mem::take(&mut self.said)
-    }
-}
-
-fn is_note(part: &MessagePart) -> bool {
-    matches!(part, MessagePart::Reasoning { id, text } if id.starts_with(NOTE) && !text.trim().is_empty())
-}
-
-fn say_the_last_notes(folded: &mut [MessagePart]) {
-    let Some(last) = folded.iter().rposition(is_note) else {
-        return;
-    };
-    let first = folded[..last]
-        .iter()
-        .rposition(|part| matches!(part, MessagePart::Tool { .. } | MessagePart::Input { .. }))
-        .map_or(0, |at| at + 1);
-    for (at, part) in folded.iter_mut().enumerate().skip(first) {
-        if is_note(part)
-            && let MessagePart::Reasoning { text, .. } = part
-        {
-            *part = MessagePart::Text {
-                id: format!("{}{at}", delegation::REPLY_PART),
-                text: std::mem::take(text),
-            };
-        }
     }
 }
 
@@ -147,12 +88,12 @@ mod tests {
 
     #[test]
     fn only_replies_are_said_and_each_stands_in_its_place() {
-        let mut turn = SpaceTurn::begin("s", true, false);
-        let mut folded = play(
+        let mut turn = SpaceTurn::begin(false);
+        let folded = play(
             &mut turn,
             &[thought("Hm."), text("Look"), text("ing."), command("k"), reply("1", "One."), reply("2", "Two."), text("Bye.")],
         );
-        assert!(!turn.end(&mut folded, false));
+        assert!(!turn.finish_quietly());
         let said = |s: &str| s.to_owned();
         assert_eq!(
             shown(&folded),
@@ -168,69 +109,40 @@ mod tests {
     }
 
     #[test]
-    fn a_person_who_wrote_gets_the_last_words_when_the_tool_was_forgotten() {
-        let mut turn = SpaceTurn::begin("s", true, false);
-        let mut folded = play(&mut turn, &[text("Checking."), command("k"), text("It's done."), thought("Good.")]);
-        assert!(!turn.end(&mut folded, false));
-        assert_eq!(shown(&folded).iter().filter(|(kind, _)| *kind == "said").count(), 1);
-        assert_eq!(shown(&folded)[2], ("said", "It's done.".into()));
-        assert!(folded[2].id().starts_with(delegation::REPLY_PART));
-
-        let mut turn = SpaceTurn::begin("s", true, false);
-        let mut folded = play(&mut turn, &[text("It's done."), command("k")]);
-        turn.end(&mut folded, false);
-        assert_eq!(shown(&folded)[0], ("said", "It's done.".into()), "a tool after the answer doesn't lose it");
+    fn omitting_reply_leaves_all_notes_private() {
+        let mut turn = SpaceTurn::begin(false);
+        let folded = play(&mut turn, &[text("Checking."), command("k"), text("It's done."), thought("Good.")]);
+        assert!(turn.finish_quietly());
+        assert_eq!(shown(&folded)[2], ("note", "It's done.".into()));
+        assert!(!folded.iter().any(|part| matches!(part, MessagePart::Text { .. })));
     }
 
     #[test]
     fn a_turn_nobody_asked_for_is_quiet_unless_it_replies() {
-        let mut turn = SpaceTurn::begin("s", false, false);
-        let mut folded = play(&mut turn, &[text("Nothing to do.")]);
-        assert!(turn.end(&mut folded, false));
+        let mut turn = SpaceTurn::begin(false);
+        let folded = play(&mut turn, &[text("Nothing to do.")]);
+        assert!(turn.finish_quietly());
         assert_eq!(shown(&folded), [("note", "Nothing to do.".into())]);
         play(&mut turn, &[reply("1", "It shipped.")]);
-        assert!(!turn.end(&mut [], false));
-        assert!(turn.end(&mut [], false), "the next turn starts over");
+        assert!(!turn.finish_quietly());
+        assert!(turn.finish_quietly(), "the next turn starts over");
     }
 
     #[test]
-    fn staying_silent_and_being_stopped_say_nothing() {
-        for (events, stopped) in [
-            (vec![text("Not for me."), AgentEvent::StaySilent { reason: None }], false),
-            (vec![text("Let me look.")], true),
-        ] {
-            let mut turn = SpaceTurn::begin("s", true, false);
-            let mut folded = play(&mut turn, &events);
-            assert!(turn.end(&mut folded, stopped));
-            assert!(shown(&folded).iter().all(|(kind, _)| *kind == "note"));
-        }
-    }
-
-    #[test]
-    fn a_question_still_waits_when_a_thread_writes_after_it_or_the_work_goes_on() {
-        let mut turn = SpaceTurn::begin("s", true, false);
-        turn.message(false);
-        let mut folded = play(&mut turn, &[text("Here it is.")]);
-        assert!(!turn.end(&mut folded, false));
-        turn.goes_on();
-        let mut folded = play(&mut turn, &[text("The tests passed.")]);
-        assert!(!turn.end(&mut folded, false), "its own background work goes on with the same question");
-        turn.message(false);
-        let mut folded = play(&mut turn, &[text("Noted.")]);
-        assert!(turn.end(&mut folded, false));
-
-        let mut turn = SpaceTurn::begin("s", true, false);
-        play(&mut turn, &[reply("1", "On it.")]);
-        turn.message(false);
-        let mut folded = play(&mut turn, &[text("Noted.")]);
-        assert!(!turn.end(&mut folded, false), "the turn did say something");
+    fn a_silent_turn_after_a_resumed_reply_does_not_publish_its_notes() {
+        let mut turn = SpaceTurn::begin(true);
+        let folded = play(&mut turn, &[text("Noted."), AgentEvent::StaySilent { reason: None }]);
+        assert!(!turn.finish_quietly(), "the resumed turn already replied");
         assert_eq!(shown(&folded), [("note", "Noted.".into())]);
+        let later = play(&mut turn, &[text("The tests passed.")]);
+        assert!(turn.finish_quietly());
+        assert_eq!(shown(&later), [("note", "The tests passed.".into())]);
     }
 
     #[test]
     fn reacting_satisfies_the_person_without_turning_notes_into_a_reply() {
-        let mut turn = SpaceTurn::begin("s", true, false);
-        let mut folded = play(
+        let mut turn = SpaceTurn::begin(false);
+        let folded = play(
             &mut turn,
             &[
                 text("Short acknowledgment, a reaction fits."),
@@ -241,12 +153,12 @@ mod tests {
                 },
             ],
         );
-        assert!(turn.end(&mut folded, false), "reaction alone is quiet and doesn't promote notes");
+        assert!(turn.finish_quietly(), "reaction alone is quiet and doesn't promote notes");
         assert!(shown(&folded).iter().all(|(kind, _)| *kind == "note"));
 
         // Reacting early (👀) and then replying still shows the reply normally.
-        let mut turn = SpaceTurn::begin("s", true, false);
-        let mut folded = play(
+        let mut turn = SpaceTurn::begin(false);
+        let folded = play(
             &mut turn,
             &[
                 AgentEvent::React {
@@ -258,7 +170,7 @@ mod tests {
                 reply("1", "All clear."),
             ],
         );
-        assert!(!turn.end(&mut folded, false));
+        assert!(!turn.finish_quietly());
         assert_eq!(shown(&folded), [("note", "Checking.".into()), ("said", "All clear.".into())]);
     }
 }

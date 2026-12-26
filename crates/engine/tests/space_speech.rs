@@ -404,7 +404,7 @@ async fn a_space_made_as_the_engine_stops_still_opens_once() {
     for mid_turn in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         let stage = Arc::new(Stage::default());
-        stage.next(if mid_turn { vec![Hold("never"), Say("Hello.")] } else { vec![Say("Hello.")] });
+        stage.next(if mid_turn { vec![Hold("never"), Reply("Hello.")] } else { vec![Reply("Hello.")] });
         let rig = Rig::new(dir.path(), &stage);
         rig.space().await;
         if mid_turn {
@@ -413,7 +413,7 @@ async fn a_space_made_as_the_engine_stops_still_opens_once() {
         rig.core.shutdown().await;
         drop(rig);
         stage.turns.lock().unwrap().clear();
-        stage.next([Say("Hello.")]);
+        stage.next([Reply("Hello.")]);
         let rig = Rig::new(dir.path(), &stage);
         let rests = |r: &Rig| r.row().is_none_or(|row| row.status == SessionStatus::Idle);
         rig.until("it opens", |r| rests(r) && r.said() == ["Hello."] && !r.thread(SPACE).opening).await;
@@ -469,17 +469,18 @@ async fn only_replies_are_messages_and_the_last_one_is_the_preview() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_person_is_answered_when_the_tool_was_forgotten() {
+async fn a_direct_question_never_publishes_internal_notes_without_reply() {
     let dir = tempfile::tempdir().unwrap();
     let rig = Rig::opened(dir.path()).await;
     let before = rig.news();
     rig.stage.next([Say("Let me look."), Tool("k1"), Say("It ships on "), Say("Friday.")]);
     rig.ask("When does it ship?").await;
-    assert_eq!(rig.said(), ["Hello.", "It ships on Friday."]);
+    assert_eq!(rig.said(), ["Hello."]);
     assert_eq!(rig.parts(SPACE)[1], ("note", "Let me look.".to_owned()));
     let after = rig.news();
-    assert_eq!(after.2.as_deref(), Some("It ships on Friday."));
-    assert_ne!(after.0, before.0, "an answer is news");
+    assert!(rig.parts(SPACE).contains(&("note", "It ships on Friday.".to_owned())));
+    assert!(!after.2.as_deref().unwrap_or_default().contains("Friday"));
+    assert_eq!(after.0, before.0, "notes alone do not announce a new answer");
     rig.core.shutdown().await;
 }
 
@@ -528,7 +529,7 @@ async fn a_message_sent_during_the_opening_is_answered_too() {
     let dir = tempfile::tempdir().unwrap();
     let stage = Arc::new(Stage::default());
     stage.next([Hold("opening"), Reply("Hello.")]);
-    stage.next([Say("Yes.")]);
+    stage.next([Say("A question came in."), Reply("Yes.")]);
     let rig = Rig::new(dir.path(), &stage);
     rig.space().await;
     rig.until("it began", |r| r.prompts() == 1).await;
