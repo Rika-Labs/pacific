@@ -368,6 +368,15 @@ async fn rich_selections_are_converted_once_on_startup_retry_for_every_harness()
                 panic!("fresh run expected")
             };
             assert_delivered(&run.prompt, &raw, &readable, id);
+            let instructions = run.system_instructions.as_deref().unwrap();
+            assert!(instructions.contains("Pacific guides ("));
+            assert!(instructions.contains("\"project\":null"));
+            assert!(instructions.contains(&core.device_id));
+            assert!(instructions.contains(THREAD));
+            assert_eq!(
+                run.env.contains_key(pacific_harness::PACIFIC_SKILLS_DIR),
+                matches!(id, HarnessId::ClaudeCode | HarnessId::Pi),
+            );
         }
         assert_persisted(&core, &raw, 2);
         assert_eq!(core.sessions.last_request(THREAD).unwrap().prompt, raw);
@@ -457,6 +466,16 @@ async fn projectless_catalogs_use_the_session_directory_and_reject_unknown_targe
             std::env::var("HOME").unwrap(),
             "{method}"
         );
+        if method == pacific_rpc::methods::LIST_SKILLS {
+            let drive = existing_thread.as_array().unwrap().iter()
+                .find(|s| s["name"] == "pacific-drive").unwrap();
+            let path = drive["path"].as_str().unwrap();
+            let text = std::fs::read_to_string(path).unwrap();
+            assert!(text.contains("write_drive_file"));
+            assert!(drive["enabled"].as_bool().unwrap());
+            assert!(drive["command"].is_null());
+            assert!(std::path::Path::new(path).starts_with(tmp.path()));
+        }
         let thread_cwd = core.workspace.thread(THREAD).unwrap().unwrap().cwd.unwrap();
         let name = thread_cwd.rsplit('/').next().unwrap();
         let scratch = tmp.path().join("data").join("scratch").join(name);

@@ -19,6 +19,8 @@ use crate::doc_host::{ThreadDocHandle, DocHost};
 
 #[path = "session_activity.rs"]
 mod activity;
+#[path = "session_context.rs"]
+mod context;
 use crate::registry::{HarnessDescriptor, HarnessRegistry};
 use crate::run_journal::RunJournal;
 use crate::{EngineError, new_id, now_ms};
@@ -3620,21 +3622,6 @@ impl Inner {
         }
     }
 
-    fn role_instructions(&self, thread_id: &str) -> Option<String> {
-        let ws = self.workspace()?;
-        let thread = ws.thread(thread_id).ok().flatten()?;
-        match self.delegation(thread_id) {
-            pacific_mcp::Delegation::Coordinator => {
-                Some(pacific_mcp::coordinator_instructions(thread.goal.as_deref()))
-            }
-            pacific_mcp::Delegation::SpaceThread => {
-                let goal = ws.coordinator_of(&thread).and_then(|space| space.goal);
-                Some(pacific_mcp::thread_instructions(goal.as_deref()))
-            }
-            _ => None,
-        }
-    }
-
     async fn ipc_port_ready(&self, limit: std::time::Duration) {
         let deadline = tokio::time::Instant::now() + limit;
         loop {
@@ -3713,14 +3700,17 @@ impl Inner {
         side_threads_only: bool,
         waits: bool,
     ) -> Option<String> {
-        let role = self.role_instructions(thread_id);
+        let delegation = self.delegation(thread_id);
+        let role = self.role_instructions(thread_id, delegation, mode);
         let sandboxed_bridge = match mode {
             PacificToolsMode::CliOnly => false,
             PacificToolsMode::CompactBridge => true,
-            PacificToolsMode::None => return role,
+            PacificToolsMode::None => {
+                let topics = pacific_mcp::skills::topics();
+                return Some(format!("Pacific guides ({topics}).\n\n{role}"));
+            }
         };
         let allow_external_pool_calls = Self::allows_external_pool_calls_for(mode, access);
-        let delegation = self.delegation(thread_id);
         let external_servers = self.external_server_names();
         let tools = pacific_mcp::cli_instructions(
             waits,
@@ -3730,10 +3720,7 @@ impl Inner {
             sandboxed_bridge,
             allow_external_pool_calls,
         );
-        Some(match role {
-            Some(role) => format!("{role}\n\n{tools}"),
-            None => tools,
-        })
+        Some(format!("{tools}\n\n{role}"))
     }
 
     pub(super) fn build_pacific_tools(
@@ -3785,7 +3772,9 @@ impl Inner {
                     run_file: None,
                     include_managed_external_mcp: self
                         .include_managed_external_mcp_for(PacificToolsMode::None, access),
-                    system_instructions: self.role_instructions(thread_id),
+                    system_instructions: self.pacific_system_instructions(
+                        thread_id, PacificToolsMode::None, access, side_threads_only, waits,
+                    ),
                     disable_native_subagents: false,
                 },
             }
@@ -3799,7 +3788,9 @@ impl Inner {
                 run_file: None,
                 include_managed_external_mcp: self
                     .include_managed_external_mcp_for(PacificToolsMode::None, access),
-                system_instructions: self.role_instructions(thread_id),
+                system_instructions: self.pacific_system_instructions(
+                    thread_id, PacificToolsMode::None, access, side_threads_only, waits,
+                ),
                 disable_native_subagents: false,
             },
             PacificToolsMode::CliOnly => {

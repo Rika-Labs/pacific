@@ -1,3 +1,5 @@
+pub(crate) mod builtin_skills;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -164,6 +166,7 @@ enum Slot {
 }
 
 pub struct HarnessRegistry {
+    native_skills: builtin_skills::NativeSkills,
     pub(crate) installs: crate::rpc::Installations,
     slots: Mutex<HashMap<HarnessId, Slot>>,
     order: Mutex<Vec<HarnessId>>,
@@ -267,6 +270,7 @@ impl HarnessRegistry {
         let (update_generation, _) = tokio::sync::watch::channel(0);
         Self {
             installs: Default::default(),
+            native_skills: Default::default(),
             slots: Mutex::new(HashMap::new()),
             order: Mutex::new(Vec::new()),
             prefs: Mutex::new(HarnessPrefsFile::default()),
@@ -339,6 +343,7 @@ impl HarnessRegistry {
         if let Some(publisher) = self.catalog_publisher.get() {
             publisher.prepared(harness, &request.env);
         }
+        self.native_skills.prepare(harness, thread_id, request);
         Ok(())
     }
 

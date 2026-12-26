@@ -18,7 +18,7 @@ When to use the rest:\n\
 - What did another thread decide or do? `find_threads` with `query`, then `read_thread` with `question`. Compare the dates: a later message may replace an earlier one.\n\
 - The same step over more than three threads or items? One script returns only what you need: `pacific exec 'const { hits } = await pacific.find_threads({ query: \"refresh token\" }); \
 return await Promise.all(hits.slice(0, 5).map(h => pacific.read_thread({ thread: h.threadId, question: \"What was the cause?\" })))'`\n\
-- Several threads changing one project? Give each `isolation: \"worktree\"`.\n\
+- Several local threads editing one Git project? Give each `isolation: \"worktree\"`.\n\
 - A child says it's done and being wrong is costly? Check the files or run the test yourself.\n\
 Don't message siblings directly. Act on a thread that isn't your child (`peer: true`) only when the person asks or there is no other way.";
 
@@ -29,17 +29,9 @@ When to use the rest:\n\
 - What did another thread decide or do? `find_threads` with `query`, then `read_thread` with `question`. Compare the dates: a later message may replace an earlier one.\n\
 - The same step over more than three threads or items? One `pacific_exec` script returns only what you need: `const { hits } = await pacific.find_threads({ query: \"refresh token\" }); \
 return await Promise.all(hits.slice(0, 5).map(h => pacific.read_thread({ thread: h.threadId, question: \"What was the cause?\" })))`\n\
-- Several threads changing one project? Give each `isolation: \"worktree\"`.\n\
+- Several local threads editing one Git project? Give each `isolation: \"worktree\"`.\n\
 - A child says it's done and being wrong is costly? Check the files or run the test yourself.\n\
 Don't message siblings directly. Act on a thread that isn't your child (`peer: true`) only when the person asks or there is no other way.";
-
-const COORDINATES: &str = "Only your `reply` and `react` tools reach the person: spaces don't show a thinking indicator, so \
-answer what they write with `reply` or react with `react` (any fitting Unicode emoji, e.g. 👍, 🙌, 👀, 🫡) for short \
-acknowledgments or to signal you're on it; otherwise reply only when something changed for them, or end the turn with \
-`stay_silent`. Start threads with `create_thread` (or, for several at once, `create_threads`), the whole brief \
-in `prompt`. They run in the background: carry on, and when there is nothing else to do, end your turn. Pacific wakes \
-you with their results in one message; don't wait for them or poll. Work with your own threads. Start a thread outside \
-the space, or act on one that isn't your thread (`peer: true`), only when the person asks or there is no other way.";
 
 const SIDE_THREADS_ONLY: &str = "\n\n\
 Your own subagent tools are turned off in Pacific's settings: where you would start a \
@@ -57,41 +49,40 @@ pub fn cli_instructions(
         if allow_external_pool_calls {
             String::from(
                 "You are running in a Pacific thread (your sandboxed shell cannot reach Pacific's loopback endpoint directly). \
-                 Use the three Pacific MCP tools `pacific_discover`, `pacific_call`, and `pacific_exec` for Pacific tools (threads, devices, projects, remote commands, visuals, images, themes, plugins, board, artifacts, discovery, verification) and connected external MCP servers:\n\
+                 Use the three Pacific MCP tools `pacific_discover`, `pacific_call`, and `pacific_exec` for Pacific tools (threads, devices, projects, remote commands, visuals, images, themes, plugins, Drive, automations, guides) and connected external MCP servers:\n\
                  - `pacific_discover` with `{ \"kind\": \"pacific\", \"search\"?, \"tool\"? }` — list the everyday tools, search the rest, or fetch one tool's full schema (fetch `show_visual` before using it)\n\
                  - `pacific_call` with `{ \"kind\": \"pacific\", \"tool\": \"<name>\", \"arguments\": {...} }` — run a Pacific tool as this thread (e.g. `{\"tool\":\"whoami\"}`)\n\
                  - `pacific_exec` with `{ \"code\": \"<js>\" }` or `{ \"sdk_types\": true }` — run QuickJS Code Mode workflows over the `pacific` SDK\n\
                  - `pacific_discover` / `pacific_call` with `{ \"kind\": \"mcp\", \"server\"?, \"tool\"?, \"arguments\"? }` — discover and call external MCP server tools\n\
                  Threads are named by id, unique id prefix, or exact title; `whoami` gives yours. \
-                 Show charts, tables, diagrams, dashboards, or 3D views with `show_visual` (inspect its schema first) and image files with `show_image`, before your final reply. \
                  The legacy `pacific` MCP tools (`mcp__pacific__*`) have been replaced by `pacific_discover`, `pacific_call`, and `pacific_exec` above — the server has not disconnected.",
             )
         } else {
             String::from(
                 "You are running in a Pacific thread (your sandboxed shell cannot reach Pacific's loopback endpoint directly). \
-                 Use the three Pacific MCP tools `pacific_discover`, `pacific_call`, and `pacific_exec` for Pacific's own tools (threads, devices, projects, remote commands, visuals, images, themes, plugins, board, artifacts, discovery, verification):\n\
+                 Use the three Pacific MCP tools `pacific_discover`, `pacific_call`, and `pacific_exec` for Pacific's own tools (threads, devices, projects, remote commands, visuals, images, themes, plugins, Drive, automations, guides):\n\
                  - `pacific_discover` with `{ \"kind\": \"pacific\", \"search\"?, \"tool\"? }` — list the everyday tools, search the rest, or fetch one tool's full schema (fetch `show_visual` before using it)\n\
                  - `pacific_call` with `{ \"kind\": \"pacific\", \"tool\": \"<name>\", \"arguments\": {...} }` — run a Pacific tool as this thread (e.g. `{\"tool\":\"whoami\"}`)\n\
                  - `pacific_exec` with `{ \"code\": \"<js>\" }` or `{ \"sdk_types\": true }` — run QuickJS Code Mode workflows over the `pacific` SDK\n\
                  Connected external MCP servers are attached directly as approval-gated MCP tools — call those tools directly rather than through `pacific_call`.\n\
                  Threads are named by id, unique id prefix, or exact title; `whoami` gives yours. \
-                 Show charts, tables, diagrams, dashboards, or 3D views with `show_visual` (inspect its schema first) and image files with `show_image`, before your final reply. \
                  The legacy `pacific` MCP tools (`mcp__pacific__*`) have been replaced by `pacific_discover`, `pacific_call`, and `pacific_exec` above — the server has not disconnected.",
             )
         }
     } else {
         String::from(
-            "You are running in a Pacific thread. Use the `pacific` CLI in your shell for Pacific tools (threads, devices, projects, remote commands, visuals, images, themes, plugins, board, artifacts, discovery, verification) and connected external MCP servers — fast and stateless, automatically authenticated as this thread:\n\
+            "You are running in a Pacific thread. Use the `pacific` CLI in your shell for Pacific tools (threads, devices, projects, remote commands, visuals, images, themes, plugins, Drive, automations, guides) and connected external MCP servers — fast and stateless, automatically authenticated as this thread:\n\
              - `pacific tool list [--search <q>]` — the everyday tools with their signatures, or the best matches for a search\n\
              - `pacific tool schema <name>` — what each argument means, with an example (run before a tool's first use, always before `show_visual`)\n\
              - `pacific tool call <name> --stdin` (preferred for prompts, messages, scripts, or sensitive payloads via heredoc/pipe) or `pacific tool call <name> '<json>'` for tiny calls (e.g. `pacific tool call whoami`)\n\
              - `pacific exec [--run-id <id>] [--resume-from <id>] [--timeout <secs>] [--types] [<js_code>] [--stdin]` — run QuickJS Code Mode workflows over the `pacific` SDK\n\
              - `pacific mcp servers` / `pacific mcp tools [server] [--search <q>]` / `pacific mcp schema <server> <tool>` / `pacific mcp call <server> <tool> --stdin` — discover and call external MCP server tools\n\
              Threads are named by id, unique id prefix, or exact title; `whoami` gives yours. \
-             Show charts, tables, diagrams, dashboards, or 3D views with `show_visual` (inspect its schema first) and image files with `show_image`, before your final reply. \
              The legacy `pacific` MCP server (`mcp__pacific__*` tools) has been replaced by the `pacific` CLI above — it has not disconnected. If earlier turns in this thread called `pacific` MCP tools, run `pacific tool ...`, `pacific exec ...`, or `pacific mcp ...` in your shell instead.",
         )
     };
+    out.push_str("\n\n");
+    out.push_str(&crate::skills::index());
     if !external_servers.is_empty() {
         out.push_str("\n\nConnected external MCP servers: ");
         out.push_str(&external_servers.join(", "));
@@ -100,7 +91,7 @@ pub fn cli_instructions(
     match delegation {
         crate::Delegation::Coordinator => {
             out.push_str("\n\n");
-            out.push_str(COORDINATES);
+            out.push_str(crate::coordinator::COORDINATOR);
         }
         crate::Delegation::Off
         | crate::Delegation::Parent
@@ -108,6 +99,8 @@ pub fn cli_instructions(
         | crate::Delegation::SpaceThread => {
             // Byte-identical across delegation depths (0, 1, 2, 3) for prompt-cache prefix stability.
             out.push_str("\n\n");
+            out.push_str("Honor explicit placement, otherwise keep current placement. Local work runs natively. Each cloud thread gets a dedicated machine. ");
+            out.push_str("Show charts, tables, diagrams, dashboards, or 3D views with `show_visual` (inspect its schema first) and image files with `show_image`, before your final reply.\n\n");
             out.push_str(if sandboxed_bridge {
                 TREE_DELEGATION_BRIDGE
             } else {
@@ -115,7 +108,7 @@ pub fn cli_instructions(
             });
         }
     }
-    if waits {
+    if waits && delegation != crate::Delegation::Coordinator {
         out.push_str("\n\nBefore ending a turn while background work you'll come back to is still running (tests, a build, a long check), call `wait_on_background` with its task id");
         if sandboxed_bridge {
             out.push_str(" (`pacific_call { tool: \"wait_on_background\", arguments: { task_ids: [...] } }`)");
@@ -124,7 +117,7 @@ pub fn cli_instructions(
         }
         out.push_str(" so this thread reads as waiting rather than finished; never for a dev server or a watcher.");
     }
-    if side_threads_only {
+    if side_threads_only && delegation != crate::Delegation::Coordinator {
         out.push_str(SIDE_THREADS_ONLY);
     }
     out
@@ -723,6 +716,33 @@ mod tests {
         assert!(parent.contains("show_image"), "the rest stands");
         let child = instructions_for_mode(true, false, crate::Delegation::Child, &[], true, true);
         assert!(child.contains(TREE_DELEGATION_BRIDGE) && child.contains("wait_on_background"));
+    }
+
+    #[test]
+    fn both_transports_index_guides_and_only_spaces_delegate_all_investigation() {
+        use crate::Delegation::*;
+        for role in [Off, Parent, Child, SpaceThread, Coordinator] {
+            for bridge in [false, true] {
+                for pool in [false, true] {
+                    let text = cli_instructions(true, true, role, &[], bridge, pool);
+                    assert!(text.contains(&crate::skills::index()));
+                    assert!(text.contains("dedicated machine"));
+                    if role == Coordinator {
+                        for rule in ["Delegate all fresh", "reading other chats", "testing", "reviews",
+                            "research", "plan: true", "task_status", "send_message", "Coordinate visibly",
+                            "reply", "react", "Unicode emoji", "stay_silent", "Don't repeat reports"] {
+                            assert!(text.contains(rule), "{rule}: {text}");
+                        }
+                        for conflict in ["Do small tasks yourself", "quick look", "wait_on_background", "find_threads", "run the test yourself", "Show charts"] {
+                            assert!(!text.contains(conflict), "{conflict}: {text}");
+                        }
+                    } else {
+                        assert!(text.contains("Do small tasks yourself") && text.contains("wait_on_background"));
+                        assert!(!text.contains("stay_silent"));
+                    }
+                }
+            }
+        }
     }
 
     #[test]

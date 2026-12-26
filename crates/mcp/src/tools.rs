@@ -390,6 +390,7 @@ fn catalog() -> Vec<ToolDef> {
     });
     tools.extend(plugins::catalog());
     tools.extend(themes::catalog());
+    tools.extend(crate::skills::catalog());
     tools.extend(commands::catalog());
     tools.extend(mcp_servers::catalog());
     tools.extend(meta_harness::catalog());
@@ -1591,6 +1592,8 @@ impl Tools {
                 let value = Box::pin(self.pacific_exec(args)).await?;
                 return Ok(self.post_process_output(name, &raw_args, value));
             }
+            crate::skills::LIST => Ok(crate::skills::list()),
+            crate::skills::READ => crate::skills::read(args),
             "whoami" => Box::pin(self.whoami()).await,
             "list_devices" => Box::pin(self.list_devices()).await,
             DEVICE_STATS => Box::pin(self.device_stats(parse(args)?)).await,
