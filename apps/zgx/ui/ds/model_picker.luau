@@ -333,7 +333,7 @@ return ui.component(function(props: Props): Node
 		return out
 	end)
 
-	local corner = control.nest("$radius.lg", 1, "$space.1")
+	local corner = control.nest(Menu.row_radius(), 0)
 	local function tab_of(id: string, label: Label, glyph: Node): Node
 		local shown = function(): boolean
 			return viewed() == id

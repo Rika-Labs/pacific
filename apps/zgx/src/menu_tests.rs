@@ -13,7 +13,7 @@ pub struct Geometry {
     pub radius: f32,
     pub border: f32,
     pub inset: [f32; 4],
-    pub rows: Vec<(f32, f32)>,
+    pub rows: Vec<f32>,
     pub gaps: Vec<f32>,
 }
 
@@ -24,12 +24,12 @@ impl Geometry {
         if (l - t).abs() > 0.5 || (l - r).abs() > 0.5 || (l - b).abs() > 0.5 {
             out.push(format!("{what}: its inset isn't even (left {l}, top {t}, right {r}, bottom {b})"));
         }
-        for (corner, concentric) in &self.rows {
-            if (corner - concentric).abs() > 0.5 {
-                out.push(format!(
-                    "{what}: a row's corner is {corner}, not {concentric} (the panel's {} less its edge {} and inset)",
-                    self.radius, self.border
-                ));
+        if self.radius != 8. || self.border != 0.5 || self.inset.iter().any(|inset| (inset - 4.).abs() > 0.5) {
+            out.push(format!("{what}: expected an 8pt radius, 0.5pt hairline and 4pt padding, got {self:?}"));
+        }
+        for &corner in &self.rows {
+            if corner != 6. {
+                out.push(format!("{what}: a row's radius is {corner}, expected 6"));
             }
         }
         for &gap in &self.gaps {
@@ -99,7 +99,7 @@ pub fn measure(app: &mut TestApp, item: &str) -> Geometry {
         .collect();
     let rows = full_rows
         .iter()
-        .map(|(b, r)| (*r, (radius - border - (b.x - p.x - border)).max(0.)))
+        .map(|(_, r)| *r)
         .collect();
     let mut boxes: Vec<Rect> = full_rows.into_iter().map(|(b, _)| b).collect();
     for sel in ["role:menuitem", "role:option", "role:checkbox", "role:radio", "role:button"] {
@@ -202,7 +202,7 @@ fn check(app: &mut TestApp, what: &str, open: impl FnOnce(&mut TestApp), item: &
 }
 
 #[test]
-fn every_menu_is_concentric_and_evenly_inset() {
+fn menus_share_hairlines_radii_and_even_padding() {
     let mut faults = Vec::new();
 
     let mut app = files();
@@ -262,9 +262,9 @@ fn every_menu_is_concentric_and_evenly_inset() {
             app.frames(20);
         }
         let g = measure(&mut app, item);
-        for (corner, concentric) in &g.rows {
-            if (corner - concentric).abs() > 0.5 {
-                faults.push(format!("{what}: a row's corner is {corner}, not {concentric}"));
+        for &corner in &g.rows {
+            if corner != 6. {
+                faults.push(format!("{what}: a row's radius is {corner}, expected 6"));
             }
         }
         for &gap in &g.gaps {

@@ -207,6 +207,10 @@
       }
     },
     "account_row": {
+      "menu": "账户菜单",
+      "profile": "个人资料",
+      "switch_workspace": "切换工作区",
+      "switch_failed": "无法切换工作区",
       "settings": "设置"
     },
     "card_actions": {

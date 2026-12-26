@@ -207,6 +207,10 @@
       }
     },
     "account_row": {
+      "menu": "Account menu",
+      "profile": "Profile",
+      "switch_workspace": "Switch workspace",
+      "switch_failed": "Couldn’t switch workspaces",
       "settings": "Settings"
     },
     "card_actions": {

@@ -61,7 +61,7 @@ local function window_buttons(tracked: boolean?): (Side?, any)
 	return if buttons.x >= area.x + area.width then "right" else "left", buttons
 end
 
-local function toggle_in(full: boolean, tracked: boolean?): number
+local function controls_in(full: boolean, tracked: boolean?): number
 	if not on_macos() then
 		local side, buttons = window_buttons(tracked)
 		if side == "right" then
@@ -87,7 +87,7 @@ local function controls_w(start: number, uniform: boolean?): number
 	local even = if uniform ~= nil then uniform else uniform_bar
 	local first_gap = if even then m.bar_gap else m.group
 	local second_gap = if even then m.bar_gap else m.gap
-	return m.control + first_gap + m.control + second_gap + m.control + controls_tail(start)
+	return 4 * m.control + m.bar_gap + first_gap + second_gap + controls_tail(start)
 end
 
 local function full_screen_now(): boolean
@@ -217,7 +217,7 @@ local TitleBar = ui.component(function(props: Props): Node
 	local SECOND_GAP = if actions_bar then m.bar_gap else CONTROL_GAP
 	local ISLAND_LEFT = m.inset
 	local function island_w(full: boolean, tracked: boolean?): number
-		local start = toggle_in(full, tracked)
+		local start = controls_in(full, tracked)
 		return start + controls_w(start, actions_bar) - ISLAND_LEFT
 	end
 	local ISLAND_TO = island.thickness()
@@ -277,7 +277,7 @@ local TitleBar = ui.component(function(props: Props): Node
 	local row_ref = ui.ref()
 	follow(row_ref, {
 		left = function(full: boolean): number
-			return toggle_in(full)
+			return controls_in(full)
 		end,
 		top = function(): number
 			return middle() - CONTROL / 2
@@ -292,14 +292,14 @@ local TitleBar = ui.component(function(props: Props): Node
 	if actions_bar then
 		first = control(
 			locale.t("ds.sidebar.new_thread"),
-			Icon { name = "pen-new-square", size = 14, glyph_stroke = true },
+			Icon { name = "pen-new-square", size = 16, glyph_stroke = true },
 			nil,
 			props.on_new,
 			`{locale.s("ds.sidebar.new_thread")}  {ui.shortcut_text("cmd+n")}`
 		)
 		second = control(
 			locale.t("ds.sidebar.search"),
-			Icon { name = "search", size = 17, glyph_stroke = true },
+			Icon { name = "search", size = 16, glyph_stroke = true },
 			nil,
 			props.on_search,
 			`{locale.s("ds.sidebar.search")}  {ui.shortcut_text("cmd+k")}`
@@ -313,11 +313,22 @@ local TitleBar = ui.component(function(props: Props): Node
 		ui.row {
 			ref = row_ref,
 			absolute = true,
-			left = toggle_in(full_screen_now(), false),
+			left = controls_in(full_screen_now(), false),
 			top = middle(false) - CONTROL / 2,
 			items = "center",
 			pointer_events = "auto",
 			window_drag = true,
+			ui.div {
+				id = "titlebar-pacific",
+				w = CONTROL,
+				h = CONTROL,
+				shrink = 0,
+				items = "center",
+				justify = "center",
+				pointer_events = "none",
+				ui.image { src = "assets/favicons/pacific.png", w = 16, h = 16, aria_hidden = true },
+			},
+			ui.div { w = m.bar_gap, shrink = 0 },
 			control(
 				locale.t("ds.title_bar.toggle_sidebar"),
 				SidebarIcon {
@@ -424,11 +435,11 @@ end)
 
 local function controls_end(full: boolean?, tracked: boolean?): number
 	local at = if full == nil then (if tracked == false then full_screen_now() else full_screen()) else full
-	local start = toggle_in(at, tracked ~= false)
+	local start = controls_in(at, tracked ~= false)
 	return start + controls_w(start)
 end
 local function last_control_end(): number
-	local start = toggle_in(full_screen(), true)
+	local start = controls_in(full_screen(), true)
 	return start + controls_w(start) - controls_tail(start)
 end
 

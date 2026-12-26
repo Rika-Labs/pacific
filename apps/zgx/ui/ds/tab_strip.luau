@@ -6,6 +6,21 @@ end
 
 local M = {}
 
+-- Keyboard focus follows selection. Keep the same flat fill on click and focus.
+M.focus = { outline = 0, border = 0, color = "$text.primary" } :: Styles
+
+function M.ink(selected: boolean, hovered: boolean): string
+	if selected then
+		return "$text.primary"
+	end
+	-- Custom themes may only supply the general text colors.
+	local name = if hovered then "pacific.tab.hover_ink" else "pacific.tab.inactive_ink"
+	if ui.theme.get(name) then
+		return `${name}`
+	end
+	return if hovered then "$text.primary" else "$text.secondary"
+end
+
 local function token(name: string, fallback: number): number
 	local v = ui.theme.get(`pacific.tabs.{name}`)
 	return if type(v) == "number" then v else fallback
@@ -59,7 +74,7 @@ function M.Wash(lit: () -> boolean): Node
 		right = 0,
 		bottom = 0,
 		rounded = "$pacific.tabs.radius",
-		bg = "$hover",
+		bg = "$pacific.tab.hover",
 		pointer_events = "none",
 		opacity = motion.tween(on, motion.hover()),
 	}
@@ -142,7 +157,7 @@ function M.Highlight(props: HighlightProps): Node
 			end,
 			y = inset,
 			rounded = props.rounded,
-			bg = "$pacific.selected.flat.bg",
+			bg = "$pacific.tab.selected",
 			pointer_events = "none",
 			x = motion.spring(ui.computed(function(): number
 				return left_in(props.order(), props.width, chosen()) + inset()
@@ -431,7 +446,7 @@ function M.new(props: Props)
 				w = held_w,
 				h = tall(props.h),
 				rounded = props.rounded,
-				bg = if props.selected() == id then "$pacific.selected.flat.bg" else "$hover",
+				bg = if props.selected() == id then "$pacific.tab.selected" else "$pacific.tab.hover",
 				color = "$text.primary",
 				props.face(id),
 			},

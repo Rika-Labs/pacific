@@ -22,7 +22,6 @@ local DropOverlay = require("@ds/drop_overlay")
 local Dock = require("@app/screens/thread/dock")
 local control = require("@ds/control")
 local Glass = require("@ds/glass")
-local TabCard = require("@ds/tab_card")
 local TabStrip = require("@ds/tab_strip")
 local state = require("@app/screens/panel/state")
 
@@ -35,15 +34,12 @@ export type Props = {
 local THREAD = state.THREAD
 local TAB_DROP, TABS_GAP, ROW = 2, 8, 32
 local WINDOW_EDGE = fit.EDGE
-local function rise(): number
-	return TabStrip.height() + TAB_DROP
-end
 local function tabs_top(): number
 	local line = ds.TitleBar.middle()
 	return math.max(line - TabStrip.height() / 2, math.clamp(line - ROW / 2, 0, WINDOW_EDGE))
 end
 local function top_bar(): number
-	return tabs_top() + rise()
+	return tabs_top() + TabStrip.height() + TAB_DROP
 end
 local TITLE_RIGHT = 64
 local TITLE_ROW_PAD = 10
@@ -884,27 +880,23 @@ return function(props: Props): Node
 		end
 		return props
 	end
-	local mark_of: (id: string) -> TabCard.Mark?
 	local function card_of(id: string, shown: (() -> number)?): Node
-		return TabCard {
+		return ui.div {
+			absolute = true,
+			pointer_events = "none",
 			class = "pane-card",
 			left = 0,
 			right = 0,
 			top = 0,
 			bottom = 0,
 			opacity = shown or 1,
-			rise = rise,
-			edge = function(): string
+			rounded = "$pacific.inset.radius",
+			bg = "$pacific.inset.bg",
+			border = CARD_EDGE,
+			border_color = function(): string
 				return if not panes.alone() and panes.is_active(id) then "$pacific.inset.focus_edge" else "$pacific.inset.edge"
 			end,
-			tab = function(): TabCard.Mark?
-				return mark_of(id)
-			end,
 		}
-	end
-	local function corner(id: string): any
-		local tab = mark_of(id)
-		return if tab and tab.x <= 1 then 0 else "$pacific.inset.radius"
 	end
 
 	local thread_side = ui.div(panes.place({
@@ -1042,9 +1034,6 @@ return function(props: Props): Node
 				bottom = 0,
 				overflow = "hidden",
 				rounded = "$pacific.inset.radius",
-				rounded_tl = function(): any
-					return corner(id)
-				end,
 				border = CARD_EDGE,
 				border_color = "#00000000",
 				opacity = function(): number
@@ -1286,7 +1275,7 @@ return function(props: Props): Node
 		local button = updates.width()
 		return row_w() - off_right() - (if button > 0 then button + TABS_GAP else 0)
 	end)
-	local tabs, tab_mark = session_tabs.Strip {
+	local tabs = session_tabs.Strip {
 		left = function(): number
 			return tabs_left:get()
 		end,
@@ -1295,21 +1284,6 @@ return function(props: Props): Node
 		end,
 		side = side_strip,
 	}
-	local attached = ui.computed(function(): TabCard.Mark?
-		if not panes.attached() then
-			return nil
-		end
-		local mark = tab_mark()
-		local id = panes.ids:get()[1]
-		local x = if mark then tabs_left:get() + mark.x - page_left() - panes.left(id) else -1
-		return if mark and x >= -1 and x + mark.w <= panes.width(id) + 1 then { x = x, w = mark.w } else nil
-	end)
-	function mark_of(id: string): TabCard.Mark?
-		return if panes.ids:get()[1] == id then attached:get() else nil
-	end
-	pane.rounded_tl = function(): any
-		return corner(THREAD)
-	end
 
 	return ui.row {
 		ref = row_ref,

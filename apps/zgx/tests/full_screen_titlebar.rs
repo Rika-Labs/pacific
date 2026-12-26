@@ -22,7 +22,7 @@ const LIGHTS: Rect = Rect {
     width: 60.,
     height: 14.,
 };
-const TOGGLE: &str = "role:button \"Toggle sidebar\"";
+const BRAND: &str = "#titlebar-pacific";
 
 fn shell() -> (TestApp, Window) {
     let slot: Rc<RefCell<Option<Window>>> = Rc::default();
@@ -56,17 +56,17 @@ fn shell() -> (TestApp, Window) {
     (app, window)
 }
 
-fn toggle_x(app: &mut TestApp) -> f32 {
-    app.bounds(TOGGLE).x
+fn controls_x(app: &mut TestApp) -> f32 {
+    app.bounds(BRAND).x
 }
 
 fn watch(app: &mut TestApp, frames: usize) -> (Vec<f32>, u64) {
     app.frame();
-    let mut xs = vec![toggle_x(app)];
+    let mut xs = vec![controls_x(app)];
     let calls = app.calls();
     for _ in 1..frames {
         app.frame();
-        xs.push(toggle_x(app));
+        xs.push(controls_x(app));
     }
     (xs, app.calls() - calls)
 }
@@ -75,7 +75,7 @@ fn watch(app: &mut TestApp, frames: usize) -> (Vec<f32>, u64) {
 fn the_controls_slide_to_the_lights_place_in_full_screen_and_back() {
     let (mut app, window) = shell();
     assert_eq!(
-        toggle_x(&mut app),
+        controls_x(&mut app),
         88.,
         "out of full screen: 16 past the lights, Pacific's 88"
     );
@@ -84,7 +84,7 @@ fn the_controls_slide_to_the_lights_place_in_full_screen_and_back() {
     window.full.set(true);
     window.lights.set(None);
     app.frames(21);
-    assert_eq!(toggle_x(&mut app), 88., "still while the system animates");
+    assert_eq!(controls_x(&mut app), 88., "still while the system animates");
     window.moving.set(None);
     app.frames(4);
     let (xs, calls) = watch(&mut app, 16);
@@ -106,7 +106,7 @@ fn the_controls_slide_to_the_lights_place_in_full_screen_and_back() {
         height: 14.,
     }));
     app.frames(10);
-    assert_eq!(toggle_x(&mut app), 12., "still while the system animates");
+    assert_eq!(controls_x(&mut app), 12., "still while the system animates");
     window.moving.set(None);
     app.frame();
     window.lights.set(Some(LIGHTS));
@@ -134,8 +134,8 @@ fn off_macos_the_controls_stay_where_they_are() {
     app.frames(60);
     assert_eq!(app.error(), None);
     let full = slot.borrow_mut().take().unwrap();
-    assert_eq!(toggle_x(&mut app), 88.);
+    assert_eq!(controls_x(&mut app), 88.);
     full.set(true);
     app.frames(30);
-    assert_eq!(toggle_x(&mut app), 88.);
+    assert_eq!(controls_x(&mut app), 88.);
 }

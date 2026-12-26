@@ -36,6 +36,12 @@ end
 
 local leaving = ui.state("settings_signing_out", false)
 local confirming = ui.state("settings_sign_out_confirm", false)
+function M.confirm_sign_out()
+	if auth.signed_in:peek() and not leaving:peek() then
+		confirming:set(true)
+	end
+end
+
 local function sign_out()
 	if leaving:peek() then
 		return
@@ -604,7 +610,8 @@ function M.view(): Node
 		if auth.signed_in:peek() then
 			signing_keys.load(true)
 		end
-		if store.org:peek() == nil then
+		local org = store.org:peek()
+		if not org or org.organization_id ~= auth.account:peek().organization_id then
 			store.load_org()
 		end
 	end)
@@ -802,11 +809,7 @@ function M.view(): Node
 										end,
 										description = ui.t("settings.profile.sign_out.description"),
 										danger = true,
-										on_click = function()
-											if not leaving:peek() then
-												confirming:set(true)
-											end
-										end,
+										on_click = M.confirm_sign_out,
 									},
 									search.anchor("delete_account", ui.column {
 										w_full = true,

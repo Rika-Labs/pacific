@@ -53,6 +53,7 @@ fn mid(b: Rect) -> f32 {
     b.y + b.height / 2.
 }
 
+const BRAND: &str = "#titlebar-pacific";
 const TOGGLE: &str = "role:button \"Toggle sidebar\"";
 const NEW: &str = "#titlebar >> role:button \"New thread\"";
 const SEARCH: &str = "#titlebar >> role:button \"Search\"";
@@ -73,7 +74,7 @@ fn press(app: &mut TestApp, x: f32, y: f32) -> Option<WindowGesture> {
 }
 
 fn on_line(app: &mut TestApp, line: f32, when: &str) {
-    for target in [TOGGLE, NEW, SEARCH, PANEL, VIEW] {
+    for target in [BRAND, TOGGLE, NEW, SEARCH, PANEL, VIEW] {
         if app.find(target).is_none() {
             continue;
         }
@@ -89,8 +90,7 @@ fn on_line(app: &mut TestApp, line: f32, when: &str) {
 fn beside_windows_caption_buttons_pacifics_controls_start_at_the_left_on_their_line() {
     let mut app = mount(windows(W));
     let caption = W - 138.;
-    let toggle = app.bounds(TOGGLE);
-    assert_eq!(toggle.x, 10., "the toggle {toggle:?}");
+    assert_eq!(app.bounds(BRAND).x, 10.);
     on_line(&mut app, 16., "a new thread");
 
     app.click("#shell-sidebar >> role:button \"Fix the build\"");
@@ -120,7 +120,7 @@ fn beside_windows_caption_buttons_pacifics_controls_start_at_the_left_on_their_l
         }
     }
     let tab = app.bounds(TAB);
-    assert!((tab.x - 100.).abs() <= 1., "the tab {tab:?}");
+    assert!((tab.x - 129.).abs() <= 1., "the tab {tab:?}");
 }
 
 #[test]
@@ -142,10 +142,9 @@ fn the_panels_strip_clears_windows_caption_buttons_on_their_line() {
 }
 
 #[test]
-fn beside_gnomes_buttons_at_the_right_the_line_stays_and_the_toggle_starts_at_the_left() {
+fn beside_gnomes_buttons_at_the_right_the_line_stays_and_the_icon_starts_at_the_left() {
     let mut app = mount(gnome(W));
-    let toggle = app.bounds(TOGGLE);
-    assert_eq!(toggle.x, 10., "the toggle {toggle:?}");
+    assert_eq!(app.bounds(BRAND).x, 10.);
     on_line(&mut app, BAR_LINE, "a new thread");
     app.click("#shell-sidebar >> role:button \"Fix the build\"");
     app.frames(30);
@@ -157,7 +156,7 @@ fn beside_gnomes_buttons_at_the_right_the_line_stays_and_the_toggle_starts_at_th
 fn beside_the_traffic_lights_nothing_moves() {
     for (report, when) in [(macos(W), "the lights reported"), (Report { area: None, controls: None }, "nothing reported (full screen)")] {
         let mut app = mount_on(report, "macos");
-        assert_eq!(app.bounds(TOGGLE).x, 88., "{when}");
+        assert_eq!(app.bounds(BRAND).x, 88., "{when}");
         on_line(&mut app, MAC_LINE, when);
         app.click("#shell-sidebar >> role:button \"Fix the build\"");
         app.frames(30);

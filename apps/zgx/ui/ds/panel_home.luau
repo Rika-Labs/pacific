@@ -2,6 +2,7 @@
 
 local Icon = require("@self/icon")
 local Kbd = require("@self/kbd")
+local Menu = require("@self/menu")
 local control = require("@self/control")
 local status = require("@self/status")
 local motion = require("@self/motion")
@@ -105,13 +106,15 @@ end
 export type ChoiceProps = { id: string, icon: Icon.Name, label: string | Message, key: string, on_click: () -> () }
 
 function M.Choice(props: ChoiceProps): Node
-	return M.Row {
+	return Menu.Row {
 		id = props.id,
 		class = "panel-home-choice",
+		role = "button",
+		focusable = true,
 		icon = props.icon,
 		label = props.label,
 		on_click = props.on_click,
-		trail = Kbd { text = props.key, size = "md", tone = "quiet" },
+		trail = { Kbd { text = props.key, look = "plain", size = "md", tone = "quiet" } },
 	}
 end
 

@@ -505,7 +505,7 @@ export type SectionProps = {
 	trail_shown: (() -> boolean)?,
 }
 
-M.TITLE = 24
+M.TITLE = 28
 function M.Section(props: SectionProps): Node
 	local open = props.open
 	local foldable = open ~= nil and props.on_toggle ~= nil

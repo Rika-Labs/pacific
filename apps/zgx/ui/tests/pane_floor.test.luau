@@ -161,7 +161,7 @@ test("a thread alone goes as it always has: the sidebar stays, or hides for room
 	local app = split(1100)
 	toggle(app)
 	expect(sidebar_shows(app)).to_be(true)
-	expect(panel_w(app)).to_be(405)
+	expect(panel_w(app)).to_be(396)
 	toggle(app)
 	app:resize(880, 800)
 	app:frames(30)
@@ -216,7 +216,7 @@ test("panes stacked are as wide as the page: one across, as a thread alone", fun
 	local app = split(1100, { kind = "col", children = { leaf("a1"), leaf("a2") } })
 	toggle(app)
 	expect(sidebar_shows(app)).to_be(true)
-	expect(panel_w(app)).to_be(405)
+	expect(panel_w(app)).to_be(396)
 end)
 
 test("the window narrowed: the panel gives its width, then the sidebar hides, then the panes narrow; widened, the sidebar's back", function()

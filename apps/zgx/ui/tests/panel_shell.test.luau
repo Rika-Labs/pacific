@@ -282,6 +282,10 @@ test("switching the panel's tabs, Files or not, and its tree in or out, never mo
 		open_kind(app, "browser")
 		app:click("#titlebar-split")
 		app:frames(60)
+		-- The two panels start on opposite sides of their splits. With odd room the
+		-- left gets the spare point. Each split must hold its exact width throughout.
+		expect(math.abs(panel_width(app) - w) <= 1).to_be(true)
+		w = panel_width(app)
 		held("back to Files", function()
 			app:click('#session-tabs >> role:tab "Files"')
 		end)

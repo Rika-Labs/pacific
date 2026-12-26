@@ -107,6 +107,8 @@ fn the_title_bar_moves_the_window_across_its_width() {
     app.frames(40);
 
     app.click("#shell-sidebar >> role:button \"Local\"");
+    app.frames(10);
+    app.click("role:menuitem \"Settings\"");
     app.frames(30);
     assert!(app.find("#settings").is_some(), "settings opened");
     dead.push(("settings' strip", dead_zones(&mut app, BAR)));
@@ -253,6 +255,42 @@ fn the_panels_edge_follows_the_pointer_at_once_and_opening_eases() {
 }
 
 #[test]
+fn a_focused_tab_has_a_flat_selection_without_an_outline() {
+    use zgx::scene::NodeKind;
+    let mut app = mount();
+    app.click("#shell-sidebar >> role:button \"Fix the build\"");
+    app.frames(30);
+    app.click("role:button \"New Tab\"");
+    app.frames(20);
+    app.click("#panel-open-files");
+    app.frames(40);
+    for tab in ["#session-tab-a1", "#session-tabs >> .panel-tab"] {
+        app.click(tab);
+        app.frames(40);
+        let id = app.target(tab).unwrap();
+        app.ui.input.focus(&app.ui.scene, Some(id));
+        app.frames(2);
+        assert_eq!(app.ui.input.focused(), Some(id), "{tab} takes the keyboard");
+        let fill = "#session-tab-chosen";
+        let selected = app.bounds(fill);
+        let bounds = app.bounds(tab);
+        assert_eq!(selected.width, bounds.width);
+        for selector in [tab, fill] {
+            let id = app.find(selector).unwrap();
+            let scene = app.ui.scene.borrow();
+            match scene.kind(id) {
+                NodeKind::Panel { quad, .. } | NodeKind::Quad(quad) => {
+                    assert_eq!(quad.border_width, 0., "{selector}");
+                    assert!(quad.outline.is_none_or(|line| line.width == 0.), "{selector}");
+                }
+                _ => assert_ne!(selector, fill, "the selection has a painted fill"),
+            }
+        }
+    }
+    assert_eq!(app.error(), None);
+}
+
+#[test]
 fn the_places_plugins_target_are_there() {
     let mut app = mount();
     for target in ["#shell", "#shell-sidebar", "#sidebar", "#sidebar-actions", "#titlebar", "#titlebar-actions"] {
@@ -264,6 +302,8 @@ fn the_places_plugins_target_are_there() {
     assert!(app.find("#shell-sidebar >> #sidebar").is_some(), "#sidebar isn't the sidebar's");
     assert!(app.find("#rail").is_none(), "a rail with the rail off");
     app.click("#shell-sidebar >> role:button \"Local\"");
+    app.frames(10);
+    app.click("role:menuitem \"Settings\"");
     app.frames(30);
     for target in ["#settings-nav", "#settings-page"] {
         assert!(app.find(target).is_some(), "no {target}:\n{}", app.tree());

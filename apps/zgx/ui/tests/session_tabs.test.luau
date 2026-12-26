@@ -12,13 +12,18 @@ local function open(app: any, title: string)
 	app:frames(30)
 end
 
-local function all_open(): any
+local function with_threads(): any
 	local app = mount("shell_fixture.luau")
 	app:resize(1200, 800)
 	app:frames(30)
 	app:command("partner_threads")
 	app:frames(10)
 	open(app, THREADS[#THREADS])
+	return app
+end
+
+local function all_open(): any
+	local app = with_threads()
 	local tabs = {}
 	for i, id in IDS do
 		table.insert(tabs, { kind = "row", key = id, children = { { kind = "leaf", id = id }, { kind = "leaf", id = `p{i}` } } })
@@ -60,27 +65,22 @@ end)
 test("the sidebar starts at the window's top with its toggle, New thread, Search and menu in one row, and no Back or Forward", function()
 	local app = all_open()
 	local sidebar = box(app, "#shell-sidebar")
-	local first: any = nil
-	local last: any = nil
+	local first = box(app, "#titlebar-pacific")
+	expect(app:tree("#titlebar-pacific")).to_contain("img")
+	local last = first
 	local expected_gap: number? = nil
 	for _, name in { "Toggle sidebar", "New thread", "Search", "Sidebar view options" } do
 		expect(app:count(`role:button "{name}"`)).to_be(1)
 		local b = box(app, `role:button "{name}"`)
 		expect(`{name}: {b.x >= sidebar.x and b.x + b.w <= sidebar.x + sidebar.w}`).to_be(`{name}: true`)
-		if first then
-			expect(`{name} size: {b.w}x{b.h}`).to_be(`{name} size: {first.w}x{first.h}`)
-			expect(`{name} y: {b.y}`).to_be(`{name} y: {first.y}`)
+		expect(`{name} size: {b.w}x{b.h}`).to_be(`{name} size: {first.w}x{first.h}`)
+		expect(`{name} y: {b.y}`).to_be(`{name} y: {first.y}`)
+		local gap = b.x - (last.x + last.w)
+		if expected_gap == nil then
+			expected_gap = gap
+			expect(gap > 0 and gap <= 12).to_be(true)
 		else
-			first = b
-		end
-		if last then
-			local gap = b.x - (last.x + last.w)
-			if expected_gap == nil then
-				expected_gap = gap
-				expect(gap > 0 and gap <= 12).to_be(true)
-			else
-				expect(`{name} gap: {math.abs(gap - (expected_gap :: number)) <= 0.5}`).to_be(`{name} gap: true`)
-			end
+			expect(math.abs(gap - expected_gap) <= 0.5).to_be(true)
 		end
 		last = b
 	end
@@ -89,12 +89,29 @@ test("the sidebar starts at the window's top with its toggle, New thread, Search
 end)
 
 test("the sidebar's menu opens right under its button", function()
-	local app = all_open()
+	local app = with_threads()
 	app:click('role:button "Sidebar view options"')
 	app:frames(30)
 	local button, menu = box(app, 'role:button "Sidebar view options"'), box(app, 'role:dialog "Sidebar view options"')
 	expect(math.abs(menu.x - button.x) <= 4).to_be(true)
-	expect(menu.y >= button.y + 24 and menu.y <= button.y + 34).to_be(true)
+	expect(menu.y - button.y - button.h).to_be(4)
+end)
+
+test("the sidebar menu keeps its gap in a short window", function()
+	local app = with_threads()
+	app:resize(1200, 460)
+	app:frames(30)
+	app:click('role:button "Sidebar view options"')
+	app:frames(30)
+	local button, menu = box(app, 'role:button "Sidebar view options"'), box(app, 'role:dialog "Sidebar view options"')
+	expect(menu.y - button.y - button.h).to_be(4)
+	expect(menu.y + menu.h <= 460).to_be(true)
+	expect(menu.h > 300).to_be(true)
+	app:scroll('role:dialog "Sidebar view options"', 1000)
+	app:frames(30)
+	local compact = box(app, 'role:dialog "Sidebar view options" >> "Compact"')
+	expect(compact.y + compact.h <= menu.y + menu.h).to_be(true)
+	expect(app:error()).to_be_nil()
 end)
 
 test("the sidebar's menu still takes a click with the tabs along the top bar", function()

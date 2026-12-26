@@ -150,8 +150,23 @@ function M.pull(left: string, right: string, by: number)
 	end
 end
 
+-- While the sidebar folds, the final width can be hundreds of points ahead
+-- of the rendered one. Respect both panes' minimums in the intervening frames.
+local folding = ui.computed(function(): { [string]: Frame }?
+	local t = target:get()
+	if #t.ids ~= 2 or fit.current:get().sidebar or settle:get() < 1 then
+		return nil
+	end
+	local room = M.area_w()
+	if room >= fit.room:get() - 1 then
+		return nil
+	end
+	return frames_of(needs_of(t.key, t.ids, room), room)
+end)
+
 function M.frame(id: string): Frame
-	local f = frame_in(target:get(), id)
+	local moving = folding:get()
+	local f = if moving and moving[id] then moving[id] else frame_in(target:get(), id)
 	local by = pulled:get()
 	if by == 0 or (id ~= pull_left and id ~= pull_right) then
 		return f
@@ -353,11 +368,6 @@ end
 
 function M.stays(id: string): boolean
 	return #M.ids:peek() > 1 and table.find(M.ids:peek(), id) ~= nil and not motion.reduced_now()
-end
-
-function M.attached(): boolean
-	local ids = M.ids:get()
-	return #ids == 1 and not (ids[1] == THREAD and #splits.members:get() >= 2)
 end
 
 function M.focus(id: string)

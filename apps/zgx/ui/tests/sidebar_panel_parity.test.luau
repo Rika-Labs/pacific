@@ -4,7 +4,7 @@ local KEY = "screens/shell/sidebar.luau::"
 
 local function open(): any
 	local app = mount("shell_fixture.luau")
-	app:resize(1402, 1000)
+	app:resize(1403, 1000) -- 289pt sidebar and an even split for exact glyph offsets
 	app:frames(30)
 	app:command("side_threads")
 	app:frames(5)

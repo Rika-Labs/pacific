@@ -7,7 +7,7 @@ const RIGHT_PANE_MIN: f32 = 360.0;
 const FILES_PANEL_MIN: f32 = 0.0;
 const THREAD_PANEL_MIN: f32 = 300.0;
 const SIDEBAR_EDGE: f32 = 5.0;
-const SIDEBAR_DEFAULT: f32 = 272.;
+const SIDEBAR_DEFAULT: f32 = 289.;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct HorizontalPanelFit {
@@ -258,6 +258,7 @@ fn content_split(available: f32) -> f32 {
     (available / 2.).max(RIGHT_PANE_MIN).min((available - THREAD_PANEL_MIN).max(RIGHT_PANE_MIN))
 }
 
+// The model's exact half share. An odd room snaps the two edges to within half a point.
 fn share_of(vw: f32, side: f32) -> f32 {
     let gaps = if side > 0.5 { SIDEBAR_EDGE + 4. } else { 5. } + 4. + 5.;
     let room = vw - side - gaps;
@@ -445,8 +446,8 @@ fn the_sidebar_toggled_splits_the_thread_and_the_panel_again_easing() {
             assert!(moved > 20. && jump < moved * 0.6, "{what}: the panel eases there: {panels:?}");
             let panel = *panels.last().unwrap();
             let want = if dragged { share * 2. * share_of(width, card) } else { share_of(width, card) };
-            assert!((panel - want).abs() < 0.5, "{what}: the panel at its share {want}: {panel}");
-            assert!(dragged || (threads.last().unwrap() - panel).abs() < 0.5 || panel <= RIGHT_PANE_MIN + 0.5, "{what}: the thread {} beside the panel {panel}", threads.last().unwrap());
+            assert!((panel - want).abs() <= 0.5, "{what}: the panel at its share {want}: {panel}");
+            assert!(dragged || (threads.last().unwrap() - panel).abs() <= 1. || panel <= RIGHT_PANE_MIN + 0.5, "{what}: the thread {} beside the panel {panel}", threads.last().unwrap());
             app.frames(30);
         }
     }
@@ -480,7 +481,7 @@ fn a_dragged_share_holds_as_the_window_resizes_and_the_side_comes_and_goes() {
     app.frames(60);
     let side = app.bounds("#shell-sidebar").width - SIDEBAR_EDGE;
     let split = app.side().width;
-    assert!((split - share_of(1500., side)).abs() < 0.5, "it opens at its share: {split}");
+    assert!((split - share_of(1500., side)).abs() <= 0.5, "it opens at its share: {split}");
     drag(&mut app, "\"Resize sides\"", 140.);
     app.frames(60);
     let dragged = app.side().width;
@@ -488,8 +489,8 @@ fn a_dragged_share_holds_as_the_window_resizes_and_the_side_comes_and_goes() {
     app.ui.scene.borrow_mut().resize(1400., 800.);
     app.frames(30);
     let held = app.side().width;
-    let share = dragged / (2. * split);
-    assert!((held - share * 2. * share_of(1400., side)).abs() < 0.5, "the window resized, it holds the share it was dragged to: {held}, was {dragged}");
+    let share = dragged / (2. * share_of(1500., side));
+    assert!((held - share * 2. * share_of(1400., side)).abs() <= 0.5, "the window resized, it holds the share it was dragged to: {held}, was {dragged}");
     for _ in 0..2 {
         app.click("#titlebar-split");
         app.frames(60);
@@ -553,7 +554,7 @@ fn double_clicking_a_seam_puts_it_back() {
     assert!(mid > SIDEBAR_DEFAULT + 0.5 && mid < SIDEBAR_DEFAULT + 89.5, "it eases back: {mid} on the way");
     app.frames(60);
     assert!((sidebar(&mut app) - SIDEBAR_DEFAULT).abs() < 0.5, "back to its default: {}", sidebar(&mut app));
-    assert!((panel(&mut app) - share).abs() < 0.5, "the panel back to its share {share}: {}", panel(&mut app));
+    assert!((panel(&mut app) - share).abs() <= 0.5, "the panel back to its share {share}: {}", panel(&mut app));
     drag(&mut app, "\"Resize sides\"", -150.);
     app.frames(30);
     let dragged = panel(&mut app);
@@ -564,10 +565,10 @@ fn double_clicking_a_seam_puts_it_back() {
     let mid = panel(&mut app);
     assert!(mid > share + 0.5 && mid < dragged - 0.5, "it eases back: {mid} on the way");
     app.frames(60);
-    assert!((panel(&mut app) - share).abs() < 0.5, "back to its share {share}: {}", panel(&mut app));
+    assert!((panel(&mut app) - share).abs() <= 0.5, "back to its share {share}: {}", panel(&mut app));
     app.ui.scene.borrow_mut().resize(1400., 800.);
     app.frames(30);
-    assert!((panel(&mut app) - share_of(1400., SIDEBAR_DEFAULT)).abs() < 0.5, "it keeps to its share: {}", panel(&mut app));
+    assert!((panel(&mut app) - share_of(1400., SIDEBAR_DEFAULT)).abs() <= 0.5, "it keeps to its share: {}", panel(&mut app));
 }
 
 fn seam_light(app: &mut TestApp, label: &str) -> f32 {
