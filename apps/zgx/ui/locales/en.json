@@ -4374,6 +4374,7 @@
       "name_placeholder": "What you’ll call it",
       "goal": "Goal (optional)",
       "goal_placeholder": "What the work is for",
+      "machine": "Machine",
       "project": "Project",
       "no_project": "No project",
       "model": "Model",

@@ -2,6 +2,8 @@ ui.theme.strict("warn")
 local ds = require("@ds")
 ds.setup()
 local _stub = require("@app/files_stub")
+local cloud: any = require("@account/cloud")
+cloud.device = function() return "cloud-1" end
 local sessions = require("@account/sessions")
 local spaces = require("@account/spaces")
 local store = require("@app/screens/thread/store")
@@ -142,6 +144,7 @@ end
 
 local stub_sessions = sessions :: any
 stub_sessions.create = function(req: any): any
+	note(`machine:{req.device}`)
 	note(`create:{req.role}:{req.title}:{req.goal}:{req.project or "none"}:{req.pick.harness}:{req.pick.model}:{req.pick.access}`)
 	table.insert(threads, 1, { id = "made", title = req.title, role = req.role, goal = req.goal, project = req.project, device = "d", agent = "claude", updated = NOW, created = NOW })
 	publish()
