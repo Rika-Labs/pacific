@@ -1126,12 +1126,12 @@ return ui.component(function(props: Props): Node
 						end,
 						bg = function()
 							if props.expanded and not props.expanded() then
-								return if under:get() == item.value then "$hover" else "#00000000"
+								return if under:get() == item.value then "$menu.hover" else "#00000000"
 							end
 							if value:get() == item.value then
 								return "$pacific.menu.selected"
 							end
-							return if hi:get() == item.value then "$hover" else "#00000000"
+							return if hi:get() == item.value then "$menu.hover" else "#00000000"
 						end,
 						on_hover = function(inside: boolean)
 							if inside then
@@ -1444,7 +1444,7 @@ return ui.component(function(props: Props): Node
 						local made = row({
 							color = "$text.secondary",
 							bg = function()
-								return if hi:get() == key then "$hover" else "#00000000"
+								return if hi:get() == key then "$menu.hover" else "#00000000"
 							end,
 							on_hover = function(inside: boolean)
 								if inside then

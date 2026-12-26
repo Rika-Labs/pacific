@@ -28,7 +28,7 @@ ui.effect(function()
 		menu_bg = tostring(ui.theme.get("menu.bg")),
 		menu_hover = tostring(ui.theme.get("menu.hover")),
 		tint = tostring(ui.theme.get("pacific.menu.tint")),
-		hover = tostring(ui.theme.get("hover")),
+		hover = tostring(ui.theme.get("pacific.menu.selected")),
 	}
 end)
 

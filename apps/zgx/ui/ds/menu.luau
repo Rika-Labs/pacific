@@ -88,7 +88,7 @@ function M.look(props: { [any]: any }, tall: boolean?): { [any]: any }
 		props.cursor = "pointer"
 	end
 	if props.hover == nil then
-		props.hover = { bg = "$hover" }
+		props.hover = { bg = "$menu.hover" }
 	end
 	if props.active == nil then
 		props.active = { bg = "$pressed" }
@@ -99,7 +99,7 @@ end
 function M.lights(props: { [any]: any }, i: number, lit: State<number>, els: { any }): { [any]: any }
 	local enabled = not props.disabled
 	props.bg = function()
-		return if lit:get() == i then "$hover" else "#00000000"
+		return if lit:get() == i then "$menu.hover" else "#00000000"
 	end
 	props.hover = {}
 	props.active = if enabled then { bg = "$pressed" } else {}
@@ -143,13 +143,13 @@ function M.Row(props: RowProps): Node
 		p.active = {}
 	end
 	local hover: Styles? = p.hover
-	if props.danger and enabled and hover and hover.bg == "$hover" then
+	if props.danger and enabled and hover and hover.bg == "$menu.hover" then
 		p.hover = { bg = "$pacific.menu.danger" }
 		p.active = { bg = "$pacific.menu.danger" }
 	end
 	local lit = props.lit
 	if lit then
-		local wash = if props.danger then "$pacific.menu.danger" else "$hover"
+		local wash = if props.danger then "$pacific.menu.danger" else "$menu.hover"
 		local rest: (Color | () -> Color)? = p.bg
 		p.bg = function(): Color
 			if lit() then
