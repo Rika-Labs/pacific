@@ -62,7 +62,7 @@ final class ComposerBar: UIView, UITextViewDelegate, UIGestureRecognizerDelegate
     }
 
     let textView = UITextView()
-    private let glass = Glass.surface(interactive: false, radius: 25)
+    private let panel = UIView()
     private let placeholderLabel = UILabel()
     private let attachButton = UIButton(type: .system)
     private let actionButton = UIButton(type: .system)
@@ -71,6 +71,12 @@ final class ComposerBar: UIView, UITextViewDelegate, UIGestureRecognizerDelegate
     private let toolbar = UIView()
     private let chipStrip = UIStackView()
     private let chipScroll = FadingScrollView()
+    private let targetScroll = FadingScrollView()
+    private let targetStrip = UIStackView()
+    private var targetHeight: NSLayoutConstraint!
+    private var separateTargets: Bool {
+        chipsAlwaysVisible && traitCollection.verticalSizeClass != .compact && chips.contains { $0.id == "host" }
+    }
     private var textHeight: NSLayoutConstraint!
     private var thumbsHeight: NSLayoutConstraint!
     private var toolbarHeight: NSLayoutConstraint!
@@ -88,7 +94,7 @@ final class ComposerBar: UIView, UITextViewDelegate, UIGestureRecognizerDelegate
         if !isCard { return 2 }
         return traitCollection.verticalSizeClass == .compact ? 3 : 8
     }
-    private static let control: CGFloat = 34
+    private static let control: CGFloat = 36
     private static let compactHeight: CGFloat = 50
     static var restHeight: CGFloat { compactHeight }
 
@@ -100,13 +106,26 @@ final class ComposerBar: UIView, UITextViewDelegate, UIGestureRecognizerDelegate
     required init?(coder: NSCoder) { fatalError() }
 
     private func build() {
-        glass.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(glass)
-        let content = glass.contentView
+        panel.backgroundColor = Palette.elevated
+        panel.layer.cornerRadius = 25
+        panel.layer.cornerCurve = .continuous
+        panel.layer.borderWidth = 1 / max(1, traitCollection.displayScale)
+        panel.layer.borderColor = Palette.hairline.resolvedColor(with: traitCollection).cgColor
+        panel.clipsToBounds = true
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: ComposerBar, _) in
+            self.panel.layer.borderColor = Palette.hairline.resolvedColor(with: self.traitCollection).cgColor
+        }
+        registerForTraitChanges([UITraitVerticalSizeClass.self]) { (self: ComposerBar, _) in
+            self.rebuildChips()
+            self.recomputeTextHeight()
+        }
+        panel.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(panel)
+        let content = panel
         let tap = UITapGestureRecognizer(target: self, action: #selector(focusFromTap))
         tap.cancelsTouchesInView = false
         tap.delegate = self
-        glass.addGestureRecognizer(tap)
+        panel.addGestureRecognizer(tap)
 
         thumbsScroll.showsHorizontalScrollIndicator = false
         thumbsScroll.translatesAutoresizingMaskIntoConstraints = false
@@ -164,6 +183,17 @@ final class ComposerBar: UIView, UITextViewDelegate, UIGestureRecognizerDelegate
         chipScroll.addSubview(chipStrip)
         toolbar.addSubview(chipScroll)
 
+        // Keep the model and effort within reach while the project, machine and
+        // branch scroll independently. Landscape reclaims the extra line.
+        targetScroll.translatesAutoresizingMaskIntoConstraints = false
+        targetScroll.showsHorizontalScrollIndicator = false
+        targetStrip.translatesAutoresizingMaskIntoConstraints = false
+        targetStrip.alignment = .center
+        targetStrip.spacing = 4
+        targetScroll.addSubview(targetStrip)
+        content.addSubview(targetScroll)
+        targetHeight = targetScroll.heightAnchor.constraint(equalToConstant: 0)
+
         actionButton.translatesAutoresizingMaskIntoConstraints = false
         actionButton.accessibilityIdentifier = "composer-send"
         actionButton.addAction(UIAction { [weak self] _ in self?.primaryAction() }, for: .touchUpInside)
@@ -175,10 +205,10 @@ final class ComposerBar: UIView, UITextViewDelegate, UIGestureRecognizerDelegate
         thumbsHeight = thumbsScroll.heightAnchor.constraint(equalToConstant: 0)
         toolbarHeight = toolbar.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
-            glass.topAnchor.constraint(equalTo: topAnchor),
-            glass.leadingAnchor.constraint(equalTo: leadingAnchor),
-            glass.trailingAnchor.constraint(equalTo: trailingAnchor),
-            glass.bottomAnchor.constraint(equalTo: bottomAnchor),
+            panel.topAnchor.constraint(equalTo: topAnchor),
+            panel.leadingAnchor.constraint(equalTo: leadingAnchor),
+            panel.trailingAnchor.constraint(equalTo: trailingAnchor),
+            panel.bottomAnchor.constraint(equalTo: bottomAnchor),
 
             thumbsScroll.topAnchor.constraint(equalTo: content.topAnchor),
             thumbsScroll.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
@@ -195,7 +225,16 @@ final class ComposerBar: UIView, UITextViewDelegate, UIGestureRecognizerDelegate
             toolbar.topAnchor.constraint(equalTo: textView.bottomAnchor),
             toolbar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             toolbar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            toolbar.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            targetScroll.topAnchor.constraint(equalTo: toolbar.bottomAnchor),
+            targetScroll.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 10),
+            targetScroll.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -10),
+            targetScroll.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            targetHeight,
+            targetStrip.topAnchor.constraint(equalTo: targetScroll.contentLayoutGuide.topAnchor),
+            targetStrip.bottomAnchor.constraint(equalTo: targetScroll.contentLayoutGuide.bottomAnchor),
+            targetStrip.leadingAnchor.constraint(equalTo: targetScroll.contentLayoutGuide.leadingAnchor),
+            targetStrip.trailingAnchor.constraint(equalTo: targetScroll.contentLayoutGuide.trailingAnchor),
+            targetStrip.heightAnchor.constraint(equalTo: targetScroll.frameLayoutGuide.heightAnchor),
             toolbarHeight,
 
             placeholderLabel.leadingAnchor.constraint(equalTo: textView.leadingAnchor),
@@ -243,7 +282,7 @@ final class ComposerBar: UIView, UITextViewDelegate, UIGestureRecognizerDelegate
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         var v = touch.view
-        while let view = v, view !== glass {
+        while let view = v, view !== panel {
             if view is UIControl { return false }
             v = view.superview
         }
@@ -284,7 +323,7 @@ final class ComposerBar: UIView, UITextViewDelegate, UIGestureRecognizerDelegate
             self.toolbarHeight.constant = card ? 50 : 0
             self.chipScroll.alpha = card ? 1 : 0
             self.textView.textContainerInset = card ? UIEdgeInsets(top: 14, left: 0, bottom: 6, right: 0) : UIEdgeInsets(top: 14, left: 0, bottom: 14, right: 0)
-            self.glass.cornerConfiguration = .uniformCorners(radius: .fixed(card ? 26 : 25))
+            self.panel.layer.cornerRadius = card ? 19 : 25
             self.recomputeTextHeight()
             self.onHeightChange?()
             self.superview?.layoutIfNeeded()
@@ -294,7 +333,7 @@ final class ComposerBar: UIView, UITextViewDelegate, UIGestureRecognizerDelegate
     }
 
     private func updateMentionQuery() {
-        guard mentionSearch != nil else { return }
+        guard textView.isFirstResponder, mentionSearch != nil else { return }
         mentionQuery = MentionIndex.activeQuery(in: textView.text, cursor: textView.selectedRange.location)
         mentionTask?.cancel()
         guard let q = mentionQuery else {
@@ -364,10 +403,13 @@ final class ComposerBar: UIView, UITextViewDelegate, UIGestureRecognizerDelegate
 
     func textViewDidBeginEditing(_ textView: UITextView) {
         updateMode(animated: true)
+        updateMentionQuery()
         onFocusChange?(true)
     }
 
     func textViewDidEndEditing(_ textView: UITextView) {
+        mentionTask?.cancel()
+        mentionQuery = nil
         setSuggestionsVisible(false)
         updateMode(animated: true)
         textView.setContentOffset(.zero, animated: false)
@@ -375,8 +417,12 @@ final class ComposerBar: UIView, UITextViewDelegate, UIGestureRecognizerDelegate
     }
 
     private func rebuildChips() {
-        chipStrip.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        (targetStrip.arrangedSubviews + chipStrip.arrangedSubviews).forEach { $0.removeFromSuperview() }
+        let split = separateTargets
+        targetHeight.constant = split ? 40 : 0
+        targetScroll.isHidden = !split
         for chip in chips {
+            let target = split && ["host", "project", "branch"].contains(chip.id)
             var config = UIButton.Configuration.filled()
             config.title = chip.title
             if let icon = chip.icon {
@@ -386,9 +432,9 @@ final class ComposerBar: UIView, UITextViewDelegate, UIGestureRecognizerDelegate
             }
             config.imagePadding = chip.id == "pr" ? 5 : 6
             config.baseForegroundColor = chip.tint.map { $0.withAlphaComponent(0.85) } ?? Palette.text
-            config.baseBackgroundColor = chip.tint.map { $0.withAlphaComponent(0.1) } ?? Palette.controlFill
+            config.baseBackgroundColor = chip.tint.map { $0.withAlphaComponent(0.1) } ?? (target ? .clear : Palette.controlFill)
             config.cornerStyle = .capsule
-            config.contentInsets = NSDirectionalEdgeInsets(top: 7, leading: 11, bottom: 7, trailing: 11)
+            config.contentInsets = NSDirectionalEdgeInsets(top: 7, leading: target ? 5 : 8, bottom: 7, trailing: target ? 5 : 8)
             config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attrs in
                 var a = attrs
                 let mono = chip.id == "pr"
@@ -403,13 +449,13 @@ final class ComposerBar: UIView, UITextViewDelegate, UIGestureRecognizerDelegate
                 guard let self, let b else { return }
                 self.onChipTap?(chip.id, b)
             }, for: .touchUpInside)
-            chipStrip.addArrangedSubview(b)
+            (target ? targetStrip : chipStrip).addArrangedSubview(b)
         }
         applyChipMenus()
     }
 
     private func applyChipMenus() {
-        for case let b as UIButton in chipStrip.arrangedSubviews {
+        for case let b as UIButton in chipStrip.arrangedSubviews + targetStrip.arrangedSubviews {
             guard let id = b.accessibilityIdentifier?.replacingOccurrences(of: "composer-chip-", with: ""),
                   let provider = chipMenus[id]
             else { continue }
@@ -486,7 +532,10 @@ final class ComposerBar: UIView, UITextViewDelegate, UIGestureRecognizerDelegate
         let width = max(40, textView.bounds.width)
         let fitting = textView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
         let insets = textView.textContainerInset.top + textView.textContainerInset.bottom
-        let maxHeight = font.lineHeight * CGFloat(maxLines) + insets
+        let lineLimit = font.lineHeight * CGFloat(maxLines) + insets
+        let available = window?.bounds.height ?? 800
+        let ceiling = available * 0.37 - thumbsHeight.constant - toolbarHeight.constant - targetHeight.constant
+        let maxHeight = max(font.lineHeight + insets, min(lineLimit, max(46, ceiling)))
         let minHeight: CGFloat = isCard ? 46 : Self.compactHeight
         textView.isScrollEnabled = !preview && fitting > maxHeight
         if preview { textView.contentOffset = .zero }
@@ -604,8 +653,13 @@ final class ComposerBar: UIView, UITextViewDelegate, UIGestureRecognizerDelegate
     }
 
     override var keyCommands: [UIKeyCommand]? {
-        [UIKeyCommand(title: "Send", action: #selector(commandReturn), input: "\r", modifierFlags: .command)]
+        [
+            UIKeyCommand(title: "Send", action: #selector(commandReturn), input: "\r", modifierFlags: .command),
+            UIKeyCommand(title: "Dismiss Keyboard", action: #selector(commandEscape), input: UIKeyCommand.inputEscape, modifierFlags: []),
+        ]
     }
+
+    @objc private func commandEscape() { resignFirstResponder() }
 
     @objc private func commandReturn() {
         if hasContent { primaryAction() }

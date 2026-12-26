@@ -3,6 +3,7 @@ import UIKit
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
     private let app = AppModel()
+    private var pendingDriveFile: String?
 
     func scene(
         _ scene: UIScene,
@@ -25,6 +26,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             self?.showRoot(animated: true)
             self?.shellShown()
             self?.showOnboardingIfNeeded(animated: false)
+            self?.openPendingDriveFile()
         }
         app.onSignOut = { [weak self] in
             guard let self else { return }
@@ -50,7 +52,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             showRoot(animated: false)
         }
         window.makeKeyAndVisible()
-        openThread(in: connectionOptions.urlContexts)
+        openLink(in: connectionOptions.urlContexts)
         if !args.contains("-lab") { shellShown() }
 
         #if DEBUG
@@ -62,6 +64,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
         #endif
         showOnboardingIfNeeded()
+        openPendingDriveFile()
         #if DEBUG
         TerminalProbe.runIfAsked(app: app, router: window.rootViewController as? AppRouter)
         #endif
@@ -91,6 +94,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
         let onboarding = OnboardingViewController(app: app, step: step)
         onboarding.onFinish = { [weak self] startSession in
+            self?.openPendingDriveFile()
             guard startSession, let router = self?.window?.rootViewController as? AppRouter else { return }
             router.presentNewSession(prompt: nil)
         }
@@ -163,17 +167,32 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
     }
 
-    /// `pacific://open/chat/{id}`: what a commit's link opens. The first shell to show opens it.
-    private func openThread(in contexts: Set<UIOpenURLContext>) {
+    private func openLink(in contexts: Set<UIOpenURLContext>) {
         for url in contexts.map(\.url) where url.scheme == "pacific" && url.host == "open" {
             let parts = url.pathComponents
-            guard parts.count == 3, parts[1] == "chat" else { continue }
-            PushNotifications.shared.open(parts[2])
+            guard parts.count == 3 else { continue }
+            if parts[1] == "chat" { PushNotifications.shared.open(parts[2]) }
+            if let id = DrivePath.linkedID(url) { pendingDriveFile = id }
+        }
+    }
+
+    private func openPendingDriveFile() {
+        guard let id = pendingDriveFile, app.isSignedIn else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.pendingDriveFile == id, let root = self.window?.rootViewController else { return }
+            var host = root
+            while let sheet = host.presentedViewController {
+                if sheet is OnboardingViewController { return }
+                host = sheet
+            }
+            self.pendingDriveFile = nil
+            host.presentDrive(app: self.app, fileID: id)
         }
     }
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
-        openThread(in: URLContexts)
+        openLink(in: URLContexts)
+        openPendingDriveFile()
         guard URLContexts.contains(where: { $0.url.scheme == "pacific" && $0.url.host == "voice" }),
               app.voice.live, let root = window?.rootViewController
         else { return }
