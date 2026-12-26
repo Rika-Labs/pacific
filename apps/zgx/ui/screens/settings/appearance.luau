@@ -80,7 +80,7 @@ end
 
 local function font_picker(kind: "interface" | "code", value: State<string>, label: Message): Node
 	local token = if kind == "code" then "font.mono" else "font.sans"
-	local fallback = if kind == "code" then "Geist Mono" else "Geist"
+	local fallback = if kind == "code" then "Geist Mono" else "Inter"
 	return ds.Dropdown {
 		value = value :: any,
 		label = label,
