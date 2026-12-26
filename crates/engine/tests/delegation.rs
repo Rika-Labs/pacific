@@ -61,6 +61,7 @@ fn done(status: DoneStatus, error: Option<String>) -> AgentEvent {
 
 async fn play(
     stage: &Stage,
+    coordinator: bool,
     prompt: &str,
     tx: &mpsc::Sender<Result<AgentEvent, HarnessError>>,
     controls: &mut RunControls,
@@ -103,7 +104,14 @@ async fn play(
         let _ = tx.send(Ok(done(DoneStatus::Errored, Some("boom".into())))).await;
         return false;
     }
-    let _ = tx.send(Ok(AgentEvent::TextDelta { text: reply })).await;
+    // Match the provider contract. Only an explicit Space reply completes
+    // a visible turn, while ordinary workers stream their answer as text.
+    let event = if coordinator {
+        AgentEvent::Reply { id: format!("reply:{}", uuid::Uuid::new_v4()), text: reply }
+    } else {
+        AgentEvent::TextDelta { text: reply }
+    };
+    let _ = tx.send(Ok(event)).await;
     let _ = tx.send(Ok(done(DoneStatus::Completed, None))).await;
     true
 }
@@ -139,9 +147,10 @@ impl Harness for Scripted {
         let (tx, rx) = mpsc::channel(16);
         let (stage, persistent) = (self.stage.clone(), self.persistent);
         let told = request.system_instructions.clone().unwrap_or_default();
+        let coordinator = told.contains("You coordinate a space");
         stage.told.lock().unwrap().push((request.prompt.clone(), told));
         tokio::spawn(async move {
-            if !play(&stage, &request.prompt, &tx, &mut controls).await || !persistent {
+            if !play(&stage, coordinator, &request.prompt, &tx, &mut controls).await || !persistent {
                 return;
             }
             loop {
@@ -151,7 +160,7 @@ impl Harness for Scripted {
                         let _ = tx
                             .send(Ok(AgentEvent::Steered { assistant_message_id: None, next_assistant_message_id: None }))
                             .await;
-                        if !play(&stage, &steer.prompt, &tx, &mut controls).await {
+                        if !play(&stage, coordinator, &steer.prompt, &tx, &mut controls).await {
                             return;
                         }
                     }
