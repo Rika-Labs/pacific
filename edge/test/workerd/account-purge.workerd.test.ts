@@ -1,6 +1,7 @@
 import { env, introspectWorkflow, runInDurableObject, SELF } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
-import migrationSql from "../../migrations/0001_errors.sql?raw";
+import { applyErrorSchema } from "./account-deletion-fixture";
+import { automationRoom } from "../../src/automations/routes";
 import { signCookiePayload, type AdminSession } from "../../src/admin-auth";
 import { handleAdminDashboard } from "../../src/admin-ui";
 import type { Env } from "../../src/env";
@@ -51,30 +52,6 @@ const workosState = async () =>
     deletedOrgs: string[];
   };
 
-const applyMigration = async (db: D1Database) => {
-  const statements: string[] = [];
-  let buf = "";
-  let inTrigger = false;
-  for (const rawLine of migrationSql.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith("--")) continue;
-    buf += `${rawLine}\n`;
-    if (/^CREATE\s+TRIGGER\b/i.test(line)) inTrigger = true;
-    if (inTrigger) {
-      if (/\bEND;\s*$/i.test(line)) {
-        statements.push(buf.trim());
-        buf = "";
-        inTrigger = false;
-      }
-    } else if (line.endsWith(";")) {
-      statements.push(buf.trim());
-      buf = "";
-    }
-  }
-  if (buf.trim()) statements.push(buf.trim());
-  for (const stmt of statements) await env.ERRORS_DB.prepare(stmt).run();
-};
-
 const tables = (stub: DurableObjectStub) =>
   runInDurableObject(stub, (_instance, state) =>
     state.storage.sql
@@ -124,7 +101,7 @@ const bucketKeys = async (prefix: string) => (await env.BLOBS.list({ prefix })).
 
 describe("admin account deletion", () => {
   beforeAll(async () => {
-    await applyMigration(env.ERRORS_DB);
+    await applyErrorSchema(env.ERRORS_DB);
     adminHeaders = await sessionHeaders("founder@pacific.rikalabs.sh");
   });
 
@@ -195,6 +172,21 @@ describe("admin account deletion", () => {
     ]);
     await seedRegistry(sharedOrg, userId, [{ kind: "chats", id: sharedThread }]);
 
+    const createAutomation = (user: string) => SELF.fetch(`https://edge.test/automations/${sharedOrg}/create`, {
+      method: "POST", headers: { authorization: `Bearer ${user}@${sharedOrg}` },
+      body: JSON.stringify({
+        name: "Check", prompt: "Check on this", triggers: [
+          { type: "schedule", cron: "0 9 * * *", timezone: "UTC" }, { type: "webhook" }
+        ]
+      })
+    });
+    const created = await createAutomation(userId);
+    expect(created.status).toBe(200);
+    const { webhookUrl } = await created.json<{ webhookUrl: string }>();
+    const scheduled = env.AUTOMATIONS.getByName(automationRoom(sharedOrg, userId));
+    const alarm = () => runInDurableObject(scheduled, (_, state) => state.storage.getAlarm());
+    expect(await alarm()).not.toBeNull();
+
     const driveWrite = (user: string, org: string) => SELF.fetch(`https://edge.test/drive/${org}/write`, {
       method: "POST", headers: { authorization: `Bearer ${user}@${org}` },
       body: JSON.stringify({ path: "Threads/private", text: "secret", requestId: "upload" })
@@ -254,6 +246,12 @@ describe("admin account deletion", () => {
     expect(await tables(deviceStub(device))).toEqual(["purge_marker"]);
     expect(await tables(registryStub(soloOrg, userId))).toEqual(["purge_marker"]);
     expect(await tables(registryStub(sharedOrg, userId))).toEqual(["purge_marker"]);
+
+    expect(await tables(scheduled)).toEqual(["purge_marker"]);
+    expect(await alarm()).toBeNull();
+    expect((await createAutomation(userId)).status).toBe(410);
+    expect((await SELF.fetch(webhookUrl, { method: "POST", body: "{}" })).status).toBe(410);
+    expect((await createAutomation(otherUser)).status).toBe(200);
 
     expect(await tables(env.DRIVE_ROOMS.getByName(`drive1/${userId}`))).toEqual(["purge_marker"]);
     expect((await driveWrite(userId, sharedOrg)).status).toBe(410);

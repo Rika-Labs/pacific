@@ -1,10 +1,13 @@
 import { SELF, env, runInDurableObject } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { prepareAccountDeletion } from "./account-deletion-fixture";
+import { beforeAll, describe, expect, it } from "vitest";
 import { handleAuthRoute } from "../../src/auth-routes";
 import { b64urlEncode } from "../../src/cloud/crypto";
 import type { Env } from "../../src/env";
 import { PLUGIN_KEY_PROOF_PREFIX } from "../../src/plugin-keys";
 import type { UserDirectory } from "../../src/user-directory";
+
+beforeAll(prepareAccountDeletion);
 
 const edgeEnv = { ...(env as unknown as Env), WORKOS_API_KEY: "sk_test" };
 const directory = () => env.USER_DIRECTORY!.get(env.USER_DIRECTORY!.idFromName("users1"));

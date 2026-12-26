@@ -1,8 +1,11 @@
 import { SELF, env } from "cloudflare:test";
-import { describe, expect, it, vi } from "vitest";
+import { prepareAccountDeletion } from "./account-deletion-fixture";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { MAX_PHOTO_BYTES, handleAuthRoute } from "../../src/auth-routes";
 import type { Env } from "../../src/env";
 import { signWorkOsPayload } from "../../src/user-directory";
+
+beforeAll(prepareAccountDeletion);
 
 const edgeEnv = { ...(env as unknown as Env), WORKOS_API_KEY: "sk_test" };
 
