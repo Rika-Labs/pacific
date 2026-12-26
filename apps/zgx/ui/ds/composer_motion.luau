@@ -136,10 +136,9 @@ end
 
 function M.clip_height(shown: Layout.Geometry, dest: Layout.Geometry): number
 	if not shown.expanded and dest.expanded then
-		local inner_h = shown.height - Layout.BORDER * 2
 		-- A just-inserted newline can put the caret on the second line
 		-- before the surface has finished opening.
-		local room = math.min(dest.text.height, shown.line_height * 2, inner_h - shown.text.top)
+		local room = math.min(dest.text.height, dest.line_height * 2)
 		return math.max(shown.text.height, room)
 	end
 	return shown.text.height

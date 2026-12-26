@@ -1127,7 +1127,10 @@ return ui.component(function(props: Props): Node
 	local view_geometry = ui.computed(function(): ViewGeometry
 		local g = frame_geometry:get()
 		local clip_h = ComposerMotion.clip_height(g, transition.destination:get())
-		return { height = g.height, header_height = g.header_height,
+		-- The second line can arrive a frame before the card starts expanding.
+		-- Give it enough room without moving the editor back and forth.
+		local height = math.max(g.height, g.text.top + clip_h + Layout.BORDER * 2)
+		return { height = height, header_height = g.header_height,
 			text = { left = g.text.left, right = g.text.right, top = g.text.top, height = clip_h },
 			controls = g.controls }
 	end)

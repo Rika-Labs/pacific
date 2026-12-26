@@ -126,6 +126,8 @@ test("composer transition: clip height opens to the pill bottom during compact-w
 	expect(Motion.clip_height(two_lines, two_lines)).to_be(two_lines.text.height)
 	expect(Motion.clip_height(six, six)).to_be(six.text.height)
 
+	-- The editor can already have two lines before the first animation tick.
+	expect(Motion.clip_height(Motion.frame(compact, two_lines, 0), two_lines)).to_be(44)
 	local frame1 = Motion.frame(compact, two_lines, 0.2)
 	expect(frame1.expanded).to_be(false)
 	expect(frame1.text.height < 44).to_be(true)
