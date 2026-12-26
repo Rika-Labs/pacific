@@ -48,7 +48,7 @@ local function resolve(id: Id): () -> string?
 	end
 	return function()
 		local now = route.current:get()
-		return if now.name == "session" then now.session else nil
+		return if now.name == "session" then route.conversation:get() else nil
 	end
 end
 
@@ -110,7 +110,7 @@ local function Session(id: Id?): Node
 	local function open_link(target: string)
 		local thread = string.match(target, "^pacific%-chat:([%w%-_]+)$")
 		if thread then
-			route.open_session(thread)
+			route.open_thread_link(thread)
 			return
 		end
 		local s = store.session:peek()
@@ -278,7 +278,7 @@ local function Session(id: Id?): Node
 						end,
 						open_sender = function(thread: string, title: string)
 							if spaces.is(spaces.get(thread)) or spaces.is_thread(thread) then
-								route.open_session(thread)
+								route.open_thread_link(thread)
 								return
 							end
 							local s = which()

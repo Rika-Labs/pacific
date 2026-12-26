@@ -66,7 +66,9 @@ end
 local tapi = require("@app/screens/panel/terminal_api") :: any
 local terms = ui.state("fixture_terms", 0)
 local term_sessions: { [string]: any } = {}
-tapi.start = function(_target: any): any
+local term_target = ui.state("fixture_term_target", nil :: any)
+tapi.start = function(target: any): any
+	term_target:set(target)
 	terms:add(1)
 	return answered({ command = `bridge term-{terms:peek()}`, claim = `claim-{terms:peek()}` })
 end
@@ -190,6 +192,10 @@ for name, f in thread_store do
 	end
 end
 thread_store.open = open_store
+local approved = ui.state("fixture_approved", nil :: any)
+thread_store.approve = function(id: string, request: string, scope: string)
+	approved:set({ id, request, scope })
+end
 local sent = ui.state("fixture_sent", {} :: { any })
 thread_store.send = function(req: any): any
 	local now = table.clone(sent:peek())
@@ -268,6 +274,26 @@ local function publish()
 		children = (model :: any).children,
 	} :: any)
 end
+
+ui.command {
+	id = "fixture.space",
+	title = "Fixture: Space with two threads",
+	run = function()
+		local spaces = require("@account/spaces") :: any
+		spaces.ask = function()
+			return answered({})
+		end
+		spaces.artifact = function()
+			return answered("[Open tests](pacific-chat:a3)")
+		end
+		model.threads[1].role = "coordinator"
+		model.threads[1].artifacts = { { id = "report", title = "Report", at = NOW } }
+		model.threads[2].space = "a1"
+		model.threads[2].cwd = "/atlas/docs"
+		model.threads[3].space = "a1"
+		publish()
+	end,
+}
 
 local function find(id: string): any
 	for _, c in model.threads do

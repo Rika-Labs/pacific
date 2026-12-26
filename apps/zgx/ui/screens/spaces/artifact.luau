@@ -7,6 +7,7 @@ local Markdown = require("@ds/markdown")
 local status = require("@ds/status")
 local sessions = require("@account/sessions")
 local spaces = require("@account/spaces")
+local route = require("@app/screens/shell/route")
 local prefs = require("@app/screens/settings/prefs")
 
 local M = {}
@@ -119,6 +120,12 @@ M.Page = ui.component(function(props: { space: string, artifact: string }): Node
 						w_full = true,
 						selectable = true,
 						Markdown {
+							open = function(target: string)
+								local thread = string.match(target, "^pacific%-chat:([%w%-_]+)$")
+								if thread then
+									route.open_thread_link(thread, space)
+								end
+							end,
 							text = function(): string
 								local h = held()
 								return (h and h.text) or ""

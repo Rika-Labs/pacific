@@ -101,8 +101,12 @@ M.ids = splits.tree.steady(function(): { string }
 	return target:get().ids
 end)
 
+local function slot(id: string): string
+	return if id == THREAD then view.page_id:get() else id
+end
+
 function M.shows(id: string): boolean
-	return table.find(M.ids:get(), id) ~= nil
+	return table.find(M.ids:get(), slot(id)) ~= nil
 end
 function M.alone(): boolean
 	return #M.ids:get() == 1
@@ -151,6 +155,7 @@ function M.pull(left: string, right: string, by: number)
 end
 
 function M.frame(id: string): Frame
+	id = slot(id)
 	local f = frame_in(target:get(), id)
 	local by = pulled:get()
 	if by == 0 or (id ~= pull_left and id ~= pull_right) then
@@ -280,7 +285,7 @@ M.mounted = splits.tree.steady(function(): { string }
 	for _, list in { M.ids:get(), going:get() } do
 		for _, id in list do
 			local which = `{key}\0{id}`
-			if id ~= THREAD and not table.find(out, which) then
+			if id ~= THREAD and id ~= view.page_id:get() and not table.find(out, which) then
 				table.insert(out, which)
 			end
 		end
@@ -289,30 +294,31 @@ M.mounted = splits.tree.steady(function(): { string }
 end)
 
 function M.inner(id: string): number?
+	id = slot(id)
 	local now = target:get()
 	if settle:get() < 1 and held[id] then
 		return held[id]
 	end
-	if id == THREAD then
-		if not now.frames[THREAD] then
+	if id == view.page_id:get() then
+		if not now.frames[id] then
 			return if thread_w > 0 then thread_w else M.area_w()
 		end
-		thread_w = px(now.frames[THREAD])
+		thread_w = px(now.frames[id])
 	end
 	return nil
 end
 
 function M.stands_right(id: string): boolean
-	return settle:get() < 1 and at_right[id] == true
+	return settle:get() < 1 and at_right[slot(id)] == true
 end
 
 function M.opacity(id: string): number
-	local on = target:get().frames[id] ~= nil
+	local on = target:get().frames[slot(id)] ~= nil
 	local t = settle:get()
 	if t >= 1 then
 		return if on then 1 else 0
 	end
-	if not held[id] then
+	if not held[slot(id)] then
 		return 1
 	end
 	return motion.FADE_FLOOR + (1 - motion.FADE_FLOOR) * (if on then t else 1 - t)
@@ -361,13 +367,14 @@ function M.attached(): boolean
 end
 
 function M.focus(id: string)
+	id = slot(id)
 	if #M.ids:peek() > 1 and table.find(M.ids:peek(), id) then
 		state.focus(view.key:peek(), id)
 	end
 end
 
 function M.is_active(id: string): boolean
-	return (state.of(view.key:get()).active or THREAD) == id
+	return (state.of(view.key:get()).active or THREAD) == slot(id)
 end
 
 export type Seam = { id: string, left: string, right: string }

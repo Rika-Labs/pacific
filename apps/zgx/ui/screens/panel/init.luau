@@ -16,6 +16,8 @@ local IconButton = require("@ds/icon_button").IconButton
 local state = require("@app/screens/panel/state")
 require("@app/screens/panel/lanes_seen")
 local Files = require("@app/screens/files")
+local spaces = require("@account/spaces")
+local route = require("@app/screens/shell/route")
 local Artifact = require("@app/screens/spaces/artifact")
 local FilePaths = require("@app/screens/files/paths")
 local shell_view: any = nil
@@ -210,8 +212,9 @@ local function toggle_kind(kind: state.Kind): boolean
 		return true
 	end
 	local first: string? = nil
+	local owner = state.tool_owner(k)
 	for _, t in state.of(k).tabs do
-		if t.kind == kind then
+		if t.kind == kind and t.owner == owner then
 			first = t.id
 			break
 		end
@@ -388,9 +391,20 @@ local read = control.value :: (v: any) -> any
 local base_name = require("@app/screens/files/paths").base_name
 local SessionRow = require("@ds/session_row")
 
+-- A link opened from a Space conversation belongs on the Space's strip.
+local function tool_key(session: any, project: any?, page: any?): string?
+	local k = state.key(session, project, page)
+	local current = here()
+	if current and k and current ~= k and k == state.key(state.tool_owner(current), nil) then
+		return current
+	end
+	return k
+end
+
 function M.tab_with_file(key: string, path: string, except: string?): string?
+	local owner = state.tool_owner(key)
 	for _, t in state.of(key).tabs do
-		if t.kind == "files" and t.id ~= except then
+		if t.kind == "files" and t.id ~= except and t.owner == owner then
 			local shown = Files.tab_file(t.id)
 			if (shown or t.path) == path then
 				return t.id
@@ -401,7 +415,7 @@ function M.tab_with_file(key: string, path: string, except: string?): string?
 end
 
 function M.open_file(session: any, path: string, project: any?, at: any?)
-	local k = state.key(session, project)
+	local k = tool_key(session, project)
 	if not k then
 		return
 	end
@@ -417,7 +431,7 @@ function M.open_file(session: any, path: string, project: any?, at: any?)
 end
 
 function M.open_url(session: any, url: string?, project: any?, page: any?): boolean
-	local k = state.key(session, project, page)
+	local k = tool_key(session, project, page)
 	if not k then
 		return false
 	end
@@ -438,7 +452,7 @@ function M.open_plugin_tab(session: any, tab: { [string]: any })
 	if type(page) == "table" and page.plugin ~= tab.plugin then
 		return
 	end
-	local k = state.key(session, nil, page)
+	local k = tool_key(session, nil, page)
 	if not k then
 		return
 	end
@@ -458,7 +472,7 @@ function M.open_plugin_tab(session: any, tab: { [string]: any })
 end
 
 function M.open_lane_tab(session: string, lane: { kind: string, id: string, title: string, data: any? })
-	local k = state.key(session, nil)
+	local k = tool_key(session, nil)
 	if not k then
 		return
 	end
@@ -486,7 +500,7 @@ function M.open_artifact(space: string, artifact: { id: string, title: string })
 end
 
 function M.tab_menu(tab: Tab): { any }
-	if tab.kind ~= "side_thread" or not tab.thread or not lanes_card then
+	if (tab.kind ~= "side_thread" and tab.kind ~= "space_thread") or not tab.thread or not lanes_card then
 		return {}
 	end
 	if lanes_card.unsent:peek()[tab.thread] ~= nil or lanes_card.forks:peek()[tab.thread] ~= nil then
@@ -500,6 +514,10 @@ end
 local function title_of(tab: Tab): (string, boolean)
 	if tab.kind == "overview" then
 		return ui.t("panel.tab.overview"):get(), false
+	elseif tab.kind == "space_thread" then
+		local c = route.thread_of(tab.thread)
+		local title = if c then c.title else tab.title
+		return if title and title ~= "" then title else ui.t("shell.sidebar.session.new_session"):get(), false
 	elseif tab.kind == "artifact" then
 		local a = Artifact.find(tab.thread or "", tab.artifact or "")
 		return if a then a.title else tab.title or "", false
@@ -559,7 +577,6 @@ local OWN: { [any]: boolean } =
 M.Panel = ui.component(function(props: Props): Node
 	local project, session, page = props.project, props.session, props.page
 	if project == nil and session == nil then
-		local route = require("@app/screens/shell/route") :: any
 		project, session, page = route.project, route.session, route.page
 	end
 	local lifted = props.strip
@@ -736,6 +753,7 @@ M.Panel = ui.component(function(props: Props): Node
 					return ui.image { src = path, w = 14, h = 14, fit = "contain", rounded = "$radius.sm" }
 				end)
 			elseif tab.kind == "plugin" or tab.kind == "overview" then Icon { name = (tab.icon or "widget") :: any, size = 14 }
+			elseif tab.kind == "space_thread" then Icon { name = "chat-round-line", size = 14 }
 			elseif tab.kind == "artifact" then Icon { name = "document", size = 14 }
 			elseif (tab.kind == "side_thread" or tab.kind == "subagent") and Lanes then Icon { name = Lanes.icon(tab) :: any, size = 14 }
 			else ui.presence(function(): string
@@ -917,6 +935,11 @@ M.Panel = ui.component(function(props: Props): Node
 						elseif dirty() then
 							return "dirty"
 						end
+						if tab.kind == "space_thread" then
+							local c = route.thread_of(tab.thread)
+							local kind = if c then spaces.status(c) else nil
+							return if kind and SessionRow.URGENCY[kind] then kind else ""
+						end
 						return (if tab.kind == "side_thread" and Lanes then Lanes.state(tab) else nil) or ""
 					end, function(which: string): Node
 						if which == "" then
@@ -993,7 +1016,7 @@ M.Panel = ui.component(function(props: Props): Node
 				end
 				return Home.Menu {
 					key = k,
-					session = thread_in(k),
+					session = state.tool_owner(k) or thread_in(k),
 					open_kind = function(kind: string)
 						open_kind(kind :: state.Kind)
 					end,
@@ -1267,7 +1290,14 @@ M.Panel = ui.component(function(props: Props): Node
 	end
 
 	local function body(k: string, tab: Tab, visible: () -> boolean): Node
-		if tab.kind == "overview" then
+		if tab.kind == "space_thread" then
+			-- In the shell the page already hosts the single live editor.
+			if lifted then
+				return ui.div {}
+			end
+			local thread = require("@app/screens/thread")
+			return ui.column { w_full = true, h_full = true, thread.Session(tab.thread), thread.Composer() }
+		elseif tab.kind == "overview" then
 			return overview(k, visible)
 		elseif tab.kind == "artifact" then
 			return Artifact.Page { space = tab.thread or "", artifact = tab.artifact or "" }
@@ -1295,13 +1325,16 @@ M.Panel = ui.component(function(props: Props): Node
 				},
 			}
 		end
+		local target_session = if tab.owner then route.session_by(function(): string?
+			return tab.owner
+		end) else session
 		if tab.kind == "browser" then
 			if Browser then
 				return Browser.Browser {
 					key = k,
 					tab = tab.id,
 					project = project,
-					session = session,
+					session = target_session,
 					open_url = function(url: string)
 						show_tab(k, nil, "browser", { url = url })
 					end,
@@ -1318,7 +1351,7 @@ M.Panel = ui.component(function(props: Props): Node
 		if tab.kind == "files" then
 			return Files.Tab {
 				project = project,
-				session = session,
+				session = target_session,
 				view = tab.id,
 				initial = tab.path,
 				escape_hint = ui.t("panel.escape_hint"):get(),
@@ -1336,7 +1369,7 @@ M.Panel = ui.component(function(props: Props): Node
 			}
 		end
 		if Terminal then
-			return Terminal.Terminal { key = k, tab = tab.id, project = project, session = session }
+			return Terminal.Terminal { key = k, tab = tab.id, project = project, session = target_session }
 		end
 		return ds.EmptyState {
 			icon = "terminal",

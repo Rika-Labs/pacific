@@ -205,7 +205,7 @@ return function(): Node
 		end
 	end
 	runs["shell.archive"] = function()
-		local id = route.current:peek().session
+		local id = if route.current:peek().name == "session" then route.conversation:peek() else nil
 		if not id then
 			return
 		end
@@ -247,7 +247,7 @@ return function(): Node
 		host.invoke("app.reload_interface")
 	end
 	runs["shell.pin"] = function()
-		local s = route.current:peek().session
+		local s = if route.current:peek().name == "session" then route.conversation:peek() else nil
 		local sidebar = boundary.load("@app/screens/shell/sidebar")
 		if s and sidebar then
 			sidebar.pin(s)

@@ -4,7 +4,7 @@ local groups = require("@app/screens/panel/groups")
 
 local M = {}
 
-export type Kind = "overview" | "files" | "terminal" | "plugin" | "browser" | "side_thread" | "subagent" | "artifact"
+export type Kind = "overview" | "files" | "terminal" | "plugin" | "browser" | "side_thread" | "subagent" | "artifact" | "space_thread"
 export type Tab = {
 	id: string,
 	kind: Kind,
@@ -23,12 +23,25 @@ export type Tab = {
 	data: any?,
 	thread: string?,
 	artifact: string?,
+	owner: string?,
 }
 export type Group = { id: string, ids: { string }, shares: { [string]: number }? }
 export type Session = { tabs: { Tab }, active: string?, visited: { string }, thread_at: number?, groups: { Group }? }
 
-M.sessions = ui.state("panel_sessions", {} :: { [string]: Session })
-local next_id = ui.state("panel_next_id", 1)
+-- Restore only durable Space tabs. Terminal claims, browser state and unsaved
+-- file buffers belong to their live panels and must never be replayed.
+local saved = ui.persist("panel_space_tabs", {} :: { [string]: Session })
+M.sessions = ui.state("panel_sessions", saved:peek())
+local first_free = 1
+for _, s in saved:peek() do
+	for _, t in s.tabs do
+		first_free = math.max(first_free, (tonumber(string.match(t.id, "^tab(%d+)$")) or 0) + 1)
+	end
+	for _, g in s.groups or {} do
+		first_free = math.max(first_free, (tonumber(string.match(g.id, "^group(%d+)$")) or 0) + 1)
+	end
+end
+local next_id = ui.state("panel_next_id", first_free)
 
 local EMPTY: Session = { tabs = {}, visited = {} }
 local THREAD = groups.THREAD
@@ -81,10 +94,6 @@ local function peek(key: string): Session
 	return M.sessions:peek()[key] or first(key, false)
 end
 
-local function write(key: string, s: Session)
-	M.sessions:set_key(key, s)
-end
-
 local function copy(s: Session): Session
 	return { tabs = table.clone(s.tabs), active = s.active, visited = table.clone(s.visited), thread_at = s.thread_at, groups = s.groups }
 end
@@ -129,6 +138,64 @@ local function tab_in(s: Session, id: string): Tab?
 		if t.id == id then
 			return t
 		end
+	end
+	return nil
+end
+
+local function write(key: string, s: Session)
+	M.sessions:set_key(key, s)
+	if not saved:peek()[key] and not (M.starts_with_overview and M.starts_with_overview(key, false)) then
+		return
+	end
+	local kept: Session = { tabs = {}, visited = {} }
+	local present = { [THREAD] = true }
+	for i, tab in s.tabs do
+		if tab.kind == "space_thread" or tab.kind == "overview" or tab.kind == "artifact" then
+			table.insert(kept.tabs, tab)
+			present[tab.id] = true
+			if i <= (s.thread_at or 0) then
+				kept.thread_at = #kept.tabs
+			end
+		end
+	end
+	if #kept.tabs == 0 then
+		saved:set_key(key, nil)
+		return
+	end
+	for _, id in s.visited do
+		if present[id] then
+			table.insert(kept.visited, id)
+		end
+	end
+	local active = s.active
+	if active and not present[active] then
+		active = kept.visited[1]
+	end
+	kept.active = if active == THREAD then nil else active
+	arrange(kept, order_of(kept), s.groups or {})
+	saved:set_key(key, kept)
+end
+
+-- The main transcript and composer serve one conversation at a time. A
+-- terminal or file pane beside a Space thread can have keyboard focus.
+function M.space_tab(key: string): Tab?
+	local s = M.sessions:get()[key]
+	if not s or not s.active then
+		return nil
+	end
+	local group = groups.of(s.groups or {}, s.active)
+	for _, tab in s.tabs do
+		if tab.kind == "space_thread" and (tab.id == s.active or (group and table.find(group.ids, tab.id))) then
+			return tab
+		end
+	end
+	return nil
+end
+
+function M.tool_owner(key: string): string?
+	local tab = M.space_tab(key) or M.active(key)
+	if tab then
+		return if tab.kind == "space_thread" then tab.thread else tab.owner
 	end
 	return nil
 end
@@ -211,7 +278,10 @@ function M.open(key: string, kind: Kind, extra: { [string]: any }?): string
 	if kind == "browser" and extra then
 		tab.url = extra.url
 	end
-	if (kind == "side_thread" or kind == "subagent") and extra then
+	if kind == "terminal" or kind == "files" or kind == "browser" then
+		tab.owner = M.tool_owner(key)
+	end
+	if (kind == "side_thread" or kind == "subagent" or kind == "space_thread") and extra then
 		tab.thread, tab.title, tab.data = extra.thread, extra.title, extra.data
 	end
 	if kind == "artifact" and extra then
@@ -251,6 +321,25 @@ function M.activate(key: string, id: string?, keys: boolean?)
 	end
 	if keys ~= false then
 		M.want_keys(key, id)
+	end
+end
+
+function M.tab_for_thread(key: string, thread: string): string?
+	for _, tab in peek(key).tabs do
+		if tab.kind == "space_thread" and tab.thread == thread then
+			return tab.id
+		end
+	end
+	return nil
+end
+
+function M.open_space_thread(space: string, thread: string, title: string?)
+	local key = `thread:{space}`
+	local tab = M.tab_for_thread(key, thread)
+	if tab then
+		M.activate(key, tab)
+	else
+		M.open(key, "space_thread", { thread = thread, title = title })
 	end
 end
 
@@ -356,6 +445,18 @@ end
 
 function M.can_place(key: string, id: string, target: string): boolean
 	local s = peek(key)
+	local function conversation(which: string): boolean
+		local tab = tab_in(s, which)
+		return which == THREAD or (tab ~= nil and tab.kind == "space_thread")
+	end
+	if conversation(id) then
+		local g = groups.of(s.groups or {}, target)
+		for _, other in if g then g.ids else { target } do
+			if other ~= id and conversation(other) then
+				return false
+			end
+		end
+	end
 	return groups.can_place(s.groups or {}, id, target)
 end
 
@@ -364,7 +465,7 @@ function M.partner(key: string): string?
 	local at = s.active or THREAD
 	for _, list in { s.visited, order_of(s) } do
 		for _, id in list do
-			if id ~= at and (id == THREAD or tab_in(s, id)) then
+			if id ~= at and (id == THREAD or tab_in(s, id)) and M.can_place(key, id, at) then
 				return id
 			end
 		end
@@ -379,7 +480,7 @@ function M.place(key: string, id: string, target: string, side: "left" | "right"
 	end
 	local s = copy(peek(key))
 	local list = s.groups or {}
-	if not groups.can_place(list, id, target) then
+	if not M.can_place(key, id, target) then
 		return false
 	end
 	local n = next_id:peek()

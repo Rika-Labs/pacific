@@ -106,7 +106,7 @@ end
 
 type Line = { id: string, thread: any, outcome: spaces.Outcome?, archived: boolean }
 
-local function thread_row(now: () -> Line): Node
+local function thread_row(space: string, now: () -> Line): Node
 	local id = now().id
 	local function said(): (string, string)
 		local l = now()
@@ -121,7 +121,7 @@ local function thread_row(now: () -> Line): Node
 		return if s == "working" or s == "waiting" or s == "connecting" or s == "approval" or s == "input" or s == "failed" then s :: string else "agent"
 	end
 	local function open()
-		route.open_session(id)
+		route.open_thread_link(id, space)
 	end
 	local box: { [any]: any } = {
 		class = "space-thread",
@@ -350,7 +350,7 @@ local function group(id: string, key: spaces.Group, lines: () -> { Line }): Node
 			ui.each(ui.computed(function(): { Line }
 				return firsts(lines(), whole:get()[slot] == true)
 			end), function(_: Line, _i: number, now: State<Line>): Node
-				return thread_row(function(): Line
+				return thread_row(id, function(): Line
 					return now:get()
 				end)
 			end, {

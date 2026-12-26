@@ -256,7 +256,7 @@ function M.escape(): boolean
 	end
 	local now = route.current:peek()
 	local s = M.session:peek()
-	if now.name ~= "session" or not s or s.id ~= now.session or not s.running then
+	if now.name ~= "session" or not s or s.id ~= route.conversation:peek() or not s.running then
 		return false
 	end
 	M.interrupt(s.id)
