@@ -173,13 +173,18 @@ impl SearchIndex {
 
         for entry in entries {
             let entry_ts = entry.created_at;
-            for part in &entry.parts {
+            for part in entry.parts.iter().filter(|p| !p.id().starts_with(pacific_proto::proposed_plan::LINK_PART)) {
                 match part {
                     MessagePart::Text { text, .. } => {
                         let trimmed = text.trim();
                         if !trimmed.is_empty() {
-                            body_parts.push(trimmed.to_owned());
-                            extract_refs(trimmed, &mut commit_shas, &mut pr_numbers);
+                            let visible = if entry.role == pacific_doc::MessageRole::Assistant {
+                                pacific_proto::proposed_plan::parse(text, false).visible
+                            } else {
+                                std::borrow::Cow::Borrowed(text.as_str())
+                            };
+                            body_parts.push(visible.trim().to_owned());
+                            extract_refs(&visible, &mut commit_shas, &mut pr_numbers);
                         }
                     }
                     MessagePart::Error { message, .. } => {
@@ -240,7 +245,7 @@ impl SearchIndex {
         if body_parts.is_empty()
             && let Some(preview) = chat.last_message_preview.as_deref()
         {
-            body_parts.push(preview.to_owned());
+            body_parts.push(pacific_proto::proposed_plan::parse(preview, false).visible.into_owned());
         }
 
         let mut commit_vec: Vec<String> = commit_shas.into_iter().collect();
@@ -2863,6 +2868,19 @@ mod tests {
                     0o600
                 );
             }
+        }
+    }
+
+    #[test]
+    fn proposed_plan_search_indexes_the_body_without_protocol_or_actions() {
+        let index = SearchIndex::in_memory().unwrap();
+        let chat = make_chat("plan", "Release", None, Utc::now());
+        let mut entry = text_entry("m", MessageRole::Assistant, "<proposed_plan>shipit</proposed_plan>", 1);
+        entry.parts.push(MessagePart::Text { id: "reply:drive-plan:abc".into(), text: "Open in Drive".into() });
+        index.index_chat(&chat, "completed", None, None, 0, &[entry]).unwrap();
+        assert_eq!(index.search_threads("shipit", false, 10).unwrap().len(), 1);
+        for noise in ["proposed", "Drive"] {
+            assert!(index.search_threads(noise, false, 10).unwrap().is_empty());
         }
     }
 }

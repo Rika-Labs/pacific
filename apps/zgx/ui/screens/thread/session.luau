@@ -108,6 +108,11 @@ end
 local function Session(id: Id?): Node
 	local which = resolve(id :: any)
 	local function open_link(target: string)
+		local file = string.match(target, "^pacific://open/drive/([%w%-%_]+)$")
+		if file then
+			route.open_drive(file)
+			return
+		end
 		local thread = string.match(target, "^pacific%-chat:([%w%-_]+)$")
 		if thread then
 			route.open_session(thread)

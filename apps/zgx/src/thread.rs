@@ -5977,7 +5977,7 @@ fn entry_text(entry: &Json) -> String {
             Some("error") => format!("> {}", p["message"].as_str().unwrap_or_default()),
             _ => continue,
         };
-        if words.trim().is_empty() {
+        if words.trim().is_empty() || plan_link(p) {
             continue;
         }
         if !out.is_empty() {
@@ -6072,7 +6072,33 @@ pub(crate) fn message(entry: &Json, model: Option<&str>) -> Option<Value> {
     message_for(entry, model, false)
 }
 
+fn plan_link(part: &Json) -> bool {
+    part["id"].as_str().is_some_and(|s| s.starts_with(pacific_proto::proposed_plan::LINK_PART))
+}
+
+// Older engines and cached frames can still contain protocol markers.
+// Keep wire lengths and checksums intact for the next append.
+fn visible_proposal(raw: &Json) -> Option<Json> {
+    let parts = raw["parts"].as_array()?;
+    if raw["role"] != "assistant" || !parts.iter().any(|p| {
+        p["kind"] == "text" && p["text"].as_str().is_some_and(|s| s.contains('<'))
+    }) {
+        return None;
+    }
+    let mut entry = raw.clone();
+    for run in entry["parts"].as_array_mut()?.split_mut(|p| p["kind"] != "text") {
+        let mut texts: Vec<_> = run.iter_mut().filter_map(|p| match p.get_mut("text") {
+            Some(Json::String(text)) => Some(text),
+            _ => None,
+        }).collect();
+        pacific_proto::proposed_plan::normalize(&mut texts, raw["status"] == "streaming");
+    }
+    Some(entry)
+}
+
 pub(crate) fn message_for(entry: &Json, model: Option<&str>, space: bool) -> Option<Value> {
+    let visible = visible_proposal(entry);
+    let entry = visible.as_ref().unwrap_or(entry);
     let id = entry["id"].as_str()?;
     match entry["role"].as_str()? {
         "user" => {
@@ -6263,6 +6289,7 @@ fn reactions_value(entry: &Json) -> Value {
 fn reply_copy_text(entry: &Json) -> String {
     entry["parts"]
         .as_array()
+        .map(|parts| parts.iter().filter(|p| !plan_link(p)))
         .into_iter()
         .flatten()
         .filter(|p| p["kind"].as_str() == Some("text"))
@@ -7486,6 +7513,8 @@ pub(crate) fn draft_of_for(e: &Json, space: bool) -> Value {
     if e["status"].as_str() != Some("streaming") {
         return draft_value("", "");
     }
+    let visible = visible_proposal(e);
+    let e = visible.as_ref().unwrap_or(e);
     let id = e["id"].as_str().unwrap_or_default();
     let kept = e["parts"]
         .as_array()
@@ -9495,6 +9524,25 @@ mod tests {
         assert_eq!(refs, ["a", "b"]);
         assert_eq!(found[0].field("title").map(text).as_deref(), Some("first"));
         assert_eq!(found[1].field("at").and_then(Value::as_f64), Some(2.));
+    }
+
+    #[test]
+    fn proposed_plan_history_copy_and_live_draft_are_clean() {
+        let entry = json!({"id":"a", "role":"assistant", "status":"complete", "parts":[
+            {"id":"reply:1","kind":"text","text":"<proposed_plan>Ship it</proposed_plan>"},
+            {"id":"reply:drive-plan:abc","kind":"text","text":"[Open in Drive](pacific://open/drive/abc)"}
+        ]});
+        for space in [false, true] {
+            let m = super::message_for(&entry, None, space).unwrap();
+            assert_eq!(m.field("copy").map(text).as_deref(), Some("Ship it"));
+            assert_eq!(m.field("text").map(text).as_deref(), Some("Ship it"));
+            assert_eq!(m.field("blocks").unwrap().list().len(), 2);
+        }
+        let live = json!({"id":"a", "role":"assistant", "status":"streaming", "parts":[
+            {"id":"t","kind":"text","text":"<proposed_plan>Ship it</propo"}
+        ]});
+        assert_eq!(super::draft_of(&live).field("part_text").map(text).as_deref(), Some("Ship it"));
+        assert_eq!(live["parts"][0]["text"], "<proposed_plan>Ship it</propo");
     }
 
     #[test]

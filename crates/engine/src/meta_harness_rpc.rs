@@ -601,7 +601,7 @@ impl EngineRpc {
                 project_name,
                 repo_id,
                 child_count,
-                &entries,
+                &pacific_doc::join_continuation_entries(entries),
             ) {
                 Ok(()) => {
                     mh.indexed_signatures

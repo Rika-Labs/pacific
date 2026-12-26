@@ -1003,6 +1003,11 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 		return if s then s.id else nil
 	end
 	local function open_link(target: string)
+		local file = string.match(target, "^pacific://open/drive/([%w%-%_]+)$")
+		if file then
+			route.open_drive(file)
+			return
+		end
 		local other = string.match(target, "^pacific%-chat:([%w%-_]+)$")
 		if other then
 			route.open_session(other)

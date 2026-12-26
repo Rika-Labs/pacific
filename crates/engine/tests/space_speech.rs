@@ -616,3 +616,79 @@ async fn a_space_can_react_with_any_emoji_without_replying_or_can_react_then_rep
     assert!(rig.stage.refusals.lock().unwrap().is_empty());
     rig.core.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn proposed_plan_in_a_space_note_without_a_reply_never_creates_an_artifact() {
+    let dir = tempfile::tempdir().unwrap();
+    let rig = Rig::opened(dir.path()).await;
+    rig.stage.next([Say("<proposed_plan>\n# Private outline\n1. Check\n2. Review</proposed_plan>")]);
+    rig.ask("What is the plan?").await;
+    assert!(rig.thread(SPACE).artifacts.is_empty());
+    assert!(!rig.said().iter().any(|s| s.contains("pacific://open/drive/")));
+    rig.core.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn proposed_plan_saves_only_the_deliberate_reply_and_reuses_its_drive_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let rig = Rig::opened(dir.path()).await;
+    rig.stage.next([
+        Say("<proposed_plan>Private notes</proposed_plan>"),
+        Tool("progress"),
+        Reply("I have a question."),
+    ]);
+    rig.ask("Status?").await;
+    assert!(rig.thread(SPACE).artifacts.is_empty());
+
+    let first = "<proposed_plan>\n# Importer\n\n- Verify</proposed_plan>";
+    rig.stage.next([Reply(first), Say("Private follow-up")]);
+    rig.ask("Plan it").await;
+    let thread = rig.thread(SPACE);
+    assert_eq!(thread.artifacts.len(), 1);
+    let saved = &thread.artifacts[0];
+    assert!(saved.title.contains("Importer"));
+    let preview = thread.last_message_preview.unwrap();
+    assert!(preview.contains("Importer") && !preview.contains("proposed_plan") && !preview.contains("Drive"));
+    assert!(rig.said().contains(&format!("[Open in Drive](pacific://open/drive/{})", saved.id)));
+    let params = json!({ "chatId": SPACE, "id": saved.id });
+    assert_eq!(rig.rpc(methods::READ_ARTIFACT, params.clone()).await.unwrap()["text"], "# Importer\n\n- Verify");
+    rig.stage.next([Reply(first)]);
+    rig.ask("Repeat").await;
+    assert_eq!(rig.thread(SPACE).artifacts, thread.artifacts);
+
+    rig.core.shutdown().await;
+    drop(rig);
+    let rig = Rig::new(dir.path(), &Arc::new(Stage::default()));
+    rig.stage.next([Reply("<proposed_plan># Revised importer\n\n- Verify again</proposed_plan>")]);
+    rig.ask("Edit").await;
+    let edited = rig.thread(SPACE);
+    assert_eq!(edited.artifacts.len(), 1);
+    assert_eq!(edited.artifacts[0].id, saved.id);
+    assert_eq!(rig.rpc(methods::READ_ARTIFACT, params).await.unwrap()["text"], "# Revised importer\n\n- Verify again");
+    rig.core.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn proposed_plan_split_over_tokens_is_clean_before_and_after_done() {
+    let dir = tempfile::tempdir().unwrap();
+    let stage = Arc::new(Stage::default());
+    let rig = Rig::new(dir.path(), &stage);
+    rig.create("regular", HarnessId::Mock, json!({})).await;
+    stage.next([Say("<pro"), Say("posed_plan>\n# Launch\n\n- Go</pro"), Hold("end"), Say("posed_plan>")]);
+    rig.send("regular", HarnessId::Mock, "Plan");
+    let words = || rig.parts("regular").into_iter().map(|(_, words)| words).collect::<Vec<_>>();
+    rig.until("partial plan", |_| words().iter().any(|s| s.contains("Launch"))).await;
+    assert_eq!(words(), ["# Launch\n\n- Go"]);
+    assert!(rig.thread("regular").artifacts.is_empty());
+    stage.open("end");
+    rig.until("plan saved", |r| !r.thread("regular").artifacts.is_empty() && words().len() == 2).await;
+    assert_eq!(words()[0], "# Launch\n\n- Go");
+    assert!(words()[1].contains("pacific://open/drive/"));
+    let replay: String = rig.core.sessions.subscribe("regular", 0).unwrap().0.into_iter()
+        .filter_map(|event| match event.event {
+            AgentEvent::TextDelta { text } => Some(text),
+            _ => None,
+        }).collect();
+    assert_eq!(replay, "# Launch\n\n- Go");
+    rig.core.shutdown().await;
+}

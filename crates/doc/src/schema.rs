@@ -1719,7 +1719,7 @@ fn entry_from_json(v: serde_json::Value) -> Result<SessionMessageEntry, DocError
         #[serde(default)]
         reactions: Vec<String>,
     }
-    match serde_json::from_value::<RawEntry>(v.clone()) {
+    let mut entry = match serde_json::from_value::<RawEntry>(v.clone()) {
         Ok(raw) => Ok(SessionMessageEntry {
             id: raw.id,
             role: raw.role,
@@ -1732,6 +1732,25 @@ fn entry_from_json(v: serde_json::Value) -> Result<SessionMessageEntry, DocError
             reactions: raw.reactions,
         }),
         Err(strict_err) => salvage_entry(v, strict_err),
+    }?;
+    if entry.role == MessageRole::Assistant {
+        normalize_proposals(&mut entry.parts, entry.status == Some(MessageStatus::Streaming));
+    }
+    Ok(entry)
+}
+
+/// Apply only to assistant prose. Tool calls, notes and user-supplied samples
+/// are outside the provider's proposed-plan protocol.
+pub fn normalize_proposals(parts: &mut [MessagePart], streaming: bool) {
+    if !parts.iter().any(|p| matches!(p, MessagePart::Text { text, .. } if text.contains('<'))) {
+        return;
+    }
+    for run in parts.split_mut(|p| !matches!(p, MessagePart::Text { .. })) {
+        let mut words: Vec<_> = run.iter_mut().filter_map(|p| match p {
+            MessagePart::Text { text, .. } => Some(text),
+            _ => None,
+        }).collect();
+        pacific_proto::proposed_plan::normalize(&mut words, streaming);
     }
 }
 
@@ -1922,6 +1941,11 @@ pub fn join_continuation_shared(
             }
         }
     }
+    for entry in out.iter_mut().filter_map(Arc::get_mut) {
+        if entry.role == MessageRole::Assistant {
+            normalize_proposals(&mut entry.parts, entry.status == Some(MessageStatus::Streaming));
+        }
+    }
     out
 }
 
@@ -1952,6 +1976,11 @@ pub fn join_continuation_entries(entries: Vec<SessionMessageEntry>) -> Vec<Sessi
                 root_index.insert(entry.id.clone(), out.len());
                 out.push(entry);
             }
+        }
+    }
+    for entry in &mut out {
+        if entry.role == MessageRole::Assistant {
+            normalize_proposals(&mut entry.parts, entry.status == Some(MessageStatus::Streaming));
         }
     }
     out
@@ -2925,6 +2954,28 @@ mod tests {
             duration_ms: None,
             reactions: Vec::new(),
         }
+    }
+
+    #[test]
+    fn proposed_plan_legacy_continuations_clean_only_assistant_prose() {
+        let doc = SessionDoc::init("thread").unwrap();
+        let mut root = user_entry("a", "<propo");
+        root.role = MessageRole::Assistant;
+        let mut cont = user_entry("c", "sed_plan>Keep me</proposed_plan>");
+        cont.role = MessageRole::Assistant;
+        cont.continuation_of = Some("a".into());
+        cont.parts.push(MessagePart::Reasoning { id: "note1".into(), text: "Private".into() });
+        doc.push_message(&root).unwrap();
+        doc.push_message(&cont).unwrap();
+        let literal = user_entry("u", "<proposed_plan>Sample</proposed_plan>");
+        doc.push_message(&literal).unwrap();
+        let shared = join_continuation_shared(doc.read_entries_shared().unwrap());
+        let tail = doc.read_newest_entries(10, 10).unwrap();
+        assert_eq!(shared[0].parts, tail[0].parts);
+        assert!(matches!(&shared[0].parts[0], MessagePart::Text { text, .. } if text.is_empty()));
+        assert!(matches!(&shared[0].parts[1], MessagePart::Text { text, .. } if text == "Keep me"));
+        assert!(matches!(&shared[0].parts[2], MessagePart::Reasoning { text, .. } if text == "Private"));
+        assert_eq!(*shared[1], literal);
     }
 
     #[test]

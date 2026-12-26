@@ -248,6 +248,10 @@ impl Tracker {
                                 }
                             }
                         }
+                        if message.role == pacific_doc::MessageRole::Assistant {
+                            pacific_doc::normalize_proposals(&mut message.parts,
+                                message.status == Some(pacific_doc::MessageStatus::Streaming));
+                        }
                         Arc::new(message)
                     };
                     let previous = previous.map(|(_, e)| e.clone());
@@ -407,6 +411,27 @@ mod tests {
         let live = rig.tracker.entries().last().unwrap();
         let hint = live.append.expect("text growth is an append");
         assert_eq!(hint.part_index, 0);
+    }
+
+    #[test]
+    fn proposed_plan_markers_split_between_history_parts_and_continuations() {
+        let mut rig = Rig::new();
+        let mut first = user("root", "<propo");
+        first.role = MessageRole::Assistant;
+        let mut next = user("cont", "sed_plan>Ship</pro");
+        next.role = MessageRole::Assistant;
+        next.continuation_of = Some("root".into());
+        next.parts.push(MessagePart::Text { id: "t2".into(), text: "posed_plan>".into() });
+        rig.doc.push_message(&first).unwrap();
+        rig.doc.push_message(&next).unwrap();
+        rig.doc.push_message(&user("u", "<proposed_plan>literal</proposed_plan>")).unwrap();
+        rig.refresh();
+        let text = |e: &Entry| e.message.parts.iter().filter_map(|p| match p {
+            MessagePart::Text { text, .. } => Some(text.as_str()),
+            _ => None,
+        }).collect::<String>();
+        assert_eq!(text(&rig.tracker.entries()[0]), "Ship");
+        assert_eq!(text(&rig.tracker.entries()[1]), "<proposed_plan>literal</proposed_plan>");
     }
 
     #[test]

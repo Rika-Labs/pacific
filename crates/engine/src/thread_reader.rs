@@ -660,6 +660,12 @@ fn fold_continuations(entries: &[SessionMessageEntry]) -> Vec<FoldedEntry> {
             }
         }
     }
+    for entry in &mut out {
+        if entry.role == MessageRole::Assistant {
+            pacific_doc::normalize_proposals(&mut entry.parts, false);
+            entry.parts.retain(|p| !p.id().starts_with(pacific_proto::proposed_plan::LINK_PART));
+        }
+    }
     out
 }
 

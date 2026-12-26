@@ -594,7 +594,11 @@ impl RowBuilder {
         let tree = if streaming { state.parser.display_tree() } else { state.parser.tree().clone() };
         let mut next = Vec::with_capacity(tree.blocks.len());
         for (bi, block) in tree.blocks.iter().enumerate() {
-            let copy = text.get(block.range.clone()).unwrap_or("").trim_end();
+            let copy = if pkey.split_once('#').is_some_and(|(_, id)| id.starts_with(pacific_proto::proposed_plan::LINK_PART)) {
+                ""
+            } else {
+                text.get(block.range.clone()).unwrap_or("").trim_end()
+            };
             let reuse = state
                 .blocks
                 .get(bi)

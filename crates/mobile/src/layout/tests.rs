@@ -121,6 +121,23 @@ fn streaming_converges_to_full_parse() {
 }
 
 #[test]
+fn proposed_plan_history_copies_the_document_without_its_drive_action() {
+    let mut w = worker(390.0);
+    w.input = transcript_one("<proposed_plan>Ship it</proposed_plan>");
+    let entry = Arc::make_mut(&mut w.input.entries[0]);
+    entry.parts.push(MessagePart::Text {
+        id: "reply:drive-plan:abc".into(),
+        text: "[Open in Drive](pacific://open/drive/abc)".into(),
+    });
+    let doc = pacific_doc::SessionDoc::init("plans").unwrap();
+    doc.push_message(entry).unwrap();
+    w.input.entries = doc.read_entries_shared().unwrap();
+    let frame = w.pass();
+    assert_eq!(frame.message_text(0).as_deref(), Some("Ship it"));
+    assert_eq!(frame.display(1).unwrap().links[0].url, "pacific://open/drive/abc");
+}
+
+#[test]
 fn agent_messages_show_their_sender_over_the_bubble() {
     let mut w = worker(390.0);
     let id = "cd27c5c2-0000-4000-8000-000000000000";
