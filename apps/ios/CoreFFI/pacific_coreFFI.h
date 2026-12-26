@@ -963,6 +963,16 @@ uint64_t uniffi_pacific_mobile_fn_method_coreclient_set_harness_enabled(uint64_t
 uint64_t uniffi_pacific_mobile_fn_method_coreclient_start_voice(uint64_t ptr, RustBuffer host_device_id, RustBuffer voice, uint64_t media, uint64_t listener, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_PACIFIC_MOBILE_FN_METHOD_CORECLIENT_AUTOMATION_CALL
+#define UNIFFI_FFIDEF_UNIFFI_PACIFIC_MOBILE_FN_METHOD_CORECLIENT_AUTOMATION_CALL
+uint64_t uniffi_pacific_mobile_fn_method_coreclient_automation_call(uint64_t ptr, RustBuffer action, RustBuffer body
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_PACIFIC_MOBILE_FN_METHOD_CORECLIENT_DRIVE_CALL
+#define UNIFFI_FFIDEF_UNIFFI_PACIFIC_MOBILE_FN_METHOD_CORECLIENT_DRIVE_CALL
+uint64_t uniffi_pacific_mobile_fn_method_coreclient_drive_call(uint64_t ptr, RustBuffer action, RustBuffer body
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_PACIFIC_MOBILE_FN_METHOD_CORECLIENT_ATTACH_TERMINAL
 #define UNIFFI_FFIDEF_UNIFFI_PACIFIC_MOBILE_FN_METHOD_CORECLIENT_ATTACH_TERMINAL
 uint64_t uniffi_pacific_mobile_fn_method_coreclient_attach_terminal(uint64_t ptr, RustBuffer terminal, uint16_t cols, uint16_t rows, uint64_t listener, RustCallStatus *_Nonnull out_status
@@ -2845,6 +2855,18 @@ uint16_t uniffi_pacific_mobile_checksum_method_coreclient_set_harness_enabled(vo
 #ifndef UNIFFI_FFIDEF_UNIFFI_PACIFIC_MOBILE_CHECKSUM_METHOD_CORECLIENT_START_VOICE
 #define UNIFFI_FFIDEF_UNIFFI_PACIFIC_MOBILE_CHECKSUM_METHOD_CORECLIENT_START_VOICE
 uint16_t uniffi_pacific_mobile_checksum_method_coreclient_start_voice(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_PACIFIC_MOBILE_CHECKSUM_METHOD_CORECLIENT_AUTOMATION_CALL
+#define UNIFFI_FFIDEF_UNIFFI_PACIFIC_MOBILE_CHECKSUM_METHOD_CORECLIENT_AUTOMATION_CALL
+uint16_t uniffi_pacific_mobile_checksum_method_coreclient_automation_call(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_PACIFIC_MOBILE_CHECKSUM_METHOD_CORECLIENT_DRIVE_CALL
+#define UNIFFI_FFIDEF_UNIFFI_PACIFIC_MOBILE_CHECKSUM_METHOD_CORECLIENT_DRIVE_CALL
+uint16_t uniffi_pacific_mobile_checksum_method_coreclient_drive_call(void
     
 );
 #endif

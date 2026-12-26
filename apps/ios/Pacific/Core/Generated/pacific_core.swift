@@ -1218,6 +1218,10 @@ public protocol CoreClientProtocol: AnyObject, Sendable {
     
     func startVoice(hostDeviceId: String, voice: String?, media: VoiceMediaListener, listener: VoiceSessionListener)  -> VoiceCall
     
+    func automationCall(action: String, body: String) async throws  -> String
+    
+    func driveCall(action: String, body: String) async throws  -> String
+    
     func attachTerminal(terminal: TerminalRef, cols: UInt16, rows: UInt16, listener: TerminalListener)  -> TerminalSession
     
     func openTerminal(threadId: String, cols: UInt16, rows: UInt16, listener: TerminalListener) async throws  -> TerminalSession
@@ -2531,6 +2535,38 @@ open func startVoice(hostDeviceId: String, voice: String?, media: VoiceMediaList
         FfiConverterTypeVoiceSessionListener_lower(listener),uniffiCallStatus
     )
 })
+}
+    
+open func automationCall(action: String, body: String)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_pacific_mobile_fn_method_coreclient_automation_call(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(action),FfiConverterString.lower(body)
+                )
+            },
+            pollFunc: ffi_pacific_mobile_rust_future_poll_rust_buffer,
+            completeFunc: ffi_pacific_mobile_rust_future_complete_rust_buffer,
+            freeFunc: ffi_pacific_mobile_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func driveCall(action: String, body: String)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_pacific_mobile_fn_method_coreclient_drive_call(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(action),FfiConverterString.lower(body)
+                )
+            },
+            pollFunc: ffi_pacific_mobile_rust_future_poll_rust_buffer,
+            completeFunc: ffi_pacific_mobile_rust_future_complete_rust_buffer,
+            freeFunc: ffi_pacific_mobile_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
 }
     
 open func attachTerminal(terminal: TerminalRef, cols: UInt16, rows: UInt16, listener: TerminalListener) -> TerminalSession  {
@@ -20177,6 +20213,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_pacific_mobile_checksum_method_coreclient_start_voice() != 64396) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_pacific_mobile_checksum_method_coreclient_automation_call() != 57062) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_pacific_mobile_checksum_method_coreclient_drive_call() != 45332) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_pacific_mobile_checksum_method_coreclient_attach_terminal() != 30685) {
