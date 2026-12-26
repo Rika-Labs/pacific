@@ -11,6 +11,7 @@ import {
   handleCloudRoute,
   handleRunnerPublicRoute
 } from "../../src/cloud/routes";
+import { automationRoute, automationWebhook } from "../../src/automations/routes";
 import { handleBoatWebhookRoute } from "../../src/cloud/webhooks";
 import { handleHandoffRoute } from "../../src/cloud/handoff";
 import { CLOUD_DEVICE_PREFIX } from "../../src/cloud/policy";
@@ -41,6 +42,7 @@ export { UserDirectory } from "../../src/user-directory";
 export { PrReviewer } from "../../src/pr-reviewer-do";
 export { DeleteWorkflow, ProvisionWorkflow, SleepWorkflow, WakeWorkflow } from "../../src/cloud/workflows";
 export { AccountPurgeWorkflow } from "../../src/account-purge";
+export { AutomationRoom } from "../../src/automations/room";
 
 export class TestLogRoom extends DurableObject {}
 
@@ -395,10 +397,12 @@ const routeFixture = async (request: Request, env: Env, ctx: ExecutionContext, u
     if (users) return users;
     const card = await publicCardGate(request, env, url, () => handlePublicCardRoute(request, env, ctx, url));
     if (card) return card;
+    if (url.pathname.startsWith("/webhooks/automations/")) return automationWebhook(request, env, url);
     const auth = await authenticate(env, request);
     if (!auth) return new Response("Unauthorized", { status: 401 });
     const refused = runnerRefusal(auth, request.method, url);
     if (refused) return json({ error: "forbidden", message: refused }, 403);
+    if (url.pathname.startsWith("/automations/")) return automationRoute(request, env, auth, url);
     const username = await handleUsernameRoute(request, env, auth, url);
     if (username) return username;
     const onboarding = await handleOnboardingRoute(request, env, auth, url);
