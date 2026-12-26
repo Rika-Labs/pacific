@@ -3680,6 +3680,31 @@
       "space": "所属空间：{name}"
     }
   },
+  "drive": {
+    "title": "Drive",
+    "close": "关闭 {name}",
+    "upload": "上传到 Drive",
+    "upload_here": "上传到此文件夹",
+    "download": "下载文件",
+    "copy_link": "拷贝 Drive 链接",
+    "copied": "已拷贝 Drive 链接",
+    "refresh": "刷新 Drive",
+    "signed_out": "登录以打开你的私人 Drive。",
+    "no_image": "无法显示此图片。",
+    "no_link": "重新连接后即可拷贝此链接。",
+    "unsaved": "请先保存并同步更改，再移动或删除此文件。",
+    "conflict": "Drive 中的 {path} 已更改",
+    "conflict_body": "你的编辑已保存在此设备上。存储副本以保留两个版本。",
+    "copy": "存储副本",
+    "queued": "{path} 已保存在此设备上，正在等待同步。",
+    "offline": "Drive 已离线。你仍可编辑缓存的文件。",
+    "files_only": "请选择要添加到对话中的文件。",
+    "add": "添加到对话",
+    "conversation": "对话",
+    "attach": "附加文件",
+    "no_threads": "请先开始对话，再附加文件。",
+    "open": "在 Drive 中打开"
+  },
   "files": {
     "name_fallback": "文件",
     "delete": {

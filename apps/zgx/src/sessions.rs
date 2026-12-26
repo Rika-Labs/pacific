@@ -582,6 +582,8 @@ fn artifacts_value(artifacts: &Json) -> Value {
             Some(Value::record([
                 ("id", Value::from(a["id"].as_str()?)),
                 ("title", Value::from(a["title"].as_str()?)),
+                ("drive_id", a["driveId"].as_str().or_else(|| a["driveFileId"].as_str()).map_or(Value::Nil, Value::from)),
+                ("drive_path", a["drivePath"].as_str().map_or(Value::Nil, Value::from)),
                 ("at", a["at"].as_str().and_then(unix_seconds).map_or(Value::Nil, |at| Value::from(at as f64))),
             ]))
         })
