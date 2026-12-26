@@ -17,6 +17,7 @@ ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH RUST
 RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
 DOCKERFILE
 fi
+mkdir -p "$ROOT/target/package"
 docker run --rm --platform linux/amd64 \
   -v "$ROOT:/src:ro" -v "$ROOT/target/package:/src/target/package" \
   -v pacific-linux-target:/target -v pacific-linux-registry:/opt/cargo/registry -v pacific-linux-git:/opt/cargo/git \
