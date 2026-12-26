@@ -17,6 +17,7 @@ use crate::pacific::{Delegation, HarnessInfo, TranscriptFollow, TurnOutcome, Pac
 mod commands;
 pub(crate) mod arg_help;
 mod artifacts;
+mod automations;
 mod delegation;
 mod mcp_servers;
 mod meta_harness;
@@ -394,6 +395,7 @@ fn catalog() -> Vec<ToolDef> {
     tools.extend(commands::catalog());
     tools.extend(mcp_servers::catalog());
     tools.extend(meta_harness::catalog());
+    tools.extend(automations::catalog());
     tools.push(meta_harness::pacific_exec_def());
     tools
 }
@@ -1647,6 +1649,9 @@ impl Tools {
             }
             tool if mcp_servers::NAMES.contains(&tool) => {
                 return Box::pin(self.mcp_servers(tool, args)).await;
+            }
+            tool if automations::action(tool).is_some() => {
+                Box::pin(self.automation(tool, args)).await
             }
             tool if meta_harness::NAMES.contains(&tool) => {
                 let value = Box::pin(self.meta_harness(tool, args)).await?;

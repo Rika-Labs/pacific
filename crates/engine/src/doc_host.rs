@@ -5342,6 +5342,18 @@ impl DocHost {
         message_id: &str,
         text: &str,
     ) -> Result<bool, EngineError> {
+        self.deliver_idle(thread_id, message_id, text, None, || Ok(())).await
+    }
+
+    /// Commit a caller's delivery receipt under the same lock as the idle check.
+    pub(crate) async fn deliver_idle(
+        &self,
+        thread_id: &str,
+        message_id: &str,
+        text: &str,
+        config: Option<pacific_proto::ThreadConfig>,
+        before_send: impl FnOnce() -> Result<(), EngineError>,
+    ) -> Result<bool, EngineError> {
         let Some(_dispatch) = self.dispatch_guard() else {
             return Ok(false);
         };
@@ -5356,7 +5368,9 @@ impl DocHost {
         if sessions.turn_in_flight(thread_id) {
             return Ok(false);
         }
-        let item = QueuedMessage::new(message_id, text, self.inner.config.device_id.clone());
+        let mut item = QueuedMessage::new(message_id, text, self.inner.config.device_id.clone());
+        item.config = config;
+        before_send()?;
         self.dispatch_queued(&handle, &item, QueueSend::NextTurn).await?;
         Ok(true)
     }

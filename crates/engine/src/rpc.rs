@@ -4206,6 +4206,9 @@ impl RpcService for EngineRpc {
             .await;
         }
         match method {
+            methods::AUTOMATION_CALL => {
+                Box::pin(crate::automations::call(&self.workspace, params)).await
+            }
             methods::ENGINE_INFO => RpcReply::value(&self.engine_info),
             methods::LIST_CLOUD_BRANCHES => Box::pin(self.cloud_branches(params)).await,
             methods::CLOUD_RUN_SETUP_AGAIN => {

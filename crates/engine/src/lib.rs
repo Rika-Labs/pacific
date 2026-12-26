@@ -30,6 +30,7 @@ pub fn builtin_plugins_digest() -> &'static str {
     plugins::EMBEDDED_BUILTIN_PLUGINS_DIGEST
 }
 pub mod auth;
+mod automations;
 mod change_request_store;
 pub mod change_requests;
 mod thread2_checkpoint;
@@ -789,6 +790,7 @@ pub struct EngineRuntime {
     host_relay: Arc<std::sync::Mutex<Option<pacific_rpc::HostRelay>>>,
     edge_url: Option<String>,
     notifier: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+    automations: Option<tokio::task::JoinHandle<()>>,
 }
 
 struct HeadlessRpc {
@@ -1038,6 +1040,9 @@ impl EngineRuntime {
 
     pub async fn shutdown(&self) {
         self.stop_notifier();
+        if let Some(task) = &self.automations {
+            task.abort();
+        }
         self.core
             .doc_host
             .checkpoint_relayed_threads_before_stop(std::time::Duration::from_secs(5))
@@ -1061,6 +1066,9 @@ impl EngineRuntime {
 impl Drop for EngineRuntime {
     fn drop(&mut self) {
         self.stop_notifier();
+        if let Some(task) = &self.automations {
+            task.abort();
+        }
         self.host_relay
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1224,6 +1232,7 @@ impl Engine {
             EdgeConfig::new(config.edge_url.clone(), Arc::new(auth.clone())).with_device(device_id)
         });
 
+        let automation_store = profile.store_root().join("automation-runs.sqlite");
         let preview_org = profile.org_id().to_string();
         let commit_workspace = match profile.scope() {
             WorkspaceScope::Local => {
@@ -1625,7 +1634,9 @@ impl Engine {
         let edge_url = edge.as_ref().map(|edge| edge.url.clone());
         let notifier = desktop_notify::enabled()
             .then(|| desktop_notify::spawn(&core, config.data_dir.clone()));
+        let automations = edge.map(|edge| automations::start(&core, edge, automation_store));
         Ok(EngineRuntime {
+            automations,
             core: Arc::new(core),
             host_relay: Arc::new(std::sync::Mutex::new(host_relay)),
             edge_url,
