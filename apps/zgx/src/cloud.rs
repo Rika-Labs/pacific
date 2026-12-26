@@ -728,7 +728,7 @@ mod tests {
     fn a_refused_wake_says_why() {
         assert_eq!(wake_failure("disk_too_small: That machine holds 20 GB."), "disk_too_small");
         assert_eq!(wake_failure("unknown method CloudSessionWake"), "outdated");
-        assert_eq!(wake_failure("All 5 of your Cloud sessions that may run at once are busy."), "All 5 of your Cloud sessions that may run at once are busy.");
+        assert_eq!(wake_failure("All 5 of your Cloud sessions that may run at once are busy."), "All available Cloud machines are busy. Wait for one to finish or put one to sleep.");
     }
 
     #[test]

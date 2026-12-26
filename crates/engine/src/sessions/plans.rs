@@ -3,7 +3,8 @@ use super::{Inner, lock};
 use crate::{EngineError, coordination::Artifacts};
 use pacific_doc::MessagePart;
 use pacific_proto::{
-    AgentEvent, THREAD_ARTIFACT_MAX_TITLE_CHARS, ThreadArtifact, delegation::REPLY_PART, proposed_plan,
+    AgentEvent, THREAD_ARTIFACT_MAX_TITLE_CHARS, ThreadArtifact, delegation::REPLY_PART,
+    proposed_plan,
 };
 
 pub(super) fn for_journal(event: &mut AgentEvent, parts: &[MessagePart], space: bool) {
@@ -80,16 +81,26 @@ fn name(text: &str, thread: Option<&str>) -> String {
         .collect()
 }
 
-// References in the transcript carry two different keys. The artifact id
-// identifies the editable document in this thread. The stable file id in
-// the URL follows it through Drive moves. Older artifacts have just "id".
-fn drive_id(artifact: &serde_json::Value) -> Option<&str> {
-    ["driveId", "driveFileId", "id"].into_iter().find_map(|key| {
-        artifact.get(key)?.as_str().filter(|id| {
-            !id.is_empty()
-                && id.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-        })
-    })
+// The transcript part keeps the editable artifact key. Only a successful
+// Drive write supplies a file key that can be opened from another device.
+fn receipt(drive: &serde_json::Value) -> String {
+    match drive["status"].as_str() {
+        Some("synced")
+            if let Some(file) = drive["id"].as_str().filter(|id| {
+                !id.is_empty()
+                    && id
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+            }) =>
+        {
+            format!("[Open in Drive](pacific://open/drive/{file})")
+        }
+        Some("conflict") => {
+            "The plan changed in Drive. Your version is still in this conversation.".into()
+        }
+        Some("local") => "Plan saved on this device.".into(),
+        _ => "Plan saved locally. Drive sync pending.".into(),
+    }
 }
 
 fn save(
@@ -139,20 +150,21 @@ pub(super) async fn finish(
     };
     let (thread_id, prior) = (thread.to_owned(), previous.clone());
     let artifacts = Artifacts::new(uploads.dir());
-    let result = tokio::task::spawn_blocking(move || {
-        save(artifacts, workspace, &thread_id, prior.as_deref(), &text)
-    })
-    .await
-    .unwrap_or_else(|error| Err(EngineError::Other(error.to_string())));
+    let writer = artifacts.clone();
+    let ws = workspace.clone();
+    let result =
+        tokio::task::spawn_blocking(move || save(writer, ws, &thread_id, prior.as_deref(), &text))
+            .await
+            .unwrap_or_else(|error| Err(EngineError::Other(error.to_string())));
     match result {
         Ok(artifact) => {
-            let metadata = serde_json::json!(artifact);
-            if let Some(file) = drive_id(&metadata) {
-                parts.push(MessagePart::Text {
-                    id: format!("{}{}", proposed_plan::LINK_PART, artifact.id),
-                    text: format!("[Open in Drive](pacific://open/drive/{file})"),
-                });
-            }
+            let drive = artifacts
+                .publish(&workspace, uploads, thread, &artifact.id)
+                .await;
+            parts.push(MessagePart::Text {
+                id: format!("{}{}", proposed_plan::LINK_PART, artifact.id),
+                text: receipt(&drive),
+            });
             *previous = Some(artifact.id);
         }
         Err(error) => {
@@ -185,12 +197,15 @@ mod tests {
     #[test]
     fn proposed_plan_link_prefers_the_stable_drive_file() {
         use serde_json::json;
-        for field in ["driveId", "driveFileId"] {
-            let saved = json!({ "id": "editable", (field): "stable_file-3" });
-            assert_eq!(drive_id(&saved), Some("stable_file-3"));
+        let synced = json!({"status":"synced","id":"stable_file-3"});
+        assert_eq!(
+            receipt(&synced),
+            "[Open in Drive](pacific://open/drive/stable_file-3)"
+        );
+        for status in ["pending", "conflict", "local"] {
+            assert!(!receipt(&json!({"status":status, "id":"editable"})).contains("pacific://"));
         }
-        assert_eq!(drive_id(&json!({"id": "one-id"})), Some("one-id"));
-        assert_eq!(drive_id(&json!({"id": "a/b)"})), None);
+        assert!(!receipt(&json!({"status":"synced","id":"a/b)"})).contains("pacific://"));
     }
 
     #[test]

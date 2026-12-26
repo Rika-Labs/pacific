@@ -213,11 +213,15 @@ struct Rig {
 
 impl Rig {
     fn new(dir: &Path, stage: &Arc<Stage>) -> Self {
+        Self::with_edge(dir, stage, None)
+    }
+
+    fn with_edge(dir: &Path, stage: &Arc<Stage>, edge: Option<pacific_engine::EdgeConfig>) -> Self {
         let registry = HarnessRegistry::new();
         for id in [HarnessId::Mock, HarnessId::Codex] {
             registry.register(Arc::new(Scripted { id, stage: stage.clone() }));
         }
-        let core = EngineCore::assemble(dir, Arc::new(registry), HarnessId::Mock, None).unwrap();
+        let core = EngineCore::assemble(dir, Arc::new(registry), HarnessId::Mock, edge).unwrap();
         core.sessions.delegations().set_timing(Timing {
             coalesce: Duration::from_millis(100),
             question_grace: Duration::from_millis(100),
@@ -523,7 +527,7 @@ async fn a_space_gets_external_reports_without_promoting_notes_or_notifying() {
     let report = agent_message("Former lead", "outside", "Internal status");
     let handover = delegated_message("Elsewhere", "other", "Internal handover");
     let quote = quote_headers(&report);
-    rig.stage.next([Say("Thanks.")]);
+    rig.stage.next([Reply("Thanks.")]);
     rig.ask(&quote).await;
     let before = rig.news();
     let bell = || SessionNotificationState::new(&rig.row().unwrap(), chrono::Utc::now());
@@ -662,7 +666,7 @@ async fn proposed_plan_in_a_space_note_without_a_reply_never_creates_an_artifact
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn proposed_plan_saves_only_the_deliberate_reply_and_reuses_its_drive_id() {
+async fn proposed_plan_saves_only_the_deliberate_reply_and_reuses_its_artifact_id() {
     let dir = tempfile::tempdir().unwrap();
     let rig = Rig::opened(dir.path()).await;
     rig.stage.next([
@@ -682,7 +686,8 @@ async fn proposed_plan_saves_only_the_deliberate_reply_and_reuses_its_drive_id()
     assert!(saved.title.contains("Importer"));
     let preview = thread.last_message_preview.unwrap();
     assert!(preview.contains("Importer") && !preview.contains("proposed_plan") && !preview.contains("Drive"));
-    assert!(rig.said().contains(&format!("[Open in Drive](pacific://open/drive/{})", saved.id)));
+    assert!(rig.said().iter().any(|line| line == "Plan saved on this device."));
+    assert!(!rig.said().iter().any(|line| line.contains("pacific://open/drive/")), "a local id cannot open a Drive file");
     let params = json!({ "chatId": SPACE, "id": saved.id });
     assert_eq!(rig.rpc(methods::READ_ARTIFACT, params.clone()).await.unwrap()["text"], "# Importer\n\n- Verify");
     rig.stage.next([Reply(first)]);
@@ -716,12 +721,53 @@ async fn proposed_plan_split_over_tokens_is_clean_before_and_after_done() {
     stage.open("end");
     rig.until("plan saved", |r| !r.thread("regular").artifacts.is_empty() && words().len() == 2).await;
     assert_eq!(words()[0], "# Launch\n\n- Go");
-    assert!(words()[1].contains("pacific://open/drive/"));
+    assert_eq!(words()[1], "Plan saved on this device.");
     let replay: String = rig.core.sessions.subscribe("regular", 0).unwrap().0.into_iter()
         .filter_map(|event| match event.event {
             AgentEvent::TextDelta { text } => Some(text),
             _ => None,
         }).collect();
     assert_eq!(replay, "# Launch\n\n- Go");
+    rig.core.shutdown().await;
+}
+
+#[path = "support/scripted_edge.rs"]
+mod edge;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_published_space_plan_links_to_the_drive_file_and_updates_the_same_revision_chain() {
+    let (url, seen) = edge::scripted_edge(|request, raw| {
+        if request.starts_with("POST /drive/") && request.ends_with("/write") {
+            let body: Value = serde_json::from_str(raw).unwrap();
+            let rev = body["rev"].as_u64().unwrap_or(0) + 1;
+            return (200, json!({"id": "file-123", "path": body["path"], "rev": rev}).to_string());
+        }
+        (404, json!({"error":"not_found"}).to_string())
+    }).await;
+    let dir = tempfile::tempdir().unwrap();
+    let stage = Arc::new(Stage::default());
+    stage.next([Reply("Hello.")]);
+    let rig = Rig::with_edge(dir.path(), &stage, Some(pacific_engine::EdgeConfig::with_static_token(url, "test-user")));
+    rig.space().await;
+    rig.until("opening", |r| r.idle() && r.completed().is_some() && !r.thread(SPACE).opening).await;
+    stage.next([Say("Private note"), Reply("<proposed_plan># First</proposed_plan>")]);
+    rig.ask("Make the plan").await;
+    stage.next([Reply("<proposed_plan># Revised</proposed_plan>")]);
+    rig.ask("Revise it").await;
+    let artifacts = rig.thread(SPACE).artifacts;
+    assert_eq!(artifacts.len(), 1);
+    let link = "[Open in Drive](pacific://open/drive/file-123)";
+    assert_eq!(rig.said().iter().filter(|line| *line == link).count(), 2);
+    let writes: Vec<Value> = seen.lock().unwrap().iter()
+        .filter(|(path, _)| path.ends_with("/write"))
+        .map(|(_, raw)| serde_json::from_str(raw).unwrap()).collect();
+    assert_eq!(writes.len(), 2, "{writes:?}");
+    assert_eq!(writes[0]["artifactId"], artifacts[0].id);
+    assert_eq!(writes[0]["text"], "# First");
+    assert!(writes[0].get("rev").is_none());
+    assert_eq!(writes[1]["artifactId"], artifacts[0].id);
+    assert_eq!(writes[1]["text"], "# Revised");
+    assert_eq!(writes[1]["rev"], 1);
+    assert_eq!(writes[1]["path"], writes[0]["path"]);
     rig.core.shutdown().await;
 }

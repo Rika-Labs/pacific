@@ -4501,6 +4501,7 @@
       "name_placeholder": "给它起个名字",
       "goal": "目标（可选）",
       "goal_placeholder": "这项工作是为了什么",
+      "machine": "机器",
       "project": "项目",
       "no_project": "无项目",
       "model": "模型",

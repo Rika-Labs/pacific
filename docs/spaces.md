@@ -58,9 +58,13 @@ Older clients that do not recognize these fields show both as ordinary threads.
 
 ## The threads of a space
 
-A space's `create_thread` starts a thread. In a Git project it gets a worktree on a new branch, unless asked not to. Its
-harness and model are the space's unless it names others, which its instructions leave to the person. Nothing limits how
-many threads there are, and there is no setting for it.
+A new thread inherits the Space's host, harness and model unless the person requests a different target.
+Local Git projects use a worktree by default. Local work runs directly on the selected machine without a VM.
+
+Each new Cloud Space and each new Cloud thread gets its own machine, including children of a local Space that
+explicitly request Cloud. A repository-backed Cloud machine checks out the project. Projectless machines start
+in `/home/user`. If Cloud capacity runs out, the request reports the failure and keeps the selected destination.
+Existing shared sessions can still resume. See [Cloud devices](design/cloud-device.md).
 
 They use background delegation ([`delegation.md`](delegation.md)), with these differences:
 
@@ -76,8 +80,14 @@ A thread whose worktree can't be made never starts. The space is told why, as it
 
 ## Artifacts
 
-`save_artifact` keeps a Markdown document with the thread that saved it; saving with its id replaces it. The text is a file
-on that thread's device, and its row lists it. `read_artifact` reads one from the space or any of its threads.
+`save_artifact` saves Markdown to the owner's private Drive and keeps a local copy. New files use
+`Projects/<project>/spaces/<space>/` for the Space, its `threads/` subfolder for delegated threads, and
+`Projects/<project>/threads/` for ordinary threads. The thread keeps the artifact ID for edits. A successful
+sync supplies the stable Drive file ID for links. Offline writes retry on reconnect. If the file changed
+elsewhere, read the latest revision and merge before saving again.
+
+Public plans can be saved automatically. Only an explicit Space reply can supply a plan. Incoming reports,
+wake messages and private notes remain available for coordination and stay out of the public feed.
 
 ## The overview
 
@@ -100,6 +110,5 @@ On mobile (iOS and Android), the phone app opens directly to a calm New Thread c
 
 ## Not built
 
-- Phones have no Space overview chart (30-day shipped/archived graph) or artifact reader yet.
+- Phones lack the 30-day Space overview chart. On iPhone, open synced artifacts in Drive.
 - An existing thread can't be moved into a space.
-- A Cloud machine can host threads, not a space.
