@@ -106,7 +106,7 @@ fn make(ws: &WorkspaceHost, id: &str, project: Option<&str>, coordination: Coord
     ws.create_coordinated_thread(
         id,
         project,
-        Some(ws.device_id()),
+        project.is_none().then(|| ws.device_id()),
         None,
         None,
         None,
@@ -160,6 +160,8 @@ async fn drive_owner_mapping_uses_coordinator_project_across_devices() {
     );
     let ordinary = make(&ws, "ordinary", Some("project"), Coordination::default());
     let loose = make(&ws, "loose", None, Coordination::default());
+    assert_eq!(space.device_id, "device-a");
+    assert_eq!(delegated.device_id, "device-b");
     assert_eq!(
         drive::folder(&ws, &space),
         "Projects/Comet/spaces/Release - launch"
