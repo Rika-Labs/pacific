@@ -10,8 +10,12 @@ pub fn install(host: &ScriptHost) {
     for service in [Service::Drive, Service::Automations] {
         for &action in service.actions() {
             let name = format!("{}.{action}", service.root());
-            host.async_action(name.clone(), move |args| {
-                let allowed = plugins::preview::refuse(&name);
+            host.async_action(name, move |args| {
+                // Every action in either service can access private account data.
+                let allowed = match service {
+                    Service::Drive => plugins::preview::refuse("drive."),
+                    Service::Automations => plugins::preview::refuse("automations."),
+                };
                 let account = auth::signed_in();
                 async move {
                     allowed?;

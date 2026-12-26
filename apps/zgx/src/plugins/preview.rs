@@ -63,6 +63,10 @@ pub const BLOCKED: &[&str] = &[
     "github.forget",
     "engine.restart",
     "billing.checkout",
+    "cloud.move_chat",
+    "cloud.keep_awake",
+    "cloud.run_setup_again",
+    "cloud.rebuild_snapshot",
     "cloud.wake",
     "cloud.sleep",
     "cloud.retry",
@@ -1489,7 +1493,7 @@ return ui.column { P {} }"#;
         set(None);
         assert!(refuse("terminal.start").is_ok(), "nothing in preview: all allowed");
         set(Some(Preview { id: "agent".into(), name: "Agent's".into() }));
-        for action in ["terminal.start", "terminal.write", "account.sign_out", "account.delete", "plugins.install", "templates.use", "files.write", "thread.send", "thread.respond", "thread.retry", "thread.queue_edit", "thread.queue_finish", "thread.configure", "files.open_external", "github.forget", "github.disconnect"] {
+        for action in ["drive.read", "drive.write", "automations.list", "automations.run", "terminal.start", "terminal.write", "account.sign_out", "account.delete", "plugins.install", "templates.use", "files.write", "thread.send", "thread.respond", "thread.retry", "thread.queue_edit", "thread.queue_finish", "thread.configure", "files.open_external", "github.forget", "github.disconnect"] {
             assert!(refuse(action).is_err(), "{action}");
         }
         for action in ["files.read", "files.list", "thread.open", "appearance", "templates.review", "sessions.seen"] {
