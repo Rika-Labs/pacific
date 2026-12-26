@@ -755,6 +755,11 @@
       }
     },
     "transcript": {
+      "moved_to": "已移至{to}",
+      "moved_branch": "分支 {branch}",
+      "moved_commits": "{n, plural, other {# 个尚未推送的提交}}",
+      "moved_files": "{n, plural, other {# 个已修改的文件}}",
+      "moved_skipped": "{n, plural, other {已跳过 # 个超过 5 MiB 的文件}}",
       "copy_message": "拷贝消息",
       "switched": "已从 {from} 切换到 {to}",
       "message_from": "消息来自",
@@ -2038,6 +2043,25 @@
       "couldnt_remove_photo": "无法移除你的头像"
     },
     "cloud": {
+      "snapshots": {
+        "title": "项目快照",
+        "terms": "快照 构建 设置 恢复 预热 缓存 重新构建 智能体",
+        "description": "Pacific 会自动查找仓库根目录下的 .agents/setup 和 .agents/resume，并使用 .agents/setup 预先构建环境，无需额外的配置文件。",
+        "empty": "暂无快照",
+        "empty_description": "如果仓库中有可执行的 .agents/setup 脚本，Pacific 会在首次云端会话后自动构建快照。",
+        "rebuild": "重新构建",
+        "rebuilding": "正在重新构建…",
+        "ready": "已就绪",
+        "building": "正在构建…",
+        "failed": "失败",
+        "refresh": "刷新快照",
+        "no_sha": "尚无提交 SHA",
+        "built": "构建于{when}",
+        "rebuild_failed": "无法重新构建快照。",
+        "load_failed_title": "无法加载快照",
+        "load_failed": "Pacific 无法加载已保存的快照。请稍后重试。",
+        "load_failed_outdated": "此版本的 Pacific 暂时无法读取已保存的快照。请前往“关于”更新。"
+      },
       "title": "Cloud",
       "terms": "云 沙盒 远程 机器 运行 智能体 仓库 用量 额度 cloud sandboxes remote machines run agents github repositories usage credits",
       "description": "让智能体在各自的机器上处理你的 GitHub 仓库。",
@@ -3274,6 +3298,10 @@
       "couldnt_read": "无法读取"
     },
     "where": {
+      "snapshot": {
+        "ready": "快照已就绪",
+        "building": "正在构建快照…"
+      },
       "ago": {
         "just_now": "刚刚",
         "minutes": "{n} 分钟前",
@@ -3365,6 +3393,41 @@
       }
     },
     "cloud_machine": {
+      "stage_setup": "正在运行 .agents/setup",
+      "stage_resume": "正在运行 .agents/resume",
+      "stage_handoff": "正在迁移工作区",
+      "running_setup_stage": "正在运行 .agents/setup…",
+      "running_resume_stage": "正在运行 .agents/resume…",
+      "moving_workspace_stage": "正在迁移工作区…",
+      "warm_indicator": "已预热 · 即时恢复",
+      "disk_hydrating": "正在后台恢复磁盘数据…",
+      "health_disk_full_title": "主机磁盘已满",
+      "health_disk_full_body": "云端主机的磁盘空间不足。请稍后尝试再次唤醒。",
+      "health_agent_silent_title": "云端智能体无响应",
+      "health_agent_silent_body": "机器已停止发送状态更新。尝试唤醒或重试以恢复连接。",
+      "health_tunnel_blocked_title": "云端连接受阻",
+      "health_tunnel_blocked_body": "通往此云端机器的隧道暂时受阻。请稍后重试。",
+      "keep_awake": "保持唤醒 4 小时",
+      "keep_awake_active": "保持唤醒 · 剩余 {time} — 关闭",
+      "keep_awake_failed": "无法让此云端机器保持唤醒。",
+      "continue_on_this_device": "在本设备上继续",
+      "continue_on_cloud": "在云端继续",
+      "continue_on_device": "在{device}上继续",
+      "stop_turn_and_move": "停止当前轮次并迁移",
+      "moving_chat": "正在迁移工作区…",
+      "move_failed": "无法迁移此对话。",
+      "moved_skipped_notice": "工作区已迁移。已跳过 {n, plural, other {# 个超过 5 MiB 的未跟踪文件}}：{files}",
+      "run_setup_again": "再次运行 .agents/setup",
+      "running_setup": "正在运行 .agents/setup…",
+      "setup_failed": "无法运行 .agents/setup。",
+      "view_setup_log": "查看设置日志",
+      "view_resume_log": "查看恢复日志",
+      "hook_log_setup_title": ".agents/setup 日志",
+      "hook_log_resume_title": ".agents/resume 日志",
+      "hook_log_empty": "尚无日志输出。",
+      "hook_log_loading": "正在读取日志…",
+      "hook_log_failed": "无法读取钩子日志。",
+      "hook_log_close": "关闭",
       "specs": "{vcpu} vCPU · {memory} GB 内存 · {disk} GB 磁盘",
       "stage_clone": "正在克隆仓库",
       "stage_branch": "正在检出分支",
@@ -3436,6 +3499,9 @@
       "outbox_failed": "未发送"
     },
     "turn_state": {
+      "stage_setup": "正在运行 .agents/setup",
+      "stage_resume": "正在运行 .agents/resume",
+      "stage_handoff": "正在迁移工作区",
       "interrupted": "已中断",
       "waking": "正在唤醒 Cloud 机器…",
       "updating": "正在更新 Cloud 机器…",

@@ -3406,7 +3406,7 @@
       "warm_indicator": "Warm · instant resume",
       "disk_hydrating": "Hydrating disk in the background…",
       "health_disk_full_title": "Host disk is full",
-      "health_disk_full_body": "The Cloud host running this machine is low on disk space. Try waking again in a moment.",
+      "health_disk_full_body": "The Cloud host is low on disk space. Try waking again in a moment.",
       "health_agent_silent_title": "Cloud agent isn't responding",
       "health_agent_silent_body": "The machine stopped reporting in. Waking or retrying may restore it.",
       "health_tunnel_blocked_title": "Cloud connection blocked",
