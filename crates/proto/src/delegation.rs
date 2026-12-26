@@ -117,8 +117,6 @@ pub struct DelegatedTask {
     pub tree_path: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub urgent: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub progress_note: Option<String>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -1914,7 +1912,6 @@ mod tests {
         assert_eq!(legacy.depth, 0);
         assert_eq!(legacy.tree_path, None);
         assert!(!legacy.urgent);
-        assert_eq!(legacy.progress_note, None);
         assert_eq!(legacy.isolation, None);
 
         let enriched = DelegatedTask {
@@ -1923,7 +1920,6 @@ mod tests {
             depth: 2,
             tree_path: Some("1.2".into()),
             urgent: true,
-            progress_note: Some("running checks".into()),
             isolation: Some(crate::ThreadIsolation::Cloud),
             ..legacy
         };

@@ -5,27 +5,25 @@ use std::fmt::Write as _;
 
 use anyhow::{Result, bail};
 
-use crate::suites::{coord, discover, external, nest_rlm, read_thread, tool_mode};
+use crate::suites::{discover, external, nest_rlm, read_thread, tool_mode};
 use crate::types::{CampaignReport, EvalConfig, GateCheck, SuiteEvaluation};
 
-/// Canonical ordering of the 6 strict evaluation suites (A -> F).
+/// Canonical ordering of the 6 strict evaluation suites (A -> E).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SuiteId {
     Discover,
     ReadThread,
     ToolMode,
     NestRlm,
-    Coord,
     External,
 }
 
 impl SuiteId {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 5] = [
         Self::Discover,
         Self::ReadThread,
         Self::ToolMode,
         Self::NestRlm,
-        Self::Coord,
         Self::External,
     ];
 
@@ -35,7 +33,6 @@ impl SuiteId {
             Self::ReadThread => "read_thread",
             Self::ToolMode => "tool_mode",
             Self::NestRlm => "nest_rlm",
-            Self::Coord => "coord",
             Self::External => "external",
         }
     }
@@ -47,7 +44,6 @@ impl SuiteId {
             "read_thread" | "readthreadbench" => Some(Self::ReadThread),
             "tool_mode" | "toolmodebench" => Some(Self::ToolMode),
             "nest_rlm" | "nestrlmbench" => Some(Self::NestRlm),
-            "coord" | "coordbench" => Some(Self::Coord),
             "external" | "externalbench" | "externalbench & harness-tax gate" => {
                 Some(Self::External)
             }
@@ -61,7 +57,6 @@ impl SuiteId {
             Self::ReadThread => read_thread::run_suite(runs, base_seed).await,
             Self::ToolMode => tool_mode::run_suite(runs, base_seed).await,
             Self::NestRlm => nest_rlm::run_suite(runs, base_seed).await,
-            Self::Coord => coord::run_suite(runs, base_seed).await,
             Self::External => external::run_suite(runs, base_seed).await,
         }
     }
@@ -73,13 +68,11 @@ const PRIORITY_EXTRA_METRICS: &[&str] = &[
     "mean_compression_ratio",
     "sandbox_containment",
     "cascade_cancel_orphans",
-    "cace",
-    "blind_verifier_author_leakage",
     "harness_tax_ratio",
     "prefix_cache_stability",
 ];
 
-/// Canonical 6-class failure taxonomy keys matching `pacific_proto::FailureClass` serde names.
+/// Canonical 6-class failure taxonomy keys matching `FailureClass` serde names.
 const CANONICAL_FAILURE_CLASSES: &[&str] = &[
     "reason",
     "verify",
@@ -112,7 +105,7 @@ fn resolve_suites(filters: &[String]) -> Result<Vec<SuiteId>> {
         }
     }
 
-    // Preserve canonical A -> F ordering.
+    // Preserve canonical A -> E ordering.
     Ok(SuiteId::ALL
         .into_iter()
         .filter(|id| selected.contains(id))
@@ -394,12 +387,6 @@ mod tests {
     use crate::stats;
     use crate::types::SuiteStats;
 
-    #[test]
-    fn cace_is_the_pass_rate_gap_between_adherent_and_other_runs() {
-        assert!((stats::compute_cace(9, 10, 1, 5) - 0.7).abs() < 1e-12);
-        assert_eq!(stats::compute_cace(0, 0, 0, 0), 0.0);
-    }
-
     fn synthetic_suite(
         id: &str,
         name: &str,
@@ -457,7 +444,7 @@ mod tests {
         assert!(pass_md.contains("| Pass Rate | 95.0% |"));
         assert!(!pass_md.contains("## Failure Fingerprint Summary"));
 
-        let max_turns_key = serde_json::to_value(pacific_proto::FailureClass::MaxTurns)
+        let max_turns_key = serde_json::to_value(crate::types::FailureClass::MaxTurns)
             .unwrap()
             .as_str()
             .unwrap()
@@ -466,11 +453,11 @@ mod tests {
         failures.insert("verify".to_owned(), 2);
         failures.insert(max_turns_key.clone(), 1);
         let failing_suite = synthetic_suite(
-            "coord",
-            "CoordBench",
+            "nest_rlm",
+            "NestRLMBench",
             vec![
                 GateCheck::eq_zero("cascade_cancel_orphans", 1.0, "orphan task leaked"),
-                GateCheck::gte("cace", 0.80, 0.50, "strong adherence effect"),
+                GateCheck::gte("governance_refusal_rate", 1.0, 1.0, "every trap refused"),
             ],
             extra,
             failures,
@@ -503,8 +490,7 @@ mod tests {
 
     #[test]
     fn stats_count_flips_splits_and_unclassified_failures() {
-        use crate::types::{ArmOutcome, Split, TaskResult};
-        use pacific_proto::FailureClass;
+        use crate::types::{ArmOutcome, FailureClass, Split, TaskResult};
 
         let trial = |task_id: &str, run_index, outcome: ArmOutcome| TaskResult {
             suite: "test".into(),

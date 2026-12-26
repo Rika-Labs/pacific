@@ -13,7 +13,7 @@ local tree_line = require("@self/tree_line")
 local M = {}
 
 export type Isolation = "shared" | "worktree" | "cloud"
-export type Standing = "working" | "connecting" | "waiting" | "input" | "approval" | "failed" | "stopped" | "done" | "gone" | "draft"
+export type Standing = "working" | "connecting" | "waiting" | "input" | "approval" | "failed" | "stopped" | "done" | "gone"
 export type Row = {
 	id: string,
 	title: string,
@@ -25,7 +25,6 @@ export type Row = {
 	depth: number?,
 	tree_path: string?,
 	isolation: Isolation?,
-	progress_note: string?,
 	cost_label: string?,
 }
 export type Props = {
@@ -52,7 +51,6 @@ local WORDS: { [string]: { key: string, ink: string } } = {
 	input = { key = "ds.transcript.delegated.asks", ink = "$pacific.status.input" },
 	failed = { key = "ds.transcript.delegated.failed", ink = "$pacific.status.failed" },
 	stopped = { key = "ds.transcript.delegated.stopped", ink = "$text.tertiary" },
-	draft = { key = "ds.transcript.delegated.draft", ink = "$text.tertiary" },
 }
 
 local function depth_of(r: Row): number
@@ -83,9 +81,6 @@ local function detail_of(r: Row): string?
 	if r.detail ~= nil and string.match(r.detail, "%S") ~= nil then
 		return string.match(r.detail, "^%s*(.-)%s*$")
 	end
-	if r.progress_note ~= nil and string.match(r.progress_note, "%S") ~= nil then
-		return string.match(r.progress_note, "^%s*(.-)%s*$")
-	end
 	return nil
 end
 
@@ -101,8 +96,6 @@ local function marked(r: Row): string
 		return s
 	elseif s == "stopped" then
 		return "stopped"
-	elseif s == "draft" then
-		return "draft"
 	end
 	return `by:{r.agent or ""}`
 end
@@ -119,8 +112,6 @@ local function mark(now: () -> Row): Node
 			local inside: Node
 			if kind == "stopped" then
 				inside = ui.div { color = "$text.tertiary", Icon { name = "close-circle", size = GLYPH } }
-			elseif kind == "draft" then
-				inside = ui.div { color = "$text.tertiary", Icon { name = "pen-new-square", size = GLYPH } }
 			elseif string.sub(kind, 1, 3) == "by:" then
 				local name = string.sub(kind, 4)
 				inside = ui.div {
@@ -183,7 +174,7 @@ local function row(now: () -> Row, below_at: (level: number) -> boolean, on_open
 			text_size = "$font.size.sm",
 			color = function(): string
 				local s = now().state
-				return if s == "stopped" or s == "gone" or s == "draft" then "$text.secondary" else "$text.primary"
+				return if s == "stopped" or s == "gone" then "$text.secondary" else "$text.primary"
 			end,
 		},
 		ui.show(
@@ -381,13 +372,15 @@ M.Delegation = ui.component(function(props: Props): Node
 				mounted,
 				ui.column {
 					w_full = true,
-					ui.each(rows, function(_r: Row, _i: number, row_state: State<Row>): Node
+					ui.each(rows, function(r: Row): Node
+						-- A list with an entrance gives its rows no state of their own.
+						local id = row_key(r)
 						local function now(): Row
-							return row_state:get()
+							return rows:get()[row_indices:get()[id] or 0] or r
 						end
 						return row(now, function(level: number): boolean
 							local all = rows:get()
-							local idx = row_indices:get()[row_key(row_state:get())]
+							local idx = row_indices:get()[id]
 							if idx == nil then
 								return false
 							end

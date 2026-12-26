@@ -248,11 +248,6 @@ impl WorkspaceDoc {
             thread.isolation.as_ref().map(pacific_proto::ThreadIsolation::as_str),
         )?;
         set_opt_str(&row, "stackedOn", thread.stacked_on.as_deref())?;
-        if thread.draft {
-            row.insert("draft", true)?;
-        } else {
-            row.delete("draft")?;
-        }
         if thread.labels.is_empty() {
             row.delete("labels")?;
         } else {
@@ -706,8 +701,6 @@ pub(crate) struct RawThread {
     isolation: Option<pacific_proto::ThreadIsolation>,
     #[serde(default)]
     stacked_on: Option<String>,
-    #[serde(default, deserialize_with = "lenient_draft")]
-    draft: bool,
     #[serde(default, deserialize_with = "lenient_labels")]
     labels: Vec<String>,
 }
@@ -721,14 +714,6 @@ where
         .as_ref()
         .and_then(|v| v.as_i64().or_else(|| v.as_u64().and_then(|u| i64::try_from(u).ok())))
         .unwrap_or(0))
-}
-
-fn lenient_draft<'de, D>(deserializer: D) -> Result<bool, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
-    Ok(value.as_ref().and_then(serde_json::Value::as_bool).unwrap_or(false))
 }
 
 fn lenient_labels<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
@@ -841,7 +826,6 @@ impl From<RawThread> for Thread {
             tree_path: raw.tree_path,
             isolation: raw.isolation,
             stacked_on: raw.stacked_on,
-            draft: raw.draft,
             labels: raw.labels,
         }
     }
@@ -998,7 +982,6 @@ mod tests {
             tree_path: None,
             isolation: None,
             stacked_on: None,
-            draft: false,
             labels: Vec::new(),
         }
     }
@@ -1085,7 +1068,6 @@ mod tests {
         rich.tree_path = Some("1.2.1".into());
         rich.isolation = Some(pacific_proto::ThreadIsolation::Worktree);
         rich.stacked_on = Some("child-parent".into());
-        rich.draft = true;
         rich.labels = vec!["wave-1".into(), "swarm".into()];
         ws.upsert_thread(&rich).unwrap();
 
@@ -1098,7 +1080,6 @@ mod tests {
         rich.tree_path = None;
         rich.isolation = None;
         rich.stacked_on = None;
-        rich.draft = false;
         rich.labels.clear();
         ws.upsert_thread(&rich).unwrap();
         let cleared = ws.thread("thread-meta").unwrap().expect("thread exists");
@@ -1116,7 +1097,6 @@ mod tests {
         assert_eq!(parsed.tree_path, None);
         assert_eq!(parsed.isolation, None);
         assert_eq!(parsed.stacked_on, None);
-        assert!(!parsed.draft);
         assert!(parsed.labels.is_empty());
 
         // Unknown isolation value from a newer peer degrades to None without dropping the row.
@@ -1125,19 +1105,17 @@ mod tests {
         let future = ws.thread("legacy-thread").unwrap().expect("row preserved");
         assert_eq!(future.isolation, None);
 
-        // Explicit null or mismatched types on depth/draft/labels fall back cleanly.
+        // Explicit null or mismatched types on depth/labels fall back cleanly.
         let malformed: RawThread = serde_json::from_value(serde_json::json!({
             "id": "malformed",
             "deviceId": "dev-a",
             "createdAt": 3000,
             "depth": null,
-            "draft": "yes",
             "labels": ["ok", 42, null, "keep"]
         }))
         .unwrap();
         let malformed_thread = Thread::from(malformed);
         assert_eq!(malformed_thread.depth, 0);
-        assert!(!malformed_thread.draft);
         assert_eq!(malformed_thread.labels, vec!["ok", "keep"]);
 
         let null_labels: RawThread = serde_json::from_value(serde_json::json!({
@@ -1145,13 +1123,11 @@ mod tests {
             "deviceId": "dev-a",
             "createdAt": 3000,
             "depth": "deep",
-            "draft": null,
             "labels": null
         }))
         .unwrap();
         let null_labels_thread = Thread::from(null_labels);
         assert_eq!(null_labels_thread.depth, 0);
-        assert!(!null_labels_thread.draft);
         assert!(null_labels_thread.labels.is_empty());
     }
 

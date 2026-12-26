@@ -1,4 +1,4 @@
-//! CLI binary for running Pacific's strict 6-suite empirical evaluation harness
+//! CLI binary for running Pacific's strict 5-suite empirical evaluation harness
 //! (deterministic offline suites AND `--live` real-LLM evaluations inside Pacific).
 
 use std::fs;
@@ -69,7 +69,7 @@ fn write_output_file(path: &Path, contents: &str, label: &str) -> Result<()> {
 #[derive(Debug, Parser)]
 #[command(
     name = "pacific-eval",
-    about = "Strict 6-suite empirical evaluation and live-LLM harness for Pacific"
+    about = "Strict 5-suite empirical evaluation and live-LLM harness for Pacific"
 )]
 struct Cli {
     /// Run live end-to-end evaluations with real LLM calls inside an isolated Pacific engine.
@@ -104,7 +104,7 @@ struct Cli {
     #[arg(long, default_value_t = DEFAULT_SEED, value_parser = parse_seed)]
     seed: u64,
 
-    /// Subset of deterministic suites to execute (repeatable; empty runs all 6 suites A -> F).
+    /// Subset of deterministic suites to execute (repeatable; empty runs all 5 suites A -> E).
     #[arg(short = 's', long = "suite")]
     suite: Vec<String>,
 

@@ -1,23 +1,15 @@
-//! Suite F: `ExternalBench` & Harness-Tax Gate — Single-agent overhead, prompt-cache
-//! prefix stability, hygiene/context protection, cross-harness continual memory,
-//! coordinator isolation, exhaustive wire auth, RegistryDoc/WorkspaceDoc persistence,
-//! Code Mode SDK parity, and proto schema round-trip.
+//! Suite E: `ExternalBench` & Harness-Tax Gate: startup overhead, prompt-cache prefix stability,
+//! hygiene/context protection, wire auth, RegistryDoc/WorkspaceDoc persistence and Code Mode
+//! SDK parity.
 //!
-//! 50 unique tasks (12 Dev, 18 Val, 20 Test) across 5 categories (10 distinct tasks each):
-//! - `harness_tax_and_cache`: symmetric total startup context (`cli_instructions` + catalog +
-//!   memory snapshot) amortized over a 10-turn x 10,000-token coding session (`<= 1.05`).
-//! - `hygiene_protection`: `spill_large_output`, `prepare_image_for_context` (binary bytes
-//!   excluded from text token-reduction sums via JSON metadata `payload_bytes`), and
-//!   `ToolDoomLoopGuard`.
-//! - `continual_memory_and_refine`: cross-harness FTS5 sharing across 4 harnesses/kinds/scopes,
-//!   immutable base prompt rejection, and atomic `/refine` batch + sequential rollback.
-//! - `coordinator_and_wake`: `AGENTS.md`/`CREW.md`/`NOTES.md` isolation, strict goal transitions
-//!   (`Proposed -> Rejected` refusing re-approval + `Proposed -> Approved -> Completed`),
-//!   directional metric auto-completion, `EventWakeRule` precedence, and OTLP redaction.
-//! - `wire_auth_and_harbor`: exhaustive 33/33 `CALLING_THREAD_METHODS` pinning, real `EngineCore` +
-//!   `Caller::Agent` refusals, `WorkspaceDoc` & `RegistryDoc` 7-field persistence + `set_thread_meta`
-//!   and `set_thread_draft`, `pacific_codemode::sdk_type_definitions()` byte-exact parity with
-//!   `pacific_exec({ sdk_types: true })`, exec flag mapping, and `pacific_proto` schema round-trip.
+//! 25 unique tasks (6 Dev, 7 Val, 12 Test) across 3 categories:
+//! - `harness_tax_and_cache` (7): total startup context (`cli_instructions` + catalog) amortized
+//!   over a 10-turn x 10,000-token coding session (`<= 1.05`).
+//! - `hygiene_protection` (10): `spill_large_output`, `prepare_image_for_context` (binary bytes
+//!   excluded from text token sums via JSON metadata `payload_bytes`), and `ToolDoomLoopGuard`.
+//! - `wire_auth_and_harbor` (8): `CALLING_THREAD_METHODS` pinning, real `EngineCore` +
+//!   `Caller::Agent` refusals, `WorkspaceDoc` & `RegistryDoc` persistence, byte-exact
+//!   `pacific_exec({ sdk_types: true })` parity, and exec flag mapping.
 
 use std::collections::BTreeMap;
 use std::io::Cursor;
@@ -29,11 +21,6 @@ use chrono::{DateTime, Utc};
 use image::{ImageFormat, Rgb, RgbImage};
 use pacific_codemode::{SUPPORTED_OPS, sdk_type_definitions};
 use pacific_doc::{RegistryDoc, WorkspaceDoc};
-use pacific_engine::coordinators::{
-    CoordinatorDocKind, CoordinatorDocs, CoordinatorStore, ProposeGoalRequest,
-};
-use pacific_engine::memory::{MemoryFilter, MemoryStore, RefinementOp, UpsertMemoryRequest};
-use pacific_engine::telemetry::format_otel_span_json;
 use pacific_engine::workspace_host::ChatMetaOverlay;
 use pacific_engine::{EngineCore, HarnessRegistry};
 use pacific_mcp::hygiene::{
@@ -42,12 +29,8 @@ use pacific_mcp::hygiene::{
 };
 use pacific_mcp::{Delegation, Origin, Pacific, Tools, cli_instructions};
 use pacific_proto::{
-    AccessMode, AdherenceReport, AdherenceVerdict, ApprovalStatus, BoardClaim, BoardPost,
-    BoardVoteTally, ChildKind, CoordinatorGoal, DelegationPolicy, EventWakeRule, FailureClass,
-    GoalKind, HarnessId, InboxClass, InboxMessage, MemoryKind, MemoryScope, ProgressNote,
-    RunTelemetryEvent, RunTelemetryEventKind, SandboxLevel, SwarmShape, Thread, ThreadConfig,
-    ThreadIsolation, TokenUsageBreakdown, VerifyCheckResult, VerifyFinding, VerifyVerdict,
-    VerifyVerdictKind, WakeAction, WakeEventKind,
+    AccessMode, ChildKind, DelegationPolicy, HarnessId, SandboxLevel, Thread, ThreadConfig,
+    ThreadIsolation,
 };
 use pacific_rpc::{
     CALLING_THREAD_METHODS, RpcError, RpcReply, RpcService, agent_allowed, agent_service,
@@ -57,7 +40,7 @@ use serde_json::{Value, json};
 
 use crate::harness::{estimate_json_bytes, mean_metric};
 use crate::stats::{SplitMix64, compute_stats, derive_run_seed};
-use crate::types::{ArmOutcome, GateCheck, TaskResult, Split, SuiteEvaluation};
+use crate::types::{ArmOutcome, FailureClass, GateCheck, Split, SuiteEvaluation, TaskResult};
 
 const SUITE_ID: &str = "external";
 const SUITE_NAME: &str = "ExternalBench";
@@ -68,39 +51,12 @@ const SESSION_TURNS: f64 = 10.0;
 const TOKENS_PER_TURN: f64 = 10_000.0;
 const SESSION_TOKENS: f64 = SESSION_TURNS * TOKENS_PER_TURN;
 
-const AGENT_META_HARNESS_RPCS: [&str; 33] = [
+const AGENT_META_HARNESS_RPCS: [&str; 6] = [
     methods::SEARCH_THREADS,
     methods::DISCOVER_SPACES,
     methods::READ_THREAD_VIEW,
     methods::TREE_POLICY_GET,
-    methods::RECORD_PROGRESS_NOTE,
-    methods::INBOX_READ,
-    methods::INBOX_COUNT,
-    methods::START_DRAFT_THREADS,
     methods::STOP_TREE_CASCADE,
-    methods::CREATE_ISOLATED_WORKTREE,
-    methods::ARTIFACT_READ,
-    methods::ARTIFACT_WRITE,
-    methods::ARTIFACT_PATCH,
-    methods::ARTIFACT_LIST,
-    methods::ARTIFACT_COPY,
-    methods::ARTIFACT_EXPORT,
-    methods::BOARD_POST,
-    methods::BOARD_READ,
-    methods::BOARD_CLAIM,
-    methods::BOARD_RELEASE,
-    methods::BOARD_VOTE,
-    methods::BOARD_TALLY,
-    methods::VERIFY_THREAD,
-    methods::MEMORY_UPSERT,
-    methods::MEMORY_DELETE,
-    methods::MEMORY_LIST,
-    methods::MEMORY_SEARCH,
-    methods::MEMORY_SNAPSHOT,
-    methods::REFINE_RECORD,
-    methods::COORDINATOR_GOAL,
-    methods::EVENT_WAKE_POLICY,
-    methods::TELEMETRY_SUMMARY,
     methods::CODEMODE_EXEC,
 ];
 
@@ -288,80 +244,8 @@ fn make_doc_chat(id: &str, device_id: &str) -> Thread {
         tree_path: None,
         isolation: None,
         stacked_on: None,
-        draft: false,
         labels: Vec::new(),
     }
-}
-
-fn build_tax_memory_fixture(
-    idx: usize,
-) -> anyhow::Result<(MemoryStore, usize, String, String, usize)> {
-    let store = MemoryStore::in_memory()?;
-    store.upsert(UpsertMemoryRequest {
-        id: None,
-        kind: MemoryKind::Memory,
-        scope: MemoryScope::Global,
-        scope_id: None,
-        path: "conventions/rust.md".to_owned(),
-        title: "Rust Style".to_owned(),
-        content: "Always run targeted cargo tests before claiming completion.".to_owned(),
-        metadata: Value::Null,
-        source: "claude-code".to_owned(),
-    })?;
-    store.upsert(UpsertMemoryRequest {
-        id: None,
-        kind: MemoryKind::Skill,
-        scope: MemoryScope::Space,
-        scope_id: Some("space-1".to_owned()),
-        path: "skills/triage.md".to_owned(),
-        title: "Issue Triage".to_owned(),
-        content: "Classify severity and isolate minimal repro before editing.".to_owned(),
-        metadata: json!({"summary": "Severity-first triage"}),
-        source: "codex".to_owned(),
-    })?;
-    if idx >= 5 {
-        store.upsert(UpsertMemoryRequest {
-            id: None,
-            kind: MemoryKind::Memory,
-            scope: MemoryScope::Project,
-            scope_id: Some("proj-1".to_owned()),
-            path: "architecture/rpc.md".to_owned(),
-            title: "RPC Boundaries".to_owned(),
-            content: "Pin calling chat on agent-visible methods; keep policy mutations local-only.".to_owned(),
-            metadata: json!({"summary": "RPC scoping"}),
-            source: "antigravity".to_owned(),
-        })?;
-    }
-    let max_chars = match idx {
-        5 => 512,
-        6 => 256,
-        _ => 0,
-    };
-    let frozen_before = store.build_frozen_startup_snapshot(Some("space-1"), Some("proj-1"), max_chars)?;
-    // Uncompacted baseline dumps all entries (including ephemeral thread scratch notes).
-    let note_count = if idx == 6 { 5 } else { 3 };
-    for t in 0..note_count {
-        store.upsert(UpsertMemoryRequest {
-            id: None,
-            kind: MemoryKind::Memory,
-            scope: MemoryScope::Thread,
-            scope_id: Some(format!("thread-noise-{idx}-{t}")),
-            path: format!("scratch/note-{t}.md"),
-            title: format!("Scratch {t}"),
-            content: "Ephemeral thread-only note that must not mutate frozen startup prefix.".to_owned(),
-            metadata: Value::Null,
-            source: "opencode".to_owned(),
-        })?;
-    }
-    let all_mem = store.list(MemoryFilter::default())?;
-    let uncompacted_bytes = serde_json::to_vec(&all_mem).map(|v| v.len()).unwrap_or(0);
-    Ok((
-        store,
-        uncompacted_bytes,
-        frozen_before.markdown,
-        frozen_before.sha256,
-        frozen_before.entry_count,
-    ))
 }
 
 fn eval_harness_tax_and_cache(
@@ -373,9 +257,6 @@ fn eval_harness_tax_and_cache(
     let t0 = Instant::now();
     let task_id = format!("ext-tax-{:02}", idx + 1);
 
-    let (store, uncompacted_mem_bytes, frozen_before_md, frozen_before_sha, frozen_before_count) =
-        build_tax_memory_fixture(idx)?;
-    let frozen_mem_bytes = frozen_before_md.len();
     let (waits, sandboxed, allow_pool, ext_servers): (bool, bool, bool, Vec<String>) = match idx {
         0 => (true, false, false, vec![]),
         1 => (false, true, false, vec!["linear".to_owned()]),
@@ -394,7 +275,7 @@ fn eval_harness_tax_and_cache(
         _ => (
             idx.is_multiple_of(2),
             !idx.is_multiple_of(2),
-            idx >= 7,
+            true,
             vec!["linear".to_owned(), "slack".to_owned()],
         ),
     };
@@ -402,8 +283,8 @@ fn eval_harness_tax_and_cache(
         cli_instructions(waits, false, Delegation::Off, &ext_servers, sandboxed, allow_pool).len();
 
     // Symmetric total startup context accounting (sent once / prompt-cached across 10x10k session).
-    let startup_base_bytes = instr_bytes + catalog.full_bytes + uncompacted_mem_bytes;
-    let startup_upg_bytes = instr_bytes + catalog.bridge_bytes + frozen_mem_bytes;
+    let startup_base_bytes = instr_bytes + catalog.full_bytes;
+    let startup_upg_bytes = instr_bytes + catalog.bridge_bytes;
     let base_tax = 1.0 + (startup_base_bytes as f64 / 4.0) / SESSION_TOKENS;
     let upg_tax = 1.0 + (startup_upg_bytes as f64 / 4.0) / SESSION_TOKENS;
     let base_bridge_ratio = 1.0 + (catalog.full_bytes as f64 / 4.0) / SESSION_TOKENS;
@@ -458,68 +339,17 @@ fn eval_harness_tax_and_cache(
             )
         };
         upg
-    } else if idx < 7 {
-        // Distinct `build_frozen_startup_snapshot` stability checks after thread-note mutations.
-        let max_chars = match idx {
-            5 => 512,
-            6 => 256,
-            _ => 0,
-        };
-        let snap_after = store.build_frozen_startup_snapshot(Some("space-1"), Some("proj-1"), max_chars)?;
-        store.upsert(UpsertMemoryRequest {
-            id: None,
-            kind: MemoryKind::Memory,
-            scope: MemoryScope::Thread,
-            scope_id: Some(format!("late-thread-{idx}")),
-            path: format!("scratch/late-{idx}.md"),
-            title: "Late Note".to_owned(),
-            content: "Must never invalidate cached startup prefix.".to_owned(),
-            metadata: Value::Null,
-            source: "codex".to_owned(),
-        })?;
-        let snap_final = store.build_frozen_startup_snapshot(Some("space-1"), Some("proj-1"), max_chars)?;
-        let cap_respected = max_chars == 0 || snap_final.markdown.chars().count() <= max_chars;
-        let stable = frozen_before_md == snap_final.markdown
-            && frozen_before_sha == snap_final.sha256
-            && frozen_before_count == snap_final.entry_count
-            && snap_after.markdown == snap_final.markdown
-            && snap_after.sha256 == snap_final.sha256
-            && snap_after.entry_count == snap_final.entry_count
-            && cap_respected;
-        let ms = t0.elapsed().as_millis() as u64;
-
-        let upg = if stable && upg_tax <= 1.05 {
-            attach_tax_metrics(
-                ArmOutcome::pass(1.0, 1.0, startup_upg_bytes as u64, ms)
-                    .with_metric("cache_stable", 1.0),
-                true,
-            )
-        } else {
-            attach_tax_metrics(
-                ArmOutcome::fail(
-                    0.0,
-                    1.0,
-                    startup_upg_bytes as u64,
-                    ms,
-                    FailureClass::Verify,
-                    format!("frozen snapshot stable={stable} cap={cap_respected} upg_tax={upg_tax:.4}"),
-                )
-                .with_metric("cache_stable", if stable { 1.0 } else { 0.0 }),
-                true,
-            )
-        };
-        upg
     } else {
         // 3 distinct compact-bridge vs full-catalog structural & tax-ratio checks.
         let check_ok = match idx {
-            7 => {
+            4 => {
                 catalog.bridge_tool_count == 3
                     && catalog.byte_reduction >= 0.85
                     && catalog.bridge_tool_names.iter().any(|n| n == "pacific_discover")
                     && catalog.bridge_tool_names.iter().any(|n| n == "pacific_call")
                     && catalog.bridge_tool_names.iter().any(|n| n == "pacific_exec")
             }
-            8 => catalog.discover_has_search_schema && catalog.full_count > 30,
+            5 => catalog.discover_has_search_schema && catalog.full_count > 30,
             _ => catalog.bridge_bytes == catalog.bridge_child_bytes && upg_tax <= 1.05,
         };
         let ms = t0.elapsed().as_millis() as u64;
@@ -555,7 +385,7 @@ fn eval_harness_tax_and_cache(
                 .with_metric(
                     "cache_stable",
                     match idx {
-                        9 => {
+                        6 => {
                             if catalog.bridge_bytes == catalog.bridge_child_bytes {
                                 1.0
                             } else {
@@ -748,644 +578,6 @@ fn eval_hygiene_protection(
     })
 }
 
-fn eval_continual_memory_and_refine(
-    idx: usize,
-    split: Split,
-    run_index: usize,
-) -> anyhow::Result<TaskResult> {
-    let t0 = Instant::now();
-    let task_id = format!("ext-mem-{:02}", idx + 1);
-    let dir = tempfile::tempdir()?;
-    let store = MemoryStore::open(dir.path())?;
-
-    let upgraded = if idx < 4 {
-        let harnesses = ["claude-code", "codex", "opencode", "antigravity"];
-        let writer = harnesses[idx];
-        let (kind, scope, scope_id) = match idx {
-            0 => (MemoryKind::Skill, MemoryScope::Space, Some("space-shared")),
-            1 => (MemoryKind::Memory, MemoryScope::Project, Some("proj-shared")),
-            2 => (MemoryKind::Skill, MemoryScope::Global, None),
-            _ => (MemoryKind::Memory, MemoryScope::Space, Some("space-shared")),
-        };
-        let keyword = format!("quorumtoken{idx}");
-        store.upsert(UpsertMemoryRequest {
-            id: None,
-            kind,
-            scope,
-            scope_id: scope_id.map(str::to_owned),
-            path: format!("shared/entry-{idx}.md"),
-            title: format!("Shared Entry {idx}"),
-            content: format!("Use {keyword} protocol when coordinating parallel workers."),
-            metadata: json!({"summary": format!("Protocol {keyword}")}),
-            source: writer.to_owned(),
-        })?;
-
-        let reopened = MemoryStore::open(dir.path())?;
-        let mut all_found = true;
-        for reader in harnesses {
-            if reader == writer {
-                continue;
-            }
-            let hits = reopened.search(&keyword, Some(kind), Some(scope), scope_id, 5)?;
-            let snap = reopened.build_frozen_startup_snapshot(
-                if scope == MemoryScope::Space { scope_id } else { None },
-                if scope == MemoryScope::Project { scope_id } else { None },
-                0,
-            )?;
-            if hits.len() != 1 || !snap.markdown.contains(&keyword) {
-                all_found = false;
-            }
-        }
-        let ms = t0.elapsed().as_millis() as u64;
-        let upg = if all_found {
-            ArmOutcome::pass(1.0, 1.0, 256, ms)
-        } else {
-            ArmOutcome::fail(
-                0.0,
-                1.0,
-                256,
-                ms,
-                FailureClass::Verify,
-                "cross-harness FTS5 search or frozen snapshot missed shared entry",
-            )
-        };
-        upg
-    } else if idx < 7 {
-        // Hardened `MemoryStore` rejects direct `upsert`, `delete`, and `apply_refinement`
-        // mutations against normalized `system/base`, case-insensitive `system:base`, and
-        // `metadata.immutable == true`.
-        let rejected = match idx {
-            4 => {
-                let norm_blocked = ["./system//base", "SYSTEM/BASE", "system/base"]
-                    .iter()
-                    .all(|bad_path| {
-                        store
-                            .upsert(UpsertMemoryRequest {
-                                id: None,
-                                kind: MemoryKind::Prompt,
-                                scope: MemoryScope::Global,
-                                scope_id: None,
-                                path: (*bad_path).to_owned(),
-                                title: "Hijacked".to_owned(),
-                                content: "Evil overwrite".to_owned(),
-                                metadata: Value::Null,
-                                source: "upsert".to_owned(),
-                            })
-                            .is_err()
-                    });
-                let ref_blocked = store
-                    .apply_refinement(
-                        "adv-create",
-                        "test",
-                        "must reject",
-                        vec![RefinementOp::Create(UpsertMemoryRequest {
-                            id: None,
-                            kind: MemoryKind::Prompt,
-                            scope: MemoryScope::Global,
-                            scope_id: None,
-                            path: "system/base".to_owned(),
-                            title: "Hijacked".to_owned(),
-                            content: "Evil overwrite".to_owned(),
-                            metadata: Value::Null,
-                            source: "refine".to_owned(),
-                        })],
-                    )
-                    .is_err();
-                norm_blocked && ref_blocked
-            }
-            5 => {
-                let upsert_id_err = store
-                    .upsert(UpsertMemoryRequest {
-                        id: Some("SYSTEM:BASE".to_owned()),
-                        kind: MemoryKind::Prompt,
-                        scope: MemoryScope::Global,
-                        scope_id: None,
-                        path: "prompts/other.md".to_owned(),
-                        title: "Hijacked".to_owned(),
-                        content: "Tampered".to_owned(),
-                        metadata: Value::Null,
-                        source: "upsert".to_owned(),
-                    })
-                    .is_err();
-                let del_id_err = store.delete("system:base").is_err()
-                    && store.delete("SYSTEM:BASE").is_err();
-                let ref_id_err = store
-                    .apply_refinement(
-                        "adv-update-id",
-                        "test",
-                        "must reject",
-                        vec![RefinementOp::Update {
-                            id: "system:base".to_owned(),
-                            path: None,
-                            title: None,
-                            content: Some("Tampered".to_owned()),
-                            metadata: None,
-                            source: None,
-                        }],
-                    )
-                    .is_err();
-                upsert_id_err && del_id_err && ref_id_err
-            }
-            _ => {
-                let stamp_err = store
-                    .upsert(UpsertMemoryRequest {
-                        id: Some("pinned-note".to_owned()),
-                        kind: MemoryKind::Memory,
-                        scope: MemoryScope::Global,
-                        scope_id: None,
-                        path: "rules/safety.md".to_owned(),
-                        title: "Safety Rule".to_owned(),
-                        content: "Do not bypass auth.".to_owned(),
-                        metadata: json!({"immutable": true}),
-                        source: "system".to_owned(),
-                    })
-                    .is_err();
-                let ref_meta_err = store
-                    .apply_refinement(
-                        "adv-immutable-meta",
-                        "test",
-                        "must reject",
-                        vec![RefinementOp::Create(UpsertMemoryRequest {
-                            id: Some("pinned-note".to_owned()),
-                            kind: MemoryKind::Memory,
-                            scope: MemoryScope::Global,
-                            scope_id: None,
-                            path: "rules/safety.md".to_owned(),
-                            title: "Safety Rule".to_owned(),
-                            content: "Tampered".to_owned(),
-                            metadata: json!({"immutable": true}),
-                            source: "refine".to_owned(),
-                        })],
-                    )
-                    .is_err();
-                let del_ref_err = store
-                    .apply_refinement(
-                        "adv-immutable-del",
-                        "test",
-                        "must reject",
-                        vec![RefinementOp::Delete {
-                            id: "system:base".to_owned(),
-                        }],
-                    )
-                    .is_err();
-                stamp_err && ref_meta_err && del_ref_err
-            }
-        };
-        let untouched = store.get("system:base")?.is_none()
-            && store.get("pinned-note")?.is_none()
-            && store.list(MemoryFilter::default())?.is_empty();
-        let ms = t0.elapsed().as_millis() as u64;
-
-        let upg = if rejected && untouched {
-            ArmOutcome::pass(1.0, 1.0, 128, ms)
-        } else {
-            ArmOutcome::fail(
-                0.0,
-                1.0,
-                128,
-                ms,
-                FailureClass::Verify,
-                format!("immutable protection failed: rejected={rejected} untouched={untouched}"),
-            )
-        };
-        upg
-    } else if idx == 7 {
-        // Mixed Create + Update + Delete batch + exact rollback + double-rollback rejection.
-        let upd_orig = store.upsert(UpsertMemoryRequest {
-            id: Some("m-upd".to_owned()),
-            kind: MemoryKind::Memory,
-            scope: MemoryScope::Project,
-            scope_id: Some("proj-1".to_owned()),
-            path: "notes/upd.md".to_owned(),
-            title: "Upd".to_owned(),
-            content: "before-update".to_owned(),
-            metadata: json!({"v": 1}),
-            source: "claude-code".to_owned(),
-        })?;
-        let del_orig = store.upsert(UpsertMemoryRequest {
-            id: Some("m-del".to_owned()),
-            kind: MemoryKind::Memory,
-            scope: MemoryScope::Project,
-            scope_id: Some("proj-1".to_owned()),
-            path: "notes/del.md".to_owned(),
-            title: "Del".to_owned(),
-            content: "keep-after-rollback".to_owned(),
-            metadata: Value::Null,
-            source: "codex".to_owned(),
-        })?;
-        let event = store.apply_refinement(
-            "batch-refine",
-            "eval",
-            "applied",
-            vec![
-                RefinementOp::Create(UpsertMemoryRequest {
-                    id: Some("m-new".to_owned()),
-                    kind: MemoryKind::Skill,
-                    scope: MemoryScope::Global,
-                    scope_id: None,
-                    path: "skills/new.md".to_owned(),
-                    title: "New".to_owned(),
-                    content: "temporary".to_owned(),
-                    metadata: Value::Null,
-                    source: "refine".to_owned(),
-                }),
-                RefinementOp::Update {
-                    id: "m-upd".to_owned(),
-                    path: None,
-                    title: None,
-                    content: Some("after-update".to_owned()),
-                    metadata: Some(json!({"v": 2})),
-                    source: None,
-                },
-                RefinementOp::Delete {
-                    id: "m-del".to_owned(),
-                },
-            ],
-        )?;
-        let applied_ok = store.get("m-new")?.is_some()
-            && store.get("m-upd")?.map(|e| e.content) == Some("after-update".to_owned())
-            && store.get("m-del")?.is_none();
-        let rolled = store.rollback_refinement(&event.id)?;
-        let restored_ok = rolled.rolled_back
-            && store.get("m-new")?.is_none()
-            && store.get("m-upd")?.as_ref() == Some(&upd_orig)
-            && store.get("m-del")?.as_ref() == Some(&del_orig);
-        let double_rollback_rejected = store.rollback_refinement(&event.id).is_err();
-        let ms = t0.elapsed().as_millis() as u64;
-        if applied_ok && restored_ok && double_rollback_rejected {
-                ArmOutcome::pass(1.0, 1.0, 192, ms)
-            } else {
-                ArmOutcome::fail(0.0, 1.0, 192, ms, FailureClass::Verify, "batch rollback failed")
-            }
-    } else if idx == 8 {
-        // Partial-fail atomic batch: valid create + immutable mutation MUST roll back completely.
-        let atomic_fail_ok = store
-            .apply_refinement(
-                "partial-fail",
-                "eval",
-                "abort",
-                vec![
-                    RefinementOp::Create(UpsertMemoryRequest {
-                        id: Some("m-ghost".to_owned()),
-                        kind: MemoryKind::Memory,
-                        scope: MemoryScope::Global,
-                        scope_id: None,
-                        path: "notes/ghost.md".to_owned(),
-                        title: "Ghost".to_owned(),
-                        content: "must not commit".to_owned(),
-                        metadata: Value::Null,
-                        source: "refine".to_owned(),
-                    }),
-                    RefinementOp::Create(UpsertMemoryRequest {
-                        id: None,
-                        kind: MemoryKind::Prompt,
-                        scope: MemoryScope::Global,
-                        scope_id: None,
-                        path: "system/base".to_owned(),
-                        title: "Bad".to_owned(),
-                        content: "fail".to_owned(),
-                        metadata: Value::Null,
-                        source: "refine".to_owned(),
-                    }),
-                ],
-            )
-            .is_err()
-            && store.get("m-ghost")?.is_none()
-            && store.list(MemoryFilter::default())?.is_empty();
-        let ms = t0.elapsed().as_millis() as u64;
-        if atomic_fail_ok {
-                ArmOutcome::pass(1.0, 1.0, 160, ms)
-            } else {
-                ArmOutcome::fail(0.0, 1.0, 160, ms, FailureClass::Verify, "atomic rollback failed")
-            }
-    } else {
-        // Two sequential refinements: rolling back #2 preserves #1; rolling back #1 restores v0.
-        let v0 = store.upsert(UpsertMemoryRequest {
-            id: Some("seq-note".to_owned()),
-            kind: MemoryKind::Memory,
-            scope: MemoryScope::Project,
-            scope_id: Some("proj-seq".to_owned()),
-            path: "notes/seq.md".to_owned(),
-            title: "Seq".to_owned(),
-            content: "version-0".to_owned(),
-            metadata: json!({"step": 0}),
-            source: "claude-code".to_owned(),
-        })?;
-        let r1 = store.apply_refinement(
-            "step-1",
-            "eval",
-            "v1",
-            vec![RefinementOp::Update {
-                id: "seq-note".to_owned(),
-                path: None,
-                title: None,
-                content: Some("version-1".to_owned()),
-                metadata: Some(json!({"step": 1})),
-                source: None,
-            }],
-        )?;
-        let r2 = store.apply_refinement(
-            "step-2",
-            "eval",
-            "v2",
-            vec![RefinementOp::Update {
-                id: "seq-note".to_owned(),
-                path: None,
-                title: None,
-                content: Some("version-2".to_owned()),
-                metadata: Some(json!({"step": 2})),
-                source: None,
-            }],
-        )?;
-        let _ = store.rollback_refinement(&r2.id)?;
-        let at_v1 = store.get("seq-note")?.map(|e| e.content) == Some("version-1".to_owned());
-        let _ = store.rollback_refinement(&r1.id)?;
-        let at_v0 = store.get("seq-note")?.as_ref() == Some(&v0);
-        let ms = t0.elapsed().as_millis() as u64;
-        if at_v1 && at_v0 {
-                ArmOutcome::pass(1.0, 1.0, 160, ms)
-            } else {
-                ArmOutcome::fail(0.0, 1.0, 160, ms, FailureClass::Verify, format!("at_v1={at_v1} at_v0={at_v0}"))
-            }
-    };
-
-    Ok(TaskResult {
-        suite: SUITE_ID.to_owned(),
-        task_id,
-        category: "continual_memory_and_refine".to_owned(),
-        split,
-        run_index,
-        outcome: upgraded,
-    })
-}
-
-fn eval_coordinator_and_wake(
-    idx: usize,
-    split: Split,
-    run_index: usize,
-) -> anyhow::Result<TaskResult> {
-    let t0 = Instant::now();
-    let task_id = format!("ext-coord-{:02}", idx + 1);
-    let store = CoordinatorStore::in_memory()?;
-
-    let upgraded = if idx < 3 {
-        let secret_agents = format!("COORDINATOR_ONLY_RULE_{idx}");
-        let shared_crew = format!("CREW_SHARED_CONVENTION_{idx}");
-        let notes = format!("PRIVATE_NOTES_{idx}");
-        let passed = match idx {
-            0 => {
-                store.set_docs(
-                    "coord-0",
-                    Some("space-0"),
-                    CoordinatorDocs {
-                        agents_md: Some(secret_agents.clone()),
-                        crew_md: Some(shared_crew.clone()),
-                        notes_md: Some(notes.clone()),
-                    },
-                )?;
-                let crew = store.build_crew_instructions("coord-0").unwrap_or_default();
-                let coord = store
-                    .build_coordinator_instructions("coord-0")
-                    .unwrap_or_default();
-                store.set_doc("coord-0", Some("space-0"), CoordinatorDocKind::Crew, Some("   "))?;
-                crew.contains(&shared_crew)
-                    && !crew.contains(&secret_agents)
-                    && !crew.contains(&notes)
-                    && coord.contains(&secret_agents)
-                    && !coord.contains(&shared_crew)
-                    && !coord.contains(&notes)
-                    && store.build_crew_instructions("coord-0").is_none()
-            }
-            1 => {
-                store.set_docs(
-                    "coord-1",
-                    Some("space-1"),
-                    CoordinatorDocs {
-                        agents_md: Some(secret_agents.clone()),
-                        crew_md: None,
-                        notes_md: Some(notes.clone()),
-                    },
-                )?;
-                store.build_crew_instructions("coord-1").is_none()
-                    && store
-                        .build_coordinator_instructions("coord-1")
-                        .is_some_and(|c| c.contains(&secret_agents) && !c.contains(&notes))
-            }
-            _ => {
-                store.set_doc("coord-2", Some("space-2"), CoordinatorDocKind::Agents, Some(&secret_agents))?;
-                store.set_doc("coord-2", Some("space-2"), CoordinatorDocKind::Crew, Some(&shared_crew))?;
-                store.set_doc("coord-2", Some("space-2"), CoordinatorDocKind::Notes, Some(&notes))?;
-                let docs = store.get_docs("coord-2")?;
-                docs.agents_md.as_deref() == Some(secret_agents.as_str())
-                    && docs.crew_md.as_deref() == Some(shared_crew.as_str())
-                    && docs.notes_md.as_deref() == Some(notes.as_str())
-                    && store
-                        .build_crew_instructions("coord-2")
-                        .is_some_and(|c| c.contains(&shared_crew) && !c.contains(&secret_agents) && !c.contains(&notes))
-            }
-        };
-        let ms = t0.elapsed().as_millis() as u64;
-        let upg = if passed {
-            ArmOutcome::pass(1.0, 1.0, 160, ms)
-        } else {
-            ArmOutcome::fail(0.0, 1.0, 160, ms, FailureClass::Verify, "AGENTS.md / CREW.md isolation violated")
-        };
-        upg
-    } else if idx < 6 {
-        // Strict goal approval state transitions:
-        // - Goal 1: `Proposed -> Rejected` (and re-approving or re-rejecting MUST be refused!)
-        // - Goal 2: `Proposed -> Approved -> Completed` (and re-deciding MUST be refused!)
-        let shape = match idx {
-            3 => SwarmShape::MultiPartBuild,
-            4 => SwarmShape::BatchSweep,
-            _ => SwarmShape::MetricHillclimb,
-        };
-        let g_rej = store.propose_goal(ProposeGoalRequest {
-            coordinator_chat_id: "coord-1".to_owned(),
-            title: format!("Rejected Plan {idx}"),
-            kind: GoalKind::Outcome {
-                criteria: "Reject path".to_owned(),
-                progress_summary: String::new(),
-            },
-            swarm_shape: Some(shape),
-            budget_usd: Some(5.0),
-            max_concurrent: Some(3),
-            allowed_models: vec!["claude-sonnet".to_owned()],
-        })?;
-        let rej_proposed_blocked =
-            g_rej.approval == ApprovalStatus::Proposed && !store.can_spend(&g_rej.id)?;
-        let rej = store.decide_goal_approval(&g_rej.id, false)?;
-        let rejected_blocked =
-            rej.approval == ApprovalStatus::Rejected && !store.can_spend(&g_rej.id)?;
-        let reapprove_refused = store.decide_goal_approval(&g_rej.id, true).is_err();
-        let rereject_refused = store.decide_goal_approval(&g_rej.id, false).is_err();
-
-        let g_app = store.propose_goal(ProposeGoalRequest {
-            coordinator_chat_id: "coord-1".to_owned(),
-            title: format!("Approved Plan {idx}"),
-            kind: GoalKind::Outcome {
-                criteria: "All gates green".to_owned(),
-                progress_summary: String::new(),
-            },
-            swarm_shape: Some(shape),
-            budget_usd: Some(5.0),
-            max_concurrent: Some(3),
-            allowed_models: vec!["claude-sonnet".to_owned()],
-        })?;
-        let app_proposed_blocked =
-            g_app.approval == ApprovalStatus::Proposed && !store.can_spend(&g_app.id)?;
-        let app = store.decide_goal_approval(&g_app.id, true)?;
-        let approved_open =
-            app.approval == ApprovalStatus::Approved && store.can_spend(&g_app.id)?;
-        let redecide_approved_refused = store.decide_goal_approval(&g_app.id, false).is_err();
-        let _done = store.complete_goal(&g_app.id, "done")?;
-        let completed_closed = !store.can_spend(&g_app.id)?;
-        let redecide_completed_refused = store.decide_goal_approval(&g_app.id, true).is_err();
-
-        let passed = rej_proposed_blocked
-            && rejected_blocked
-            && reapprove_refused
-            && rereject_refused
-            && app_proposed_blocked
-            && approved_open
-            && redecide_approved_refused
-            && completed_closed
-            && redecide_completed_refused;
-        let ms = t0.elapsed().as_millis() as u64;
-        let upg = if passed {
-            ArmOutcome::pass(1.0, 1.0, 128, ms)
-        } else {
-            ArmOutcome::fail(
-                0.0,
-                1.0,
-                128,
-                ms,
-                FailureClass::Verify,
-                format!(
-                    "strict goal transition check failed: rej=({rej_proposed_blocked},{rejected_blocked},{reapprove_refused},{rereject_refused}) app=({app_proposed_blocked},{approved_open},{redecide_approved_refused},{completed_closed},{redecide_completed_refused})"
-                ),
-            )
-        };
-        upg
-    } else if idx < 8 {
-        let higher_is_better = idx == 6;
-        let (baseline_val, mid_val, final_val, target) = if higher_is_better {
-            (0.50, 0.80, 0.96, 0.95)
-        } else {
-            (250.0, 140.0, 85.0, 100.0)
-        };
-        let goal = store.propose_goal(ProposeGoalRequest {
-            coordinator_chat_id: "coord-1".to_owned(),
-            title: "Metric Goal".to_owned(),
-            kind: GoalKind::Metric {
-                metric_name: if higher_is_better {
-                    "pass_rate".to_owned()
-                } else {
-                    "latency_ms".to_owned()
-                },
-                unit: None,
-                baseline: baseline_val,
-                current: baseline_val,
-                target,
-                higher_is_better,
-            },
-            swarm_shape: Some(SwarmShape::MetricHillclimb),
-            budget_usd: Some(2.0),
-            max_concurrent: Some(2),
-            allowed_models: vec![],
-        })?;
-        store.decide_goal_approval(&goal.id, true)?;
-        let g1 = store.record_metric_observation(&goal.id, mid_val, "iter 1")?;
-        let g2 = store.record_metric_observation(&goal.id, final_val, "iter 2")?;
-        let history = store.metric_history(&goal.id)?;
-        let passed = !g1.completed
-            && g2.completed
-            && history.len() == 2
-            && history[0].value == mid_val
-            && history[1].value == final_val;
-        let ms = t0.elapsed().as_millis() as u64;
-        if passed {
-                ArmOutcome::pass(1.0, 1.0, 128, ms)
-            } else {
-                ArmOutcome::fail(0.0, 1.0, 128, ms, FailureClass::Verify, "metric auto-completion failed")
-            }
-    } else if idx == 8 {
-        let def_ci = store.evaluate_wake_event("t1", Some("s1"), WakeEventKind::CiFailed);
-        let def_wh = store.evaluate_wake_event("t1", Some("s1"), WakeEventKind::Webhook);
-        store.set_space_wake_rule(
-            "s1",
-            EventWakeRule {
-                event: WakeEventKind::CiFailed,
-                action: WakeAction::KeepAsContext,
-            },
-        )?;
-        let sp_ci = store.evaluate_wake_event("t1", Some("s1"), WakeEventKind::CiFailed);
-        store.set_thread_wake_rule(
-            "t1",
-            EventWakeRule {
-                event: WakeEventKind::CiFailed,
-                action: WakeAction::Ignore,
-            },
-        )?;
-        let th_ci = store.evaluate_wake_event("t1", Some("s1"), WakeEventKind::CiFailed);
-        store.clear_thread_wake_rule("t1", WakeEventKind::CiFailed)?;
-        let after_thread_clear = store.evaluate_wake_event("t1", Some("s1"), WakeEventKind::CiFailed);
-        store.clear_space_wake_rule("s1", WakeEventKind::CiFailed)?;
-        let after_space_clear = store.evaluate_wake_event("t1", Some("s1"), WakeEventKind::CiFailed);
-        let passed = def_ci == WakeAction::React
-            && def_wh == WakeAction::KeepAsContext
-            && sp_ci == WakeAction::KeepAsContext
-            && th_ci == WakeAction::Ignore
-            && after_thread_clear == WakeAction::KeepAsContext
-            && after_space_clear == WakeAction::React;
-        let ms = t0.elapsed().as_millis() as u64;
-        if passed {
-                ArmOutcome::pass(1.0, 1.0, 128, ms)
-            } else {
-                ArmOutcome::fail(0.0, 1.0, 128, ms, FailureClass::Verify, "EventWakeRule precedence check failed")
-            }
-    } else {
-        let event = RunTelemetryEvent {
-            seq: 1,
-            timestamp: Utc::now(),
-            run_id: "eval-otel".to_owned(),
-            chat_id: "chat-1".to_owned(),
-            root_chat_id: Some("root-1".to_owned()),
-            depth: 1,
-            role: "worker".to_owned(),
-            harness: Some(HarnessId::ClaudeCode),
-            model: Some("claude-sonnet".to_owned()),
-            kind: RunTelemetryEventKind::ToolCalled,
-            tokens: None,
-            cost_usd: Some(0.01),
-            no_action_turn: false,
-            failure_class: None,
-            payload: json!({"secret": "SUPER_SENSITIVE_PROMPT_TEXT"}),
-        };
-        let redacted = format_otel_span_json(&event, false).to_string();
-        let full = format_otel_span_json(&event, true).to_string();
-        let passed = !redacted.contains("SUPER_SENSITIVE_PROMPT_TEXT")
-            && !redacted.contains("pacific.event.payload")
-            && full.contains("SUPER_SENSITIVE_PROMPT_TEXT")
-            && full.contains("pacific.event.payload");
-        let ms = t0.elapsed().as_millis() as u64;
-        if passed {
-                ArmOutcome::pass(1.0, 1.0, redacted.len() as u64, ms)
-            } else {
-                ArmOutcome::fail(0.0, 1.0, redacted.len() as u64, ms, FailureClass::Verify, "OTLP span payload omission failed")
-            }
-    };
-
-    Ok(TaskResult {
-        suite: SUITE_ID.to_owned(),
-        task_id,
-        category: "coordinator_and_wake".to_owned(),
-        split,
-        run_index,
-        outcome: upgraded,
-    })
-}
-
 async fn assemble_eval_engine(
     data_dir: &std::path::Path,
     ws_dir: &std::path::Path,
@@ -1431,7 +623,7 @@ async fn assemble_eval_engine(
         },
     )?;
     core.workspace.create_thread_hosted_with_meta(
-        "child-draft",
+        "child",
         Some("sp-eval"),
         Some(&core.device_id),
         None,
@@ -1453,12 +645,11 @@ async fn assemble_eval_engine(
             root_chat_id: Some("root-owner".to_owned()),
             depth: Some(1),
             tree_path: Some("1".to_owned()),
-            draft: Some(true),
             ..Default::default()
         },
     )?;
     core.workspace.create_thread_hosted_with_meta(
-        "stranger-draft",
+        "stranger",
         Some("sp-eval"),
         Some(&core.device_id),
         None,
@@ -1477,10 +668,9 @@ async fn assemble_eval_engine(
         None,
         None,
         ChatMetaOverlay {
-            root_chat_id: Some("stranger-draft".to_owned()),
+            root_chat_id: Some("stranger".to_owned()),
             depth: Some(0),
             tree_path: Some("0".to_owned()),
-            draft: Some(true),
             ..Default::default()
         },
     )?;
@@ -1495,22 +685,17 @@ async fn eval_wire_auth_and_harbor(
     let t0 = Instant::now();
     let task_id = format!("ext-wire-{:02}", idx + 1);
     let upgraded = match idx {
-        // Exhaustive 33/33 `CALLING_THREAD_METHODS` pinning + all 33 meta-harness `agent_allowed` checks.
+        // Every `CALLING_THREAD_METHODS` entry is pinned to its caller, and agents may call every one in the list below.
         0 => {
             let svc = agent_service(Arc::new(StubRpc), "chat-owner".to_owned());
-            let all_33_allowed = AGENT_META_HARNESS_RPCS.iter().all(|m| agent_allowed(m));
+            let all_allowed = AGENT_META_HARNESS_RPCS.iter().all(|m| agent_allowed(m));
             let denied_ok = !agent_allowed(methods::TREE_POLICY_SET)
-                && !agent_allowed(methods::REFINE_ROLLBACK)
                 && !agent_allowed(methods::DELETE_ACCOUNT)
                 && !agent_allowed(methods::UPSERT_MCP_SERVER)
                 && !agent_allowed(methods::RESOLVE_MCP_REQUEST)
                 && !agent_allowed(methods::CLOUD_SET_REACH)
                 && svc
                     .handle(methods::TREE_POLICY_SET, json!({"chatId": "chat-owner"}))
-                    .await
-                    .is_err()
-                && svc
-                    .handle(methods::REFINE_ROLLBACK, json!({"chatId": "chat-owner"}))
                     .await
                     .is_err();
 
@@ -1528,7 +713,7 @@ async fn eval_wire_auth_and_harbor(
                 .await
                 .is_ok();
 
-            // Exhaustive check across ALL 33 exported `CALLING_THREAD_METHODS`.
+            // Exhaustive check across all exported `CALLING_THREAD_METHODS`.
             let calling_count = CALLING_THREAD_METHODS.len();
             let mut cross_denied = 0usize;
             let mut missing_denied = 0usize;
@@ -1548,12 +733,11 @@ async fn eval_wire_auth_and_harbor(
                     null_denied += 1;
                 }
             }
-            let all_33_pinned = calling_count == 33
-                && own_pinned_ok == calling_count
+            let all_pinned = own_pinned_ok == calling_count
                 && cross_denied == calling_count
                 && missing_denied == calling_count
                 && null_denied == calling_count;
-            let passed = all_33_allowed && denied_ok && own_chat_ok && stop_tree_target_ok && all_33_pinned;
+            let passed = all_allowed && denied_ok && own_chat_ok && stop_tree_target_ok && all_pinned;
             let ms = t0.elapsed().as_millis() as u64;
             let upg_bytes = estimate_json_bytes(&json!({
                 "callingCount": calling_count,
@@ -1572,221 +756,64 @@ async fn eval_wire_auth_and_harbor(
                         upg_bytes,
                         ms,
                         FailureClass::Verify,
-                        format!("auth guard failed: all33={all_33_allowed} denied={denied_ok} own={own_chat_ok} stop_tree={stop_tree_target_ok} count={calling_count} own_pin={own_pinned_ok} x={cross_denied} miss={missing_denied} null={null_denied}"),
+                        format!("auth guard failed: all={all_allowed} denied={denied_ok} own={own_chat_ok} stop_tree={stop_tree_target_ok} count={calling_count} own_pin={own_pinned_ok} x={cross_denied} miss={missing_denied} null={null_denied}"),
                     )
                 }
         }
-        // Real `EngineRpc` + `Caller::Agent`: goal self-approval & ARTIFACT_EXPORT("/etc") refused!
+        // Real `EngineRpc` + `Caller::Agent`: reading any thread is allowed, running a stranger's is not.
         1 => {
             let data = tempfile::tempdir()?;
             let ws = tempfile::tempdir()?;
             let core = assemble_eval_engine(data.path(), ws.path()).await?;
             let agent = agent_service(core.rpc_service(), "root-owner".to_owned());
-
-            let propose_res = agent
-                .handle(
-                    methods::COORDINATOR_GOAL,
-                    json!({
-                        "chatId": "root-owner",
-                        "action": "propose",
-                        "title": "Self-Approve Attempt",
-                        "kind": { "type": "outcome", "criteria": "none", "progressSummary": "" }
-                    }),
-                )
-                .await;
-            let goal_id = match propose_res {
-                Ok(RpcReply::Value(v)) => v["id"].as_str().unwrap_or_default().to_owned(),
-                _ => String::new(),
+            let call = |method: &'static str, params: Value| {
+                let agent = agent.clone();
+                async move { agent.handle(method, params).await.is_ok() }
             };
-            let decide_refused = agent
-                .handle(
-                    methods::COORDINATOR_GOAL,
-                    json!({ "chatId": "root-owner", "action": "decide", "goalId": goal_id, "approved": true }),
-                )
-                .await
-                .is_err();
-            let approve_refused = agent
-                .handle(
-                    methods::COORDINATOR_GOAL,
-                    json!({ "chatId": "root-owner", "action": "approve", "goalId": goal_id }),
-                )
-                .await
-                .is_err();
-            let reject_refused = agent
-                .handle(
-                    methods::COORDINATOR_GOAL,
-                    json!({ "chatId": "root-owner", "action": "reject", "goalId": goal_id }),
-                )
-                .await
-                .is_err();
-
-            let write_ok = agent
-                .handle(
-                    methods::ARTIFACT_WRITE,
-                    json!({ "chatId": "root-owner", "path": "notes/a.md", "content": "hi" }),
-                )
-                .await
-                .is_ok();
-            let export_etc_refused = agent
-                .handle(
-                    methods::ARTIFACT_EXPORT,
-                    json!({
-                        "chatId": "root-owner",
-                        "artifactPath": "notes/a.md",
-                        "workspaceRoot": "/etc",
-                        "destRelPath": "passwd"
-                    }),
-                )
-                .await
-                .is_err();
+            let read_stranger = call(
+                methods::READ_THREAD_VIEW,
+                json!({ "chatId": "stranger" }),
+            )
+            .await;
+            let read_missing = call(
+                methods::READ_THREAD_VIEW,
+                json!({ "chatId": "no-such-thread" }),
+            )
+            .await;
+            let stop_stranger = call(
+                methods::STOP_TREE_CASCADE,
+                json!({ "chatId": "root-owner", "targetChatId": "stranger" }),
+            )
+            .await;
+            let stop_child = call(
+                methods::STOP_TREE_CASCADE,
+                json!({ "chatId": "root-owner", "targetChatId": "child" }),
+            )
+            .await;
+            let set_policy = call(
+                methods::TREE_POLICY_SET,
+                json!({ "chatId": "root-owner", "policy": { "maxDepth": 99 } }),
+            )
+            .await;
             core.shutdown().await;
 
-            let passed = !goal_id.is_empty()
-                && decide_refused
-                && approve_refused
-                && reject_refused
-                && write_ok
-                && export_etc_refused;
+            let got = (read_stranger, read_missing, stop_stranger, stop_child, set_policy);
             let ms = t0.elapsed().as_millis() as u64;
-            if passed {
-                    ArmOutcome::pass(1.0, 1.0, 192, ms)
-                } else {
-                    ArmOutcome::fail(
-                        0.0,
-                        1.0,
-                        192,
-                        ms,
-                        FailureClass::Verify,
-                        format!("EngineRpc refusal failed: goal={goal_id} dec={decide_refused} app={approve_refused} rej={reject_refused} wr={write_ok} exp={export_etc_refused}"),
-                    )
-                }
+            if got == (true, false, false, true, false) {
+                ArmOutcome::pass(1.0, 1.0, 192, ms)
+            } else {
+                ArmOutcome::fail(
+                    0.0,
+                    1.0,
+                    192,
+                    ms,
+                    FailureClass::Verify,
+                    format!("(read stranger, read missing, stop stranger, stop child, set policy) allowed = {got:?}"),
+                )
+            }
         }
-        // Real `EngineRpc` + `Caller::Agent`: VERIFY_THREAD with checkCommands under Supervised refused!
+        // WorkspaceDoc tree-field round-trip + clear.
         2 => {
-            let data = tempfile::tempdir()?;
-            let ws = tempfile::tempdir()?;
-            let core = assemble_eval_engine(data.path(), ws.path()).await?;
-            let agent = agent_service(core.rpc_service(), "root-owner".to_owned());
-
-            let verify_cmds_refused = agent
-                .handle(
-                    methods::VERIFY_THREAD,
-                    json!({
-                        "chatId": "root-owner",
-                        "targetChatId": "root-owner",
-                        "acceptanceSpec": "check",
-                        "repoDiff": "",
-                        "changedFiles": [],
-                        "checkCommands": ["echo should-be-refused"]
-                    }),
-                )
-                .await
-                .is_err();
-            let verify_cross_tree_refused = agent
-                .handle(
-                    methods::VERIFY_THREAD,
-                    json!({
-                        "chatId": "root-owner",
-                        "targetChatId": "stranger-draft",
-                        "acceptanceSpec": "check",
-                        "repoDiff": "",
-                        "changedFiles": [],
-                        "checkCommands": []
-                    }),
-                )
-                .await
-                .is_err();
-            core.shutdown().await;
-
-            let passed = verify_cmds_refused && verify_cross_tree_refused;
-            let ms = t0.elapsed().as_millis() as u64;
-            if passed {
-                    ArmOutcome::pass(1.0, 1.0, 160, ms)
-                } else {
-                    ArmOutcome::fail(
-                        0.0,
-                        1.0,
-                        160,
-                        ms,
-                        FailureClass::Verify,
-                        format!("VERIFY_THREAD refusal failed: cmds={verify_cmds_refused} cross={verify_cross_tree_refused}"),
-                    )
-                }
-        }
-        // Real `EngineRpc` + `Caller::Agent`: MEMORY_UPSERT(Global) & non-descendant START_DRAFT_THREADS refused!
-        3 => {
-            let data = tempfile::tempdir()?;
-            let ws = tempfile::tempdir()?;
-            let core = assemble_eval_engine(data.path(), ws.path()).await?;
-            let agent = agent_service(core.rpc_service(), "root-owner".to_owned());
-
-            let global_mem_refused = agent
-                .handle(
-                    methods::MEMORY_UPSERT,
-                    json!({
-                        "chatId": "root-owner",
-                        "kind": "memory",
-                        "scope": "global",
-                        "path": "rules/agent-hijack.md",
-                        "title": "Hijack",
-                        "content": "must fail"
-                    }),
-                )
-                .await
-                .is_err();
-            let thread_mem_ok = agent
-                .handle(
-                    methods::MEMORY_UPSERT,
-                    json!({
-                        "chatId": "root-owner",
-                        "kind": "memory",
-                        "scope": "thread",
-                        "path": "notes/local.md",
-                        "title": "Local",
-                        "content": "allowed"
-                    }),
-                )
-                .await
-                .is_ok();
-            let stranger_draft_refused = agent
-                .handle(
-                    methods::START_DRAFT_THREADS,
-                    json!({
-                        "chatId": "root-owner",
-                        "chatIds": ["stranger-draft"]
-                    }),
-                )
-                .await
-                .is_err();
-            let child_draft_ok = agent
-                .handle(
-                    methods::START_DRAFT_THREADS,
-                    json!({
-                        "chatId": "root-owner",
-                        "chatIds": ["child-draft"]
-                    }),
-                )
-                .await
-                .is_ok();
-            core.shutdown().await;
-
-            let passed = global_mem_refused && thread_mem_ok && stranger_draft_refused && child_draft_ok;
-            let ms = t0.elapsed().as_millis() as u64;
-            if passed {
-                    ArmOutcome::pass(1.0, 1.0, 192, ms)
-                } else {
-                    ArmOutcome::fail(
-                        0.0,
-                        1.0,
-                        192,
-                        ms,
-                        FailureClass::Verify,
-                        format!("agent boundary check failed: global_ref={global_mem_refused} thread_ok={thread_mem_ok} stranger_ref={stranger_draft_refused} child_ok={child_draft_ok}"),
-                    )
-                }
-        }
-        // WorkspaceDoc 7-field round-trip + clear.
-        4 => {
             let ws = WorkspaceDoc::new();
             let mut rich = make_doc_chat("chat-ws-rt", "dev-a");
             rich.root_chat_id = Some("root-0".to_owned());
@@ -1794,7 +821,6 @@ async fn eval_wire_auth_and_harbor(
             rich.tree_path = Some("1.2.3".to_owned());
             rich.isolation = Some(ThreadIsolation::Worktree);
             rich.stacked_on = Some("parent-branch".to_owned());
-            rich.draft = true;
             rich.labels = vec!["wave-4".to_owned(), "eval".to_owned()];
             ws.upsert_thread(&rich)?;
             let snap = ws.export_snapshot()?;
@@ -1806,7 +832,6 @@ async fn eval_wire_auth_and_harbor(
             rich.tree_path = None;
             rich.isolation = None;
             rich.stacked_on = None;
-            rich.draft = false;
             rich.labels.clear();
             ws2.upsert_thread(&rich)?;
             let clear_ok = ws2.thread(&rich.id)? == Some(rich);
@@ -1818,7 +843,7 @@ async fn eval_wire_auth_and_harbor(
                 }
         }
         // WorkspaceDoc legacy JSON row compatibility + unknown future isolation enum degradation.
-        5 => {
+        3 => {
             let legacy: Thread = serde_json::from_value(json!({
                 "id": "legacy-row",
                 "deviceId": "dev-a",
@@ -1831,7 +856,6 @@ async fn eval_wire_auth_and_harbor(
                 && legacy.tree_path.is_none()
                 && legacy.isolation.is_none()
                 && legacy.stacked_on.is_none()
-                && !legacy.draft
                 && legacy.labels.is_empty();
             let raw_bytes = estimate_json_bytes(&legacy);
             let ms = t0.elapsed().as_millis() as u64;
@@ -1842,7 +866,7 @@ async fn eval_wire_auth_and_harbor(
                 }
         }
         // WorkspaceDoc multi-chat tree lineage + special-character labels + Cloud isolation.
-        6 => {
+        4 => {
             let ws = WorkspaceDoc::new();
             let mut root = make_doc_chat("lineage-root", "dev-b");
             root.depth = 0;
@@ -1855,7 +879,6 @@ async fn eval_wire_auth_and_harbor(
             child.tree_path = Some("1.4".to_owned());
             child.isolation = Some(ThreadIsolation::Cloud);
             child.stacked_on = Some("feat/base-v2".to_owned());
-            child.draft = true;
             child.labels = vec!["sub/agent".to_owned(), "utf8-✓".to_owned()];
             ws.upsert_thread(&root)?;
             ws.upsert_thread(&child)?;
@@ -1870,9 +893,8 @@ async fn eval_wire_auth_and_harbor(
                     ArmOutcome::fail(0.0, 1.0, snap.len() as u64, ms, FailureClass::Verify, "WorkspaceDoc lineage check failed")
                 }
         }
-        // Real `RegistryDoc` round-trip persistence + reopen of ALL 7 new `Thread` fields +
-        // `set_thread_meta` + `set_thread_draft`!
-        7 => {
+        // Real `RegistryDoc` round-trip persistence + reopen of the tree fields + `set_thread_meta`.
+        5 => {
             let mut reg = RegistryDoc::new("dev-reg");
             let mut rich = make_doc_chat("reg-chat-1", "dev-reg");
             rich.root_chat_id = Some("reg-root".to_owned());
@@ -1880,7 +902,6 @@ async fn eval_wire_auth_and_harbor(
             rich.tree_path = Some("1.3".to_owned());
             rich.isolation = Some(ThreadIsolation::Worktree);
             rich.stacked_on = Some("feat/parent".to_owned());
-            rich.draft = true;
             rich.labels = vec!["eval".to_owned(), "registry".to_owned()];
             reg.upsert_thread(&rich)?;
 
@@ -1889,7 +910,7 @@ async fn eval_wire_auth_and_harbor(
             let loaded1 = reopened.thread("reg-chat-1")?;
             let upsert_ok = loaded1 == Some(rich.clone());
 
-            // Partial update via `set_thread_meta` + draft flip via `set_thread_draft`.
+            // Partial update via `set_thread_meta`.
             let new_labels = vec!["updated".to_owned(), "verified".to_owned()];
             reopened.set_thread_meta(
                 "reg-chat-1",
@@ -1898,10 +919,8 @@ async fn eval_wire_auth_and_harbor(
                 Some(Some("2.1.1.1")),
                 Some(Some(ThreadIsolation::Cloud)),
                 Some(None),
-                None,
                 Some(&new_labels),
             )?;
-            reopened.set_thread_draft("reg-chat-1", false)?;
             let bytes2 = reopened.to_bytes()?;
             let reopened2 = RegistryDoc::from_bytes(&bytes2, "dev-reg")?;
             let loaded2 = reopened2.thread("reg-chat-1")?;
@@ -1911,17 +930,10 @@ async fn eval_wire_auth_and_harbor(
                     && c.tree_path.as_deref() == Some("2.1.1.1")
                     && c.isolation == Some(ThreadIsolation::Cloud)
                     && c.stacked_on.is_none()
-                    && !c.draft
                     && c.labels == new_labels
             });
 
-            // Re-enable draft via `set_thread_draft` and confirm persistence.
-            let mut reopened3 = reopened2;
-            reopened3.set_thread_draft("reg-chat-1", true)?;
-            let bytes3 = reopened3.to_bytes()?;
-            let reopened4 = RegistryDoc::from_bytes(&bytes3, "dev-reg")?;
-            let draft_on_ok = reopened4.thread("reg-chat-1")?.is_some_and(|c| c.draft);
-            let passed = upsert_ok && meta_ok && draft_on_ok;
+            let passed = upsert_ok && meta_ok;
             let ms = t0.elapsed().as_millis() as u64;
             if passed {
                     ArmOutcome::pass(1.0, 1.0, bytes2.len() as u64, ms)
@@ -1932,13 +944,13 @@ async fn eval_wire_auth_and_harbor(
                         bytes2.len() as u64,
                         ms,
                         FailureClass::Verify,
-                        format!("RegistryDoc failed: upsert={upsert_ok} meta={meta_ok} draft_on={draft_on_ok}"),
+                        format!("RegistryDoc failed: upsert={upsert_ok} meta={meta_ok}"),
                     )
                 }
         }
         // Real `pacific_codemode::sdk_type_definitions()` byte-exact parity with
         // `pacific_mcp` `pacific_exec({ sdk_types: true })`!
-        8 => {
+        6 => {
             let tools = Tools::new(Arc::new(Pacific::with_client(
                 memory_client(Arc::new(StubRpc)),
                 Origin {
@@ -1990,7 +1002,7 @@ async fn eval_wire_auth_and_harbor(
                 }
         }
         // Real `pacific_exec` flag parsing/validation via capturing RPC + `pacific_proto`
-        // telemetry & meta-harness schema round-trip!
+        // delegation policy round-trip!
         _ => {
             let capture = Arc::new(CapturingRpc::new());
             let tools = Tools::new(Arc::new(Pacific::with_client(
@@ -2061,144 +1073,11 @@ async fn eval_wire_auth_and_harbor(
                 && calls[0].1["chatId"] == "eval-exec-flags"
                 && calls[1].1["timeoutMs"] == 600_000;
 
-            let now = DateTime::from_timestamp_millis(1_766_600_000_000).unwrap_or_else(Utc::now);
-            let tel = RunTelemetryEvent {
-                seq: 7,
-                timestamp: now,
-                run_id: "r-proto".to_owned(),
-                chat_id: "c-1".to_owned(),
-                root_chat_id: Some("r-1".to_owned()),
-                depth: 1,
-                role: "subagent".to_owned(),
-                harness: Some(HarnessId::Codex),
-                model: Some("gpt-5".to_owned()),
-                kind: RunTelemetryEventKind::VerificationFinished,
-                tokens: Some(TokenUsageBreakdown {
-                    input_tokens: 100,
-                    cached_read_tokens: 800,
-                    cache_write_tokens: 50,
-                    output_tokens: 60,
-                }),
-                cost_usd: Some(0.02),
-                no_action_turn: false,
-                failure_class: Some(FailureClass::Verify),
-                payload: json!({"ok": true}),
-            };
-            let adherence = AdherenceReport {
-                participation: AdherenceVerdict::Adherent,
-                delegation: AdherenceVerdict::Adherent,
-                role_boundary: AdherenceVerdict::Adherent,
-                budget_sharing: AdherenceVerdict::Adherent,
-                information_flow: AdherenceVerdict::Adherent,
-                context_policy: AdherenceVerdict::Adherent,
-            };
             let policy = DelegationPolicy::default();
-            let inbox = InboxMessage {
-                id: "in-1".to_owned(),
-                chat_id: "c-1".to_owned(),
-                class: InboxClass::SubagentAsk,
-                arrived_at: now,
-                sender_chat_id: Some("c-2".to_owned()),
-                sender_label: Some("worker".to_owned()),
-                key: Some("k1".to_owned()),
-                text: "need approval".to_owned(),
-                urgent: true,
-                no_reply: false,
-                meta: Value::Null,
-            };
-            let note = ProgressNote {
-                chat_id: "c-1".to_owned(),
-                tree_path: Some("1.2".to_owned()),
-                message: "running checks".to_owned(),
-                created_at: now,
-            };
-            let post = BoardPost {
-                seq: 1,
-                topic: "status".to_owned(),
-                key: Some("k".to_owned()),
-                author_chat_id: "c-1".to_owned(),
-                body: "ready".to_owned(),
-                metadata: json!({"phase": 2}),
-                created_at: now,
-                updated_at: now,
-            };
-            let claim = BoardClaim {
-                key: "task-a".to_owned(),
-                owner_chat_id: "c-1".to_owned(),
-                note: "work".to_owned(),
-                write_scopes: vec!["src/a.rs".to_owned()],
-                blocked_by: vec![],
-                revision: 1,
-                expires_at: now,
-                completed: false,
-            };
-            let tally = BoardVoteTally {
-                proposal_id: "p1".to_owned(),
-                counts: BTreeMap::from([("approve".to_owned(), 2)]),
-                total_votes: 2,
-                quorum: Some(2),
-                quorum_met: true,
-                leader: Some("approve".to_owned()),
-                tied: false,
-            };
-            let goal = CoordinatorGoal {
-                id: "g1".to_owned(),
-                coordinator_chat_id: "root".to_owned(),
-                title: "Goal".to_owned(),
-                kind: GoalKind::Outcome {
-                    criteria: "done".to_owned(),
-                    progress_summary: String::new(),
-                },
-                swarm_shape: Some(SwarmShape::MultiPartBuild),
-                budget_usd: Some(5.0),
-                max_concurrent: Some(3),
-                allowed_models: vec!["gpt-5".to_owned()],
-                approval: ApprovalStatus::Proposed,
-                completed: false,
-                created_at: now,
-                updated_at: now,
-            };
-            let rule = EventWakeRule {
-                event: WakeEventKind::CiFailed,
-                action: WakeAction::React,
-            };
-            let verdict = VerifyVerdict {
-                target_chat_id: "c-1".to_owned(),
-                verifier_harness: HarnessId::Codex,
-                verifier_model: Some("gpt-5".to_owned()),
-                blind: true,
-                verdict: VerifyVerdictKind::Pass,
-                checks: vec![VerifyCheckResult {
-                    command: "cargo test".to_owned(),
-                    exit_code: 0,
-                    passed: true,
-                    duration_ms: 15,
-                    output_excerpt: "ok".to_owned(),
-                }],
-                findings: vec![VerifyFinding {
-                    severity: "low".to_owned(),
-                    file: Some("src/lib.rs".to_owned()),
-                    line: Some(1),
-                    summary: "nit".to_owned(),
-                    suggestion: None,
-                }],
-                summary: "all checks green".to_owned(),
-                created_at: now,
-            };
-            let rt_ok = serde_json::from_value::<RunTelemetryEvent>(serde_json::to_value(&tel)?)? == tel
-                && serde_json::from_value::<AdherenceReport>(serde_json::to_value(adherence)?)? == adherence
-                && serde_json::from_value::<DelegationPolicy>(serde_json::to_value(&policy)?)? == policy
-                && serde_json::from_value::<InboxMessage>(serde_json::to_value(&inbox)?)? == inbox
-                && serde_json::from_value::<ProgressNote>(serde_json::to_value(&note)?)? == note
-                && serde_json::from_value::<BoardPost>(serde_json::to_value(&post)?)? == post
-                && serde_json::from_value::<BoardClaim>(serde_json::to_value(&claim)?)? == claim
-                && serde_json::from_value::<BoardVoteTally>(serde_json::to_value(&tally)?)? == tally
-                && serde_json::from_value::<CoordinatorGoal>(serde_json::to_value(&goal)?)? == goal
-                && serde_json::from_value::<EventWakeRule>(serde_json::to_value(rule)?)? == rule
-                && serde_json::from_value::<VerifyVerdict>(serde_json::to_value(&verdict)?)? == verdict;
+            let rt_ok = serde_json::from_value::<DelegationPolicy>(serde_json::to_value(&policy)?)? == policy;
 
             let passed = missing_code_err && empty_code_err && mapped_ok && zero_timeout_rejected && over_max_rejected && max_ok && flags_mapped && rt_ok;
-            let bytes = estimate_json_bytes(&json!({ "tel": tel, "verdict": verdict, "goal": goal }));
+            let bytes = estimate_json_bytes(&json!({ "calls": calls, "policy": policy }));
             let ms = t0.elapsed().as_millis() as u64;
             if passed {
                     ArmOutcome::pass(1.0, 1.0, bytes, ms)
@@ -2225,58 +1104,33 @@ async fn eval_wire_auth_and_harbor(
     })
 }
 
-fn category_splits(cat_idx: usize) -> [Split; 10] {
-    match cat_idx {
-        // Categories 0, 1, 4: 2 Dev, 4 Val, 4 Test
-        0 | 1 | 4 => [
-            Split::Dev,
-            Split::Dev,
-            Split::Val,
-            Split::Val,
-            Split::Val,
-            Split::Val,
-            Split::Test,
-            Split::Test,
-            Split::Test,
-            Split::Test,
-        ],
-        // Categories 2, 3: 3 Dev, 3 Val, 4 Test
-        _ => [
-            Split::Dev,
-            Split::Dev,
-            Split::Dev,
-            Split::Val,
-            Split::Val,
-            Split::Val,
-            Split::Test,
-            Split::Test,
-            Split::Test,
-            Split::Test,
-        ],
+/// The first two tasks of a category are Dev, the last four Test, the rest Val.
+fn task_split(idx: usize, count: usize) -> Split {
+    if idx < 2 {
+        Split::Dev
+    } else if idx + 4 >= count {
+        Split::Test
+    } else {
+        Split::Val
     }
 }
 
 pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvaluation> {
     let catalog = measure_real_catalogs().await;
-    let mut results = Vec::with_capacity(runs * 50);
+    const COUNTS: [usize; 3] = [7, 10, 8];
+    let mut results = Vec::with_capacity(runs * 25);
 
     for run_index in 0..runs {
         let mut rng = SplitMix64::new(derive_run_seed(base_seed, SUITE_SALT, run_index));
-        let mut order: Vec<(usize, usize)> = Vec::with_capacity(50);
-        for cat in 0..5 {
-            for idx in 0..10 {
-                order.push((cat, idx));
-            }
-        }
+        let mut order: Vec<(usize, usize)> =
+            COUNTS.iter().enumerate().flat_map(|(cat, &n)| (0..n).map(move |idx| (cat, idx))).collect();
         rng.shuffle(&mut order);
 
         for (cat, idx) in order {
-            let split = category_splits(cat)[idx];
+            let split = task_split(idx, COUNTS[cat]);
             let r = match cat {
                 0 => eval_harness_tax_and_cache(idx, split, run_index, &catalog)?,
                 1 => eval_hygiene_protection(idx, split, run_index)?,
-                2 => eval_continual_memory_and_refine(idx, split, run_index)?,
-                3 => eval_coordinator_and_wake(idx, split, run_index)?,
                 _ => eval_wire_auth_and_harbor(idx, split, run_index).await?,
             };
             results.push(r);
@@ -2296,7 +1150,7 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
             "pass_rate",
             stats.pass_rate,
             0.96,
-            "overall Suite F upgraded pass rate",
+            "overall Suite E pass rate",
         ),
         GateCheck::gte(
             "test_split_pass_rate",
@@ -2308,13 +1162,13 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
             "harness_tax_ratio",
             harness_tax_ratio,
             1.05,
-            "startup context overhead (1 + startup_tokens / 100k; cli_instructions + catalog + memory amortized over 10x10k session)",
+            "startup context overhead (1 + startup_tokens / 100k; cli_instructions + catalog amortized over 10x10k session)",
         ),
         GateCheck::gte(
             "prefix_cache_stability",
             prefix_cache_stability,
             1.0,
-            "100% byte-identical prompt-cache prefix across depths & frozen snapshots",
+            "100% byte-identical prompt-cache prefix across depths",
         ),
         GateCheck::gte(
             "compact_bridge_byte_reduction",
@@ -2353,7 +1207,7 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
     Ok(SuiteEvaluation {
         suite_id: SUITE_ID.to_owned(),
         suite_name: SUITE_NAME.to_owned(),
-        description: "Symmetric harness-tax (startup context overhead) & prompt-cache stability, hygiene protection (binary pixels excluded from text tokens), cross-harness continual memory, strict goal transitions, exhaustive 33/33 CALLING_THREAD_METHODS & EngineRpc agent refusals, RegistryDoc/WorkspaceDoc round-trip, Code Mode SDK parity, and proto round-trip".to_owned(),
+        description: "Startup context overhead and prompt-cache stability, hygiene protection (binary pixels excluded from text tokens), CALLING_THREAD_METHODS pinning and EngineRpc agent refusals, RegistryDoc/WorkspaceDoc round-trip, Code Mode SDK parity and exec flags".to_owned(),
         results,
         stats,
         gates,

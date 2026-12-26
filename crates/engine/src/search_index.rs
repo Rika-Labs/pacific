@@ -36,7 +36,6 @@ CREATE TABLE IF NOT EXISTS threads_meta (
     depth INTEGER NOT NULL DEFAULT 0,
     tree_path TEXT,
     isolation TEXT,
-    draft INTEGER NOT NULL DEFAULT 0,
     labels_json TEXT NOT NULL DEFAULT '[]',
     branch TEXT,
     commit_shas_json TEXT NOT NULL DEFAULT '[]',
@@ -58,7 +57,6 @@ CREATE VIRTUAL TABLE IF NOT EXISTS threads_fts USING fts5(
     title,
     body,
     tools_summary,
-    artifacts_summary,
     labels,
     tokenize='porter unicode61'
 );
@@ -120,6 +118,14 @@ impl SearchIndex {
     }
 
     fn init(conn: Connection) -> Result<Self> {
+        // The index only copies what threads hold, so one with an old column is built again.
+        let outdated = conn
+            .prepare("SELECT 1 FROM pragma_table_info('threads_fts') WHERE name = 'artifacts_summary'")?
+            .exists([])?;
+        if outdated {
+            conn.execute_batch("DROP TABLE threads_fts;")
+                .context("drop outdated search index")?;
+        }
         conn.execute_batch(SCHEMA_SQL)
             .context("initialize search index schema")?;
         Ok(Self {
@@ -142,7 +148,6 @@ impl SearchIndex {
         repo_id: Option<&str>,
         child_count: usize,
         entries: &[SessionMessageEntry],
-        artifact_titles: &[String],
     ) -> Result<()> {
         let cwd_prefix = chat.cwd.as_deref();
         let mut body_parts: Vec<String> = Vec::new();
@@ -246,7 +251,6 @@ impl SearchIndex {
         let title = chat.title.as_deref().unwrap_or("");
         let body = body_parts.join("\n");
         let tools_summary = tools_parts.join("\n");
-        let artifacts_summary = artifact_titles.join("\n");
         let labels_text = chat.labels.join(" ");
         let labels_json = serde_json::to_string(&chat.labels).unwrap_or_else(|_| "[]".into());
         let commit_shas_json = serde_json::to_string(&commit_vec).unwrap_or_else(|_| "[]".into());
@@ -292,13 +296,13 @@ impl SearchIndex {
             INSERT INTO threads_meta (
                 chat_id, title, device_id, space_id, project_name, repo_id, status,
                 harness, model, parent_chat_id, root_chat_id, depth, tree_path, isolation,
-                draft, labels_json, branch, commit_shas_json, pr_numbers_json, archived,
+                labels_json, branch, commit_shas_json, pr_numbers_json, archived,
                 child_count, last_activity_ms, created_at_ms
             ) VALUES (
                 ?1, ?2, ?3, ?4, ?5, ?6, ?7,
                 ?8, ?9, ?10, ?11, ?12, ?13, ?14,
                 ?15, ?16, ?17, ?18, ?19, ?20,
-                ?21, ?22, ?23
+                ?21, ?22
             )
             ON CONFLICT(chat_id) DO UPDATE SET
                 title = excluded.title,
@@ -314,7 +318,6 @@ impl SearchIndex {
                 depth = excluded.depth,
                 tree_path = excluded.tree_path,
                 isolation = excluded.isolation,
-                draft = excluded.draft,
                 labels_json = excluded.labels_json,
                 branch = excluded.branch,
                 commit_shas_json = excluded.commit_shas_json,
@@ -339,7 +342,6 @@ impl SearchIndex {
                 chat.depth as i64,
                 chat.tree_path,
                 isolation,
-                i64::from(chat.draft),
                 labels_json,
                 chat.branch,
                 merged_commits_json,
@@ -353,14 +355,13 @@ impl SearchIndex {
 
         tx.execute("DELETE FROM threads_fts WHERE chat_id = ?1", params![chat.id])?;
         tx.execute(
-            "INSERT INTO threads_fts (chat_id, title, body, tools_summary, artifacts_summary, labels)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO threads_fts (chat_id, title, body, tools_summary, labels)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
             params![
                 chat.id,
                 title,
                 body,
                 tools_summary,
-                artifacts_summary,
                 labels_text,
             ],
         )?;
@@ -585,7 +586,7 @@ impl SearchIndex {
             SELECT
                 m.chat_id, m.title, m.device_id, m.space_id, m.project_name, m.repo_id, m.status,
                 m.harness, m.model, m.parent_chat_id, m.root_chat_id, m.depth, m.tree_path,
-                m.isolation, m.draft, m.labels_json, m.branch, m.commit_shas_json,
+                m.isolation, m.labels_json, m.branch, m.commit_shas_json,
                 m.pr_numbers_json, m.archived, m.child_count, m.last_activity_ms, m.created_at_ms
             FROM threads_meta m
             WHERE 1=1
@@ -629,15 +630,14 @@ impl SearchIndex {
                 depth: row.get::<_, i64>(11)?.clamp(0, u8::MAX as i64) as u8,
                 tree_path: row.get(12)?,
                 isolation: row.get(13)?,
-                draft: row.get::<_, i64>(14)? != 0,
-                labels_json: row.get(15)?,
-                branch: row.get(16)?,
-                commit_shas_json: row.get(17)?,
-                pr_numbers_json: row.get(18)?,
-                archived: row.get::<_, i64>(19)? != 0,
-                child_count: row.get::<_, i64>(20)?.max(0) as usize,
-                last_activity_ms: row.get(21)?,
-                created_at_ms: row.get(22)?,
+                labels_json: row.get(14)?,
+                branch: row.get(15)?,
+                commit_shas_json: row.get(16)?,
+                pr_numbers_json: row.get(17)?,
+                archived: row.get::<_, i64>(18)? != 0,
+                child_count: row.get::<_, i64>(19)?.max(-1) as usize,
+                last_activity_ms: row.get(20)?,
+                created_at_ms: row.get(21)?,
             })
         })?;
 
@@ -721,7 +721,6 @@ impl SearchIndex {
                 depth: meta.depth,
                 tree_path: meta.tree_path,
                 isolation,
-                draft: meta.draft,
                 labels,
                 branch: meta.branch,
                 child_count: meta.child_count,
@@ -1050,7 +1049,6 @@ struct MetaRow {
     depth: u8,
     tree_path: Option<String>,
     isolation: Option<String>,
-    draft: bool,
     labels_json: String,
     branch: Option<String>,
     commit_shas_json: String,
@@ -1578,7 +1576,7 @@ fn fts_matches(
         r#"
         SELECT
             f.chat_id,
-            -bm25(threads_fts, 0.0, 4.0, 1.0, 1.5, 2.0, 2.5) AS score,
+            -bm25(threads_fts, 0.0, 4.0, 1.0, 1.5, 2.5) AS score,
             snippet(threads_fts, 2, '[', ']', '…', 18) AS body_snip,
             snippet(threads_fts, 1, '[', ']', '…', 12) AS title_snip,
             snippet(threads_fts, 3, '[', ']', '…', 14) AS tools_snip
@@ -2169,7 +2167,6 @@ mod tests {
             tree_path: None,
             isolation: Some(ThreadIsolation::Worktree),
             stacked_on: None,
-            draft: false,
             labels: vec!["wave-2a".into()],
         }
     }
@@ -2255,7 +2252,6 @@ mod tests {
                     "Implemented token bucket rate limit with exponential backoff in PR #42 and commit abc1234deadbeef.",
                     now.timestamp_millis(),
                 )],
-                &["rate-limit-report.md".into()],
             )
             .unwrap();
         index
@@ -2271,7 +2267,6 @@ mod tests {
                     "Cleaned up docs; briefly mentioned rate limit once at the end.",
                     now.timestamp_millis(),
                 )],
-                &[],
             )
             .unwrap();
         index
@@ -2287,7 +2282,6 @@ mod tests {
                     "Added SQLite migration for users table (no throttling here).",
                     now.timestamp_millis(),
                 )],
-                &[],
             )
             .unwrap();
 
@@ -2348,7 +2342,6 @@ mod tests {
                     false,
                     now.timestamp_millis(),
                 )],
-                &[],
             )
             .unwrap();
         index
@@ -2367,7 +2360,6 @@ mod tests {
                     false,
                     (now - Duration::minutes(30)).timestamp_millis(),
                 )],
-                &[],
             )
             .unwrap();
         index
@@ -2387,7 +2379,6 @@ mod tests {
                     false,
                     now.timestamp_millis(),
                 )],
-                &[],
             )
             .unwrap();
 
@@ -2663,7 +2654,6 @@ mod tests {
                 None,
                 0,
                 &[text_entry("m1", MessageRole::User, "hello sqlite wal", now.timestamp_millis())],
-                &[],
             )
             .unwrap();
         }
@@ -2714,7 +2704,6 @@ mod tests {
                         "needle needle needle archived hit",
                         now.timestamp_millis(),
                     )],
-                    &[],
                 )
                 .unwrap();
         }
@@ -2733,7 +2722,6 @@ mod tests {
                     "needle single live hit",
                     now.timestamp_millis(),
                 )],
-                &[],
             )
             .unwrap();
 
@@ -2757,7 +2745,7 @@ mod tests {
         let now = Utc::now();
         let c = make_chat("c-hex", "Commit chat", Some("sp-1"), now);
         index
-            .index_chat(&c, "completed", Some("pacific"), None, 0, &[], &[])
+            .index_chat(&c, "completed", Some("pacific"), None, 0, &[])
             .unwrap();
         index
             .record_file_touch("c-hex", None, "src/lib.rs", "edit", Some("abcdef123456"), now)
@@ -2810,7 +2798,6 @@ mod tests {
                         "needle needle needle unrelated noise",
                         now.timestamp_millis(),
                     )],
-                    &[],
                 )
                 .unwrap();
         }
@@ -2830,7 +2817,6 @@ mod tests {
                     "needle once in commit cafebabe1234 PR #777",
                     now.timestamp_millis(),
                 )],
-                &[],
             )
             .unwrap();
 

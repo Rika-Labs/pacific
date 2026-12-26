@@ -1478,7 +1478,6 @@ impl RegistryDoc {
                 opt_str(thread.isolation.as_ref().map(pacific_proto::ThreadIsolation::as_str)),
             ),
             ("stackedOn", opt_str(thread.stacked_on.as_deref())),
-            ("draft", if thread.draft { json!(true) } else { Value::Null }),
             (
                 "labels",
                 if thread.labels.is_empty() {
@@ -1515,7 +1514,6 @@ impl RegistryDoc {
         tree_path: Option<Option<&str>>,
         isolation: Option<Option<pacific_proto::ThreadIsolation>>,
         stacked_on: Option<Option<&str>>,
-        draft: Option<bool>,
         labels: Option<&[String]>,
     ) -> Result<bool, DocError> {
         if !self.row_exists(KIND_THREADS, thread_id) {
@@ -1540,9 +1538,6 @@ impl RegistryDoc {
         if let Some(stacked) = stacked_on {
             set.insert("stackedOn".into(), opt_str(stacked));
         }
-        if let Some(d) = draft {
-            set.insert("draft".into(), if d { json!(true) } else { Value::Null });
-        }
         if let Some(lbls) = labels {
             set.insert(
                 "labels".into(),
@@ -1556,19 +1551,6 @@ impl RegistryDoc {
         if !set.is_empty() {
             self.write(KIND_THREADS, thread_id, OpKind::Update, set);
         }
-        Ok(true)
-    }
-
-    pub fn set_thread_draft(&mut self, thread_id: &str, draft: bool) -> Result<bool, DocError> {
-        if !self.row_exists(KIND_THREADS, thread_id) {
-            return Ok(false);
-        }
-        self.write(
-            KIND_THREADS,
-            thread_id,
-            OpKind::Update,
-            fields([("draft", if draft { json!(true) } else { Value::Null })]),
-        );
         Ok(true)
     }
 
@@ -2141,7 +2123,6 @@ impl RegistryDoc {
                         opt_str(thread.isolation.as_ref().map(pacific_proto::ThreadIsolation::as_str)),
                     ),
                     ("stackedOn", opt_str(thread.stacked_on.as_deref())),
-                    ("draft", if thread.draft { json!(true) } else { Value::Null }),
                     (
                         "labels",
                         if thread.labels.is_empty() {

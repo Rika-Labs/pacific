@@ -15,14 +15,14 @@ use pacific_engine::search_index::{
     SearchIndex, extract_thread_ids_from_commit_message, format_thread_commit_trailer,
 };
 use pacific_proto::{
-    AccessMode, ConversationSourceContext, Device, FailureClass, HarnessId, SandboxLevel, Session,
+    AccessMode, ConversationSourceContext, Device, HarnessId, SandboxLevel, Session,
     SessionStatus, Space, SpaceDiscoveryItem, Thread, ThreadConfig, ThreadIsolation, ToolCall,
 };
 use tempfile::TempDir;
 
 use crate::harness::{category_pass_rate, estimate_json_bytes, mean_turns};
 use crate::stats::{SplitMix64, compute_stats, derive_run_seed};
-use crate::types::{ArmOutcome, GateCheck, TaskResult, Split, SuiteEvaluation};
+use crate::types::{ArmOutcome, FailureClass, GateCheck, TaskResult, Split, SuiteEvaluation};
 
 pub const SUITE_ID: &str = "discover";
 pub const SUITE_NAME: &str = "DiscoverBench";
@@ -136,7 +136,6 @@ struct ThreadRecord {
     repo_id: String,
     child_count: usize,
     entries: Vec<SessionMessageEntry>,
-    artifact_titles: Vec<String>,
     extra_touches: Vec<(String, String, Option<String>, DateTime<Utc>)>,
 }
 
@@ -542,7 +541,6 @@ fn build_corpus(rng: &mut SplitMix64) -> Result<Corpus> {
             repo_id: sp_obj.repository_id.clone().unwrap_or_default(),
             child_count: 0,
             entries: vec![text_entry(&format!("{id}-m1"), MessageRole::Assistant, body, ts.timestamp_millis(), &sp_obj.device_id)],
-            artifact_titles: vec![],
             extra_touches: vec![],
         });
         targets.insert(key.into(), id);
@@ -696,7 +694,6 @@ fn build_corpus(rng: &mut SplitMix64) -> Result<Corpus> {
             repo_id: sp_obj.repository_id.clone().unwrap_or_default(),
             child_count: 0,
             entries: vec![tool_entry(&format!("{id}-t1"), call.clone(), Some("ok"), false, ts.timestamp_millis(), &sp_obj.device_id)],
-            artifact_titles: vec![],
             extra_touches: vec![],
         });
         targets.insert(key.into(), id);
@@ -740,7 +737,6 @@ fn build_corpus(rng: &mut SplitMix64) -> Result<Corpus> {
             repo_id: sp_obj.repository_id.clone().unwrap_or_default(),
             child_count: 0,
             entries: vec![tool_entry(&format!("{id}-t1"), call.clone(), Some("ok"), false, ts.timestamp_millis(), &sp_obj.device_id)],
-            artifact_titles: vec![],
             extra_touches: vec![],
         });
         aux_ids.insert(key.into(), id);
@@ -759,7 +755,6 @@ fn build_corpus(rng: &mut SplitMix64) -> Result<Corpus> {
             repo_id: "github.com/acme/billing-api".into(),
             child_count: 0,
             entries: vec![text_entry("m-dsl1", MessageRole::Assistant, "Deduplicated the invoice webhook delivery queue using idempotency keys.", ts.timestamp_millis(), "dev-linux")],
-            artifact_titles: vec![],
             extra_touches: vec![],
         });
         targets.insert("dsl_project".into(), id);
@@ -776,7 +771,6 @@ fn build_corpus(rng: &mut SplitMix64) -> Result<Corpus> {
             repo_id: "github.com/acme/auth-core".into(),
             child_count: 0,
             entries: vec![text_entry("m-dsl2", MessageRole::Assistant, "Added JWKS overlap window during automated keystore rotation.", ts.timestamp_millis(), "dev-studio")],
-            artifact_titles: vec![],
             extra_touches: vec![],
         });
         targets.insert("dsl_repo_harness".into(), id);
@@ -793,7 +787,6 @@ fn build_corpus(rng: &mut SplitMix64) -> Result<Corpus> {
             repo_id: "github.com/acme/dag-ui".into(),
             child_count: 0,
             entries: vec![text_entry("m-dsl3", MessageRole::Assistant, "Metal pipeline aborted on missing uniform binding.", ts.timestamp_millis(), "dev-studio")],
-            artifact_titles: vec![],
             extra_touches: vec![],
         });
         targets.insert("dsl_device_status".into(), id);
@@ -810,7 +803,6 @@ fn build_corpus(rng: &mut SplitMix64) -> Result<Corpus> {
             repo_id: "github.com/acme/edge-gateway".into(),
             child_count: 0,
             entries: vec![text_entry("m-dsl4", MessageRole::Assistant, "Tightened Content-Security-Policy to drop unsafe-eval.", ts.timestamp_millis(), "dev-macbook")],
-            artifact_titles: vec![],
             extra_touches: vec![],
         });
         targets.insert("dsl_model_label".into(), id);
@@ -827,7 +819,6 @@ fn build_corpus(rng: &mut SplitMix64) -> Result<Corpus> {
             repo_id: "github.com/acme/pacific".into(),
             child_count: 0,
             entries: vec![text_entry("m-dsl5", MessageRole::Assistant, "Acquired write locks in canonical order to eliminate cycle.", ts.timestamp_millis(), "dev-macbook")],
-            artifact_titles: vec![],
             extra_touches: vec![],
         });
         targets.insert("dsl_branch".into(), id);
@@ -852,7 +843,6 @@ fn build_corpus(rng: &mut SplitMix64) -> Result<Corpus> {
             repo_id: "github.com/acme/wal-storage".into(),
             child_count: 0,
             entries: vec![text_entry("m-dsl6", MessageRole::Assistant, "Verified CRC32C trailer on WAL replay commit 9f4c2a1b.", ts.timestamp_millis(), "dev-linux")],
-            artifact_titles: vec![],
             extra_touches: vec![],
         });
         targets.insert("dsl_commit".into(), id);
@@ -869,7 +859,6 @@ fn build_corpus(rng: &mut SplitMix64) -> Result<Corpus> {
             repo_id: "github.com/acme/pacific".into(),
             child_count: 0,
             entries: vec![text_entry("m-dsl7", MessageRole::Assistant, "Merged PR #418 adding adaptive event coalescing.", ts.timestamp_millis(), "dev-macbook")],
-            artifact_titles: vec![],
             extra_touches: vec![],
         });
         targets.insert("dsl_pr".into(), id);
@@ -910,7 +899,6 @@ fn build_corpus(rng: &mut SplitMix64) -> Result<Corpus> {
                 repo_id: "github.com/acme/pacific".into(),
                 child_count: cc,
                 entries: vec![text_entry(&format!("{cid}-m"), MessageRole::Assistant, msg, ts0.timestamp_millis(), &cdev)],
-                artifact_titles: vec![],
                 extra_touches: extra,
             });
         }
@@ -931,7 +919,6 @@ fn build_corpus(rng: &mut SplitMix64) -> Result<Corpus> {
             repo_id: "github.com/acme/auth-core".into(),
             child_count: 0,
             entries: vec![text_entry("m-dsl10", MessageRole::Assistant, "Archived SAML bridge retirement plan after cutover.", ts.timestamp_millis(), "dev-studio")],
-            artifact_titles: vec![],
             extra_touches: vec![],
         });
         targets.insert("dsl_archived_window".into(), id);
@@ -981,7 +968,6 @@ fn build_corpus(rng: &mut SplitMix64) -> Result<Corpus> {
                 ts.timestamp_millis(),
                 &sp_obj.device_id,
             )],
-            artifact_titles: vec![],
             extra_touches: vec![(format!("src/{key}.rs"), "edit".into(), Some(sha.into()), ts)],
         });
         thread_commit_shas.insert(id.clone(), sha.into());
@@ -1025,7 +1011,6 @@ fn build_corpus(rng: &mut SplitMix64) -> Result<Corpus> {
                 ts.timestamp_millis(),
                 &sp_obj.device_id,
             )],
-            artifact_titles: vec![],
             extra_touches: vec![],
         });
     }
@@ -1064,7 +1049,6 @@ fn build_corpus(rng: &mut SplitMix64) -> Result<Corpus> {
                 ts.timestamp_millis(),
                 &sp_obj.device_id,
             )],
-            artifact_titles: vec![],
             extra_touches: vec![],
         });
     }
@@ -1171,7 +1155,6 @@ fn build_corpus(rng: &mut SplitMix64) -> Result<Corpus> {
                 text_entry(&format!("{id}-m1"), MessageRole::User, topic, ts.timestamp_millis(), &sp_obj.device_id),
                 tool_entry(&format!("{id}-t1"), op_call, Some("done"), false, ts.timestamp_millis() + 500, &sp_obj.device_id),
             ],
-            artifact_titles: vec![],
             extra_touches: vec![],
         });
         idx += 1;
@@ -1190,7 +1173,6 @@ fn build_corpus(rng: &mut SplitMix64) -> Result<Corpus> {
             (!rec.repo_id.is_empty()).then_some(rec.repo_id.as_str()),
             rec.child_count,
             &rec.entries,
-            &rec.artifact_titles,
         )?;
         for (path, op, sha, ts) in &rec.extra_touches {
             index.record_file_touch(
@@ -1889,7 +1871,6 @@ fn make_chat(
         tree_path,
         isolation: Some(ThreadIsolation::Worktree),
         stacked_on: None,
-        draft: false,
         labels,
     }
 }

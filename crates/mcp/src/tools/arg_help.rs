@@ -27,21 +27,14 @@ pub(crate) const EVERYDAY: &[&str] = &[
     "stay_silent",
 ];
 
-/// Groups no agent used in 188 live trials. They work, and a search or `--all` shows them, but a plain
-/// listing leaves them out.
-const RARE: &[&str] = &[
-    "board_", "artifact_", "memory_", "refine_", "inbox_", "progress_note", "verify_thread", "start_draft_threads",
-    "coordinator_goal", "event_wake_policy", "telemetry_summary",
-];
-
 /// The most tools a search returns: past the first few they share a word and nothing else.
 pub(crate) const MAX_SEARCH_RESULTS: usize = 8;
 
-/// `names` that are neither everyday nor rare tools, grouped by the word before their first underscore when
+/// `names` that are not everyday tools, grouped by the word before their first underscore when
 /// several share it.
 pub(crate) fn grouped<'a>(names: impl Iterator<Item = &'a str>) -> Vec<(String, Vec<&'a str>)> {
     let names: Vec<&str> = names
-        .filter(|n| !EVERYDAY.contains(n) && !RARE.iter().any(|rare| n.starts_with(rare)))
+        .filter(|n| !EVERYDAY.contains(n))
         .collect();
     let prefix = |n: &str| n.split('_').next().unwrap_or(n).to_owned();
     let mut groups: Vec<(String, Vec<&str>)> = Vec::new();
@@ -69,20 +62,10 @@ const ALIASES: &[(&str, &str, &str)] = &[
     ("find_threads", "q", "query"),
     ("find_threads", "search", "query"),
     ("discover_spaces", "q", "query"),
-    ("memory_search", "q", "query"),
     ("read_thread", "query", "question"),
     ("read_thread", "chat", "thread"),
     ("get_thread", "chat", "thread"),
     ("stop_tree", "chat", "thread"),
-    ("verify_thread", "chat", "thread"),
-    ("verify_thread", "acceptance_spec", "spec"),
-    ("start_draft_threads", "chat_ids", "thread_ids"),
-    ("board_post", "message", "body"),
-    ("board_release", "mark_completed", "completed"),
-    ("artifact_write", "text", "content"),
-    ("memory_upsert", "key", "path"),
-    ("refine_rollback", "refinement_id", "id"),
-    ("event_wake_policy", "chat_id", "thread_id"),
 ];
 
 /// Gives arguments sent under another name their own, unless both were sent.
@@ -132,9 +115,6 @@ fn example(tool: &str) -> Option<Value> {
         "send_message" => json!({ "thread": "3f2a91c0", "text": "Also cover the empty-list case." }),
         "run_command" => json!({ "command": "cargo test -p auth", "timeout_secs": 300 }),
         "wait_on_background" => json!({ "task_ids": ["b1f2"] }),
-        "board_claim" => json!({ "key": "auth-module", "write_scopes": ["crates/auth/**"], "ttl_secs": 1800 }),
-        "artifact_write" => json!({ "path": "plans/api.md", "content": "# API plan\n…" }),
-        "verify_thread" => json!({ "thread": "3f2a91c0", "spec": "login_expires passes 20 times in a row", "checks": ["cargo test -p auth login_expires"] }),
         "pacific_exec" => json!({ "code": "const { hits } = await pacific.find_threads({ query: 'refresh token', limit: 5 }); return await Promise.all(hits.map(h => pacific.read_thread({ thread: h.threadId, question: 'What was the cause?' })));" }),
         _ => return None,
     })
@@ -185,7 +165,6 @@ fn help(tool: &str, param: &str) -> Option<&'static str> {
         ("create_thread", "isolation") => "worktree: its own checkout and branch; use it when several threads change the same project at once. shared: your folder. cloud: its own machine.",
         ("create_thread", "worktree") => "Give it its own Git worktree on a new branch.",
         ("create_thread", "stacked_on") => "Thread or branch whose work this one builds on.",
-        ("create_thread", "draft") => "Create it without starting it; start it with start_draft_threads.",
         ("create_thread", "labels") => "Labels to find it by later (find_threads label:).",
         ("create_thread" | "send_message", "wait") => "Block until the turn ends. Only for something short you can't go on without.",
         (_, "timeout_secs") => "Most seconds to wait.",
@@ -212,105 +191,11 @@ fn help(tool: &str, param: &str) -> Option<&'static str> {
         ("discover_spaces", "include_worktrees") => "List Git worktrees too (default true).",
         ("discover_spaces", "has_active_threads") => "true: only projects where a thread is working now.",
 
-        ("start_draft_threads", "thread_ids") => "Ids of the drafts to start.",
         ("stop_tree", "thread") => "Thread to stop, with everything it started. Defaults to yours.",
         ("stop_tree", "reason") => "Why, for the record.",
-        ("progress_note", "message") => "One line on where the work stands. Your parent can see it; it doesn't wake them.",
-        ("inbox_read", "class") => "Only items of this kind, as inbox_count names them.",
-        ("inbox_read", "sender") => "Only items from this sender.",
-
-        ("artifact_export", "path") => "The artifact's path.",
-        ("artifact_export", "destination") => "File to write, relative to the workspace.",
-        ("artifact_export", "dest_rel_path") => "Same as destination.",
-        ("artifact_export", "workspace_root") => "Workspace folder. Defaults to yours.",
-        ("artifact_list", "prefix") => "Only paths that start with this.",
-        ("artifact_read", "offset") => "First line to return, from 0.",
-        ("artifact_read", "limit") => "Most lines to return.",
-        ("artifact_read" | "artifact_write" | "artifact_patch", "path") => "Path in the shared Drive, like plans/api.md. Not a file on disk.",
-        ("artifact_write", "content") => "The whole new content.",
-        ("artifact_write", "content_type") => "MIME type. Defaults to text.",
-        ("artifact_patch", "target") => "Exact text to replace. It has to occur once.",
-        ("artifact_patch", "replacement") => "Text to put there.",
-        ("artifact_copy", "from") => "Path to copy.",
-        ("artifact_copy", "to") => "Path for the copy.",
-        (_, "expected_revision") => "The revision you read. The write fails if someone changed it since.",
-
-        ("board_post" | "board_read", "topic") => "Topic name, agreed with the other threads.",
-        ("board_post", "body") => "The post. It wakes nobody.",
-        ("board_post", "key") => "Posting again with the same key replaces the earlier post.",
-        ("board_post", "metadata") => "Extra JSON to keep with it.",
-        ("board_read", "since_seq") => "Only posts after this number (the last read's nextSeq).",
-        ("board_claim", "key") => "Name of what you're claiming. Others who claim it are refused until you release it.",
-        ("board_claim", "write_scopes") => "Paths or globs you're about to change.",
-        ("board_claim", "blocked_by") => "Claims that have to be released first.",
-        ("board_claim", "ttl_secs") => "Seconds until the claim lapses on its own.",
-        ("board_claim", "note") => "What you're doing with it.",
-        ("board_release", "key") => "The claim to release.",
-        ("board_release", "completed") => "true marks the work as done, which unblocks claims waiting on it.",
-        ("board_vote" | "board_tally", "proposal_id") => "The proposal's id.",
-        ("board_vote", "choice") => "Your choice.",
-        ("board_vote", "rationale") => "Why.",
-        ("board_tally", "quorum") => "Votes needed for a result.",
-
-        ("verify_thread", "thread") => "Thread whose work to check.",
-        ("verify_thread", "spec") => "What has to be true for the work to pass.",
-        ("verify_thread", "checks") => "Commands that have to succeed.",
-        ("verify_thread", "repo_diff") => "The diff to review. Defaults to the thread's own changes.",
-        ("verify_thread", "changed_files") => "Files the work changed.",
-        ("verify_thread", "harness") => "Agent that does the checking. Defaults to one from another vendor.",
-        ("verify_thread", "model") => "Model that does the checking.",
-        ("verify_thread", "cwd") => "Folder to run the checks in. Defaults to the thread's.",
-        ("verify_thread", "blind") => "Hide the thread's own claims from the checker.",
-
-        ("memory_search", "query") => "Words to look for.",
-        ("memory_upsert", "path") => "Name of the entry, like testing/flaky.md. Writing to it again replaces it.",
-        ("memory_upsert", "content") => "The whole entry.",
-        ("memory_upsert", "title") => "A short title.",
-        ("memory_upsert", "metadata") => "Extra JSON to keep with it.",
-        ("memory_delete", "id") => "The entry's id. Or give its path.",
-        ("memory_delete", "path") => "The entry's path, when you don't have its id.",
-        ("memory_snapshot", "max_chars") => "Shorten the snapshot to this many characters.",
-        ("memory_snapshot", "project_id") => "Project whose memory to include.",
-        ("memory_upsert" | "memory_list" | "memory_search", "kind") => "prompt, memory, skill or subagent.",
-        (_, "scope") => "Who sees it: global, space, project or thread.",
 
         ("create_plugin", "description") => "What the plugin does, in a sentence.",
         ("create_plugin", "permissions") => "What it may do, from the list above. The person is asked to allow them.",
-
-        ("refine_record", "trigger") => "What prompted the change.",
-        ("refine_record", "evidence") => "What showed it was needed.",
-        ("refine_record", "outcome") => "What happened after.",
-        ("refine_record", "ops") => "The edits, as JSON operations.",
-        ("refine_record", "changes") => "The edits, in words.",
-        ("refine_rollback", "id") => "The refinement to undo.",
-        ("refine_rollback", "reason") => "Why.",
-
-        ("coordinator_goal", "action") => "What to do with the goal.",
-        ("coordinator_goal", "id" | "goal_id") => "The goal's id.",
-        ("coordinator_goal", "title") => "Short name of the goal.",
-        ("coordinator_goal", "kind") => "The goal's type and its settings, as JSON.",
-        ("coordinator_goal", "coordinator_chat_id") => "Thread that runs the goal. Defaults to yours.",
-        ("coordinator_goal", "swarm_shape") => "How the work is split between threads.",
-        ("coordinator_goal", "budget_usd") => "Most to spend, in US dollars.",
-        ("coordinator_goal", "max_concurrent") => "Most threads working at once.",
-        ("coordinator_goal", "allowed_models") => "Models its threads may use.",
-        ("coordinator_goal", "approved") => "For decide: whether it's approved.",
-        ("coordinator_goal", "value") => "For observe: the measured value.",
-        ("coordinator_goal", "note") => "For observe or decide: a remark.",
-        ("coordinator_goal", "summary") => "For complete: what was achieved.",
-        ("coordinator_goal", "docs") => "For set_docs: the documents, as JSON.",
-        ("coordinator_goal", "doc_kind") => "Which document to set or read.",
-        ("coordinator_goal", "content") => "That document's text.",
-
-        ("event_wake_policy", "action") => "Read the rules, set them for a space or thread, or evaluate one event against them.",
-        ("event_wake_policy", "thread_id") => "Thread the rules are for. Defaults to yours.",
-        ("event_wake_policy", "event") => "The event, for set or evaluate.",
-        ("event_wake_policy", "rule_action") => "What the event does.",
-        ("event_wake_policy", "rules") => "All the rules at once, as JSON.",
-
-        ("telemetry_summary", "run_id") => "One run. Omit for the whole tree.",
-        ("telemetry_summary", "since_secs") => "Only the last this many seconds.",
-        ("telemetry_summary", "include_events") => "Return each event too.",
 
         ("pacific_exec", "code") => "JavaScript, run as an async function body: `return` what you want back. `pacific.<tool name>({...})` calls a tool.",
         ("pacific_exec", "run_id") => "Names this run, so a later one can resume it.",
@@ -362,20 +247,20 @@ mod tests {
                 }
             }
         }
-        assert!(checked >= 10, "{checked}");
+        assert!(checked >= 8, "{checked}");
     }
 
     #[test]
     fn other_names_for_an_argument_are_taken_and_never_overwrite_it() {
         assert_eq!(canonical("find_threads", json!({ "q": "a" })), json!({ "query": "a" }));
-        assert_eq!(canonical("verify_thread", json!({ "chat": "t" })), json!({ "thread": "t" }));
+        assert_eq!(canonical("get_thread", json!({ "chat": "t" })), json!({ "thread": "t" }));
         let both = json!({ "q": "a", "query": "b" });
         assert_eq!(canonical("find_threads", both.clone()), both);
     }
 
     #[test]
     fn the_rest_of_the_tools_are_grouped_by_their_first_word() {
-        let groups = grouped(["whoami", "mcp_tools", "mcp_call", "board_post", "stop_tree", "list_themes"].into_iter());
+        let groups = grouped(["whoami", "mcp_tools", "mcp_call", "stop_tree", "list_themes"].into_iter());
         assert_eq!(groups, [
             ("mcp".to_owned(), vec!["mcp_tools", "mcp_call"]),
             ("other".to_owned(), vec!["stop_tree", "list_themes"]),

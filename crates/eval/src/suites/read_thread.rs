@@ -18,11 +18,11 @@ use pacific_doc::{MessagePart, MessageRole, MessageStatus, SessionMessageEntry};
 use pacific_engine::thread_reader::{
     ExtractedMatch, ReadThreadOptions, ReadThreadResult, ThreadReadHeader, read_thread_sync,
 };
-use pacific_proto::{FailureClass, ReadThreadMode, ToolCall};
+use pacific_proto::{ReadThreadMode, ToolCall};
 
 use crate::harness::{category_pass_rate, estimate_json_bytes, mean_metric};
 use crate::stats::{SplitMix64, compute_stats, derive_run_seed};
-use crate::types::{ArmOutcome, GateCheck, TaskResult, Split, SuiteEvaluation};
+use crate::types::{ArmOutcome, FailureClass, GateCheck, TaskResult, Split, SuiteEvaluation};
 
 pub const SUITE_ID: &str = "read_thread";
 pub const SUITE_NAME: &str = "ReadThreadBench";
@@ -190,7 +190,6 @@ fn evaluate_task(task: &ReadTask) -> ArmOutcome {
     let result = read_thread_sync(
         task.header.clone(),
         &task.entries,
-        Vec::new(),
         Vec::new(),
         &task.options,
     );

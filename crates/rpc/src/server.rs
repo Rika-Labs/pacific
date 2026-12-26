@@ -212,27 +212,7 @@ pub const CALLING_THREAD_METHODS: &[&str] = &[
     crate::methods::NOTE_HANDED,
     crate::methods::LIST_DELEGATED_TASKS,
     crate::methods::SAVE_ARTIFACT,
-    crate::methods::RECORD_PROGRESS_NOTE,
-    crate::methods::INBOX_READ,
-    crate::methods::INBOX_COUNT,
-    crate::methods::START_DRAFT_THREADS,
     crate::methods::STOP_TREE_CASCADE,
-    crate::methods::ARTIFACT_READ,
-    crate::methods::ARTIFACT_WRITE,
-    crate::methods::ARTIFACT_PATCH,
-    crate::methods::ARTIFACT_LIST,
-    crate::methods::ARTIFACT_COPY,
-    crate::methods::ARTIFACT_EXPORT,
-    crate::methods::BOARD_POST,
-    crate::methods::BOARD_READ,
-    crate::methods::BOARD_CLAIM,
-    crate::methods::BOARD_RELEASE,
-    crate::methods::BOARD_VOTE,
-    crate::methods::BOARD_TALLY,
-    crate::methods::VERIFY_THREAD,
-    crate::methods::REFINE_RECORD,
-    crate::methods::COORDINATOR_GOAL,
-    crate::methods::EVENT_WAKE_POLICY,
     crate::methods::CODEMODE_EXEC,
 ];
 
@@ -459,11 +439,6 @@ mod tests {
 
         for method in [
             crate::methods::SAVE_ARTIFACT,
-            crate::methods::RECORD_PROGRESS_NOTE,
-            crate::methods::INBOX_READ,
-            crate::methods::BOARD_CLAIM,
-            crate::methods::ARTIFACT_WRITE,
-            crate::methods::VERIFY_THREAD,
             crate::methods::CODEMODE_EXEC,
         ] {
             let err = guarded
@@ -500,9 +475,8 @@ mod tests {
             inner: Arc::new(Recorder(Mutex::new(Vec::new()))),
             thread: Some("ws-thread".into()),
         });
-        assert_eq!(CALLING_THREAD_METHODS.len(), 33);
+        assert_eq!(CALLING_THREAD_METHODS.len(), 13);
         assert!(!CALLING_THREAD_METHODS.contains(&crate::methods::TREE_POLICY_SET));
-        assert!(!CALLING_THREAD_METHODS.contains(&crate::methods::REFINE_ROLLBACK));
         for &method in CALLING_THREAD_METHODS {
             assert!(crate::agent_allowed(method), "expected {method} to be agent_allowed");
             let err = bound
@@ -535,12 +509,6 @@ mod tests {
             .err()
             .expect("agent must be refused TREE_POLICY_SET");
         assert!(policy_err.to_string().contains("isn't open to agents"), "{policy_err}");
-        let rollback_err = unbound
-            .handle(crate::methods::REFINE_ROLLBACK, serde_json::json!({ "chatId": "any" }))
-            .await
-            .err()
-            .expect("agent must be refused REFINE_ROLLBACK");
-        assert!(rollback_err.to_string().contains("isn't open to agents"), "{rollback_err}");
     }
 
     #[tokio::test]
@@ -577,7 +545,6 @@ mod tests {
                 crate::methods::PUBLISH_VISUAL,
                 crate::methods::PUBLISH_IMAGE,
                 crate::methods::SAVE_ARTIFACT,
-                crate::methods::INBOX_READ,
             ]
             .into_iter()
             .enumerate()

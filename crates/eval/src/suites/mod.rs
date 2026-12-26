@@ -1,6 +1,5 @@
-//! The 6 strict evaluation suites for Pacific's meta-harness.
+//! The 5 strict evaluation suites for Pacific's meta-harness.
 
-pub mod coord;
 pub mod discover;
 pub mod external;
 pub mod nest_rlm;

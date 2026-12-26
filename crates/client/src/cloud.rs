@@ -736,7 +736,6 @@ impl Client {
             tree_path: None,
             isolation: None,
             stacked_on: None,
-            draft: false,
             labels: Vec::new(),
         };
         self.inner.registry_write(|doc| doc.upsert_thread(&thread))?;

@@ -915,7 +915,6 @@ impl Client {
             tree_path: None,
             isolation: None,
             stacked_on: None,
-            draft: false,
             labels: Vec::new(),
         };
         let id = thread.id.clone();
@@ -1021,7 +1020,6 @@ impl Client {
             tree_path: None,
             isolation: None,
             stacked_on: None,
-            draft: false,
             labels: Vec::new(),
         };
         let id = thread.id.clone();

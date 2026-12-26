@@ -46,7 +46,6 @@ fn thread(id: &str, device_id: &str) -> Thread {
         tree_path: None,
         isolation: None,
         stacked_on: None,
-        draft: false,
         labels: Vec::new(),
     }
 }

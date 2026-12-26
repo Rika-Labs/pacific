@@ -839,8 +839,6 @@ enum MutateParams {
         #[serde(default)]
         stacked_on: Option<String>,
         #[serde(default)]
-        draft: bool,
-        #[serde(default)]
         labels: Vec<String>,
         #[serde(default, deserialize_with = "pacific_proto::lenient_thread_role")]
         role: Option<pacific_proto::ThreadRole>,
@@ -1078,10 +1076,6 @@ impl EngineRpc {
         &self.doc_host
     }
 
-    pub(crate) fn registry(&self) -> &std::sync::Arc<HarnessRegistry> {
-        &self.registry
-    }
-
     pub(crate) fn mcp_servers_opt(&self) -> Option<&std::sync::Arc<crate::mcp_servers::McpServers>> {
         self.mcp_servers.as_ref()
     }
@@ -1095,7 +1089,6 @@ impl EngineRpc {
         tree_path: Option<String>,
         isolation: Option<pacific_proto::ThreadIsolation>,
         stacked_on: Option<String>,
-        draft: bool,
         labels: Vec<String>,
     ) -> crate::workspace_host::ChatMetaOverlay {
         let is_agent = matches!(pacific_rpc::caller(), pacific_rpc::Caller::Agent { .. });
@@ -1125,7 +1118,6 @@ impl EngineRpc {
             tree_path: derived_tree_path,
             isolation,
             stacked_on,
-            draft: draft.then_some(true),
             labels: (!labels.is_empty()).then_some(labels),
         }
     }
@@ -2530,7 +2522,6 @@ impl EngineRpc {
                 tree_path,
                 isolation,
                 stacked_on,
-                draft,
                 labels,
                 role,
                 goal,
@@ -2568,7 +2559,6 @@ impl EngineRpc {
                     tree_path,
                     isolation,
                     stacked_on,
-                    draft,
                     labels,
                 );
                 if coordination == pacific_proto::Coordination::default() {
@@ -2782,7 +2772,6 @@ impl EngineRpc {
                     .collect();
                 let children: Vec<String> = children.into_iter().map(|(id, _)| id).collect();
                 self.voice.retire_thread(&thread_id);
-                self.sessions.prune_frozen_context(&thread_id);
                 self.workspace.delete_thread(&thread_id).map_err(failed)?;
                 self.doc_host.purge_thread(&thread_id);
                 self.artifacts().forget(&thread_id);
@@ -2791,7 +2780,6 @@ impl EngineRpc {
                 }
                 for child in &children {
                     self.voice.retire_thread(child);
-                    self.sessions.prune_frozen_context(child);
                     if let Err(err) = self.workspace.delete_thread(child) {
                         tracing::warn!(thread = %child, error = %err, "deleting a deleted thread's child failed");
                     }
@@ -3988,19 +3976,6 @@ impl EngineRpc {
                     )
                     .map_err(RpcError::Failed)?;
                 slot_guard.commit();
-                self.meta_harness.record_event(
-                    &root_chat_id,
-                    Some(&child),
-                    &child.id,
-                    pacific_proto::RunTelemetryEventKind::DelegationSpawned,
-                    None,
-                    serde_json::json!({
-                        "parentChatId": p.thread_id,
-                        "taskId": task.task_id,
-                        "depth": derived_depth,
-                        "treePath": derived_tree_path,
-                    }),
-                );
                 RpcReply::value(&task)
             }
             methods::UPDATE_DELEGATED_TASK => {
@@ -5441,7 +5416,6 @@ impl RpcService for EngineRpc {
                     tree_path,
                     isolation,
                     stacked_on,
-                    draft,
                     labels,
                     role,
                     goal,
@@ -5468,7 +5442,6 @@ impl RpcService for EngineRpc {
                         tree_path.clone(),
                         *isolation,
                         stacked_on.clone(),
-                        *draft,
                         labels.clone(),
                     );
                     if host.row_written {

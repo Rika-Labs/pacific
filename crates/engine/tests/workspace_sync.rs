@@ -727,7 +727,6 @@ async fn legacy_workspace_doc_migrates_instantly_on_first_boot() {
                 tree_path: None,
                 isolation: None,
                 stacked_on: None,
-                draft: false,
                 labels: Vec::new(),
             })
             .unwrap();

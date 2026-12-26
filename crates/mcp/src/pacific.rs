@@ -1072,7 +1072,6 @@ mod tests {
             tree_path: None,
             isolation: None,
             stacked_on: None,
-            draft: false,
             labels: Vec::new(),
             role: None,
             goal: None,

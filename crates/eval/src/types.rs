@@ -1,8 +1,7 @@
-//! Shared data model for Pacific's strict 6-suite evaluation & hill-climbing harness.
+//! Shared data model for Pacific's strict 5-suite evaluation & hill-climbing harness.
 
 use std::collections::BTreeMap;
 
-use pacific_proto::{AdherenceReport, FailureClass};
 use serde::{Deserialize, Serialize};
 
 /// Dataset partition for leak-free evaluation.
@@ -33,7 +32,7 @@ pub struct EvalConfig {
     pub seed: u64,
     /// When true, requires `runs >= 3` and any failed strict gate causes a non-zero exit / error.
     pub strict: bool,
-    /// Optional subset of suite names (empty means all 6 suites).
+    /// Optional subset of suite names (empty means all 5 suites).
     pub suites: Vec<String>,
 }
 
@@ -46,6 +45,18 @@ impl Default for EvalConfig {
             suites: Vec::new(),
         }
     }
+}
+
+/// Why a task failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureClass {
+    Reason,
+    Verify,
+    Time,
+    MaxTurns,
+    Hang,
+    Error,
 }
 
 /// How one task went on one seed.
@@ -65,9 +76,6 @@ pub struct ArmOutcome {
     /// Optional failure taxonomy when `passed == false`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure_class: Option<FailureClass>,
-    /// Optional 6-axis OpenCollab adherence report (for multi-agent / tree tasks).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub adherence: Option<AdherenceReport>,
     /// Suite-specific numeric measurements (e.g., `compression_ratio`, `stale_hit`, `orphans`,
     /// `leakage`, `harness_tax_ratio`, `cache_stable`, `sandbox_contained`, `refusal_enforced`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -87,7 +95,6 @@ impl ArmOutcome {
             payload_bytes,
             latency_ms,
             failure_class: None,
-            adherence: None,
             metrics: BTreeMap::new(),
             note: String::new(),
         }
@@ -109,7 +116,6 @@ impl ArmOutcome {
             payload_bytes,
             latency_ms,
             failure_class: Some(failure_class),
-            adherence: None,
             metrics: BTreeMap::new(),
             note: note.into(),
         }
@@ -117,11 +123,6 @@ impl ArmOutcome {
 
     pub fn with_metric(mut self, key: impl Into<String>, val: f64) -> Self {
         self.metrics.insert(key.into(), val);
-        self
-    }
-
-    pub fn with_adherence(mut self, report: AdherenceReport) -> Self {
-        self.adherence = Some(report);
         self
     }
 

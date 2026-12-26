@@ -177,7 +177,7 @@ fn catalog() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "create_thread",
-            description: "Create a subagent (default with parent/origin), side, or standalone thread. Supports cloud, placement (shared|fresh), isolation (shared|worktree|cloud), stacked_on, draft, labels, and wake.",
+            description: "Create a subagent (default with parent/origin), side, or standalone thread. Supports cloud, placement (shared|fresh), isolation (shared|worktree|cloud), stacked_on, labels, and wake.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -198,7 +198,6 @@ fn catalog() -> Vec<ToolDef> {
                     "placement": { "type": "string", "enum": ["shared", "fresh"] },
                     "isolation": { "type": "string", "enum": ["shared", "worktree", "cloud"] },
                     "stacked_on": { "type": "string" },
-                    "draft": { "type": "boolean", "default": false },
                     "labels": { "type": "array", "items": { "type": "string" } },
                     "wake": { "type": "string", "enum": ["each", "any", "all", "tree"] },
                     "prompt": { "type": "string" },
@@ -863,8 +862,6 @@ struct CreateThreadArgs {
     placement: Option<pacific_proto::CloudDelegatePlacement>,
     isolation: Option<String>,
     stacked_on: Option<String>,
-    #[serde(default)]
-    draft: bool,
     #[serde(default)]
     labels: Vec<String>,
     prompt: Option<String>,
@@ -2280,9 +2277,8 @@ impl Tools {
             Some(pacific_proto::ThreadIsolation::Shared) => Some(false),
             _ => None,
         });
-        // A draft gets its worktree when it starts.
         anyhow::ensure!(
-            wants_worktree != Some(true) || args.draft || git_project.is_some(),
+            wants_worktree != Some(true) || git_project.is_some(),
             "worktree needs a Git project on a device, and no cwd of its own"
         );
         let stacked_base = match stacked_on.as_deref() {
@@ -2345,9 +2341,6 @@ impl Tools {
         }
         if let Some(ref stacked) = stacked_on {
             mutate["stackedOn"] = json!(stacked);
-        }
-        if args.draft {
-            mutate["draft"] = json!(true);
         }
         if !labels.is_empty() {
             mutate["labels"] = json!(labels);
@@ -2432,12 +2425,8 @@ impl Tools {
             "depth": child_depth,
             "isolation": isolation.map(|i| i.as_str()),
             "stackedOn": stacked_on,
-            "draft": args.draft,
             "labels": labels,
         });
-        if args.draft {
-            result["status"] = json!("draft");
-        }
         if let Some(coordinator) = &coordinator_id {
             result["coordinatorId"] = json!(coordinator);
         }
@@ -2452,8 +2441,7 @@ impl Tools {
                 "{harness:?} does not look signed in on this device, so its first turn may fail. Pick a connected harness (list_harnesses) if it does."
             ));
         }
-        if !args.draft
-            && let Some(prompt) = args.prompt.filter(|p| !p.trim().is_empty())
+        if let Some(prompt) = args.prompt.filter(|p| !p.trim().is_empty())
         {
             let thread = Thread {
                 id: thread_id.clone(),
@@ -2488,7 +2476,6 @@ impl Tools {
                 tree_path: None,
                 isolation,
                 stacked_on,
-                draft: false,
                 labels,
                 role: None,
                 goal: None,
@@ -4650,7 +4637,7 @@ mod tests {
             .await
             .unwrap_err();
         assert!(sib_err.contains("Sibling messaging is disabled"), "{sib_err}");
-        assert!(sib_err.contains("board_*"), "{sib_err}");
+        assert!(sib_err.contains("Report to your parent"), "{sib_err}");
         sib_sender
             .call(
                 "send_message",
@@ -5836,35 +5823,7 @@ mod tests {
                         "maxDepth": self.max_depth,
                         "allowSiblingMessaging": self.allow_siblings,
                     }))),
-                    methods::CODEMODE_EXEC
-                    | methods::START_DRAFT_THREADS
-                    | methods::STOP_TREE_CASCADE
-                    | methods::RECORD_PROGRESS_NOTE
-                    | methods::INBOX_READ
-                    | methods::INBOX_COUNT
-                    | methods::ARTIFACT_READ
-                    | methods::ARTIFACT_WRITE
-                    | methods::ARTIFACT_PATCH
-                    | methods::ARTIFACT_LIST
-                    | methods::ARTIFACT_COPY
-                    | methods::ARTIFACT_EXPORT
-                    | methods::BOARD_POST
-                    | methods::BOARD_READ
-                    | methods::BOARD_CLAIM
-                    | methods::BOARD_RELEASE
-                    | methods::BOARD_VOTE
-                    | methods::BOARD_TALLY
-                    | methods::VERIFY_THREAD
-                    | methods::MEMORY_UPSERT
-                    | methods::MEMORY_DELETE
-                    | methods::MEMORY_LIST
-                    | methods::MEMORY_SEARCH
-                    | methods::MEMORY_SNAPSHOT
-                    | methods::REFINE_RECORD
-                    | methods::REFINE_ROLLBACK
-                    | methods::COORDINATOR_GOAL
-                    | methods::EVENT_WAKE_POLICY
-                    | methods::TELEMETRY_SUMMARY => {
+                    methods::CODEMODE_EXEC | methods::STOP_TREE_CASCADE => {
                         self.recorded.lock().unwrap().push((method.into(), params.clone()));
                         Ok(RpcReply::Value(json!({ "ok": true, "method": method, "params": params })))
                     }
@@ -5877,9 +5836,9 @@ mod tests {
         let fallback_world = Arc::new(World {
             beta_parent: Some("thread-alpha-1".into()),
             extra_threads: vec![json!({
-                "id": "thread-draft-9", "deviceId": "dev-local", "title": "Draft Task",
+                "id": "thread-wave-9", "deviceId": "dev-local", "title": "Wave Task",
                 "parentChatId": "thread-alpha-1", "archived": false, "spaceId": "space-1",
-                "draft": true, "labels": ["wave-3"], "cwd": "/repo/comet-wt",
+                "labels": ["wave-3"], "cwd": "/repo/comet-wt",
                 "createdAt": "2026-09-05T00:00:00Z"
             })],
             ..Default::default()
@@ -5896,11 +5855,11 @@ mod tests {
         assert_eq!(local_space["worktrees"], json!(["/repo/comet-wt"]));
 
         let found = fb
-            .call("find_threads", json!({ "q": "draft:true label:wave-3 Draft" }))
+            .call("find_threads", json!({ "q": "label:wave-3 Wave" }))
             .await
             .unwrap();
         assert_eq!(found["total"], 1, "{found}");
-        assert_eq!(found["hits"][0]["chatId"], "thread-draft-9");
+        assert_eq!(found["hits"][0]["chatId"], "thread-wave-9");
 
         // read_thread compact / slice / search / extract fallback modes.
         let compact = fb
@@ -5939,7 +5898,7 @@ mod tests {
         assert!(bad.contains("did you mean 'isolation'"), "{bad}");
         assert!(bad.contains("Example: {\"prompt\""), "{bad}");
 
-        // 3. New create_thread params: isolation, stacked_on, draft (does not start), labels.
+        // 3. New create_thread params: isolation, stacked_on, labels.
         //    Removed no-op fork_context must be rejected by schema validation.
         let fork_err = fb
             .call("create_thread", json!({ "fork_context": true }))
@@ -5947,31 +5906,25 @@ mod tests {
             .unwrap_err();
         assert!(fork_err.contains("unknown_field"), "{fork_err}");
 
-        let draft = fb
+        let made = fb
             .call(
                 "create_thread",
                 json!({
-                    "isolation": "worktree",
+                    "isolation": "shared",
                     "stacked_on": "feat/base",
-                    "draft": true,
                     "labels": ["meta", "w3b"],
-                    "prompt": "do not start yet"
                 }),
             )
             .await
             .unwrap();
-        assert_eq!(draft["draft"], true);
-        assert_eq!(draft["status"], "draft");
-        assert_eq!(draft["isolation"], "worktree");
-        assert_eq!(draft["stackedOn"], "feat/base");
-        assert_eq!(draft["labels"], json!(["meta", "w3b"]));
-        assert!(draft.get("sent").is_none(), "draft must not start");
+        assert_eq!(made["isolation"], "shared");
+        assert_eq!(made["stackedOn"], "feat/base");
+        assert_eq!(made["labels"], json!(["meta", "w3b"]));
         {
             let writes = fallback_world.writes.lock().unwrap();
             let create_w = &writes.last().unwrap().1;
-            assert_eq!(create_w["isolation"], "worktree");
+            assert_eq!(create_w["isolation"], "shared");
             assert_eq!(create_w["stackedOn"], "feat/base");
-            assert_eq!(create_w["draft"], true);
             assert!(create_w.get("forkContext").is_none());
             assert_eq!(create_w["labels"], json!(["meta", "w3b"]));
         }
@@ -6049,58 +6002,12 @@ mod tests {
 
         for (tool, args) in [
             ("pacific_exec", json!({ "code": "return 42;", "run_id": "r1", "resume_from_run_id": "r0", "timeout_secs": 15 })),
-            ("start_draft_threads", json!({ "chat_ids": ["c1"] })),
             ("stop_tree", json!({ "chat": "c1", "reason": "done" })),
-            ("progress_note", json!({ "message": "50%" })),
-            ("inbox_read", json!({ "limit": 10 })),
-            ("inbox_count", json!({})),
-            ("artifact_read", json!({ "path": "a.md" })),
-            ("artifact_write", json!({ "path": "a.md", "content": "hi" })),
-            ("artifact_patch", json!({ "path": "a.md", "target": "hi", "replacement": "yo" })),
-            ("artifact_list", json!({ "prefix": "" })),
-            ("artifact_copy", json!({ "from": "a.md", "to": "b.md" })),
-            ("artifact_export", json!({ "path": "a.md", "destination": "/tmp/a.md" })),
-            ("board_post", json!({ "topic": "t", "body": "b" })),
-            ("board_read", json!({ "topic": "t" })),
-            ("board_claim", json!({ "key": "k" })),
-            ("board_release", json!({ "key": "k" })),
-            ("board_vote", json!({ "proposal_id": "p", "choice": "yes" })),
-            ("board_tally", json!({ "proposal_id": "p" })),
-            ("verify_thread", json!({ "chat": "c1" })),
-            ("memory_upsert", json!({ "path": "m.md", "content": "fact" })),
-            ("memory_delete", json!({ "id": "m1" })),
-            ("memory_list", json!({})),
-            ("memory_search", json!({ "query": "fact" })),
-            ("memory_snapshot", json!({})),
-            ("refine_record", json!({ "trigger": "err", "evidence": "e", "outcome": "ok" })),
-            ("refine_rollback", json!({ "id": "ref1" })),
-            ("coordinator_goal", json!({ "action": "get" })),
-            ("event_wake_policy", json!({ "action": "get" })),
-            ("telemetry_summary", json!({})),
         ] {
             let res = mt.call(tool, args).await.unwrap_or_else(|e| panic!("{tool}: {e}"));
             assert_eq!(res["ok"], true, "{tool}: {res}");
         }
-        assert_eq!(meta_world.recorded.lock().unwrap().len(), 29);
-
-        // Verify exact param contracts fixed in R2B.
-        {
-            let rec = meta_world.recorded.lock().unwrap();
-            let find = |m: &str| rec.iter().find(|(name, _)| name == m).map(|(_, p)| p);
-
-            let mem_upsert = find(methods::MEMORY_UPSERT).unwrap();
-            assert_eq!(mem_upsert["scope"], "thread");
-            assert_eq!(mem_upsert["scopeId"], "thread-alpha-1");
-
-            let export = find(methods::ARTIFACT_EXPORT).unwrap();
-            assert_eq!(export["destination"], "/tmp/a.md");
-            assert!(export.get("workspaceRoot").is_none());
-            assert!(export.get("destRelPath").is_none());
-
-            let goal = find(methods::COORDINATOR_GOAL).unwrap();
-            assert_eq!(goal["chatId"], "thread-alpha-1");
-            assert!(goal.get("coordinatorChatId").is_none());
-        }
+        assert_eq!(meta_world.recorded.lock().unwrap().len(), 2);
 
         // discover_spaces({}) must omit hasActiveThreads and includeWorktrees when unset.
         struct DiscoverCaptureWorld {
@@ -6148,27 +6055,7 @@ mod tests {
 
         for (tool, args) in [
             ("pacific_exec", json!({ "code": "return 42;", "run_id": "r1" })),
-            ("start_draft_threads", json!({ "chat_ids": ["c1"] })),
             ("stop_tree", json!({ "chat": "thread-beta-2", "reason": "done" })),
-            ("progress_note", json!({ "message": "50%" })),
-            ("inbox_read", json!({ "limit": 10 })),
-            ("inbox_count", json!({})),
-            ("artifact_read", json!({ "path": "a.md" })),
-            ("artifact_write", json!({ "path": "a.md", "content": "hi" })),
-            ("artifact_patch", json!({ "path": "a.md", "target": "hi", "replacement": "yo" })),
-            ("artifact_list", json!({ "prefix": "" })),
-            ("artifact_copy", json!({ "from": "a.md", "to": "b.md" })),
-            ("artifact_export", json!({ "path": "a.md", "destination": "out/a.md" })),
-            ("board_post", json!({ "topic": "t", "body": "b" })),
-            ("board_read", json!({ "topic": "t" })),
-            ("board_claim", json!({ "key": "k" })),
-            ("board_release", json!({ "key": "k" })),
-            ("board_vote", json!({ "proposal_id": "p", "choice": "yes" })),
-            ("board_tally", json!({ "proposal_id": "p" })),
-            ("verify_thread", json!({ "chat": "Beta" })),
-            ("refine_record", json!({ "trigger": "err", "evidence": "e", "outcome": "ok", "changes": ["adjusted prompt"] })),
-            ("coordinator_goal", json!({ "action": "get" })),
-            ("event_wake_policy", json!({ "action": "set_thread", "thread_id": "Beta", "rules": [] })),
         ] {
             let res = guarded_tools
                 .call(tool, args)
@@ -6183,27 +6070,6 @@ mod tests {
             let stop = find(methods::STOP_TREE_CASCADE).unwrap();
             assert_eq!(stop["chatId"], "thread-alpha-1");
             assert_eq!(stop["targetChatId"], "thread-beta-2");
-
-            let verify = find(methods::VERIFY_THREAD).unwrap();
-            assert_eq!(verify["chatId"], "thread-alpha-1");
-            assert_eq!(verify["targetChatId"], "thread-beta-2");
-
-            let refine = find(methods::REFINE_RECORD).unwrap();
-            assert_eq!(refine["chatId"], "thread-alpha-1");
-            assert_eq!(refine["changes"], json!(["adjusted prompt"]));
-            assert!(refine.get("ops").is_none());
-
-            let wake = find(methods::EVENT_WAKE_POLICY).unwrap();
-            assert_eq!(wake["chatId"], "thread-alpha-1");
-            assert_eq!(wake["threadId"], "thread-beta-2");
-
-            let goal = find(methods::COORDINATOR_GOAL).unwrap();
-            assert_eq!(goal["chatId"], "thread-alpha-1");
-            assert!(goal.get("coordinatorChatId").is_none());
-
-            let drafts = find(methods::START_DRAFT_THREADS).unwrap();
-            assert_eq!(drafts["chatId"], "thread-alpha-1");
-            assert_eq!(drafts["chatIds"], json!(["c1"]));
         }
 
         // 9. Direct mcp_call routes through post_process_raw_output (spill + doom-loop).

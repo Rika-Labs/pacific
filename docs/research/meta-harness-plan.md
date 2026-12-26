@@ -1,5 +1,9 @@
 # Pacific Meta-Harness: Deep Research Report, Architecture Upgrade Plan & Hill-Climbing Evaluation Suite
 
+> **Status (December 25, 2026):** this is the original proposal. The board, tree artifacts, memory, refine, inbox, progress
+> notes, verifier, drafts, coordinator goals, wake policy and telemetry were built, never used by an agent in 188 live runs,
+> and deleted. See [the behaviour plan](../plans/2026-12-25-harness-behaviour-plan.md) for what was kept and measured.
+
 > **Scope & Evidence Base**
 > Conducted December 24, 2026 against Pacific's live Rust workspace (`crates/mcp`, `crates/engine`, `crates/harness`, `crates/proto`, `crates/sync`, `docs/delegation.md`, `docs/mcp.md`) and primary sources collected via `parallel-cli` across **Amp Code**, **Capy**, **Prime Agent (RLM + Continual Harness)**, **Databricks Omnigent**, **15+ open-source coding harnesses**, and **14 peer-reviewed / arXiv 2025–2026 empirical studies & benchmarks**.
 

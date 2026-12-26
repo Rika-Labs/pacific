@@ -87,7 +87,6 @@ fn thread_row(id: &str, generation: u32, has_messages: bool) -> Thread {
         tree_path: None,
         isolation: None,
         stacked_on: None,
-        draft: false,
         labels: Vec::new(),
     }
 }

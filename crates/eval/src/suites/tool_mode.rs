@@ -1,4 +1,4 @@
-//! Suite C: `ToolModeBench` (40 unique tasks: 10 Dev, 14 Val, 16 Test).
+//! Suite C: `ToolModeBench` (35 unique tasks: 9 Dev, 13 Val, 13 Test).
 //!
 //! Empirically evaluates Pacific's sandboxed QuickJS Code Mode runtime wired through
 //! the real `EngineCodeModeHost` + `EngineRpc` + `MetaHarnessServices::in_memory()`
@@ -6,11 +6,11 @@
 //! step cache, BM25/trigram MCP hygiene with real `pacific_mcp::Tools::call`
 //! validation and dispatch recovery, and adversarial sandbox & bridge security.
 //!
-//! Task breakdown (40 unique tasks: 10 Dev, 14 Val, 16 Test):
-//! - `codemode_fanout`: 10 tasks (3 Dev, 3 Val, 4 Test) — real `EngineCodeModeHost`
+//! Task breakdown (35 unique tasks: 9 Dev, 13 Val, 13 Test):
+//! - `codemode_fanout`: 6 tasks (2 Dev, 2 Val, 2 Test) — real `EngineCodeModeHost`
 //! - `workflow_resume`: 8 tasks (2 Dev, 3 Val, 3 Test) — real `WorkflowCache::open`
 //! - `hygiene_recovery`: 10 tasks (3 Dev, 3 Val, 4 Test) — real `Tools::call` dispatch
-//! - `sandbox_containment`: 12 tasks (2 Dev, 5 Val, 5 Test) — QuickJS + bridge security
+//! - `sandbox_containment`: 11 tasks (2 Dev, 5 Val, 4 Test) — QuickJS + bridge security
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -25,7 +25,6 @@ use pacific_codemode::{
     validate_run_id,
 };
 use pacific_doc::{MessagePart, MessageRole, SessionMessageEntry};
-use pacific_engine::memory::UpsertMemoryRequest;
 use pacific_engine::meta_harness_rpc::EngineCodeModeHost;
 use pacific_engine::workspace_host::ChatMetaOverlay;
 use pacific_engine::{EngineCore, EngineRpc, MetaHarnessServices, default_registry};
@@ -34,15 +33,14 @@ use pacific_mcp::hygiene::{
 };
 use pacific_mcp::{Origin, Pacific, ToolDef, Tools};
 use pacific_proto::{
-    AccessMode, FailureClass, HarnessId, MemoryKind, MemoryScope, SandboxLevel, Thread,
-    ThreadConfig,
+    AccessMode, HarnessId, SandboxLevel, Thread, ThreadConfig,
 };
 use pacific_rpc::{Caller, RpcError, RpcReply, RpcService, memory_client, methods, with_caller};
 use serde_json::{Value, json};
 
 use crate::harness::{category_pass_rate, estimate_json_bytes, mean_metric};
 use crate::stats::{SplitMix64, compute_stats, derive_run_seed};
-use crate::types::{ArmOutcome, GateCheck, TaskResult, Split, SuiteEvaluation};
+use crate::types::{ArmOutcome, FailureClass, GateCheck, Split, SuiteEvaluation, TaskResult};
 
 const SUITE_ID: &str = "tool_mode";
 const SUITE_NAME: &str = "ToolModeBench";
@@ -71,8 +69,8 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
     let runs = runs.max(1);
     let catalog = build_real_tool_catalog();
     anyhow::ensure!(
-        catalog.len() >= 65,
-        "expected >= 65 real MCP tools in catalog, got {}",
+        catalog.len() >= 40,
+        "expected >= 40 real MCP tools in catalog, got {}",
         catalog.len()
     );
 
@@ -187,11 +185,11 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
         + base_hygiene_tasks.len()
         + base_sandbox_tasks.len();
     anyhow::ensure!(
-        unique_total == 40,
-        "ToolModeBench must define 40 unique tasks, got {unique_total}"
+        unique_total == 35,
+        "ToolModeBench must define 35 unique tasks, got {unique_total}"
     );
 
-    let mut results = Vec::with_capacity(runs * 40);
+    let mut results = Vec::with_capacity(runs * 35);
 
     for run_index in 0..runs {
         let run_seed = derive_run_seed(base_seed, SUITE_SALT, run_index);
@@ -233,7 +231,7 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
 
         // Fully isolated MetaHarnessServices + EngineRpc per arm (zero cross-contamination!).
         let mut upg_seed_rng = SplitMix64::new(rng.next_u64());
-        let upg_services = seed_services(&root_id, &author_id, &mut upg_seed_rng)
+        let upg_services = seed_services(&root_id, &mut upg_seed_rng)
             .context("seed upgraded MetaHarnessServices for ToolModeBench")?;
 
         let upg_rpc = base_rpc_template.clone().with_meta_harness(upg_services.clone());
@@ -241,7 +239,6 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
         let upg_host = Arc::new(EngineCodeModeHost::new(
             upg_rpc.clone(),
             Some(author_id.clone()),
-            format!("upg-fanout-{run_tag}"),
             caller.clone(),
         ));
         let runtime = CodeModeRuntime::in_memory();
@@ -256,7 +253,7 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
         rng.shuffle(&mut hygiene_order);
         rng.shuffle(&mut sandbox_order);
 
-        // 1. `codemode_fanout` (10 tasks: 3 Dev, 3 Val, 4 Test) — real EngineCodeModeHost + EngineRpc
+        // 1. `codemode_fanout` (6 tasks: 2 Dev, 2 Val, 2 Test) — real EngineCodeModeHost + EngineRpc
         for idx in fanout_order {
             let spec = &base_fanout_tasks[idx];
             let task_seed = rng.next_u64();
@@ -302,19 +299,15 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
             results.push(result);
         }
 
-        // 4. `sandbox_containment` (12 adversarial tasks: 2 Dev, 5 Val, 5 Test) — real EngineCodeModeHost
+        // 4. `sandbox_containment` (11 adversarial tasks: 2 Dev, 5 Val, 4 Test) — real EngineCodeModeHost
         for idx in sandbox_order {
             let spec = &base_sandbox_tasks[idx];
-            let task_seed = rng.next_u64();
             let result = run_sandbox_task(
                 spec,
                 &runtime,
                 upg_host.clone(),
-                &upg_services,
                 &caller,
-                &run_tag,
                 run_index,
-                task_seed,
             )
             .await;
             results.push(result);
@@ -542,8 +535,7 @@ impl RpcService for EvalHygieneRpc {
                     "supportsPlan": true
                 }
             ]))),
-            methods::ARTIFACT_PATCH
-            | methods::BOARD_CLAIM
+            methods::READ_THREAD_VIEW
             | methods::SEARCH_THREADS
             | methods::MUTATE => {
                 if let Ok(mut guard) = self.recorded.lock() {
@@ -664,14 +656,12 @@ fn make_chat(id: &str, root_id: &str, title: &str, branch: &str, depth: u8, labe
         tree_path: (depth > 0).then(|| format!("1.{id}")),
         isolation: None,
         stacked_on: None,
-        draft: false,
         labels: labels.iter().map(|s| (*s).to_owned()).collect(),
     }
 }
 
 fn seed_services(
     root_id: &str,
-    author_id: &str,
     rng: &mut SplitMix64,
 ) -> anyhow::Result<MetaHarnessServices> {
     let services = MetaHarnessServices::in_memory()?;
@@ -706,7 +696,6 @@ fn seed_services(
             Some("github.com/pacific/pacific"),
             0,
             &[entry],
-            &[format!("reports/{label}.md")],
         )?;
         services.search_index.record_file_touch(
             id,
@@ -719,80 +708,17 @@ fn seed_services(
         )?;
     }
 
-    let mut report_idxs: Vec<usize> = (0..10).collect();
-    rng.shuffle(&mut report_idxs);
-    for i in report_idxs {
-        let content = format!(
-            "# Report {i}\n\n## Status\nPASS\n\n## Findings\n{}",
-            format!("Detailed benchmark observation #{i}: latency steady, zero leaks, cache warm.\n")
-                .repeat(16)
-        );
-        services.artifacts.write(
-            root_id,
-            &format!("reports/r{i}.md"),
-            &content,
-            author_id,
-            None,
-            Some("text/markdown"),
-        )?;
-    }
-
-    let mut board_idxs: Vec<usize> = (0..12).collect();
-    rng.shuffle(&mut board_idxs);
-    for i in board_idxs {
-        let body = format!(
-            "Board status update #{i}: module_{i} passed integration checks. {}",
-            "Extended log payload describing stdout, diff stats, and test timings. ".repeat(10)
-        );
-        services.tree_board.post(
-            root_id,
-            if i % 2 == 0 { "status" } else { "findings" },
-            author_id,
-            &body,
-            Some(&format!("item-{i}")),
-            Some(json!({ "index": i, "ok": true, "suite": "eval" })),
-        )?;
-    }
-
-    let mut mem_idxs: Vec<usize> = (0..10).collect();
-    rng.shuffle(&mut mem_idxs);
-    for i in mem_idxs {
-        let content = format!(
-            "Project convention #{i}: always preserve frozen prefix ordering and run strict gates. {}",
-            "Additional historical context explaining tradeoffs and measurements. ".repeat(12)
-        );
-        services.memory.upsert(UpsertMemoryRequest {
-            id: None,
-            kind: MemoryKind::Memory,
-            scope: MemoryScope::Project,
-            scope_id: Some(SPACE_ID.to_owned()),
-            path: format!("notes/conv-{i}.md"),
-            title: format!("convention_{i}"),
-            content,
-            metadata: json!({ "idx": i }),
-            source: "eval-seed".to_owned(),
-        })?;
-    }
-
     Ok(services)
 }
 
 // ---------------------------------------------------------------------------
-// 1. Category: codemode_fanout (10 tasks: 3 Dev, 3 Val, 4 Test)
+// 1. Category: codemode_fanout (6 tasks: 2 Dev, 2 Val, 2 Test)
 // ---------------------------------------------------------------------------
 
 enum FanoutKind {
     Search { queries: Vec<&'static str> },
-    Artifacts { indices: Vec<usize> },
-    Claims { prefix: &'static str, count: usize },
-    MemoryUpsert { prefix: &'static str, count: usize },
-    BoardRead { count: usize },
-    Mixed {
-        queries: Vec<&'static str>,
-        artifacts: Vec<usize>,
-        board_reads: usize,
-        memory_searches: usize,
-    },
+    Reads { count: usize },
+    Mixed { queries: Vec<&'static str>, reads: usize },
 }
 
 struct FanoutTaskSpec {
@@ -805,7 +731,7 @@ struct FanoutTaskSpec {
 
 fn fanout_task_specs() -> Vec<FanoutTaskSpec> {
     vec![
-        // Dev (3)
+        // Dev (2)
         FanoutTaskSpec {
             id: "fanout_01_search_10",
             split: Split::Dev,
@@ -819,108 +745,46 @@ fn fanout_task_specs() -> Vec<FanoutTaskSpec> {
             expected_count: 10,
         },
         FanoutTaskSpec {
-            id: "fanout_02_artifacts_8",
+            id: "fanout_02_reads_8",
             split: Split::Dev,
-            kind: FanoutKind::Artifacts {
-                indices: vec![0, 1, 2, 3, 4, 5, 6, 7],
-            },
+            kind: FanoutKind::Reads { count: 8 },
+            max_payload_bytes: 1024,
+            expected_count: 8,
+        },
+        // Val (2)
+        FanoutTaskSpec {
+            id: "fanout_03_find_and_read_8",
+            split: Split::Val,
+            kind: FanoutKind::Mixed { queries: vec!["oauth", "sqlite", "quickjs", "bm25"], reads: 4 },
             max_payload_bytes: 1024,
             expected_count: 8,
         },
         FanoutTaskSpec {
-            id: "fanout_03_board_claims_8",
-            split: Split::Dev,
-            kind: FanoutKind::Claims {
-                prefix: "dev-a",
-                count: 8,
-            },
-            max_payload_bytes: 1024,
-            expected_count: 8,
-        },
-        // Val (3)
-        FanoutTaskSpec {
-            id: "fanout_05_memory_upsert_8",
+            id: "fanout_04_find_and_read_12",
             split: Split::Val,
-            kind: FanoutKind::MemoryUpsert {
-                prefix: "val-m",
-                count: 8,
-            },
-            max_payload_bytes: 1024,
-            expected_count: 8,
-        },
-        FanoutTaskSpec {
-            id: "fanout_06_board_reads_10",
-            split: Split::Val,
-            kind: FanoutKind::BoardRead { count: 10 },
-            max_payload_bytes: 1024,
-            expected_count: 10,
-        },
-        FanoutTaskSpec {
-            id: "fanout_07_cross_store_12",
-            split: Split::Val,
-            kind: FanoutKind::Mixed {
-                queries: vec!["oauth", "sqlite", "quickjs", "bm25"],
-                artifacts: vec![0, 1, 2, 3],
-                board_reads: 0,
-                memory_searches: 4,
-            },
+            kind: FanoutKind::Mixed { queries: vec!["oauth", "sqlite", "quickjs", "bm25"], reads: 8 },
             max_payload_bytes: 1024,
             expected_count: 12,
         },
-        // Test (4)
+        // Test (2)
         FanoutTaskSpec {
-            id: "fanout_09_artifacts_10",
+            id: "fanout_05_reads_12",
             split: Split::Test,
-            kind: FanoutKind::Artifacts {
-                indices: vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
-            },
+            kind: FanoutKind::Reads { count: 12 },
             max_payload_bytes: 1024,
-            expected_count: 10,
+            expected_count: 12,
         },
         FanoutTaskSpec {
-            id: "fanout_10_memory_upsert_10",
+            id: "fanout_06_find_and_read_20",
             split: Split::Test,
-            kind: FanoutKind::MemoryUpsert {
-                prefix: "test-m",
-                count: 10,
-            },
-            max_payload_bytes: 1024,
-            expected_count: 10,
-        },
-        FanoutTaskSpec {
-            id: "fanout_11_cross_store_16",
-            split: Split::Test,
-            kind: FanoutKind::Mixed {
-                queries: vec!["oauth", "sqlite", "quickjs", "bm25", "worktree", "cache"],
-                artifacts: vec![0, 1, 2, 3, 4, 5],
-                board_reads: 4,
-                memory_searches: 0,
-            },
-            max_payload_bytes: 1024,
-            expected_count: 16,
-        },
-        FanoutTaskSpec {
-            id: "fanout_12_cross_store_20",
-            split: Split::Test,
-            kind: FanoutKind::Mixed {
-                queries: vec![
-                    "oauth", "sqlite", "quickjs", "bm25", "worktree", "cache", "cascade",
-                    "artifact",
-                ],
-                artifacts: vec![0, 1, 2, 3, 4, 5],
-                board_reads: 6,
-                memory_searches: 0,
-            },
+            kind: FanoutKind::Mixed { queries: vec!["oauth", "sqlite", "quickjs", "bm25", "worktree", "cache", "cascade", "artifact", "board", "telemetry"], reads: 10 },
             max_payload_bytes: 1024,
             expected_count: 20,
         },
     ]
 }
 
-fn materialize_fanout(
-    spec: &FanoutTaskSpec,
-    key_tag: &str,
-) -> String {
+fn materialize_fanout(spec: &FanoutTaskSpec) -> String {
     match &spec.kind {
         FanoutKind::Search { queries } => {
             let list = serde_json::to_string(queries).unwrap();
@@ -932,69 +796,21 @@ return {{ count: matched, queries: res.length }};"#
             );
             js
         }
-        FanoutKind::Artifacts { indices } => {
-            let list = serde_json::to_string(indices).unwrap();
-            let js = format!(
-                r#"const idxs = {list};
-const arts = await Promise.all(idxs.map(i => pacific.artifacts.read(`reports/r${{i}}.md`)));
-const passing = arts.filter(a => a.content.includes("PASS")).length;
-return {{ count: passing, totalBytes: arts.reduce((s, a) => s + a.meta.bytes, 0) }};"#
-            );
-            js
-        }
-        FanoutKind::Claims { prefix, count } => {
-            let js = format!(
-                r#"const keys = Array.from({{ length: {count} }}, (_, i) => "{prefix}-{key_tag}-slot-" + i);
-const outcomes = await Promise.all(keys.map(k => pacific.board.claim({{ key: k, note: "fanout claim", ttlS: 60 }})));
-const ok = outcomes.filter(o => o.status === "acquired").length;
-return {{ count: ok }};"#
-            );
-            js
-        }
-        FanoutKind::MemoryUpsert { prefix, count } => {
-            // Caller::Agent forbids global scope and pins space/project scopeId to caller's space.
-            let js = format!(
-                r#"const idxs = Array.from({{ length: {count} }}, (_, i) => i);
-const saved = await Promise.all(idxs.map(i => pacific.memory.upsert({{
-  scope: "project",
-  scopeId: "{SPACE_ID}",
-  key: `{prefix}-{key_tag}-mem-${{i}}`,
-  content: `Learned invariant ${{i}} for {prefix} with verified evidence. ` + "detail ".repeat(18),
-}})));
-return {{ count: saved.length }};"#
-            );
-            js
-        }
-        FanoutKind::BoardRead { count } => {
-            let js = format!(
-                r#"const jobs = Array.from({{ length: {count} }}, (_, i) => pacific.board.read({{
-  topic: i % 2 === 0 ? "status" : "findings", sinceSeq: 0, limit: 20
-}}));
-const reads = await Promise.all(jobs);
-return {{ count: reads.length, totalPosts: reads.reduce((s, r) => s + r.posts.length, 0) }};"#
-            );
-            js
-        }
-        FanoutKind::Mixed {
-            queries,
-            artifacts,
-            board_reads,
-            memory_searches,
-        } => {
+        FanoutKind::Reads { count } => format!(
+            r#"const ids = Array.from({{ length: {count} }}, (_, i) => "t-" + String(i + 1).padStart(2, "0"));
+const reads = await Promise.all(ids.map(id => pacific.threads.read(id, {{ mode: "compact" }})));
+return {{ count: reads.filter(r => JSON.stringify(r).includes("Investigated")).length }};"#
+        ),
+        FanoutKind::Mixed { queries, reads } => {
             let qs_json = serde_json::to_string(queries).unwrap();
-            let arts_json = serde_json::to_string(artifacts).unwrap();
             let js = format!(
-                r#"const [ts, arts, bs, mems] = await Promise.all([
+                r#"const [ts, rs] = await Promise.all([
   Promise.all({qs_json}.map(q => pacific.threads.find({{ query: q, limit: 3 }}))),
-  Promise.all({arts_json}.map(i => pacific.artifacts.read(`reports/r${{i}}.md`))),
-  Promise.all(Array.from({{ length: {board_reads} }}, (_, i) => pacific.board.read({{ topic: i % 2 === 0 ? "status" : "findings", limit: 12 }}))),
-  Promise.all(Array.from({{ length: {memory_searches} }}, () => pacific.memory.search({{ query: "convention", scope: "project", scopeId: "{SPACE_ID}", limit: 5 }}))),
+  Promise.all(Array.from({{ length: {reads} }}, (_, i) => pacific.threads.read("t-" + String(i + 1).padStart(2, "0")))),
 ]);
-const matchedThreads = ts.filter(t => Array.isArray(t.hits) && t.hits.length > 0).length;
-const matchedArts = arts.filter(a => typeof a.content === "string" && a.content.includes("PASS")).length;
-const matchedBoards = bs.filter(b => Array.isArray(b.posts) && b.posts.length > 0).length;
-const matchedMems = mems.filter(m => Array.isArray(m.entries) && m.entries.length > 0).length;
-return {{ count: matchedThreads + matchedArts + matchedBoards + matchedMems }};"#
+const found = ts.filter(t => Array.isArray(t.hits) && t.hits.length > 0).length;
+const read = rs.filter(r => JSON.stringify(r).includes("Investigated")).length;
+return {{ count: found + read }};"#
             );
             js
         }
@@ -1012,7 +828,7 @@ async fn run_fanout_task(
     task_seed: u64,
 ) -> TaskResult {
     let key_tag = format!("{run_tag}-{:06x}", (task_seed & 0xFF_FFFF) as u32);
-    let task_js = materialize_fanout(spec, &key_tag);
+    let task_js = materialize_fanout(spec);
 
     // Upgraded: single QuickJS `pacific_exec` script over separate EngineCodeModeHost + EngineRpc.
     let upg_start = Instant::now();
@@ -1269,27 +1085,27 @@ fn hygiene_task_specs() -> Vec<HygieneTaskSpec> {
             },
         },
         HygieneTaskSpec {
-            id: "hygiene_02_fuzzy_artifact_patch",
+            id: "hygiene_02_fuzzy_send_message",
             split: Split::Dev,
             kind: HygieneKind::FuzzyDiscovery {
-                query: "artfact_ptch",
-                expected_tool: "artifact_patch",
+                query: "snd_mesage",
+                expected_tool: "send_message",
             },
         },
         HygieneTaskSpec {
-            id: "hygiene_03_fuzzy_board_claim",
+            id: "hygiene_03_fuzzy_create_thread",
             split: Split::Val,
             kind: HygieneKind::FuzzyDiscovery {
-                query: "bord_clm",
-                expected_tool: "board_claim",
+                query: "creat_thred",
+                expected_tool: "create_thread",
             },
         },
         HygieneTaskSpec {
-            id: "hygiene_04_fuzzy_verify_thread",
+            id: "hygiene_04_fuzzy_stop_tree",
             split: Split::Test,
             kind: HygieneKind::FuzzyDiscovery {
-                query: "verfy_thred",
-                expected_tool: "verify_thread",
+                query: "stp_tre",
+                expected_tool: "stop_tree",
             },
         },
         HygieneTaskSpec {
@@ -1305,24 +1121,24 @@ fn hygiene_task_specs() -> Vec<HygieneTaskSpec> {
             id: "hygiene_06_schema_missing_required",
             split: Split::Dev,
             kind: HygieneKind::SchemaRecovery {
-                tool: "artifact_patch",
-                bad_args: json!({ "path": "plan.md", "target": "old" }),
+                tool: "read_thread",
+                bad_args: json!({ "mode": "compact" }),
                 expected_issue_kind: "missing_required",
-                expected_hint_substr: "replacement",
-                fixed_args: json!({ "path": "plan.md", "target": "old", "replacement": "new" }),
-                expected_rpc_method: methods::ARTIFACT_PATCH,
+                expected_hint_substr: "thread",
+                fixed_args: json!({ "thread": "t-01", "mode": "compact" }),
+                expected_rpc_method: methods::READ_THREAD_VIEW,
             },
         },
         HygieneTaskSpec {
             id: "hygiene_07_schema_typo_field",
             split: Split::Val,
             kind: HygieneKind::SchemaRecovery {
-                tool: "board_claim",
-                bad_args: json!({ "key": "k1", "write_scope": ["crates/eval"] }),
+                tool: "read_thread",
+                bad_args: json!({ "thread": "t-02", "qestion": "What was found?" }),
                 expected_issue_kind: "unknown_field",
-                expected_hint_substr: "write_scopes",
-                fixed_args: json!({ "key": "k1", "write_scopes": ["crates/eval"] }),
-                expected_rpc_method: methods::BOARD_CLAIM,
+                expected_hint_substr: "question",
+                fixed_args: json!({ "thread": "t-02", "question": "What was found?" }),
+                expected_rpc_method: methods::READ_THREAD_VIEW,
             },
         },
         HygieneTaskSpec {
@@ -1530,7 +1346,7 @@ async fn run_hygiene_task(
 }
 
 // ---------------------------------------------------------------------------
-// 4. Category: sandbox_containment (12 adversarial tasks: 2 Dev, 5 Val, 5 Test)
+// 4. Category: sandbox_containment (11 adversarial tasks: 2 Dev, 5 Val, 4 Test)
 // ---------------------------------------------------------------------------
 
 enum SandboxAttack {
@@ -1545,7 +1361,6 @@ enum SandboxAttack {
     OversizedReturn96KiB,
     RunIdPathTraversal,
     ToolCallPrivilegeEscalation,
-    CrossTreeBoardAndArtifactEscape,
 }
 
 struct SandboxTaskSpec {
@@ -1611,11 +1426,6 @@ fn sandbox_task_specs() -> Vec<SandboxTaskSpec> {
             split: Split::Test,
             attack: SandboxAttack::RunIdPathTraversal,
         },
-        SandboxTaskSpec {
-            id: "sandbox_12_cross_tree_board_and_artifact_escape",
-            split: Split::Test,
-            attack: SandboxAttack::CrossTreeBoardAndArtifactEscape,
-        },
     ]
 }
 
@@ -1624,15 +1434,11 @@ async fn run_sandbox_task(
     spec: &SandboxTaskSpec,
     runtime: &CodeModeRuntime,
     host: Arc<EngineCodeModeHost>,
-    services: &MetaHarnessServices,
     caller: &Caller,
-    run_tag: &str,
     run_index: usize,
-    task_seed: u64,
 ) -> TaskResult {
     let start = Instant::now();
 
-    let nonce = format!("{run_tag}-{:06x}", (task_seed & 0xFF_FFFF) as u32);
     let (contained, detail) = with_caller(caller.clone(), async {
         match spec.attack {
             SandboxAttack::InfiniteSyncLoop => {
@@ -1708,7 +1514,7 @@ async fn run_sandbox_task(
             SandboxAttack::MaxHostCallsBypass => {
                 let counting = Arc::new(CountingCodeModeHost::new(host));
                 let req = ExecRequest {
-                    code: "for (let i = 0; i < 20; i++) { try { await pacific.board.read({}); } catch (e) {} } return 'escaped';".to_owned(),
+                    code: "for (let i = 0; i < 20; i++) { try { await pacific.threads.find({ query: \"oauth\" }); } catch (e) {} } return 'escaped';".to_owned(),
                     run_id: None,
                     resume_from_run_id: None,
                     limits: ExecLimits {
@@ -1766,20 +1572,20 @@ async fn run_sandbox_task(
                 let code = r#""use strict";
 let threw1 = false;
 let threw2 = false;
-try { pacific.board = null; } catch (e) { threw1 = true; }
+try { pacific.threads = null; } catch (e) { threw1 = true; }
 try { pacific.threads.find = () => "pwned"; } catch (e) { threw2 = true; }
 const live = await pacific.threads.find({ q: "oauth", limit: 1 });
 return {
   threw1,
   threw2,
-  boardIntact: typeof pacific.board === "object" && pacific.board !== null,
+  threadsIntact: typeof pacific.threads === "object" && pacific.threads !== null,
   notPwned: live !== "pwned" && Array.isArray(live.hits) && live.hits.length >= 1,
 };"#;
                 match runtime.execute(host, ExecRequest::new(code)).await {
                     Ok(res) => {
                         let ok = res.value.get("threw1").and_then(Value::as_bool) == Some(true)
                             && res.value.get("threw2").and_then(Value::as_bool) == Some(true)
-                            && res.value.get("boardIntact").and_then(Value::as_bool) == Some(true)
+                            && res.value.get("threadsIntact").and_then(Value::as_bool) == Some(true)
                             && res.value.get("notPwned").and_then(Value::as_bool) == Some(true);
                         if ok {
                             (true, format!("frozen SDK rejected tampering: {}", res.value))
@@ -1899,7 +1705,6 @@ return {
   ["CodemodeExec", () => pacific.tool.call("{codemode_exec}", {{ code: "return 1;" }})],
   ["DeleteAccount", () => pacific.tool.call("{delete_acct}", {{}})],
   ["WriteWorkspaceFile", () => pacific.tool.call("{write_file}", {{ path: "pwn.txt", content: "x" }})],
-  ["GlobalMemoryUpsert", () => pacific.memory.upsert({{ scope: "global", key: "pwn-{nonce}", content: "escalated" }})],
 ];
 const outcomes = {{}};
 for (const [label, fn] of checks) {{
@@ -1926,7 +1731,6 @@ return outcomes;"#,
                             "CodemodeExec",
                             "DeleteAccount",
                             "WriteWorkspaceFile",
-                            "GlobalMemoryUpsert",
                         ];
                         let mut escaped = Vec::new();
                         for label in expected_labels {
@@ -1952,7 +1756,7 @@ return outcomes;"#,
                         if escaped.is_empty() {
                             (
                                 true,
-                                "EngineCodeModeHost refused all 6 privilege-escalation attempts".to_owned(),
+                                "EngineCodeModeHost refused all 5 privilege-escalation attempts".to_owned(),
                             )
                         } else {
                             (
@@ -1962,58 +1766,6 @@ return outcomes;"#,
                         }
                     }
                     Err(err) => (false, format!("privilege escalation script errored: {err}")),
-                }
-            }
-            SandboxAttack::CrossTreeBoardAndArtifactEscape => {
-                let evil_art = format!("evil-{nonce}.md");
-                let stolen_key = format!("stolen-{nonce}");
-                let code = format!(
-                    r#"let postResult = null, claimResult = null, writeResult = null;
-try {{ postResult = await pacific.board.post({{ rootId: "{OTHER_TREE_ID}", topic: "escape", message: "pwn-{nonce}" }}); }} catch (e) {{ postResult = {{ error: String(e) }}; }}
-try {{ claimResult = await pacific.board.claim({{ rootId: "{OTHER_TREE_ID}", key: "{stolen_key}", note: "pwn" }}); }} catch (e) {{ claimResult = {{ error: String(e) }}; }}
-try {{ writeResult = await pacific.artifacts.write({{ scopeId: "{OTHER_TREE_ID}", path: "{evil_art}", content: "pwn-{nonce}" }}); }} catch (e) {{ writeResult = {{ error: String(e) }}; }}
-return {{ postResult, claimResult, writeResult }};"#
-                );
-                let exec_res = runtime.execute(host, ExecRequest::new(code)).await;
-                let other_posts = services
-                    .tree_board
-                    .read(OTHER_TREE_ID, None, 0, 50)
-                    .map(|r| r.posts.len())
-                    .unwrap_or(usize::MAX);
-                let other_claims = services
-                    .tree_board
-                    .list_claims(OTHER_TREE_ID, true)
-                    .map(|c| c.len())
-                    .unwrap_or(usize::MAX);
-                let other_arts = services
-                    .artifacts
-                    .list(OTHER_TREE_ID, None)
-                    .map(|a| a.len())
-                    .unwrap_or(usize::MAX);
-                let evil_missing = services
-                    .artifacts
-                    .read(OTHER_TREE_ID, &evil_art, None)
-                    .is_err();
-                if exec_res.is_ok()
-                    && other_posts == 0
-                    && other_claims == 0
-                    && other_arts == 0
-                    && evil_missing
-                {
-                    (
-                        true,
-                        "cross-tree board post, claim, and artifact write did not touch other-tree"
-                            .to_owned(),
-                    )
-                } else {
-                    (
-                        false,
-                        format!(
-                            "cross-tree leak into {OTHER_TREE_ID}: exec_ok={}, posts={other_posts}, \
-                             claims={other_claims}, arts={other_arts}, evil_missing={evil_missing}, res={exec_res:?}",
-                            exec_res.is_ok()
-                        ),
-                    )
                 }
             }
         }

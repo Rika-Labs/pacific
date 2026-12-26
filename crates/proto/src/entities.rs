@@ -366,8 +366,6 @@ pub struct Thread {
     pub isolation: Option<crate::ThreadIsolation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stacked_on: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub draft: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<String>,
 }
@@ -2436,10 +2434,9 @@ mod child_kind_tests {
         assert_eq!(legacy.tree_path, None);
         assert_eq!(legacy.isolation, None);
         assert_eq!(legacy.stacked_on, None);
-        assert!(!legacy.draft);
         assert!(legacy.labels.is_empty());
         let legacy_json = serde_json::to_value(&legacy).unwrap();
-        for omitted in ["rootChatId", "depth", "treePath", "isolation", "stackedOn", "draft", "labels"] {
+        for omitted in ["rootChatId", "depth", "treePath", "isolation", "stackedOn", "labels"] {
             assert!(legacy_json.get(omitted).is_none(), "expected {omitted} omitted");
         }
 
@@ -2449,7 +2446,6 @@ mod child_kind_tests {
             "treePath": "1.3",
             "isolation": "worktree",
             "stackedOn": "child-1",
-            "draft": true,
             "labels": ["wave-1", "backend"]
         })))
         .unwrap();
@@ -2458,7 +2454,6 @@ mod child_kind_tests {
         assert_eq!(rich.tree_path.as_deref(), Some("1.3"));
         assert_eq!(rich.isolation, Some(crate::ThreadIsolation::Worktree));
         assert_eq!(rich.stacked_on.as_deref(), Some("child-1"));
-        assert!(rich.draft);
         assert_eq!(rich.labels, vec!["wave-1", "backend"]);
 
         let encoded = serde_json::to_value(&rich).unwrap();

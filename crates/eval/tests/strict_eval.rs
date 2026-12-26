@@ -1,9 +1,9 @@
-//! Strict end-to-end integration test executing all 6 `pacific-eval` suites across 3 seeds.
+//! Strict end-to-end integration test executing all 5 `pacific-eval` suites across 3 seeds.
 
 use pacific_eval::{EvalConfig, render_markdown_scorecard, run_campaign};
 
 #[tokio::test]
-async fn all_six_strict_eval_suites_pass() {
+async fn all_five_strict_eval_suites_pass() {
     let config = EvalConfig {
         runs: 3,
         strict: true,
@@ -12,22 +12,22 @@ async fn all_six_strict_eval_suites_pass() {
 
     let report = run_campaign(&config)
         .await
-        .expect("strict 6-suite eval campaign must execute without error");
+        .expect("strict 5-suite eval campaign must execute without error");
 
     assert_eq!(
         report.suites.len(),
-        6,
-        "expected all 6 suites (A -> F), got {}",
+        5,
+        "expected all 5 suites (A -> E), got {}",
         report.suites.len()
     );
     assert_eq!(
-        report.total_unique_tasks, 230,
-        "expected 230 unique tasks (40+30+40+30+40+50), got {}",
+        report.total_unique_tasks, 151,
+        "expected 151 unique tasks (40+30+35+21+25), got {}",
         report.total_unique_tasks
     );
     assert_eq!(
-        report.total_trials, 690,
-        "expected 690 total trials (230 * 3), got {}",
+        report.total_trials, 453,
+        "expected 453 total trials (151 * 3), got {}",
         report.total_trials
     );
 

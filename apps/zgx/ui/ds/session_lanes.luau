@@ -19,10 +19,6 @@ export type Child = {
 	depth: number?,
 	tree_path: string?,
 	isolation: Isolation?,
-	draft: boolean?,
-	progress_note: string?,
-	board_claims: number?,
-	artifact_count: number?,
 }
 export type Sub = {
 	ref: string,
@@ -33,10 +29,6 @@ export type Sub = {
 	depth: number?,
 	tree_path: string?,
 	isolation: Isolation?,
-	draft: boolean?,
-	progress_note: string?,
-	board_claims: number?,
-	artifact_count: number?,
 }
 export type Props = {
 	session: () -> string?,
@@ -46,10 +38,6 @@ export type Props = {
 	on_fork: () -> (),
 	on_open_side: (child: Child) -> (),
 	on_open_subagent: (sub: Sub) -> (),
-	on_open_board: (() -> ())?,
-	on_open_artifacts: (() -> ())?,
-	board_claims: (() -> number)?,
-	artifact_count: (() -> number)?,
 	w: number?,
 }
 
@@ -70,15 +58,10 @@ local function clamp_depth(d: number?): number
 	return math.min(math.floor(d), MAX_DEPTH)
 end
 
-local function mark(kind: () -> string?, draft: (() -> boolean?)?): Node
+local function mark(kind: () -> string?): Node
 	return ui.switch(function(): string
-		if draft and draft() then
-			return "draft"
-		end
 		local k = kind()
-		return if k == "draft"
-			then "draft"
-			elseif k == "working" or k == "running"
+		return if k == "working" or k == "running"
 			then "working"
 			elseif k == "done"
 			then "done"
@@ -86,7 +69,6 @@ local function mark(kind: () -> string?, draft: (() -> boolean?)?): Node
 	end, {
 		working = status.StatusIcon { kind = "working", size = 14 },
 		done = status.StatusIcon { kind = "done", size = 14 },
-		draft = ui.div { w = 14, h = 14, items = "center", justify = "center", color = "$text.tertiary", Icon { name = "pen-new-square", size = 14 } },
 		dot = ui.row { w = 14, h = 14, items = "center", justify = "center", ui.div { w = 5, h = 5, rounded = "$radius.full", bg = "$text.tertiary" } },
 	})
 end
@@ -100,25 +82,10 @@ local function lane(props: {
 	depth: (() -> number?)?,
 	tree_path: (() -> string?)?,
 	isolation: (() -> Isolation?)?,
-	draft: (() -> boolean?)?,
-	progress_note: (() -> string?)?,
 	fallback_icon: Icon.Name,
 	on_click: () -> (),
 }): Node
 	local hovered = ui.use_state(false)
-	local function is_draft(): boolean
-		return (props.draft ~= nil and props.draft() == true) or props.kind() == "draft"
-	end
-	local function note_text(): string?
-		if not props.progress_note then
-			return nil
-		end
-		local n = props.progress_note()
-		if n == nil or string.match(n, "%S") == nil then
-			return nil
-		end
-		return string.match(n, "^%s*(.-)%s*$")
-	end
 	local function isolation_label(): string
 		local iso = if props.isolation then props.isolation() else nil
 		if iso == "cloud" then
@@ -138,9 +105,6 @@ local function lane(props: {
 			return if d > 0 then ui.raw(8 + d * INDENT, "nested lane indent") else "$space.2"
 		end,
 		pr = "$space.2",
-		py = function(): any
-			return if note_text() then "$space.1" else 0
-		end,
 		gap = "$space.2",
 		items = "center",
 		rounded = row_radius(),
@@ -179,7 +143,7 @@ local function lane(props: {
 				min_w = 0,
 				gap = "$space.2",
 				items = "center",
-				mark(props.kind, props.draft),
+				mark(props.kind),
 				ui.show(function(): boolean
 					if not props.tree_path then
 						return false
@@ -215,9 +179,7 @@ local function lane(props: {
 					min_w = 0,
 					truncate = true,
 					text_size = "$font.size.sm",
-					color = function(): string
-						return if is_draft() then "$text.secondary" else "$text.primary"
-					end,
+					color = "$text.primary",
 				},
 				ui.show(function(): boolean
 					if not props.isolation then
@@ -237,9 +199,6 @@ local function lane(props: {
 				}),
 				ui.text {
 					function(): string
-						if is_draft() then
-							return locale.s("ds.session_lanes.draft")
-						end
 						local at = props.at()
 						return if at then status.ago(status.since(at)) else ""
 					end,
@@ -249,59 +208,7 @@ local function lane(props: {
 					color = "$text.tertiary",
 				},
 			},
-			ui.show(function(): boolean
-				return note_text() ~= nil
-			end, ui.text {
-				function(): string
-					return note_text() or ""
-				end,
-				literal = true,
-				pl = ui.raw(22, "aligned under the lane title"),
-				w_full = true,
-				truncate = true,
-				text_size = "$font.size.xs",
-				color = "$text.tertiary",
-			}),
 		},
-	}
-end
-
-local function quick_action(icon: Icon.Name, words: Message, label: Message, count: () -> number, on_click: () -> ()): Node
-	local hovered = ui.use_state(false)
-	return ui.button {
-		label = label,
-		grow = 1,
-		basis = 0,
-		min_w = 0,
-		h = 26,
-		px = "$space.2",
-		gap = "$space.1",
-		items = "center",
-		justify = "center",
-		rounded = row_radius(),
-		color = "$text.secondary",
-		bg = function(): string
-			return if hovered:get() then "$hover" else "#00000000"
-		end,
-		hover = {},
-		active = {},
-		on_hover = function(inside: boolean)
-			hovered:set(inside)
-		end,
-		on_click = on_click,
-		Icon { name = icon, size = 13 },
-		ui.text { words, truncate = true, text_size = "$font.size.xs", weight = "$font.weight.medium" },
-		ui.show(function(): boolean
-			return count() > 0
-		end, Badge.Badge {
-			function(): string
-				return tostring(count())
-			end,
-			tone = "neutral",
-			size = "sm",
-			shape = "pill",
-			tabular = true,
-		}),
 	}
 end
 
@@ -391,36 +298,6 @@ return ui.component(function(props: Props): Node
 		return if finished_open:get() then split:get().finished else {}
 	end)
 
-	-- Fallback when tree-wide totals are not provided: keep active claims scoped
-	-- to side chats and active (non-finished) subagents, while keeping artifact
-	-- counts cumulative across side chats and all subagents (active + finished).
-	local total_claims = ui.computed(function(): number
-		if props.board_claims then
-			return props.board_claims()
-		end
-		local total = 0
-		for _, c in props.side() do
-			total += c.board_claims or 0
-		end
-		for _, s in split:get().active do
-			total += s.board_claims or 0
-		end
-		return total
-	end)
-	local total_artifacts = ui.computed(function(): number
-		if props.artifact_count then
-			return props.artifact_count()
-		end
-		local total = 0
-		for _, c in props.side() do
-			total += c.artifact_count or 0
-		end
-		for _, s in props.subagents() do
-			total += s.artifact_count or 0
-		end
-		return total
-	end)
-
 	local function side_row(_c: Child, _i: number, now: State<any>): Node
 		return lane {
 			label = function(): string
@@ -446,12 +323,6 @@ return ui.component(function(props: Props): Node
 			end,
 			isolation = function(): Isolation?
 				return now:get().isolation
-			end,
-			draft = function(): boolean?
-				return now:get().draft
-			end,
-			progress_note = function(): string?
-				return now:get().progress_note
 			end,
 			fallback_icon = "side-thread",
 			on_click = function()
@@ -484,12 +355,6 @@ return ui.component(function(props: Props): Node
 			end,
 			isolation = function(): Isolation?
 				return now:get().isolation
-			end,
-			draft = function(): boolean?
-				return now:get().draft
-			end,
-			progress_note = function(): string?
-				return now:get().progress_note
 			end,
 			fallback_icon = "side-thread",
 			on_click = function()
@@ -534,46 +399,6 @@ return ui.component(function(props: Props): Node
 		})
 	end
 
-	local on_board = props.on_open_board
-	local on_artifacts = props.on_open_artifacts
-	local quick_row: Node? = nil
-	if on_board or on_artifacts then
-		local quick_items: { any } = {
-			w_full = true,
-			gap = "$space.1",
-			items = "center",
-		}
-		if on_board then
-			table.insert(
-				quick_items,
-				quick_action(
-					"checklist",
-					locale.t("ds.session_lanes.board"),
-					locale.t("ds.session_lanes.open_board"),
-					function(): number
-						return total_claims:get()
-					end,
-					on_board
-				)
-			)
-		end
-		if on_artifacts then
-			table.insert(
-				quick_items,
-				quick_action(
-					"folder-with-files",
-					locale.t("ds.session_lanes.artifacts"),
-					locale.t("ds.session_lanes.open_artifacts"),
-					function(): number
-						return total_artifacts:get()
-					end,
-					on_artifacts
-				)
-			)
-		end
-		quick_row = ui.row(quick_items)
-	end
-
 	local root: { any } = {
 		id = "session-lanes",
 		w = props.w or 280,
@@ -597,9 +422,6 @@ return ui.component(function(props: Props): Node
 			})
 		)
 	)
-	if quick_row then
-		table.insert(root, quick_row)
-	end
 	table.insert(
 		root,
 		ui.show(function(): boolean

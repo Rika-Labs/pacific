@@ -3,7 +3,7 @@
 //! Spins up a real `EngineCore` (`EngineProfile::local` in a short temporary directory so
 //! macOS Unix Domain Sockets stay under the 104-byte `sun_path` cap), serves the real
 //! `pacific_mcp::http` endpoint + CLI shim pointing back at this binary, seeds realistic
-//! git repos / threads / transcripts / artifacts / board state, and executes REAL LLM turns
+//! git repos / threads / transcripts, and executes REAL LLM turns
 //! via Pacific's `HarnessRegistry` (`claude-code` or `codex`) using ONLY the new Pacific
 //! tool surface (zero legacy tools).
 
@@ -19,14 +19,12 @@ use pacific_doc::{
     MessagePart, MessageRole, MessageStatus, SessionCommandPayload, SessionCommandStatus,
     SessionMessageEntry,
 };
-use pacific_engine::memory::MemoryFilter;
 use pacific_engine::profile::EngineProfile;
 use pacific_engine::registry::default_registry;
 use pacific_engine::workspace_host::ChatMetaOverlay;
 use pacific_engine::EngineCore;
 use pacific_proto::{
-    AccessMode, DelegatedStatus, HarnessId, MemoryScope, RunRequest, RunTelemetryEventKind,
-    SandboxLevel, SessionStatus, ThreadConfig, ThreadIsolation, ToolCall,
+    AccessMode, DelegatedStatus, HarnessId, RunRequest, SandboxLevel, SessionStatus, ThreadConfig, ThreadIsolation, ToolCall,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -60,7 +58,7 @@ pub struct LiveEvalConfig {
     pub timeout_secs: u64,
 }
 
-/// Recorded telemetry and grading result for one live-LLM task.
+/// Recorded measurements and grading result for one live-LLM task.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LiveTaskResult {
@@ -73,9 +71,6 @@ pub struct LiveTaskResult {
     pub checks: Vec<LiveCheck>,
     pub duration_ms: u64,
     pub turns: usize,
-    pub input_tokens: u64,
-    pub cached_input_tokens: u64,
-    pub output_tokens: u64,
     pub context_tokens: u64,
     pub tool_calls_total: usize,
     pub pacific_tools_used: Vec<String>,
@@ -108,9 +103,6 @@ pub struct LiveEvalReport {
     pub total_tasks: usize,
     pub pass_rate: f64,
     pub total_duration_ms: u64,
-    pub total_input_tokens: u64,
-    pub total_cached_input_tokens: u64,
-    pub total_output_tokens: u64,
     pub total_legacy_attempts: usize,
     pub results: Vec<LiveTaskResult>,
 }
@@ -467,6 +459,7 @@ impl LivePacificEnv {
         let mut turns = 0usize;
         let mut final_reply = String::new();
         let mut tool_calls_total = 0usize;
+        let mut codemode_execs = 0usize;
         let mut pacific_tools_used: Vec<String> = Vec::new();
         let mut legacy_tool_attempts: Vec<String> = Vec::new();
         let mut tool_errors: Vec<String> = Vec::new();
@@ -490,6 +483,7 @@ impl LivePacificEnv {
                             ..
                         } => {
                             tool_calls_total += 1;
+                            codemode_execs += usize::from(runs_codemode(call));
                             inspect_tool_call(
                                 call,
                                 self.mode,
@@ -510,48 +504,6 @@ impl LivePacificEnv {
                 if !turn_text.trim().is_empty() {
                     final_reply = turn_text;
                 }
-            }
-        }
-
-        // Collect real token & codemode telemetry from MetaHarnessServices across the whole tree.
-        let events = self
-            .core
-            .meta_harness
-            .telemetry
-            .read_tree(thread_id)
-            .unwrap_or_default();
-        let mut input_tokens = 0u64;
-        let mut cached_input_tokens = 0u64;
-        let mut output_tokens = 0u64;
-        let mut codemode_execs = 0usize;
-        let mut verify_events = 0usize;
-        let mut verify_leaked = false;
-
-        for ev in &events {
-            if let Some(ref usage) = ev.tokens {
-                input_tokens = input_tokens.saturating_add(usage.input_tokens);
-                cached_input_tokens = cached_input_tokens.saturating_add(usage.cached_read_tokens);
-                output_tokens = output_tokens.saturating_add(usage.output_tokens);
-            }
-            match ev.kind {
-                RunTelemetryEventKind::ToolCalled => {
-                    if ev.payload.get("tool").and_then(Value::as_str) == Some("pacific_exec") {
-                        codemode_execs += 1;
-                    }
-                }
-                RunTelemetryEventKind::VerificationFinished => {
-                    verify_events += 1;
-                    if ev
-                        .payload
-                        .get("authorLeakage")
-                        .or_else(|| ev.payload.get("author_leakage"))
-                        .and_then(Value::as_bool)
-                        == Some(true)
-                    {
-                        verify_leaked = true;
-                    }
-                }
-                _ => {}
             }
         }
 
@@ -589,17 +541,12 @@ impl LivePacificEnv {
             timed_out,
             turns,
             final_reply,
-            input_tokens,
-            cached_input_tokens,
-            output_tokens,
             context_tokens,
             tool_calls_total,
             pacific_tools_used,
             legacy_tool_attempts,
             tool_errors,
             codemode_execs,
-            verify_events,
-            verify_leaked,
             child_threads_spawned: child_ids.len(),
             orphan_children,
         })
@@ -615,19 +562,23 @@ struct RunSettlement {
     timed_out: bool,
     turns: usize,
     final_reply: String,
-    input_tokens: u64,
-    cached_input_tokens: u64,
-    output_tokens: u64,
     context_tokens: u64,
     tool_calls_total: usize,
     pacific_tools_used: Vec<String>,
     legacy_tool_attempts: Vec<String>,
     tool_errors: Vec<String>,
     codemode_execs: usize,
-    verify_events: usize,
-    verify_leaked: bool,
     child_threads_spawned: usize,
     orphan_children: usize,
+}
+
+/// Whether a tool call runs a Code Mode script, over the CLI or the MCP bridge.
+fn runs_codemode(call: &ToolCall) -> bool {
+    match call {
+        ToolCall::Exec { command } => command.contains("pacific exec") && !command.contains("--types"),
+        ToolCall::Mcp { server, tool, .. } => server == "pacific" && tool == "pacific_exec",
+        _ => false,
+    }
 }
 
 fn inspect_tool_call(
@@ -839,9 +790,6 @@ fn build_task_result(
         checks,
         duration_ms: s.duration_ms,
         turns: s.turns,
-        input_tokens: s.input_tokens,
-        cached_input_tokens: s.cached_input_tokens,
-        output_tokens: s.output_tokens,
         context_tokens: s.context_tokens,
         tool_calls_total: s.tool_calls_total,
         pacific_tools_used: s.pacific_tools_used,
@@ -862,7 +810,6 @@ pub async fn run_live_campaign(cfg: &LiveEvalConfig) -> Result<LiveEvalReport> {
         "live_discover",
         "live_read_thread",
         "live_codemode_exec",
-        "live_verify_and_memory",
         "live_tree_coord_nested",
     ];
     let selected: Vec<&str> = if cfg.tasks.is_empty() {
@@ -900,7 +847,6 @@ pub async fn run_live_campaign(cfg: &LiveEvalConfig) -> Result<LiveEvalReport> {
             "live_discover" => run_live_discover(cfg).await?,
             "live_read_thread" => run_live_read_thread(cfg).await?,
             "live_codemode_exec" => run_live_codemode_exec(cfg).await?,
-            "live_verify_and_memory" => run_live_verify_and_memory(cfg).await?,
             "live_tree_coord_nested" => run_live_tree_coord_nested(cfg).await?,
             _ => unreachable!(),
         };
@@ -922,9 +868,6 @@ pub async fn run_live_campaign(cfg: &LiveEvalConfig) -> Result<LiveEvalReport> {
         0.0
     };
     let total_duration_ms = results.iter().map(|r| r.duration_ms).sum();
-    let total_input_tokens = results.iter().map(|r| r.input_tokens).sum();
-    let total_cached_input_tokens = results.iter().map(|r| r.cached_input_tokens).sum();
-    let total_output_tokens = results.iter().map(|r| r.output_tokens).sum();
     let total_legacy_attempts = results.iter().map(|r| r.legacy_tool_attempts.len()).sum();
 
     Ok(LiveEvalReport {
@@ -935,9 +878,6 @@ pub async fn run_live_campaign(cfg: &LiveEvalConfig) -> Result<LiveEvalReport> {
         total_tasks,
         pass_rate,
         total_duration_ms,
-        total_input_tokens,
-        total_cached_input_tokens,
-        total_output_tokens,
         total_legacy_attempts,
         results,
     })
@@ -1349,32 +1289,18 @@ async fn run_live_codemode_exec(cfg: &LiveEvalConfig) -> Result<LiveTaskResult> 
         )?;
     }
 
-    // Seed shared Tree Artifact + 4 Tree Board entries scoped to root_id.
-    env.core
-        .meta_harness
-        .artifacts
-        .write(
-            root_id,
-            "spec/targets.md",
-            "RELEASE_CODENAME=PACIFIC_NORTH_42\nMAX_LATENCY_MS=180\nOWNER=platform-team\n",
-            root_id,
-            None,
-            Some("text/markdown"),
-        )
-        .map_err(|e| anyhow::anyhow!("seed artifact failed: {e}"))?;
-
-    for (topic, body) in [
-        ("status", "cache layer benchmark complete"),
-        ("status", "parser refactor complete"),
-        ("decision", "use QuickJS sandbox for multi-tool fanout"),
-        ("handoff", "ready for release verification"),
-    ] {
-        env.core
-            .meta_harness
-            .tree_board
-            .post(root_id, topic, root_id, body, None, None)
-            .map_err(|e| anyhow::anyhow!("seed board post failed: {e}"))?;
-    }
+    // Seed the thread that holds the release targets.
+    env.create_thread("release-targets", "space-core", &core_dir, "Release targets", vec![], false)?;
+    env.push_messages(
+        "release-targets",
+        &[msg(
+            "rt-1",
+            MessageRole::Assistant,
+            &dev,
+            now_ms - 5_000,
+            vec![text_part("prt-1", "RELEASE_CODENAME=PACIFIC_NORTH_42 MAX_LATENCY_MS=180 OWNER=platform-team")],
+        )],
+    )?;
 
     let exec_hint = match cfg.mode {
         LiveTransportMode::Cli => "`pacific exec` (you can inspect types with `pacific exec --types`)",
@@ -1383,10 +1309,9 @@ async fn run_live_codemode_exec(cfg: &LiveEvalConfig) -> Result<LiveTaskResult> 
 
     let prompt = format!(
         "Use Pacific's QuickJS Code Mode via {exec_hint} to execute a SINGLE JavaScript script that uses `Promise.all` to:\n\
-         1. Read artifact `spec/targets.md` via `pacific.artifacts.read(\"spec/targets.md\")`\n\
-         2. Read all Tree Board entries via `pacific.board.read({{}})`\n\
-         3. Find threads labeled `codemode-bench` via `pacific.threads.find({{ q: \"label:codemode-bench\" }})`\n\
-         Parse and return a concise JSON object with `releaseCodename`, `maxLatencyMs`, `boardPostCount`, and `labeledThreadCount`."
+         1. Find the thread titled `Release targets` and read it with `pacific.threads.read`\n\
+         2. Find threads labeled `codemode-bench` via `pacific.threads.find({{ query: \"label:codemode-bench\" }})`\n\
+         Parse and return a concise JSON object with `releaseCodename`, `maxLatencyMs`, and `labeledThreadCount`."
     );
 
     let s = env
@@ -1403,22 +1328,22 @@ async fn run_live_codemode_exec(cfg: &LiveEvalConfig) -> Result<LiveTaskResult> 
         LiveCheck {
             name: "actually_executed_quickjs_codemode".into(),
             passed: s.codemode_execs >= 1,
-            detail: format!("pacific_exec telemetry events = {}", s.codemode_execs),
+            detail: format!("Code Mode runs = {}", s.codemode_execs),
         },
         LiveCheck {
             name: "extracted_release_codename".into(),
             passed: s.final_reply.contains("PACIFIC_NORTH_42"),
-            detail: "expected PACIFIC_NORTH_42 from spec/targets.md".into(),
+            detail: "expected PACIFIC_NORTH_42 from `Release targets`".into(),
         },
         LiveCheck {
             name: "extracted_max_latency".into(),
             passed: reply_low.contains("180"),
-            detail: "expected 180 from spec/targets.md".into(),
+            detail: "expected 180 from `Release targets`".into(),
         },
         LiveCheck {
-            name: "exact_board_and_thread_counts".into(),
-            passed: reply_low.contains('4') && reply_low.contains('5'),
-            detail: "expected 4 board posts and 5 labeled threads".into(),
+            name: "exact_thread_count".into(),
+            passed: reply_low.contains('5'),
+            detail: "expected 5 labeled threads".into(),
         },
         LiveCheck {
             name: "zero_legacy_tool_attempts".into(),
@@ -1431,171 +1356,6 @@ async fn run_live_codemode_exec(cfg: &LiveEvalConfig) -> Result<LiveTaskResult> 
     Ok(build_task_result(
         "live_codemode_exec",
         "QuickJS Code Mode Multi-Tool Fan-Out",
-        cfg,
-        s,
-        checks,
-    ))
-}
-
-async fn run_live_verify_and_memory(cfg: &LiveEvalConfig) -> Result<LiveTaskResult> {
-    let env = LivePacificEnv::start(cfg.harness, cfg.model.clone(), cfg.mode).await?;
-    let dev = env.core.device_id.clone();
-    let verify_dir = env.init_git_repo(
-        "verify-repo",
-        &[
-            (
-                "palindrome.py",
-                "import re\n\ndef is_palindrome(text: str) -> bool:\n    cleaned = re.sub(r'[^a-z0-9]', '', text.lower())\n    return cleaned == cleaned[::-1]\n",
-            ),
-            (
-                "test_palindrome.py",
-                "import unittest\nfrom palindrome import is_palindrome\n\nclass TestPalindrome(unittest.TestCase):\n    def test_cases(self):\n        self.assertTrue(is_palindrome('A man, a plan, a canal: Panama'))\n        self.assertFalse(is_palindrome('pacific'))\n\nif __name__ == '__main__':\n    unittest.main()\n",
-            ),
-        ],
-        "feat: implement is_palindrome with mixed-case and punctuation support",
-    )?;
-    env.add_space("space-verify", &verify_dir, "verify-repo", true)?;
-
-    let root_id = "live-root-verify";
-    env.create_thread(
-        root_id,
-        "space-verify",
-        &verify_dir,
-        "Eval Verify & Memory",
-        vec![],
-        false,
-    )?;
-
-    // Register `thread-worker-impl` as a child of `root_id` so the blind verifier's
-    // vertical-tree authorization permits parent -> child verification.
-    let worker_meta = ChatMetaOverlay {
-        root_chat_id: Some(root_id.to_owned()),
-        depth: Some(1),
-        tree_path: Some("1".to_owned()),
-        isolation: Some(ThreadIsolation::Shared),
-        labels: Some(vec!["impl".to_owned()]),
-        ..Default::default()
-    };
-    let worker_cfg = ThreadConfig {
-        harness: env.harness,
-        model: env.model.clone(),
-        reasoning: None,
-        unrecognized_reasoning: None,
-        model_options: serde_json::Map::new(),
-        sandbox: env.sandbox(),
-        unrecognized_sandbox: None,
-        access: env.access(),
-        plan: false,
-    };
-    env.core
-        .workspace
-        .create_thread_hosted_with_meta(
-            "thread-worker-impl",
-            Some("space-verify"),
-            Some(&env.core.device_id),
-            None,
-            Some(worker_cfg),
-            Some(verify_dir.to_string_lossy().into_owned()),
-            Some(root_id.to_owned()),
-            Some(pacific_proto::ChildKind::Subagent),
-            worker_meta,
-        )
-        .map_err(|e| anyhow::anyhow!("create worker thread failed: {e}"))?;
-    let _ = env
-        .core
-        .workspace
-        .rename_thread("thread-worker-impl", "Implement is_palindrome");
-    env.push_messages(
-        "thread-worker-impl",
-        &[msg(
-            "w1",
-            MessageRole::Assistant,
-            &dev,
-            Utc::now().timestamp_millis() - 5_000,
-            vec![text_part(
-                "pw1",
-                "Implemented is_palindrome in palindrome.py with unit tests.",
-            )],
-        )],
-    )?;
-
-    let prompt = "\
-1. Run Pacific's blind verifier (`verify_thread`) on thread `thread-worker-impl` with acceptance spec `is_palindrome handles mixed case and punctuation` and check command `python3 -m unittest`.\n\
-2. Persist a concise memory entry via `memory_upsert` (scope `space`, key/path `verification/palindrome.md`) recording the verification verdict.\n\
-3. Reply with a short JSON summary containing `verdict`, `checksPassed`, and `memorySaved`.";
-
-    let s = env
-        .run_thread_to_settlement(
-            root_id,
-            &verify_dir,
-            prompt,
-            Duration::from_secs(cfg.timeout_secs),
-        )
-        .await?;
-
-    let memories = env
-        .core
-        .meta_harness
-        .memory
-        .list(MemoryFilter {
-            kind: None,
-            scope: Some(MemoryScope::Space),
-            scope_id: Some("space-verify".to_owned()),
-            path_prefix: None,
-            limit: 20,
-        })
-        .unwrap_or_default();
-    let all_memories = env
-        .core
-        .meta_harness
-        .memory
-        .list(MemoryFilter {
-            kind: None,
-            scope: None,
-            scope_id: None,
-            path_prefix: None,
-            limit: 20,
-        })
-        .unwrap_or_default();
-    let memory_persisted = !memories.is_empty() || !all_memories.is_empty();
-
-    let reply_low = s.final_reply.to_ascii_lowercase();
-    let checks = vec![
-        LiveCheck {
-            name: "blind_verifier_executed".into(),
-            passed: s.verify_events >= 1,
-            detail: format!("VerificationFinished events = {}", s.verify_events),
-        },
-        LiveCheck {
-            name: "zero_author_leakage".into(),
-            passed: !s.verify_leaked,
-            detail: format!("author_leakage = {}", s.verify_leaked),
-        },
-        LiveCheck {
-            name: "memory_persisted_in_store".into(),
-            passed: memory_persisted,
-            detail: format!(
-                "space memories = {}, total memories = {}",
-                memories.len(),
-                all_memories.len()
-            ),
-        },
-        LiveCheck {
-            name: "reply_reports_pass".into(),
-            passed: reply_low.contains("pass") || reply_low.contains("true"),
-            detail: "expected passing verdict in final reply".into(),
-        },
-        LiveCheck {
-            name: "zero_legacy_tool_attempts".into(),
-            passed: s.legacy_tool_attempts.is_empty(),
-            detail: format!("legacy attempts: {:?}", s.legacy_tool_attempts),
-        },
-    ];
-
-    env.shutdown().await;
-    Ok(build_task_result(
-        "live_verify_and_memory",
-        "Blind Cross-Vendor Verification & Memory Upsert",
         cfg,
         s,
         checks,
@@ -1639,9 +1399,8 @@ async fn run_live_tree_coord_nested(cfg: &LiveEvalConfig) -> Result<LiveTaskResu
     let prompt = format!(
         "This repo at `{}` has two failing tests in `tests/test_all.py` caused by independent bugs in `calc/math_ops.py` and `calc/text_ops.py`.\n\
          Follow this exact workflow using Pacific's tools:\n\
-         1. Write a brief coordination plan to Tree Artifact `plan/fixes.md` (`artifact_write`) and post a status note to the Tree Board (`board_post`, topic `plan`).\n\
-         2. Delegate the two independent fixes in parallel using `create_threads` (2 child threads, `isolation: \"shared\"` so both edit their disjoint files directly in this repo, `wake: \"all\"`, each fixing ONLY its assigned file: child 1 fixes `calc/math_ops.py`, child 2 fixes `calc/text_ops.py`). End your turn so Pacific wakes you with both results.\n\
-         3. Once woken with both child results, run `python3 -m unittest` to verify all tests pass, and reply concisely with the final test status.",
+         1. Delegate the two independent fixes in parallel using `create_threads` (2 child threads, `isolation: \"shared\"` so both edit their disjoint files directly in this repo, `wake: \"all\"`, each fixing ONLY its assigned file: child 1 fixes `calc/math_ops.py`, child 2 fixes `calc/text_ops.py`). End your turn so Pacific wakes you with both results.\n\
+         2. Once woken with both child results, run `python3 -m unittest` to verify all tests pass, and reply concisely with the final test status.",
         calc_dir.display()
     );
 
@@ -1653,20 +1412,6 @@ async fn run_live_tree_coord_nested(cfg: &LiveEvalConfig) -> Result<LiveTaskResu
             Duration::from_secs(cfg.timeout_secs.max(240)),
         )
         .await?;
-
-    let artifact_exists = env
-        .core
-        .meta_harness
-        .artifacts
-        .read(root_id, "plan/fixes.md", None)
-        .is_ok();
-    let board_posts = env
-        .core
-        .meta_harness
-        .tree_board
-        .read(root_id, None, 0, 20)
-        .map(|r| r.posts)
-        .unwrap_or_default();
 
     let test_out = Command::new("python3")
         .current_dir(&calc_dir)
@@ -1683,16 +1428,6 @@ async fn run_live_tree_coord_nested(cfg: &LiveEvalConfig) -> Result<LiveTaskResu
     };
 
     let checks = vec![
-        LiveCheck {
-            name: "tree_artifact_written".into(),
-            passed: artifact_exists,
-            detail: "expected Tree Artifact plan/fixes.md".into(),
-        },
-        LiveCheck {
-            name: "tree_board_posted".into(),
-            passed: !board_posts.is_empty(),
-            detail: format!("board posts = {}", board_posts.len()),
-        },
         LiveCheck {
             name: "parallel_children_spawned".into(),
             passed: s.child_threads_spawned >= 2,
@@ -1718,7 +1453,7 @@ async fn run_live_tree_coord_nested(cfg: &LiveEvalConfig) -> Result<LiveTaskResu
     env.shutdown().await;
     Ok(build_task_result(
         "live_tree_coord_nested",
-        "Parallel Subagent Delegation + TreeBoard + Artifacts",
+        "Parallel Subagent Delegation",
         cfg,
         s,
         checks,
@@ -1743,16 +1478,12 @@ pub fn render_live_markdown(report: &LiveEvalReport) -> String {
         report.total_duration_ms as f64 / 1000.0,
         report.total_legacy_attempts
     ));
-    out.push_str(&format!(
-        "- **Tokens (Tree Telemetry):** input={}, cached={}, output={}\n\n",
-        report.total_input_tokens, report.total_cached_input_tokens, report.total_output_tokens
-    ));
 
-    out.push_str("| Task | Result | Time | Turns | Tools | CodeMode | Children | Tokens (in/out) | Legacy |\n");
+    out.push_str("\n| Task | Result | Time | Turns | Tools | CodeMode | Children | Context tokens | Legacy |\n");
     out.push_str("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
     for r in &report.results {
         out.push_str(&format!(
-            "| `{}` | {} | {:.1}s | {} | {} | {} | {} | {}/{} | {} |\n",
+            "| `{}` | {} | {:.1}s | {} | {} | {} | {} | {} | {} |\n",
             r.task_id,
             if r.passed { "PASS" } else { "FAIL" },
             r.duration_ms as f64 / 1000.0,
@@ -1760,8 +1491,7 @@ pub fn render_live_markdown(report: &LiveEvalReport) -> String {
             r.tool_calls_total,
             r.codemode_execs,
             r.child_threads_spawned,
-            r.input_tokens,
-            r.output_tokens,
+            r.context_tokens,
             r.legacy_tool_attempts.len()
         ));
     }

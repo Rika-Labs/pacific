@@ -235,8 +235,6 @@ pub struct ReadThreadResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extracted: Option<ExtractedThreadAnswer>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub artifact_paths: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub children_summary: Vec<ThreadChildSummary>,
     pub omitted_chars: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -248,7 +246,6 @@ pub fn read_thread_sync(
     header: ThreadReadHeader,
     entries: &[SessionMessageEntry],
     children_summary: Vec<ThreadChildSummary>,
-    artifact_paths: Vec<String>,
     options: &ReadThreadOptions,
 ) -> ReadThreadResult {
     let folded = fold_continuations(entries);
@@ -265,7 +262,6 @@ pub fn read_thread_sync(
         messages: Vec::new(),
         matches: Vec::new(),
         extracted: None,
-        artifact_paths,
         children_summary,
         omitted_chars: 0,
         note: None,
@@ -1433,7 +1429,6 @@ mod tests {
                 tree_path: Some("1".into()),
                 depth: 1,
             }],
-            vec!["reports/plan.md".into()],
             &ReadThreadOptions::default(),
         );
         let compact_bytes = serde_json::to_vec(&res).unwrap().len();
@@ -1444,7 +1439,6 @@ mod tests {
         assert_eq!(res.messages[0].index, 108);
         assert_eq!(res.messages[11].index, 119);
         assert!(res.omitted_chars > 900_000);
-        assert_eq!(res.artifact_paths, vec!["reports/plan.md"]);
         assert_eq!(res.children_summary.len(), 1);
         let msg115 = res.messages.iter().find(|m| m.index == 115).unwrap();
         assert!(msg115.media_pointers.iter().any(|p| p.contains("/uploads/shot.png")));
@@ -1493,7 +1487,6 @@ mod tests {
             sample_header("chat-slice"),
             &entries,
             vec![],
-            vec![],
             &ReadThreadOptions {
                 mode: ReadThreadMode::Slice,
                 start: Some(-2),
@@ -1511,7 +1504,6 @@ mod tests {
             sample_header("chat-slice"),
             &entries,
             vec![],
-            vec![],
             &ReadThreadOptions {
                 mode: ReadThreadMode::Slice,
                 role_glob: Some("error".into()),
@@ -1525,7 +1517,6 @@ mod tests {
         let assistant = read_thread_sync(
             sample_header("chat-slice"),
             &entries,
-            vec![],
             vec![],
             &ReadThreadOptions {
                 mode: ReadThreadMode::Slice,
@@ -1551,7 +1542,6 @@ mod tests {
             sample_header("chat-search"),
             &entries,
             vec![],
-            vec![],
             &ReadThreadOptions {
                 mode: ReadThreadMode::Search,
                 pattern: Some(r"timeout\s+after\s+\d+s".into()),
@@ -1569,7 +1559,6 @@ mod tests {
         let fallback = read_thread_sync(
             sample_header("chat-search"),
             &entries,
-            vec![],
             vec![],
             &ReadThreadOptions {
                 mode: ReadThreadMode::Search,
@@ -1659,7 +1648,6 @@ mod tests {
             sample_header("chat-img"),
             &entries,
             vec![],
-            vec![],
             &ReadThreadOptions {
                 mode: ReadThreadMode::Search,
                 pattern: Some("SECRETBASE64PAYLOAD".into()),
@@ -1671,7 +1659,6 @@ mod tests {
         let hit_caption = read_thread_sync(
             sample_header("chat-img"),
             &entries,
-            vec![],
             vec![],
             &ReadThreadOptions {
                 mode: ReadThreadMode::Search,

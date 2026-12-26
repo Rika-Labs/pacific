@@ -632,7 +632,6 @@ pub(crate) fn seed(
             tree_path: None,
             isolation: None,
             stacked_on: None,
-            draft: false,
             labels: Vec::new(),
         };
         doc.upsert_thread(&thread)?;

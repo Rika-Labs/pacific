@@ -60,26 +60,6 @@ pub fn derive_run_seed(base_seed: u64, suite_salt: u64, run_index: usize) -> u64
     rng.next_u64()
 }
 
-/// Complier Average Causal Effect (CACE): `P(pass | adherent) - P(pass | non-adherent)`.
-pub fn compute_cace(
-    adherent_passes: usize,
-    adherent_total: usize,
-    non_adherent_passes: usize,
-    non_adherent_total: usize,
-) -> f64 {
-    let p_adh = if adherent_total == 0 {
-        0.0
-    } else {
-        adherent_passes as f64 / adherent_total as f64
-    };
-    let p_non = if non_adherent_total == 0 {
-        0.0
-    } else {
-        non_adherent_passes as f64 / non_adherent_total as f64
-    };
-    p_adh - p_non
-}
-
 /// Pass rates, flips and failure classes over all trials of a suite.
 pub fn compute_stats(results: &[TaskResult]) -> SuiteStats {
     if results.is_empty() {

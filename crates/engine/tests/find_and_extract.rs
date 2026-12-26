@@ -119,7 +119,7 @@ fn plain_language_searches_find_the_thread() {
             entry(format!("{i}-a"), MessageRole::User, first, ms),
             entry(format!("{i}-b"), MessageRole::Assistant, last, ms + 1),
         ];
-        index.index_chat(&thread, "completed", None, None, 0, &entries, &[]).unwrap();
+        index.index_chat(&thread, "completed", None, None, 0, &entries).unwrap();
     }
 
     let mut missed = Vec::new();

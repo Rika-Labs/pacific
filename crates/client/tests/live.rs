@@ -109,7 +109,6 @@ fn host_rows(now: chrono::DateTime<Utc>) -> (Device, Space, Thread) {
         tree_path: None,
         isolation: None,
         stacked_on: None,
-        draft: false,
         labels: Vec::new(),
     };
     (device, space, thread)

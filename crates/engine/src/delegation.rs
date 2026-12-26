@@ -345,7 +345,6 @@ impl Delegations {
                 depth: meta.depth,
                 tree_path: meta.tree_path,
                 urgent: meta.urgent,
-                progress_note: None,
                 isolation: meta.isolation,
             };
             state.tasks.push(task.clone());
@@ -572,23 +571,6 @@ impl Delegations {
             self.inner.changed.send_modify(|n| *n += 1);
         }
         descendants
-    }
-
-    /// Updates the non-waking `progress_note` on the latest held/matching task for `child_chat_id`.
-    pub fn set_task_progress_note(&self, child_chat_id: &str, note: Option<String>) -> bool {
-        self.update(|state| {
-            let Some(task) = state
-                .tasks
-                .iter_mut()
-                .rev()
-                .find(|t| t.child_thread_id == child_chat_id && t.holds_parent())
-            else {
-                return false;
-            };
-            task.progress_note = note;
-            task.updated_at = Utc::now();
-            true
-        })
     }
 
     /// Returns all tasks belonging to `root_chat_id`'s delegation subtree (via `root_chat_id`
@@ -1812,7 +1794,6 @@ mod tests {
             tree_path: None,
             isolation: None,
             stacked_on: None,
-            draft: false,
             labels: Vec::new(),
         }
     }
@@ -1944,17 +1925,6 @@ mod tests {
         store.register_nested(nc, mc).unwrap();
 
         assert_eq!(store.subtree_tasks("root").len(), 4);
-        assert!(store.set_task_progress_note("l2", Some("compiling".into())));
-        assert_eq!(
-            store
-                .of_parent("l1")
-                .iter()
-                .find(|t| t.child_thread_id == "l2")
-                .unwrap()
-                .progress_note
-                .as_deref(),
-            Some("compiling")
-        );
 
         let interrupted = store.stop_tree_cascade("root", &chats, Some("tr"));
         assert_eq!(interrupted, vec!["l1", "l2", "l3", "l4", "root-cycle"]);

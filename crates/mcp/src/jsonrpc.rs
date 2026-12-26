@@ -742,9 +742,6 @@ mod tests {
                     assert!(parent.contains("pacific exec"));
                 }
                 assert!(parent.contains("find_threads"));
-                assert!(!parent.contains("board_claim"), "agents looked it up and never gained by it");
-                assert!(!parent.contains("artifact_write"), "agents looked it up and never gained by it");
-                assert!(!parent.contains("verify_thread"), "agents looked it up and never gained by it");
             }
         }
         let ins_parent = instructions_for_mode(false, false, crate::Delegation::Parent, &ext, true, true);

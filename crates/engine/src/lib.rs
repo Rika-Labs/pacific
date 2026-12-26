@@ -97,13 +97,6 @@ mod worktree_settings;
 pub mod search_index;
 pub mod thread_reader;
 pub mod tree_governance;
-pub mod worktree_isolation;
-pub mod artifacts;
-pub mod tree_board;
-pub mod telemetry;
-pub mod memory;
-pub mod coordinators;
-pub mod verifier;
 pub mod meta_harness_rpc;
 
 pub use agent_accounts::{AgentAccounts, AgentAccountsConfig};

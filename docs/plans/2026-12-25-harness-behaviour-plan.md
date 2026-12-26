@@ -82,7 +82,8 @@ Each step has a check that decides whether it stays. Steps 1 and 2 can go in par
       the agent decides. Delete the phrase list rather than growing it.
 - [x] Check whether agents lost sight of threads in other projects. `agent_can_read_chat` allows only the same project or
       tree; the old build's scope hasn't been compared. *(Compared: the old build let an agent read any thread in the workspace;
-      the new one only its own tree and space. Left as it is, because widening access is a product decision.)*
+      the new one only its own tree and space. The old reading scope is back: an agent can read any thread.
+      Messaging and stopping keep their rules.)*
 
 **Check:** 30 decision threads with varied wording, written without looking at the code. The current decision is present every
 time and a replaced one is never labelled current. 30 plain-language searches: the right thread is in the top 3 at least 90%
@@ -163,9 +164,10 @@ scratch folder. An earlier batch without that let trials read each other's files
 - **Kept:** search, `read_thread` with a question, child threads, nesting, worktrees.
 - **No measurable effect:** telling agents about Code Mode (30/30 with and without, same time, context 5% lower, p=0.2). Agents found
   and used it either way. Left in.
-- **No longer advertised** (called in 0 of 188 runs; still callable, and shown by a search or `--all`): board, artifacts, memory,
-  refine, inbox, progress notes, verifier, drafts, coordinator goals, wake policy, telemetry. Drafts also lose their prompt:
-  `start_draft_threads` can't pass one.
+- **Deleted** (called in 0 of 188 runs): board, tree artifacts, memory, refine, inbox, progress notes, verifier, drafts,
+  coordinator goals, wake policy, telemetry. Their tools, requests, stores and tests are gone. A thread saved as a draft now
+  loads as an ordinary thread.
+- **Agents can read threads in other projects.** Messaging and stopping threads follow the same rules as before.
 - Not switched off one by one: a group nobody calls can't change a result beyond the text it adds.
 
 ## Order

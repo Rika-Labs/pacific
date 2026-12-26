@@ -26,7 +26,6 @@ pub mod relay_gen;
 pub mod providers;
 pub mod run_errors;
 pub mod sidebar_pins;
-pub mod telemetry;
 pub mod view;
 pub mod voice;
 pub mod workspace;
@@ -43,7 +42,6 @@ pub use meta_harness::*;
 pub use preview::*;
 pub use program_status::*;
 pub use sidebar_pins::*;
-pub use telemetry::*;
 pub use workspace::*;
 
 pub fn version_triple(version: &str) -> Option<(u64, u64, u64)> {

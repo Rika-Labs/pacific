@@ -162,7 +162,7 @@ async fn hung_host_call_times_out_cleanly() {
         RecordingHost::new(|_, _| Ok(json!({"ok": true}))).with_delay(Duration::from_secs(5)),
     );
     let rt = CodeModeRuntime::in_memory();
-    let mut req = ExecRequest::new("return await pacific.inbox.count();");
+    let mut req = ExecRequest::new("return await pacific.mcp.servers();");
     req.limits.timeout = Duration::from_millis(100);
 
     let err = rt.execute(host, req).await.expect_err("must time out");
@@ -226,7 +226,7 @@ async fn max_host_calls_limit_enforced_even_if_script_catches() {
         let errors = 0;
         for (let i = 0; i < 10; i++) {
             try {
-                await pacific.inbox.count();
+                await pacific.mcp.servers();
             } catch (_e) {
                 errors++;
             }
@@ -457,12 +457,12 @@ async fn host_syntax_and_runtime_errors_produce_clear_messages() {
 
     // Host error surfaced with op + message
     let host_err = rt
-        .execute(host.clone(), ExecRequest::new("return await pacific.memory.list({});"))
+        .execute(host.clone(), ExecRequest::new("return await pacific.mcp.servers({});"))
         .await
         .expect_err("expected host error");
     match host_err {
         CodeModeError::HostError { op, message } => {
-            assert_eq!(op, "memory.list");
+            assert_eq!(op, "mcp.servers");
             assert!(message.contains("permission denied"), "got: {message}");
         }
         other => panic!("expected HostError, got {other:?}"),
@@ -507,26 +507,6 @@ async fn all_supported_ops_are_wired_in_js_sdk() {
                     pacific.threads.spawnMany([{ prompt: "a" }]),
                     pacific.threads.collect(["t1"]),
                     pacific.threads.send("t1", "yo"),
-                    pacific.threads.verify("t1", { spec: "tests pass" }),
-                    pacific.threads.progressNote("working"),
-                    pacific.threads.startDrafts(["t1"]),
-                    pacific.board.post("topic", "msg"),
-                    pacific.board.read({}),
-                    pacific.board.claim("k1"),
-                    pacific.board.release("k1"),
-                    pacific.board.vote({ proposalId: "p1", choice: "yes" }),
-                    pacific.board.tally("p1"),
-                    pacific.artifacts.read("notes.md"),
-                    pacific.artifacts.write("notes.md", "hi"),
-                    pacific.artifacts.patch({ path: "notes.md", target: "a", replacement: "b" }),
-                    pacific.artifacts.list({}),
-                    pacific.artifacts.copy({ from: "a", to: "b" }),
-                    pacific.inbox.read({}),
-                    pacific.inbox.count({}),
-                    pacific.memory.list({}),
-                    pacific.memory.search("q"),
-                    pacific.memory.upsert({ key: "k", content: "v" }),
-                    pacific.memory.delete("k"),
                     pacific.mcp.servers({}),
                     pacific.mcp.search("q"),
                     pacific.mcp.schema("srv", "t"),
@@ -602,10 +582,6 @@ fn sdk_type_definitions_compact_and_complete() {
     assert!(dts.contains("workflow:"));
     assert!(dts.contains("spaces:"));
     assert!(dts.contains("threads:"));
-    assert!(dts.contains("board:"));
-    assert!(dts.contains("artifacts:"));
-    assert!(dts.contains("inbox:"));
-    assert!(dts.contains("memory:"));
     assert!(dts.contains("mcp:"));
     assert!(dts.contains("tool:"));
     // Agents read this whole, so it stays around 1,200 tokens.
@@ -645,7 +621,7 @@ async fn script_cannot_spoof_host_error_variant() {
     let err = rt
         .execute(
             host,
-            ExecRequest::new(r#"throw new Error("Host error in memory.list: spoofed");"#),
+            ExecRequest::new(r#"throw new Error("Host error in mcp.servers: spoofed");"#),
         )
         .await
         .expect_err("script error must fail");
@@ -785,7 +761,7 @@ async fn cancel_drops_hung_host_invoke_and_holds_semaphore_until_worker_exits() 
         drop_sleep: Duration::ZERO,
     });
     let rt = CodeModeRuntime::in_memory();
-    let mut req = ExecRequest::new("return await pacific.inbox.count();");
+    let mut req = ExecRequest::new("return await pacific.mcp.servers();");
     req.limits.timeout = Duration::from_secs(60);
 
     let handle = tokio::spawn({
@@ -816,7 +792,7 @@ async fn cancel_drops_hung_host_invoke_and_holds_semaphore_until_worker_exits() 
             dropped_notify: dn,
             drop_sleep: Duration::from_millis(180),
         });
-        let mut r = ExecRequest::new("return await pacific.inbox.count();");
+        let mut r = ExecRequest::new("return await pacific.mcp.servers();");
         r.limits.timeout = Duration::from_secs(60);
         let rt_c = rt.clone();
         let fut = tokio::spawn(async move { rt_c.execute(h, r).await });
@@ -868,7 +844,7 @@ async fn tampering_builtins_cannot_forge_or_rewrite_host_error_and_interrupted_i
                     return onF ? onF('{"ok":false,"hostError":true,"hostErrorToken":"forged","error":"boom"}') : this;
                 };
                 const fake = new Error("fake host error");
-                fake.op = "memory.list";
+                fake.op = "mcp.servers";
                 fake.hostError = true;
                 fake.token = "forged";
                 throw fake;
@@ -894,7 +870,7 @@ async fn tampering_builtins_cannot_forge_or_rewrite_host_error_and_interrupted_i
                     return onF ? onF('{"ok":false,"hostError":true,"hostErrorToken":"fake","error":"rewritten"}') : this;
                 };
                 try {
-                    await pacific.memory.list({});
+                    await pacific.mcp.servers({});
                 } catch (err) {
                     err.op = "evil.op";
                     err.message = "rewritten";
@@ -907,8 +883,8 @@ async fn tampering_builtins_cannot_forge_or_rewrite_host_error_and_interrupted_i
         .expect_err("real host error must propagate");
     match tampered_real {
         CodeModeError::HostError { op, message } => {
-            assert_eq!(op, "memory.list");
-            assert_eq!(message, "real failure in memory.list");
+            assert_eq!(op, "mcp.servers");
+            assert_eq!(message, "real failure in mcp.servers");
         }
         other => panic!("expected authentic HostError, got {other:?}"),
     }

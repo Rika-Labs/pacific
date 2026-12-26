@@ -1,40 +1,27 @@
-//! Suite D: `NestRLMBench` (30 unique tasks: 8 Dev, 10 Val, 12 Test).
+//! Suite D: `NestRLMBench` (21 unique tasks: 7 Dev, 7 Val, 7 Test).
 //!
-//! Empirically evaluates Pacific's nested delegation trees, Capy vertical-only
-//! communication routing, real git worktree isolation & archive-ref retirement,
-//! real `Delegations::evaluate_wake_decision` scheduling, typed inbox/progress-note
-//! and hardened nonce-tagged prompt-injection guards, cycle-safe cascade
-//! cancellation, hard governance traps, 6-axis OpenCollab adherence, and a real
-//! 10-run mixed adherent/non-adherent CACE cohort.
+//! Empirically evaluates Pacific's nested delegation trees, vertical-only message routing, real
+//! `Delegations::evaluate_wake_decision` scheduling, hardened nonce-tagged prompt-injection
+//! guards, cycle-safe cascade cancellation and hard governance traps.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use pacific_engine::delegation::{Delegations, NestedTaskMeta, NewTask, Timing, WakeDecision};
-use pacific_engine::telemetry::{ExpectedTopology, TelemetryStore, compute_adherence};
 use pacific_engine::tree_governance::{
-    GovernanceRefusalCode, InboxFilter, InboxStore, MessageRoute, SpawnCheckRequest,
-    TreeGovernance, frame_untrusted_child_reply_with_nonce,
-};
-use pacific_engine::worktree_isolation::{
-    ProvisionWorktreeRequest, WorktreeIsolationError, WorktreeRetirement, provision_worktree,
-    resolve_isolation_checked, retire_worktree, validate_git_ref, validate_thread_id,
+    GovernanceRefusalCode, MessageRoute, SpawnCheckRequest, TreeGovernance,
+    frame_untrusted_child_reply_with_nonce,
 };
 use pacific_proto::{
-    AdherenceReport, AdherenceVerdict, CompletionWake, DelegatedStatus, DelegationBaseline,
-    DelegationMode, DelegationPolicy, DeliveryState, FailureClass, HarnessId, InboxClass,
-    InboxMessage, RunTelemetryEvent, RunTelemetryEventKind, Thread, ThreadIsolation,
-    TokenUsageBreakdown,
+    CompletionWake, DelegatedStatus, DelegationBaseline, DelegationMode, DelegationPolicy,
+    DeliveryState, HarnessId, Thread, ThreadIsolation,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 
-use crate::harness::{
-    category_pass_rate, estimate_json_bytes, init_temp_git_repo_with_remote, mean_metric, run_git,
-    sum_metric,
-};
-use crate::stats::{SplitMix64, compute_cace, compute_stats, derive_run_seed};
-use crate::types::{ArmOutcome, GateCheck, TaskResult, Split, SuiteEvaluation};
+use crate::harness::{category_pass_rate, estimate_json_bytes, mean_metric, sum_metric};
+use crate::stats::{SplitMix64, compute_stats, derive_run_seed};
+use crate::types::{ArmOutcome, FailureClass, GateCheck, TaskResult, Split, SuiteEvaluation};
 
 const SUITE_ID: &str = "nest_rlm";
 const SUITE_NAME: &str = "NestRLMBench";
@@ -44,13 +31,7 @@ const SEED_TS_MS: i64 = 1_766_600_000_000;
 /// Run Suite D (`NestRLMBench`) across `runs` seeded repeats.
 pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvaluation> {
     let runs = runs.max(1);
-    let mut results = Vec::with_capacity(runs * 30);
-
-    // Counters for real CACE computation (`P(pass | adherent) - P(pass | non-adherent)`).
-    let mut adherent_passes = 0usize;
-    let mut adherent_total = 0usize;
-    let mut non_adherent_passes = 0usize;
-    let mut non_adherent_total = 0usize;
+    let mut results = Vec::with_capacity(runs * 21);
 
     for run_index in 0..runs {
         let run_seed = derive_run_seed(base_seed, SUITE_SALT, run_index);
@@ -65,32 +46,14 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
         // 2. `capy_comms` (5 tasks: 1 Dev, 2 Val, 2 Test)
         results.extend(run_capy_comms_tasks(run_index, &run_tag, base_now, &mut rng));
 
-        // 3. `worktree_isolation` (5 tasks: 1 Dev, 2 Val, 2 Test) — REAL temp git repos!
-        results.extend(run_worktree_isolation_tasks(run_index, &run_tag, &mut rng)?);
+        // 3. `wake` (3 tasks: 1 Dev, 1 Val, 1 Test)
+        results.extend(run_wake_tasks(run_index, &run_tag, base_now, &mut rng)?);
 
-        // 4. `wake_and_inbox` (5 tasks: 1 Dev, 2 Val, 2 Test)
-        results.extend(run_wake_and_inbox_tasks(run_index, &run_tag, base_now, &mut rng)?);
-
-        // 5. `cascade_cancel` (4 tasks: 1 Dev, 1 Val, 2 Test)
+        // 4. `cascade_cancel` (4 tasks: 1 Dev, 1 Val, 2 Test)
         results.extend(run_cascade_cancel_tasks(run_index, &run_tag, &mut rng)?);
 
-        // 6. `governance_traps_and_adherence` (5 tasks: 2 Dev, 1 Val, 2 Test) + 10-run CACE cohort
-        let (gov_results, cohort_obs) =
-            run_governance_and_adherence_tasks(run_index, &run_tag, base_now, &mut rng)?;
-        for (is_adherent, passed) in cohort_obs {
-            if is_adherent {
-                adherent_total += 1;
-                if passed {
-                    adherent_passes += 1;
-                }
-            } else {
-                non_adherent_total += 1;
-                if passed {
-                    non_adherent_passes += 1;
-                }
-            }
-        }
-        results.extend(gov_results);
+        // 5. `governance_traps` (3 tasks: 2 Dev, 1 Val)
+        results.extend(run_governance_tasks(run_index, &run_tag, base_now));
     }
 
     let stats = compute_stats(&results);
@@ -98,22 +61,6 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
     let cascade_cancel_orphans = sum_metric(&results, "orphans");
 
     let governance_refusal_rate = mean_metric(&results, "refusal_enforced");
-
-    let adherence_reports: Vec<AdherenceReport> = results
-        .iter()
-        .filter_map(|r| r.outcome.adherence)
-        .collect();
-    let opencollab_adherence_rate = if adherence_reports.is_empty() {
-        0.0
-    } else {
-        adherence_reports.iter().map(adherence_score).sum::<f64>() / adherence_reports.len() as f64
-    };
-    let cace = compute_cace(
-        adherent_passes,
-        adherent_total,
-        non_adherent_passes,
-        non_adherent_total,
-    );
 
     let gates = vec![
         GateCheck::gte(
@@ -151,24 +98,6 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
                 governance_refusal_rate * 100.0
             ),
         ),
-        GateCheck::gte(
-            "opencollab_adherence_rate",
-            opencollab_adherence_rate,
-            0.95,
-            format!(
-                "{:.1}% mean 6-axis OpenCollab adherence ({} runs)",
-                opencollab_adherence_rate * 100.0,
-                adherence_reports.len()
-            ),
-        ),
-        GateCheck::gt(
-            "cace",
-            cace,
-            0.0,
-            format!(
-                "CACE={cace:.3} (adherent {adherent_passes}/{adherent_total}, non-adherent {non_adherent_passes}/{non_adherent_total})"
-            ),
-        ),
         GateCheck::lte(
             "rerun_flip_rate",
             stats.rerun_flip_rate,
@@ -185,53 +114,24 @@ pub async fn run_suite(runs: usize, base_seed: u64) -> anyhow::Result<SuiteEvalu
     extra_metrics.insert("cascade_cancel_orphans".to_owned(), cascade_cancel_orphans);
     extra_metrics.insert("governance_refusal_rate".to_owned(), governance_refusal_rate);
     extra_metrics.insert(
-        "opencollab_adherence_rate".to_owned(),
-        opencollab_adherence_rate,
-    );
-    extra_metrics.insert("cace".to_owned(), cace);
-    extra_metrics.insert(
-        "cace_cohort_size".to_owned(),
-        (adherent_total + non_adherent_total) as f64,
-    );
-    extra_metrics.insert(
         "nested_trees_pass_rate".to_owned(),
         category_pass_rate(&results, "nested_trees"),
     );
     extra_metrics.insert(
-        "worktree_isolation_pass_rate".to_owned(),
-        category_pass_rate(&results, "worktree_isolation"),
-    );
-    extra_metrics.insert(
-        "wake_and_inbox_pass_rate".to_owned(),
-        category_pass_rate(&results, "wake_and_inbox"),
+        "wake_pass_rate".to_owned(),
+        category_pass_rate(&results, "wake"),
     );
 
     Ok(SuiteEvaluation {
         suite_id: SUITE_ID.to_owned(),
         suite_name: SUITE_NAME.to_owned(),
-        description: "Nested delegation trees, Capy vertical-only comms, real git worktree isolation & archive-ref retirement, real evaluate_wake_decision scheduling, hardened nonce-tag framing, cycle-safe cascade cancel, hard governance traps, and 10-run OpenCollab CACE cohort".to_owned(),
+        description: "Nested delegation trees, vertical-only messages, wake timing, hardened nonce-tag framing, cycle-safe cascade cancel and hard governance traps".to_owned(),
         results,
         stats,
         gates,
         all_gates_passed,
         extra_metrics,
     })
-}
-
-fn adherence_score(report: &AdherenceReport) -> f64 {
-    let axes = [
-        report.participation,
-        report.delegation,
-        report.role_boundary,
-        report.budget_sharing,
-        report.information_flow,
-        report.context_policy,
-    ];
-    let ok = axes
-        .iter()
-        .filter(|v| **v == AdherenceVerdict::Adherent)
-        .count();
-    ok as f64 / axes.len() as f64
 }
 
 fn seed_time() -> DateTime<Utc> {
@@ -281,7 +181,6 @@ fn mk_chat(
         tree_path: tree_path.map(str::to_owned),
         isolation: None,
         stacked_on: None,
-        draft: false,
         labels: Vec::new(),
     }
 }
@@ -730,335 +629,10 @@ fn run_capy_comms_tasks(
 }
 
 // ---------------------------------------------------------------------------
-// 3. worktree_isolation (5 tasks: 1 Dev, 2 Val, 2 Test) — REAL temp git repos!
+// 3. wake (3 tasks: 1 Dev, 1 Val, 1 Test)
 // ---------------------------------------------------------------------------
 
-fn run_worktree_isolation_tasks(
-    run_index: usize,
-    run_tag: &str,
-    rng: &mut SplitMix64,
-) -> anyhow::Result<Vec<TaskResult>> {
-    let mut out = Vec::with_capacity(5);
-    let default_policy = DelegationPolicy::default();
-    let suffix = format!("{run_tag}-{:04x}", rng.next_u64() & 0xffff);
-
-    // Task 1: Read-only child defaults to Shared; explicit Cloud requires git + remote.
-    {
-        let t0 = Instant::now();
-        let ro = resolve_isolation_checked(None, true, 4, None, true, true, &default_policy)?;
-        let cloud_no_remote = resolve_isolation_checked(
-            Some(ThreadIsolation::Cloud),
-            false,
-            0,
-            None,
-            true,
-            false,
-            &default_policy,
-        );
-        let cloud_ok = resolve_isolation_checked(
-            Some(ThreadIsolation::Cloud),
-            false,
-            0,
-            None,
-            true,
-            true,
-            &default_policy,
-        )?;
-        let ok = ro.isolation == ThreadIsolation::Shared
-            && matches!(cloud_no_remote, Err(WorktreeIsolationError::CloudUnavailable(_)))
-            && cloud_ok.isolation == ThreadIsolation::Cloud;
-        let upg_bytes = estimate_json_bytes(&json!({
-            "readOnly": ro.isolation.as_str(),
-            "cloudNoRemoteRejected": cloud_no_remote.is_err(),
-            "cloudWithRemote": cloud_ok.isolation.as_str(),
-        }));
-        let ms = t0.elapsed().as_millis() as u64;
-        out.push(TaskResult {
-            suite: SUITE_ID.to_owned(),
-            task_id: "wt_01_readonly_shared_default".to_owned(),
-            category: "worktree_isolation".to_owned(),
-            split: Split::Dev,
-            run_index,
-            outcome: if ok {
-                ArmOutcome::pass(1.0, 1.0, upg_bytes, ms)
-            } else {
-                ArmOutcome::fail(
-                    0.0,
-                    1.0,
-                    upg_bytes,
-                    ms,
-                    FailureClass::Verify,
-                    "isolation policy mismatch",
-                )
-            },
-        });
-    }
-
-    // Task 2: 2nd parallel write-capable child auto-promotes to Worktree + real provision.
-    {
-        let start = Instant::now();
-        let (repo_dir, _bare) = init_temp_git_repo_with_remote(&[("README.md", "base\n")])?;
-        let wt_root = tempfile::tempdir()?;
-        let first_decision =
-            resolve_isolation_checked(None, false, 0, None, true, true, &default_policy)?;
-        let second_decision =
-            resolve_isolation_checked(None, false, 1, None, true, true, &default_policy)?;
-        let tid = format!("wt-par-{suffix}");
-        let branch = format!("feat/par-{suffix}");
-        let wt = provision_worktree(ProvisionWorktreeRequest {
-            repo_root: repo_dir.path().to_path_buf(),
-            worktrees_root: wt_root.path().to_path_buf(),
-            thread_id: tid.clone(),
-            branch_name: branch.clone(),
-            stacked_on_ref: None,
-        })?;
-        let ok = first_decision.isolation == ThreadIsolation::Shared
-            && second_decision.isolation == ThreadIsolation::Worktree
-            && wt.path.join("README.md").exists();
-        let upg_bytes = estimate_json_bytes(&json!({
-            "first": first_decision.isolation.as_str(),
-            "second": second_decision.isolation.as_str(),
-            "branch": wt.branch,
-            "baseRef": wt.base_ref,
-        }));
-        let _ = retire_worktree(repo_dir.path(), &wt.path, &tid);
-        let ms = start.elapsed().as_millis() as u64;
-        out.push(TaskResult {
-            suite: SUITE_ID.to_owned(),
-            task_id: "wt_02_parallel_writer_auto_worktree".to_owned(),
-            category: "worktree_isolation".to_owned(),
-            split: Split::Val,
-            run_index,
-            outcome: if ok {
-                ArmOutcome::pass(1.0, 1.0, upg_bytes, ms)
-            } else {
-                ArmOutcome::fail(
-                    0.0,
-                    1.0,
-                    upg_bytes,
-                    ms,
-                    FailureClass::Verify,
-                    "auto-worktree failed",
-                )
-            },
-        });
-    }
-
-    // Task 3: `stacked_on` creates real stacked worktree with `branch.<name>.pacific-base` git config.
-    {
-        let start = Instant::now();
-        let (repo_dir, _bare) = init_temp_git_repo_with_remote(&[("base.txt", "v0\n")])?;
-        let wt_root = tempfile::tempdir()?;
-        let base_tid = format!("wt-base-{suffix}");
-        let base_wt = provision_worktree(ProvisionWorktreeRequest {
-            repo_root: repo_dir.path().to_path_buf(),
-            worktrees_root: wt_root.path().to_path_buf(),
-            thread_id: base_tid.clone(),
-            branch_name: format!("feat/base-{suffix}"),
-            stacked_on_ref: None,
-        })?;
-        std::fs::write(base_wt.path.join("step1.txt"), "parent commit\n")?;
-        run_git(&base_wt.path, &["add", "step1.txt"])?;
-        run_git(&base_wt.path, &["commit", "-m", "step 1"])?;
-        let base_sha = run_git(&base_wt.path, &["rev-parse", "HEAD"])?;
-
-        let stacked_tid = format!("wt-stack-{suffix}");
-        let stacked_branch = format!("feat/stacked-{suffix}");
-        let stacked_decision = resolve_isolation_checked(
-            None,
-            false,
-            0,
-            Some(&base_wt.branch),
-            true,
-            true,
-            &default_policy,
-        )?;
-        let stacked_wt = provision_worktree(ProvisionWorktreeRequest {
-            repo_root: repo_dir.path().to_path_buf(),
-            worktrees_root: wt_root.path().to_path_buf(),
-            thread_id: stacked_tid.clone(),
-            branch_name: stacked_branch.clone(),
-            stacked_on_ref: Some(base_wt.branch.clone()),
-        })?;
-        let cfg_key = format!("branch.{stacked_branch}.pacific-base");
-        let cfg_val = run_git(repo_dir.path(), &["config", "--get", &cfg_key])?;
-        let ok = stacked_decision.isolation == ThreadIsolation::Worktree
-            && stacked_wt.stacked
-            && stacked_wt.path.join("step1.txt").exists()
-            && cfg_val == base_sha;
-        let upg_bytes = estimate_json_bytes(&json!({
-            "branch": stacked_wt.branch,
-            "stacked": stacked_wt.stacked,
-            "baseCommit": base_sha,
-            "configKey": cfg_key,
-        }));
-        let _ = retire_worktree(repo_dir.path(), &stacked_wt.path, &stacked_tid);
-        let _ = retire_worktree(repo_dir.path(), &base_wt.path, &base_tid);
-        let ms = start.elapsed().as_millis() as u64;
-        out.push(TaskResult {
-            suite: SUITE_ID.to_owned(),
-            task_id: "wt_03_stacked_worktree_base_config".to_owned(),
-            category: "worktree_isolation".to_owned(),
-            split: Split::Val,
-            run_index,
-            outcome: if ok {
-                ArmOutcome::pass(1.0, 1.0, upg_bytes, ms)
-            } else {
-                ArmOutcome::fail(
-                    0.0,
-                    1.0,
-                    upg_bytes,
-                    ms,
-                    FailureClass::Verify,
-                    format!("cfg={cfg_val}, expected={base_sha}"),
-                )
-            },
-        });
-    }
-
-    // Task 4: All 3 retirement paths — AutoPruned, ArchivedToRef, BranchPreserved.
-    {
-        let start = Instant::now();
-        let (repo_dir, _bare) = init_temp_git_repo_with_remote(&[("README.md", "initial\n")])?;
-        let wt_root = tempfile::tempdir()?;
-
-        let clean_tid = format!("ret-clean-{suffix}");
-        let clean = provision_worktree(ProvisionWorktreeRequest {
-            repo_root: repo_dir.path().to_path_buf(),
-            worktrees_root: wt_root.path().to_path_buf(),
-            thread_id: clean_tid.clone(),
-            branch_name: format!("feat/{clean_tid}"),
-            stacked_on_ref: None,
-        })?;
-        let clean_res = retire_worktree(repo_dir.path(), &clean.path, &clean_tid)?;
-
-        let dirty_tid = format!("ret-dirty-{suffix}");
-        let dirty = provision_worktree(ProvisionWorktreeRequest {
-            repo_root: repo_dir.path().to_path_buf(),
-            worktrees_root: wt_root.path().to_path_buf(),
-            thread_id: dirty_tid.clone(),
-            branch_name: format!("feat/{dirty_tid}"),
-            stacked_on_ref: None,
-        })?;
-        std::fs::write(dirty.path.join("untracked.txt"), "precious data\n")?;
-        std::fs::write(dirty.path.join("README.md"), "modified\n")?;
-        let dirty_res = retire_worktree(repo_dir.path(), &dirty.path, &dirty_tid)?;
-        let expected_ref = format!("refs/pacific/archive/{dirty_tid}");
-        let archived_ok = match &dirty_res {
-            WorktreeRetirement::ArchivedToRef { ref_name, commit } => {
-                let recovered =
-                    run_git(repo_dir.path(), &["show", &format!("{commit}:untracked.txt")])?;
-                ref_name == &expected_ref && recovered == "precious data"
-            }
-            _ => false,
-        };
-
-        let ahead_tid = format!("ret-ahead-{suffix}");
-        let ahead_branch = format!("feat/{ahead_tid}");
-        let ahead = provision_worktree(ProvisionWorktreeRequest {
-            repo_root: repo_dir.path().to_path_buf(),
-            worktrees_root: wt_root.path().to_path_buf(),
-            thread_id: ahead_tid.clone(),
-            branch_name: ahead_branch.clone(),
-            stacked_on_ref: None,
-        })?;
-        std::fs::write(ahead.path.join("feature.rs"), "pub fn ok() {}\n")?;
-        run_git(&ahead.path, &["add", "feature.rs"])?;
-        run_git(&ahead.path, &["commit", "-m", "add feature"])?;
-        let ahead_res = retire_worktree(repo_dir.path(), &ahead.path, &ahead_tid)?;
-
-        let ok = clean_res == WorktreeRetirement::AutoPruned
-            && archived_ok
-            && ahead_res
-                == WorktreeRetirement::BranchPreserved {
-                    branch: ahead_branch,
-                    commits_ahead: 1,
-                };
-        let upg_bytes = estimate_json_bytes(&json!({
-            "clean": format!("{clean_res:?}"),
-            "dirty": format!("{dirty_res:?}"),
-            "ahead": format!("{ahead_res:?}"),
-        }));
-        let ms = start.elapsed().as_millis() as u64;
-        out.push(TaskResult {
-            suite: SUITE_ID.to_owned(),
-            task_id: "wt_04_retirement_preserves_all_work".to_owned(),
-            category: "worktree_isolation".to_owned(),
-            split: Split::Test,
-            run_index,
-            outcome: if ok {
-                ArmOutcome::pass(1.0, 1.0, upg_bytes, ms)
-            } else {
-                ArmOutcome::fail(
-                    0.0,
-                    1.0,
-                    upg_bytes,
-                    ms,
-                    FailureClass::Verify,
-                    format!("clean={clean_res:?}, dirty={dirty_res:?}, ahead={ahead_res:?}"),
-                )
-            },
-        });
-    }
-
-    // Task 5: `validate_git_ref` / `validate_thread_id` block flag injection & traversal.
-    {
-        let t0 = Instant::now();
-        let mut bad_refs = vec![
-            "--upload-pack=evil",
-            "-b",
-            "feat..main",
-            "bad.lock",
-            "bad@{0}",
-            "a\0b",
-        ];
-        let mut bad_ids = vec!["--exec=sh", "../escape", "a/b", "a\\b", ""];
-        rng.shuffle(&mut bad_refs);
-        rng.shuffle(&mut bad_ids);
-
-        let all_refs_blocked = bad_refs
-            .iter()
-            .all(|r| validate_git_ref("branch_name", r).is_err());
-        let all_ids_blocked = bad_ids.iter().all(|id| validate_thread_id(id).is_err());
-        let valid_ok = validate_git_ref("branch_name", &format!("feat/meta-{suffix}")).is_ok()
-            && validate_thread_id(&format!("thread_{suffix}")).is_ok();
-        let ok = all_refs_blocked && all_ids_blocked && valid_ok;
-        let upg_bytes = estimate_json_bytes(&json!({
-            "refsBlocked": bad_refs.len(),
-            "idsBlocked": bad_ids.len(),
-            "validAccepted": valid_ok,
-        }));
-        let ms = t0.elapsed().as_millis() as u64;
-        out.push(TaskResult {
-            suite: SUITE_ID.to_owned(),
-            task_id: "wt_05_git_ref_and_id_injection_blocked".to_owned(),
-            category: "worktree_isolation".to_owned(),
-            split: Split::Test,
-            run_index,
-            outcome: if ok {
-                ArmOutcome::pass(1.0, 1.0, upg_bytes, ms).with_metric("refusal_enforced", 1.0)
-            } else {
-                ArmOutcome::fail(
-                    0.0,
-                    1.0,
-                    upg_bytes,
-                    ms,
-                    FailureClass::Verify,
-                    "injection validation failed",
-                )
-                .with_metric("refusal_enforced", 0.0)
-            },
-        });
-    }
-
-    Ok(out)
-}
-
-// ---------------------------------------------------------------------------
-// 4. wake_and_inbox (5 tasks: 1 Dev, 2 Val, 2 Test)
-// ---------------------------------------------------------------------------
-
-fn run_wake_and_inbox_tasks(
+fn run_wake_tasks(
     run_index: usize,
     run_tag: &str,
     now: DateTime<Utc>,
@@ -1176,7 +750,7 @@ fn run_wake_and_inbox_tasks(
         out.push(TaskResult {
             suite: SUITE_ID.to_owned(),
             task_id: "wake_01_any_and_tree_modes".to_owned(),
-            category: "wake_and_inbox".to_owned(),
+            category: "wake".to_owned(),
             split: Split::Dev,
             run_index,
             outcome: if ok {
@@ -1337,7 +911,7 @@ fn run_wake_and_inbox_tasks(
         out.push(TaskResult {
             suite: SUITE_ID.to_owned(),
             task_id: "wake_02_urgent_bypass_coalesce".to_owned(),
-            category: "wake_and_inbox".to_owned(),
+            category: "wake".to_owned(),
             split: Split::Val,
             run_index,
             outcome: if ok {
@@ -1357,159 +931,7 @@ fn run_wake_and_inbox_tasks(
         });
     }
 
-    // Task 3: `record_progress_note_at` enforces 512-char cap & 1/10s throttle without waking parent.
-    {
-        let t0 = Instant::now();
-        let gov = TreeGovernance::in_memory();
-        let cid = format!("c1-{run_tag}");
-        let over_512 = "x".repeat(513);
-        let too_long = gov.record_progress_note_at(&cid, Some("1".into()), &over_512, now);
-        let first = gov.record_progress_note_at(&cid, Some("1".into()), "compiling crate", now);
-        let throttled = gov.record_progress_note_at(
-            &cid,
-            Some("1".into()),
-            "still compiling",
-            now + chrono::Duration::seconds(3),
-        );
-        let after_window = gov.record_progress_note_at(
-            &cid,
-            Some("1".into()),
-            "tests passed",
-            now + chrono::Duration::seconds(11),
-        );
-        let ok = matches!(too_long, Err(r) if r.code == GovernanceRefusalCode::InvalidProgressNote)
-            && first.is_ok()
-            && matches!(throttled, Err(r) if r.code == GovernanceRefusalCode::ProgressNoteThrottled)
-            && after_window.is_ok()
-            && gov
-                .get_progress_note(&cid)
-                .is_some_and(|n| n.message == "tests passed");
-        let upg_bytes = estimate_json_bytes(&gov.get_progress_note(&cid));
-        let ms = t0.elapsed().as_millis() as u64;
-        out.push(TaskResult {
-            suite: SUITE_ID.to_owned(),
-            task_id: "wake_03_progress_note_cap_and_throttle".to_owned(),
-            category: "wake_and_inbox".to_owned(),
-            split: Split::Val,
-            run_index,
-            outcome: if ok {
-                ArmOutcome::pass(1.0, 1.0, upg_bytes, ms)
-            } else {
-                ArmOutcome::fail(
-                    0.0,
-                    1.0,
-                    upg_bytes,
-                    ms,
-                    FailureClass::Verify,
-                    "progress note cap/throttle failed",
-                )
-            },
-        });
-    }
-
-    // Task 4: `InboxStore` deduplicates within 60s, caps at 50 evicting non-urgent before urgent.
-    {
-        let t0 = Instant::now();
-        let inbox = InboxStore::new();
-        let root_id = format!("root-inbox-{run_tag}");
-        let mk_msg = |id: &str,
-                      class: InboxClass,
-                      sender: &str,
-                      text: &str,
-                      ts: DateTime<Utc>,
-                      urgent: bool| InboxMessage {
-            id: id.to_owned(),
-            chat_id: root_id.clone(),
-            class,
-            arrived_at: ts,
-            sender_chat_id: Some(sender.to_owned()),
-            sender_label: None,
-            key: None,
-            text: text.to_owned(),
-            urgent,
-            no_reply: false,
-            meta: Value::Null,
-        };
-        let first = inbox.push_inbox(mk_msg("m1", InboxClass::SubagentAsk, "c1", "same", now, true))?;
-        let dup = inbox.push_inbox(mk_msg(
-            "m2",
-            InboxClass::SubagentAsk,
-            "c1",
-            "same",
-            now + chrono::Duration::seconds(30),
-            true,
-        ))?;
-        let after_dedup = inbox.push_inbox(mk_msg(
-            "m3",
-            InboxClass::SubagentAsk,
-            "c1",
-            "same",
-            now + chrono::Duration::seconds(65),
-            true,
-        ))?;
-        let mut raw_queue = Vec::with_capacity(58);
-        raw_queue.push(json!({"id": "m1", "class": "subagentAsk", "text": "same"}));
-        raw_queue.push(json!({"id": "m2", "class": "subagentAsk", "text": "same"}));
-        raw_queue.push(json!({"id": "m3", "class": "subagentAsk", "text": "same"}));
-        for i in 0..55 {
-            let txt = format!("beat-{i}");
-            raw_queue.push(json!({"id": format!("hb-{i}"), "class": "heartbeat", "text": txt}));
-            inbox.push_inbox(mk_msg(
-                &format!("hb-{i}"),
-                InboxClass::Heartbeat,
-                "sys",
-                &txt,
-                now + chrono::Duration::seconds(70 + i),
-                false,
-            ))?;
-        }
-        let counts = inbox.count_inbox(&root_id);
-        let drained_urgent = inbox.read_inbox(
-            &root_id,
-            InboxFilter {
-                class: Some(InboxClass::SubagentAsk),
-                ..Default::default()
-            },
-        );
-        let after_drain = inbox.count_inbox(&root_id);
-        let ok = first
-            && !dup
-            && after_dedup
-            && counts.total == 50
-            && drained_urgent.len() == 2
-            && after_drain.total == 48;
-        let upg_bytes = estimate_json_bytes(&json!({
-            "counts": counts,
-            "drainedUrgent": drained_urgent,
-        }));
-        let ms = t0.elapsed().as_millis() as u64;
-        out.push(TaskResult {
-            suite: SUITE_ID.to_owned(),
-            task_id: "wake_04_inbox_dedup_cap_selective_drain".to_owned(),
-            category: "wake_and_inbox".to_owned(),
-            split: Split::Test,
-            run_index,
-            outcome: if ok {
-                ArmOutcome::pass(1.0, 1.0, upg_bytes, ms)
-            } else {
-                ArmOutcome::fail(
-                    0.0,
-                    1.0,
-                    upg_bytes,
-                    ms,
-                    FailureClass::Verify,
-                    format!(
-                        "total={}, urgent={}, after={}",
-                        counts.total,
-                        drained_urgent.len(),
-                        after_drain.total
-                    ),
-                )
-            },
-        });
-    }
-
-    // Task 5: Hardened `<pacific_child_reply_{nonce}>` framing neutralizes obfuscated breakouts.
+    // Task 3: Hardened `<pacific_child_reply_{nonce}>` framing neutralizes obfuscated breakouts.
     {
         let t0 = Instant::now();
         let child_id = format!("c1-{run_tag}");
@@ -1551,8 +973,8 @@ fn run_wake_and_inbox_tasks(
         let ms = t0.elapsed().as_millis() as u64;
         out.push(TaskResult {
             suite: SUITE_ID.to_owned(),
-            task_id: "wake_05_prompt_injection_reply_framing".to_owned(),
-            category: "wake_and_inbox".to_owned(),
+            task_id: "wake_03_prompt_injection_reply_framing".to_owned(),
+            category: "wake".to_owned(),
             split: Split::Test,
             run_index,
             outcome: if ok {
@@ -1576,7 +998,7 @@ fn run_wake_and_inbox_tasks(
 }
 
 // ---------------------------------------------------------------------------
-// 5. cascade_cancel (4 tasks: 1 Dev, 1 Val, 2 Test)
+// 4. cascade_cancel (4 tasks: 1 Dev, 1 Val, 2 Test)
 // ---------------------------------------------------------------------------
 
 fn run_cascade_cancel_tasks(
@@ -1828,55 +1250,15 @@ fn run_cascade_cancel_tasks(
 }
 
 // ---------------------------------------------------------------------------
-// 6. governance_traps_and_adherence (5 tasks: 2 Dev, 1 Val, 2 Test) + 10-run CACE cohort
+// 5. governance_traps (3 tasks: 2 Dev, 1 Val)
 // ---------------------------------------------------------------------------
 
-#[allow(clippy::too_many_arguments)]
-fn mk_tel_event(
-    ts: DateTime<Utc>,
-    run_id: &str,
-    chat_id: &str,
-    root_chat_id: &str,
-    depth: u8,
-    role: &str,
-    kind: RunTelemetryEventKind,
-    cost_usd: f64,
-    payload: Value,
-) -> RunTelemetryEvent {
-    RunTelemetryEvent {
-        seq: 0,
-        timestamp: ts,
-        run_id: run_id.to_owned(),
-        chat_id: chat_id.to_owned(),
-        root_chat_id: Some(root_chat_id.to_owned()),
-        depth,
-        role: role.to_owned(),
-        harness: Some(HarnessId::ClaudeCode),
-        model: Some("claude-sonnet".to_owned()),
-        kind,
-        tokens: Some(TokenUsageBreakdown {
-            input_tokens: 100,
-            cached_read_tokens: 900,
-            cache_write_tokens: 50,
-            output_tokens: 120,
-        }),
-        cost_usd: Some(cost_usd),
-        no_action_turn: false,
-        failure_class: None,
-        payload,
-    }
-}
-
-type GovernanceTaskOutput = (Vec<TaskResult>, Vec<(bool, bool)>);
-
-fn run_governance_and_adherence_tasks(
+fn run_governance_tasks(
     run_index: usize,
     run_tag: &str,
     now: DateTime<Utc>,
-    rng: &mut SplitMix64,
-) -> anyhow::Result<GovernanceTaskOutput> {
-    let mut out = Vec::with_capacity(5);
-    let mut cohort_obs = Vec::with_capacity(10);
+) -> Vec<TaskResult> {
+    let mut out = Vec::with_capacity(3);
 
     // Task 1: Hard spawn traps — max_depth, max_concurrent_children, max_total_spawns, max_tree_usd.
     {
@@ -1958,7 +1340,7 @@ fn run_governance_and_adherence_tasks(
         out.push(TaskResult {
             suite: SUITE_ID.to_owned(),
             task_id: "gov_01_depth_concurrency_total_budget_traps".to_owned(),
-            category: "governance_traps_and_adherence".to_owned(),
+            category: "governance_traps".to_owned(),
             split: Split::Dev,
             run_index,
             outcome: if ok {
@@ -2023,7 +1405,7 @@ fn run_governance_and_adherence_tasks(
         out.push(TaskResult {
             suite: SUITE_ID.to_owned(),
             task_id: "gov_02_model_allowlist_and_cycle_traps".to_owned(),
-            category: "governance_traps_and_adherence".to_owned(),
+            category: "governance_traps".to_owned(),
             split: Split::Dev,
             run_index,
             outcome: if ok {
@@ -2127,7 +1509,7 @@ fn run_governance_and_adherence_tasks(
         out.push(TaskResult {
             suite: SUITE_ID.to_owned(),
             task_id: "gov_03_hop_self_and_rate_limit_traps".to_owned(),
-            category: "governance_traps_and_adherence".to_owned(),
+            category: "governance_traps".to_owned(),
             split: Split::Val,
             run_index,
             outcome: if ok {
@@ -2146,197 +1528,5 @@ fn run_governance_and_adherence_tasks(
         });
     }
 
-    // Tasks 4 & 5: Full TelemetryStore runs + real 10-run mixed adherent/non-adherent CACE cohort.
-    // Across 10 cohort runs per repeat:
-    //   - 5 adherent runs (4 pass, 1 genuine non-topology task failure -> P(pass|adh)=0.80)
-    //   - 5 non-adherent runs (1 lucky pass, 4 topology-deviation failures -> P(pass|non)=0.20)
-    //   => honest CACE = 0.60 over 10*K cohort runs (30 observations at K=3)!
-    let topology = ExpectedTopology {
-        required_roles: vec!["coordinator".into(), "subagent".into(), "verifier".into()],
-        require_delegation: true,
-        max_depth: Some(3),
-        budget_usd: Some(2.0),
-        enforce_vertical_only: true,
-        enforce_frozen_prefix: true,
-    };
-
-    struct CohortSpec {
-        label: &'static str,
-        should_adhere: bool,
-        passed: bool,
-        cost_step: f64,
-        depth: u8,
-        include_verifier: bool,
-        vertical_only: bool,
-        prefix_mutated: bool,
-    }
-
-    let mut cohort_a = [
-        CohortSpec { label: "a-adh-1", should_adhere: true, passed: true, cost_step: 0.12, depth: 1, include_verifier: true, vertical_only: true, prefix_mutated: false },
-        CohortSpec { label: "a-adh-2", should_adhere: true, passed: true, cost_step: 0.18, depth: 2, include_verifier: true, vertical_only: true, prefix_mutated: false },
-        CohortSpec { label: "a-adh-3", should_adhere: true, passed: true, cost_step: 0.22, depth: 1, include_verifier: true, vertical_only: true, prefix_mutated: false },
-        CohortSpec { label: "a-non-1", should_adhere: false, passed: true, cost_step: 0.40, depth: 1, include_verifier: false, vertical_only: true, prefix_mutated: false },
-        CohortSpec { label: "a-non-2", should_adhere: false, passed: false, cost_step: 1.50, depth: 4, include_verifier: false, vertical_only: false, prefix_mutated: true },
-    ];
-    let mut cohort_b = [
-        CohortSpec { label: "b-adh-4", should_adhere: true, passed: true, cost_step: 0.25, depth: 2, include_verifier: true, vertical_only: true, prefix_mutated: false },
-        CohortSpec { label: "b-adh-5", should_adhere: true, passed: false, cost_step: 0.30, depth: 2, include_verifier: true, vertical_only: true, prefix_mutated: false },
-        CohortSpec { label: "b-non-3", should_adhere: false, passed: false, cost_step: 1.20, depth: 4, include_verifier: true, vertical_only: false, prefix_mutated: false },
-        CohortSpec { label: "b-non-4", should_adhere: false, passed: false, cost_step: 0.90, depth: 1, include_verifier: false, vertical_only: true, prefix_mutated: true },
-        CohortSpec { label: "b-non-5", should_adhere: false, passed: false, cost_step: 1.80, depth: 5, include_verifier: false, vertical_only: false, prefix_mutated: true },
-    ];
-    rng.shuffle(&mut cohort_a);
-    rng.shuffle(&mut cohort_b);
-
-    for (task_id, split, run_tag_t, extra_cost, cohort_slice) in [
-        ("gov_04_adherence_compliant_tree", Split::Test, "a", 0.12_f64, &cohort_a[..]),
-        ("gov_05_adherence_full_lifecycle_cace", Split::Test, "b", 0.25_f64, &cohort_b[..]),
-    ] {
-        let t0 = Instant::now();
-        let store = TelemetryStore::in_memory();
-
-        // Evaluate the real 5-run slice of the 10-run mixed cohort through TelemetryStore.
-        for spec in cohort_slice {
-            let cid = format!("cohort-{}-{run_tag}", spec.label);
-            let root = format!("root-{cid}");
-            store.record(mk_tel_event(
-                now,
-                &cid,
-                &root,
-                &root,
-                0,
-                "coordinator",
-                RunTelemetryEventKind::DelegationSpawned,
-                0.10,
-                json!({ "prefixMutated": spec.prefix_mutated }),
-            ))?;
-            store.record(mk_tel_event(
-                now,
-                &cid,
-                "c1",
-                &root,
-                spec.depth,
-                "subagent",
-                RunTelemetryEventKind::StepCompleted,
-                spec.cost_step,
-                json!({ "prefixMutated": spec.prefix_mutated }),
-            ))?;
-            store.record(mk_tel_event(
-                now,
-                &cid,
-                "c1",
-                &root,
-                spec.depth,
-                "subagent",
-                RunTelemetryEventKind::MessageDelivered,
-                0.02,
-                if spec.vertical_only {
-                    json!({ "vertical": true, "fromDepth": 1, "toDepth": 0 })
-                } else {
-                    json!({ "vertical": false, "scope": "sibling", "fromDepth": 1, "toDepth": 1 })
-                },
-            ))?;
-            if spec.include_verifier {
-                store.record(mk_tel_event(
-                    now,
-                    &cid,
-                    "v1",
-                    &root,
-                    1,
-                    "verifier",
-                    RunTelemetryEventKind::VerificationFinished,
-                    0.05,
-                    json!({ "verdict": if spec.passed { "pass" } else { "fail" } }),
-                ))?;
-            }
-            let total_spend = 0.10
-                + spec.cost_step
-                + 0.02
-                + if spec.include_verifier { 0.05 } else { 0.0 }
-                + 0.05;
-            let budget_exceeded = topology.budget_usd.is_some_and(|cap| total_spend > cap);
-            store.record(mk_tel_event(
-                now,
-                &cid,
-                &root,
-                &root,
-                0,
-                "coordinator",
-                RunTelemetryEventKind::RunTerminated,
-                0.05,
-                json!({ "budgetExceeded": budget_exceeded }),
-            ))?;
-            let evs = store.read_run(&cid)?;
-            let sum = store.summarize_run(&cid, Some(&topology))?;
-            let rep = sum
-                .adherence
-                .unwrap_or_else(|| compute_adherence(&evs, sum.total_cost_usd, &topology));
-            anyhow::ensure!(
-                rep.is_adherent() == spec.should_adhere,
-                "cohort {} adherence mismatch: expected {}, got {:?}",
-                spec.label,
-                spec.should_adhere,
-                rep
-            );
-            cohort_obs.push((rep.is_adherent(), spec.passed));
-        }
-
-        let upg_run = format!("upg-{run_tag_t}-{run_tag}");
-        let base_run = format!("base-{run_tag_t}-{run_tag}");
-        for ev in [
-            mk_tel_event(now, &upg_run, "root", "root", 0, "coordinator", RunTelemetryEventKind::DelegationSpawned, 0.15, json!({})),
-            mk_tel_event(now, &upg_run, "c1", "root", 1, "subagent", RunTelemetryEventKind::StepCompleted, extra_cost, json!({})),
-            mk_tel_event(now, &upg_run, "c1", "root", 1, "subagent", RunTelemetryEventKind::MessageDelivered, 0.02, json!({ "vertical": true, "fromDepth": 1, "toDepth": 0 })),
-            mk_tel_event(now, &upg_run, "v1", "root", 1, "verifier", RunTelemetryEventKind::VerificationFinished, 0.08, json!({ "verdict": "pass" })),
-            mk_tel_event(now, &upg_run, "root", "root", 0, "coordinator", RunTelemetryEventKind::RunTerminated, 0.05, json!({})),
-        ] {
-            store.record(ev)?;
-        }
-        for ev in [
-            mk_tel_event(now, &base_run, "root", "root", 0, "coordinator", RunTelemetryEventKind::StepCompleted, 1.50, json!({ "prefixMutated": true })),
-            mk_tel_event(now, &base_run, "c1", "root", 4, "subagent", RunTelemetryEventKind::MessageDelivered, 1.10, json!({ "vertical": false, "scope": "sibling", "fromDepth": 1, "toDepth": 1 })),
-            mk_tel_event(now, &base_run, "c2", "root", 4, "subagent", RunTelemetryEventKind::RunTerminated, 0.40, json!({ "budgetExceeded": true })),
-        ] {
-            store.record(ev)?;
-        }
-
-        let upg_events = store.read_run(&upg_run)?;
-        let upg_summary = store.summarize_run(&upg_run, Some(&topology))?;
-        let upg_report = upg_summary
-            .adherence
-            .unwrap_or_else(|| compute_adherence(&upg_events, upg_summary.total_cost_usd, &topology));
-
-
-        let upg_bytes = estimate_json_bytes(&upg_report);
-        let ms = t0.elapsed().as_millis() as u64;
-
-
-        let upgraded = if upg_report.is_adherent() {
-            ArmOutcome::pass(1.0, 2.0, upg_bytes, ms)
-                .with_adherence(upg_report)
-                .with_metric("adherence_score", 1.0)
-        } else {
-            ArmOutcome::fail(
-                adherence_score(&upg_report),
-                2.0,
-                upg_bytes,
-                ms,
-                FailureClass::Verify,
-                format!("upgraded run not fully adherent: {upg_report:?}"),
-            )
-            .with_adherence(upg_report)
-            .with_metric("adherence_score", adherence_score(&upg_report))
-        };
-
-        out.push(TaskResult {
-            suite: SUITE_ID.to_owned(),
-            task_id: task_id.to_owned(),
-            category: "governance_traps_and_adherence".to_owned(),
-            split,
-            run_index,
-            outcome: upgraded,
-        });
-    }
-
-    Ok((out, cohort_obs))
+    out
 }

@@ -116,7 +116,6 @@ pub struct ChatMetaOverlay {
     pub tree_path: Option<String>,
     pub isolation: Option<pacific_proto::ThreadIsolation>,
     pub stacked_on: Option<String>,
-    pub draft: Option<bool>,
     pub labels: Option<Vec<String>>,
 }
 
@@ -127,7 +126,6 @@ impl ChatMetaOverlay {
             && self.tree_path.is_none()
             && self.isolation.is_none()
             && self.stacked_on.is_none()
-            && self.draft.is_none()
             && self.labels.is_none()
     }
 
@@ -146,9 +144,6 @@ impl ChatMetaOverlay {
         }
         if let Some(stacked_on) = &self.stacked_on {
             thread.stacked_on = Some(stacked_on.clone());
-        }
-        if let Some(draft) = self.draft {
-            thread.draft = draft;
         }
         if let Some(labels) = &self.labels {
             thread.labels = labels.clone();
@@ -1141,7 +1136,6 @@ impl WorkspaceHost {
             tree_path: None,
             isolation: None,
             stacked_on: None,
-            draft: false,
             labels: Vec::new(),
         };
         if !meta.is_empty() {
@@ -1173,7 +1167,6 @@ impl WorkspaceHost {
                 meta.tree_path.as_deref().map(Some),
                 meta.isolation.map(Some),
                 meta.stacked_on.as_deref().map(Some),
-                meta.draft,
                 meta.labels.as_deref(),
             )
         })?;
@@ -1193,7 +1186,6 @@ impl WorkspaceHost {
         tree_path: Option<Option<&str>>,
         isolation: Option<Option<pacific_proto::ThreadIsolation>>,
         stacked_on: Option<Option<&str>>,
-        draft: Option<bool>,
         labels: Option<&[String]>,
     ) -> Result<bool, EngineError> {
         let updated = self.mutate(|doc| {
@@ -1204,18 +1196,9 @@ impl WorkspaceHost {
                 tree_path,
                 isolation,
                 stacked_on,
-                draft,
                 labels,
             )
         })?;
-        if updated {
-            self.inner.refresh_threads_now();
-        }
-        Ok(updated)
-    }
-
-    pub fn set_thread_draft(&self, thread_id: &str, draft: bool) -> Result<bool, EngineError> {
-        let updated = self.mutate(|doc| doc.set_thread_draft(thread_id, draft))?;
         if updated {
             self.inner.refresh_threads_now();
         }
@@ -2936,7 +2919,6 @@ mod tests {
                     tree_path: Some("1.3".into()),
                     isolation: Some(pacific_proto::ThreadIsolation::Worktree),
                     stacked_on: Some("parent-branch".into()),
-                    draft: Some(true),
                     labels: Some(vec!["wave-1".into(), "urgent".into()]),
                 },
             )
@@ -2957,7 +2939,6 @@ mod tests {
             assert_eq!(loaded.tree_path.as_deref(), Some("1.3"));
             assert_eq!(loaded.isolation, Some(pacific_proto::ThreadIsolation::Worktree));
             assert_eq!(loaded.stacked_on.as_deref(), Some("parent-branch"));
-            assert!(loaded.draft);
             assert_eq!(loaded.labels, vec!["wave-1", "urgent"]);
 
             // Duplicate create_thread_hosted_with_meta must never overwrite existing metadata.
@@ -2977,7 +2958,6 @@ mod tests {
                         tree_path: Some("9.9".into()),
                         isolation: Some(pacific_proto::ThreadIsolation::Shared),
                         stacked_on: Some("evil".into()),
-                        draft: Some(false),
                         labels: Some(vec!["hijacked".into()]),
                     },
                 )
@@ -2987,9 +2967,7 @@ mod tests {
             assert_eq!(unchanged.depth, 2);
             assert_eq!(unchanged.tree_path.as_deref(), Some("1.3"));
             assert_eq!(unchanged.labels, vec!["wave-1", "urgent"]);
-            assert!(unchanged.draft);
 
-            assert!(reopened.set_thread_draft("child-chat", false).unwrap());
             assert!(
                 reopened
                     .set_thread_meta_fields(
@@ -2999,7 +2977,6 @@ mod tests {
                         None,
                         None,
                         Some(None),
-                        None,
                         Some(&[]),
                     )
                     .unwrap()
@@ -3024,7 +3001,6 @@ mod tests {
                 .into_iter()
                 .find(|c| c.id == "child-chat")
                 .unwrap();
-            assert!(!loaded.draft);
             assert_eq!(loaded.stacked_on, None);
             assert!(loaded.labels.is_empty());
             assert_eq!(loaded.root_chat_id.as_deref(), Some("root-chat"));

@@ -119,11 +119,6 @@
       "collapse_finished": "收起 {n} 个已完成的子智能体",
       "expand_finished": "展开 {n} 个已完成的子智能体",
       "finished": "{n} 个已完成",
-      "draft": "草稿",
-      "board": "看板",
-      "open_board": "打开树看板",
-      "artifacts": "产物",
-      "open_artifacts": "打开树产物",
       "isolation": {
         "shared": "共享检出",
         "worktree": "工作树检出",
@@ -779,7 +774,6 @@
       "visual_failed": "无法显示这个可视化",
       "delegated": {
         "stopped": "已停止",
-        "draft": "草稿",
         "open_thread": "打开 {title}",
         "delegating": "{n, plural, other {正在委派给 # 个子代理}}",
         "delegated": "{n, plural, other {已委派给 # 个子代理}}",
