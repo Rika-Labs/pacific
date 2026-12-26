@@ -296,6 +296,13 @@ mod tests {
                     }
                 }
                 for (role, value) in written {
+                    // The renderer expands a shadow expression into a list of layers.
+                    if role == "pacific.menu.popover_shadow" {
+                        let layer = &resolved[role][0];
+                        assert_eq!(layer["blur"].as_f64(), Some(14.0), "{what}: {role}");
+                        assert_eq!(color(&layer["color"]).a, if kind == "dark" { 0x52 } else { 0x1c });
+                        continue;
+                    }
                     let got = resolved[role].as_str().unwrap_or("");
                     if got.is_empty() {
                         failures.push(format!("{what}: {role} doesn't resolve"));
@@ -464,9 +471,9 @@ mod tests {
     }
 
     #[test]
-    fn a_field_on_dark_glass_is_a_wash_the_glass_shows_through() {
+    fn other_palettes_keep_their_dark_glass_field_washes() {
         let rig = Rig::new();
-        let mut worn = vec![("Pacific".to_string(), rig.wear(&json!({}), "dark"))];
+        let mut worn = Vec::new();
         for theme in builtin().into_iter().filter(|b| b.id != "pacific") {
             if let Some(v) = theme.variant(true) {
                 worn.push((v.name.clone(), rig.wear(&slots_of(&theme), "dark")));
@@ -482,9 +489,82 @@ mod tests {
             }
             assert!(hover.a > rest.a, "{what}: it lifts under the pointer: {rest} → {hover}");
         }
-        assert!(same(&color(&worn[0].1["asked"]["pacific.field.glass"]).to_string(), "#ebebeb0f"));
-        let light = rig.wear(&json!({}), "light");
-        assert!(same(&color(&light["asked"]["pacific.field.glass"]).to_string(), "#ffffff59"), "light's field on glass as it was");
-        assert!(same(&color(&light["asked"]["pacific.field.glass_hover"]).to_string(), "#ffffffcc"));
+    }
+
+    #[test]
+    fn pacific_resolves_the_measured_palette_and_metrics_in_both_schemes() {
+        let reference: Json = serde_json::from_str(include_str!("../docs/design-tokens.json")).unwrap();
+        let groups = reference.as_object().unwrap();
+        let variables: std::collections::BTreeSet<_> = groups.values()
+            .flat_map(|rows| rows.as_array().unwrap())
+            .map(|row| {
+                assert!(!row["mapping"].as_str().unwrap().is_empty());
+                row["variable"].as_str().unwrap()
+            })
+            .collect();
+        assert_eq!(variables.len(), 543);
+        let palette = reference["Palette"].as_array().unwrap();
+        assert_eq!(palette.len(), 111);
+        let metrics = json!({
+            "font.sans": "Inter", "font.mono": "Geist Mono",
+            "font.weight.regular": 450, "font.weight.medium": 500, "font.weight.semibold": 560, "font.weight.bold": 700,
+            "font.size.xs": 11, "font.size.sm": 12, "font.size.md": 13, "font.size.lg": 14,
+            "font.size.xl": 18, "font.size.xxl": 22, "font.size.xxxl": 26,
+            "pacific.prose.size": 13, "pacific.prose.line": 19.5, "pacific.display.size": 26,
+            "border.width": 0.5, "space.1": 4, "radius.md": 6, "radius.lg": 8, "radius.xl": 12,
+            "control.height.xs": 24, "control.height.sm": 28, "control.height": 32, "control.height.lg": 44,
+            "pacific.field.height": 28, "pacific.menu.row": 28, "pacific.palette.row": 40,
+            "icon.size.xs": 12, "icon.size.sm": 14, "icon.size.md": 16, "icon.size.lg": 18,
+            "motion.duration.fast": 150, "motion.duration.normal": 200, "motion.duration.slow": 300,
+            "motion.duration.slower": 500, "motion.ease.standard": "cubicBezier(0.4, 0, 0.2, 1)"
+        });
+        let aliases = [
+            ("background", "pacific.window"), ("glass.tint", "pacific.window"),
+            ("pacific.inset.bg", "surface.base"), ("pacific.inset.active", "surface.base"),
+            ("pacific.inset.inactive", "surface.base"), ("pacific.panel.tint", "surface.base"),
+            ("pacific.field.glass", "surface.sunken"), ("pacific.field.glass_hover", "surface.raised.hover"),
+            ("pacific.settings.card", "surface.raised"), ("pacific.settings.tint", "surface.raised"),
+            ("pacific.composer.solid", "surface.sunken"), ("pacific.composer.tint", "surface.sunken"),
+            ("menu.bg", "surface.overlay"), ("popover.bg", "surface.overlay"),
+            ("pacific.menu.solid", "surface.overlay"), ("pacific.menu.tint", "surface.overlay"),
+            ("pacific.accents.default", "accent"), ("pacific.accented.ink", "accent"),
+        ];
+        let mut keys: Vec<_> = palette.iter().map(|row| row["mapping"].clone()).collect();
+        keys.extend(metrics.as_object().unwrap().keys().map(|key| json!(key)));
+        keys.extend(aliases.iter().map(|(key, _)| json!(key)));
+        let shadows = ["pacific.menu.shadow", "pacific.dialog.shadow", "pacific.composer.shadow"];
+        keys.extend(shadows.iter().map(|key| json!(key)));
+        let rig = Rig::new();
+        rig.app.host.shared("theme_check.keys", Value::Nil).set(json_value(&Json::Array(keys)));
+        let slots = slots_of(&find_builtin("pacific").unwrap());
+        for kind in ["dark", "light", "dark"] {
+            let report = rig.wear(&slots, kind);
+            assert_eq!(rig.app.error(), None);
+            let got = &report["asked"];
+            for row in palette {
+                let key = row["mapping"].as_str().unwrap();
+                let expected = row.get(kind).unwrap_or(&row["dark"]);
+                assert_eq!(color(&got[key]), color(expected), "{kind} {key}");
+            }
+            for (key, expected) in metrics.as_object().unwrap() {
+                if expected.is_number() {
+                    assert_eq!(got[key].as_f64(), expected.as_f64(), "{kind} {key}");
+                } else {
+                    assert_eq!(&got[key], expected, "{kind} {key}");
+                }
+            }
+            for (key, target) in aliases {
+                assert_eq!(got[key], got[target], "{kind} {key}");
+            }
+            let blurs = if kind == "dark" { [8., 8., 8.] } else { [18., 48., 12.] };
+            for (key, blur) in shadows.into_iter().zip(blurs) {
+                assert_eq!(got[key].as_array().unwrap().len(), 3, "{kind} {key}");
+                assert_eq!(got[key][0]["blur"].as_f64(), Some(blur), "{kind} {key}");
+            }
+            for (field, key) in [("background", "pacific.window"), ("card", "surface.raised"), ("text", "text.primary"),
+                                 ("muted", "text.secondary"), ("faint", "text.tertiary"), ("accent", "accent")] {
+                assert_eq!(color(&slots[kind][field]), color(&got[key]), "{kind} {field}");
+            }
+        }
     }
 }

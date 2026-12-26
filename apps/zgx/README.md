@@ -156,7 +156,7 @@ ui/
   assets/            art, icons (paths resolve from ui/)
 plugins-builtin/     built-in plugins shipped with the app (git, github, parallax-scenes)
 plugins-dev/         example plugins and staging rig
-fonts/               Instrument Serif (Geist comes from apps/ios/Pacific/Fonts)
+fonts/               Inter, Geist Mono, Geist and Instrument Serif with their licenses
 ```
 
 ## The design system's rules

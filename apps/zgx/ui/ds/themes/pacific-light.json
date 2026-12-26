@@ -1,257 +1,286 @@
 {
-	// Pacific light. Saving this file restyles every open window in place.
-	//
-	// Light reads depth by white and line, not by light: what is nearer is
-	// whiter, its edge a faint dark hairline, its shadow small and soft (a
-	// selected chip takes none: shadows under translucent fills read as grey
-	// plates). Washes darken rather than lighten. The window is glass: a pale
-	// scrim over the blur, light but letting the desktop's colour through.
 	"name": "pacific-light",
 	"type": "light",
 	"extends": "zgx-light",
 	"tokens": {
-		"background": "#f5f5f7b8",
-		// The window's frost (Pacific's theme.rs `glass`: its shell #f3f3f5 at
-		// GLASS_ALPHA 0.80); `background`, the same scrim as it was, stays
-		// what opaque reads (a button's ink, the dims).
-		"glass.tint": "#f3f3f5cc",
-		// Strong blur hides passing code without a conspicuous pale plate.
-		"pacific.diff.sticky.tint": "#f5f5f759",
-		"pacific.diff.sticky.solid": "#f5f5f7",
-		// zgx's own surfaces (its tooltips): white above the pale menus it shows over, opaque, so a tooltip reads as one.
-		"popover.bg": "#ffffff",
-		"surface": {
-			"sunken": "#0000000d",
-			"base": "#ffffff66",
-			"raised": "#ffffffc7",
-			"overlay": "#fcfcfde6"
-		},
-		"text": {
-			"primary": "#1b1b1d",
-			// Muted text is the primary at less opacity, not a grey: it takes
-			// the colour of whatever is behind it, glass or opaque.
-			"secondary": "alpha({text.primary}, 0.64)",
-			"tertiary": "alpha({text.primary}, 0.45)",
-			"disabled": "alpha({text.primary}, 0.28)"
-		},
-		"border": "#00000024",
-		"border.subtle": "#00000017",
-		"border.strong": "#0000002e",
-		// The accent: the intro's dusk violet, deepened for white text on light.
-		"accent": "#7a55c4",
-		"accent.hover": "#6d48b8",
+		"background": "{pacific.window}",
+		"glass.tint": "{pacific.window}",
+		"popover.bg": "{surface.overlay}",
+		"surface": {"base": "#fafafb", "raised": "#ffffff", "raised.hover": "#f8f8f9", "overlay": "#ffffff", "sunken": "#ffffff"},
+		"text": {"primary": "#1e1e20", "link": "#2a44af", "secondary": "#666668", "tertiary": "#848486", "disabled": "#9e9ea0"},
+		"accent": "#3b5de8",
+		"border.subtle": "#00000014",
+		"border": "#0000001c",
+		"border.strong": "#00000026",
+		"selection.item": "#00000029",
+		"hover": "#0000000d",
+		"danger": "#c7332f",
+		"info": "#0081f1",
+		"backdrop": "#00000066",
+		"menu": {"hover": "#0000000a"},
 		"accent.text": "#ffffff",
-		"hover": "#0000000a",
-		"pressed": "#00000012",
-		"selection.item": "#ffffffeb",
-		// Text selected: a light wash of the accent the words stay dark on
-		// (zgx's default resolves to a dark blue here).
-		"selection": "alpha({accent}, 0.2)",
-		// Text selected in a window at the back: a soft grey the words stay
-		// readable on (zgx's default resolves dark here).
-		"selection.inactive": "alpha({text.primary}, 0.12)",
-		// Scrollbars: no track (the content runs under it, as macOS's
-		// overlay bars), a thumb of the text's own ink, faint at rest and
-		// firmer under the pointer or dragged.
-		"scrollbar": {
-			"track": "#00000000",
-			"thumb": "alpha({text.primary}, 0.26)",
-			"thumb.active": "alpha({text.primary}, 0.44)"
-		},
-		// Windows' caption buttons, as Pacific's (shell.rs
-		// `windows_caption_button`): the text's ink at rest, under the
-		// pointer and in a window not focused; the title bar's wash under
-		// the pointer, 0.7 of it pressed; close red (#e81123), white ink,
-		// both at 0.8 pressed.
+		"focus": {"ring": "#3452d0"},
+		"success": "#00a20a",
+		"warning": "#eccd40",
+		"pacific.chart.1": "#3b5de8",
+		"pacific.chart.2": "#d95960",
+		"pacific.chart.3": "#00a095",
+		"pacific.chart.4": "#d0901e",
+		"pacific.chart.5": "#9b78de",
+		"pacific.chart.6": "#3ca368",
+		"pacific.chart.7": "#a947a3",
+		"pacific.chart.8": "#0ea6c8",
+		"pacific.chart.heat.0": "#0000000d",
+		"pacific.chart.heat.1": "#b2b2b3",
+		"pacific.chart.heat.2": "#818182",
+		"pacific.chart.heat.3": "#4f4e50",
+		"pacific.chart.heat.4": "{text.primary}",
+		"pacific.chart.heat.ring": "{surface.raised}",
+		"pacific.chart.ink": "{pacific.chart.1}",
+		"pacific.chart.other": "{text.disabled}",
+		"pacific.find.current": "{text.primary}",
+		"pacific.find.current.ink": "{pacific.canvas}",
+		"pacific.find.match": "#c57200",
+		"pacific.find.match.emphasis": "#a76616",
+		"pacific.find.match.emphasis.ink": "#ffffff",
+		"pacific.find.match.ink": "#1e1e20",
+		"accent.hover": "#3656d5",
+		"pressed": "{pacific.secondary.hover}",
+		"selection": "alpha({accent}, 0.28)",
+		"selection.inactive": "{border}",
+		"scrollbar": {"track": "#00000000", "thumb": "alpha({text.primary}, 0.26)", "thumb.active": "alpha({text.primary}, 0.44)"},
 		"caption.text": "{text.primary}",
 		"caption.text.hover": "{text.primary}",
 		"caption.text.inactive": "{text.primary}",
 		"caption.hover": "{pacific.bar.hover}",
-		"caption.pressed": "#1a1a1a0b",
+		"caption.pressed": "{pressed}",
 		"caption.close": "#e81123",
 		"caption.close.pressed": "#e81123cc",
 		"caption.close.text": "#ffffff",
 		"caption.close.text.pressed": "#ffffffcc",
-		// What dims the window under a dialog: light (a dark dim turns a
-		// pale window muddy).
-		"backdrop": "#0000002e",
-		"focus.ring": "alpha({accent}, 0.6)",
-		"shadow": {
-			"sm": "0 1 2 0 #0000000f",
-			"md": "0 4 12 0 #00000014",
-			"lg": "0 12 32 0 #0000001f"
-		},
 		"font": {
-			"sans": "Geist",
+			"sans": "Inter",
 			"mono": "Geist Mono",
-			"size": { "xs": 11, "sm": 12, "md": 13, "lg": 15, "xl": 20, "xxl": 28 },
-			"line": { "xs": 14, "sm": 16, "md": 18, "lg": 20, "xl": 26, "xxl": 34 }
+			"size": {"xs": 11, "sm": 12, "md": 13, "lg": 14, "xl": 18, "xxl": 22, "xxxl": 26},
+			"line": {"xs": 14, "sm": 16, "md": 16.25, "lg": 20, "xl": 24, "xxl": 28, "xxxl": 32},
+			"weight": {"regular": 450, "medium": 500, "semibold": 560, "bold": 700}
 		},
-		// The spacing scale, the same in every theme: every padding, margin
-		// and gap is one of these (or pacific.space.hair / snug, the two
-		// half-steps controls need).
-		"space": { "1": 4, "2": 8, "3": 12, "4": 16, "5": 24, "6": 32, "7": 48, "8": 64 },
-		"radius": { "sm": 4, "md": 6, "lg": 8, "xl": 12 },
+		"space": {"1": 4, "2": 8, "3": 12, "4": 16, "5": 24, "6": 32, "7": 48, "8": 64},
+		"radius": {"xs": 2, "sm": 3, "md": 6, "lg": 8, "xl": 12, "button": "{radius.md}", "card": "{radius.lg}", "panel": "{radius.xl}"},
+		"border.width": 0.5,
 		"control.height": 32,
-
+		"control.height.xs": 24,
+		"control.height.sm": 28,
+		"control.height.lg": 44,
+		"icon.size": {"xs": 12, "sm": 14, "md": 16, "lg": 18},
+		"motion": {
+			"duration": {"fast": 150, "normal": 200, "slow": 300, "slower": 500},
+			"ease": {"standard": "cubicBezier(0.4, 0, 0.2, 1)", "enter": "cubicBezier(0, 0, 0.2, 1)", "quint": "cubicBezier(0.23, 1, 0.32, 1)"}
+		},
+		"shadow": {
+			"sm": "0 1 2 0 #0000000d",
+			"md": "0 0 0 0.5 #0000001c",
+			"lg": "0 6 18 0 #00000008, 0 3 9 0 #0000000a, 0 1 1 0 #0000000d",
+			"sheet": "0 9 48 0 #00000014, 0 6 24 0 #0000001a, 0 1 1 0 #0000000a",
+			"composer": "0 4 12 0 #00000006, 0 2 6 0 #00000008, 0 1 1 0 #0000000a",
+			"table": "0 1 2 0 #0000000d, 0 0 0 0.5 #00000014",
+			"row_open": "0 0 0 1 #00000014",
+			"device": "0 18 22 0 #00000047"
+		},
 		"pacific": {
-			"window": "#f6f6f7",
-			// Where nothing shows through: the window, sidebar and page one
-			// colour (#f6f6f7), and muted text that holds on it and on the
-			// washes over it, where glass's tones fall under 3:1: secondary
-			// 7.0:1 on the page; tertiary 5.0:1 on the page and at least
-			// 4.68:1 on the darkest wash it sits on (a chip under the
-			// pointer, #00000014; a selected sidebar row, #00000012, 4.71).
-			"solid": {
-				"secondary": "alpha({text.primary}, 0.74)",
-				"tertiary": "alpha({text.primary}, 0.64)"
+			"canvas": "#f2f2f4",
+			"window": "#f2f2f4",
+			"tab": {"inactive_ink": "#5a5a5c", "hover_ink": "#424244", "selected": "{selection.item}", "hover": "{hover}"},
+			"attention": "#ff7237",
+			"button": {"bg": "#ffffff", "hover": "#f8f8f9"},
+			"card": {"hairline": "#00000000"},
+			"complete": "#935edf",
+			"composer": {
+				"ground": "#f2f2f2",
+				"solid": "{surface.sunken}",
+				"tint": "{pacific.composer.solid}",
+				"edge": "{border.subtle}",
+				"shadow": "{shadow.composer}",
+				"tray": {"tint": "{pacific.menu.tint}"}
 			},
-			// The title bar's controls' wash, shipping's (theme.rs
-			// `element_hover` hsla(0, 0, 0.10, 0.06), `element_active` 0.10),
-			// and its glyph solid: the secondary (0.64) over the window.
-			"bar": { "hover": "#1a1a1a0f", "pressed": "#1a1a1a1a", "ink": "#6a6a6b" },
-			// The sidebar's card, frosted: shipping's sidebar tone (shell.rs
-			// `sidebar_tone`, theme.rs `wash(0.05)`: hsla(0, 0, 0.10, 0.05)).
-			"sidebar": { "tint": "#1a1a1a0d" },
-			// A panel's tab: shipping's `tab_frame` wash(0.10) chosen, `tab`'s
-			// wash(0.06) under the pointer (hsla(0, 0, 0.10, a)).
-			"tab": { "selected": "#1a1a1a1a", "hover": "#1a1a1a0f" },
-			// Code: the same hues as dark, at deep steps (700; 600 for the
-			// warm ones, which go muddy deeper), so each reads as ink on white
-			// paper and on pale glass. The structure is the text's ink, fainter.
+			"raised": {"bg": "#ffffff", "edge": "#0000001c", "hover": "#f8f8f9"},
+			"well": {"bg": "{surface.base}", "edge": "#00000026", "edge_hover": "#1f1f1f42", "inset": "0 1 2 0 #0000000d"},
+			"destructive": {"bg": "#c7332f", "text": "#ffffff", "hover": "#b92f2b", "active": "#a32926"},
+			"tone": {
+				"danger": {"wash": "#c8322c2e", "hover": "#c9322e3d", "ink": "{danger}"},
+				"accent": {"ink": "{accent}", "wash": "#4059e614", "hover": "#3a5ae61f"},
+				"success": {"ink": "#008404"},
+				"warning": {"ink": "#a87f09", "wash": "#ebce451a"}
+			},
+			"device": {"glass": "#000000"},
+			"diff": {
+				"added": "#338a31",
+				"added_emphasis": "#328c3233",
+				"added_wash": "#f3f8f2",
+				"removed": "#b9463f",
+				"removed_emphasis": "#b9464133",
+				"removed_wash": "#fcf4f2",
+				"sticky": {"solid": "{surface.base}", "tint": "{surface.base}"}
+			},
+			"highlight_top": "#00000000",
+			"icon": {"muted": "#919193"},
+			"primary": {"bg": "{text.primary}", "hover": "#333335", "text": "{pacific.canvas}", "active": "{pacific.primary.hover}"},
+			"lime": "#699c00",
+			"muted": "#e8e8ea",
+			"orange": "#db6c00",
+			"overlay": {"ink": "#ffffff"},
+			"lightbox": {"scrim": "#000000eb", "shadow": "0 10 40 0 #00000024"},
+			"pink": "#df468f",
+			"progress": "#f0bf00",
+			"purple": "#875df0",
+			"secondary": {"bg": "#0000000d", "hover": "#00000014", "active": "{border.strong}"},
+			"section": "#0000000a",
+			"segmented": {"ink": "#666668"},
+			"shader": {"ink": "#778abd"},
+			"image": {"dark": "#000000", "grid": "#80808099", "light": "#ffffff"},
+			"presence": {
+				"bottom": "#3352de",
+				"ink": "#ffffff",
+				"key": {"fill": "#ffffff2b"},
+				"top": "#6e8bff"
+			},
+			"table": {
+				"band": "#0000000a",
+				"band.ink": "#000000",
+				"divider": "{border.subtle}",
+				"ring": "{border.subtle}",
+				"sheet": "#ffffff",
+				"tray": "#f2f2f4"
+			},
+			"accent.active": "#324fc5",
+			"accents": {
+				"default": "{accent}",
+				"pacific": "{palette.violet.600}",
+				"orange": "{palette.orange.600}",
+				"amber": "{palette.amber.600}",
+				"green": "{palette.green.600}",
+				"cyan": "{palette.cyan.600}",
+				"blue": "{palette.blue.600}",
+				"pink": "{palette.pink.600}"
+			},
+			"hairline": "{border.width}",
+			"edge": "{border.subtle}",
+			"lift": "{shadow.md}",
+			"highlight": "0 0.5 0 0 {pacific.highlight_top}",
+			"bar": {"hover": "{hover}", "pressed": "{pressed}", "ink": "{text.secondary}"},
+			"sidebar": {"tint": "{pacific.window}", "solid": "{pacific.window}"},
+			"panel": {"tint": "{surface.base}"},
+			"settings": {"card": "{surface.raised}", "tint": "{pacific.settings.card}", "note": "{pacific.section}", "comment": "{pacific.section}"},
+			"selected": {
+				"bg": "{selection.item}",
+				"flat": {"bg": "{selection.item}"},
+				"ring": "{border.subtle}",
+				"lift": "none"
+			},
+			"switch": {"track": "{pacific.muted}", "on": "{accent}", "knob_lift": "{shadow.sm}"},
+			"menu": {
+				"solid": "{surface.overlay}",
+				"tint": "{pacific.menu.solid}",
+				"shadow": "{shadow.lg}",
+				"popover_shadow": "{pacific.menu.shadow}",
+				"selected": "{menu.hover}"
+			},
+			"dialog": {"tint": "{pacific.menu.tint}", "shadow": "{shadow.sheet}"},
+			"island": {"tint": "{pacific.menu.tint}"},
+			"palette": {"tint": "{pacific.menu.tint}"},
+			"field": {
+				"bg": "{surface.sunken}",
+				"glass": "{pacific.field.bg}",
+				"hover": "{surface.raised.hover}",
+				"glass_hover": "{pacific.field.hover}",
+				"edge": "{border.subtle}",
+				"edge_hover": "{border.strong}"
+			},
+			"check": {"bg": "{pacific.well.bg}", "edge": "{pacific.well.edge}"},
+			"visual": {
+				"series": {
+					"blue": "{pacific.chart.1}",
+					"rose": "{pacific.chart.2}",
+					"teal": "{pacific.chart.3}",
+					"amber": "{pacific.chart.4}",
+					"violet": "{pacific.chart.5}",
+					"lime": "{pacific.chart.6}",
+					"magenta": "{pacific.chart.7}",
+					"sky": "{pacific.chart.8}"
+				}
+			},
+			"glyph": {"stroke": 1.45},
+			"effort": {"none": "#66666f", "minimal": "#56727a", "low": "#466a93", "medium": "#5a4fc0", "high": "#8c45a3", "xhigh": "#9f6c12", "max": "#b4511f"},
+			"mark": {"border": "#0000001c"},
 			"syntax": {
 				"text": "alpha({text.primary}, 0.92)",
-				"keyword": "{palette.violet.700}", "function": "{palette.blue.700}", "type": "{palette.amber.700}",
-				"string": "{palette.green.700}", "escape": "{palette.cyan.700}", "regex": "{palette.teal.700}",
-				"number": "{palette.orange.600}", "constant": "{palette.orange.600}", "macro": "{palette.fuchsia.700}",
-				"property": "{palette.rose.700}", "variable": "{palette.pink.700}", "attribute": "{palette.yellow.700}",
-				"label": "{palette.indigo.700}", "tag": "{palette.red.700}",
-				"comment": "alpha({text.primary}, 0.5)", "operator": "alpha({text.primary}, 0.7)", "punctuation": "alpha({text.primary}, 0.52)",
-				"heading": "{palette.violet.700}", "link": "{palette.blue.700}", "url": "alpha({text.primary}, 0.45)",
-				"emphasis": "{palette.pink.700}", "strong": "{palette.orange.700}", "quote": "alpha({text.primary}, 0.62)",
-				"inserted": "{palette.green.700}", "deleted": "{palette.red.600}", "hunk": "{palette.violet.700}", "meta": "alpha({text.primary}, 0.62)"
+				"keyword": "{palette.violet.700}",
+				"function": "{palette.blue.700}",
+				"type": "{palette.amber.700}",
+				"string": "{palette.green.700}",
+				"escape": "{palette.cyan.700}",
+				"regex": "{palette.teal.700}",
+				"number": "{palette.orange.600}",
+				"constant": "{palette.orange.600}",
+				"macro": "{palette.fuchsia.700}",
+				"property": "{palette.rose.700}",
+				"variable": "{palette.pink.700}",
+				"attribute": "{palette.yellow.700}",
+				"label": "{palette.indigo.700}",
+				"tag": "{palette.red.700}",
+				"comment": "alpha({text.primary}, 0.5)",
+				"operator": "alpha({text.primary}, 0.7)",
+				"punctuation": "alpha({text.primary}, 0.52)",
+				"heading": "{palette.violet.700}",
+				"link": "{palette.blue.700}",
+				"url": "alpha({text.primary}, 0.45)",
+				"emphasis": "{palette.pink.700}",
+				"strong": "{palette.orange.700}",
+				"quote": "alpha({text.primary}, 0.62)",
+				"inserted": "{palette.green.700}",
+				"deleted": "{palette.red.600}",
+				"hunk": "{palette.violet.700}",
+				"meta": "alpha({text.primary}, 0.62)"
 			},
-			"edge": "#0000002e",
-			// White tiles on a light window: the edge is a dark hairline.
-			"mark": { "border": "#0000001c" },
-			// No light from above on white: the hairline does the work.
-			"highlight": "0 0 0 0 #00000000",
-			"lift": "0 1 2 0 #0000000d",
-			// Sunken: a grey well, its top lip shadowed, its rim a hairline.
-			"well": { "edge": "#00000012", "inset": "0 1 0 0 #0000000f" },
-			// A switch, flat and glassy: a translucent track, a white knob.
-			"switch": {
-				"track": "#00000017",
-				"on": "alpha({accent}, 0.82)",
-				"knob_lift": "0 1 2 0 #00000024"
-			},
-			"selected": {
-				"bg": "#ffffffeb",
-				"ring": "#00000033",
-				"highlight": "0 0 0 0 #00000000",
-				"lift": "0 0 0 0 #00000000",
-				// Flat, as sidebar rows (Linear's, Vercel's, macOS's): a dark
-				// wash a step above hover (4%), reading on glass and opaque alike.
-				"flat": { "bg": "#00000012" }
-			},
-			"segmented": { "thumb": "#ffffff8c" },
-			// Near-black, lifting a shade under the pointer, deepest pressed.
-			"primary": { "bg": "#1b1b1d", "hover": "#2d2d31", "active": "#000000", "text": "#ffffff" },
-			// Beside it: a fill of black, firmer as it is touched.
-			"secondary": { "bg": "#0000000d", "hover": "#00000014", "active": "#0000001c" },
-			// Destructive: red filled, deepening as it is touched.
-			"destructive": { "bg": "{palette.red.600}", "hover": "{palette.red.700}", "active": "{palette.red.800}" },
-			"accent.active": "#603da8",
-			// Menus and dropdowns: a faint cool grey over macOS's popover
-			// material (near-opaque white in light), so it reads as frost, not
-			// a white sheet.
-			"menu": { "tint": "#ffffff73", "solid": "#fbfbfc", "shadow": "0 18 48 0 #0000001c", "popover_shadow": "0 8 14 0 #0000001c", "selected": "#0000000f" },
-			// The composer: whiter glass than the window, a cool slate
-			// hairline; opaque, white on a soft shadow.
-			// Line glyphs a touch heavier than dark's 1.17: dark lines on
-			// light read thinner (irradiation), so this matches dark's weight.
-			"glyph": { "stroke": 1.45 },
-			// Reasoning effort, deeper than dark's: the slider's characters
-			// draw in these on a pale track, where the mid tones washed out.
-			"effort": {
-				"none": "#66666f",
-				"minimal": "#56727a",
-				"low": "#466a93",
-				"medium": "#5a4fc0",
-				"high": "#8c45a3",
-				"xhigh": "#9f6c12",
-				"max": "#b4511f"
-			},
-			// The slider's fill on a pale track: a stronger tint and ring than
-			// dark's, or it reads as barely there.
-			// A pull request's badge, by its state.
-			"pr": { "open": "{palette.green.600}", "merged": "{palette.violet.600}", "closed": "{palette.red.600}", "draft": "{palette.gray.600}" },
-			// A file's git status in a tree.
+			"pr": {"open": "{palette.green.600}", "merged": "{palette.violet.600}", "closed": "{palette.red.600}", "draft": "{palette.gray.600}"},
 			"git": {
-				"modified": "{palette.amber.600}", "added": "{palette.green.600}", "untracked": "{palette.emerald.600}",
-				"renamed": "{palette.violet.600}", "deleted": "{palette.red.600}", "conflict": "{palette.red.600}"
+				"modified": "{palette.amber.600}",
+				"added": "{pacific.diff.added}",
+				"untracked": "{pacific.diff.added}",
+				"renamed": "{palette.violet.600}",
+				"deleted": "{pacific.diff.removed}",
+				"conflict": "{palette.red.600}"
 			},
-			// An agent's status: a palette hue a state, deep steps on the light (dots a step lighter).
 			"status": {
-				"working": "{text.secondary}", "connecting": "{palette.blue.600}", "waiting": "{palette.gray.600}",
-				"input": "{palette.indigo.600}", "approval": "{palette.amber.600}", "plan": "{palette.violet.600}",
-				"done": "{palette.emerald.600}", "failed": "{palette.red.600}", "limited": "{palette.orange.600}",
+				"working": "{accent}",
+				"connecting": "{palette.blue.600}",
+				"waiting": "{palette.gray.600}",
+				"input": "{palette.indigo.600}",
+				"approval": "{palette.amber.600}",
+				"plan": "{palette.violet.600}",
+				"done": "{pacific.tone.success.ink}",
+				"failed": "{danger}",
+				"limited": "{palette.orange.600}",
 				"woke": "{palette.yellow.600}",
 				"dot": {
-					"working": "{text.secondary}", "connecting": "{palette.blue.500}", "waiting": "{palette.gray.500}",
-					"input": "{palette.indigo.500}", "approval": "{palette.amber.500}", "plan": "{palette.violet.500}",
-					"done": "{palette.emerald.500}", "failed": "{palette.red.500}", "limited": "{palette.orange.500}",
+					"working": "{accent}",
+					"connecting": "{palette.blue.500}",
+					"waiting": "{palette.gray.500}",
+					"input": "{palette.indigo.500}",
+					"approval": "{palette.amber.500}",
+					"plan": "{palette.violet.500}",
+					"done": "{pacific.tone.success.ink}",
+					"failed": "{danger}",
+					"limited": "{palette.orange.500}",
 					"woke": "{palette.yellow.500}"
 				}
 			},
-			"slider": { "tint": 0.3, "ring": 0.45 },
-			// Files carried over a chat: the whole chat dimmed under "Drop to
-			// attach" (Pacific's scrim at two thirds: 0.4 black dark, its light
-			// counterpart light).
-			"drop": { "scrim": "#00000036" },
-			// The lightbox: a pale scrim over a blur of the window (light
-			// stays light), the picture lifted off it by a soft shadow so a
-			// white screenshot keeps its edge.
-			"lightbox": { "scrim": "#f3f3f5eb", "shadow": "0 10 40 0 #00000024" },
-			"composer": { "tint": "#ffffff59", "tray": { "tint": "{pacific.composer.tint}" }, "solid": "#ffffff", "edge": "#3b475a1f", "shadow": "0 10 28 0 #00000017" },
-			// Frosted, as Pacific's (crates/ui/src): menus, popovers, the palette and
-			// dialogs the composer's dark tint / the overlay glass (popover.rs
-			// `surface_bg`), the island its overlay glass (shell.rs, theme.rs
-			// `glass_overlay`), the composer and its trays `composer_surface_bg`,
-			// settings' cards `block_fill` (wash 0.045), fields `input_glass_bg`.
-			// The panel keeps ds/tokens' own (the page's card's wash), level
-			// with the page and sidebar, as dark's: Pacific's `panel_bg` (its
-			// background at 0.4) lifted it above them, a milky slab.
-			"island": { "tint": "#ffffff73" },
-			"palette": { "tint": "{pacific.menu.tint}" },
-			"settings": { "tint": "#1a1a1a0b", "note": "#00000009", "comment": "#0000000d" },
-			// A field: whiter than the window (as the composer is), its edge a
-			// cool hairline that firms under the pointer. Not a grey well:
-			// grey on pale glass reads as disabled.
-			"field": { "bg": "#ffffff99", "glass": "#ffffff59", "glass_hover": "#ffffffcc", "hover": "#ffffffcc", "edge": "#0000001f", "edge_hover": "#00000038" },
-			"check": { "bg": "#ffffffcc", "edge": "#00000038" },
-			// Tones: deep steps (600, 700 for the warm ones, which wash out
-			// lighter), so each reads as ink on white; their washes the 500s,
-			// faint.
-			// A visual's chart colours after the accent (ds/visual_ink): deeper on paper.
-			"visual": { "series": { "teal": "{palette.teal.600}", "amber": "{palette.amber.600}", "rose": "{palette.rose.600}", "violet": "{palette.violet.600}", "lime": "{palette.lime.600}", "sky": "{palette.sky.600}" } },
-			"tone": {
-				"info": { "ink": "{palette.blue.700}", "wash": "alpha({palette.blue.500}, 0.1)", "edge": "alpha({palette.blue.600}, 0.26)" },
-				"success": { "ink": "{palette.emerald.700}", "wash": "alpha({palette.emerald.500}, 0.1)", "edge": "alpha({palette.emerald.600}, 0.26)" },
-				"warning": { "ink": "{palette.amber.700}", "wash": "alpha({palette.amber.500}, 0.12)", "edge": "alpha({palette.amber.600}, 0.3)" },
-				"danger": { "ink": "{palette.red.600}", "wash": "alpha({palette.red.500}, 0.1)", "edge": "alpha({palette.red.600}, 0.26)" },
-				"accent": { "ink": "{accent}", "wash": "alpha({accent}, 0.1)", "edge": "alpha({accent}, 0.28)" }
-			},
-			"badge": { "wash": 0.11, "ink": 1 },
-			"review": { "approved": "{palette.emerald.600}", "changes": "{palette.red.600}", "pending": "{palette.amber.600}" },
-			"checks": { "passing": "{palette.emerald.600}", "failing": "{palette.red.600}", "running": "{palette.amber.600}" },
-			"diff": { "added": "{palette.emerald.700}", "removed": "{palette.red.700}" },
-			// The accent presets a person can choose (crates/theme AccentPreset),
-			// each at this theme's step: deeper on light.
-			"accents": { "default": "#7a55c4", "pacific": "{palette.violet.600}", "orange": "{palette.orange.600}", "amber": "{palette.amber.600}", "green": "{palette.green.600}", "cyan": "{palette.cyan.600}", "blue": "{palette.blue.600}", "pink": "{palette.pink.600}" },
-			// A dialog: the menu's frost over a light dim (a dark one turns a
-			// pale window muddy).
-			"dialog": { "tint": "{pacific.menu.tint}", "shadow": "0 24 64 0 #00000029" }
+			"drop": {"scrim": "#00000036"},
+			"badge": {"wash": 0.11, "ink": 1},
+			"review": {"approved": "{palette.emerald.600}", "changes": "{palette.red.600}", "pending": "{palette.amber.600}"},
+			"checks": {"passing": "{palette.emerald.600}", "failing": "{palette.red.600}", "running": "{palette.amber.600}"},
+			"slider": {"tint": 0.3, "ring": 0.45},
+			"solid": {"secondary": "#666668", "tertiary": "#848486"}
 		}
 	}
 }

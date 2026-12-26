@@ -1615,7 +1615,9 @@ fn missing_bundled_ui_message() -> String {
 
 fn fonts() -> impl Iterator<Item = Result<FontData, Box<dyn std::error::Error>>> {
     [
-        &include_bytes!("../fonts/Geist.ttf")[..],
+        &include_bytes!("../fonts/Inter.ttf")[..],
+        include_bytes!("../fonts/Inter-Italic.ttf"),
+        include_bytes!("../fonts/Geist.ttf"),
         include_bytes!("../fonts/Geist-Italic.ttf"),
         include_bytes!("../fonts/Geist-Medium.ttf"),
         include_bytes!("../fonts/Geist-SemiBold.ttf"),

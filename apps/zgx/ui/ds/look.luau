@@ -54,8 +54,8 @@ M.TEXT_SIZES = { 12, 13, 14, 15, 16 }
 M.text_size = ui.persist("text_size", 13)
 
 local SIZED = {
-	"font.size.xs", "font.size.sm", "font.size.md", "font.size.lg", "font.size.xl", "font.size.xxl",
-	"font.line.xs", "font.line.sm", "font.line.md", "font.line.lg", "font.line.xl", "font.line.xxl",
+	"font.size.xs", "font.size.sm", "font.size.md", "font.size.lg", "font.size.xl", "font.size.xxl", "font.size.xxxl",
+	"font.line.xs", "font.line.sm", "font.line.md", "font.line.lg", "font.line.xl", "font.line.xxl", "font.line.xxxl",
 	"pacific.prose.size", "pacific.prose.line",
 	"pacific.prose.h1.size", "pacific.prose.h1.line",
 	"pacific.prose.h2.size", "pacific.prose.h2.line",

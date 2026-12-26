@@ -532,6 +532,7 @@ licensed under `LICENSE`, like the rest of the repository.
 | Font | License | Source | Licence file |
 | --- | --- | --- | --- |
 | Geist and Geist Mono | OFL-1.1 | https://github.com/vercel/geist-font | `Geist-OFL.txt` |
+| Inter | OFL-1.1 | [Google Fonts](https://github.com/google/fonts/tree/dbfdcd6cf817c18d0ea706577a40d9c490f2d821/ofl/inter) | `Inter-OFL.txt` |
 | Instrument Serif | OFL-1.1 | https://github.com/Instrument/instrument-serif | `InstrumentSerif-OFL.txt` |
 
 **Solar icons.** Most interface glyphs, in `apps/zgx/ui/assets/icons/ui/`

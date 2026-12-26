@@ -220,6 +220,24 @@ function M.tokens(p: Palette): ({ [string]: any }?, { Fix })
 	local tint = a(bg, pick(0.8, 0.72))
 	local out: { [string]: any } = {
 		["pacific.window"] = bg,
+		["pacific.canvas"] = bg,
+		["pacific.composer.ground"] = card,
+		["pacific.button.bg"] = raised,
+		["pacific.button.hover"] = menu,
+		["pacific.tab.inactive_ink"] = muted,
+		["pacific.tab.hover_ink"] = text,
+		["pacific.icon.muted"] = faint,
+		["pacific.section"] = a(text, 0.035),
+		["pacific.muted"] = a(text, pick(0.14, 0.09)),
+		["pacific.inset.bg"] = pick(a(text, 0.035), a(WHITE, 0.65)),
+		["pacific.inset.inactive"] = "{pacific.inset.bg}",
+		["pacific.inset.active"] = pick(a(text, 0.06), a(WHITE, 0.85)),
+		["pacific.field.bg"] = pick(a(BLACK, 0.22), a(card, 0.6)),
+		["pacific.field.hover"] = pick(a(BLACK, 0.3), a(card, 0.8)),
+		["pacific.check.bg"] = pick(a(BLACK, 0.22), a(card, 0.8)),
+		["text.link"] = "{accent}",
+		["menu.hover"] = "{hover}",
+		["surface.raised.hover"] = a(text, 0.1),
 		background = tint,
 		["glass.tint"] = tint,
 		["popover.bg"] = pick(M.mix(raised, card, 0.25), card),
@@ -315,11 +333,6 @@ function M.tokens(p: Palette): ({ [string]: any }?, { Fix })
 		["pacific.syntax.inserted"] = ink.success,
 		["pacific.syntax.deleted"] = ink.danger,
 	}
-	if not dark then
-		out["pacific.field.bg"] = a(card, 0.6)
-		out["pacific.field.hover"] = a(card, 0.8)
-		out["pacific.check.bg"] = a(card, 0.8)
-	end
 	for tone, c in fill do
 		out[`pacific.tone.{tone}.ink`] = ink[tone]
 		out[`pacific.tone.{tone}.wash`] = a(c, pick(0.14, 0.1))
@@ -345,9 +358,12 @@ function M.tokens(p: Palette): ({ [string]: any }?, { Fix })
 			out[`pacific.visual.series.{name}`] = ensure(`pacific.visual.series.{name}`, color, { bg }, 3)
 		end
 	end
+	if not dark then
+		out["pacific.solid.secondary"] = muted
+		out["pacific.solid.tertiary"] = faint
+	end
 	if not dark and M.contrast(bg, WHITE) < 1.04 then
 		out["pacific.inset.bg"] = a(text, 0.035)
-		out["pacific.inset.inactive"] = a(text, 0.035)
 		out["pacific.inset.active"] = a(text, 0.02)
 	end
 	if p.sidebar then

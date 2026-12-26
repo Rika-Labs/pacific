@@ -272,7 +272,7 @@ test("a template's values of its own are worn over every palette, and a bad one 
 	local plain = shape("none")
 	local blur, xl, window, inks = plain:match("^(%S+) (%S+) (%S+) (%S+)$")
 	expect(blur).to_be("16")
-	expect(xl).to_be("20")
+	expect(xl).to_be("18")
 	expect(inks).to_be("truetruetrue")
 	expect(shape("good")).to_be(`7 51 {window} truetruetrue`)
 	expect(shape("bad")).to_be(plain)

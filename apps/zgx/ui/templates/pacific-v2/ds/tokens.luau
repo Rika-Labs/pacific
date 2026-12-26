@@ -19,11 +19,12 @@ function M.setup()
 			dropdown = { chip = { ink = "{text.tertiary}", ink_hover = "{text.secondary}", detail = "{text.disabled}" } },
 			list = { gap = 2 },
 			icon_button = {
-				sm = 22,
-				md = 24,
-				lg = 28,
-				glyph = { sm = 14, md = 16, lg = 16 },
-				radius = "{radius.lg}",
+				xs = "{control.height.xs}",
+				sm = "{control.height.xs}",
+				md = "{control.height.sm}",
+				lg = "{control.height}",
+				glyph = { xs = "{icon.size.xs}", sm = "{icon.size.sm}", md = "{icon.size.md}", lg = "{icon.size.lg}" },
+				radius = "{radius.md}",
 			},
 			tree = "alpha({text.primary}, 0.12)",
 			title = "alpha({text.primary}, 0.85)",
@@ -44,10 +45,10 @@ function M.setup()
 				shadow = "{shadow.lg}",
 				popover_shadow = if locale.platform() == "macos" then "0 10 14 0 #00000052" else "{pacific.menu.shadow}",
 				selected = "{pacific.selected.flat.bg}",
-				danger = "alpha({danger}, 0.14)",
-				row = 28,
-				heading = 24,
-				glyph = { box = 18, size = 16 },
+				danger = "{pacific.tone.danger.wash}",
+				row = "{control.height.sm}",
+				heading = "{control.height.xs}",
+				glyph = { box = "{icon.size.lg}", size = "{icon.size.md}" },
 				width = 232,
 				launcher = { width = 440, min_width = 320, tab = 24, time = 40, key = 18 },
 				blur = 30,
@@ -70,7 +71,7 @@ function M.setup()
 				edge = "{border}",
 				shadow = "{shadow.lg}",
 				rest = "0 0 0 0 #00000000",
-				radius = 26,
+				radius = "{radius.lg}",
 				text = 14,
 				line = 22,
 				caret = "{accent}",
@@ -96,7 +97,7 @@ function M.setup()
 					solid = "{pacific.menu.solid}",
 					edge = "{border}",
 					blur = "{pacific.menu.blur}",
-					radius = 16,
+					radius = "{radius.lg}",
 					step = 16,
 					tuck = 10,
 					header = 32,
@@ -127,7 +128,7 @@ function M.setup()
 				status = 26,
 			},
 			match = { ink = "{text.primary}", wash = "alpha({accent}, 0.2)" },
-			palette = { tint = "{surface.overlay}", solid = "{pacific.menu.solid}" },
+			palette = { row = 40, tint = "{surface.overlay}", solid = "{pacific.menu.solid}" },
 			visual = {
 				text = {
 					xs = { size = 12, line = 16 },
@@ -147,21 +148,21 @@ function M.setup()
 				},
 			},
 			prose = {
-				size = 15,
-				line = 24,
-				h1 = { size = 22, line = 30 },
-				h2 = { size = 18, line = 26 },
-				h3 = { size = 15, line = 24 },
-				small = { size = 14, line = 20 },
+				size = "{font.size.md}",
+				line = 19.5,
+				h1 = { size = "{font.size.xxl}", line = "{font.line.xxl}" },
+				h2 = { size = "{font.size.xl}", line = "{font.line.xl}" },
+				h3 = { size = "{font.size.lg}", line = "{font.line.lg}" },
+				small = { size = "{font.size.sm}", line = "{font.line.sm}" },
 				code = {
 					size = 13,
 					line = 20,
-					inline = 13.5,
+					inline = 13,
 					bg = "alpha({text.primary}, 0.04)",
 					edge = "{border.subtle}",
 				},
 				measure = 660,
-				bubble = { bg = "{pacific.secondary.bg}", radius = 16 },
+				bubble = { bg = "{pacific.secondary.bg}", radius = "{radius.lg}" },
 				thumb = { w = 120, h = 84, radius = 10 },
 				picture = {
 					w = 660,
@@ -243,6 +244,7 @@ function M.setup()
 			focus = { ring = "{focus.ring}", width = 2, offset = 1, error = "alpha({danger}, 0.5)" },
 			disabled = 0.4,
 			field = {
+				height = "{control.height.sm}",
 				bg = "{surface.sunken}",
 				hover = "{surface.sunken}",
 				edge = "{border}",
@@ -261,7 +263,12 @@ function M.setup()
 				warning = { ink = "{warning}", wash = "alpha({warning}, 0.12)", edge = "alpha({warning}, 0.28)" },
 				danger = { ink = "{danger}", wash = "alpha({danger}, 0.12)", edge = "alpha({danger}, 0.28)" },
 			},
-			badge = { wash = 0.12, ink = 0.9, lit = { wash = 0.22, ink = 1 } },
+			badge = {
+				height = { xs = 18, sm = 20, md = 24, count = 16 },
+				wash = 0.12,
+				ink = 0.9,
+				lit = { wash = 0.22, ink = 1 },
+			},
 			review = { approved = "{success}", changes = "{danger}", commented = "{text.secondary}", pending = "{warning}" },
 			checks = { passing = "{success}", failing = "{danger}", running = "{warning}" },
 			diff = {
@@ -275,7 +282,7 @@ function M.setup()
 				solid = "{pacific.menu.solid}",
 				shadow = "{shadow.lg}",
 				stage = "0 0 0 0 #00000000",
-				radius = 16,
+				radius = "{radius.lg}",
 				scrim = "{backdrop}",
 				sm = 380,
 				md = 460,
@@ -286,7 +293,7 @@ function M.setup()
 			lightbox = { inset = 40, foot = 72, island_inset = 16, blur = 24, scrim = "{backdrop}", shadow = "{pacific.dialog.stage}" },
 			settings = {
 				measure = 640,
-				row = 52,
+				row = 48,
 				control = 240,
 				card = "{surface.base}",
 				edge = "{border.subtle}",
@@ -295,7 +302,7 @@ function M.setup()
 			hero = { measure = 440 },
 			form = { measure = 360, list = 480 },
 			option = { bg = "{surface.base}", edge = "{border}", ring = "{accent}" },
-			display = { size = 40, line = 46 },
+			display = { size = "{font.size.xxxl}", line = "{font.line.xxxl}" },
 			window = "{surface.base}",
 			wall = {
 				scrim = "alpha({pacific.window}, 0)",
@@ -387,7 +394,7 @@ function M.setup()
 		ui.theme.tokens {
 			pacific = {
 				chip = {
-					bg = if dark then "#ffffff17" else "#00000017",
+					bg = "{pacific.secondary.bg}",
 					well = well .. (if glass then "52" else "29"),
 					glyph = "{text.secondary}",
 				},
@@ -408,17 +415,15 @@ function M.setup()
 	ui.theme.follow_system(palettes.scheme)
 	local control = require("@self/control")
 	ui.effect(function()
-		local chip = control.nest("$pacific.composer.radius", 1, "$pacific.composer.chip.inset")
-		local option = control.nest("$pacific.composer.radius", 1, control.nest("$pacific.composer.chip.inset", 8))
-		local tray_row = control.nest("$pacific.composer.tray.radius", 1, "$space.1")
+		local tray_row = control.nest("$pacific.composer.tray.radius", "$space.1")
 		ui.theme.tokens {
 			pacific = {
-				menu = { row_radius = control.nest("$radius.lg", 1, "$space.1") },
+				menu = { row_radius = control.nest("$radius.lg", "$space.1") },
 				tag = { remove_radius = control.nest("$radius.md", 3) },
 				composer = {
-					chip = { radius = chip },
-					option = { radius = option, key_radius = control.nest(option, "$space.2") },
-					tray = { row_radius = tray_row, thumb_radius = control.nest(tray_row, "$space.1") },
+					chip = { radius = "{radius.md}" },
+					option = { radius = "{radius.md}", key_radius = "{radius.sm}" },
+					tray = { row_radius = tray_row, thumb_radius = "{radius.sm}" },
 				},
 			},
 		}
