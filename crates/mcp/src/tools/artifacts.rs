@@ -5,7 +5,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{ToolDef, Tools};
-use crate::pacific::Delegation;
 
 pub(super) const SAVE_ARTIFACT: &str = "save_artifact";
 pub(super) const READ_ARTIFACT: &str = "read_artifact";
@@ -14,6 +13,8 @@ pub(super) const READ_ARTIFACT: &str = "read_artifact";
 pub(super) struct SaveArtifactArgs {
     #[serde(default)]
     id: Option<String>,
+    #[serde(default)]
+    rev: Option<Value>,
     title: String,
     #[serde(alias = "content", alias = "markdown")]
     text: String,
@@ -25,22 +26,20 @@ pub(super) struct ReadArtifactArgs {
     artifact: Option<String>,
 }
 
-pub(super) fn add(tools: &mut Vec<ToolDef>, delegation: Delegation) {
-    if !delegation.in_a_space() {
-        return;
-    }
+pub(super) fn add(tools: &mut Vec<ToolDef>) {
     tools.push(ToolDef {
         name: SAVE_ARTIFACT,
-        description: "Keep a Markdown document with the space: a plan, decisions, findings, a report. The person opens it from the space's panel, and the space and its threads can read it. Saving with an existing id replaces that one.",
+        description: "Save Markdown with this thread and sync it to private Drive when signed in. Space documents also appear on the Space overview. Supply one of your existing IDs to update it.",
         input_schema: json!({ "type": "object", "properties": {
             "title": { "type": "string", "description": "A short name, as the person will see it." },
             "text": { "type": "string", "description": "The whole document, in Markdown." },
+            "rev": { "type": ["string","integer"], "description": "After a conflict, merge the Drive changes and provide the revision you read." },
             "id": { "type": "string", "description": "One of your own artifacts to replace. Omit for a new one." }
         }, "required": ["title", "text"] }),
     });
     tools.push(ToolDef {
         name: READ_ARTIFACT,
-        description: "Read a document the space or one of its threads saved. Omit artifact to list them all, newest first.",
+        description: "Read a document saved by this thread or within its Space. Omit artifact to list them all, newest first.",
         input_schema: json!({ "type": "object", "properties": {
             "artifact": { "type": "string", "description": "The artifact's id, or its exact title." }
         } }),
@@ -56,12 +55,19 @@ impl Tools {
                 json!({
                     "chatId": self.pacific.origin().thread_id,
                     "id": args.id,
+                    "rev": args.rev,
                     "title": args.title,
                     "text": args.text,
                 }),
             )
             .await?;
-        Ok(json!({ "artifact": saved, "message": "Saved. The person can open it from the space's panel." }))
+        let message = match saved["drive"]["status"].as_str() {
+            Some("synced") => "Saved to Drive.",
+            Some("pending") => "Saved locally. Drive sync will retry.",
+            Some("conflict") => "Saved locally. Drive conflict (409). Read the Drive file and merge its changes, then save with its rev.",
+            _ => "Saved with this thread.",
+        };
+        Ok(json!({ "artifact": saved, "message": message }))
     }
 
     pub(super) async fn read_artifact(&self, args: ReadArtifactArgs) -> anyhow::Result<Value> {
@@ -94,7 +100,7 @@ impl Tools {
             .iter()
             .find(|(_, a)| a.id == wanted)
             .or_else(|| found.iter().find(|(_, a)| a.title.eq_ignore_ascii_case(wanted)))
-            .with_context(|| format!("no artifact {wanted:?} in this space (omit `artifact` to list them)"))?;
+            .with_context(|| format!("no artifact {wanted:?} in this thread or its Space (omit `artifact` to list them)"))?;
         self.pacific
             .call(
                 methods::READ_ARTIFACT,

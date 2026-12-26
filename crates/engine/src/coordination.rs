@@ -10,6 +10,8 @@ use crate::repos::Repos;
 use crate::source_control::{BranchPullRequest, GitHubCli};
 use crate::workspace_host::WorkspaceHost;
 
+mod mirror;
+
 const CONVERSATION: &str = "/open/chat/";
 const MERGED_BEFORE_ROW: Duration = Duration::minutes(5);
 
@@ -26,6 +28,8 @@ pub struct ArtifactText {
     #[serde(rename = "chatId")]
     pub thread_id: String,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drive: Option<serde_json::Value>,
 }
 
 fn invalid(message: &str) -> EngineError {
@@ -46,7 +50,11 @@ impl Artifacts {
         if !one_file_name(thread) || !one_file_name(id) {
             return Err(invalid("that isn't an artifact's id"));
         }
-        Ok(self.root.join(thread).join(format!("{id}.md")))
+        let folder = self.root.join(thread);
+        if self.root.is_symlink() || folder.is_symlink() {
+            return Err(invalid("invalid artifact folder"));
+        }
+        Ok(folder.join(format!("{id}.md")))
     }
 
     pub(crate) fn save(
@@ -57,7 +65,19 @@ impl Artifacts {
         title: &str,
         text: &str,
     ) -> Result<ThreadArtifact, EngineError> {
-        use std::io::Write as _;
+        self.save_revision(workspace, thread_id, id, title, text, None)
+    }
+
+    pub(crate) fn save_revision(
+        &self,
+        workspace: &WorkspaceHost,
+        thread_id: &str,
+        id: Option<&str>,
+        title: &str,
+        text: &str,
+        rev: Option<serde_json::Value>,
+    ) -> Result<ThreadArtifact, EngineError> {
+        let _local = workspace.drive().lock_local();
         let title: String = pacific_proto::view::single_line(title)
             .trim()
             .chars()
@@ -83,13 +103,10 @@ impl Artifacts {
             None => crate::new_id().chars().take(8).collect(),
         };
         let path = self.file(thread_id, &id)?;
-        let folder = path.parent().ok_or_else(|| invalid("no folder for artifacts"))?;
-        std::fs::create_dir_all(folder)?;
-        let mut temporary = tempfile::NamedTempFile::new_in(folder)?;
-        temporary.write_all(text.as_bytes())?;
-        temporary.persist(&path).map_err(|e| EngineError::Io(e.error))?;
         let artifact = ThreadArtifact { id, title, at: Utc::now() };
+        self.store(workspace, &thread, &artifact, &path, text, rev)?;
         workspace.put_thread_artifact(thread_id, &artifact)?;
+        workspace.drive().wake.notify_one();
         Ok(artifact)
     }
 
@@ -107,7 +124,7 @@ impl Artifacts {
             tracing::warn!(thread = %thread_id, %error, "an artifact's file couldn't be read");
             invalid("that artifact's file couldn't be read")
         })?;
-        Ok(ArtifactText { artifact, thread_id: thread_id.to_owned(), text })
+        Ok(ArtifactText { artifact, thread_id: thread_id.to_owned(), text, drive: None })
     }
 
     pub(crate) fn forget(&self, thread_id: &str) {

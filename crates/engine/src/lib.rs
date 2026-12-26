@@ -50,6 +50,7 @@ pub mod desktop_notify;
 pub mod device_stats;
 pub mod diff_sync;
 pub mod doc_host;
+mod drive;
 mod fs_watch;
 mod git_tree;
 pub mod handoff;
@@ -413,6 +414,7 @@ impl EngineCore {
             uploads.add_read_only_root(&root);
         }
         doc_host.set_uploads(uploads.clone());
+        coordination::Artifacts::start_sync(&workspace, uploads.clone());
         let agent_accounts_config = AgentAccountsConfig::detect(data_dir);
         let codex_home = if runner::is_cloud_platform() {
             credentials::managed_codex_home(data_dir)
@@ -534,6 +536,7 @@ impl EngineCore {
     }
 
     pub fn set_auth(&self, auth: Auth) {
+        self.workspace.drive().attach_auth(auth.clone());
         self.plugins.attach_auth(auth.clone());
         self.mcp_servers.attach_auth(auth.clone());
         *self

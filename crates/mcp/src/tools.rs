@@ -18,6 +18,7 @@ mod commands;
 pub(crate) mod arg_help;
 mod artifacts;
 mod automations;
+mod drive;
 mod delegation;
 mod mcp_servers;
 mod meta_harness;
@@ -1229,7 +1230,10 @@ impl Tools {
         let has_pool = self.pool.is_some() && self.allows_external_pool_calls();
         let mut tools = catalog();
         delegation::adapt(&mut tools, self.delegation());
-        artifacts::add(&mut tools, self.delegation());
+        if in_thread {
+            artifacts::add(&mut tools);
+            drive::add(&mut tools);
+        }
         speaking::add(&mut tools, self.delegation());
         arg_help::describe(&mut tools);
         tools
@@ -1615,6 +1619,7 @@ impl Tools {
             "read_terminal" => Box::pin(self.read_terminal(parse(args)?)).await,
             delegation::TASK_STATUS if self.has(name) => Box::pin(self.task_status(parse(args)?)).await,
             delegation::CANCEL_TASK if self.has(name) => Box::pin(self.cancel_task(parse(args)?)).await,
+            _ if drive::action(name).is_some() && self.has(name) => Box::pin(self.drive(name, args)).await,
             artifacts::SAVE_ARTIFACT if self.has(name) => Box::pin(self.save_artifact(parse(args)?)).await,
             speaking::REPLY if self.has(name) => Box::pin(self.reply(parse(args)?)).await,
             speaking::REACT if self.has(name) => Box::pin(self.react(parse(args)?)).await,
@@ -3405,7 +3410,7 @@ mod tests {
                     self.writes.lock().unwrap().push((method.to_owned(), params));
                     RpcReply::Value(json!({ "reacted": true, "messageId": "m-1", "emoji": "🙌" }))
                 }
-                methods::SAVE_ARTIFACT | methods::READ_ARTIFACT => {
+                methods::DRIVE_CALL | methods::SAVE_ARTIFACT | methods::READ_ARTIFACT => {
                     self.writes.lock().unwrap().push((method.to_owned(), params));
                     RpcReply::Value(json!({ "id": "dddd4444", "title": "T", "text": "# T" }))
                 }
@@ -4143,6 +4148,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn drive_tools_use_the_calling_thread_for_every_role() {
+        let world = space_world();
+        for role in [Delegation::Off, Delegation::Parent, Delegation::Child, Delegation::SpaceThread, Delegation::Coordinator] {
+            let agent = space_tools(&world, "thread-one", role);
+            assert!(agent.has("save_artifact") && agent.has("read_artifact"));
+            for (tool, action, args) in [
+                ("list_drive_files", "list", json!({})),
+                ("read_drive_file", "read", json!({"id":"stable"})),
+                ("write_drive_file", "write", json!({"name":"x", "text":"hello"})),
+                ("write_drive_file", "write", json!({"path":"x", "base64":"eA==", "rev":2})),
+                ("search_drive", "search", json!({"query":"x"})),
+                ("move_drive_file", "move", json!({"path":"x","to":"y","rev":"r1"})),
+                ("delete_drive_file", "delete", json!({"path":"y"})),
+                ("create_drive_folder", "mkdir", json!({"path":"folder"})),
+            ] {
+                let response = agent.call(tool, args.clone()).await.unwrap();
+                let (method, params) = world.writes.lock().unwrap().last().unwrap().clone();
+                assert_eq!(method, methods::DRIVE_CALL);
+                assert_eq!(params["action"], action);
+                assert_eq!(params["chatId"], "thread-one");
+                if action == "list" {
+                    assert_eq!(params["body"]["path"], "");
+                } else if action == "write" {
+                    assert_eq!(response["url"], "pacific://open/drive/dddd4444");
+                } else {
+                    assert_eq!(params["body"], args);
+                }
+            }
+            assert!(agent.call("read_drive_file", json!({})).await.is_err());
+            assert!(agent.call("write_drive_file", json!({"path":"x","text":"x","base64":"eA=="})).await.is_err());
+        }
+        let unbound = tools(world, Origin::default());
+        assert!(!unbound.has("save_artifact") && !unbound.has("write_drive_file"));
+    }
+
+    #[tokio::test]
     async fn artifacts_belong_to_a_space_and_its_threads() {
         let world = space_world();
         let thread = space_tools(&world, "thread-one", Delegation::SpaceThread);
@@ -4158,8 +4199,11 @@ mod tests {
         assert_eq!(writes[1].1["chatId"], "thread-one");
 
         let ordinary = parent_tools(&world, "stranger");
-        assert!(!ordinary.has("save_artifact") && !ordinary.has("read_artifact"));
-        assert!(ordinary.call("save_artifact", json!({ "title": "x", "text": "x" })).await.is_err());
+        ordinary.call("save_artifact", json!({ "title": "x", "text": "x" })).await.unwrap();
+        let own = ordinary.call("read_artifact", json!({})).await.unwrap();
+        assert_eq!(own["artifacts"][0]["id"], "cccc3333");
+        assert_eq!(own["artifacts"].as_array().unwrap().len(), 1);
+        assert!(ordinary.call("read_artifact", json!({ "artifact": "plan" })).await.is_err());
         let space = space_tools(&world, "space-thread", Delegation::Coordinator);
         let create = space.list().into_iter().find(|t| t.name == "create_thread").unwrap();
         assert_eq!(create.input_schema["properties"]["kind"]["enum"], json!(["thread", "standalone"]));

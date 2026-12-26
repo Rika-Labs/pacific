@@ -164,6 +164,7 @@ pub mod methods {
     pub const GET_ASYNC_DELEGATION: &str = "GetAsyncDelegation";
     pub const SET_ASYNC_DELEGATION: &str = "SetAsyncDelegation";
     pub const READ_TOOL_OUTPUT: &str = "ReadToolOutput";
+    pub const DRIVE_CALL: &str = "DriveCall";
     pub const SAVE_ARTIFACT: &str = "SaveArtifact";
     pub const READ_ARTIFACT: &str = "ReadArtifact";
     pub const THREAD_OUTCOMES: &str = "ThreadOutcomes";
@@ -344,6 +345,7 @@ pub fn local_only(method: &str) -> bool {
         method,
         methods::ACCESS_TOKEN
             | methods::AUTOMATION_CALL
+            | methods::DRIVE_CALL
             | methods::STEP_UP
             | methods::GET_BACKGROUND_SETTINGS
             | methods::SET_BACKGROUND_SETTINGS
@@ -452,6 +454,7 @@ pub fn agent_allowed(method: &str) -> bool {
             | methods::UPDATE_DELEGATED_TASK
             | methods::NOTE_HANDED
             | methods::LIST_DELEGATED_TASKS
+            | methods::DRIVE_CALL
             | methods::SAVE_ARTIFACT
             | methods::READ_ARTIFACT
             | methods::THREAD_OUTCOMES

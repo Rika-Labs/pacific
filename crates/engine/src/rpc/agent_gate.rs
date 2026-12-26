@@ -340,6 +340,7 @@ impl EngineRpc {
                 | methods::UPDATE_DELEGATED_TASK
                 | methods::NOTE_HANDED
                 | methods::LIST_DELEGATED_TASKS
+                | methods::DRIVE_CALL
                 | methods::SAVE_ARTIFACT
                 | methods::REPLY
                 | methods::STAY_SILENT

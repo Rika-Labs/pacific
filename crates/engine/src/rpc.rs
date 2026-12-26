@@ -670,6 +670,8 @@ struct SaveArtifactParams {
     thread_id: String,
     #[serde(default)]
     id: Option<String>,
+    #[serde(default)]
+    rev: Option<serde_json::Value>,
     title: String,
     text: String,
 }
@@ -2818,6 +2820,30 @@ impl EngineRpc {
 }
 
 impl EngineRpc {
+    async fn read_artifact(&self, params: serde_json::Value, host: Option<&str>) -> Result<RpcReply, RpcError> {
+        let p: ReadArtifactParams = parse_params(params.clone())?;
+        // The live host can have an unsynced edit. Bound this attempt so
+        // stale presence never prevents opening the stable Drive link.
+        let host = match host {
+            Some(target) if matches!(self.workspace.peer_liveness(target), pacific_rpc::PeerLiveness::Live) => {
+                let request = self.forward(target, methods::READ_ARTIFACT, params.clone());
+                if let Ok(Ok(reply)) = tokio::time::timeout(std::time::Duration::from_secs(3), request).await {
+                    return Ok(reply);
+                }
+                None
+            }
+            other => other,
+        };
+        let read = self.artifacts().read_synced(&self.workspace, &self.uploads, &p.thread_id, &p.id).await;
+        match read {
+            Ok(text) => RpcReply::value(&text),
+            Err(e) => match host {
+                Some(target) => self.forward(target, methods::READ_ARTIFACT, params).await,
+                None => Err(RpcError::Failed(e.to_string())),
+            },
+        }
+    }
+
     fn artifacts(&self) -> crate::coordination::Artifacts {
         crate::coordination::Artifacts::new(self.uploads.dir())
     }
@@ -4026,11 +4052,17 @@ impl RpcService for EngineRpc {
         if method == methods::DEVICE_STATS {
             return self.device_stats(params).await;
         }
+        if method == methods::DRIVE_CALL {
+            return Box::pin(crate::drive::dispatch(&self.workspace, params)).await;
+        }
         if forwardable(method)
             && let Some(target) = params.get("targetDeviceId").and_then(|v| v.as_str())
             && target != self.doc_host.device_id()
         {
             let target = target.to_string();
+            if method == methods::READ_ARTIFACT {
+                return Box::pin(self.read_artifact(params, Some(&target))).await;
+            }
             if method == methods::INSTALL_PLUGIN && params.get("path").is_some_and(|p| !p.is_null()) {
                 return Err(RpcError::BadParams(
                     "Another device installs a plugin from a link (url), not a file on this one".into(),
@@ -6986,23 +7018,22 @@ impl RpcService for EngineRpc {
             methods::SAVE_ARTIFACT => {
                 let p: SaveArtifactParams = parse_params(params)?;
                 let (artifacts, workspace) = (self.artifacts(), self.workspace.clone());
+                let thread_id = p.thread_id.clone();
                 let saved = tokio::task::spawn_blocking(move || {
-                    artifacts.save(&workspace, &p.thread_id, p.id.as_deref(), &p.title, &p.text)
+                    match p.rev {
+                        None => artifacts.save(&workspace, &p.thread_id, p.id.as_deref(), &p.title, &p.text),
+                        rev => artifacts.save_revision(&workspace, &p.thread_id, p.id.as_deref(), &p.title, &p.text, rev),
+                    }
                 })
                 .await
                 .map_err(|e| RpcError::Failed(e.to_string()))?
                 .map_err(|e| RpcError::Failed(e.to_string()))?;
-                RpcReply::value(&saved)
+                let drive = Box::pin(self.artifacts().publish(&self.workspace, &self.uploads, &thread_id, &saved.id)).await;
+                let mut response = serde_json::json!(saved);
+                response["drive"] = drive;
+                Ok(RpcReply::Value(response))
             }
-            methods::READ_ARTIFACT => {
-                let p: ReadArtifactParams = parse_params(params)?;
-                let (artifacts, workspace) = (self.artifacts(), self.workspace.clone());
-                let read = tokio::task::spawn_blocking(move || artifacts.read(&workspace, &p.thread_id, &p.id))
-                    .await
-                    .map_err(|e| RpcError::Failed(e.to_string()))?
-                    .map_err(|e| RpcError::Failed(e.to_string()))?;
-                RpcReply::value(&read)
-            }
+            methods::READ_ARTIFACT => Box::pin(self.read_artifact(params, None)).await,
             methods::THREAD_OUTCOMES => {
                 let p: ThreadOutcomesParams = parse_params(params)?;
                 RpcReply::value(&self.thread_outcomes(p).await?)

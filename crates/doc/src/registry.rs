@@ -1570,6 +1570,28 @@ impl RegistryDoc {
         Ok(true)
     }
 
+    // Keep Drive links out of the size-limited overview update. Linking a file
+    // must not bump an artifact's timestamp or reorder the Space overview.
+    pub fn artifact_drive_id(&self, thread: &str, id: &str) -> Option<String> {
+        let row = self.overlay_row(KIND_THREADS, thread)?;
+        Some(row.fields.get("artifactDrive")?.get(id)?.as_str()?.to_owned())
+    }
+
+    pub fn link_artifact(&mut self, thread: &str, id: &str, file: &str) -> Result<(), DocError> {
+        let Some(owner) = self.thread(thread)? else { return Ok(()) };
+        if !owner.artifacts.iter().any(|a| a.id == id) {
+            return Ok(());
+        }
+        let mut links = self.overlay_row(KIND_THREADS, thread)
+            .and_then(|mut row| row.fields.remove("artifactDrive"))
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default();
+        links.retain(|key, _| owner.artifacts.iter().any(|a| a.id == *key));
+        links.insert(id.to_owned(), json!(file));
+        self.update_changed(KIND_THREADS, thread, fields([("artifactDrive", Value::Object(links))]), same_value);
+        Ok(())
+    }
+
     pub fn put_thread_artifact(
         &mut self,
         thread_id: &str,

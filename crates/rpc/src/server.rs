@@ -211,6 +211,7 @@ pub const CALLING_THREAD_METHODS: &[&str] = &[
     crate::methods::UPDATE_DELEGATED_TASK,
     crate::methods::NOTE_HANDED,
     crate::methods::LIST_DELEGATED_TASKS,
+    crate::methods::DRIVE_CALL,
     crate::methods::SAVE_ARTIFACT,
     crate::methods::STOP_TREE_CASCADE,
     crate::methods::CODEMODE_EXEC,
@@ -475,7 +476,8 @@ mod tests {
             inner: Arc::new(Recorder(Mutex::new(Vec::new()))),
             thread: Some("ws-thread".into()),
         });
-        assert_eq!(CALLING_THREAD_METHODS.len(), 13);
+        assert_eq!(CALLING_THREAD_METHODS.len(), 14);
+        assert!(CALLING_THREAD_METHODS.contains(&crate::methods::DRIVE_CALL));
         assert!(!CALLING_THREAD_METHODS.contains(&crate::methods::TREE_POLICY_SET));
         for &method in CALLING_THREAD_METHODS {
             assert!(crate::agent_allowed(method), "expected {method} to be agent_allowed");

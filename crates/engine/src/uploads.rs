@@ -145,6 +145,10 @@ impl Uploads {
         &self.inner.dir
     }
 
+    pub(crate) fn read_only_roots(&self) -> Vec<PathBuf> {
+        self.inner.read_only_roots.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+
     pub fn add_read_only_root(&self, root: &Path) {
         let mut roots = self
             .inner

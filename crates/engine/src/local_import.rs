@@ -311,6 +311,7 @@ impl LocalImporter {
             self.inner
                 .uploads
                 .add_read_only_root(&self.source_uploads());
+            self.inner.workspace.drive().wake.notify_one();
         }
         if let Err(err) = self.record_import(imported_threads, imported_spaces) {
             errors.push(format!("import marker: {err}"));

@@ -152,6 +152,7 @@ impl ChatMetaOverlay {
 }
 
 struct WorkspaceHostInner {
+    drive: crate::drive::Drive,
     store: Arc<DocsStore>,
     config: WorkspaceHostConfig,
     reg: Arc<Mutex<RegistryDoc>>,
@@ -337,6 +338,7 @@ impl WorkspaceHost {
 
         let host = Self {
             inner: Arc::new(WorkspaceHostInner {
+                drive: Default::default(),
                 store,
                 config,
                 reg: Arc::new(Mutex::new(doc)),
@@ -553,6 +555,7 @@ impl WorkspaceHost {
         if self.inner.config.edge.is_none() {
             return;
         }
+        self.inner.drive.wake.notify_one();
         self.join_room();
     }
 
@@ -1462,6 +1465,22 @@ impl WorkspaceHost {
         Ok(self.mutate(|doc| doc.clear_thread_opening(thread_id))?)
     }
 
+    pub(crate) fn drive(&self) -> &crate::drive::Drive {
+        &self.inner.drive
+    }
+
+    pub(crate) fn user_id(&self) -> &str {
+        &self.inner.config.user_id
+    }
+
+    pub(crate) fn artifact_drive_id(&self, thread: &str, id: &str) -> Option<String> {
+        self.read(|doc| doc.artifact_drive_id(thread, id))
+    }
+
+    pub(crate) fn link_artifact(&self, thread: &str, id: &str, file: &str) -> Result<(), EngineError> {
+        Ok(self.mutate(|doc| doc.link_artifact(thread, id, file))?)
+    }
+
     pub fn put_thread_artifact(
         &self,
         thread_id: &str,
@@ -1554,6 +1573,7 @@ impl WorkspaceHostInner {
         use tokio::sync::broadcast::error::RecvError;
         match event {
             Ok(pacific_sync::RegistryEvent::Connected) => {
+                self.drive.wake.notify_one();
                 self.room_joined_at
                     .store(now_ms(), std::sync::atomic::Ordering::Relaxed);
                 self.bump_changed();
