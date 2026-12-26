@@ -477,6 +477,7 @@ impl SessionHandle {
             .message
             .parts
             .iter()
+            .filter(|p| !p.id().starts_with(pacific_proto::proposed_plan::LINK_PART))
             .filter_map(|p| match p {
                 zc::MessagePart::Text { text, .. } => Some(text.as_str()),
                 _ => None,

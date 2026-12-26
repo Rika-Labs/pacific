@@ -1779,6 +1779,7 @@ async fn run_session(session: Session) {
     }
 
     let mut streamed_text: HashSet<String> = HashSet::new();
+    let mut streamed_plans = HashMap::<String, String>::new();
     let mut reasoning_streams: HashMap<String, ReasoningStream> = HashMap::new();
     let mut pending_usage: Option<AgentEvent> = None;
     let mut held_error: Option<String> = None;
@@ -1876,6 +1877,15 @@ async fn run_session(session: Session) {
                         }
                     }
 
+                    "item/plan/delta" => {
+                        if let Some(text) = delta_text(&params) {
+                            streamed_plans.entry(item_id(&params)).or_default().push_str(&text);
+                            if !send(&event_tx, AgentEvent::TextDelta { text }).await {
+                                break 'main;
+                            }
+                        }
+                    }
+
                     "item/agentMessage/delta" => {
                         streamed_text.insert(item_id(&params));
                         if let Some(text) = delta_text(&params)
@@ -1947,9 +1957,20 @@ async fn run_session(session: Session) {
                                     item.get("review").and_then(Value::as_str).map(str::to_owned)
                                 }
                                 "contextCompaction" => Some("Context compacted.".to_owned()),
-                                "plan" => item.get("text").and_then(Value::as_str)
-                                    .filter(|text| !text.trim().is_empty())
-                                    .map(|text| format!("{}\n\n", text.trim_end())),
+                                "plan" => {
+                                    let id = item.get("id").and_then(Value::as_str).unwrap_or_default();
+                                    let sent = streamed_plans.remove(id).unwrap_or_default();
+                                    let text = item.get("text").and_then(Value::as_str)
+                                        .filter(|s| !s.trim().is_empty()).unwrap_or(&sent);
+                                    if !text.trim().is_empty()
+                                        && !send(&event_tx, AgentEvent::ProposedPlan { text: text.into() }).await
+                                    {
+                                        break 'main;
+                                    }
+                                    // Completion can include a suffix missing from the last delta.
+                                    let rest = text.strip_prefix(&sent).unwrap_or_default();
+                                    (!text.trim().is_empty()).then(|| format!("{}\n\n", rest.trim_end()))
+                                }
                                 _ => None,
                             };
                             if let Some(text) = output
@@ -2041,6 +2062,7 @@ async fn run_session(session: Session) {
                             }
                         }
                         streamed_text.clear();
+                        streamed_plans.clear();
                         if let Some(usage) = pending_usage.take()
                             && !send(&event_tx, usage).await
                         {

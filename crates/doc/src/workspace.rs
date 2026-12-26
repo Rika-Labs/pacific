@@ -789,7 +789,10 @@ impl From<RawThread> for Thread {
             checkout_id: raw.checkout_id,
             source_context: raw.source_context,
             config: raw.config,
-            last_message_preview: raw.last_message_preview,
+            last_message_preview: raw.last_message_preview.map(|mut preview| {
+                pacific_proto::proposed_plan::normalize(&mut [&mut preview], false);
+                preview
+            }),
             last_message_at: raw.last_message_at.map(dt),
             created_at: dt(raw.created_at),
             harness_session_id: raw.harness_session_id,

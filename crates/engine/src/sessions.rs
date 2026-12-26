@@ -21,6 +21,7 @@ use crate::doc_host::{ThreadDocHandle, DocHost};
 mod activity;
 #[path = "session_context.rs"]
 mod context;
+mod plans;
 use crate::registry::{HarnessDescriptor, HarnessRegistry};
 use crate::run_journal::RunJournal;
 use crate::{EngineError, new_id, now_ms};
@@ -5931,7 +5932,8 @@ fn folded_text(parts: &[MessagePart]) -> String {
     parts
         .iter()
         .filter_map(|part| match part {
-            MessagePart::Text { text, .. } => Some(text.as_str()),
+            MessagePart::Text { id, text } if !id.starts_with(pacific_proto::proposed_plan::LINK_PART) =>
+                Some(pacific_proto::proposed_plan::parse(text, false).visible),
             _ => None,
         })
         .collect::<Vec<_>>()
@@ -5950,7 +5952,8 @@ fn sync_segment<'a>(
     if folded.is_empty() {
         return Ok(());
     }
-    let rendered = render_parts_with_policy(folded, withhold_unresolved_execs);
+    let mut rendered = render_parts_with_policy(folded, withhold_unresolved_execs);
+    pacific_doc::normalize_proposals(&mut rendered, true);
     if writer.is_none() {
         *writer = Some(SegmentWriter::begin(doc, entry_id, device_id, started_at)?);
     }
@@ -5971,7 +5974,8 @@ fn finish_segment_returning_state<'a>(
     status: MessageStatus,
     withhold_unresolved_execs: bool,
 ) -> Result<(Option<(usize, Vec<MessagePart>)>, Option<WithheldSegment>), DocError> {
-    let rendered = render_parts_with_policy(folded, withhold_unresolved_execs);
+    let mut rendered = render_parts_with_policy(folded, withhold_unresolved_execs);
+    pacific_doc::normalize_proposals(&mut rendered, false);
     let state = match writer {
         Some(w) => Some(w.finish_returning_state(&rendered, status)?),
         None if !folded.is_empty() => Some(
@@ -6374,9 +6378,17 @@ async fn drive_run(
     inner.clear_stale_auth_tool_dispatches(&thread_id, active_grant_id);
     let mut seen_images = std::collections::HashSet::new();
     let (mut ours, mut replied) = (false, false);
+    let mut previous_plan = None;
+    let mut native_plan = None;
     for entry in doc_ref.read_entries().unwrap_or_default() {
         ours |= entry.id == resume_state.user_message_id;
         for part in entry.parts {
+            if entry.role == MessageRole::Assistant
+                && let MessagePart::Text { id, .. } = &part
+                && let Some(id) = id.strip_prefix(pacific_proto::proposed_plan::LINK_PART)
+            {
+                previous_plan = Some(id.to_owned());
+            }
             replied |= ours
                 && matches!(&part, MessagePart::Text { id, .. } if id.starts_with(pacific_proto::delegation::REPLY_PART));
             if let MessagePart::Image { id, .. } = part {
@@ -7552,6 +7564,10 @@ async fn drive_run(
             continue;
         }
 
+        if let AgentEvent::ProposedPlan { text } = event {
+            native_plan = Some(text);
+            continue;
+        }
         inner.touch_session(&thread_id);
         last_stream_activity = tokio::time::Instant::now();
         if let AgentEvent::InputRequested { request_id, .. } = &event {
@@ -8034,6 +8050,7 @@ async fn drive_run(
             );
             folded.clear();
             dirty = false;
+            native_plan = None;
             entry_id = next_assistant_message_id.clone().unwrap_or_else(new_id);
             segment_started = now_ms();
             inner.set_status(&thread_id, SessionStatus::Working, true);
@@ -8150,11 +8167,12 @@ async fn drive_run(
         if !pre_dispatches.is_empty() {
             exec_correlator.mark_delegation_dispatches(&pre_dispatches);
         }
-        let published_event = if exec_correlator.is_suppressed_key(event_exec_key.as_deref()) {
+        let mut published_event = if exec_correlator.is_suppressed_key(event_exec_key.as_deref()) {
             suppress_tool_result_event(&event)
         } else {
             event.clone()
         };
+        plans::for_journal(&mut published_event, &folded, space_turn.is_some());
         inner.publish_with_execution_key(&thread_id, &published_event, event_exec_key.as_deref());
 
         let skip_fold = matches!(&event, AgentEvent::SessionStarted { .. }) && !folded.is_empty();
@@ -8328,6 +8346,21 @@ async fn drive_run(
                 && steerable
                 && !interrupted
                 && !inner.registry.update_pending(harness_id);
+            let plan = native_plan.take();
+            if *status == DoneStatus::Completed
+                && !interrupted
+                && turn_was_active
+                && !inner.has_pending_steers(&thread_id, &run_id)
+            {
+                plans::finish(
+                    &inner,
+                    &thread_id,
+                    &mut folded,
+                    plan.as_deref(),
+                    space_turn.is_some(),
+                    &mut previous_plan,
+                ).await;
+            }
             let quiet = space_turn
                 .as_mut()
                 .is_some_and(|space| space.finish_quietly());

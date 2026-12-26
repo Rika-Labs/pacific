@@ -811,7 +811,7 @@ async fn auto_accept_edits_applies_file_changes_and_asks_before_the_rest() {
 }
 
 #[tokio::test]
-async fn plan_mode_rides_each_turn_and_leaving_it_is_explicit() {
+async fn proposed_plan_mode_rides_each_turn_and_leaving_it_is_explicit() {
     let (controls, asked, steer) = recording_controls("Yes");
     let mut req = request("scenario:plan");
     req.plan = true;
@@ -851,6 +851,8 @@ async fn plan_mode_rides_each_turn_and_leaving_it_is_explicit() {
             _ => None,
         })
         .collect();
+    assert!(events.iter().any(|e| matches!(e, AgentEvent::ProposedPlan { text } if text.trim() == "# Plan\n\n1. Read\n2. Change")));
+    assert!(events.iter().any(|e| matches!(e, AgentEvent::TextDelta { text } if text == "# Plan")));
     assert_eq!(
         text,
         "Here is the plan.\n\n# Plan\n\n1. Read\n2. Change\n\nbuild itplain"

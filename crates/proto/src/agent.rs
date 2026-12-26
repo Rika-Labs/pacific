@@ -1052,6 +1052,11 @@ pub enum AgentEvent {
         path: String,
         title: String,
     },
+    /// A provider's completed plan document, also streamed as ordinary
+    /// assistant text. The engine consumes this hint before journaling.
+    ProposedPlan {
+        text: String,
+    },
     Reply {
         id: String,
         text: String,
