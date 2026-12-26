@@ -81,6 +81,15 @@ local function offline(reason: string): boolean
 	return false
 end
 
+-- Edge revisions are integers. The shared Files editor and its draft
+-- history compare opaque string revisions. Edge accepts both on writes.
+local function entry_revision(entry: any): any
+	if type(entry.rev) ~= "number" then return entry end
+	local copy = table.clone(entry)
+	copy.rev = tostring(entry.rev)
+	return copy
+end
+
 function M.request(s: Store, action: string, body: any, cached: any?): any
 	if not M.current(s) then
 		error(ui.t("drive.signed_out"):get(), 0)
@@ -102,7 +111,15 @@ function M.request(s: Store, action: string, body: any, cached: any?): any
 		error(reason, 0)
 	end
 	s.offline:set(false)
-	return value
+	if value.entries then
+		local reply = table.clone(value)
+		reply.entries = {}
+		for _, entry in value.entries do
+			table.insert(reply.entries, entry_revision(entry))
+		end
+		return reply
+	end
+	return entry_revision(value)
 end
 
 local MAX_PREVIEWS = 24
