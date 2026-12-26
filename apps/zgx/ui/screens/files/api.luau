@@ -2,9 +2,10 @@
 
 local M = {}
 
-export type Target = { thread: string?, space: string?, device: string?, root: string? }
+export type Target = { drive: any?, thread: string?, space: string?, device: string?, root: string? }
 
 export type Entry = {
+	always_show: boolean?,
 	name: string,
 	path: string,
 	dir: boolean,
@@ -50,15 +51,24 @@ function M.search_content(target: Target, query: string, opts: { limit: number?,
 end
 
 function M.list(target: Target, dir: string): any
+	if target.drive then
+		return target.drive.list(dir)
+	end
 	return ui.call("files.list", { target = target, dir = dir })
 end
 
 function M.read(target: Target, path: string): any
+	if target.drive then
+		return target.drive.read(path)
+	end
 	return ui.call("files.read", { target = target, path = path })
 end
 
 export type Write = { path: string, text: string, hash: string, checkout: string, encoding: string?, line_ending: string? }
 function M.write(target: Target, request: Write): any
+	if target.drive then
+		return target.drive.write(request)
+	end
 	local arg: { [string]: any } = table.clone(request :: any)
 	arg.target = target
 	return ui.call("files.write", arg)
@@ -66,6 +76,9 @@ end
 
 export type Move = { from: string, to: string, rev: string, kind: string, checkout: string }
 function M.move(target: Target, request: Move): any
+	if target.drive then
+		return target.drive.move(request)
+	end
 	local arg: { [string]: any } = table.clone(request :: any)
 	arg.target = target
 	return ui.call("files.move", arg)
@@ -73,20 +86,32 @@ end
 
 export type Delete = { path: string, rev: string, kind: string, checkout: string, recursive: boolean? }
 function M.delete(target: Target, request: Delete): any
+	if target.drive then
+		return target.drive.delete(request)
+	end
 	local arg: { [string]: any } = table.clone(request :: any)
 	arg.target = target
 	return ui.call("files.delete", arg)
 end
 
 function M.search(target: Target, query: string): any
+	if target.drive then
+		return target.drive.search(query)
+	end
 	return ui.call("files.search", { target = target, query = query })
 end
 
 function M.create(target: Target, path: string, dir: boolean, checkout: string): any
+	if target.drive then
+		return target.drive.create(path, dir)
+	end
 	return ui.call("files.create", { target = target, path = path, dir = dir, checkout = checkout })
 end
 
 function M.image(target: Target, path: string, checkout: string): any
+	if target.drive then
+		return target.drive.image(path)
+	end
 	return ui.call("files.image", { target = target, path = path, checkout = checkout })
 end
 

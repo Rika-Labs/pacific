@@ -30,7 +30,7 @@ export type Thread = {
 	archived_at: number?,
 	artifacts: { Artifact }?,
 }
-export type Artifact = { id: string, title: string, at: number? }
+export type Artifact = { id: string, title: string, at: number?, drive_id: string?, drive_path: string? }
 export type WaitingOn = { id: string, kind: string, label: string, thread: string?, device: string?, harness_name: string?, since: number? }
 export type Child = {
 	id: string,

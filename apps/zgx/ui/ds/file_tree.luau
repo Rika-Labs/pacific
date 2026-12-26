@@ -486,6 +486,7 @@ export type Props = {
 	filter: State<string>?,
 	search: boolean?,
 	show_ignored: State<boolean>?,
+	create_tools: boolean?,
 	reveal: State<string?>?,
 	offset: State<number>?,
 	on_open: ((path: string) -> ())?,
@@ -517,6 +518,7 @@ local BOX_KEYS = {
 	filter = true,
 	search = true,
 	show_ignored = true,
+	create_tools = true,
 	reveal = true,
 	offset = true,
 	on_open = true,
@@ -2126,7 +2128,10 @@ local function component(props: Props): Node
 			relative = true,
 			focusable = true,
 			role = "treeitem",
-			label = n.name,
+			label = function(): string
+				version:get()
+				return n.name
+			end,
 			class = "file-row",
 			provide = { file = token.file(n.path) },
 			focus = { border = 0 },
@@ -2495,6 +2500,8 @@ local function component(props: Props): Node
 		end,
 		overscan = 4,
 		heights = function(): { number }
+			-- A rollback can replace a row without changing any heights.
+			shaped:get()
 			return heights:get()
 		end,
 		key = function(i: number): string
@@ -2672,7 +2679,16 @@ local function component(props: Props): Node
 			gap = "$pacific.space.hair",
 			items = "center",
 			shrink = 0,
-			tool("ds.file_tree.show_ignored_files", function(): Icon.Name
+			if props.create_tools then ui.row {
+				tool("ds.file_tree.new_file", "document-add", function()
+					filter:set("")
+					create(false, 0)
+				end),
+				tool("ds.file_tree.new_folder", "folder", function()
+					filter:set("")
+					create(true, 0)
+				end),
+			} else tool("ds.file_tree.show_ignored_files", function(): Icon.Name
 				return if show_ignored:get() then "eye" else "eye-closed"
 			end, function()
 				show_ignored:set(not show_ignored:peek())

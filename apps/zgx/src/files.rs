@@ -12,6 +12,8 @@ use zgx_script::{ScriptHost, Shared, Value};
 
 use crate::engine::{self, rpc};
 
+mod drive;
+
 const KEPT: usize = 256;
 const MAX_PAGES: usize = 64;
 const WATCH_WAIT: Duration = Duration::from_secs(20);
@@ -59,6 +61,7 @@ thread_local! {
 
 pub fn install(cx: &mut WindowContext, host: &ScriptHost) {
     engine::install(cx);
+    drive::install(host);
     let files = FILES.with(Rc::clone);
     files.events.borrow_mut().push(host.shared("files.events", files.events_value()));
     files.git.borrow_mut().push(host.shared("files.git", files.git_value()));
@@ -303,12 +306,14 @@ impl PictureRead {
 }
 
 fn keep_image(hash: &str, mime: &str, bytes: &[u8]) -> Result<std::path::PathBuf, String> {
-    thread_local! {
-        static PRUNED: Cell<bool> = const { Cell::new(false) };
-    }
-    let dir = image_dir()?;
-    if !PRUNED.with(|p| p.replace(true))
-        && let Ok(entries) = std::fs::read_dir(&dir)
+    keep_image_in(&image_dir()?, hash, mime, bytes)
+}
+
+fn keep_image_in(dir: &Path, hash: &str, mime: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static PRUNED: AtomicBool = AtomicBool::new(false);
+    if !PRUNED.swap(true, Ordering::Relaxed)
+        && let Ok(entries) = std::fs::read_dir(dir)
     {
         let day = std::time::Duration::from_secs(24 * 60 * 60);
         for entry in entries.flatten() {
@@ -336,8 +341,8 @@ fn keep_image(hash: &str, mime: &str, bytes: &[u8]) -> Result<std::path::PathBuf
     if std::fs::metadata(&file).is_ok_and(|m| m.len() == bytes.len() as u64) {
         return Ok(file);
     }
-    std::fs::create_dir_all(&dir).map_err(|e| format!("The image couldn't be kept: {e}"))?;
-    let part = dir.join(format!("{name}.{}.part", std::process::id()));
+    std::fs::create_dir_all(dir).map_err(|e| format!("The image couldn't be kept: {e}"))?;
+    let part = dir.join(format!("{name}.{}.{:?}.part", std::process::id(), std::thread::current().id()));
     std::fs::write(&part, bytes)
         .and_then(|_| std::fs::rename(&part, &file))
         .map_err(|e| format!("The image couldn't be kept: {e}"))?;

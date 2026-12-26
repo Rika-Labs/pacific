@@ -164,7 +164,7 @@ local function notice(w: Workspace): Node
 	}
 end
 
-local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): Node
+local function folder(w: Workspace, v: View, props: Props, here: (() -> Where?)?): Node
 	local draft = ui.state(`files_comment:{v.id}`, nil :: { path: string, line: number, editing: string? }?)
 	local draft_text = ui.state(`files_comment_text:{v.id}`, "")
 	local reveal_line = ui.state(`files_reveal:{v.id}`, nil :: any)
@@ -179,12 +179,14 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 		end
 	end)
 	ui.effect(function()
-		local now = here()
+		local now = if here then here() else nil
 		if now and now.key == w.key then
 			w.target = now.target
 		end
 	end)
-	ui.on_cleanup(Workspace.watch(w))
+	if not w.target.drive then
+		ui.on_cleanup(Workspace.watch(w))
+	end
 	ui.after(0, function()
 		if not w.listed then
 			Workspace.load(w, "")
@@ -211,7 +213,7 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 			v.active:set(last)
 			return
 		end
-		if last and a and props.on_open_in_new_tab and v.dirty:peek() then
+		if not w.target.drive and last and a and props.on_open_in_new_tab and v.dirty:peek() then
 			v.active:set(last)
 			props.on_open_in_new_tab(a)
 			return
@@ -222,7 +224,7 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 	local query = ui.debounced(w.filter, 160)
 	local found = ui.resource(function(): any
 		local q = query:get()
-		if #q < 2 or string.find(q, "/", 1, true) then
+		if #q < 2 or (not w.target.drive and string.find(q, "/", 1, true)) then
 			return nil
 		end
 		return api.search(w.target, q):await()
@@ -242,6 +244,9 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 		return w.target.thread
 	end
 	local function more_menu(path: string, kind: string): { any }
+		if props.more_menu then
+			return props.more_menu(path, kind)
+		end
 		if not menus then
 			return {}
 		end
@@ -256,7 +261,7 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 	local pane = FilesPane {
 		id = "files-pane",
 		hook = "files.pane",
-		shown = tree_shown,
+		shown = props.tree_shown or tree_shown,
 		over = ui.state(`files_tree_over:{v.id}`, false),
 		room = w.pane_room,
 		head = "line",
@@ -274,6 +279,7 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 			filter = w.filter,
 			revision = w.revision,
 			trash = false,
+			create_tools = w.target.drive ~= nil,
 			hooks = { tools = "files.tree.tools" },
 			loading = function(): boolean
 				w.revision:get()
@@ -283,16 +289,16 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 				Workspace.load(w, path)
 			end,
 			on_rename = function(from: string, to: string): string?
-				return Workspace.rename(w, from, to)
+				return (w.target.drive and w.target.drive.protected({ from })) or Workspace.rename(w, from, to)
 			end,
 			on_move = function(paths: { string }, into: string): string?
-				return Workspace.move(w, paths, into)
+				return (w.target.drive and w.target.drive.protected(paths)) or Workspace.move(w, paths, into)
 			end,
 			on_create = function(path: string, dir: boolean): string?
 				return Workspace.create(w, path, dir)
 			end,
 			on_delete = function(paths: { string }, confirmed: boolean): string?
-				return Workspace.delete(w, paths, confirmed)
+				return (w.target.drive and w.target.drive.protected(paths)) or Workspace.delete(w, paths, confirmed)
 			end,
 			on_reveal = reveal,
 			openable = here,
@@ -325,7 +331,7 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 			end,
 			blocks = function(): { any }
 				local d = v.doc:get()
-				if not d then
+				if not d or w.target.drive then
 					return {}
 				end
 				local out: { any } = {}
@@ -390,7 +396,7 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 					},
 				}
 			end,
-			on_add_block = if comments.available()
+			on_add_block = if not w.target.drive and comments.available()
 				then function(line: number)
 					local d = v.doc:peek()
 					if d then
@@ -543,6 +549,8 @@ local Folder = ui.component(function(props: Props): Node
 	return ui.column(box)
 end)
 
+-- The same pane with an explicit workspace (no session route or device watch).
+M.folder = folder
 M.Pane = Folder
 
 M.Tab = Folder

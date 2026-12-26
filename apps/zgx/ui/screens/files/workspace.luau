@@ -6,7 +6,7 @@ local api = require("@app/screens/files/api")
 local prefs = require("@app/screens/settings/prefs")
 
 local function shown(e: api.Entry): boolean
-	return prefs.show_all_files:peek() or (string.sub(e.name, 1, 1) ~= "." and not e.ignored)
+	return e.always_show == true or prefs.show_all_files:peek() or (string.sub(e.name, 1, 1) ~= "." and not e.ignored)
 end
 
 type Doc = FileViewer.Doc
@@ -489,6 +489,9 @@ function M.picture(w: Workspace, document: string, src: string): string?
 	if not path or not IMAGE[ext(path)] then
 		return nil
 	end
+	if w.target.drive then
+		return w.target.drive.picture(path)
+	end
 	w.revision:get()
 	local id = w.model.by_path[path]
 	if w.here:get() and w.target.root and id and not w.model.nodes[id].dir then
@@ -943,9 +946,12 @@ function M.watch(w: Workspace): () -> ()
 	end
 end
 
-function M.place_found(w: Workspace, found: { { path: string, dir: boolean } })
+function M.place_found(w: Workspace, found: { { path: string, dir: boolean, rev: string? } })
 	local added = false
 	for _, f in found do
+		if f.rev then
+			w.info[f.path] = { rev = f.rev, kind = if f.dir then "directory" else "file" }
+		end
 		if not w.model.by_path[f.path] then
 			FileTree.place(w.model, f.path, f.dir)
 			added = true

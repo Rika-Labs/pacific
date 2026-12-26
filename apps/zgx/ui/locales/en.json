@@ -3743,6 +3743,31 @@
       "space": "Its space: {name}"
     }
   },
+  "drive": {
+    "title": "Drive",
+    "close": "Close {name}",
+    "upload": "Upload to Drive",
+    "upload_here": "Upload to this folder",
+    "download": "Download file",
+    "copy_link": "Copy Drive link",
+    "copied": "Drive link copied",
+    "refresh": "Refresh Drive",
+    "signed_out": "Sign in to open your private Drive.",
+    "no_image": "This image could not be displayed.",
+    "no_link": "Reconnect to copy this link.",
+    "unsaved": "Save and sync your changes before moving or deleting this file.",
+    "conflict": "{path} changed on Drive",
+    "conflict_body": "Your edits are safe on this device. Save a copy to keep both versions.",
+    "copy": "Save a copy",
+    "queued": "{path} is saved on this device and waiting to sync.",
+    "offline": "Drive is offline. You can still edit cached files.",
+    "files_only": "Select individual files to add to a conversation.",
+    "add": "Add to conversation",
+    "conversation": "Conversation",
+    "attach": "Attach files",
+    "no_threads": "Start a conversation before attaching files.",
+    "open": "Open in Drive"
+  },
   "files": {
     "name_fallback": "Files",
     "delete": {
