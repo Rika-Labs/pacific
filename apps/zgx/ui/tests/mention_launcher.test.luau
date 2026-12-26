@@ -310,7 +310,8 @@ test("every row is one line, what's at its end ending at the same place on each,
 	local edge: number? = nil
 	for name, ends in before do
 		edge = edge or ends
-		expect(`{name} ends at {ends}`).to_be(`{name} ends at {edge}`)
+		-- The accessibility tree rounds x and width independently.
+		expect(math.abs(ends - edge) <= 1).to_be(true)
 	end
 	expect(edge ~= nil).to_be(true)
 	app:key("ArrowDown")
@@ -323,5 +324,5 @@ test("every row is one line, what's at its end ending at the same place on each,
 	local tree = app:tree("#mention-launcher")
 	local key = tree:match(`img "{key_label(tree, "↵", "Enter")}" (%-?%d+,%-?%d+ %d+x%d+)`)
 	local x, w = (key or ""):match("^(%-?%d+),%-?%d+ (%d+)x")
-	expect(`↵ ends at {(tonumber(x) or 0) + (tonumber(w) or 0)}`).to_be(`↵ ends at {edge}`)
+	expect(math.abs((tonumber(x) or 0) + (tonumber(w) or 0) - (edge :: number)) <= 1).to_be(true)
 end)

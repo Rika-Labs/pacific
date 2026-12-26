@@ -277,12 +277,15 @@ local function press(target: string): DsDictation.Press
 		end,
 	}
 end
-local function Mic(target: string): Node
+local function Mic(target: string, primary: (() -> boolean)?): Node
 	local p = press(target)
 	return Button {
-		id = "dictation-microphone", label = ui.t("thread.dictation.hold"), tone = "ghost", shape = "pill", size = "sm", icon = true,
+		id = "dictation-microphone", label = ui.t("thread.dictation.hold"), tone = "ghost", size = "sm", icon = true,
+		rounded = "$radius.md",
+		bg = function() return if primary and primary() then "$accent" else "#00000000" end,
+		color = function() return if primary and primary() then "$accent.text" else "$text.secondary" end,
 		on_press = p.on_press, on_release = p.on_release, on_key = p.on_key, on_key_up = p.on_key_up, on_click = p.on_click,
-		Icon { name = "microphone", size = 18 },
+		Icon { name = "microphone", size = 16 },
 	}
 end
 
@@ -300,7 +303,7 @@ function M.bind(value: any, key: () -> string, blocked: () -> boolean, id: strin
 	local own: any = {
 		editor = ui.ref(), value = value, key = key, blocked = blocked, id = id,
 		dictating = active_for(id),
-		mic = function(): Node return Mic(id) end,
+		mic = function(primary: (() -> boolean)?): Node return Mic(id, primary) end,
 		press = press(id),
 		levels = M.levels, phase = M.phase,
 		status = function(): string

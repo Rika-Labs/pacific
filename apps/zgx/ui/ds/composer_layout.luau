@@ -1,11 +1,12 @@
 local M = {}
 
-local LINE, ONE_LINE = 22, 47
-local TEXT_TOP, TEXT_BOTTOM, TEXT_MIN, TEXT_MAX = 16, 4, 76, 260
-local CONTROL, TEXT_SIDE, TEXT_OPEN_SIDE = 28, 8, 16
+local LINE, ONE_LINE = 16.8, 45.6
+local PAD, GAP, CONTROL = 8, 8, 28
+local TEXT_SIDE, TEXT_TOP, TEXT_BOTTOM = PAD + 4, PAD + 4, 4
+local TEXT_MIN, TEXT_MAX = PAD + 64, PAD + 224
 local INSET_LINE = (ONE_LINE - CONTROL) / 2
-local ACTIONS, ACTIONS_OVER, HYSTERESIS = 42, 3, 32
-M.BORDER = 1
+local ACTIONS, HYSTERESIS = GAP + CONTROL + PAD, 32
+M.BORDER = 0
 M.TEXT_MIN_VIEWPORT = TEXT_MIN - TEXT_TOP - TEXT_BOTTOM
 M.TEXT_MAX_VIEWPORT = TEXT_MAX - TEXT_TOP - TEXT_BOTTOM
 
@@ -14,7 +15,6 @@ export type Input = {
 	width: number,
 	sample: Sample?,
 	trailing_width: number,
-	control_corner: number,
 	header_height: number,
 	header_gap: number,
 	expanded: boolean,
@@ -36,16 +36,14 @@ export type Geometry = {
 	natural_height: number,
 	height: number,
 	header_height: number,
-	tray_inset: number,
 	line_height: number,
-	compact_inset: number,
 	compact_text: { left: number, right: number },
 	text: { left: number, right: number, width: number, top: number, height: number },
 	controls: Controls,
 }
 
 function M.measurement(width: number)
-	return { left = TEXT_OPEN_SIDE, width = math.max(0, width - M.BORDER * 2 - TEXT_OPEN_SIDE * 2) }
+	return { left = TEXT_SIDE, width = math.max(0, width - M.BORDER * 2 - TEXT_SIDE * 2) }
 end
 
 function M.estimate(text: string, line_height: number): Sample?
@@ -95,20 +93,10 @@ function M.same_target(a: Geometry, b: Geometry): boolean
 	return same_fields(a, b)
 end
 
-local function chrome_of(control_corner: number)
-	local inset = control_corner - CONTROL / 2
-	return {
-		inset = inset,
-		tray_inset = inset + M.BORDER,
-		actions_height = math.max(ACTIONS, inset + CONTROL + ACTIONS_OVER),
-	}
-end
-
 function M.calculate(p: Input, previous_text_expanded: boolean): Geometry
-	local chrome = chrome_of(p.control_corner)
-	local tail = if p.trailing_width > 0 then p.trailing_width else CONTROL * 2 + TEXT_SIDE
-	local line_left = INSET_LINE + CONTROL + TEXT_SIDE
-	local line_right = TEXT_SIDE + tail + INSET_LINE
+	local tail = if p.trailing_width > 0 then p.trailing_width else CONTROL * 2 + 4
+	local line_left = TEXT_SIDE
+	local line_right = PAD + tail + GAP
 	local room = p.width - M.BORDER * 2 - line_left - line_right
 	local forced = p.expanded or p.cargo or p.asking or p.dictating
 	local next_text_expanded = previous_text_expanded
@@ -132,11 +120,11 @@ function M.calculate(p: Input, previous_text_expanded: boolean): Geometry
 	local natural_box = natural_text + TEXT_TOP + TEXT_BOTTOM
 	local box = math.clamp(natural_box, TEXT_MIN, TEXT_MAX)
 	local head_adjustment = if head > 0 then head + p.header_gap - TEXT_TOP else 0
-	local height = if expanded then box + head_adjustment + chrome.actions_height + M.BORDER * 2 else ONE_LINE + M.BORDER * 2
-	local natural_height = if expanded then natural_box + head_adjustment + chrome.actions_height + M.BORDER * 2 else height
-	local left = if expanded then TEXT_OPEN_SIDE else line_left
-	local right = if expanded then TEXT_OPEN_SIDE else line_right
-	local inset = if expanded then chrome.inset else INSET_LINE
+	local height = if expanded then box + head_adjustment + ACTIONS + M.BORDER * 2 else ONE_LINE + M.BORDER * 2
+	local natural_height = if expanded then natural_box + head_adjustment + ACTIONS + M.BORDER * 2 else height
+	local left = if expanded then TEXT_SIDE else line_left
+	local right = if expanded then TEXT_SIDE else line_right
+	local inset = if expanded then PAD else INSET_LINE
 	return {
 		width = math.max(0, p.width),
 		mode = if expanded then "expanded" else "compact",
@@ -145,9 +133,7 @@ function M.calculate(p: Input, previous_text_expanded: boolean): Geometry
 		natural_height = natural_height,
 		height = height,
 		header_height = head,
-		tray_inset = chrome.tray_inset,
 		line_height = line_height,
-		compact_inset = INSET_LINE,
 		compact_text = { left = line_left, right = line_right },
 		text = {
 			left = left,
@@ -157,11 +143,11 @@ function M.calculate(p: Input, previous_text_expanded: boolean): Geometry
 			height = if expanded then box - TEXT_TOP - TEXT_BOTTOM else compact_line,
 		},
 		controls = {
-			leading = { left = inset, bottom = inset, height = CONTROL },
-			trailing = { right = inset, bottom = inset - 2, height = 32 },
+			leading = { left = PAD, bottom = inset, height = CONTROL },
+			trailing = { right = PAD, bottom = inset, height = CONTROL },
 			voice = {
-				left = inset + CONTROL + TEXT_SIDE,
-				right = inset + CONTROL * 2 + TEXT_SIDE * 2,
+				left = PAD + CONTROL + GAP,
+				right = PAD + CONTROL * 2 + GAP * 2,
 				bottom = inset,
 			},
 		},

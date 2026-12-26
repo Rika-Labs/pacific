@@ -15,7 +15,7 @@ fn open_work_in() -> TestApp {
     let mut app = TestApp::new(move |runtime| {
         ScriptHost::new(runtime, ui_dir().join("composer_place_fixture.luau"))
     });
-    app.ui.scene.borrow_mut().resize(1000., 600.);
+    app.ui.scene.borrow_mut().resize(1280., 600.);
     app.frames(10);
     app.host
         .set_state(

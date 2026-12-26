@@ -81,6 +81,7 @@ export type Props = {
 	submenu: boolean?,
 	corridor: Menu.Corridor?,
 	fold: (() -> number)?,
+	composer: boolean?,
 	accent: (() -> boolean)?,
 	label: Label?,
 	placement: { side: string?, align: string?, offset: number? }?,
@@ -767,7 +768,7 @@ return ui.component(function(props: Props): Node
 			mb = TRIGGER[tone].lift,
 			roll = true,
 			rolls = rolls,
-			color = TRIGGER[tone].detail,
+			color = if props.composer then "$text.secondary" else TRIGGER[tone].detail,
 		})
 	end
 	local label_node: Node
@@ -955,16 +956,16 @@ return ui.component(function(props: Props): Node
 	}) else ui.button {
 		ref = trigger_ref,
 		label = props.label,
-		h = trigger_props.h,
+		h = if props.composer then 28 else trigger_props.h,
 		px = trigger_props.px,
 		gap = trigger_props.gap,
 		items = "center",
-		rounded = trigger_props.rounded,
+		rounded = if props.composer then "$radius.md" else trigger_props.rounded,
 		text_size = trigger_props.text_size,
 		weight = "$font.weight.medium",
 		min_w = 0,
 		bg = trigger_props.bg,
-		color = trigger_props.color,
+		color = if props.composer then "$text.primary" else trigger_props.color,
 		hover = trigger_props.hover,
 		active = trigger_props.active,
 		on_click = toggle,
@@ -1342,7 +1343,7 @@ return ui.component(function(props: Props): Node
 						ui.list {
 							w_full = true,
 							h = h,
-							px = "$space.1",
+							px = if props.composer then 0 else "$space.1",
 							py = ui.raw(INSET - gap() / 2, "the list's inset, less a row's half gap"),
 							data = shown,
 							key = key_of,
@@ -1367,6 +1368,7 @@ return ui.component(function(props: Props): Node
 								end
 								return ui.column {
 									w_full = true,
+									px = if props.composer then "$space.1" else 0,
 									py = ui.raw(gap() / 2, "half the list's gap, either side of a row"),
 									item_row(item, true),
 								}

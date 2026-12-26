@@ -61,6 +61,7 @@ export type Props = {
 	open_with: State<number>?,
 	showing: State<boolean>?,
 	fold: (() -> number)?,
+	composer: boolean?,
 }
 
 local LEAD = "lead"
@@ -666,8 +667,10 @@ return ui.component(function(props: Props): Node
 		return ui.show(function(): boolean
 			local a = in_use()
 			return a ~= nil and a.used ~= nil and (props.fold == nil or props.fold() < 2)
-		end, ui.div {
+		end, ui.row {
 			id = "model-picker-usage",
+			items = "center",
+			gap = "$space.1",
 			self = "center",
 			shrink = 0,
 			tooltip = Tooltip {
@@ -676,7 +679,27 @@ return ui.component(function(props: Props): Node
 					return if a then a.detail else ""
 				end,
 			},
-			context_usage.Ring {
+			if props.composer then ui.show(function()
+				return not props.fold or props.fold() == 0
+			end, ui.row {
+				items = "center", gap = "$space.1",
+				ui.canvas {
+					w = 28, h = 10,
+					draw = function(c, w, h)
+						local left = math.clamp(1 - used(in_use()), 0, 1)
+						for i = 0, 9 do
+							local color = if i < math.floor(left * 10 + 0.5) then "$text.secondary" else "$border.strong"
+							c:stroke(ui.path():move(i * w / 10 + 1, 0):line(i * w / 10 + 1, h), color, 1.8)
+						end
+					end,
+				},
+				ui.text {
+					function()
+						return locale.s("ds.composer.context.remaining", { n = math.floor(100 * math.clamp(1 - used(in_use()), 0, 1) + 0.5) })
+					end,
+					text_size = "$font.size.xs", color = "$text.secondary",
+				},
+			}) else context_usage.Ring {
 				ink = context_usage.usage_ink,
 				fraction = function(): number
 					return used(in_use())
@@ -777,6 +800,7 @@ return ui.component(function(props: Props): Node
 
 	return Dropdown {
 		fold = props.fold,
+		composer = props.composer,
 		loading = if props.loading
 			then function(): boolean
 				return (props.loading :: () -> boolean)() and current() == nil and named() == nil

@@ -637,6 +637,7 @@
         "search": "Search devices…",
         "you": "You"
       },
+      "setup": "Ask Pacific to set up",
       "context_used": "Context used",
       "dismiss": "Dismiss",
       "cancel_dictation": "Cancel dictation",
@@ -670,6 +671,8 @@
       "context": {
         "heading": "Context window",
         "percent": "{n}%",
+        "budget": "{n} tokens",
+        "remaining": "{n}% left",
         "of": "{used} / {window} tokens",
         "left": "{n} tokens remaining",
         "used_only": "{n} tokens used",
@@ -3335,7 +3338,8 @@
     },
     "composer": {
       "account_not_switched": "Couldn't switch accounts",
-      "placeholder": "Ask anything, @ to mention…",
+      "placeholder": "Ask anything, @ to mention, / for commands",
+      "setup_prompt": "Inspect this project and help me set up its development environment. Check the project documentation and explain any prerequisites before making changes.",
       "comments": "{n, plural, one {# comment} other {# comments}}",
       "edit_conflict": "The queued message changed meanwhile: your edit wasn't saved",
       "edit_not_saved": "Your edit wasn't saved",

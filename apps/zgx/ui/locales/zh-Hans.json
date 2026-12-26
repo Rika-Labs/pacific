@@ -637,6 +637,7 @@
         "search": "搜索设备…",
         "you": "你"
       },
+      "setup": "让 Pacific 帮忙配置",
       "context_used": "已用上下文",
       "dismiss": "关闭",
       "cancel_dictation": "取消听写",
@@ -670,6 +671,8 @@
       "context": {
         "heading": "上下文窗口",
         "percent": "{n}%",
+        "budget": "{n} tokens",
+        "remaining": "剩余 {n}%",
         "of": "{used} / {window} tokens",
         "left": "剩余 {n} tokens",
         "used_only": "已用 {n} tokens",
@@ -3307,7 +3310,8 @@
     },
     "composer": {
       "account_not_switched": "无法切换账号",
-      "placeholder": "随便问，用 @ 提及…",
+      "placeholder": "随便问，用 @ 提及，用 / 输入命令",
+      "setup_prompt": "请检查此项目，帮助我配置开发环境。先查看项目文档并说明所需条件，再进行更改。",
       "comments": "{n, plural, other {# 条评论}}",
       "edit_conflict": "队列中的消息已更改：你的编辑未保存",
       "edit_not_saved": "你的编辑未保存",

@@ -5,14 +5,18 @@ local prefs = require("@app/screens/settings/prefs")
 local M = {}
 
 M.GAP = 8
-M.FOOTER = 32
-M.REST = 81
+M.FOOTER = 30
+M.REST = 45.6 + M.FOOTER
 M.TITLE_H = 38
 M.LIFT = 48
 function M.hero_offset(): number
 	return M.TITLE_H / 2 - M.LIFT
 end
-M.SIDES = ui.raw(32, "the composer's room from the page's edges")
+M.SIDES = ui.raw(16, "the composer's room from the page's edges")
+
+function M.width(): number
+	return math.min(896, prefs.conversation_width:get())
+end
 
 function M.head(): number
 	return (ui.theme.get("pacific.files.head") :: number?) or 40
@@ -57,9 +61,7 @@ function M.Dock(props: DockProps): Node
 				id = props.id,
 				w_full = true,
 				pointer_events = "auto",
-				max_w = function(): number
-					return prefs.conversation_width:get()
-				end,
+				max_w = M.width,
 				on_resize = function(size: { w: number, h: number })
 					if math.abs(props.height:peek() - size.h) >= 0.5 then
 						props.height:set(size.h)

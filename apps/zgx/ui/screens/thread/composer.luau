@@ -10,7 +10,6 @@ local prefs = require("@app/screens/settings/prefs")
 local store = require("@app/screens/thread/store")
 local lanes = require("@app/screens/thread/lanes")
 local route = require("@app/screens/shell/route")
-local art = require("@app/screens/shell/art")
 local shared = require("@app/screens/thread/shared")
 local sessions = require("@account/sessions")
 local cloud = require("@account/cloud")
@@ -29,7 +28,6 @@ local Carried = require("@app/screens/thread/carried")
 local ComposerAtoms = require("@ds/composer_atoms")
 local Completions = require("@app/screens/thread/completions")
 
-local DOCK: SpringOptions = { stiffness = 730, damping = 54 }
 local Dock = require("@app/screens/thread/dock")
 local FOOT = Dock.GAP
 
@@ -1102,6 +1100,9 @@ local function Composer(): Node
 			value = shared.text,
 			atoms = shared.atoms,
 			placeholder = ui.t("thread.composer.placeholder"),
+			on_setup = function()
+				store.insert(ui.t("thread.composer.setup_prompt"):get())
+			end,
 			expanded = shown_new,
 			snap = snap,
 			menus_below = shown_new,
@@ -1149,9 +1150,6 @@ local function Composer(): Node
 					return nil
 				end
 				return { tokens = s.context_tokens, window = s.context_window }
-			end,
-			over_art = function(): boolean
-				return shown_new() and art.showing:get()
 			end,
 			project = project,
 			projects = where.projects,
@@ -1469,7 +1467,7 @@ local function Composer(): Node
 			tall = shared.dock_h:get()
 		end
 		local rest = rest_tall:get() or tall
-		return Placement.dock_offset(h, rest, tall, FOOT, Dock.hero_offset())
+		return Placement.dock_offset(h, rest, tall, FOOT)
 	end
 	local GLIDE = { duration = 260, ease = "out(3)" }
 	local place = ui.state("thread_composer_place", 0)
@@ -1602,7 +1600,9 @@ local function Composer(): Node
 			bottom = function(): any
 				return if new_thread() then nil else FOOT
 			end,
-			px = require("@app/screens/thread/dock").SIDES,
+			px = function(): any
+				return if new_thread() then "$space.5" else Dock.SIDES
+			end,
 			justify = "center",
 			id = "thread-composer-dock",
 			y = function(): number
@@ -1614,7 +1614,7 @@ local function Composer(): Node
 					tall = shared.dock_h:get()
 				end
 				local rest = rest_tall:get() or tall
-				local at = Placement.new_offset(page.height or 0, rest, tall, FOOT, Dock.hero_offset())
+				local at = Placement.new_offset(page.height or 0, rest, tall, FOOT)
 				return at + hold:get()
 			end,
 			ui.div {
@@ -1623,12 +1623,9 @@ local function Composer(): Node
 				provide = { session = session_id },
 				w_full = true,
 				pointer_events = "auto",
-				max_w = ui.spring(
-					ui.computed(function(): number
-						return prefs.conversation_width:get()
-					end),
-					DOCK
-				),
+				max_w = function(): number
+					return if new_thread() then 712 else Dock.width()
+				end,
 
 				on_file_hover = composer_zone.on_file_hover,
 				on_file_drop = composer_zone.on_file_drop,

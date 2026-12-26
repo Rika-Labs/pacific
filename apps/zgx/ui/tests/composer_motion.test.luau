@@ -1,10 +1,10 @@
 local Layout = require("@ds/composer_layout")
 local Motion = require("@ds/composer_motion")
 
-local function geometry(height: number, header: number?, corner: number?)
+local function geometry(height: number, header: number?)
 	return Layout.calculate({
 		width = 660, sample = { unwrapped_width = 40, wrapped_height = height, line_height = 22 },
-		trailing_width = 64, control_corner = corner or 25,
+		trailing_width = 64,
 		header_height = header or 0, header_gap = 12,
 		expanded = false, cargo = (header or 0) > 0, asking = false, dictating = false,
 		multiline = height > 22,
@@ -22,7 +22,7 @@ test("composer transition: width changes once while horizontal insets glide smoo
 			changes += 1
 		end
 		expect(math.abs(g.text.left - previous.text.left) < 2).to_be(true)
-		expect(math.abs(g.text.right - previous.text.right) < 2).to_be(true)
+		expect(math.abs(g.text.right - previous.text.right) < 3).to_be(true)
 		expect(math.abs(g.text.top - previous.text.top) < 1).to_be(true)
 		expect(math.abs(g.text.height - previous.text.height) < 5).to_be(true)
 		last = g.text.width
@@ -38,8 +38,8 @@ test("composer transition: width changes once while horizontal insets glide smoo
 	expect(Motion.frame(a, b, 1)).to_equal(b)
 end)
 
-test("composer transition: headers and rounder controls remain inside a valid frame without overlapping text", function()
-	local a, b = geometry(22), geometry(500, 90, 45)
+test("composer transition: headers and trailing controls remain inside a valid frame without overlapping text", function()
+	local a, b = geometry(22), geometry(500, 90)
 	for _, pair in { { a, b }, { b, a } } do
 		local from, to = pair[1], pair[2]
 		local prev = Motion.frame(from, to, 0)
@@ -50,11 +50,10 @@ test("composer transition: headers and rounder controls remain inside a valid fr
 			expect(g.text.top + g.text.height <= g.height - 2 + 0.001).to_be(true)
 			expect(math.abs(g.text.left - prev.text.left) < 2).to_be(true)
 			expect(math.abs(g.controls.leading.left - prev.controls.leading.left) < 2).to_be(true)
-			local inner_h = g.height - Layout.BORDER * 2
-			local leading_top = inner_h - g.controls.leading.bottom - g.controls.leading.height
-			local check_h = if to.expanded then Motion.clip_height(g, to) else to.text.height
-			if g.text.top + check_h > leading_top + 0.01 then
-				expect(g.controls.leading.left + 28 < g.text.left).to_be(true)
+			local actions_top = g.height - g.controls.trailing.bottom - g.controls.trailing.height
+			local editor_h = if to.expanded then Motion.clip_height(g, to) else to.text.height
+			if g.text.top + editor_h > actions_top + 0.01 then
+				expect(g.text.right >= g.controls.trailing.right + 28).to_be(true)
 			end
 			prev = g
 		end
@@ -90,7 +89,7 @@ test("composer transition: editor height holds room during growth and settles to
 
 	expect(Motion.editor_height(compact, compact, { unwrapped_width = 40, wrapped_height = 22, line_height = 22 })).to_be(22)
 	expect(Motion.editor_height(three, three, { unwrapped_width = 40, wrapped_height = 66, line_height = 22 })).to_be(66)
-	expect(Motion.editor_height(capped, capped, { unwrapped_width = 40, wrapped_height = 500, line_height = 22 })).to_be(240)
+	expect(Motion.editor_height(capped, capped, { unwrapped_width = 40, wrapped_height = 500, line_height = 22 })).to_be(216)
 
 	local growing = Motion.frame(three, six, 0.25)
 	expect(Motion.editor_height(growing, six, { unwrapped_width = 40, wrapped_height = 132, line_height = 22 })).to_be(132)
@@ -110,12 +109,12 @@ test("composer transition: editor height holds room during growth and settles to
 	expect(Motion.editor_height(
 		compact,
 		compact,
-		{ unwrapped_width = 360, wrapped_height = 22, line_height = 22 },
+		{ unwrapped_width = 410, wrapped_height = 22, line_height = 22 },
 		480
 	) >= Layout.TEXT_MIN_VIEWPORT).to_be(true)
 
 	local opening_cap = Motion.frame(compact, capped, 0.1)
-	expect(Motion.editor_height(opening_cap, capped, { unwrapped_width = 600, wrapped_height = 500, line_height = 22 })).to_be(240)
+	expect(Motion.editor_height(opening_cap, capped, { unwrapped_width = 600, wrapped_height = 500, line_height = 22 })).to_be(216)
 end)
 
 test("composer transition: clip height opens to the pill bottom during compact-width expansion", function()
@@ -154,6 +153,6 @@ test("composer transition: editor width holds destination width during inset gli
 	end
 	expect(Motion.editor_width(Motion.frame(compact, two_lines, 1), two_lines, 660)).to_be_nil()
 
-	local shrinking = Motion.frame(two_lines, compact, 0.4)
+	local shrinking = Motion.frame(two_lines, compact, 0.2)
 	expect(Motion.editor_width(shrinking, compact, 660)).to_be(compact.text.width)
 end)

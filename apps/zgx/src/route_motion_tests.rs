@@ -407,8 +407,10 @@ fn composer_character_typing_crosses_the_wrap_boundary_and_folds_back() {
     c.act(|app| app.click(FIELD));
     c.watch(1);
     let compact = c.last().target.composer.height;
+    c.act(|app| type_at_caret(app, "W"));
+    c.watch(30);
     let compact_width = c.last().presented.field.width;
-    let mut text = String::new();
+    let mut text = String::from("W");
     while c.last().target.composer.height <= compact + 1. {
         assert!(text.len() < 256, "never expanded: {:?}", c.trace);
         text.push('W');
@@ -898,7 +900,7 @@ fn assert_no_top_clip(frame: TextFrame, context: &str) {
         frame.line_top_full,
         vis_y
     );
-    let first_visual_line = frame.line_height_full.min(22.0);
+    let first_visual_line = frame.line_height_full.min(16.8);
     assert!(
         frame.line_height_visible >= first_visual_line - 0.5,
         "{context}: first visual line clipped vertically (visible {} of {}): {frame:?}",
@@ -965,9 +967,9 @@ fn composer_resize_never_clips_top_of_text_and_keeps_text_position_stable() {
             }
             let settled = inspect_composer_text(&mut shell.app);
             assert!(
-                (settled.field.height - (n as f32) * 22.0).abs() <= 0.5,
+                (settled.field.height - (n as f32) * 16.8).abs() <= 0.5,
                 "{mode} grow to {n} settled: expected field.height={}, got {:?}",
-                (n as f32) * 22.0,
+                (n as f32) * 16.8,
                 settled.field
             );
         }
@@ -1033,11 +1035,11 @@ fn composer_compact_to_expanded_transitions_never_clip_top_of_text() {
             assert_no_top_clip(f, &format!("{name} frame {step}"));
             let rel = f.line_top_full - f.composer.y;
             assert!(
-                rel >= compact_rel - 0.5 && rel <= 18.0,
+                rel >= 11.5 && rel <= compact_rel + 0.5,
                 "{name} frame {step}: relative text top out of range ({rel}, compact={compact_rel}): {f:?}"
             );
             assert!(
-                rel >= prev_rel - 0.5,
+                rel <= prev_rel + 0.5,
                 "{name} frame {step}: relative text top moved backwards ({prev_rel} -> {rel}): {f:?}"
             );
             prev_rel = rel;
@@ -1268,7 +1270,7 @@ fn composer_writing_new_lines_never_clips_caret_at_bottom_or_text_at_top() {
 }
 
 #[test]
-fn composer_skinny_to_multiline_glides_text_and_caret_smoothly() {
+fn composer_compact_to_multiline_keeps_text_and_caret_aligned() {
     let mut shell = Shell::new(false);
     shell.app.click(BUILD);
     shell.frames(60);
@@ -1316,14 +1318,12 @@ fn composer_skinny_to_multiline_glides_text_and_caret_smoothly() {
         prev = f;
     }
     assert!(
-        compact.line_left_full - prev.line_left_full > 25.0,
-        "expected full compact->expanded inset travel (~29.5px), got {} -> {}",
-        compact.line_left_full,
-        prev.line_left_full
+        (compact.line_left_full - prev.line_left_full).abs() <= 0.5,
+        "changing modes should preserve the text inset"
     );
     assert!(
-        max_dx_text > 1.0 && max_dx_caret > 1.0,
-        "expected smooth multi-frame glide, got max_dx_text={max_dx_text}, max_dx_caret={max_dx_caret}"
+        max_dx_text <= 0.5 && max_dx_caret <= 0.5,
+        "text and caret must stay aligned, got max_dx_text={max_dx_text}, max_dx_caret={max_dx_caret}"
     );
 
     let expanded = prev;
