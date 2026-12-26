@@ -7,24 +7,24 @@ enum Palette {
         }
     }
 
-    static let background = dynamic(0xF5F5F7, 0x0E0F12)
-    static let drawer = dynamic(0xF8F8FA, 0x111216)
+    static let background = dynamic(0xFAFAFB, 0x111318)
+    static let drawer = dynamic(0xF2F2F4, 0x090A0D)
     static let rowActive = dual(UIColor(white: 0, alpha: 0.055), UIColor(white: 1, alpha: 0.065))
-    static let elevated = dynamic(0xFFFFFF, 0x16171C)
-    static let text = dynamic(0x1F2026, 0xE6E7EC)
-    static let secondary = dynamic(0x63646E, 0x9B9DA8)
-    static let tertiary = dynamic(0x9899A3, 0x676975)
+    static let elevated = dynamic(0xFFFFFF, 0x15171C)
+    static let text = dynamic(0x1E1E20, 0xE6E9EF)
+    static let secondary = dynamic(0x666668, 0x9E9698)
+    static let tertiary = dynamic(0x848486, 0x787173)
     static let hairline = dynamic(0xE4E5EA, 0x22242B)
-    static let accent = dynamic(0x5B43E8, 0x8B7CF6)
-    static let controlFill = dynamic(0x27272C, 0xE6E7EC, alpha: 0.07)
-    static let accentSoft = dynamic(0x5B43E8, 0x8B7CF6, alpha: 0.12)
+    static let accent = dynamic(0x3B5DE8, 0x606ACC)
+    static let controlFill = dynamic(0x1E1E20, 0xE6E9EF, alpha: 0.07)
+    static let accentSoft = dynamic(0x3B5DE8, 0x606ACC, alpha: 0.12)
     static let danger = dynamic(0xDC2626, 0xF87171)
     static let success = dynamic(0x15803D, 0x34D399)
     static let warning = dynamic(0xA16207, 0xFACC15)
-    static let userBubble = dynamic(0xFFFFFF, 0x1B1D23)
+    static let userBubble = dynamic(0xFFFFFF, 0x15171C)
     static let codeBackground = dynamic(0xFAFAFB, 0x121318)
     static let codeBorder = dynamic(0xE4E5EA, 0x23252C)
-    static let chip = dynamic(0xE8E9EE, 0x1C1E24)
+    static let chip = dynamic(0xFFFFFF, 0x1D1F24)
 
     static let projectDots: [UIColor] = [
         dynamic(0x475569, 0x94A3B8), dynamic(0x2563EB, 0x93C5FD), dynamic(0x7C3AED, 0xC4B5FD),
@@ -52,7 +52,7 @@ enum Palette {
         case .codeText: dynamic(0x303035, 0xE8E8EA)
         case .codeBackground: codeBackground
         case .codeBorder: codeBorder
-        case .quoteBar: dynamic(0x5B43E8, 0x8B7CF6, alpha: 0.45)
+        case .quoteBar: accent.withAlphaComponent(0.45)
         case .rule: hairline
         case .tableBorder: dynamic(0xE2E2E6, 0x232327)
         case .tableHeaderBackground: dynamic(0xF3F3F5, 0x121215)
