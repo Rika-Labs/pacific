@@ -42,7 +42,7 @@ final class SessionViewController: UIViewController, UIGestureRecognizerDelegate
             self?.saveDraft()
         }
         navigationItem.largeTitleDisplayMode = .never
-        navigationItem.titleView = UIView()
+        syncSpaceNavigation()
         menuItem = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: sessionMenu(title: "", subtitle: ""))
         menuItem.accessibilityIdentifier = "session-menu"
         companionsItem = UIBarButtonItem(image: UIImage(systemName: "square.stack.3d.up"), primaryAction: UIAction { [weak self] _ in
@@ -86,6 +86,10 @@ final class SessionViewController: UIViewController, UIGestureRecognizerDelegate
             guard let self else { return }
             self.presentCompanion(SubagentViewController(app: self.app, parentId: self.threadId, docId: doc, title: title, running: running))
         }
+        list.onOpenDrive = { [weak self] id in
+            guard let self else { return }
+            self.presentDrive(app: self.app, fileID: id, threadID: self.threadId)
+        }
         list.onOpenThread = { [weak self] id in
             guard let self, id != self.threadId else { return }
             if self.mainShell != nil, let nav = self.navigationController {
@@ -110,7 +114,10 @@ final class SessionViewController: UIViewController, UIGestureRecognizerDelegate
 
         composer.attachMenu = { [weak self] in
             guard let self else { return UIMenu() }
-            return AttachmentPicker.menu(host: self, limit: 8 - self.composer.images.count) { [weak self] in self?.composer.addImages($0) }
+            return AttachmentPicker.menu(host: self, limit: 8 - self.composer.images.count, drive: { [weak self] in
+                guard let self else { return }
+                self.presentDrive(app: self.app, folder: self.app.driveFolder(for: self.threadId), threadID: self.threadId, composer: self.composer)
+            }) { [weak self] in self?.composer.addImages($0) }
         }
         composer.onChipTap = { [weak self] id, _ in
             guard let self, id == "model", let picker = self.source.modelPicker() else { return }
@@ -244,6 +251,59 @@ final class SessionViewController: UIViewController, UIGestureRecognizerDelegate
 
     private var parentId: String? { app.row(threadId)?.parentThreadId }
 
+    private var spaceDestination: String?
+
+    private func syncSpaceNavigation() {
+        let row = app.row(threadId)
+        let coordinator = row?.isSpace == true ? threadId : row?.coordinatorId
+        guard coordinator != spaceDestination || navigationItem.titleView == nil else { return }
+        spaceDestination = coordinator
+        guard let coordinator else {
+            navigationItem.titleView = UIView()
+            return
+        }
+        var config = UIButton.Configuration.plain()
+        config.baseForegroundColor = Palette.text
+        config.titleLineBreakMode = .byTruncatingTail
+        config.imagePadding = 5
+        config.title = "Space"
+        let button = UIButton(type: .system)
+        if coordinator == threadId {
+            config.image = UIImage(systemName: "chevron.down")
+            config.imagePlacement = .trailing
+            button.accessibilityLabel = "Space threads"
+            button.accessibilityIdentifier = "space-threads"
+            button.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
+                guard let self else { return done([]) }
+                let threads = self.app.spaceThreads(of: coordinator)
+                if threads.isEmpty {
+                    return done([UIAction(title: "No delegated threads yet", attributes: .disabled) { _ in }])
+                }
+                done(threads.map { thread in
+                    UIAction(title: thread.title, subtitle: thread.status == .working ? "Working" : thread.timeLabel) { [weak self] _ in
+                        self?.router?.openSession(thread.id)
+                    }
+                })
+            }])
+            button.showsMenuAsPrimaryAction = true
+        } else {
+            config.image = UIImage(systemName: "chevron.backward")
+            button.accessibilityLabel = "Back to Space"
+            button.accessibilityIdentifier = "back-to-space"
+            button.addAction(UIAction { [weak self] _ in
+                guard let self else { return }
+                if let nav = self.navigationController,
+                   let space = nav.viewControllers.first(where: { ($0 as? SessionViewController)?.threadId == coordinator }) {
+                    nav.popToViewController(space, animated: true)
+                } else {
+                    self.router?.openSession(coordinator)
+                }
+            }, for: .touchUpInside)
+        }
+        button.configuration = config
+        navigationItem.titleView = button
+    }
+
     private var companionSyncScheduled = false
 
     private func scheduleCompanionSync() {
@@ -257,6 +317,7 @@ final class SessionViewController: UIViewController, UIGestureRecognizerDelegate
     }
 
     private func syncCompanions(animated: Bool = true) {
+        syncSpaceNavigation()
         let agents = app.sessionSubagents(threadId)
         let tabs = app.terminals.tabs(for: threadId)
         let sides = parentId == nil ? app.sideThreads(of: threadId).count : 0
@@ -283,7 +344,7 @@ final class SessionViewController: UIViewController, UIGestureRecognizerDelegate
             badge.foregroundColor = .white
             return badge
         }() : nil
-        if parentId != nil, navigationItem.subtitle == nil {
+        if parentId != nil, spaceDestination == nil, navigationItem.subtitle == nil {
             let parent = parentId.flatMap { app.row($0)?.title } ?? ""
             navigationItem.titleView = nil
             navigationItem.title = app.row(threadId)?.delegated == true ? "Subagent" : "Side thread"
@@ -728,6 +789,7 @@ final class SessionViewController: UIViewController, UIGestureRecognizerDelegate
         let banner: SessionChrome.Banner = editingQueueId != nil ? .editing : cloudBanner(c.banner)
         let changes = {
             let asking = c.questions != nil
+            if asking { self.composer.resignFirstResponder() }
             self.questions.isHidden = !asking
             self.composer.isHidden = asking
             if let q = c.questions { self.questions.configure(q.items) }
@@ -802,6 +864,14 @@ final class SessionViewController: UIViewController, UIGestureRecognizerDelegate
         ]
         let isSpace = app.row(threadId)?.isSpace == true
         let session: [UIMenuElement] = [
+            UIAction(title: "Drive", image: UIImage(systemName: "externaldrive")) { [weak self] _ in
+                guard let self else { return }
+                self.presentDrive(app: self.app, folder: self.app.driveFolder(for: self.threadId), threadID: self.threadId)
+            },
+            UIAction(title: "Automations", image: UIImage(systemName: "bolt")) { [weak self] _ in
+                guard let self else { return }
+                self.presentAutomations(app: self.app, threadID: self.threadId)
+            },
             UIAction(title: pinned ? "Unpin" : "Pin", image: UIImage(systemName: pinned ? "pin.slash" : "pin"), attributes: isSpace ? .hidden : []) { [weak self] _ in
                 guard let self else { return }
                 self.app.setPinned(self.threadId, !pinned)

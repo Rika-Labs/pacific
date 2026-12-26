@@ -123,9 +123,9 @@ class SessionListController: UIViewController, UICollectionViewDelegate {
             var c = UIListContentConfiguration.cell()
             c.text = info.title
             c.textProperties.font = Fonts.ui(.sans, TypeScale.size(14.5))
-            c.textProperties.color = Palette.tertiary
+            c.textProperties.color = Palette.text
             c.image = UIImage(systemName: info.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .medium))
-            c.imageProperties.tintColor = Palette.tertiary
+            c.imageProperties.tintColor = Palette.secondary
             c.imageToTextPadding = 10
             c.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20)
             cell.contentConfiguration = c
@@ -886,7 +886,7 @@ class SessionsViewController: SessionListController, UITextFieldDelegate {
         let layout = { self.view.layoutIfNeeded() }
         if animated, view.window != nil {
             UIView.animate(withDuration: 0.22, animations: layout) { _ in
-                if visible { self.drawerSearchField.becomeFirstResponder() }
+                if visible && self.searchVisible && self.mainShell?.isDrawerOpen == true { self.drawerSearchField.becomeFirstResponder() }
             }
         } else {
             layout()
@@ -895,6 +895,7 @@ class SessionsViewController: SessionListController, UITextFieldDelegate {
     }
 
     func endSearchIfEmpty() {
+        drawerSearchField.resignFirstResponder()
         if inDrawer, searchVisible, query.trimmingCharacters(in: .whitespaces).isEmpty {
             setSearchVisible(false, animated: false)
         }
@@ -933,7 +934,9 @@ class SessionsViewController: SessionListController, UITextFieldDelegate {
     }
 
     override func handleHeaderAdd(_ id: String) {
-        if id == "spaces" {
+        if ["threads-divider", "recent", ActivityList.Section.list].contains(id) {
+            if let onNewThread { onNewThread() } else { router?.presentNewSession(prompt: nil) }
+        } else if id == "spaces" {
             if let onNewSpace {
                 onNewSpace()
             } else {
@@ -944,6 +947,15 @@ class SessionsViewController: SessionListController, UITextFieldDelegate {
 
     override func handleAction(_ id: String) {
         switch id {
+        case "drive", "automations":
+            let show = { [weak self] in
+                guard let self else { return }
+                let host: UIViewController = self.mainShell ?? self
+                if id == "drive" { host.presentDrive(app: self.app) }
+                else { host.presentAutomations(app: self.app) }
+            }
+            if let mainShell { mainShell.setDrawerOpen(false, completion: show) }
+            else { show() }
         case "new-space":
             handleHeaderAdd("spaces")
         case "open-archived":
@@ -982,9 +994,11 @@ class SessionsViewController: SessionListController, UITextFieldDelegate {
             return out
         }
 
-        if app.activityOn { return activitySections() }
-
-        var out: [SectionSpec] = []
+        var out = [SectionSpec(id: "workspace-links", header: nil, actions: [
+            (id: "drive", title: "Drive", symbol: "externaldrive"),
+            (id: "automations", title: "Automations", symbol: "bolt"),
+        ])]
+        if app.activityOn { return out + activitySections() }
 
         // 1. Spaces — always separated from Threads
         let spaces = app.frontPage.spaces
@@ -1015,13 +1029,11 @@ class SessionsViewController: SessionListController, UITextFieldDelegate {
 
         // 3. Threads (either grouped by project or clean recent list)
         if app.groupByProject {
-            if !app.frontPage.projectGroups.isEmpty {
-                out.append(SectionSpec(
-                    id: "threads-divider",
-                    header: "Threads",
-                    meta: SectionMeta(collapsible: false, showRule: true, showCount: false)
-                ))
-            }
+            out.append(SectionSpec(
+                id: "threads-divider",
+                header: "Threads",
+                meta: threadHeader()
+            ))
             for g in app.frontPage.projectGroups {
                 out.append(SectionSpec(
                     id: g.id,
@@ -1035,7 +1047,7 @@ class SessionsViewController: SessionListController, UITextFieldDelegate {
                 id: "recent",
                 header: "Threads",
                 sessions: app.frontPage.sessions,
-                meta: SectionMeta(collapsible: false, showRule: true, showCount: false)
+                meta: threadHeader()
             ))
         }
 
@@ -1050,6 +1062,11 @@ class SessionsViewController: SessionListController, UITextFieldDelegate {
         }
 
         return out
+    }
+
+    private func threadHeader(collapsible: Bool = false) -> SectionMeta {
+        SectionMeta(collapsible: collapsible, showCount: collapsible, addSymbol: "plus",
+                    addIdentifier: "new-thread", addLabel: "New thread")
     }
 
     private func activitySections() -> [SectionSpec] {
@@ -1090,7 +1107,7 @@ class SessionsViewController: SessionListController, UITextFieldDelegate {
             id: ActivityList.Section.list,
             header: "Threads",
             sessions: page.list,
-            meta: SectionMeta(collapsible: true, showRule: true, showCount: true)
+            meta: threadHeader(collapsible: true)
         ))
         if !page.working.isEmpty {
             out.append(SectionSpec(
@@ -1148,7 +1165,7 @@ class SessionsViewController: SessionListController, UITextFieldDelegate {
 
     override func dropTarget(_ id: String) -> SessionDropTarget? {
         guard query.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
-        if id == "spaces" || id == "threads-divider" || id == "archived-link" { return nil }
+        if id == "workspace-links" || id == "spaces" || id == "threads-divider" || id == "archived-link" { return nil }
         if app.activityOn { return id == "pinned" ? .pinned : nil }
         switch id {
         case "pinned": return .pinned

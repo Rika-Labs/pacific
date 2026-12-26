@@ -52,6 +52,55 @@ final class SessionFlowTests: XCTestCase {
         snapshot(app, "pinned-folder")
     }
 
+    func testDelegatedThreadCanReturnToSpaceAndReopenChild() {
+        let app = launch(["-route", "thread:thread-space-drawer"])
+        let back = app.buttons["back-to-space"]
+        XCTAssertTrue(back.waitForExistence(timeout: 10))
+        back.tap()
+        let threads = app.buttons["space-threads"]
+        XCTAssertTrue(threads.waitForExistence(timeout: 5))
+        threads.tap()
+        let child = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Polish mobile drawer transitions'")).firstMatch
+        XCTAssertTrue(child.waitForExistence(timeout: 5))
+        child.tap()
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+    }
+
+    func testDrawerWorkspaceDestinationsAndDriveAttachment() {
+        let app = launch()
+        openDrawer(app)
+        let drive = app.cells["action-drive"]
+        XCTAssertTrue(drive.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.cells["action-automations"].exists)
+        drive.tap()
+        let close = app.buttons["drive-close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        close.tap()
+        let attach = app.buttons["composer-attach"]
+        XCTAssertTrue(attach.waitForExistence(timeout: 5))
+        attach.tap()
+        XCTAssertTrue(app.buttons["Drive"].waitForExistence(timeout: 5))
+        app.buttons["Drive"].tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+    }
+
+    func testNewAutomationStartsWithManualAndNewThread() {
+        let app = launch(["-route", "threads"])
+        let automations = app.cells["action-automations"]
+        XCTAssertTrue(automations.waitForExistence(timeout: 10))
+        automations.tap()
+        let add = app.buttons["automation-add"]
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        add.tap()
+        XCTAssertTrue(app.textFields["automation-name"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["automation-save"].isEnabled)
+        let mode = app.descendants(matching: .any)["automation-mode"]
+        XCTAssertTrue(mode.exists)
+        XCTAssertTrue(mode.label.contains("New thread") || (mode.value as? String) == "New thread")
+        app.swipeUp(velocity: .slow)
+        XCTAssertEqual(app.switches["automation-manual"].firstMatch.value as? String, "1")
+    }
+
     func testCreateSpaceFromDrawer() {
         let app = launch(["-route", "threads"])
         let addSpace = app.buttons["new-space"]

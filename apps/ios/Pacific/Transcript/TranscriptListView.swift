@@ -107,6 +107,7 @@ final class TranscriptListView: UIScrollView, RowViewDelegate, UIScrollViewDeleg
     var onAction: ((String) -> Void)?
     var onSubagent: ((String, String, Bool) -> Void)?
     var onOpenThread: ((String) -> Void)?
+    var onOpenDrive: ((String) -> Void)?
     var onDistanceFromBottom: ((CGFloat) -> Void)?
     var imageLoader: ((String, UIImageView) -> Void)?
     var imageFetcher: ((String) async -> UIImage?)?
@@ -607,6 +608,10 @@ final class TranscriptListView: UIScrollView, RowViewDelegate, UIScrollViewDeleg
                 guard let image = await self?.imageFetcher?(reference), let view, let vc else { return }
                 vc.present(ImageViewer(image: image, source: view), animated: true)
             }
+            return
+        }
+        if let id = DrivePath.linkedID(url), let onOpenDrive {
+            onOpenDrive(id)
             return
         }
         if url.scheme == "pacific-chat" {

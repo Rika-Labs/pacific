@@ -13,6 +13,25 @@ final class NewSessionWorktreeTests: XCTestCase {
         return draft
     }
 
+    func testRestoredCloudTargetIsIndependentOfLocalAvailability() {
+        func project(online: Bool) -> ProjectOption {
+            ProjectOption(id: "p", name: "app", path: "/code", device: "mac", deviceName: "Mac",
+                          online: online, git: true, groupKey: "app", groupName: "app", colorIndex: 0)
+        }
+        var target = project(online: false)
+        var draft = NewSessionDraft()
+        XCTAssertFalse(draft.runsOnCloud(project: target))
+        draft.cloud = true
+        XCTAssertTrue(draft.runsOnCloud(project: target))
+        target = project(online: true)
+        XCTAssertTrue(draft.runsOnCloud(project: target))
+        draft.cloud = false
+        XCTAssertFalse(draft.runsOnCloud(project: target))
+        target.isCloud = true
+        XCTAssertTrue(draft.runsOnCloud(project: target))
+        XCTAssertFalse(draft.runsOnCloud(project: nil))
+    }
+
     func testAGitProjectGetsTheWorktreeItWasAsked() throws {
         let spec = try XCTUnwrap(AppModel.worktreeSpec(draft: draft(worktree: true), project: project(git: true)))
         XCTAssertEqual(spec.repoPath, "/code/notes")

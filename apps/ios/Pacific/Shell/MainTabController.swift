@@ -297,18 +297,21 @@ final class MainTabController: UIViewController, AppRouter, UINavigationControll
     func showDraft(prompt: String?, focus: Bool) {
         sessionsList.currentThreadId = nil
         if prompt == nil, let existing = canvasNav.viewControllers.first as? NewSessionViewController, canvasNav.viewControllers.count == 1 {
-            setDrawerOpen(false, animated: true) {
-                if focus { existing.focusComposer() }
+            setDrawerOpen(false, animated: true) { [weak self] in
+                if focus, self?.drawerOpen == false, self?.canvasNav.topViewController === existing { existing.focusComposer() }
             }
             return
         }
         let draft = NewSessionViewController(app: app, prompt: prompt, embedded: true) { [weak self] threadId, handoff in
             self?.openSession(threadId, handoff: handoff)
         }
-        draft.focusOnAppear = focus
+        let focusAfterClose = focus && drawerOpen
+        draft.focusOnAppear = focus && !focusAfterClose
         canvasNav.setViewControllers([draft], animated: false)
         syncCanvasChrome()
-        setDrawerOpen(false, animated: true)
+        setDrawerOpen(false, animated: true) { [weak self] in
+            if focusAfterClose, self?.drawerOpen == false, self?.canvasNav.topViewController === draft { draft.focusComposer() }
+        }
     }
 
     func presentNewSession(prompt: String? = nil) {

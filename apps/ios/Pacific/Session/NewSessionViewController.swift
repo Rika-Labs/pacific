@@ -9,6 +9,12 @@ struct NewSessionDraft: Equatable, Codable {
     var model: String?
     var effort: String?
     var cloud: Bool?
+
+    func runsOnCloud(project: ProjectOption?) -> Bool {
+        guard let project else { return false }
+        // A restored Cloud draft must never run locally while the repo list is loading.
+        return project.isCloud || cloud == true
+    }
 }
 
 struct ProjectOption: Equatable {
@@ -101,7 +107,7 @@ final class NewSessionViewController: UIViewController, UIGestureRecognizerDeleg
         dismissTap.delegate = self
         view.addGestureRecognizer(dismissTap)
         view.backgroundColor = Palette.background
-        title = embedded ? "" : "New Thread"
+        title = "New Thread"
         if !embedded {
             navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
                 self?.dismiss(animated: true)
@@ -127,11 +133,14 @@ final class NewSessionViewController: UIViewController, UIGestureRecognizerDeleg
         view.addSubview(heroStack)
 
         composer.translatesAutoresizingMaskIntoConstraints = false
-        composer.placeholder = "Write a prompt…"
+        composer.placeholder = "Ask anything, @ to mention…"
         composer.chipsAlwaysVisible = true
         composer.attachMenu = { [weak self] in
             guard let self else { return UIMenu() }
-            return AttachmentPicker.menu(host: self, limit: 8 - self.composer.images.count) { [weak self] in self?.composer.addImages($0) }
+            return AttachmentPicker.menu(host: self, limit: 8 - self.composer.images.count, drive: { [weak self] in
+                guard let self else { return }
+                self.presentDrive(app: self.app, folder: DrivePath.folder(project: self.project?.name, space: nil, delegated: false), composer: self.composer)
+            }) { [weak self] in self?.composer.addImages($0) }
         }
         composer.onChipTap = { [weak self] id, _ in
             guard let self, id == "model" else { return }
@@ -148,7 +157,9 @@ final class NewSessionViewController: UIViewController, UIGestureRecognizerDeleg
         heroStack.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 24).isActive = true
         let free = UILayoutGuide()
         view.addLayoutGuide(free)
-        heroStack.setContentCompressionResistancePriority(.required, for: .vertical)
+        // Let the welcome art collapse fully when the keyboard leaves very little height.
+        let heroTop = heroStack.topAnchor.constraint(greaterThanOrEqualTo: free.topAnchor)
+        heroTop.priority = .defaultLow
         let fill = composer.widthAnchor.constraint(equalTo: view.safeAreaLayoutGuide.widthAnchor, constant: -24)
         fill.priority = .defaultHigh
         NSLayoutConstraint.activate([
@@ -158,18 +169,13 @@ final class NewSessionViewController: UIViewController, UIGestureRecognizerDeleg
             free.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             heroStack.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
             heroStack.centerYAnchor.constraint(equalTo: free.centerYAnchor),
-            heroStack.topAnchor.constraint(greaterThanOrEqualTo: free.topAnchor),
-            heroStack.bottomAnchor.constraint(lessThanOrEqualTo: free.bottomAnchor),
+            heroTop,
             composer.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
             composer.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 12),
             composer.widthAnchor.constraint(lessThanOrEqualToConstant: 768),
             fill,
         ])
         composerRest = pinAboveKeyboard(composer)
-        if draft.projectId == nil, draft.hostId == nil { draft.projectId = app.projectOptions.first?.id }
-        if draft.projectId == nil, draft.hostId == nil {
-            draft.hostId = app.hostOptions.first(where: \.online)?.id ?? app.hostOptions.first?.id
-        }
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-cloud-draft"),
            let p = app.projectOptions.first(where: { $0.isCloud || $0.githubRepo != nil }) {
@@ -178,21 +184,39 @@ final class NewSessionViewController: UIViewController, UIGestureRecognizerDeleg
             draft.cloud = true
         }
         #endif
-        cloudToken = app.cloud.observe { [weak self] in self?.loadModels() }
+        cloudToken = app.cloud.observe { [weak self] in self?.refreshTargets() }
+        workspaceToken = app.observeWorkspace { [weak self] in
+            guard let self, self.lastProjects != self.app.projectOptions || self.lastHosts != self.app.hostOptions else { return }
+            self.refreshTargets()
+        }
         if app.cloud.info == nil { app.cloud.refresh() }
-        loadModels()
+        refreshTargets()
     }
 
     private var cloudToken: AnyObject?
+    private var workspaceToken: AnyObject?
+    private var lastProjects: [ProjectOption] = []
+    private var lastHosts: [HostOption] = []
+
+    private func refreshTargets() {
+        lastProjects = app.projectOptions
+        lastHosts = app.hostOptions
+        if draft.projectId == nil && draft.hostId == nil {
+            draft.projectId = lastProjects.first?.id
+            if draft.projectId == nil {
+                draft.hostId = lastHosts.first(where: \.online)?.id ?? lastHosts.first?.id
+            }
+        }
+        loadModels()
+    }
 
     private var runsOnCloud: Bool {
-        guard let p = project else { return false }
-        return p.isCloud || (draft.cloud == true && app.cloud.reaches(p.githubRepo))
+        draft.runsOnCloud(project: project)
     }
 
     private var cloudOffered: Bool {
         guard let p = project, app.cloud.available else { return false }
-        return p.isCloud || app.cloud.reaches(p.githubRepo)
+        return p.isCloud || app.cloud.reaches(p.githubRepo) || draft.cloud == true
     }
 
     private static var modelCache: [String: [ModelChoice]] = [:]
@@ -235,7 +259,10 @@ final class NewSessionViewController: UIViewController, UIGestureRecognizerDeleg
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        if focusOnAppear { composer.becomeFirstResponder() }
+        if focusOnAppear {
+            focusOnAppear = false
+            if mainShell?.isDrawerOpen != true { composer.becomeFirstResponder() }
+        }
     }
 
     func focusComposer() {
@@ -338,6 +365,9 @@ final class NewSessionViewController: UIViewController, UIGestureRecognizerDeleg
             UIAction(title: "No Project…", image: UIImage(systemName: "tray"), state: draft.projectId == nil ? .on : .off) { [weak self] _ in
                 guard let self else { return }
                 self.draft.projectId = nil
+                self.draft.cloud = nil
+                self.draft.branch = nil
+                self.draft.worktree = false
                 self.draft.hostId = self.draft.hostId ?? self.app.hostOptions.first(where: \.online)?.id ?? self.app.hostOptions.first?.id
                 self.loadModels()
             },
@@ -348,6 +378,7 @@ final class NewSessionViewController: UIViewController, UIGestureRecognizerDeleg
                     self?.draft.projectId = id
                     self?.draft.hostId = nil
                     self?.draft.branch = nil
+                    self?.draft.worktree = false
                     self?.draft.cloud = true
                     self?.loadModels()
                 }
@@ -360,6 +391,8 @@ final class NewSessionViewController: UIViewController, UIGestureRecognizerDeleg
                     self?.draft.projectId = id
                     self?.draft.hostId = nil
                     self?.draft.branch = nil
+                    self?.draft.worktree = false
+                    self?.draft.cloud = nil
                     self?.loadModels()
                 }
                 self.present(UINavigationController(rootViewController: vc), animated: true)
@@ -377,7 +410,10 @@ final class NewSessionViewController: UIViewController, UIGestureRecognizerDeleg
     }
 
     private func pickCheckout(_ p: ProjectOption) {
-        if p.id != draft.projectId || draft.cloud == true { draft.branch = nil }
+        if p.id != draft.projectId || draft.cloud == true {
+            draft.branch = nil
+            draft.worktree = false
+        }
         draft.projectId = p.id
         draft.hostId = nil
         draft.cloud = p.isCloud ? true : nil
@@ -396,9 +432,13 @@ final class NewSessionViewController: UIViewController, UIGestureRecognizerDeleg
         if !checkouts.isEmpty || project != nil {
             var items: [UIMenuElement] = checkouts.map { p in
                 let shared = checkouts.filter { $0.device == p.device }.count > 1
-                return UIAction(title: p.deviceName, subtitle: shared ? p.path : (p.online ? "Online" : "Offline"), image: UIImage(systemName: "desktopcomputer"), state: p.id == draft.projectId && !runsOnCloud ? .on : .off) { [weak self] _ in
+                return UIAction(title: p.deviceName, subtitle: shared ? p.path : (p.online ? "Local · Online" : "Local · Offline"), image: UIImage(systemName: "desktopcomputer"), state: p.id == draft.projectId && !runsOnCloud ? .on : .off) { [weak self] _ in
                     self?.pickCheckout(p)
                 }
+            }
+            if !cloudOffered && app.cloud.available {
+                let reason = app.cloud.repos == nil ? "Checking repository access…" : "Choose a connected GitHub project"
+                items.append(UIAction(title: "Cloud", subtitle: reason, image: UIImage(systemName: "cloud"), attributes: .disabled) { _ in })
             }
             if cloudOffered {
                 let credits = app.cloud.credits.map { "\(CloudUI.credits($0)) credits left" } ?? "Its own machine"
@@ -419,6 +459,7 @@ final class NewSessionViewController: UIViewController, UIGestureRecognizerDeleg
     }
 
     private func branchMenu() -> UIMenu {
+        if runsOnCloud, project?.githubRepo == nil { return UIMenu(title: "Default branch", children: []) }
         if runsOnCloud, let repo = project?.githubRepo {
             return UIMenu(title: "Start from", children: [UIDeferredMenuElement { [weak self] done in
                 guard let self else { return done([]) }
@@ -492,6 +533,10 @@ final class NewSessionViewController: UIViewController, UIGestureRecognizerDeleg
     }
 
     private func create(text: String, images: [StagedImage]) -> Bool {
+        if draft.projectId != nil && project == nil {
+            Toast.show("Choose an available project or host.", in: view.window)
+            return false
+        }
         app.lastDraft = draft
         if runsOnCloud {
             createOnCloud(text: text, images: images)

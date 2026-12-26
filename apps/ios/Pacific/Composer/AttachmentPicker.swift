@@ -12,12 +12,15 @@ final class AttachmentPicker: NSObject, PHPickerViewControllerDelegate, UIImageP
         self.completion = completion
     }
 
-    static func menu(host: UIViewController, limit: Int, completion: @escaping ([StagedImage]) -> Void) -> UIMenu {
+    static func menu(host: UIViewController, limit: Int, drive: (() -> Void)? = nil, completion: @escaping ([StagedImage]) -> Void) -> UIMenu {
         var items: [UIMenuElement] = [
             UIAction(title: "Photo Library", image: UIImage(systemName: "photo.on.rectangle")) { _ in
                 AttachmentPicker(host: host, completion: completion).presentPhotos(limit: limit)
             },
         ]
+        if let drive {
+            items.insert(UIAction(title: "Drive", image: UIImage(systemName: "externaldrive")) { _ in drive() }, at: 0)
+        }
         if UIImagePickerController.isSourceTypeAvailable(.camera) {
             items.append(UIAction(title: "Take Photo", image: UIImage(systemName: "camera")) { _ in
                 AttachmentPicker(host: host, completion: completion).presentCamera()
