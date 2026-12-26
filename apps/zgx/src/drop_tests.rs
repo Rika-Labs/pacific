@@ -249,9 +249,9 @@ fn the_sidebars_headers_keep_their_height_through_a_toggle() {
 }
 
 fn pacifics(from: f32, to: f32, ms: f32) -> f32 {
-    let duration = 180. * ((to - from).abs() / 256.).sqrt().clamp(1., 240. / 180.);
+    let duration = 200. * ((to - from).abs() / 256.).sqrt().clamp(1., 300. / 200.);
     let t = (ms / duration).clamp(0., 1.);
-    let (x1, y1, x2, y2) = (0.25_f32, 0.1_f32, 0.25_f32, 1.0_f32);
+    let (x1, y1, x2, y2) = (0.4_f32, 0.0_f32, 0.2_f32, 1.0_f32);
     let at = |a: f32, b: f32, s: f32| 3. * (1. - s) * (1. - s) * s * a + 3. * (1. - s) * s * s * b + s * s * s;
     let (mut lo, mut hi) = (0_f32, 1_f32);
     for _ in 0..40 {
@@ -262,8 +262,8 @@ fn pacifics(from: f32, to: f32, ms: f32) -> f32 {
 }
 
 fn panels(from: f32, to: f32, ms: f32) -> f32 {
-    let t = (ms / 280.).clamp(0., 1.);
-    let (x1, y1, x2, y2) = (0.22_f32, 1.0_f32, 0.36_f32, 1.0_f32);
+    let t = (ms / 300.).clamp(0., 1.);
+    let (x1, y1, x2, y2) = (0.23_f32, 1.0_f32, 0.32_f32, 1.0_f32);
     let at = |a: f32, b: f32, s: f32| 3. * (1. - s) * (1. - s) * s * a + 3. * (1. - s) * s * s * b + s * s * s;
     let (mut lo, mut hi) = (0_f32, 1_f32);
     for _ in 0..40 {

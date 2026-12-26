@@ -62,10 +62,17 @@ test("scrolled up just after a resize, a later resize leaves the view where it w
 	scroll_up(app)
 	settle(app)
 	app:wait("#never-shown", { timeout_ms = 800 })
-	local at = offset(app)
+	-- Earlier replies can wrap onto extra lines when the width changes.
+	-- Check the position of the text being read on screen.
+	local function prompt_y(): number
+		local y = app:tree("#transcript"):match('text "three and one sounds like the most optional option" %-?%d+,(%-?%d+)')
+		return assert(tonumber(y), "the prompt is in view")
+	end
+	local at = prompt_y()
+	expect(at > 0 and at < 700).to_be(true)
 	app:resize(900, 700)
 	app:frames(10)
 	settle(app)
-	expect(math.abs(offset(app) - at) < 1).to_be(true)
+	expect(math.abs(prompt_y() - at) < 1).to_be(true)
 	expect(from_end(app) > 100).to_be(true)
 end)

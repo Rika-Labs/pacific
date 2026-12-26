@@ -401,12 +401,10 @@ local function opens(a: string): boolean
 	return string.match(a, "^https?://") ~= nil or string.match(a, "^mailto:") ~= nil
 end
 
-local CHIP_PADDING = { 2, 7, 2 }
-local CHIP_PADDING_TIGHT = { 2, 7, 3 }
+-- 13pt prose and inline code both need 3pt above and below the text
+-- for a 17pt icon well with a 2pt inset on every side.
+local CHIP_PADDING = { 2, 7, 3 }
 local CHIP_RADIUS = ui.raw(5, "Pacific's inline chip corner (chip.rs)")
-local function chip_padding(span: { [any]: any }): { number }
-	return if span.text_size ~= nil then CHIP_PADDING_TIGHT else CHIP_PADDING
-end
 local function chip_icon(icon: { [string]: any }): { [string]: any }
 	icon.size = 13
 	icon.gap = 2
@@ -428,7 +426,7 @@ local function mention_chip(span: { [any]: any }, target: string, name: string)
 	span.hover = {}
 	span.bg = "$pacific.chip.bg"
 	span[1] = name
-	span.padding = chip_padding(span)
+	span.padding = CHIP_PADDING
 	span.radius = CHIP_RADIUS
 	span.icon = if thread
 		then chip_icon { src = "assets/icons/ui/side-thread.svg", tint = "$pacific.chip.glyph" }
@@ -492,7 +490,7 @@ local function attachment_chip(span: { [any]: any }, name: string, item: { kind:
 	span.color = nil
 	span.bg = "$pacific.chip.bg"
 	span[1] = name
-	span.padding = chip_padding(span)
+	span.padding = CHIP_PADDING
 	span.radius = CHIP_RADIUS
 	local glyph = if item.kind == "thread" then "side-thread" elseif item.kind == "image" then "gallery" else item.icon
 	span.icon = if glyph
@@ -511,7 +509,7 @@ local function invocation_chip(span: { [any]: any }, name: string)
 	span.hover = {}
 	span.bg = "$pacific.chip.bg"
 	span[1] = name
-	span.padding = chip_padding(span)
+	span.padding = CHIP_PADDING
 	span.radius = CHIP_RADIUS
 	span.icon = chip_icon { src = `assets/icons/ui/{glyph}.svg`, tint = "$pacific.chip.glyph" }
 end
@@ -1571,7 +1569,9 @@ end
 local HEIGHTS = kept("markdown_window_heights") :: { get: (string) -> number?, set: (string, number) -> () }
 local NEAR = kept("markdown_window_near") :: { get: (string) -> boolean?, set: (string, boolean) -> () }
 local EMPTY_BLOCKS: { MarkdownBlock } = {}
-local OVERSCAN = 800
+-- Measure roughly three screens ahead. Replacing a guessed chunk height
+-- during a trackpad gesture otherwise jumps through tall replies.
+local OVERSCAN = 2400
 local CHUNK = 4
 
 local function estimate(b: any): number

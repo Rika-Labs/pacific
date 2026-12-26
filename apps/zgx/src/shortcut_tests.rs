@@ -586,6 +586,12 @@ fn a_rebound_shortcut_takes_effect_at_once() {
     assert_eq!(published(&w, "shell.toggle_terminal").as_deref(), Some("cmd+j"));
 
     let recorder = "#settings-page >> role:button ~\"Change Toggle terminal\"";
+    // The taller Settings rows can place this shortcut below the fold.
+    let y = w.app.bounds(recorder).y;
+    if y > 740. {
+        w.app.host.set_state("shell_settings_scroll", Value::Num((y - 400.) as f64)).unwrap();
+        w.app.frames(30);
+    }
     w.app.click(recorder);
     w.app.frames(5);
     let other = if cfg!(target_os = "macos") { "ctrl+alt+t" } else { "meta+alt+t" };

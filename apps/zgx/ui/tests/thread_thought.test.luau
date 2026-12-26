@@ -1,4 +1,4 @@
-local LINE = 20
+local LINE = 16 -- pacific.prose.small.line
 local FOLD = 4 * LINE
 local BUTTON = 20
 local ROOM = BUTTON + 6

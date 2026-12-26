@@ -5,10 +5,11 @@ export type Props = { shown: () -> boolean, id: string?, label: string? }
 
 return function(props: Props): Node
 	local pill = glass.style({
+		pointer_events = "none",
 		rounded = "$radius.full",
 		px = "$space.3",
 		py = "$space.1",
-		ui.text { props.label or locale.t("ds.drop_overlay.drop"), text_size = "$font.size.md", color = "$text.primary" },
+		ui.text { pointer_events = "none", props.label or locale.t("ds.drop_overlay.drop"), text_size = "$font.size.md", color = "$text.primary" },
 	}, "menu")
 	pill.shadow = nil
 	pill.border = 0

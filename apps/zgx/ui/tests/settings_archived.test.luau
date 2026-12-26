@@ -293,7 +293,10 @@ test("a row's height is what the list was told, at every text size, with a line 
 		app:frames(20)
 		in_step(threads(app), `{size} pt`)
 	end
-	expect(threads(app)[1].h > at_13[1].h).to_be(true)
+	-- With the new 16.25pt baseline even the 16pt setting fits
+	-- the 64pt minimum exactly (two 20pt lines and 24pt padding).
+	expect(at_13[1].h).to_be(64)
+	expect(threads(app)[1].h).to_be(64)
 end)
 
 test("the page and group headings align with the edges of archived cards", function()

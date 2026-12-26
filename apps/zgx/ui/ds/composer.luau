@@ -1207,11 +1207,25 @@ return ui.component(function(props: Props): Node
 	local function access(): Node?
 		if not props.access then return nil end
 		local plan = props.plan
+		local opener = ui.ref()
+		local active: Dropdown.Menu? = nil
 		return Dropdown {
+			on_escape = if side_thread then nil else function(): boolean
+				local menu = active
+				if not menu or not menu.open:peek() then return false end
+				menu.open:set(false)
+				ui.after(0, function()
+					local button = opener:peek()
+					if button then button:focus() end
+				end)
+				return true
+			end,
 			fold = function() return if pill_w:get() < 370 then 2 else 0 end,
 			detail = if plan then function() return if plan:get() then locale.s("ds.composer.plan.short") else "" end else nil,
 			trigger = if side_thread then nil else function(menu: Dropdown.Menu): Node
+				active = menu
 				return Button {
+					ref = opener,
 					tone = "ghost", size = "sm", icon = true, rounded = CHIP_RADIUS,
 					label = locale.t("ds.composer.access.label"),
 					tooltip = function()

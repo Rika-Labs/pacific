@@ -214,7 +214,7 @@ return ui.row {
 	w_full = true,
 	h_full = true,
 	bg = "$background",
-	ui.div { w = 270, h_full = true, Sidebar { collapsed = ui.state("test_collapsed", false) } },
+	ui.div { w = 289, h_full = true, Sidebar { collapsed = ui.state("test_collapsed", false) } },
 	ui.div {
 		id = "beside",
 		grow = 1,

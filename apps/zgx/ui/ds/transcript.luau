@@ -1293,38 +1293,43 @@ local function reply(
 			group = `reply:{m.id}`,
 			track = track(m.id),
 		},
-		reactions_row(row, "start"),
-		ui.overlay {
+		-- Keep the reaction slot and action lane together. An empty
+		-- reaction slot must not introduce a second block gap.
+		ui.column {
 			w_full = true,
-			h = LANE,
-			mt = ui.raw(-12, "the lane sits under the text, not a block gap below it"),
-			ui.presence(function()
-				if not now().streaming or (view and view.in_space and view.in_space()) then
-					return nil
-				end
-				local said = view and view.turn_state and view.turn_state(now(), false)
-				return if said then "said" else "working"
-			end, function(kind: string)
-				if kind == "said" then
+			mt = ui.raw(-12, "cancel the reply block gap above the footer"),
+			reactions_row(row, "start"),
+			ui.overlay {
+				w_full = true,
+				h = LANE,
+				ui.presence(function()
+					if not now().streaming or (view and view.in_space and view.in_space()) then
+						return nil
+					end
+					local said = view and view.turn_state and view.turn_state(now(), false)
+					return if said then "said" else "working"
+				end, function(kind: string)
+					if kind == "said" then
+						return ui.column {
+							mt = ui.raw(8, "the block gap less the indicator's own line spacing"),
+							turn_line(function(): TurnLine?
+								return view and view.turn_state and view.turn_state(now(), false)
+							end),
+						}
+					end
 					return ui.column {
 						mt = ui.raw(8, "the block gap less the indicator's own line spacing"),
-						turn_line(function(): TurnLine?
-							return view and view.turn_state and view.turn_state(now(), false)
-						end),
+						Working {
+							since = function(): number
+								local m = now()
+								return m.turn_from or m.started or ui.now() / 1000
+							end,
+							seed = seed_of(m.id),
+						},
 					}
-				end
-				return ui.column {
-					mt = ui.raw(8, "the block gap less the indicator's own line spacing"),
-					Working {
-						since = function(): number
-							local m = now()
-							return m.turn_from or m.started or ui.now() / 1000
-						end,
-						seed = seed_of(m.id),
-					},
-				}
-			end, { exit = { opacity = 0, duration = 160 } }),
-			strip(m, row, hovered),
+				end, { exit = { opacity = 0, duration = 160 } }),
+				strip(m, row, hovered),
+			},
 		},
 	}
 end

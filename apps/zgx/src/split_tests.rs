@@ -108,6 +108,11 @@ fn near(a: f32, b: f32) -> bool {
     (a - b).abs() < 1.
 }
 
+// Two equal shares can differ by one point when the available width is odd.
+fn equal_shares(a: f32, b: f32) -> bool {
+    (a - b).abs() <= 1.
+}
+
 #[test]
 fn a_thread_dragged_to_a_thread_s_edge_sits_beside_it_and_is_focused() {
     let mut app = mount(&scratch("drag"));
@@ -205,7 +210,7 @@ fn a_click_focuses_a_pane_and_its_close_takes_it_out() {
     app.ui.input.forget_clicks();
     app.frames(20);
     let left = app.bounds("shell-page");
-    assert!(near(left.x, alone.x) && near(left.width, right.width), "{left:?}");
+    assert!(near(left.x, alone.x) && equal_shares(left.width, right.width), "{left:?}");
     assert!(app.host.run_command("shell.close"));
     app.frames(30);
     assert_eq!(panes(&mut app), 0);
@@ -1178,9 +1183,14 @@ fn a_new_thread_s_page_stays_a_card_as_the_sidebar_folds() {
 }
 
 fn long_threads(app: &TestApp, ids: &[&str], streaming: Option<(&str, usize)>) {
+    thread_paragraphs(app, ids, streaming, 1)
+}
+
+fn thread_paragraphs(app: &TestApp, ids: &[&str], streaming: Option<(&str, usize)>, copies: usize) {
     use zgx_script::Value;
     let s = |v: &str| Value::from(v);
     let para = "The layout pass runs first and measures each row, then the paint pass draws what changed; a long reply wraps over several lines at the thread's width, as a real one does, with a list and some code after it.";
+    let para = std::iter::repeat_n(para, copies).collect::<Vec<_>>().join(" ");
     let threads: Vec<(String, Value)> = ids
         .iter()
         .map(|id| {
@@ -1379,7 +1389,8 @@ fn what_is_being_read_stands_still_at_every_frame_of_a_drag() {
         let mut app = mount(&scratch(&format!("edge-frames-{panes}")));
         app.ui.scene.borrow_mut().resize(room, H);
         app.frames(10);
-        long_threads(&app, &IDS, None);
+        // Force a line break at every pane count with the narrower Inter metrics.
+        thread_paragraphs(&app, &IDS, None, 3);
         if panes > 1 {
             split_of(&mut app, &IDS[..panes]);
         }
@@ -1520,7 +1531,7 @@ fn a_divider_bounces_at_a_pane_s_least_and_double_clicked_evens_the_panes() {
     let mid = width(&mut app, "a3");
     app.frames(40);
     let (a, b) = (width(&mut app, "a1"), width(&mut app, "a3"));
-    assert!(near(a, b), "equal shares again: {a} and {b}");
+    assert!(equal_shares(a, b), "equal shares again: {a} and {b}");
     assert!(mid > before + 0.5 && mid < b - 0.5, "it eases there: {before} → {mid} → {b}");
 }
 
@@ -2055,7 +2066,7 @@ fn a_tab_let_go_over_a_side_s_half_joins_it_there() {
     app.click("#session-tabs >> role:tab \"Fix the build\"");
     app.frames(40);
     let (thread, files) = (thread_side(&mut app), app.side());
-    assert!(near(thread.width, files.width), "back to the split, as it was");
+    assert!(equal_shares(thread.width, files.width), "back to the split, as it was");
 
     let tab = middle(app.bounds(&format!("#panel-tab-{url}")));
     let to = (files.x + files.width - 40., files.y + files.height / 2.);
