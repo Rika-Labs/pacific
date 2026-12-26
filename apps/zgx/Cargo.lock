@@ -3416,7 +3416,7 @@ dependencies = [
 
 [[package]]
 name = "pacific-cli"
-version = "0.3.39"
+version = "0.3.40"
 dependencies = [
  "anyhow",
  "clap",
@@ -3431,7 +3431,7 @@ dependencies = [
 
 [[package]]
 name = "pacific-launch"
-version = "0.3.39"
+version = "0.3.40"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
@@ -3439,7 +3439,7 @@ dependencies = [
 
 [[package]]
 name = "pacific-notify"
-version = "0.3.39"
+version = "0.3.40"
 dependencies = [
  "objc",
  "sha2",
@@ -3448,7 +3448,7 @@ dependencies = [
 
 [[package]]
 name = "pacific-plugin-guard"
-version = "0.3.39"
+version = "0.3.40"
 dependencies = [
  "libc",
  "serde_json",
@@ -3456,11 +3456,11 @@ dependencies = [
 
 [[package]]
 name = "pacific-preview-label"
-version = "0.3.39"
+version = "0.3.40"
 
 [[package]]
 name = "pacific-proto"
-version = "0.3.39"
+version = "0.3.40"
 dependencies = [
  "chrono",
  "pulldown-cmark 0.12.2",
@@ -3471,7 +3471,7 @@ dependencies = [
 
 [[package]]
 name = "pacific-theme"
-version = "0.3.39"
+version = "0.3.40"
 dependencies = [
  "anyhow",
  "clap",
@@ -3485,7 +3485,7 @@ dependencies = [
 
 [[package]]
 name = "pacific-update"
-version = "0.3.39"
+version = "0.3.40"
 dependencies = [
  "anyhow",
  "futures",
@@ -3502,7 +3502,7 @@ dependencies = [
 
 [[package]]
 name = "pacific-visual"
-version = "0.3.39"
+version = "0.3.40"
 dependencies = [
  "base64 0.22.1",
  "gltf",
@@ -3514,7 +3514,7 @@ dependencies = [
 
 [[package]]
 name = "pacific-visual-gpu"
-version = "0.3.39"
+version = "0.3.40"
 dependencies = [
  "pacific-visual",
  "pollster",
@@ -3524,7 +3524,7 @@ dependencies = [
 
 [[package]]
 name = "pacific-voice"
-version = "0.3.39"
+version = "0.3.40"
 dependencies = [
  "anyhow",
  "cpal",
@@ -6724,7 +6724,7 @@ dependencies = [
 
 [[package]]
 name = "zatex"
-version = "0.3.39"
+version = "0.3.40"
 dependencies = [
  "ttf-parser",
 ]

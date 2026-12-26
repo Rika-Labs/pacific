@@ -23,7 +23,7 @@ docker run --rm --platform linux/amd64 \
   -v pacific-linux-target:/target -v pacific-linux-registry:/opt/cargo/registry -v pacific-linux-git:/opt/cargo/git \
   -w /src "$IMAGE" bash -euo pipefail -c '
     export CARGO_TARGET_DIR=/target LUAU_CXXFLAGS=-DNDEBUG
-    git config --global --add safe.directory /src
+    git -C / config --global --add safe.directory /src
     cargo build --release --locked -p pacific
     version="$(grep -m1 "^version" Cargo.toml | sed "s/.*\"\(.*\)\".*/\1/")"
     name="pacific-$version-linux-x86_64"
