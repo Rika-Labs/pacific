@@ -4,7 +4,7 @@ use zgx_script::{ScriptHost, Value};
 
 static FAMILIES: OnceLock<Vec<(String, bool)>> = OnceLock::new();
 
-const BUNDLED: [&str; 2] = ["Geist", "Geist Mono"];
+const DEFAULTS: [&str; 2] = ["Inter", "Geist Mono"];
 
 pub fn install(host: &ScriptHost) {
     host.async_action("fonts.list", |_| async {
@@ -57,13 +57,15 @@ fn installed() -> Vec<(String, bool)> {
                 .or_insert(fixed);
         }
     }
+    // Keep the previous interface family available on machines without it.
+    families.insert("Geist".to_string(), false);
     listed(families)
 }
 
 fn listed(families: BTreeMap<String, bool>) -> Vec<(String, bool)> {
     families
         .into_iter()
-        .filter(|(name, _)| !name.is_empty() && !name.starts_with('.') && !BUNDLED.contains(&name.as_str()))
+        .filter(|(name, _)| !name.is_empty() && !name.starts_with('.') && !DEFAULTS.contains(&name.as_str()))
         .collect()
 }
 
@@ -99,7 +101,26 @@ mod tests {
     }
 
     #[test]
-    fn the_app_s_own_and_hidden_families_are_left_out() {
+    fn inter_supports_all_interface_weights_in_both_styles() {
+        for (bytes, italic) in [
+            (include_bytes!("../fonts/Inter.ttf").as_slice(), false),
+            (include_bytes!("../fonts/Inter-Italic.ttf").as_slice(), true),
+        ] {
+            let font = face(bytes);
+            assert!(!is_fixed_width(&font));
+            assert_eq!(font.is_italic(), italic);
+            assert!(font.names().into_iter().any(|name| {
+                name.name_id == ttf_parser::name_id::FAMILY && name.to_string().as_deref() == Some("Inter")
+            }));
+            let weight = font.variation_axes().into_iter()
+                .find(|axis| axis.tag == ttf_parser::Tag::from_bytes(b"wght"))
+                .expect("variable weight");
+            assert!(weight.min_value <= 450.0 && weight.max_value >= 700.0);
+        }
+    }
+
+    #[test]
+    fn default_and_hidden_families_are_left_out() {
         let families = BTreeMap::from([
             ("Geist".to_string(), false),
             ("Geist Mono".to_string(), true),
@@ -109,7 +130,7 @@ mod tests {
         ]);
         assert_eq!(
             listed(families),
-            vec![("Inter".to_string(), false), ("JetBrains Mono".to_string(), true)]
+            vec![("Geist".to_string(), false), ("JetBrains Mono".to_string(), true)]
         );
     }
 }

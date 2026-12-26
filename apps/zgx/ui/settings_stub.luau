@@ -371,7 +371,7 @@ local answers: { [string]: (arg: any) -> any } = {
 	["fonts.list"] = function()
 		return settled({
 			{ family = "Fira Code", mono = true },
-			{ family = "Inter", mono = false },
+			{ family = "Geist", mono = false },
 			{ family = "JetBrains Mono", mono = true },
 			{ family = "Noto Serif", mono = false },
 		})

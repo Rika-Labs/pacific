@@ -93,16 +93,16 @@ function M.layout(spec: { [string]: any }?): { [string]: any }?
 	return if M.reduced_now() then nil else spec
 end
 
-M.EASE = "cubicBezier(.25,.1,.25,1)"
-M.BASE, M.LONGEST, M.SIDEBAR = 180, 240, 256
+M.EASE = "cubicBezier(.4,0,.2,1)"
+M.BASE, M.LONGEST, M.SIDEBAR = 200, 300, 256
 
 function M.duration(distance: number): number
 	local scale = math.clamp(math.sqrt(math.abs(distance) / M.SIDEBAR), 1, M.LONGEST / M.BASE)
 	return M.BASE * scale
 end
 
-M.PANEL_MS = 280
-M.PANEL_EASE = "cubicBezier(.22, 1, .36, 1)"
+M.PANEL_MS = 300
+M.PANEL_EASE = "cubicBezier(.23, 1, .32, 1)"
 function M.panel(to: number): TableParams
 	return { value = to, duration = M.ms(M.PANEL_MS), ease = M.PANEL_EASE }
 end
@@ -148,7 +148,7 @@ end
 
 M.SNAPPY = { open = 250, close = 200, zoom = 200, ease = "out(4)" }
 
-M.HOVER_MS, M.HOVER_EASE = 150, "cubicBezier(.4,0,.2,1)"
+M.HOVER_MS, M.HOVER_EASE = M.FADE_MS, M.EASE
 function M.hover(): TweenOptions
 	return { duration = M.ms(M.HOVER_MS), ease = M.HOVER_EASE }
 end

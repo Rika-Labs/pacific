@@ -2,6 +2,8 @@
 
 A theme is the colours Pacific's window wears. It's only colours, so it works with any template, and it can't run anything. The person picks one for light and one for dark (Settings → Themes, or Settings → Appearance). Agents read, make, change and switch themes with Pacific's MCP tools; this guide is the whole reference.
 
+For the built-in palette, typography, sizing and effects, see [Desktop design tokens](design-tokens.md).
+
 ## The tools
 
 - **`list_themes`**: every theme, with its `id`, `name`, where it comes from (`built in`, `a template's`, `yours`), whether you can change it (`editable`), its variant for each scheme (`variants: { light?, dark? }`) and which schemes it's worn for now (`in_use`). `wearing` says what each scheme wears now.
@@ -48,7 +50,7 @@ So `create_theme { "name": "Harbor", "dark": { …that… } }` makes a dark-only
 
 ## Legibility
 
-The window keeps every theme readable. Text needs 4.5:1 against every surface, and the faintest text 3:1. Fills need 3:1 on the window, and each tone's words 4.5:1. Code colours need 4.5:1, with comments and punctuation at 3:1. An ink that's too faint is moved toward black or white until it reads. Your colours are kept as you wrote them; `adjusted` (`{ scheme, role, from, to, min }`) says what the window wears instead. If you'd rather choose, change those colours and save again.
+For imported and user-defined palettes, the window adjusts contrast before displaying the theme. Text needs 4.5:1 against every surface, and the faintest text 3:1. Fills need 3:1 on the window, and each tone's words 4.5:1. Code colours need 4.5:1, with comments and punctuation at 3:1. An ink that's too faint is moved toward black or white until it reads. Your colours are kept as you wrote them; `adjusted` (`{ scheme, role, from, to, min }`) says what the window wears instead. If you'd rather choose, change those colours and save again.
 
 ## Where it's kept
 

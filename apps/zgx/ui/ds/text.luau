@@ -1,5 +1,5 @@
 local recipe = ui.variants {
-	base = { font = "$font.sans" },
+	base = { font = "$font.sans", weight = "$font.weight.regular" },
 	variants = {
 		style = {
 			display = {
