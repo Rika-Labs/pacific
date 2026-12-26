@@ -89,7 +89,7 @@ local TRAY = ui.state("thread_tray", nil :: ("todos" | "tasks" | "queue")?)
 local function Composer(): Node
 	local session_id = ui.computed(function(): string?
 		local now = route.current:get()
-		return if now.name == "session" then now.session else nil
+		return if now.name == "session" then route.conversation:get() else nil
 	end)
 	local function new_thread(): boolean
 		return session_id:get() == nil
@@ -743,7 +743,7 @@ local function Composer(): Node
 	local arrived = ui.state("thread_composer_arrived", "?")
 	ui.effect(function()
 		local now = route.current:get()
-		local pane = route.thread:get().session
+		local pane = route.conversation:get()
 		local thread = now.name == "session" or now.name == "home"
 		local project = if now.name == "home" then now.project or "" else ""
 		local at = `{now.name}|{now.session or ""}|{project}|{pane or ""}`
@@ -1544,9 +1544,9 @@ local function Composer(): Node
 		hold:set(0)
 		glide_to(y)
 	end)
-	local thread_was: string? = route.thread:peek().session
+	local thread_was: string? = route.conversation:peek()
 	ui.effect(function()
-		local now = route.thread:get().session
+		local now = route.conversation:get()
 		if now ~= thread_was then
 			thread_was = now
 			if slide_to ~= nil and now == slide_to then

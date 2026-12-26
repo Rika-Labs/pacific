@@ -91,6 +91,9 @@ return function(props: Props): Node
 	end, { w_full = true, h_full = true })
 
 	local members = ui.computed(function(): { string }
+		if shell_view.page_id:get() ~= THREAD then
+			return {}
+		end
 		local list = splits.members:get()
 		if #list > 0 then
 			return list
@@ -1249,8 +1252,8 @@ return function(props: Props): Node
 		if not g then
 			return ui.div {}
 		end
-		local title = title_of(g.thread or splits.focused:peek())
-		local card = if g.id == THREAD then page_ref else side_refs[g.id]
+		local title = title_of(g.thread or route.conversation:peek())
+		local card = if g.id == shell_view.page_id:peek() then page_ref else side_refs[g.id]
 		return ui.div {
 			id = "pane-grabbed",
 			absolute = true,
@@ -1312,6 +1315,7 @@ return function(props: Props): Node
 		return if mark and x >= -1 and x + mark.w <= panes.width(id) + 1 then { x = x, w = mark.w } else nil
 	end)
 	function mark_of(id: string): TabCard.Mark?
+		id = if id == THREAD then shell_view.page_id:get() else id
 		return if panes.ids:get()[1] == id then attached:get() else nil
 	end
 	pane.rounded_tl = function(): any

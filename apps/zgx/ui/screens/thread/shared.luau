@@ -127,6 +127,43 @@ M.defaults = ui.persist("chat_new_defaults", {
 	branch = nil :: string?,
 })
 
+local function reserve_chip_ids(cargo: { any })
+	local top = made:peek()
+	for _, chip in cargo do
+		local n = tonumber(string.match(tostring(chip.id or ""), "(%d+)$"))
+		if n and n > top then
+			top = n
+		end
+	end
+	if top ~= made:peek() then
+		made:set(top)
+	end
+end
+
+local space_drafts = ui.persist("chat_space_drafts", {} :: { [string]: any })
+local draft_in_space = ui.computed(function(): boolean
+	local id = here:get()
+	local c = if id ~= "" then route.thread_of(id) else nil
+	return c ~= nil and (c.space ~= nil or c.role == "coordinator")
+end)
+
+local function save_space_draft()
+	local id = here:peek()
+	if id == "" then
+		return
+	end
+	local was = space_drafts:peek()[id]
+	if not was and not draft_in_space:peek() then
+		return
+	end
+	local text, cargo = M.text:peek(), M.cargo:peek()
+	if text ~= "" or #cargo > 0 then
+		space_drafts:set_key(id, { text = text, atoms = ComposerAtoms.live(M.atoms), cargo = cargo, quotes = M.quotes:peek() })
+	elseif was then
+		space_drafts:set_key(id, nil)
+	end
+end
+
 local saved_new = ui.persist("chat_new_draft", nil :: any)
 do
 	local all = kept:peek()
@@ -137,20 +174,21 @@ do
 			M.atoms:set(if type(was.atoms) == "table" then ComposerAtoms.restyle(was.atoms) else {})
 			M.cargo:set(if type(was.cargo) == "table" then was.cargo else {})
 			M.quotes:set(if type(was.quotes) == "table" then was.quotes else {})
-			local top = made:peek()
-			for _, c in M.cargo:peek() do
-				local n = tonumber(string.match(tostring(c.id or ""), "(%d+)$"))
-				if n and n > top then
-					top = n
-				end
-			end
-			if top ~= made:peek() then
-				made:set(top)
-			end
+			reserve_chip_ids(M.cargo:peek())
 		end)
 	end
 end
 local SAVE_EVERY = 250
+ui.effect(function()
+	if not draft_in_space:get() then
+		return
+	end
+	M.text:len()
+	M.atoms:len()
+	M.cargo:get()
+	M.quotes:get()
+	ui.after(SAVE_EVERY, save_space_draft)
+end)
 local saved_at = -math.huge
 local function save_new()
 	saved_at = ui.now()
@@ -189,6 +227,7 @@ end)
 local closing = ui.shared("app.closing", false)
 ui.effect(function()
 	if closing:get() == true then
+		save_space_draft()
 		save_new()
 	end
 end)
@@ -233,6 +272,7 @@ function M.show(key: string)
 		return
 	end
 	ui.batch(function()
+		save_space_draft()
 		local all = table.clone(kept:peek())
 		local text, atoms, cargo, quotes, chosen = M.text:peek(), ComposerAtoms.live(M.atoms), M.cargo:peek(), M.quotes:peek(), M.chosen:peek()
 		if text ~= "" or #cargo > 0 or next(chosen) ~= nil then
@@ -241,6 +281,14 @@ function M.show(key: string)
 			all[was] = nil
 		end
 		local now = all[key]
+		if not now and key ~= "" then
+			local saved = space_drafts:peek()[key]
+			if saved then
+				now = table.clone(saved)
+				now.atoms = ComposerAtoms.restyle(saved.atoms)
+				reserve_chip_ids(now.cargo or {})
+			end
+		end
 		all[key] = nil
 		kept:set(all)
 		here:set(key)
@@ -270,6 +318,8 @@ function M.take(): (string, { any }, string, { ComposerAtoms.AtomEntry })
 	end)
 	if here:peek() == "" then
 		save_new()
+	else
+		save_space_draft()
 	end
 	return text, cargo, raw, atoms
 end

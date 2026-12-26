@@ -1,6 +1,8 @@
 -- Where the main window is: a new thread (`home`), a session (`session/:id`) or a page of settings (`settings/:page`), in one `ui.router` with the history behind an
 
 local sessions = require("@account/sessions")
+local spaces = require("@account/spaces")
+local panel = require("@app/screens/panel/state")
 local look = require("@app/screens/shell/project_look")
 
 local M = {}
@@ -193,6 +195,7 @@ local function thread_of(id: string?): sessions.Thread?
 	end
 	return nil
 end
+M.thread_of = thread_of
 local function project_of(id: string?): sessions.Project?
 	if not id or id == "none" then
 		return nil
@@ -246,10 +249,27 @@ M.page = steady(function(): { plugin: string, id: string }?
 	return { plugin = c.plugin, id = c.page }
 end)
 
+-- The route and sidebar stay on the Space. Only the conversation, including
+-- its composer, device, project and commands, follows the selected tab.
+local function conversation(id: string?): string?
+	if id and (panel :: any).space_tab then
+		local tab = panel.space_tab(`thread:{id}`)
+		if tab then
+			return tab.thread
+		end
+	end
+	return id
+end
+M.conversation = ui.computed(function(): string?
+	return conversation(M.thread:get().session)
+end)
+
 M.new_thread_project = ui.state("shell_new_thread_project", nil :: string?)
 M.project = steady(function(): Project?
 	local c = M.thread:get()
-	local p = project_of(if c.name == "home" then (M.new_thread_project:get() or c.project) else c.project)
+	local id = M.conversation:get()
+	local child = if id ~= c.session then thread_of(id) else nil
+	local p = project_of(if c.name == "home" then (M.new_thread_project:get() or c.project) elseif child then child.project else c.project)
 	if not p then
 		return nil
 	end
@@ -266,7 +286,7 @@ function M.session_by(id: () -> string?): any
 	end)
 end
 M.session = M.session_by(function(): string?
-	return M.thread:get().session
+	return M.conversation:get()
 end)
 
 M.device = steady(function(): string?
@@ -314,8 +334,25 @@ function M.open_session(id: string)
 		return
 	end
 	ui.batch(function()
-		opening(id)
+		opening(conversation(id) or id)
 		go("session", { id = id })
+	end)
+end
+
+function M.open_thread_link(id: string, space: string?)
+	local c = thread_of(id)
+	local owner = spaces.of(c)
+	local target = space or (if owner then owner.id else nil)
+	if not target or target == id or not (panel :: any).open_space_thread then
+		M.open_session(id)
+		return
+	end
+	ui.batch(function()
+		panel.open_space_thread(target, id, if c then c.title else nil)
+		local r = at()
+		if r.name ~= "session" or r.params.id ~= target then
+			M.open_session(target)
+		end
 	end)
 end
 
@@ -562,11 +599,14 @@ ui.effect(function()
 	if l.seq == 0 or l.seq == followed:peek() then
 		return
 	end
+	if l.thread and sessions.state:get() == "loading" then
+		return
+	end
 	followed:set(l.seq)
 	if l.drive then
 		M.open_drive(l.drive)
 	elseif l.thread then
-		M.open_session(l.thread)
+		M.open_thread_link(l.thread)
 	elseif l.settings then
 		M.settings(l.settings)
 	end

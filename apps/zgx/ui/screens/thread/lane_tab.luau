@@ -1010,7 +1010,7 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 		end
 		local other = string.match(target, "^pacific%-chat:([%w%-_]+)$")
 		if other then
-			route.open_session(other)
+			route.open_thread_link(other)
 			return
 		end
 		local s = view.session:peek()

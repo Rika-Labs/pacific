@@ -64,16 +64,21 @@ M.key = ui.computed(key)
 M.session = route.session_by(function(): string?
 	return string.match(key(), THREAD)
 end)
+-- Space threads borrow the full page while their own tab stays selected.
+M.page_id = ui.computed(function(): string
+	local tab = state.space_tab(key())
+	return if tab then tab.id else state.THREAD
+end)
 local function wanted(): { string }
 	local k = key()
 	return if M.cramped:get() then { state.of(k).active or state.THREAD } else state.beside(k)
 end
 local function files(): boolean
 	local ids = wanted()
-	return #ids > 1 or not has_thread(ids)
+	return #ids > 1 or ids[1] ~= M.page_id:get()
 end
 local function expanded(): boolean
-	return not has_thread(wanted())
+	return table.find(wanted(), M.page_id:get()) == nil
 end
 
 M.wanted = ui.computed(wanted)
@@ -130,13 +135,15 @@ function M.set_files(on: boolean, as_it_was: boolean?)
 	if not open then
 		return
 	end
+	local owner = state.tool_owner(k)
+	local page = if owner then state.tab_for_thread(k, owner) or state.THREAD else state.THREAD
 	for _, g in state.groups(k) do
-		if has_thread(g.ids) and #wanted() > 1 then
+		if table.find(g.ids, page) and #wanted() > 1 then
 			put_by[k] = g
-			state.unsplit(k, state.THREAD)
+			state.unsplit(k, page)
 		end
 	end
-	state.show_thread(k)
+	state.focus(k, page)
 end
 
 function M.toggle_split()
